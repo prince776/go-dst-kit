@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *" # nightly: the long sweep
+
+jobs:
+  library:
+    strategy:
+      matrix:
+        go: ["1.25.x", "stable"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v third_party))"
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/go.mod
+      - working-directory: examples
+        run: go vet ./... && go test ./...
+      - name: sweep (determinism checked)
+        working-directory: examples
+        run: go run ./raftkv/cmd/raftkv-sim -start 1 -seeds 300 -determinism
+
+  laws:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/go.mod
+      - name: mutants (every law test must kill its mutants)
+        run: go run ./internal/tools/mutate
+      - name: sys check (laws linked to passing tests)
+        run: |
+          go install github.com/prince776/systems-viewer/cmd/sys@latest
+          sys check .  # (dir/... patterns need a newer sys than the public one)
+
+  nightly-sweep:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/go.mod
+      - working-directory: examples
+        run: go run ./raftkv/cmd/raftkv-sim -seeds 20000 -determinism -keep-going
