@@ -1,0 +1,124 @@
+# go-dst-kit: project plan
+
+Status: `[x]` done, `[~]` in progress, `[ ]` not started. Updated at every
+checkpoint. The newest checkpoint note is at the bottom.
+
+## Goal
+
+A production-quality Go library for deterministic simulation testing (DST)
+in the TigerBeetle/FoundationDB style:
+
+- application cores are sans-IO state machines;
+- the outside world reaches them only through `platform` interfaces;
+- a seeded, single-threaded simulator drives them under adversarial faults;
+- oracles check them, and failures replay exactly from a seed.
+
+It is built and documented with the PAP methodology. Contracts live in doc
+comments, laws are verified by tests shown to fail, and the System view is
+kept in `.sys/`.
+
+## Decisions (owner: Prince, 2026-11-25)
+
+| Topic | Decision |
+|---|---|
+| Approach | interface injection / sans-IO (TigerBeetle style), not runtime control |
+| Name / module | `go-dst-kit`, `github.com/prince776/go-dst-kit`, root package `dstkit` |
+| License | Apache-2.0 |
+| Go version | library: Go 1.25, zero dependencies; examples: separate module, Go 1.26 |
+| Linearizability | own checker in `check` (no porcupine), verified against brute force |
+| etcd raft | examples use v3.7.0 plus a local one-function patch (`Config.Rand`); no upstream PR |
+| Publishing | nothing is pushed to GitHub until Prince asks |
+| `sys` | runs are OK; incremental and cached, never `--fresh`, `--plan` first. Refresh the view after each substantial chunk of work, not after every small edit (the code is early and unstable) |
+| PAP / `sys` | fix bugs and add tooling in PAP freely when this project needs it |
+
+## Architecture (target)
+
+```
+go-dst-kit/                       module github.com/prince776/go-dst-kit (Go 1.25, no deps)
+  dstkit (root)    seed runner: Sweep, Replay, CheckDeterminism, reports
+  platform/        the interfaces apps depend on: FS, File, Transport, Clock, Rand
+  platform/platformtest/  contract tests every FS implementation must pass (fake and real)
+  osplatform/      real implementations: OS files (fsync, dir sync), clock, rand
+  sim/             kernel: seeded PRNG with Fork, event loop (time+seq order), timers,
+                   trace fingerprint and checkpoints
+  simfs/           crash-prone disk: unsynced loss, torn appends, dir-sync semantics,
+                   power loss inside I/O calls
+  simnet/          packet network: latency, loss, duplication, reordering, partitions
+  check/           oracles: linearizability checker, KV model, history recorder,
+                   coverage ("sometimes") counters
+  docs/            guides
+  examples/        module .../examples (Go 1.26)
+    workerpool/    goroutine worker pool converted to a state machine: sim + real executors
+    raftkv/        etcd raftexample adopted: node, WAL, snapshots
+      clustersim/  cluster harness: swarm options, nemesis, workload, oracles
+      server/      production driver: real files, HTTP between peers
+      cmd/         raftkv-sim (sweep/replay), raftkv-server
+      upstream/    the original raftexample, for diffing
+    third_party/raft/  etcd raft v3.7.0 plus the patch
+```
+
+## Phases
+
+### 0. Research and prototype
+- [x] Industry research (TigerBeetle, FDB, Antithesis, Polar Signals, S2, gosim, Go proposals, Zig)
+- [x] Prototype: raftexample adopted plus a VOPR-style simulator (`go-dst`)
+- [x] Found 3 real bugs (duplicate apply, commit < snapshot on restart, WAL gap after snapshot install), plus raftexample's own non-linearizability
+- [x] 4 planted bugs caught; harness gap (no crash mid-I/O) found and fixed
+
+### 1. Restructure into the library
+- [~] Layout: two modules, packages as above, LICENSE
+- [ ] `platform` (+ Clock), `osplatform`
+- [ ] `sim` (loop with cancellable timers, rand), `simfs`, `simnet` (endpoint as `platform.Transport`)
+- [ ] `check`: own linearizability checker, KV model, history, coverage
+- [ ] `dstkit`: Sweep / Replay / CheckDeterminism
+- [ ] Port raftkv to the library and raft v3.7.0; remove porcupine
+- [ ] Library builds and tests on Go 1.25.0; examples on 1.26
+- [ ] Verify the seed-2891 fix; full sweep green and deterministic
+
+### 2. Day-0 harness
+- [ ] `git init`, commit per step (local only)
+- [ ] `CLAUDE.md`: the repo map and rules (no goroutines/clock/os/net in deterministic code; verify on change; `sys check --since`)
+- [ ] CI workflow: vet, tests on 1.25 and 1.26, determinism smoke, example sweep, `sys check`
+- [ ] `.sys/watch` (Prince owns all, depth product)
+- [ ] `dstlint`: analyzer banning nondeterministic calls in marked packages (stretch)
+
+### 3. Contracts and docs
+- [ ] PAP doc comments on every package and core type (What, Verified, Assumes, Children, Depends on)
+- [ ] README (what, why, quick start, the approach, comparison with other approaches)
+- [ ] `docs/goroutines-to-state-machines.md` (incl. the worker pool, 8 workers, executors)
+- [ ] `docs/adopting-incrementally.md`
+- [ ] `docs/fault-model.md` (what simfs/simnet do and deliberately don't model)
+- [ ] `docs/writing-a-harness.md` (oracles, swarm, liveness phase, planted bugs, coverage)
+- [ ] `docs/research.md` (state of the industry, from phase 0)
+- [ ] Runnable `Example` functions
+
+### 4. Verification by return
+- [ ] `simfs` (first: a fake disk more forgiving than a real one makes every test lie). Laws over every short op sequence; contract tests shared with `osplatform`
+- [ ] `sim` loop and rand
+- [ ] `simnet`
+- [ ] `check` linearizability: agrees with brute force on every small history
+- [ ] `dstkit` runner: detects planted nondeterminism
+- [ ] raftkv top layer: the existing oracles, linked as evidence
+- [ ] Mutation pass below the verified layers (`Covered:` notes)
+- [ ] Independent bug hunt by a separate agent (ask Prince first)
+
+### 5. View and audit
+- [ ] `sys view` / `explain` / `graph` (plan first, report cost) and `.sys/view.json` committed
+- [ ] `sys decisions --plan`, then a run; short audit for Prince in `sys ui`
+- [ ] Show the current architecture and laws in `sys ui`
+
+### 6. PAP
+- [ ] Log as a PAP experiment (first greenfield library under the method)
+- [ ] Fix any `sys` problems found (e.g. Go 1.26 syntax, nested modules)
+- [ ] Commit to PAP (never the public systems-viewer mirror)
+
+### Later
+- [ ] Async disk I/O model (completions as events, reordering of in-flight writes)
+- [ ] Bit rot, misdirected writes (storage fault atlas)
+- [ ] Generic real transport in `osplatform`
+- [ ] raftkv: membership changes, ReadIndex reads
+- [ ] Try it on one of Prince's own Go projects
+
+## Checkpoints
+
+- **2026-11-25 (1):** plan written. Repo renamed to `go-dst-kit` and split into library + examples; etcd raft v3.7.0 vendored with the patch. Writing the library packages next.

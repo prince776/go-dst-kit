@@ -1,0 +1,53 @@
+--- a/raft.go	2026-11-25 14:37:29
++++ b/raft.go	2026-11-25 14:37:29
+@@ -288,8 +288,21 @@
+ 
+ 	// raft state tracer
+ 	TraceLogger TraceLogger
++
++	// Rand, if set, is the source of randomness for this raft instance
++	// (election timeout jitter). [go-dst patch] Upstream always uses
++	// crypto/rand, which makes simulation runs unreproducible. A
++	// deterministic simulator injects a seeded source here. nil keeps the
++	// upstream behaviour.
++	Rand RandSource
+ }
+ 
++// RandSource is the randomness a raft instance needs. [go-dst patch]
++type RandSource interface {
++	// Intn returns a uniformly distributed int in [0, n).
++	Intn(n int) int
++}
++
+ func (c *Config) validate() error {
+ 	if c.ID == None {
+ 		return errors.New("cannot use none as id")
+@@ -343,6 +356,8 @@
+ type raft struct {
+ 	id uint64
+ 
++	rand RandSource // [go-dst patch]
++
+ 	Term uint64
+ 	Vote uint64
+ 
+@@ -464,6 +479,10 @@
+ 		disableConfChangeValidation: c.DisableConfChangeValidation,
+ 		stepDownOnRemoval:           c.StepDownOnRemoval,
+ 		traceLogger:                 c.TraceLogger,
++		rand:                        c.Rand,
++	}
++	if r.rand == nil {
++		r.rand = globalRand
+ 	}
+ 
+ 	traceInitState(r)
+@@ -2043,7 +2062,7 @@
+ }
+ 
+ func (r *raft) resetRandomizedElectionTimeout() {
+-	r.randomizedElectionTimeout = r.electionTimeout + globalRand.Intn(r.electionTimeout)
++	r.randomizedElectionTimeout = r.electionTimeout + r.rand.Intn(r.electionTimeout)
+ }
+ 
+ func (r *raft) sendTimeoutNow(to uint64) {

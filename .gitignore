@@ -1,0 +1,7 @@
+# build output
+/bin/
+*.test
+*.out
+# local raftkv-server data
+examples/raftkv-*-data/
+raftkv-server-*/
