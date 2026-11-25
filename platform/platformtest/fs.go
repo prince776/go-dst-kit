@@ -26,9 +26,9 @@ import (
 // newFS must return an empty filesystem each time it's called.
 //
 // Verified:
-//   - [suite-catches-broken-fs] Each check in TestFS fails on an FS that
-//     breaks the property it checks (shown with broken wrappers in this
-//     package's tests).
+//   - [suite-catches-broken-fs] Each check in TestFS fails on an FS that breaks
+//     the property it checks. This package's tests show it with deliberately
+//     broken FSes.
 func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 	t.Helper()
 	for _, c := range fsChecks {

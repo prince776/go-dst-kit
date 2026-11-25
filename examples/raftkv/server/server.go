@@ -9,9 +9,9 @@
 // production adds goroutines around the state machine, never inside it.
 //
 // Verified:
-//   - [real-cluster] Three servers over real HTTP and real files, with
-//     snapshots enabled, commit writes made on any node and serve them,
-//     linearizably, from every node.
+//   - [real-cluster] Three real servers commit writes made on any node and serve
+//     them linearizably from every node. This runs over real HTTP and real
+//     files, with snapshots enabled.
 //
 // Children: Server
 // Depends on: raftkv, osplatform

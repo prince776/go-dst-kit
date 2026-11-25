@@ -27,10 +27,10 @@ import (
 //     at the Fork call. Drawing from the fork never changes what the parent
 //     returns next.
 //   - [chance-zero-is-free] Chance(p) with p <= 0 returns false without
-//     consuming randomness, so adding a fault knob that defaults to 0 leaves
+//     consuming randomness. So a new fault knob that defaults to 0 leaves
 //     existing seeds unchanged.
-//   - [bounds] Intn(n) is in [0, n), Range(lo, hi) in [lo, hi],
-//     Duration(lo, hi) in [lo, hi], and Exp(min, mean) in
+//   - [bounds] Every draw stays within its documented range. Intn(n) is in [0,
+//     n), Range(lo, hi) and Duration(lo, hi) in [lo, hi], and Exp(min, mean) in
 //     [min, min+100*(mean-min)].
 type Rand struct {
 	r *rand.Rand

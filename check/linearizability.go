@@ -119,9 +119,8 @@ type Options struct {
 // Verified:
 //   - [matches-brute-force] On every history it decides within budget, its
 //     verdict equals that of trying every order of the operations.
-//   - [accepts-real-executions] A history produced by running the
-//     operations one at a time, each at a point inside its interval, is
-//     always linearizable.
+//   - [accepts-real-executions] Any history from running the operations one at a
+//     time, each inside its interval, is linearizable.
 //   - [partitions-independently] With a Partition function, the verdict is
 //     Pass exactly when every partition alone is.
 //   - [budget-is-deterministic] The same history and options always give

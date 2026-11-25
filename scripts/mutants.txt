@@ -471,3 +471,15 @@ file: examples/raftkv/node.go
 old: 	for _, c := range slices.Sorted(maps.Keys(n.sessions)) {
 new: 	for _, c := range []uint64{} {
 run: ./raftkv TestLaw_ExactlyOnceApply
+
+# [election-safety] a second leader in a term is accepted
+file: examples/raftkv/clustersim/checker.go
+old: 	if prev != id {
+new: 	if false {
+run: ./raftkv/clustersim TestLaw_ElectionSafety
+
+# [state-machine-safety] only the data hash is compared, not the term
+file: examples/raftkv/clustersim/checker.go
+old: 	if prev.term != term || prev.sum != sum {
+new: 	if prev.sum != sum {
+run: ./raftkv/clustersim TestLaw_StateMachineSafety

@@ -45,29 +45,26 @@ var ErrPowerLoss = errors.New("simfs: power loss during an I/O call")
 // FS is a simulated filesystem. It is not safe for concurrent use.
 //
 // Verified:
-//   - [read-your-writes] ReadFile returns every write and truncate made so
-//     far, durable or not, and Exists follows every create, rename and
-//     remove made so far.
-//   - [crash-keeps-a-prefix] After Crash, each file holds its durable
-//     contents followed by some prefix of the operations made on it since
-//     its last Sync, in order. The first lost append may survive as a strict
-//     prefix of itself (torn). Nothing else is possible: no reordering and
-//     no bytes that were never written.
+//   - [read-your-writes] ReadFile and Exists reflect every operation made so
+//     far, durable or not.
+//   - [crash-keeps-a-prefix] After Crash, each file holds its durable contents
+//     plus an in-order prefix of its unsynced operations. The first lost append
+//     may survive as a strict prefix of itself (torn). Nothing else is possible:
+//     no reordering, and no bytes that were never written.
 //   - [sync-is-durable] Crash never loses a write or truncate that a later
 //     Sync on the same file covered.
 //   - [syncdir-is-durable] Crash never loses a create, rename or remove that
 //     a later SyncDir covered. Unsynced directory changes survive as a
 //     prefix of themselves, in order.
-//   - [rename-is-atomic] After Crash, a name refers to a whole file that it
-//     referred to at some point, never to a mix of two.
+//   - [rename-is-atomic] After Crash, a name refers to one whole file it
+//     referred to at some point, never a mix.
 //   - [handles-go-stale] After Crash, every file handle opened before it
 //     returns ErrStale.
 //   - [power-loss-changes-nothing] An injected ErrPowerLoss panic happens
 //     before the interrupted call changes anything. Only the Crash that
 //     follows decides what survives.
-//   - [crash-is-deterministic] The outcome of Crash depends only on the
-//     seed and the operations before it, never on map order or memory
-//     addresses.
+//   - [crash-is-deterministic] Crash's outcome depends only on the seed and the
+//     operations before it. It never depends on map order or memory addresses.
 //   - [no-durability] With NoDurability set, every operation is durable as
 //     soon as it returns, so Crash loses nothing.
 type FS struct {

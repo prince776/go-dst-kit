@@ -28,12 +28,12 @@
 //   - [exactly-once-apply] A request committed more than once (a duplicated
 //     or retried proposal) changes the state once. The client session table
 //     that ensures it is part of the snapshot.
-//   - [snapshot-is-a-commit-point] On recovery, a durable snapshot raises
-//     the commit index to at least the snapshot's index, even when the
-//     WAL's HardState lags it.
-//   - [replay-restarts-at-gap] Replaying a WAL whose entries jump ahead (a
-//     leader snapshot was installed between them) restarts the log at the
-//     jump instead of treating it as contiguous.
+//   - [snapshot-is-a-commit-point] On recovery, a durable snapshot raises the
+//     commit index to at least its own index. This holds even when the WAL's
+//     HardState lags behind it.
+//   - [replay-restarts-at-gap] WAL replay restarts the log where entries jump
+//     ahead, instead of treating the jump as contiguous. A jump means a leader
+//     snapshot was installed between them.
 //   - [refuses-log-hole] Open fails, instead of starting raft, when the
 //     replayed log starts above the snapshot.
 //

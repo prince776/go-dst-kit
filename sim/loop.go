@@ -39,17 +39,16 @@ import (
 //     never in heap or map order.
 //   - [no-time-travel] Scheduling an event in the past runs it at the
 //     current time. Now never decreases.
-//   - [run-until] RunUntil(t, nil) runs exactly the events scheduled at or
-//     before t (including ones those events schedule at or before t), and
-//     leaves Now at t.
+//   - [run-until] RunUntil(t, nil) runs exactly the events due at or before t,
+//     then leaves Now at t. That includes events those events schedule at or
+//     before t.
 //   - [stop-prevents] A Timer stopped before its event runs never runs, and
 //     Stop reports true exactly when it prevented the run.
 //   - [fingerprint] Two loops that trace the same records at the same
 //     virtual times have the same fingerprint. Changing a label, a value,
 //     the bytes or the time of any record changes it.
-//   - [checkpoints] After every CheckpointEvery steps the loop records the
-//     fingerprint so far, so two runs' checkpoints agree up to the first
-//     divergence.
+//   - [checkpoints] Every CheckpointEvery steps the loop records the fingerprint
+//     so far. So two runs' checkpoints agree up to their first divergence.
 type Loop struct {
 	now   time.Duration
 	seq   uint64

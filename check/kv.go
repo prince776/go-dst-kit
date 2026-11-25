@@ -39,9 +39,8 @@ type KVState struct {
 // it can tell the two values apart.
 //
 // Verified:
-//   - [kv-semantics] A get returns the value of the latest put on its key
-//     and Found=true, or Found=false if there was none or a delete came
-//     after it. Puts and deletes accept any output.
+//   - [kv-semantics] A get returns the latest put's value on its key, or not-
+//     found if none or deleted since. Puts and deletes accept any output.
 //   - [kv-unknown-gets-are-free] A get with an unknown outcome changes
 //     nothing and is always legal.
 func KVModel() Model[KVState, KVInput, KVOutput] {
