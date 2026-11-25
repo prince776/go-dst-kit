@@ -18,6 +18,27 @@
 //     raftexample acknowledged PUTs before replication and served GETs from
 //     local, possibly stale, memory. Both behaviours are kept as Bugs knobs
 //     so the simulator can show what they break.
+//
+// The cluster-level laws (linearizable client history, one leader per
+// term, the same entry at every index, convergence after faults) are
+// checked by package clustersim over sweeps of seeds. The laws below are
+// the fixes those sweeps forced, each pinned by a unit test.
+//
+// Verified:
+//   - [exactly-once-apply] A request committed more than once (a duplicated
+//     or retried proposal) changes the state once. The client session table
+//     that ensures it is part of the snapshot.
+//   - [snapshot-is-a-commit-point] On recovery, a durable snapshot raises
+//     the commit index to at least the snapshot's index, even when the
+//     WAL's HardState lags it.
+//   - [replay-restarts-at-gap] Replaying a WAL whose entries jump ahead (a
+//     leader snapshot was installed between them) restarts the log at the
+//     jump instead of treating it as contiguous.
+//   - [refuses-log-hole] Open fails, instead of starting raft, when the
+//     replayed log starts above the snapshot.
+//
+// Children: Node, Config, Env, Request, Response, Bugs
+// Depends on: platform
 package raftkv
 
 import (

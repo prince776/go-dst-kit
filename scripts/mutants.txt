@@ -437,3 +437,37 @@ old: 				if out.Inconclusive {
 				}
 new: 
 run: . TestLaw_SweepSums
+
+# ---- examples/raftkv (the fixes the simulator forced) ----
+
+# [replay-restarts-at-gap] replay treats a gapped WAL as contiguous (seed 2891)
+file: examples/raftkv/wal.go
+old: 		if e.GetIndex() > ents[len(ents)-1].GetIndex()+1 {
+			return []*pb.Entry{e}
+		}
+new: 
+run: ./raftkv TestLaw_ReplayRestartsAtGap
+
+# [refuses-log-hole] Open starts raft on a log with a hole
+file: examples/raftkv/node.go
+old: 	if len(ents) > 0 && ents[0].GetIndex() > n.snapIndex+1 {
+new: 	if false {
+run: ./raftkv TestLaw_RefusesLogHole
+
+# [snapshot-is-a-commit-point] recovery leaves commit below the snapshot (seed 1547)
+file: examples/raftkv/node.go
+old: 	if st.snap != nil && st.hs.GetCommit() < n.snapIndex {
+new: 	if false {
+run: ./raftkv TestLaw_SnapshotIsACommitPoint
+
+# [exactly-once-apply] no session table: duplicates apply again
+file: examples/raftkv/node.go
+old: 	if req.Seq <= n.sessions[req.Client] {
+new: 	if false {
+run: ./raftkv TestLaw_ExactlyOnceApply
+
+# [exactly-once-apply] the session table isn't in the snapshot
+file: examples/raftkv/node.go
+old: 	for _, c := range slices.Sorted(maps.Keys(n.sessions)) {
+new: 	for _, c := range []uint64{} {
+run: ./raftkv TestLaw_ExactlyOnceApply
