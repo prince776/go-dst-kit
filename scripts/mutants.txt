@@ -373,3 +373,67 @@ old: 		if c.m[s] == 0 {
 new: 		if c.m[s] >= 0 {
 			out = append(out, s)
 run: ./check TestLaw_Missing
+
+# ---- osplatform ----
+
+# [fs-contract] Create doesn't truncate an existing file
+file: osplatform/osplatform.go
+old: os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND
+new: os.O_CREATE|os.O_WRONLY|os.O_APPEND
+run: ./osplatform TestLaw_FsContract
+
+# [fs-contract] OpenAppend opens at the start, overwriting
+file: osplatform/osplatform.go
+old: return os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+new: return os.OpenFile(p, os.O_WRONLY, 0)
+run: ./osplatform TestLaw_FsContract
+
+# ---- dstkit ----
+
+# [detects-divergence] only the final fingerprint is compared
+file: dstkit.go
+old: 		if a.Checkpoints[i] != b.Checkpoints[i] {
+new: 		if false {
+run: . TestLaw_DetectsDivergence
+
+# [detects-divergence] step counts aren't compared
+file: dstkit.go
+old: if a.Fingerprint != b.Fingerprint || a.Steps != b.Steps || len(a.Checkpoints) != len(b.Checkpoints) {
+new: if a.Fingerprint != b.Fingerprint {
+run: . TestLaw_DetectsDivergence
+
+# [sweep-runs-each-seed-once] the seed counter isn't advanced under the lock
+file: dstkit.go
+old: 				seed := next
+				next++
+				mu.Unlock()
+new: 				seed := next
+				mu.Unlock()
+				next = seed + 1
+run: -race . TestLaw_SweepRunsEachSeedOnce
+
+# [sweep-runs-each-seed-once] the range end is off by one
+file: dstkit.go
+old: 		end  = opts.Start + uint64(opts.Count)
+new: 		end  = opts.Start + uint64(opts.Count) - 1
+run: . TestLaw_SweepRunsEachSeedOnce
+
+# [sweep-report-is-ordered] failures in completion order
+file: dstkit.go
+old: 	sort.Slice(rep.Failed, func(i, j int) bool { return rep.Failed[i].Seed < rep.Failed[j].Seed })
+new: 
+run: . TestLaw_SweepReportIsOrdered
+
+# [sweep-sums] coverage isn't merged
+file: dstkit.go
+old: 				rep.Coverage.Merge(&out.Coverage)
+new: 
+run: . TestLaw_SweepSums
+
+# [sweep-sums] inconclusive runs aren't counted
+file: dstkit.go
+old: 				if out.Inconclusive {
+					rep.Inconclusive++
+				}
+new: 
+run: . TestLaw_SweepSums

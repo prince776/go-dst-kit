@@ -31,24 +31,45 @@ import (
 //     package's tests).
 func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 	t.Helper()
-	run := func(name string, f func(t *testing.T, fsys platform.FS)) {
-		t.Run(name, func(t *testing.T) { f(t, newFS(t)) })
+	for _, c := range fsChecks {
+		t.Run(c.name, func(t *testing.T) { c.f(t, newFS(t)) })
 	}
+}
 
-	run("create-write-read", func(t *testing.T, fsys platform.FS) {
+// TB is the part of testing.TB the checks use, so this package's own tests
+// can run them against a recorder.
+type TB interface {
+	Helper()
+	Fatal(args ...any)
+	Fatalf(format string, args ...any)
+	Cleanup(func())
+}
+
+type fsCheck struct {
+	name string
+	f    func(t TB, fsys platform.FS)
+}
+
+var fsChecks []fsCheck
+
+func run(name string, f func(t TB, fsys platform.FS)) { fsChecks = append(fsChecks, fsCheck{name, f}) }
+
+func init() {
+
+	run("create-write-read", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustWrite(t, f, "hello ")
 		mustWrite(t, f, "world")
 		wantFile(t, fsys, "a", "hello world")
 	})
-	run("create-truncates", func(t *testing.T, fsys platform.FS) {
+	run("create-truncates", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustWrite(t, f, "old contents")
 		mustClose(t, f)
 		mustCreate(t, fsys, "a")
 		wantFile(t, fsys, "a", "")
 	})
-	run("open-append-appends", func(t *testing.T, fsys platform.FS) {
+	run("open-append-appends", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustWrite(t, f, "one,")
 		mustClose(t, f)
@@ -59,7 +80,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 		mustWrite(t, g, "two")
 		wantFile(t, fsys, "a", "one,two")
 	})
-	run("missing-is-not-exist", func(t *testing.T, fsys platform.FS) {
+	run("missing-is-not-exist", func(t TB, fsys platform.FS) {
 		if fsys.Exists("nope") {
 			t.Fatal("Exists(nope) = true on an empty FS")
 		}
@@ -76,7 +97,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 			t.Fatalf("Remove(nope) error = %v, want fs.ErrNotExist", err)
 		}
 	})
-	run("rename-replaces", func(t *testing.T, fsys platform.FS) {
+	run("rename-replaces", func(t TB, fsys platform.FS) {
 		a := mustCreate(t, fsys, "a")
 		mustWrite(t, a, "new")
 		b := mustCreate(t, fsys, "b")
@@ -89,7 +110,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 		}
 		wantFile(t, fsys, "b", "new")
 	})
-	run("remove-removes", func(t *testing.T, fsys platform.FS) {
+	run("remove-removes", func(t TB, fsys platform.FS) {
 		mustCreate(t, fsys, "a")
 		if err := fsys.Remove("a"); err != nil {
 			t.Fatalf("Remove: %v", err)
@@ -98,7 +119,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 			t.Fatal("a exists after Remove")
 		}
 	})
-	run("truncate-shrinks", func(t *testing.T, fsys platform.FS) {
+	run("truncate-shrinks", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustWrite(t, f, "0123456789")
 		if err := f.Truncate(4); err != nil {
@@ -107,7 +128,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 		mustWrite(t, f, "xy")
 		wantFile(t, fsys, "a", "0123xy")
 	})
-	run("sync-keeps-contents", func(t *testing.T, fsys platform.FS) {
+	run("sync-keeps-contents", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustWrite(t, f, "data")
 		if err := f.Sync(); err != nil {
@@ -118,14 +139,14 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 		}
 		wantFile(t, fsys, "a", "data")
 	})
-	run("write-copies-buffer", func(t *testing.T, fsys platform.FS) {
+	run("write-copies-buffer", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		buf := []byte("abc")
 		mustWriteBytes(t, f, buf)
 		buf[0] = 'X'
 		wantFile(t, fsys, "a", "abc")
 	})
-	run("closed-file-fails", func(t *testing.T, fsys platform.FS) {
+	run("closed-file-fails", func(t TB, fsys platform.FS) {
 		f := mustCreate(t, fsys, "a")
 		mustClose(t, f)
 		if _, err := f.Write([]byte("x")); err == nil {
@@ -134,7 +155,7 @@ func TestFS(t *testing.T, newFS func(t *testing.T) platform.FS) {
 	})
 }
 
-func mustCreate(t *testing.T, fsys platform.FS, name string) platform.File {
+func mustCreate(t TB, fsys platform.FS, name string) platform.File {
 	t.Helper()
 	f, err := fsys.Create(name)
 	if err != nil {
@@ -144,9 +165,9 @@ func mustCreate(t *testing.T, fsys platform.FS, name string) platform.File {
 	return f
 }
 
-func mustWrite(t *testing.T, f platform.File, s string) { t.Helper(); mustWriteBytes(t, f, []byte(s)) }
+func mustWrite(t TB, f platform.File, s string) { t.Helper(); mustWriteBytes(t, f, []byte(s)) }
 
-func mustWriteBytes(t *testing.T, f platform.File, p []byte) {
+func mustWriteBytes(t TB, f platform.File, p []byte) {
 	t.Helper()
 	n, err := f.Write(p)
 	if err != nil || n != len(p) {
@@ -154,14 +175,14 @@ func mustWriteBytes(t *testing.T, f platform.File, p []byte) {
 	}
 }
 
-func mustClose(t *testing.T, f platform.File) {
+func mustClose(t TB, f platform.File) {
 	t.Helper()
 	if err := f.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 }
 
-func wantFile(t *testing.T, fsys platform.FS, name, want string) {
+func wantFile(t TB, fsys platform.FS, name, want string) {
 	t.Helper()
 	if !fsys.Exists(name) {
 		t.Fatalf("%s doesn't exist", name)

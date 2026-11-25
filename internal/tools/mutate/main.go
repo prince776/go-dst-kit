@@ -14,8 +14,9 @@
 // A block starts at a "#" line. old must occur exactly once in file. A
 // line that doesn't start with a key continues the previous old or new
 // value (for multi-line code), and a literal \n or \t in new is a newline
-// or tab. run is a package pattern and a test regex. Files under examples/
-// are tested in the examples module.
+// or tab. run is optional go test flags (for example -race, for mutants
+// that introduce data races), a package pattern and a test regex. Files
+// under examples/ are tested in the examples module.
 //
 // For each block, mutate writes the mutation, runs the tests (expecting
 // them to fail), and restores the file, even on interrupt. It exits 1 if
@@ -139,7 +140,17 @@ func main() {
 			bad++
 			continue
 		}
-		pkg, test, _ := strings.Cut(m.run, " ")
+		fields := strings.Fields(m.run)
+		var flags []string
+		for len(fields) > 0 && strings.HasPrefix(fields[0], "-") {
+			flags, fields = append(flags, fields[0]), fields[1:]
+		}
+		if len(fields) != 2 {
+			fmt.Printf("BAD    %s: run must be [flags] <package> <test regex>: %s\n", m.file, m.why)
+			bad++
+			continue
+		}
+		pkg, test := fields[0], fields[1]
 		dir := root
 		if strings.HasPrefix(m.file, "examples/") {
 			dir = filepath.Join(root, "examples")
@@ -148,7 +159,8 @@ func main() {
 		if err := os.WriteFile(path, []byte(strings.Replace(string(src), m.old, m.new, 1)), 0o644); err != nil {
 			fail(err)
 		}
-		cmd := exec.Command("go", "test", "-count=1", "-run", test, pkg)
+		args := append(append([]string{"test", "-count=1"}, flags...), "-run", test, pkg)
+		cmd := exec.Command("go", args...)
 		cmd.Dir = dir
 		outb, runErr := cmd.CombinedOutput()
 		restore()
