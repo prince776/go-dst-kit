@@ -1,0 +1,208 @@
+# Each block breaks one law; its tests must fail. Run: go run ./internal/tools/mutate
+
+# ---- sim: Rand ----
+
+# [same-seed-same-stream] the stream depends on how many generators were made before
+file: sim/rand.go
+old: func NewRand(seed uint64) *Rand {
+new: var made uint64\nfunc NewRand(seed uint64) *Rand {\n\tmade++\n\tseed ^= made
+run: ./sim TestLaw_SameSeedSameStream
+
+# [seeds-differ] seeding ignores the seed's high bits
+file: sim/rand.go
+old: return &Rand{r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
+new: return &Rand{r: rand.New(rand.NewPCG(seed&0xffffffff, 0x9e3779b97f4a7c15))}
+run: ./sim TestLaw_SeedsDiffer
+
+# [fork-isolates] a fork shares its parent's generator
+file: sim/rand.go
+old: func (r *Rand) Fork() *Rand { return NewRand(r.r.Uint64()) }
+new: func (r *Rand) Fork() *Rand { return r }
+run: ./sim TestLaw_ForkIsolates
+
+# [chance-zero-is-free] Chance(0) consumes a value
+file: sim/rand.go
+old: return p > 0 && r.r.Float64() < p
+new: return r.r.Float64() < p
+run: ./sim TestLaw_ChanceZeroIsFree
+
+# [bounds] Range excludes its upper bound
+file: sim/rand.go
+old: func (r *Rand) Range(lo, hi int) int { return lo + r.r.IntN(hi-lo+1) }
+new: func (r *Rand) Range(lo, hi int) int { return lo + r.r.IntN(hi-lo) }
+run: ./sim TestLaw_Bounds
+
+# [bounds] Exp loses its cap
+file: sim/rand.go
+old: d := math.Min(r.r.ExpFloat64()*span, 100*span)
+new: d := math.Min(r.r.ExpFloat64()*span*1000, 1e18)
+run: ./sim TestLaw_Bounds
+
+# ---- sim: Loop ----
+
+# [time-order] ties broken in reverse scheduling order
+file: sim/loop.go
+old: return q[i].seq < q[j].seq
+new: return q[i].seq > q[j].seq
+run: ./sim TestLaw_TimeOrder
+
+# [no-time-travel] events in the past keep their time
+file: sim/loop.go
+old: 	if t < l.now {
+		t = l.now
+	}
+	l.seq++
+new: 	l.seq++
+run: ./sim TestLaw_NoTimeTravel
+
+# [run-until] RunUntil excludes events exactly at t
+file: sim/loop.go
+old: if l.q.Len() == 0 || l.q[0].at > t {
+new: if l.q.Len() == 0 || l.q[0].at >= t {
+run: ./sim TestLaw_RunUntil
+
+# [run-until] RunUntil doesn't advance an idle clock
+file: sim/loop.go
+old: 	if l.now < t {
+		l.now = t
+	}
+new:
+run: ./sim TestLaw_RunUntil
+
+# [stop-prevents] stopped events still run
+file: sim/loop.go
+old: 		if e.stopped {
+			continue
+		}
+new:
+run: ./sim TestLaw_StopPrevents
+
+# [stop-prevents] Stop reports true after the event ran
+file: sim/loop.go
+old: 	if t.e == nil || t.e.stopped || t.e.fn == nil {
+new: 	if t.e == nil || t.e.stopped {
+run: ./sim TestLaw_StopPrevents
+
+# [fingerprint] the time isn't hashed
+file: sim/loop.go
+old: 	binary.LittleEndian.PutUint64(b[:], uint64(l.now))
+	l.trace.Write(b[:])
+new:
+run: ./sim TestLaw_Fingerprint
+
+# [fingerprint] labels aren't length-prefixed (label/value ambiguity)
+file: sim/loop.go
+old: 	binary.LittleEndian.PutUint64(b[:], uint64(len(label)))
+	l.trace.Write(b[:])
+new:
+run: ./sim TestLaw_Fingerprint
+
+# [fingerprint] payload bytes aren't hashed
+file: sim/loop.go
+old: 	l.trace.Write(p)
+new:
+run: ./sim TestLaw_Fingerprint
+
+# [checkpoints] checkpoints off by one step
+file: sim/loop.go
+old: if l.CheckpointEvery > 0 && l.steps%l.CheckpointEvery == 0 {
+new: if l.CheckpointEvery > 0 && l.steps%l.CheckpointEvery == 1 {
+run: ./sim TestLaw_Checkpoints
+
+# [clock-follows-loop] the clock is frozen at the epoch
+file: sim/loop.go
+old: func (c loopClock) Now() time.Time { return c.epoch.Add(c.l.now) }
+new: func (c loopClock) Now() time.Time { return c.epoch }
+run: ./sim TestLaw_ClockFollowsLoop
+
+# ---- simfs ----
+
+# [read-your-writes] writes don't reach the live view
+file: simfs/fs.go
+old: 	h.ino.live = append(h.ino.live, c...)
+new: 
+run: ./simfs TestContract|TestLaw_CrashKeepsAPrefix
+
+# [crash-keeps-a-prefix] a kinder disk: unsynced data always survives
+file: simfs/fs.go
+old: 	keep := f.rng.Range(0, len(ino.pending))
+new: 	keep := len(ino.pending)
+run: ./simfs TestLaw_CrashExplores
+
+# [crash-keeps-a-prefix] a kinder disk: writes are never torn
+file: simfs/fs.go
+old: if op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
+new: if false && op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
+run: ./simfs TestLaw_CrashExplores
+
+# [crash-keeps-a-prefix] a crash keeps a later operation without an earlier one
+file: simfs/fs.go
+old: 	for _, op := range ino.pending[:keep] {
+new: 	for _, op := range ino.pending[min(1, keep):keep] {
+run: ./simfs TestLaw_CrashKeepsAPrefix
+
+# [crash-keeps-a-prefix] a kinder disk: unsynced directory changes always survive
+file: simfs/fs.go
+old: 	keep := f.rng.Range(0, len(f.pendingDir))
+new: 	keep := len(f.pendingDir)
+run: ./simfs TestLaw_CrashExplores
+
+# [sync-is-durable] Sync doesn't make data durable
+file: simfs/fs.go
+old: func (h *file) sync() {
+	h.ino.durable = slices.Clone(h.ino.live)
+new: func (h *file) sync() {
+run: ./simfs TestLaw_CrashKeepsAPrefix
+
+# [syncdir-is-durable] SyncDir doesn't make directory changes durable
+file: simfs/fs.go
+old: 	for _, op := range f.pendingDir {
+		applyDirOp(f.durable, op)
+	}
+	f.pendingDir = nil
+}
+new: 	f.pendingDir = nil
+}
+run: ./simfs TestLaw_CrashKeepsAPrefix
+
+# [rename-is-atomic] a durable rename leaves the old name behind
+file: simfs/fs.go
+old: 		if dir[op.fromName] == op.ino {
+			delete(dir, op.fromName)
+		}
+new: 
+run: ./simfs TestLaw_CrashKeepsAPrefix
+
+# [handles-go-stale] old handles keep working after a crash
+file: simfs/fs.go
+old: 	if h.gen != h.fs.gen {
+new: 	if false {
+run: ./simfs TestLaw_HandlesGoStale
+
+# [power-loss-changes-nothing] an interrupted write has already reached the page cache
+file: simfs/fs.go
+old: 	h.fs.maybePowerLoss()
+	c := append([]byte{}, p...)
+new: 	h.ino.live = append(h.ino.live, p...)
+	h.fs.maybePowerLoss()
+	c := append([]byte{}, p...)
+run: ./simfs TestLaw_PowerLossChangesNothing
+
+# [crash-is-deterministic] crash outcomes follow map order
+file: simfs/fs.go
+old: 	for _, id := range slices.Sorted(maps.Keys(inodes)) {
+		f.crashInode(inodes[id])
+	}
+new: 	for _, ino := range inodes {
+		f.crashInode(ino)
+	}
+run: ./simfs TestLaw_CrashIsDeterministic
+
+# [no-durability] NoDurability doesn't cover writes
+file: simfs/fs.go
+old: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
+	if h.fs.NoDurability {
+		h.sync()
+	}
+new: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
+run: ./simfs TestLaw_NoDurability

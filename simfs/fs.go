@@ -65,6 +65,9 @@ var ErrPowerLoss = errors.New("simfs: power loss during an I/O call")
 //   - [power-loss-changes-nothing] An injected ErrPowerLoss panic happens
 //     before the interrupted call changes anything. Only the Crash that
 //     follows decides what survives.
+//   - [crash-is-deterministic] The outcome of Crash depends only on the
+//     seed and the operations before it, never on map order or memory
+//     addresses.
 //   - [no-durability] With NoDurability set, every operation is durable as
 //     soon as it returns, so Crash loses nothing.
 type FS struct {

@@ -21,6 +21,8 @@ import (
 // Verified:
 //   - [same-seed-same-stream] Two Rands made from the same seed return the
 //     same sequence of values from the same sequence of calls.
+//   - [seeds-differ] Different seeds give different streams, so a sweep
+//     never re-runs the same scenario under two seed numbers.
 //   - [fork-isolates] What a fork returns depends only on the parent's state
 //     at the Fork call. Drawing from the fork never changes what the parent
 //     returns next.
