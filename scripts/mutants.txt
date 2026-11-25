@@ -483,3 +483,70 @@ file: examples/raftkv/clustersim/checker.go
 old: 	if prev.term != term || prev.sum != sum {
 new: 	if prev.sum != sum {
 run: ./raftkv/clustersim TestLaw_StateMachineSafety
+
+# ---- examples/workerpool ----
+
+# [never-over-limit] the pool starts one job too many
+file: examples/workerpool/pool.go
+old: 	for len(p.running) < p.cfg.Workers && len(p.queue) > 0 {
+new: 	for len(p.running) <= p.cfg.Workers && len(p.queue) > 0 {
+run: ./workerpool TestSimulation
+
+# [work-conserving] a completion doesn't refill the freed slot
+file: examples/workerpool/pool.go
+old: 		p.results = append(p.results, Result{ID: id, Value: value, Err: err, Attempts: attempts})
+	}
+	p.dispatch()
+new: 		p.results = append(p.results, Result{ID: id, Value: value, Err: err, Attempts: attempts})
+	}
+run: ./workerpool TestSimulation
+
+# [every-job-ends-once] a job that runs out of attempts is dropped silently
+file: examples/workerpool/pool.go
+old: 	} else {
+		p.results = append(p.results, Result{ID: id, Value: value, Err: err, Attempts: attempts})
+new: 	} else if err == nil {
+		p.results = append(p.results, Result{ID: id, Value: value, Err: err, Attempts: attempts})
+run: ./workerpool TestSimulation
+
+# [bounded-attempts] one attempt too many
+file: examples/workerpool/pool.go
+old: 	if err != nil && attempts < p.cfg.MaxAttempts {
+new: 	if err != nil && attempts <= p.cfg.MaxAttempts {
+run: ./workerpool TestSimulation
+
+# [bounded-attempts] retries ignore the backoff
+file: examples/workerpool/pool.go
+old: 		if now.Before(r.at) {
+new: 		if false {
+run: ./workerpool TestSimulation
+
+# [full-is-explicit] the limit is off by one
+file: examples/workerpool/pool.go
+old: 	if p.cfg.QueueLimit > 0 && len(p.queue) >= p.cfg.QueueLimit {
+new: 	if p.cfg.QueueLimit > 0 && len(p.queue) > p.cfg.QueueLimit {
+run: ./workerpool TestLaw_FullIsExplicit
+
+# [stray-completions-ignored] a duplicate report ends the job again
+file: examples/workerpool/pool.go
+old: 	j, ok := p.running[id]
+	if !ok {
+		return // not running: a duplicate or late report
+	}
+new: 	j := p.running[id]
+	j.ID = id
+run: ./workerpool TestLaw_StrayCompletionsIgnored|TestSimulation
+
+# [real-parallelism] the executor runs one job at a time
+file: examples/workerpool/run.go
+old: 	for range workers {
+		go func() {
+new: 	for range 1 {
+		go func() {
+run: ./workerpool TestLaw_RealParallelism
+
+# [run-processes-everything] the driver drops a job that didn't fit
+file: examples/workerpool/run.go
+old: 				held = &j
+new: 				_ = j
+run: ./workerpool TestLaw_RunProcessesEverything
