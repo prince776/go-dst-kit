@@ -79,6 +79,16 @@ type ref struct {
 	liveData  map[*refFile]string
 	syncedDir map[string]*refFile
 	pendDir   []refDirOp
+	// ordered is every unsynced operation, data and directory, in issue
+	// order: what an ordered disk writes back first.
+	ordered []ordEntry
+}
+
+// ordEntry is one unsynced operation: a data op on file, or a directory op.
+type ordEntry struct {
+	dir  bool
+	op   fop
+	file *refFile
 }
 
 func newRef() *ref {
@@ -102,14 +112,18 @@ func (r *ref) do(o fop) {
 		r.live[o.name] = f
 		r.liveData[f] = ""
 		r.pendDir = append(r.pendDir, refDirOp{o, f})
+		r.ordered = append(r.ordered, ordEntry{dir: true, op: o, file: f})
 	case opWrite, opTrunc:
 		f := r.live[o.name]
 		f.pending = append(f.pending, o)
+		r.ordered = append(r.ordered, ordEntry{op: o, file: f})
 		r.liveData[f] = applyData(r.liveData[f], o)
 	case opSync:
 		f := r.live[o.name]
 		f.synced, f.pending = r.liveData[f], nil
+		r.ordered = slices.DeleteFunc(r.ordered, func(e ordEntry) bool { return !e.dir && e.file == f })
 	case opSyncDir:
+		r.ordered = slices.DeleteFunc(r.ordered, func(e ordEntry) bool { return e.dir })
 		for _, d := range r.pendDir {
 			applyRefDir(r.syncedDir, d)
 		}
@@ -119,9 +133,11 @@ func (r *ref) do(o fop) {
 		delete(r.live, o.name)
 		r.live[o.to] = f
 		r.pendDir = append(r.pendDir, refDirOp{o, f})
+		r.ordered = append(r.ordered, ordEntry{dir: true, op: o, file: f})
 	case opRemove:
 		delete(r.live, o.name)
 		r.pendDir = append(r.pendDir, refDirOp{o, nil})
+		r.ordered = append(r.ordered, ordEntry{dir: true, op: o})
 	}
 }
 
@@ -184,6 +200,50 @@ func (r *ref) legal() map[string]bool {
 	return out
 }
 
+// legalOrdered lists every legal state after a crash of an ordered disk:
+// the synced state plus one prefix of all unsynced operations in issue
+// order, where the first lost operation, if it's an append of 2+ bytes,
+// may survive as a strict prefix.
+func (r *ref) legalOrdered() map[string]bool {
+	out := map[string]bool{}
+	for k := 0; k <= len(r.ordered); k++ {
+		dir := maps.Clone(r.syncedDir)
+		data := map[*refFile]string{}
+		get := func(f *refFile) string {
+			if s, ok := data[f]; ok {
+				return s
+			}
+			return f.synced
+		}
+		for _, e := range r.ordered[:k] {
+			if e.dir {
+				applyRefDir(dir, refDirOp{e.op, e.file})
+			} else {
+				data[e.file] = applyData(get(e.file), e.op)
+			}
+		}
+		emit := func(torn *refFile, tail string) {
+			var parts []string
+			for _, n := range slices.Sorted(maps.Keys(dir)) {
+				c := get(dir[n])
+				if dir[n] == torn {
+					c += tail
+				}
+				parts = append(parts, n+"="+c)
+			}
+			out[strings.Join(parts, ";")] = true
+		}
+		emit(nil, "")
+		if k < len(r.ordered) && !r.ordered[k].dir && r.ordered[k].op.k == opWrite {
+			d := r.ordered[k].op.data
+			for n := 1; n < len(d); n++ {
+				emit(r.ordered[k].file, d[:n])
+			}
+		}
+	}
+	return out
+}
+
 func render(f *FS) string {
 	var parts []string
 	for _, n := range slices.Sorted(maps.Keys(f.live)) {
@@ -233,9 +293,14 @@ func genOps(r *sim.Rand, n int) []fop {
 // play runs ops against a fresh FS, checking the live view after each
 // one, and returns the FS and the reference model.
 func play(t *testing.T, ops []fop, seed uint64, torn float64) (*FS, *ref, map[string]platform.File) {
+	return playMode(t, ops, seed, torn, false)
+}
+
+func playMode(t *testing.T, ops []fop, seed uint64, torn float64, ordered bool) (*FS, *ref, map[string]platform.File) {
 	t.Helper()
 	f := New(sim.NewRand(seed))
 	f.TornWriteProb = torn
+	f.Ordered = ordered
 	m := newRef()
 	h := map[string]platform.File{}
 	for _, o := range ops {
@@ -330,6 +395,55 @@ func TestLaw_CrashExplores(t *testing.T) {
 	}
 	if checked < 100 {
 		t.Fatalf("only %d sequences small enough to explore", checked)
+	}
+}
+
+// An ordered crash must also be a legal POSIX crash: Ordered only takes
+// outcomes away.
+func TestLaw_OrderedKeepsAGlobalPrefix(t *testing.T) {
+	r := sim.NewRand(43)
+	for i := range 4000 {
+		ops := genOps(r, 1+r.Intn(10))
+		for s := range uint64(4) {
+			f, m, _ := playMode(t, ops, uint64(i)*16+s, 0.5, true)
+			ordered, posix := m.legalOrdered(), m.legal()
+			f.Crash()
+			got := render(f)
+			if !ordered[got] {
+				t.Fatalf("after %v and an ordered crash, state %q isn't a global prefix; legal: %v", ops, got, keys(ordered))
+			}
+			if !posix[got] {
+				t.Fatalf("after %v, ordered outcome %q isn't even legal POSIX", ops, got)
+			}
+		}
+	}
+}
+
+func TestLaw_OrderedExplores(t *testing.T) {
+	r := sim.NewRand(8)
+	checked := 0
+	for range 300 {
+		ops := genOps(r, 1+r.Intn(6))
+		_, m, _ := playMode(t, ops, 0, 0.5, true)
+		legal := m.legalOrdered()
+		checked++
+		seen := map[string]bool{}
+		for s := range uint64(2000) {
+			f, _, _ := playMode(t, ops, s, 0.5, true)
+			f.Crash()
+			seen[render(f)] = true
+			if len(seen) == len(legal) {
+				break
+			}
+		}
+		for o := range legal {
+			if !seen[o] {
+				t.Fatalf("after %v, the legal ordered outcome %q never happened in 2000 seeds (saw %v)", ops, o, keys(seen))
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d sequences explored", checked)
 	}
 }
 

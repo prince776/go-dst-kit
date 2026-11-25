@@ -14,6 +14,11 @@
 // survive power loss now). Crash replaces the live view with a random legal
 // outcome.
 //
+// By default files crash independently: one file's later write may survive
+// while another's earlier write is lost, which POSIX allows. Set Ordered
+// for a disk that writes back in issue order (closer to ext4's default
+// data=ordered journalling); a harness should run both.
+//
 // It does not model bit rot, misdirected writes, latent sector errors, or
 // reordering between I/O calls still in flight (all calls here are
 // synchronous). See docs/fault-model.md.
@@ -65,6 +70,11 @@ var ErrPowerLoss = errors.New("simfs: power loss during an I/O call")
 //     follows decides what survives.
 //   - [crash-is-deterministic] Crash's outcome depends only on the seed and the
 //     operations before it. It never depends on map order or memory addresses.
+//   - [ordered-keeps-a-global-prefix] With Ordered set, Crash keeps one in-order
+//     prefix of all unsynced operations. That spans files and the directory, and
+//     only its first lost append may be torn.
+//   - [ordered-explores] With Ordered set, every outcome that rule allows
+//     happens for some seed.
 //   - [no-durability] With NoDurability set, every operation is durable as
 //     soon as it returns, so Crash loses nothing.
 type FS struct {
@@ -79,6 +89,11 @@ type FS struct {
 	// hides every ordering bug inside one event handler (sending a message
 	// before persisting is the classic one).
 	IOCrashProb float64
+	// Ordered makes Crash keep one prefix of all unsynced operations in
+	// issue order, instead of an independent prefix per file and for the
+	// directory. Real disks with an ordered journal behave like this;
+	// POSIX promises less.
+	Ordered bool
 	// NoDurability makes every operation durable immediately. Use it to
 	// check whether a failure depends on crash semantics.
 	NoDurability bool
@@ -86,7 +101,8 @@ type FS struct {
 	// Crash, with the number of bytes lost and whether an append was torn.
 	OnCrashLoss func(lostBytes int, torn bool)
 
-	gen        int // incremented on crash; older handles are stale
+	gen        int    // incremented on crash; older handles are stale
+	opSeq      uint64 // issue order of unsynced operations, for Ordered
 	nextIno    int
 	live       map[string]*inode
 	durable    map[string]*inode
@@ -101,6 +117,7 @@ type inode struct {
 }
 
 type dataOp struct {
+	seq        uint64
 	appendData []byte // non-nil: an append
 	truncate   int64  // otherwise: truncate to this size
 }
@@ -114,6 +131,7 @@ const (
 )
 
 type dirOp struct {
+	seq      uint64
 	kind     dirKind
 	name     string
 	ino      *inode
@@ -127,6 +145,8 @@ func New(rng *sim.Rand) *FS {
 	return &FS{rng: rng, live: map[string]*inode{}, durable: map[string]*inode{}}
 }
 
+func (f *FS) next() uint64 { f.opSeq++; return f.opSeq }
+
 func (f *FS) maybePowerLoss() {
 	if f.rng.Chance(f.IOCrashProb) {
 		panic(ErrPowerLoss)
@@ -138,7 +158,7 @@ func (f *FS) Create(name string) (platform.File, error) {
 	f.nextIno++
 	ino := &inode{id: f.nextIno, live: []byte{}}
 	f.live[name] = ino
-	f.pendingDir = append(f.pendingDir, dirOp{kind: dirCreate, name: name, ino: ino})
+	f.pendingDir = append(f.pendingDir, dirOp{seq: f.next(), kind: dirCreate, name: name, ino: ino})
 	if f.NoDurability {
 		f.syncDir()
 	}
@@ -174,7 +194,7 @@ func (f *FS) Rename(oldname, newname string) error {
 	}
 	delete(f.live, oldname)
 	f.live[newname] = ino
-	f.pendingDir = append(f.pendingDir, dirOp{kind: dirRename, name: newname, fromName: oldname, ino: ino})
+	f.pendingDir = append(f.pendingDir, dirOp{seq: f.next(), kind: dirRename, name: newname, fromName: oldname, ino: ino})
 	if f.NoDurability {
 		f.syncDir()
 	}
@@ -187,7 +207,7 @@ func (f *FS) Remove(name string) error {
 		return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrNotExist}
 	}
 	delete(f.live, name)
-	f.pendingDir = append(f.pendingDir, dirOp{kind: dirRemove, name: name})
+	f.pendingDir = append(f.pendingDir, dirOp{seq: f.next(), kind: dirRemove, name: name})
 	if f.NoDurability {
 		f.syncDir()
 	}
@@ -243,23 +263,64 @@ func (f *FS) Crash() {
 			inodes[op.ino.id] = op.ino
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(inodes)) {
-		f.crashInode(inodes[id])
+	ids := slices.Sorted(maps.Keys(inodes))
+	// keep[id] is how many of an inode's pending operations survive; torn
+	// says which inode's first lost append may be torn (-1: any of them).
+	keep := map[int]int{}
+	dirKeep, torn := 0, -1
+	if f.Ordered {
+		// One cut through all unsynced operations in issue order.
+		var seqs []uint64
+		for _, id := range ids {
+			for _, op := range inodes[id].pending {
+				seqs = append(seqs, op.seq)
+			}
+		}
+		for _, op := range f.pendingDir {
+			seqs = append(seqs, op.seq)
+		}
+		slices.Sort(seqs)
+		k := f.rng.Range(0, len(seqs))
+		cut := uint64(1<<64 - 1)
+		if k < len(seqs) {
+			cut = seqs[k] // the first lost operation
+		}
+		torn = 0 // no inode, unless the first lost op is an append
+		for _, id := range ids {
+			for _, op := range inodes[id].pending {
+				if op.seq < cut {
+					keep[id]++
+				} else if op.seq == cut {
+					torn = id
+				}
+			}
+		}
+		for _, op := range f.pendingDir {
+			if op.seq < cut {
+				dirKeep++
+			}
+		}
+	} else {
+		for _, id := range ids {
+			keep[id] = f.rng.Range(0, len(inodes[id].pending))
+		}
+		dirKeep = f.rng.Range(0, len(f.pendingDir))
 	}
-	keep := f.rng.Range(0, len(f.pendingDir))
-	for _, op := range f.pendingDir[:keep] {
+	for _, id := range ids {
+		f.crashInode(inodes[id], keep[id], torn == -1 || torn == id)
+	}
+	for _, op := range f.pendingDir[:dirKeep] {
 		applyDirOp(f.durable, op)
 	}
 	f.pendingDir = nil
 	f.live = maps.Clone(f.durable)
 }
 
-func (f *FS) crashInode(ino *inode) {
+func (f *FS) crashInode(ino *inode, keep int, mayTear bool) {
 	if len(ino.pending) == 0 {
 		ino.live = slices.Clone(ino.durable)
 		return
 	}
-	keep := f.rng.Range(0, len(ino.pending))
 	data := slices.Clone(ino.durable)
 	for _, op := range ino.pending[:keep] {
 		data = applyDataOp(data, op)
@@ -267,7 +328,7 @@ func (f *FS) crashInode(ino *inode) {
 	lost, torn := 0, false
 	if keep < len(ino.pending) {
 		op := ino.pending[keep]
-		if op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
+		if mayTear && op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
 			n := f.rng.Range(1, len(op.appendData)-1)
 			data = append(data, op.appendData[:n]...)
 			torn = true
@@ -318,7 +379,7 @@ func (h *file) Write(p []byte) (int, error) {
 	h.fs.maybePowerLoss()
 	c := append([]byte{}, p...)
 	h.ino.live = append(h.ino.live, c...)
-	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
+	h.ino.pending = append(h.ino.pending, dataOp{seq: h.fs.next(), appendData: c})
 	if h.fs.NoDurability {
 		h.sync()
 	}
@@ -333,7 +394,7 @@ func (h *file) Truncate(size int64) error {
 		return &fs.PathError{Op: "truncate", Err: fs.ErrInvalid}
 	}
 	h.ino.live = applyDataOp(slices.Clone(h.ino.live), dataOp{truncate: size})
-	h.ino.pending = append(h.ino.pending, dataOp{truncate: size})
+	h.ino.pending = append(h.ino.pending, dataOp{seq: h.fs.next(), truncate: size})
 	if h.fs.NoDurability {
 		h.sync()
 	}

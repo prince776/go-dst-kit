@@ -106,8 +106,12 @@ func New(seed uint64, opts *Options) *Sim {
 		fs := simfs.New(fsRng.Fork())
 		fs.TornWriteProb = o.TornWriteProb
 		fs.IOCrashProb = o.IOCrashProb
+		fs.Ordered = o.OrderedDisk
 		fs.OnCrashLoss = func(_ int, torn bool) {
 			s.cover("fs.lost_unsynced_writes")
+			if o.OrderedDisk {
+				s.cover("fs.lost_unsynced_writes_ordered")
+			}
 			if torn {
 				s.cover("fs.torn_write")
 			}

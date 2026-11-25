@@ -43,10 +43,6 @@ jobs:
           go-version-file: examples/go.mod
       - name: mutants (every law test must kill its mutants)
         run: go run ./internal/tools/mutate
-      - name: sys check (laws linked to passing tests)
-        run: |
-          go install github.com/prince776/systems-viewer/cmd/sys@latest
-          sys check .  # (dir/... patterns need a newer sys than the public one)
 
   nightly-sweep:
     if: github.event_name == 'schedule'

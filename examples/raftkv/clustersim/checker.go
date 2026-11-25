@@ -64,6 +64,7 @@ var CoverageSites = []string{
 	"nemesis.partition",
 	"nemesis.partition_asymmetric",
 	"fs.lost_unsynced_writes",
+	"fs.lost_unsynced_writes_ordered",
 	"fs.torn_write",
 	"wal.torn_tail_truncated",
 	"recover.from_wal",

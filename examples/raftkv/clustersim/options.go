@@ -38,6 +38,10 @@ type Options struct {
 	Asymmetric      bool
 	TornWriteProb   float64
 	IOCrashProb     float64 // power loss inside a Write/Sync/SyncDir
+	// OrderedDisk makes each node's disk write back in issue order (like
+	// ext4 data=ordered) instead of each file independently (all POSIX
+	// promises). Swarm picks it for about half the seeds, so both run.
+	OrderedDisk bool
 
 	SnapshotEvery  uint64
 	CatchUpEntries uint64
@@ -94,6 +98,7 @@ func Swarm(r *sim.Rand) Options {
 	}
 	// New knobs are drawn last so that existing seeds keep their meaning.
 	o.IOCrashProb = pick(r, 0, float64(r.Range(1, 20))/10000)
+	o.OrderedDisk = r.Bool()
 	return o
 }
 
@@ -117,8 +122,8 @@ func (o Options) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "nodes=%d clients=%d keys=%d\n", o.Nodes, o.Clients, o.Keys)
 	fmt.Fprintf(&b, "net: latency=%v..~%v loss=%.2f dup=%.2f\n", o.Net.MinLatency, o.Net.MeanLatency, o.Net.LossProb, o.Net.DupProb)
-	fmt.Fprintf(&b, "nemesis: crash=%.3f restart=%.2f partition=%.3f heal=%.2f asym=%v torn=%.2f iocrash=%.4f tickjitter=%.2f\n",
-		o.CrashProb, o.RestartProb, o.PartitionProb, o.HealProb, o.Asymmetric, o.TornWriteProb, o.IOCrashProb, o.TickJitter)
+	fmt.Fprintf(&b, "nemesis: crash=%.3f restart=%.2f partition=%.3f heal=%.2f asym=%v torn=%.2f iocrash=%.4f ordered=%v tickjitter=%.2f\n",
+		o.CrashProb, o.RestartProb, o.PartitionProb, o.HealProb, o.Asymmetric, o.TornWriteProb, o.IOCrashProb, o.OrderedDisk, o.TickJitter)
 	fmt.Fprintf(&b, "raft: snapEvery=%d catchup=%d maxMsg=%d inflight=%d prevote=%v checkquorum=%v\n",
 		o.SnapshotEvery, o.CatchUpEntries, o.MaxSizePerMsg, o.MaxInflight, o.PreVote, o.CheckQuorum)
 	fmt.Fprintf(&b, "workload: timeout=%v think=%v reads=%.2f safety=%v liveness=%v\n",

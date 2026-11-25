@@ -2,8 +2,12 @@ package workerpool
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrClosed is returned by Runner.Submit after the runner has stopped.
+var ErrClosed = errors.New("workerpool: runner stopped")
 
 // Completion is one attempt's outcome, reported by an executor.
 type Completion struct {
@@ -16,8 +20,8 @@ type Completion struct {
 // whose Workers equals the executor's workers: the pool never starts more
 // jobs than that, so Start never blocks.
 //
-// This is the only concurrent code in the package, and it holds no pool
-// state: each goroutine computes and reports.
+// This is the only concurrent code in the package besides Runner's loop,
+// and it holds no pool state: each goroutine computes and reports.
 //
 // Verified:
 //   - [real-parallelism] With n workers, n jobs run their work at the same
@@ -51,50 +55,82 @@ func (e *GoExecutor) Done() <-chan Completion { return e.done }
 // Close stops the workers once they finish their current jobs.
 func (e *GoExecutor) Close() { close(e.work) }
 
-// Run is the production driver: the one goroutine that owns p. It submits
-// jobs from in (holding one back while the queue is full), applies
-// completions, ticks every tick, and sends results to out, until ctx is
-// done.
+// Runner is the production pool: the state machine, an executor of real
+// goroutines, and the one goroutine that owns the pool. Its API is ordinary
+// blocking Go.
 //
 // Verified:
-//   - [run-processes-everything] Every job sent to in is processed and its
-//     Result delivered on out, with real goroutines doing the work.
-func Run(ctx context.Context, p *Pool, in <-chan Job, done <-chan Completion, tick time.Duration, out chan<- Result) {
+//   - [submit-blocks-until-accepted] Submit blocks while the pool is at
+//     Capacity. It returns nil once the job is accepted, or ctx's error if ctx
+//     ends first.
+//   - [run-processes-everything] Every submitted job is processed and its
+//     Result delivered on Results, with real goroutines doing the work.
+type Runner struct {
+	in      chan Job
+	out     chan Result
+	stopped chan struct{}
+}
+
+// Start runs a pool with cfg.Workers goroutines running process, until ctx
+// ends. Results must be read: undelivered results count against Capacity,
+// so a consumer that stops reading eventually blocks producers too.
+func Start(ctx context.Context, cfg Config, process func(Job) ([]byte, error), tick time.Duration) *Runner {
+	exec := NewGoExecutor(cfg.Workers, process)
+	p := New(cfg, exec)
+	r := &Runner{in: make(chan Job), out: make(chan Result), stopped: make(chan struct{})}
+	go r.loop(ctx, p, exec, tick)
+	return r
+}
+
+// Submit hands j to the pool, blocking while it is full.
+func (r *Runner) Submit(ctx context.Context, j Job) error {
+	select {
+	case r.in <- j:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.stopped:
+		return ErrClosed
+	}
+}
+
+// Results delivers each job's final Result.
+func (r *Runner) Results() <-chan Result { return r.out }
+
+func (r *Runner) loop(ctx context.Context, p *Pool, exec *GoExecutor, tick time.Duration) {
+	defer close(r.stopped)
+	defer exec.Close()
 	t := time.NewTicker(tick)
 	defer t.Stop()
-	var pending []Result
-	var held *Job
+	var pending []Result // taken from the pool, not yet delivered
 	for {
-		var outc chan<- Result
+		// The ordinary Go idiom for backpressure: a nil channel disables
+		// its case, so Submit callers block while the pool is full.
+		in := r.in
+		if !p.CanAccept() {
+			in = nil
+		}
+		var out chan<- Result
 		var next Result
 		if len(pending) > 0 {
-			outc, next = out, pending[0]
-		}
-		inc := in
-		if held != nil {
-			inc = nil // don't take more until the held job fits
+			out, next = r.out, pending[0]
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case j, ok := <-inc:
-			if !ok {
-				in = nil
-				continue
-			}
-			if err := p.Submit(j); err == ErrFull {
-				held = &j
-			}
-		case c := <-done:
+		case j := <-in:
+			p.Submit(j)
+		case c := <-exec.Done():
 			p.Complete(c.ID, c.Value, c.Err, time.Now())
 		case now := <-t.C:
 			p.Tick(now)
-		case outc <- next:
+		case out <- next:
 			pending = pending[1:]
 		}
-		if held != nil && p.Submit(*held) == nil {
-			held = nil
+		// Take more results only once these are delivered, so untaken
+		// results keep counting against Capacity.
+		if len(pending) == 0 {
+			pending = p.TakeResults()
 		}
-		pending = append(pending, p.TakeResults()...)
 	}
 }

@@ -178,7 +178,8 @@ returns at once, and finishing is an event that comes back later.
 ```go
 type Executor interface{ Start(j Job) } // returns at once; outcome via Complete
 
-func (p *Pool) Submit(j Job) error                                  // ErrFull instead of blocking
+func (p *Pool) CanAccept() bool                                      // room under Capacity?
+func (p *Pool) Submit(j Job)                                         // only when CanAccept; panics otherwise
 func (p *Pool) Complete(id JobID, v []byte, err error, now time.Time) // "a worker finished"
 func (p *Pool) Tick(now time.Time)                                   // releases retries whose backoff passed
 ```
@@ -188,29 +189,70 @@ func (p *Pool) Tick(now time.Time)                                   // releases
 | `go p.worker()` × N | `Workers` and a `running` set |
 | a worker blocked in `process(j)` | an entry in `running`, waiting for `Complete` |
 | `time.Sleep(backoff)` | a retry record with a due time, released by `Tick` |
-| `p.jobs <- j` blocking when full | `Submit` returns `ErrFull` |
+| `p.jobs <- j` blocking when full | the driver stops reading new jobs while `!CanAccept()` |
 | `p.results <- r` | a `Result`, taken by the driver |
 
-The deadlock can't happen, because nothing blocks. What used to be hidden
-becomes explicit: when a retry comes due and the queue is full, does it
-wait, jump the queue or get dropped? That's a decision someone should own,
-and the structure makes you write it down.
+### One bound, so nothing inside can overflow
+
+The deadlock came from a retry needing room in a queue that was already
+full. The fix is TigerBeetle's: size things so overflow can't happen, then
+assert it. `Capacity` bounds every job accepted and not yet collected
+(queued, running, waiting to retry, or finished with the result not yet
+taken). A retry was counted when its job was accepted, so re-queuing it
+never needs new room. A slow consumer holds results, which hold
+capacity, which slows producers down: backpressure all the way through,
+and bounded memory.
+
+So "full" is never a state the core has to handle. The pool accepts work
+only when `CanAccept()` is true, and `Submit` on a full pool is a bug
+that panics. TigerBeetle does the same: every queue is sized from the
+configuration at startup so it provably can't overflow, assertions check
+it, and the one place where load can still exceed capacity (client
+requests) is bounded at the edge (one request in flight per client) and
+otherwise looks like a lost packet that the client retries.
+
+### Callers keep ordinary Go
+
+None of this reaches callers. `Runner` wraps the pool and gives the usual
+blocking API:
+
+```go
+r := workerpool.Start(ctx, workerpool.Config{Workers: 8, Capacity: 64, MaxAttempts: 3}, process, 10*time.Millisecond)
+err := r.Submit(ctx, job) // blocks while the pool is full, like a channel send
+res := <-r.Results()
+```
+
+Inside, its loop uses the standard idiom for backpressure, a nil channel
+that disables a `select` case:
+
+```go
+in := r.in
+if !p.CanAccept() {
+	in = nil // Submit callers block until a completion frees room
+}
+select {
+case j := <-in:                 p.Submit(j)
+case c := <-exec.Done():        p.Complete(c.ID, c.Value, c.Err, time.Now())
+case now := <-ticker.C:         p.Tick(now)
+case out <- next:               pending = pending[1:]
+}
+```
+
+The core reads differently from straight-line goroutine code; that is the
+cost of this approach, and the reason to convert only components where
+timing bugs are expensive. The edge, where most code lives, stays
+ordinary Go.
 
 ### Eight real workers in production
 
-```go
-exec := workerpool.NewGoExecutor(8, process) // 8 goroutines doing the work
-pool := workerpool.New(workerpool.Config{Workers: 8, QueueLimit: 64, MaxAttempts: 3}, exec)
-go workerpool.Run(ctx, pool, in, exec.Done(), 10*time.Millisecond, out)
-```
-
-`process` runs on 8 goroutines, in parallel, as before. The pool never
+`Start` creates a `GoExecutor` with `Workers` goroutines, so `process`
+runs on 8 goroutines, in parallel, as before. The pool never
 starts more than `Workers` jobs, so `Start` never blocks, and each
 completion frees a slot that is refilled at once: all 8 stay busy while
 work is queued.
 
 ```
-                one goroutine (Run)               8 goroutines (GoExecutor)
+                one goroutine (Runner)            8 goroutines (GoExecutor)
   submit ──► ┌───────────────────────────┐ Start ┌──────────────────────────┐
              │ Pool: queue, running (≤8),│ ────► │ process(j) process(j) ×8 │
   tick   ──► │ retries                   │ ◄──── │ (the real, slow work)    │
@@ -246,7 +288,9 @@ func (e *simExecutor) Start(j Job) {
 The 8 workers still exist as 8 slots, up to 8 jobs overlapping in
 simulated time, finishing in any order: job 5 before job 2, three at the
 same instant. The seed decides durations, failures, retry timing, producer
-bursts and duplicate reports, so a sweep of seeds explores those orders
+bursts, how fast the consumer collects results, and duplicate reports. The
+simulated producer waits whenever `CanAccept` is false, as a goroutine
+blocked in `Submit` would, so a sweep of seeds explores those orders
 and checks the pool's laws after every event. What it can't test is a data
 race inside `process` or the executor; keep those small and generic and
 test them with `-race` (`TestLaw_RealParallelism`,

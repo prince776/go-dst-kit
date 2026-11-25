@@ -16,10 +16,16 @@
 //     seed decides durations, failures and the order jobs finish in.
 //   - Waiting is data: a retry is a record with a due time, released by
 //     Tick. Nothing sleeps.
-//   - A full queue is an answer (ErrFull), not a blocked send, so the pool
-//     can't deadlock on its own channels.
+//   - One bound covers everything, as in TigerBeetle: Capacity limits jobs
+//     accepted and not yet collected (queued, running, waiting to retry, or
+//     finished with the result not yet taken). A retry was counted when its
+//     job was accepted, so nothing inside the pool can overflow, and a full
+//     pool is a precondition the caller checks (CanAccept), not an error.
 //
-// Only one goroutine may call a Pool's methods (Run does that in
+// Callers don't see any of this: Runner gives them a blocking
+// Submit(ctx, job), like sending on a channel.
+//
+// Only one goroutine may call a Pool's methods (Runner does that in
 // production). Workers never touch pool state: they compute and return.
 //
 // Verified:
@@ -30,23 +36,23 @@
 //     once it succeeds or runs out of attempts.
 //   - [bounded-attempts] A job is started at most MaxAttempts times. A
 //     failed attempt is retried no sooner than Backoff(attempt) later.
-//   - [full-is-explicit] Submit never blocks. With QueueLimit jobs waiting it
-//     returns ErrFull and accepts nothing.
+//   - [capacity-bounds-everything] Jobs accepted and not yet collected never
+//     exceed Capacity. That counts queued, running and retrying jobs and
+//     untaken results.
+//   - [submit-needs-room] Submit panics, changing nothing, when CanAccept is
+//     false. Overflow is a caller bug, as in TigerBeetle, not a state to
+//     handle.
 //   - [stray-completions-ignored] A completion for a job that isn't running
 //     (a duplicate or late report) changes nothing.
 //
-// Children: Pool, Config, Executor, GoExecutor, Run
+// Children: Pool, Config, Executor, GoExecutor, Runner
 // Depends on: none
 package workerpool
 
 import (
-	"errors"
 	"fmt"
 	"time"
 )
-
-// ErrFull is returned by Submit when the queue is at its limit.
-var ErrFull = errors.New("workerpool: queue full")
 
 // JobID identifies a job. IDs must be unique among jobs in the pool.
 type JobID uint64
@@ -76,8 +82,10 @@ type Executor interface {
 
 // Config sizes the pool.
 type Config struct {
-	Workers     int // jobs running at once; must be > 0
-	QueueLimit  int // jobs waiting to start (not counting retries); 0 means unlimited
+	Workers int // jobs running at once; must be > 0
+	// Capacity is how many jobs may be accepted and not yet collected; it
+	// must be at least Workers.
+	Capacity    int
 	MaxAttempts int // tries per job; 0 means 1
 	// Backoff is the delay before attempt n+1 after attempt n failed. Nil
 	// means no delay.
@@ -101,8 +109,8 @@ type Pool struct {
 
 // New returns an empty pool that starts jobs on exec.
 func New(cfg Config, exec Executor) *Pool {
-	if cfg.Workers <= 0 {
-		panic(fmt.Sprintf("workerpool: Workers = %d, must be > 0", cfg.Workers))
+	if cfg.Workers <= 0 || cfg.Capacity < cfg.Workers {
+		panic(fmt.Sprintf("workerpool: Workers = %d, Capacity = %d; need 0 < Workers <= Capacity", cfg.Workers, cfg.Capacity))
 	}
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = 1
@@ -110,17 +118,19 @@ func New(cfg Config, exec Executor) *Pool {
 	return &Pool{cfg: cfg, exec: exec, running: map[JobID]Job{}}
 }
 
-// Submit queues a job. It never blocks: if QueueLimit jobs are already
-// waiting it returns ErrFull, and the caller decides what to do (back off,
-// shed load).
-func (p *Pool) Submit(j Job) error {
-	if p.cfg.QueueLimit > 0 && len(p.queue) >= p.cfg.QueueLimit {
-		return ErrFull
+// CanAccept reports whether Submit may be called.
+func (p *Pool) CanAccept() bool { return p.InFlight() < p.cfg.Capacity }
+
+// Submit accepts a job. The caller must check CanAccept first: submitting
+// to a full pool is a bug, and Submit panics.
+func (p *Pool) Submit(j Job) {
+	if !p.CanAccept() {
+		panic(fmt.Sprintf("workerpool: Submit(%d) with %d of %d in flight; check CanAccept", j.ID, p.InFlight(), p.cfg.Capacity))
 	}
 	j.Attempt = 0
 	p.queue = append(p.queue, j)
 	p.dispatch()
-	return nil
+	p.assert()
 }
 
 // Complete reports that a running job's attempt finished. A failed attempt
@@ -144,6 +154,7 @@ func (p *Pool) Complete(id JobID, value []byte, err error, now time.Time) {
 		p.results = append(p.results, Result{ID: id, Value: value, Err: err, Attempts: attempts})
 	}
 	p.dispatch()
+	p.assert()
 }
 
 // Tick tells the pool the time. Retries whose backoff has passed rejoin
@@ -159,6 +170,7 @@ func (p *Pool) Tick(now time.Time) {
 	}
 	p.retries = keep
 	p.dispatch()
+	p.assert()
 }
 
 // dispatch fills free slots from the queue, oldest first.
@@ -171,7 +183,16 @@ func (p *Pool) dispatch() {
 	}
 }
 
-// TakeResults returns the results produced since the last call.
+// assert checks the pool's invariants after every change (TigerStyle: the
+// checks stay on in production; they cost a few comparisons).
+func (p *Pool) assert() {
+	if p.InFlight() > p.cfg.Capacity || len(p.running) > p.cfg.Workers {
+		panic(fmt.Sprintf("workerpool: %d in flight (capacity %d), %d running (workers %d)", p.InFlight(), p.cfg.Capacity, len(p.running), p.cfg.Workers))
+	}
+}
+
+// TakeResults returns the results produced since the last call, which
+// frees their capacity.
 func (p *Pool) TakeResults() []Result {
 	r := p.results
 	p.results = nil
@@ -183,5 +204,10 @@ func (p *Pool) Running() int  { return len(p.running) }
 func (p *Pool) Queued() int   { return len(p.queue) }
 func (p *Pool) Retrying() int { return len(p.retries) }
 
-// Idle reports whether no job is queued, running or waiting to retry.
-func (p *Pool) Idle() bool { return len(p.queue) == 0 && len(p.running) == 0 && len(p.retries) == 0 }
+// InFlight counts jobs accepted and not yet collected.
+func (p *Pool) InFlight() int {
+	return len(p.queue) + len(p.running) + len(p.retries) + len(p.results)
+}
+
+// Idle reports whether nothing is in flight.
+func (p *Pool) Idle() bool { return p.InFlight() == 0 }

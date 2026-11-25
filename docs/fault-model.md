@@ -17,10 +17,19 @@ and page cache may not do, and it does everything they may do.
 | lose power inside an I/O call | with `IOCrashProb`, `Write`, `Sync` or `SyncDir` panics with `ErrPowerLoss` before taking effect; the harness then calls `Crash` |
 | invalidate open files | handles opened before a crash return `ErrStale` |
 
-Files are independent: one file's later write can survive while another's
-earlier write is lost, as on a real filesystem.
+By default files are independent: one file's later write can survive
+while another's earlier write is lost. POSIX allows that, and some real
+setups do it (ext4 with `data=writeback`, XFS, many network filesystems).
 
-`simfs` is checked against an independent model of these rules in both
+With `Ordered` set, the disk writes back in issue order, like ext4's
+default `data=ordered` journalling: a crash keeps one prefix of all unsynced
+operations, across files and the directory, and only the first lost append
+may be torn. Ordered outcomes are a subset of the default ones. A harness
+should run both: the default finds code that relies on ordering POSIX
+doesn't promise, and the ordered mode keeps the common real case from
+being drowned out by rarer ones. `clustersim` picks one per seed.
+
+`simfs` is checked against an independent model of each mode in both
 directions: every crash outcome is legal, and every legal outcome happens
 for some seed. A fake that never loses data would pass the first check and
 fail the second.

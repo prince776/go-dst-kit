@@ -125,13 +125,13 @@ run: ./simfs TestContract|TestLaw_CrashKeepsAPrefix
 
 # [crash-keeps-a-prefix] a kinder disk: unsynced data always survives
 file: simfs/fs.go
-old: 	keep := f.rng.Range(0, len(ino.pending))
-new: 	keep := len(ino.pending)
+old: 			keep[id] = f.rng.Range(0, len(inodes[id].pending))
+new: 			keep[id] = len(inodes[id].pending)
 run: ./simfs TestLaw_CrashExplores
 
 # [crash-keeps-a-prefix] a kinder disk: writes are never torn
 file: simfs/fs.go
-old: if op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
+old: if mayTear && op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
 new: if false && op.appendData != nil && len(op.appendData) > 1 && f.rng.Chance(f.TornWriteProb) {
 run: ./simfs TestLaw_CrashExplores
 
@@ -143,8 +143,8 @@ run: ./simfs TestLaw_CrashKeepsAPrefix
 
 # [crash-keeps-a-prefix] a kinder disk: unsynced directory changes always survive
 file: simfs/fs.go
-old: 	keep := f.rng.Range(0, len(f.pendingDir))
-new: 	keep := len(f.pendingDir)
+old: 		dirKeep = f.rng.Range(0, len(f.pendingDir))
+new: 		dirKeep = len(f.pendingDir)
 run: ./simfs TestLaw_CrashExplores
 
 # [sync-is-durable] Sync doesn't make data durable
@@ -190,21 +190,19 @@ run: ./simfs TestLaw_PowerLossChangesNothing
 
 # [crash-is-deterministic] crash outcomes follow map order
 file: simfs/fs.go
-old: 	for _, id := range slices.Sorted(maps.Keys(inodes)) {
-		f.crashInode(inodes[id])
-	}
-new: 	for _, ino := range inodes {
-		f.crashInode(ino)
-	}
+old: 		for _, id := range ids {
+			keep[id] = f.rng.Range(0, len(inodes[id].pending))
+new: 		for id := range inodes {
+			keep[id] = f.rng.Range(0, len(inodes[id].pending))
 run: ./simfs TestLaw_CrashIsDeterministic
 
 # [no-durability] NoDurability doesn't cover writes
 file: simfs/fs.go
-old: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
+old: 	h.ino.pending = append(h.ino.pending, dataOp{seq: h.fs.next(), appendData: c})
 	if h.fs.NoDurability {
 		h.sync()
 	}
-new: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
+new: 	h.ino.pending = append(h.ino.pending, dataOp{seq: h.fs.next(), appendData: c})
 run: ./simfs TestLaw_NoDurability
 
 # ---- simnet ----
@@ -521,11 +519,31 @@ old: 		if now.Before(r.at) {
 new: 		if false {
 run: ./workerpool TestSimulation
 
-# [full-is-explicit] the limit is off by one
+# [capacity-bounds-everything] retries aren't counted (the old design)
 file: examples/workerpool/pool.go
-old: 	if p.cfg.QueueLimit > 0 && len(p.queue) >= p.cfg.QueueLimit {
-new: 	if p.cfg.QueueLimit > 0 && len(p.queue) > p.cfg.QueueLimit {
-run: ./workerpool TestLaw_FullIsExplicit
+old: 	return len(p.queue) + len(p.running) + len(p.retries) + len(p.results)
+new: 	return len(p.queue) + len(p.running) + len(p.results)
+run: ./workerpool TestSimulation
+
+# [capacity-bounds-everything] one job over capacity is accepted
+file: examples/workerpool/pool.go
+old: func (p *Pool) CanAccept() bool { return p.InFlight() < p.cfg.Capacity }
+new: func (p *Pool) CanAccept() bool { return p.InFlight() <= p.cfg.Capacity }
+run: ./workerpool TestSimulation|TestLaw_SubmitNeedsRoom
+
+# [capacity-bounds-everything] untaken results don't count
+file: examples/workerpool/pool.go
+old: 	return len(p.queue) + len(p.running) + len(p.retries) + len(p.results)
+new: 	return len(p.queue) + len(p.running) + len(p.retries)
+run: ./workerpool TestLaw_SubmitNeedsRoom
+
+# [submit-needs-room] a full pool silently accepts
+file: examples/workerpool/pool.go
+old: 	if !p.CanAccept() {
+		panic(
+new: 	if false {
+		panic(
+run: ./workerpool TestLaw_SubmitNeedsRoom
 
 # [stray-completions-ignored] a duplicate report ends the job again
 file: examples/workerpool/pool.go
@@ -545,8 +563,46 @@ new: 	for range 1 {
 		go func() {
 run: ./workerpool TestLaw_RealParallelism
 
-# [run-processes-everything] the driver drops a job that didn't fit
+# [submit-blocks-until-accepted] Submit gives up silently when ctx ends
 file: examples/workerpool/run.go
-old: 				held = &j
-new: 				_ = j
+old: 	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.stopped:
+new: 	case <-ctx.Done():
+		return nil
+	case <-r.stopped:
+run: ./workerpool TestLaw_SubmitBlocksUntilAccepted
+
+# [run-processes-everything] the runner loses results
+file: examples/workerpool/run.go
+old: 			pending = p.TakeResults()
+new: 			p.TakeResults()
 run: ./workerpool TestLaw_RunProcessesEverything
+
+# [ordered-keeps-a-global-prefix] Ordered is ignored: files crash independently
+file: simfs/fs.go
+old: 	if f.Ordered {
+new: 	if false {
+run: ./simfs TestLaw_OrderedKeepsAGlobalPrefix
+
+# [ordered-keeps-a-global-prefix] any file's first lost append may tear, not only the cut's
+file: simfs/fs.go
+old: 		torn = 0 // no inode, unless the first lost op is an append
+new: 		torn = -1
+run: ./simfs TestLaw_OrderedKeepsAGlobalPrefix
+
+# [ordered-explores] an ordered crash never keeps every unsynced operation
+file: simfs/fs.go
+old: 		k := f.rng.Range(0, len(seqs))
+new: 		k := f.rng.Range(0, max(0, len(seqs)-1))
+run: ./simfs TestLaw_OrderedExplores
+
+# [ordered-explores] an ordered crash never loses a directory change
+file: simfs/fs.go
+old: 		for _, op := range f.pendingDir {
+			if op.seq < cut {
+				dirKeep++
+new: 		for range f.pendingDir {
+			if true {
+				dirKeep++
+run: ./simfs TestLaw_OrderedExplores
