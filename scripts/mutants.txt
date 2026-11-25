@@ -206,3 +206,170 @@ old: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
 	}
 new: 	h.ino.pending = append(h.ino.pending, dataOp{appendData: c})
 run: ./simfs TestLaw_NoDurability
+
+# ---- simnet ----
+
+# [delivers-a-copy] the network delivers the sender's buffer
+file: simnet/net.go
+old: 		c := slices.Clone(p)
+new: 		c := p
+run: ./simnet TestLaw_DeliversACopy
+
+# [latency-bounds] latency ignores MinLatency
+file: simnet/net.go
+old: 		d := nw.rng.Exp(nw.Opts.MinLatency, nw.Opts.MeanLatency)
+new: 		d := nw.rng.Exp(0, nw.Opts.MeanLatency)
+run: ./simnet TestLaw_LatencyBounds
+
+# [partition-drops] packets in flight cross a new partition
+file: simnet/net.go
+old: 			if nw.blocked[from][to] {
+				nw.Dropped++
+				return
+			}
+			nw.Delivered++
+new: 			nw.Delivered++
+run: ./simnet TestLaw_PartitionDrops
+
+# [partition-drops] asymmetric partitions block both directions
+file: simnet/net.go
+old: if in[i] != in[j] && (in[i] || symmetric) {
+new: if in[i] != in[j] {
+run: ./simnet TestLaw_PartitionDrops
+
+# [heal-restores] Heal leaves single blocked links
+file: simnet/net.go
+old: 	for i := range nw.blocked {
+		clear(nw.blocked[i])
+	}
+new: 	for i := range nw.blocked {
+		for j := range nw.blocked[i] {
+			if i < j {
+				nw.blocked[i][j] = false
+			}
+		}
+	}
+run: ./simnet TestLaw_HealRestores
+
+# [no-faults-no-loss] duplication happens with DupProb 0
+file: simnet/net.go
+old: 	if nw.rng.Chance(nw.Opts.DupProb) {
+new: 	if nw.rng.Chance(nw.Opts.DupProb + 0.01) {
+run: ./simnet TestLaw_NoFaultsNoLoss
+
+# ---- check ----
+
+# [matches-brute-force] touching intervals are treated as ordered (returns before calls at equal times)
+file: check/linearizability.go
+old: 		if a.call != b.call {
+			if a.call {
+				return -1
+			}
+			return 1
+		}
+new: 		if a.call != b.call {
+			if a.call {
+				return 1
+			}
+			return -1
+		}
+run: ./check TestLaw_MatchesBruteForce
+
+# [matches-brute-force] memoization ignores the state (prunes real solutions)
+file: check/linearizability.go
+old: 			if c.state == s && c.lin.equal(b) {
+new: 			if c.lin.equal(b) {
+run: ./check TestLaw_MatchesBruteForce|TestLaw_AcceptsRealExecutions
+
+# [matches-brute-force] backtracking forgets to restore the state
+file: check/linearizability.go
+old: 		state = f.state
+		lin.clear(f.n.op)
+new: 		lin.clear(f.n.op)
+run: ./check TestLaw_MatchesBruteForce|TestLaw_AcceptsRealExecutions
+
+# [matches-brute-force] after backtracking, the search restarts from the head (skips nothing, but loops/over-rejects)
+file: check/linearizability.go
+old: 		entry = f.n.next
+	}
+new: 		entry = head.next
+	}
+run: ./check TestLaw_MatchesBruteForce
+
+# [accepts-real-executions] unknown operations must still return
+file: check/linearizability.go
+old: 			ret = time.Duration(1<<63 - 1)
+new: 			ret = op.Call
+run: ./check TestLaw_AcceptsRealExecutions
+
+# [partitions-independently] only the first partition is checked
+file: check/linearizability.go
+old: 		r := checkPartition(m, parts[k], opts.MaxSteps)
+new: 		if k != keys[0] {
+			continue
+		}
+		r := checkPartition(m, parts[k], opts.MaxSteps)
+run: ./check TestLaw_PartitionsIndependently
+
+# [budget-is-deterministic] the budget is ignored
+file: check/linearizability.go
+old: 		if steps > maxSteps {
+new: 		if steps > maxSteps*1000000 {
+run: ./check TestLaw_BudgetIsDeterministic
+
+# [kv-semantics] a get after a delete may see the deleted value
+file: check/kv.go
+old: 			case KVDelete:
+				return true, KVState{}
+new: 			case KVDelete:
+				return true, s
+run: ./check TestLaw_KvSemantics
+
+# [kv-semantics] a get's value isn't compared
+file: check/kv.go
+old: return out.Found == s.Found && (!s.Found || out.Value == s.Value), s
+new: return out.Found == s.Found, s
+run: ./check TestLaw_KvSemantics|TestLaw_MatchesBruteForce
+
+# [kv-unknown-gets-are-free] unknown gets are judged
+file: check/kv.go
+old: 				if !known {
+					return true, s
+				}
+new: 
+run: ./check TestLaw_KvUnknownGetsAreFree
+
+# [first-ending-wins] a late reply overwrites an abandoned operation
+file: check/history.go
+old: func (h *History[I, O]) Return(id int, out O, at time.Duration) bool {
+	if h.state[id] != opOpen {
+new: func (h *History[I, O]) Return(id int, out O, at time.Duration) bool {
+	if h.state[id] == opReturned || h.state[id] == opFailed {
+run: ./check TestLaw_FirstEndingWins
+
+# [unfinished-is-unknown] unfinished operations look completed
+file: check/history.go
+old: 		case opOpen, opAbandoned:
+new: 		case opAbandoned:
+run: ./check TestLaw_UnfinishedIsUnknown
+
+# [failed-is-absent] failed operations stay in the history
+file: check/history.go
+old: 		case opFailed:
+			continue
+new: 		case opFailed:
+run: ./check TestLaw_FailedIsAbsent
+
+# [counts] Merge overwrites instead of adding
+file: check/coverage.go
+old: 		c.m[k] += v
+new: 		c.m[k] = v
+run: ./check TestLaw_Counts
+
+# [missing] Missing also lists sites that were hit
+file: check/coverage.go
+old: 		if c.m[s] == 0 {
+			out = append(out, s)
+new: 		if c.m[s] >= 0 {
+			out = append(out, s)
+run: ./check TestLaw_Missing

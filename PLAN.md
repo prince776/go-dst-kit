@@ -66,17 +66,18 @@ go-dst-kit/                       module github.com/prince776/go-dst-kit (Go 1.2
 - [x] 4 planted bugs caught; harness gap (no crash mid-I/O) found and fixed
 
 ### 1. Restructure into the library
-- [~] Layout: two modules, packages as above, LICENSE
-- [ ] `platform` (+ Clock), `osplatform`
-- [ ] `sim` (loop with cancellable timers, rand), `simfs`, `simnet` (endpoint as `platform.Transport`)
-- [ ] `check`: own linearizability checker, KV model, history, coverage
-- [ ] `dstkit`: Sweep / Replay / CheckDeterminism
-- [ ] Port raftkv to the library and raft v3.7.0; remove porcupine
-- [ ] Library builds and tests on Go 1.25.0; examples on 1.26
-- [ ] Verify the seed-2891 fix; full sweep green and deterministic
+- [x] Layout: two modules, packages as above, LICENSE
+- [x] `platform` (+ Clock), `osplatform`
+- [x] `sim` (loop with cancellable timers, rand), `simfs`, `simnet` (endpoint as `platform.Transport`)
+- [x] `check`: own linearizability checker, KV model, history, coverage
+- [x] `dstkit`: Sweep / Replay / CheckDeterminism
+- [x] Port raftkv to the library and raft v3.7.0; remove porcupine
+- [x] Library builds and tests on Go 1.25.0; examples on 1.26
+- [x] Full sweep green and deterministic (5000 seeds × 2 runs, 90 simulated hours)
+- [ ] Unit test for the WAL-gap fix (seed 2891) and the commit-to-snapshot fix (seed 1547)
 
 ### 2. Day-0 harness
-- [ ] `git init`, commit per step (local only)
+- [x] `git init`, commit per step (local only)
 - [ ] `CLAUDE.md`: the repo map and rules (no goroutines/clock/os/net in deterministic code; verify on change; `sys check --since`)
 - [ ] CI workflow: vet, tests on 1.25 and 1.26, determinism smoke, example sweep, `sys check`
 - [ ] `.sys/watch` (Prince owns all, depth product)
@@ -93,10 +94,10 @@ go-dst-kit/                       module github.com/prince776/go-dst-kit (Go 1.2
 - [ ] Runnable `Example` functions
 
 ### 4. Verification by return
-- [ ] `simfs` (first: a fake disk more forgiving than a real one makes every test lie). Laws over every short op sequence; contract tests shared with `osplatform`
-- [ ] `sim` loop and rand
-- [ ] `simnet`
-- [ ] `check` linearizability: agrees with brute force on every small history
+- [x] `simfs` (first: a fake disk more forgiving than a real one makes every test lie). Laws over every short op sequence; contract tests shared with `osplatform`
+- [x] `sim` loop and rand
+- [x] `simnet`
+- [~] `check` linearizability: agrees with brute force on 20k random small histories (mutants running)
 - [ ] `dstkit` runner: detects planted nondeterminism
 - [ ] raftkv top layer: the existing oracles, linked as evidence
 - [ ] Mutation pass below the verified layers (`Covered:` notes)
@@ -122,3 +123,4 @@ go-dst-kit/                       module github.com/prince776/go-dst-kit (Go 1.2
 ## Checkpoints
 
 - **2026-11-25 (1):** plan written. Repo renamed to `go-dst-kit` and split into library + examples; etcd raft v3.7.0 vendored with the patch. Writing the library packages next.
+- **2026-11-25 (2):** library restructured and building on Go 1.25.0 with zero deps; examples on raft v3.7.0; porcupine replaced by our own checker. Sweep of 5000 seeds, each run twice: 0 failures, 0 nondeterminism, 3 inconclusive linearizability checks (search budget), 90 simulated hours in 11.5 min (474x). Verified with tests shown to fail: `sim` 10 laws (17/17 mutants killed), `simfs` 9 laws (12/12), `simnet` 5 laws (6/6); `check` tests pass, mutants running. Mutation runner rewritten in Go (`internal/tools/mutate`). Two survivors sharpened laws (`[seeds-differ]`, fingerprint label/value collision); new law `[crash-is-deterministic]`.

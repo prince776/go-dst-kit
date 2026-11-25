@@ -126,8 +126,8 @@ func (Clock) Now() time.Time { return time.Now() }
 // Rand is the runtime's random generator (math/rand/v2's global source).
 type Rand struct{}
 
-func (Rand) Intn(n int) int  { return rand.IntN(n) }
-func (Rand) Uint64() uint64  { return rand.Uint64() }
+func (Rand) Intn(n int) int { return rand.IntN(n) }
+func (Rand) Uint64() uint64 { return rand.Uint64() }
 
 var (
 	_ platform.Clock = Clock{}
