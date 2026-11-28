@@ -788,3 +788,44 @@ func TestMachineDiskStalls(t *testing.T) {
 	}
 	t.Logf("%d of 40 seeds stalled the disk", stalledSeeds)
 }
+
+// Machine.Waiting names each live goroutine with what it waits for: one
+// blocked on a channel nobody sends on says so, one sleeping says when it
+// wakes, one that finished isn't listed. Fails otherwise.
+func TestMachineWaiting(t *testing.T) {
+	var got []string
+	o := dsttest.Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+	r := dsttest.RunPath(dsttest.Path{Seed: 1}, o, func(h *dsttest.Harness) {
+		var m *dsttest.Machine
+		m = h.Machine("a", func(w *dst.World) {
+			ch := dst.MakeChan[int](w, 0)
+			w.Go(func() { ch.Recv() })        // stuck for good
+			w.Go(func() { w.Sleep(time.Hour) }) // asleep
+			w.Go(func() {})                     // done
+			for {
+				w.Sleep(time.Millisecond)
+			}
+		})
+		h.Go(func(w *dst.World) {
+			w.Sleep(50 * time.Millisecond)
+			got = m.Waiting()
+		})
+	}, nil)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	all := strings.Join(got, "\n")
+	var recv, sleep int
+	for _, g := range got {
+		if strings.Contains(g, ": receive from chan") {
+			recv++
+		}
+		if strings.Contains(g, "sleep until") {
+			sleep++
+		}
+	}
+	if recv != 1 || sleep < 2 || len(got) != 3 {
+		t.Errorf("want 3 live goroutines, one blocked on a receive and two asleep; got:\n%s", all)
+	}
+	t.Logf("%s", all)
+}

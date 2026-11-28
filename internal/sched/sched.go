@@ -317,6 +317,24 @@ func (m *Machine) Live() []string {
 	return names
 }
 
+// Waiting is Live with what each parked goroutine waits for ("name:
+// chan recv"; a goroutine that can run has no wait): for liveness
+// failures, where the question is what a stuck machine is blocked on.
+func (m *Machine) Waiting() []string {
+	var out []string
+	for _, t := range m.s.tasks {
+		if t.Machine == m && t.state != finished && !t.killed {
+			if w := t.Blocked(); w != "" {
+				out = append(out, t.Name+": "+w)
+			} else {
+				out = append(out, t.Name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 type state int
 
 const (

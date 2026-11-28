@@ -759,6 +759,12 @@ func (m *Machine) Kill() {
 // leaked, such as ones a Close should have stopped.
 func (m *Machine) Goroutines() []string { return m.m.M.Live() }
 
+// Waiting is Goroutines with what each parked one waits for ("name: chan
+// recv", "name: sleep until 12.5s"; one that can run is its name alone):
+// for a liveness check's report, where the question is what a stuck
+// machine is blocked on.
+func (m *Machine) Waiting() []string { return m.m.M.Waiting() }
+
 // Killed reports whether the machine's last crash was a kill (its disk
 // kept everything written) rather than a power loss. A machine's start
 // function reads it at boot to judge what must have survived.
