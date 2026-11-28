@@ -9,9 +9,11 @@ import (
 // Verifies: [gray-disk-stalls] (the draws)
 // Fails if: over 300 seeds and four fault sets, a seed's Swarm differs
 // from its draw without disk stalls in any field but DiskStallShare and
-// DiskStallEvery; a seed without Gray gets stalls; the mean gap is outside
-// 2 to 10s; or (against vacuity) the share of Gray seeds with stalls isn't
-// about half, or none has every machine stalling.
+// DiskStallEvery and DiskStallMax; a seed without Gray gets stalls; the
+// mean gap is outside a quarter to all of the fault phase (a minute here),
+// or the longest stall isn't the fault phase capped at 30s; or (against
+// vacuity) the share of Gray seeds with stalls isn't about half, or none
+// has every machine stalling.
 func TestDiskStallDraws(t *testing.T) {
 	const seeds = 300
 	all := Faults{Crash: true, Kill: true, Partition: true, Disk: true, Network: true, Pause: true, Gray: true, Loss: true, DiskErrors: true}
@@ -22,14 +24,14 @@ func TestDiskStallDraws(t *testing.T) {
 			base := newSwarm(seed, f, time.Minute)
 			noDiskStalls = false
 			got := newSwarm(seed, f, time.Minute)
-			share, every := got.DiskStallShare, got.DiskStallEvery
-			if !f.Gray && (share != 0 || every != 0) {
+			share, every, longest := got.DiskStallShare, got.DiskStallEvery, got.DiskStallMax
+			if !f.Gray && (share != 0 || every != 0 || longest != 0) {
 				t.Fatalf("seed %d (%+v): disk stalls without Gray: %v every %v", seed, f, share, every)
 			}
-			if share > 0 && (every < 2*time.Second || every >= 10*time.Second || share > 1) {
+			if share > 0 && (every < 15*time.Second || every >= time.Minute || share > 1 || longest != 30*time.Second) {
 				t.Fatalf("seed %d (%+v): disk stalls %v every %v", seed, f, share, every)
 			}
-			got.DiskStallShare, got.DiskStallEvery = 0, 0
+			got.DiskStallShare, got.DiskStallEvery, got.DiskStallMax = 0, 0, 0
 			if !reflect.DeepEqual(got, base) {
 				t.Fatalf("seed %d (%+v): Swarm differs from its draw without disk stalls in more than their fields:\n got %+v\nbase %+v", seed, f, got, base)
 			}

@@ -71,11 +71,11 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 		s := newSwarm(seed, AllFaults, 10*time.Second)
 		s.GOMAXPROCS, s.NumCPU, s.DiskUnorderedDirs = 0, 0, false
 		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = 0, 0, 0, 0
-		s.DiskStallShare, s.DiskStallEvery = 0, 0
+		s.DiskStallShare, s.DiskStallEvery, s.DiskStallMax = 0, 0, 0
 		s.EIOLatency, s.NoSpaceLatency = 0, 0
 		v := strings.Replace(fmt.Sprintf("%+v", plain(s)), " DiskUnorderedDirs:false", "", 1)
 		v = strings.Replace(v, " MetaErrProb:0 MetaNoSpaceProb:0 DirSyncErrProb:0 CloseErrProb:0", "", 1)
-		v = strings.Replace(v, " DiskStallShare:0 DiskStallEvery:0s", "", 1)
+		v = strings.Replace(v, " DiskStallShare:0 DiskStallEvery:0s DiskStallMax:0s", "", 1)
 		v = strings.Replace(v, " EIOLatency:0s NoSpaceLatency:0s", "", 1)
 		fmt.Fprintf(h, "%s\n", strings.Replace(v, " GOMAXPROCS:0 NumCPU:0}", "}", 1))
 	}

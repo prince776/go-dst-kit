@@ -145,8 +145,9 @@ journaling filesystems allow, chosen by the seed:
   on Linux.
 - With gray failure on (`Faults.Gray`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
-  seeds) has a disk that now and then stops answering for 100ms to 30s
-  (log-uniform), every 2 to 10s on average. Every operation that reaches
+  seeds) has a disk that now and then stops answering, every quarter to
+  whole fault phase on average, for up to the fault phase (at most 30s;
+  log-uniform from a tenth of that, at most 100ms). Every operation that reaches
   it (open, read, write, sync, directory operations) blocks until the
   stall ends, then goes on as usual. A power loss ends a stall, a kill
   doesn't, and every stall ends by the end of the fault phase. This is
