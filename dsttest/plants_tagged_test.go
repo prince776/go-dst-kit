@@ -32,6 +32,10 @@ func counter(h *dsttest.Harness) {
 						mu.Lock()
 					}
 					total = v + 1
+					if dstbugs.Bug("stall") && added == 9 {
+						mu.Unlock()
+						dst.MakeChan[int](w, 0).Recv() // planted: waits for a send no one makes
+					}
 					added++
 					mu.Unlock()
 					w.Sleep(time.Millisecond)
@@ -63,6 +67,7 @@ func TestPlantsTagged(t *testing.T) {
 	dsttest.Plants(t, dsttest.Options{Seeds: 20, KeepGoing: true}, counter, []dsttest.Plant{
 		{Bug: "lost-update", Checks: []string{"every add counted"}, Why: "a read-modify-write across an unlock"},
 		{Bug: "goes-negative", Checks: []string{"never negative"}, Why: "the total goes below zero"},
+		{Bug: "stall", Checks: []string{dsttest.WorkloadFinishes}, Why: "a worker waits forever"},
 	})
 }
 

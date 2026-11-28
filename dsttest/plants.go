@@ -18,7 +18,8 @@ type Plant struct {
 	// Bug is what $DSTBUG is set to for the plant's sweep: a switch name,
 	// or several, comma-separated, for a bug that takes more than one.
 	Bug string
-	// Checks name the Always and Final checks meant to catch it: the
+	// Checks name the Always and Final checks meant to catch it (or
+	// WorkloadFinishes, the runner's liveness check, for a stall): the
 	// sweep must fail, and every failing seed must fail one of them.
 	Checks []string
 	// Seeds, if not 0, replaces the sweep's Options.Seeds.
@@ -78,7 +79,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 				su = p.Setup
 			}
 			var mu sync.Mutex
-			registered := map[string]bool{}
+			registered := map[string]bool{WorkloadFinishes: true}
 			names := strings.Split(p.Bug, ",")
 			before := hitsOf(names)
 			rep := Sweep(o, func(h *Harness) {
@@ -145,9 +146,19 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 	return problems
 }
 
-// checkName is the name of the Always or Final check err is a failure
-// of.
+// WorkloadFinishes is the name of the runner's own liveness check, for
+// Plant.Checks: workload goroutines still running when the recovery
+// phase ends (a *StuckError, stuck or too slow), or every goroutine
+// blocked (a deadlock). A plant whose bug is a stall names it.
+const WorkloadFinishes = "workload finishes"
+
+// checkName is the name of the check err is a failure of: an Always or
+// Final check, or the runner's liveness check (WorkloadFinishes).
 func checkName(err error) (string, bool) {
+	var stuck *StuckError
+	if errors.As(err, &stuck) || IsDeadlock(err) {
+		return WorkloadFinishes, true
+	}
 	var inv *InvariantError
 	if errors.As(err, &inv) {
 		return inv.Name, true

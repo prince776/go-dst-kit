@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // Verifies: [plants-caught-by-their-checks]
@@ -17,7 +19,7 @@ import (
 // doesn't register, or that was nondeterministic; or if it rejects a
 // sweep its checks caught, the failures wrapped or not.
 func TestPlantProblems(t *testing.T) {
-	reg := map[string]bool{"logs match": true, "converged": true, "C1": true}
+	reg := map[string]bool{"logs match": true, "converged": true, "C1": true, WorkloadFinishes: true}
 	inv := func(name string) error { return &InvariantError{Name: name, Err: errors.New("x")} }
 	fin := func(name string) error { return &FinalError{Name: name, Err: errors.New("x")} }
 	failed := func(errs ...error) Report {
@@ -46,6 +48,10 @@ func TestPlantProblems(t *testing.T) {
 		{"no failure", p, failed(), reached, `no seed of 10 failed`},
 		{"one switch never reached", p, failed(inv("logs match")), []int64{3, 0}, `never reached the switch "flag-sticks"`},
 		{"unregistered check", Plant{Bug: "skip-prev", Checks: []string{"logs mtach"}}, failed(inv("logs mtach")), []int64{1}, `names check "logs mtach", which the setup doesn't register`},
+		{"stuck names the liveness check", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(&StuckError{Stuck: []string{"client: blocked"}}), []int64{1}, ""},
+		{"slow names it too", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(fmt.Errorf("seed 2: %w", &StuckError{Slow: []string{"client"}})), []int64{1}, ""},
+		{"a deadlock names it", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(&sched.DeadlockError{}), []int64{1}, ""},
+		{"a stall isn't another check", p, failed(&StuckError{Stuck: []string{"x"}}), reached, `seed 1 failed, but not by`},
 		{"nondeterministic", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7}}}, reached, `seed 7 is nondeterministic`},
 	} {
 		got := plantProblems(c.p, c.rep, reg, before[:len(c.after)], c.after)
@@ -91,7 +97,7 @@ func TestPlantsTaggedBuild(t *testing.T) {
 		return string(out), err
 	}
 	out, err := run("TestPlantsTagged")
-	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTagged/lost-update") || !strings.Contains(out, "--- PASS: TestPlantsTagged/goes-negative") || !strings.Contains(out, "--- PASS: TestPlantsTagged/none") {
+	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTagged/lost-update") || !strings.Contains(out, "--- PASS: TestPlantsTagged/goes-negative") || !strings.Contains(out, "--- PASS: TestPlantsTagged/stall") || !strings.Contains(out, "--- PASS: TestPlantsTagged/none") {
 		t.Fatalf("a correct table: %v\n%s", err, out)
 	}
 	out, err = run("TestPlantsTaggedBrokenBaseline")

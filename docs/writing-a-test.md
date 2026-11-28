@@ -532,7 +532,10 @@ looks. So are a plant whose switch the sweep never reached (the workload
 can't trigger it) and one naming a check the setup doesn't register.
 Name your checks for what they guarantee; a check written as a
 `h.Failf` inside the workload has no name to match, so make it an
-`Always` or a `Final`.
+`Always` or a `Final`. A bug whose symptom is a stall fails the runner's
+own liveness check (workload goroutines stuck or too slow when the
+recovery phase ends, or every goroutine blocked): name it
+`dsttest.WorkloadFinishes`.
 
 ## Measuring exploration: dstbench
 
