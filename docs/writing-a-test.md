@@ -537,6 +537,13 @@ own liveness check (workload goroutines stuck or too slow when the
 recovery phase ends, or every goroutine blocked): name it
 `dsttest.WorkloadFinishes`.
 
+## Guided exploration
+
+Once a sweep has gone quiet, `-dst.explore=N` (or `dsttest.Explore`)
+spends runs continuing rare runs instead of fresh seeds; it pays for bugs
+a sweep almost never reaches. What to give it to steer by, and how to
+measure it: [guided-exploration.md](guided-exploration.md).
+
 ## Measuring exploration: dstbench
 
 Each bug a sweep finds and you fix is ground truth: a known way the code
