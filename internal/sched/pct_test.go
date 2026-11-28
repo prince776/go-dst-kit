@@ -136,3 +136,39 @@ func TestPCTReplays(t *testing.T) {
 		t.Fatal("every seed scheduled identically")
 	}
 }
+
+// A run past its step limit names the busiest tasks: a spinning
+// goroutine among sleepy ones is named first with most of the steps.
+// Fails if it isn't, or if the error has no busiest list.
+func TestLimitNamesBusiest(t *testing.T) {
+	r := simworld.Run(simworld.Options{Seed: 1, MaxSteps: 20000}, func(w *dst.World) {
+		for i := range 3 {
+			w.Go(func() {
+				for {
+					w.Sleep(time.Duration(i+1) * time.Millisecond)
+				}
+			})
+		}
+		w.Go(func() { // the spinner
+			for {
+				w.Yield()
+			}
+		})
+		for {
+			w.Sleep(time.Hour)
+		}
+	})
+	if r.Err == nil {
+		t.Fatal("the run finished")
+	}
+	msg := r.Err.Error()
+	i := strings.Index(msg, "busiest: ")
+	if i < 0 {
+		t.Fatalf("no busiest list: %v", msg)
+	}
+	first := strings.SplitN(msg[i+len("busiest: "):], ",", 2)[0]
+	if !strings.Contains(first, "TestLimitNamesBusiest.func1.2") {
+		t.Errorf("the spinner isn't named first: %v", msg)
+	}
+	t.Log(msg)
+}

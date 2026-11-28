@@ -44,6 +44,7 @@
 package sched
 
 import (
+	"cmp"
 	"container/heap"
 	"fmt"
 	"hash/fnv"
@@ -338,7 +339,8 @@ type Task struct {
 	state      state
 	killed     bool
 	blocked    string
-	sleepTimer Timer // the wake-up of the current Sleep (Interrupt stops it)
+	sleepTimer Timer  // the wake-up of the current Sleep (Interrupt stops it)
+	steps      uint64 // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
@@ -1043,7 +1045,7 @@ func (s *Scheduler) Run(done func() bool) error {
 	s.loopGoid = goid()
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
-			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v)", s.opts.MaxSteps, s.now)})
+			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
 			break
 		}
 		if s.forked < len(s.opts.Forks) {
@@ -1054,6 +1056,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		if t := s.pick(); t != nil {
 			s.Trace(uint64(t.ID))
 			s.steps++
+			t.steps++
 			if s.opts.Pairs {
 				if t.site == 0 {
 					t.site = startSite(t.Name)
@@ -1100,7 +1103,7 @@ func (s *Scheduler) Run(done func() bool) error {
 				continue
 			}
 			if s.opts.MaxTime > 0 && e.at > s.opts.MaxTime {
-				s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %v of simulated time", s.opts.MaxTime)})
+				s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %v of simulated time; busiest: %s", s.opts.MaxTime, s.busiest())})
 				break
 			}
 			s.now = e.at
@@ -1180,6 +1183,21 @@ func (s *Scheduler) deadlock() error {
 
 // LimitError reports a run that went on past its time or step limit.
 type LimitError struct{ msg string }
+
+// busiest names the five tasks that ran the most steps, with their share:
+// what a run past its limits was doing.
+func (s *Scheduler) busiest() string {
+	ts := slices.Clone(s.tasks)
+	slices.SortStableFunc(ts, func(a, b *Task) int { return cmp.Compare(b.steps, a.steps) })
+	var parts []string
+	for _, t := range ts[:min(5, len(ts))] {
+		if t.steps == 0 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s %d%%", t, 100*t.steps/max(s.steps, 1)))
+	}
+	return strings.Join(parts, ", ")
+}
 
 func (e *LimitError) Error() string { return e.msg }
 
