@@ -79,6 +79,9 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [carriers-earliest] A feature's carriers are the runs that reached
+//     it earliest (a later one replaces none), so its forks get the most of
+//     the run.
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
 //     phase; a path without strikes runs exactly as before, and a strike

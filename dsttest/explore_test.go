@@ -440,6 +440,40 @@ func TestExploreForkStrike(t *testing.T) {
 	}
 }
 
+// lateDoomed: 1 run in 30 reaches the marker A at a random round of 110;
+// the bug is a 1-in-4 event 90 rounds after A, so only a run that reached
+// A in its first 30 rounds can still have it: a late arrival is doomed.
+func lateDoomed(h *dsttest.Harness) {
+	h.Go(func(w *dst.World) {
+		hasA, rA := w.Rand().IntN(30) == 0, w.Rand().IntN(110)
+		for round := range 125 {
+			if hasA && round == rA {
+				h.Sometimes("A")
+			}
+			if hasA && round == rA+90 && w.Rand().IntN(4) == 0 {
+				h.Fail(errors.New("A, then 90 rounds, then B"))
+			}
+			w.Rand().Uint64()
+			w.Sleep(time.Millisecond)
+		}
+	})
+}
+
+// Verifies: [carriers-earliest]
+// A feature's carriers are the runs that reached it earliest, not the
+// first to arrive: with late arrivals doomed, exploring forks the early
+// ones and finds the bug many times in 1500 runs (20; first arrivals
+// alone, 2). Fails if it finds it fewer than 12 times.
+func TestExploreKeepsEarliestCarriers(t *testing.T) {
+	o := exploreOpts
+	o.Explore, o.KeepGoing, o.ExploreBy = 1500, true, "markers"
+	rep := dsttest.Explore(o, lateDoomed)
+	t.Logf("failing runs %d", len(rep.Failed))
+	if len(rep.Failed) < 12 {
+		t.Fatalf("%d failing runs in 1500, want 12+: carriers should be the earliest arrivals", len(rep.Failed))
+	}
+}
+
 // An exploration is the same whatever the parallelism: the same paths, in
 // the same order, by markers and by every signal. By markers, each of the
 // two markers is forked from its budget's worth of times. Fails if they
