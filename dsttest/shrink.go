@@ -21,11 +21,15 @@ type Shrunk struct {
 }
 
 // String is a one-line summary: the shrunk path (its drops included), the
-// fault classes left, the fault phase, and the fault events and steps
-// against the original's.
+// fault classes left, the fault phase, and the fault events (with the
+// ones left: number, class, time) and steps against the original's.
 func (s Shrunk) String() string {
-	return fmt.Sprintf("path %v, faults %s, fault phase %v: %d fault events (from %d), %d steps (from %d), %d tries",
-		s.Path, faultNames(s.Faults), s.FaultPhase, s.Result.FaultEvents, s.From.FaultEvents, s.Result.Steps, s.From.Steps, s.Tries)
+	var evs []string
+	for _, e := range s.Result.faults {
+		evs = append(evs, fmt.Sprintf("%d %s at %v", e.n, e.class, e.at.Round(time.Millisecond)))
+	}
+	return fmt.Sprintf("path %v, faults %s, fault phase %v: %d fault events (from %d) [%s], %d steps (from %d), %d tries",
+		s.Path, faultNames(s.Faults), s.FaultPhase, s.Result.FaultEvents, s.From.FaultEvents, strings.Join(evs, "; "), s.Result.Steps, s.From.Steps, s.Tries)
 }
 
 // Shrink looks for a smaller run that fails the way path p does (the same
@@ -48,6 +52,16 @@ func (s Shrunk) String() string {
 //     halved while the run still fails.
 //
 // If p passes, Shrink returns it as it is.
+//
+// Why step 2 and not only step 1: a fault class that is on gives the
+// nemesis turns even where it finds nothing to hit (outages in a system
+// with no services, disk fills where nothing writes), and each turn is a
+// scheduling step, so switching the class off changes every later
+// scheduling draw and can lose a failure the class plays no part in
+// (memberlist seed 982 kept Services and DiskErrors this way). Dropping
+// the class's events keeps those turns. A class step 1 couldn't switch
+// off but whose events step 2 dropped is in the shrunk Faults yet injects
+// nothing: count the shrunk run's FaultEvents, not its classes.
 //
 // Verified:
 //   - [shrink-keeps-failure] The shrunk run fails with the original's
