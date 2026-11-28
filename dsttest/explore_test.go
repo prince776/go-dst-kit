@@ -799,7 +799,7 @@ func TestMachineWaiting(t *testing.T) {
 		var m *dsttest.Machine
 		m = h.Machine("a", func(w *dst.World) {
 			ch := dst.MakeChan[int](w, 0)
-			w.Go(func() { ch.Recv() })        // stuck for good
+			w.Go(func() { ch.Recv() })          // stuck for good
 			w.Go(func() { w.Sleep(time.Hour) }) // asleep
 			w.Go(func() {})                     // done
 			for {
