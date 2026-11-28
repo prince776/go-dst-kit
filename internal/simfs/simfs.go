@@ -47,6 +47,11 @@
 //     operation) blocks until the stall ends, then goes on as usual. A
 //     power loss ends a stall (the disk resets); a kill doesn't.
 //   - Open files go stale after a crash.
+//   - A machine may have several disks (Mux): a root disk, and disks
+//     mounted at directories of it (Options.Dir), each with its own
+//     faults, random streams, fill and stalls. A crash or kill reaches
+//     all of them; a rename or link between disks fails with EXDEV, and
+//     removing or renaming a mount point with EBUSY.
 //   - A kill (the process dies, the host stays up) keeps the page cache:
 //     every completed write and directory change is still there after
 //     restart, and still unsynced.
@@ -111,6 +116,13 @@
 //     blocks until the stall ends and completes after it; an operation
 //     after the end doesn't block; a power loss ends the stall, a kill
 //     doesn't; without a Stall nothing blocks.
+//   - [mounts] With a Mux, every operation on a name at or under a
+//     mount's directory reaches that disk and no other, so its rules,
+//     fill and stalls are its own; a rename or link between disks fails
+//     with EXDEV, and removing or renaming a mount point with EBUSY; names
+//     in files, entries and errors are the machine-tree names; each disk
+//     draws from streams of its own, so adding one changes no other's
+//     crashes.
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
@@ -186,6 +198,10 @@ type Options struct {
 	HoleProb float64
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
+	// Dir, if set, is the directory of the machine's tree this disk holds
+	// (a mount point, see Mux): its names are that directory's, and its
+	// root is it. Empty: the disk holds the whole tree.
+	Dir string
 	// UnorderedDirs makes each unsynced directory change survive a crash
 	// on its own, per name in order (see the package doc). It has no
 	// effect in Ordered mode, whose journal orders everything.
@@ -303,8 +319,12 @@ func (o *op) touches(x *inode) bool {
 // New returns an empty disk for machine m. Its root directory exists and
 // is durable.
 func New(s *sched.Scheduler, m *sched.Machine, opts Options) *FS {
-	f := &FS{opts: opts, s: s, m: m, rng: s.Rand("machine/" + m.Name + "/disk"), holes: s.Rand("machine/" + m.Name + "/disk/holes"),
-		dirs: s.Rand("machine/" + m.Name + "/disk/dirs"), meta: s.Rand("machine/" + m.Name + "/disk/meta")}
+	label := "machine/" + m.Name + "/disk"
+	if opts.Dir != "" {
+		label += "@" + path.Clean(opts.Dir) // a mounted disk: streams of its own
+	}
+	f := &FS{opts: opts, s: s, m: m, rng: s.Rand(label), holes: s.Rand(label + "/holes"),
+		dirs: s.Rand(label + "/dirs"), meta: s.Rand(label + "/meta")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	m.OnCrash(f.crash)
 	return f
@@ -462,6 +482,37 @@ func clean(name string) (string, error) {
 	return "/" + c, nil
 }
 
+// clean is clean for this disk: a name under Options.Dir becomes a path
+// from the disk's root.
+func (f *FS) clean(name string) (string, error) {
+	p, err := clean(name)
+	if err != nil || f.opts.Dir == "" {
+		return p, err
+	}
+	d := "/" + path.Clean(f.opts.Dir)
+	switch {
+	case p == d:
+		return "/", nil
+	case strings.HasPrefix(p, d+"/"):
+		return p[len(d):], nil
+	}
+	return "", fmt.Errorf("simfs: %s is outside the disk mounted at %s", name, f.opts.Dir)
+}
+
+// outer is the machine-tree name of a path from the disk's root.
+func (f *FS) outer(p string) string {
+	if f.opts.Dir == "" {
+		if p == "/" {
+			return "."
+		}
+		return p[1:]
+	}
+	if p == "/" {
+		return path.Clean(f.opts.Dir)
+	}
+	return path.Clean(f.opts.Dir) + p
+}
+
 // lookup resolves a cleaned path to its inode in the live tree.
 func (f *FS) lookup(p string) (*inode, error) {
 	ino := f.root
@@ -502,7 +553,7 @@ func pathErr(op, name string, err error) error { return &fs.PathError{Op: op, Pa
 // OpenFile is os.OpenFile.
 func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return nil, pathErr("open", name, err)
 	}
@@ -544,7 +595,7 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 // Mkdir is os.Mkdir.
 func (f *FS) Mkdir(name string, perm fs.FileMode) error {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("mkdir", name, err)
 	}
@@ -571,7 +622,7 @@ func (f *FS) Mkdir(name string, perm fs.FileMode) error {
 
 // MkdirAll is os.MkdirAll.
 func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("mkdir", name, err)
 	}
@@ -584,11 +635,11 @@ func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
 		ino, err := f.lookup(cur)
 		if err == nil {
 			if !ino.dir {
-				return pathErr("mkdir", cur[1:], syscall.ENOTDIR)
+				return pathErr("mkdir", f.outer(cur), syscall.ENOTDIR)
 			}
 			continue
 		}
-		if err := f.Mkdir(cur[1:], perm); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := f.Mkdir(f.outer(cur), perm); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
 	}
@@ -598,7 +649,7 @@ func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
 // Remove is os.Remove.
 func (f *FS) Remove(name string) error {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("remove", name, err)
 	}
@@ -624,7 +675,7 @@ func (f *FS) Remove(name string) error {
 
 // RemoveAll is os.RemoveAll.
 func (f *FS) RemoveAll(name string) error {
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("removeall", name, err)
 	}
@@ -637,7 +688,7 @@ func (f *FS) RemoveAll(name string) error {
 	}
 	if ino.dir {
 		for _, child := range slices.Sorted(maps.Keys(ino.liveDents)) {
-			if err := f.RemoveAll(strings.TrimPrefix(p+"/"+child, "/")); err != nil {
+			if err := f.RemoveAll(f.outer(path.Join(p, child))); err != nil {
 				return err
 			}
 		}
@@ -649,11 +700,11 @@ func (f *FS) RemoveAll(name string) error {
 func (f *FS) Rename(oldpath, newpath string) error {
 	f.enter()
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
-	op1, err := clean(oldpath)
+	op1, err := f.clean(oldpath)
 	if err != nil {
 		return linkErr(err)
 	}
-	op2, err := clean(newpath)
+	op2, err := f.clean(newpath)
 	if err != nil {
 		return linkErr(err)
 	}
@@ -703,11 +754,11 @@ func (f *FS) Rename(oldpath, newpath string) error {
 func (f *FS) Link(oldname, newname string) error {
 	f.enter()
 	linkErr := func(err error) error { return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: err} }
-	p1, err := clean(oldname)
+	p1, err := f.clean(oldname)
 	if err != nil {
 		return linkErr(err)
 	}
-	p2, err := clean(newname)
+	p2, err := f.clean(newname)
 	if err != nil {
 		return linkErr(err)
 	}
@@ -744,7 +795,7 @@ func (f *FS) Link(oldname, newname string) error {
 // is durable at once.
 func (f *FS) Chmod(name string, mode fs.FileMode) error {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("chmod", name, err)
 	}
@@ -765,7 +816,7 @@ func chmod(ino *inode, mode fs.FileMode) { ino.mode = ino.mode&^chmodBits | mode
 // modification time as it was; access times aren't kept.
 func (f *FS) Chtimes(name string, atime, mtime time.Time) error {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("chtimes", name, err)
 	}
@@ -783,7 +834,7 @@ func (f *FS) Chtimes(name string, atime, mtime time.Time) error {
 // durable like one made through an open file.
 func (f *FS) Truncate(name string, size int64) error {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("truncate", name, err)
 	}
@@ -883,7 +934,7 @@ func (f *FS) CreateTemp(dir, pattern string) (dst.File, error) {
 // Stat is os.Stat.
 func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return nil, pathErr("stat", name, err)
 	}
@@ -894,13 +945,13 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	if f.metaError(f.opts.MetaErrProb, "meta", "stat") {
 		return nil, pathErr("stat", name, syscall.EIO)
 	}
-	return info{name: path.Base(p), ino: ino}, nil
+	return info{name: path.Base(path.Clean(name)), ino: ino}, nil
 }
 
 // ReadDir is os.ReadDir: entries sorted by name.
 func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	f.enter()
-	p, err := clean(name)
+	p, err := f.clean(name)
 	if err != nil {
 		return nil, pathErr("open", name, err)
 	}
@@ -1043,7 +1094,7 @@ func (f *FS) makeDurable(o *op) {
 // directory operations. Names are paths in the live tree (a file no longer
 // linked anywhere shows as its inode). It draws nothing from the seed.
 func (f *FS) describeLoss(lostOps []*op, tornOp *op) string {
-	paths := map[*inode]string{f.root: "."}
+	paths := map[*inode]string{f.root: f.outer("/")}
 	var walk func(d *inode, prefix string)
 	walk = func(d *inode, prefix string) {
 		for _, name := range slices.Sorted(maps.Keys(d.liveDents)) {
@@ -1061,7 +1112,7 @@ func (f *FS) describeLoss(lostOps []*op, tornOp *op) string {
 			}
 		}
 	}
-	walk(f.root, "")
+	walk(f.root, strings.TrimPrefix(f.outer("/"), "."))
 	path := func(x *inode) string {
 		if p, ok := paths[x]; ok {
 			return p

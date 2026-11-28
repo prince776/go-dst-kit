@@ -136,6 +136,13 @@ journaling filesystems allow, chosen by the seed:
   per crash and file (`Swarm.DiskHoleProb`), from a stream of its own:
   every other draw of a seed is as it was without holes.
 - Power can fail inside a `Write`, `Sync` or directory operation.
+- A machine can have **several disks** (`dsttest.Mount("wal")`), like a
+  server with its WAL on a disk of its own: every name at or under the
+  directory is on that disk, which has the machine's fault settings but
+  its own random streams, so it loses, tears, fills and stalls on its
+  own. A crash or kill reaches every disk. A rename or link between disks
+  fails with EXDEV, and removing or renaming a mount point with EBUSY, as
+  on Linux.
 - With gray failure on (`Faults.Gray`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
   seeds) has a disk that now and then stops answering for 100ms to 30s
