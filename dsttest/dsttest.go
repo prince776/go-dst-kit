@@ -93,8 +93,9 @@
 //     fork when it is applied (it is woken), and doesn't poll for it.
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
-//     phase; a path without strikes runs exactly as before, and a strike
-//     survives the path's text form.
+//     phase; a strike fork applied after the fault phase injects nothing
+//     and leaves the recovery phase its length; a path without strikes
+//     runs exactly as before, and a strike survives the path's text form.
 //   - [explore-known-failures] A guided run that fails the way an earlier
 //     run did (by Signature) closes its root, so forks don't keep
 //     re-finding a bug decided before their fork point.
@@ -1763,6 +1764,10 @@ func (h *Harness) nemesis(w *dst.World) {
 	// the strike a moment later. Until then the nemesis does exactly what
 	// it does without strikes: a strike fork's prefix is its parent's run
 	// ([fork-strike-prefix]).
+	// The nemesis runs in the runner's own task, which then sleeps
+	// through the recovery phase: a strike fork applied after the fault
+	// phase must not wake it (no strike there, and the recovery phase
+	// keeps its length).
 	woke := false
 	if slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike }) {
 		me := h.sim.S.Current()
@@ -1772,6 +1777,7 @@ func (h *Harness) nemesis(w *dst.World) {
 				h.sim.S.Interrupt(me)
 			}
 		}
+		defer func() { h.sim.S.OnFork = nil }()
 	}
 	struck := 0 // forks applied that the nemesis has handled
 	if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
