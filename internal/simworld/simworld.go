@@ -42,6 +42,8 @@
 package simworld
 
 import (
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -99,6 +101,9 @@ type Machine struct {
 	M     *sched.Machine
 	World *dst.World
 	Disk  *simfs.FS
+	// Disks are the machine's disks, Disk (the root) first, then those
+	// mounted at MachineOptions.Mounts' directories, in directory order.
+	Disks []*simfs.FS
 	Host  *simnet.Host
 	// Start is the machine's main function, run on Restart.
 	Start func(w *dst.World)
@@ -108,6 +113,9 @@ type Machine struct {
 // MachineOptions configure a machine.
 type MachineOptions struct {
 	Disk simfs.Options
+	// Mounts are further disks, each at a directory of the machine's tree
+	// (simfs.Mux): every name at or under it is on that disk.
+	Mounts map[string]simfs.Options
 	// Clock is the machine's clock (default: true time). It persists
 	// across restarts.
 	Clock sched.Clock
@@ -154,8 +162,20 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	}
 	m := &Machine{Name: name, M: sm, sim: s}
 	m.Disk = simfs.New(s.S, sm, opts.Disk)
+	m.Disks = []*simfs.FS{m.Disk}
+	var fsys any = m.Disk
+	if len(opts.Mounts) > 0 {
+		var mounted []*simfs.FS
+		for _, dir := range slices.Sorted(maps.Keys(opts.Mounts)) {
+			o := opts.Mounts[dir]
+			o.Dir = dir
+			mounted = append(mounted, simfs.New(s.S, sm, o))
+		}
+		m.Disks = append(m.Disks, mounted...)
+		fsys = simfs.NewMux(m.Disk, mounted...)
+	}
 	m.Host = s.Net.Attach(sm)
-	m.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: m.Disk, Net: m.Host, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	m.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Host, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	s.machines[name] = m
 	s.order = append(s.order, m)
 	return m

@@ -533,6 +533,7 @@ type Machine struct {
 	neverCrash bool
 	lost       bool
 	slow       bool // Gray: keeps stalling during the fault phase
+	mounts     []string
 }
 
 // MachineOption configures a machine.
@@ -542,6 +543,16 @@ type MachineOption func(*Machine)
 // crashes it and its disk never loses power inside an I/O call. It can
 // still be partitioned, and the test can still crash it with m.Crash.
 var NeverCrash MachineOption = func(m *Machine) { m.neverCrash = true }
+
+// Mount gives the machine a second disk (or a third, ...) at dir of its
+// tree, like a server with its WAL on a disk of its own: every name at
+// or under dir is on that disk. It has the machine's disk options (the
+// seed's faults, and a slow disk's latency) but its own random streams,
+// so it crashes, fills and stalls on its own ([mounts]). A rename or link
+// between the disks fails with EXDEV.
+func Mount(dir string) MachineOption {
+	return func(m *Machine) { m.mounts = append(m.mounts, dir) }
+}
 
 // Machine adds a machine running start (again after each restart), and
 // boots it. Its network address is its name ("db1:8080").
@@ -565,26 +576,48 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 		}
 		m.slow = r.Float64() < sw.SlowMachineShare
 	}
-	sm := h.sim.AddMachine(name, simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)})
-	sm.Disk.OnError = func(kind string) {
-		h.Sometimes(map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
-			"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
-			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
-	}
-	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
-	sm.Disk.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
-	sm.Disk.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
-	sm.Disk.OnCrashLoss = func(_ int, torn bool) {
-		h.Sometimes("disk lost unsynced writes")
-		if torn {
-			h.Sometimes("disk tore a write")
+	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)}
+	if len(m.mounts) > 0 {
+		mo.Mounts = map[string]simfs.Options{}
+		for _, dir := range m.mounts {
+			mo.Mounts[dir] = disk
 		}
+	}
+	sm := h.sim.AddMachine(name, mo)
+	for _, d := range sm.Disks {
+		h.diskHooks(d)
 	}
 	sm.Start = start
 	m.m = sm
 	h.machines = append(h.machines, m)
 	sm.Boot()
 	return m
+}
+
+// mountNote names a mounted disk for the log ("" for a machine's root disk).
+func mountNote(d *simfs.FS) string {
+	if dir := d.Dir(); dir != "" {
+		return " (mounted at " + dir + ")"
+	}
+	return ""
+}
+
+// diskHooks reports a disk's faults as coverage.
+func (h *Harness) diskHooks(d *simfs.FS) {
+	d.OnError = func(kind string) {
+		h.Sometimes(map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
+			"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
+			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
+	}
+	d.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
+	d.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
+	d.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
+	d.OnCrashLoss = func(_ int, torn bool) {
+		h.Sometimes("disk lost unsynced writes")
+		if torn {
+			h.Sometimes("disk tore a write")
+		}
+	}
 }
 
 // drawClock picks a machine's clock from its own random stream, so adding
@@ -1538,7 +1571,9 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		h.sim.Net.StopFaults() // first, so the last heal resets nothing
 		h.Heal()
 		for _, m := range h.machines {
-			m.m.Disk.StopFaults() // no more power loss inside I/O
+			for _, d := range m.m.Disks {
+				d.StopFaults() // no more power loss inside I/O
+			}
 			m.Resume()
 			m.Restart()
 		}
@@ -1658,15 +1693,23 @@ func (h *Harness) nemesis(w *dst.World) {
 	massDown := map[*Machine]bool{}
 	rm := h.sim.S.Rand("nemesis/mass")
 	rf := h.sim.S.Rand("nemesis/full")
-	filled := map[*Machine]bool{}
+	filled := map[*simfs.FS]bool{}
+	unfilled := func(m *Machine) []*simfs.FS {
+		return slices.DeleteFunc(slices.Clone(m.m.Disks), func(d *simfs.FS) bool { return filled[d] })
+	}
 	fill = func() {
-		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || filled[m] })
+		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || len(unfilled(m)) == 0 })
 		if len(cands) > 0 {
 			m := cands[rf.IntN(len(cands))]
-			h.Logf("nemesis: the disk of %s fills up", m.Name())
+			disks := unfilled(m)
+			d := disks[0]
+			if len(m.m.Disks) > 1 { // a draw only for machines with mounts: others keep their seeds
+				d = disks[rf.IntN(len(disks))]
+			}
+			h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(d))
 			h.Sometimes("a disk filled up")
-			m.m.Disk.Fill()
-			filled[m] = true
+			d.Fill()
+			filled[d] = true
 		}
 		schedule(expFrom(rf, sw.FullEvery), fill)
 	}
@@ -1894,23 +1937,25 @@ func (h *Harness) nemesis(w *dst.World) {
 	if sw.DiskStallShare > 0 {
 		rd := h.sim.S.Rand("nemesis/diskstall")
 		for _, m := range h.machines {
-			if rd.Float64() >= sw.DiskStallShare {
-				continue
-			}
-			var stall func()
-			stall = func() {
-				if !m.Dead() && !m.lost {
-					d := time.Duration(100 * math.Pow(300, rd.Float64()) * float64(time.Millisecond))
-					d = min(d, end.Sub(w.Now()))
-					if d > 0 {
-						h.Logf("nemesis: the disk of %s stalls for %v", m.Name(), d)
-						h.Sometimes("a disk stalled")
-						m.m.Disk.Stall(d)
+			for _, disk := range m.m.Disks { // each disk on its own ([mounts])
+				if rd.Float64() >= sw.DiskStallShare {
+					continue
+				}
+				var stall func()
+				stall = func() {
+					if !m.Dead() && !m.lost {
+						d := time.Duration(100 * math.Pow(300, rd.Float64()) * float64(time.Millisecond))
+						d = min(d, end.Sub(w.Now()))
+						if d > 0 {
+							h.Logf("nemesis: the disk of %s%s stalls for %v", m.Name(), mountNote(disk), d)
+							h.Sometimes("a disk stalled")
+							disk.Stall(d)
+						}
 					}
+					schedule(expFrom(rd, sw.DiskStallEvery), stall)
 				}
 				schedule(expFrom(rd, sw.DiskStallEvery), stall)
 			}
-			schedule(expFrom(rd, sw.DiskStallEvery), stall)
 		}
 	}
 	if sw.MassRestartEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {

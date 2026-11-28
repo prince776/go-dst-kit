@@ -535,6 +535,12 @@ func playDirs(t *testing.T, ops []fop, seed uint64) (got string, legal map[strin
 // UnorderedDirs (torn writes at 0.5, testPage-byte pages).
 func playDisk(t *testing.T, ops []fop, seed uint64, opts simfs.Options) (got string, legal map[string]bool) {
 	t.Helper()
+	return playDiskMounts(t, ops, seed, opts, nil)
+}
+
+// playDiskMounts is playDisk on a machine with further disks mounted.
+func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts simfs.Options, mounts map[string]simfs.Options) (got string, legal map[string]bool) {
+	t.Helper()
 	ordered := opts.Ordered
 	m := newModel(ordered)
 	m.holes = opts.HoleProb > 0
@@ -542,7 +548,7 @@ func playDisk(t *testing.T, ops []fop, seed uint64, opts simfs.Options) (got str
 	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	var failure error
 	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts, Mounts: mounts})
 	res := sim.Run(func(*dst.World) {
 		fsys := disk.World.FS()
 		check := func(err error) {

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1733,4 +1734,58 @@ func TestGrayDiskStalls(t *testing.T) {
 		t.Fatalf("stalls outlasted the fault phase: %d writes finished waiting after it, %d seeds still waiting at the end", late, stuck)
 	}
 	t.Logf("%d writes waited 100ms or more on a stalled disk; marker %d", stalled, rep.Coverage["a disk stalled"])
+}
+
+// Verifies: [mounts] (in the runner)
+// Fails if: over 60 seeds with disk errors and gray failure, a machine
+// with Mount("wal") never sees its mounted disk full while the root disk
+// has room, or the root full while the mounted disk has room, or a write
+// to one disk wait out a stall while the other's writes don't: the
+// nemesis treats the machine's disks as one.
+func TestMountOption(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]int{}
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: dsttest.Faults{DiskErrors: true, Gray: true}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		h.Machine("a", func(w *dst.World) {
+			fsys := w.FS()
+			write := func(name string) (time.Duration, error) {
+				t0 := w.Now()
+				f, err := fsys.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+				if err != nil {
+					return w.Now().Sub(t0), err
+				}
+				defer f.Close()
+				_, err = f.Write([]byte("x"))
+				return w.Now().Sub(t0), err
+			}
+			for {
+				dr, errRoot := write("r")
+				dw, errWAL := write("wal/w")
+				mu.Lock()
+				switch {
+				case errors.Is(errWAL, syscall.ENOSPC) && errRoot == nil:
+					seen["mounted disk full alone"]++
+				case errors.Is(errRoot, syscall.ENOSPC) && errWAL == nil:
+					seen["root disk full alone"]++
+				}
+				switch {
+				case dw >= 100*time.Millisecond && dr == 0:
+					seen["mounted disk stalled alone"]++
+				case dr >= 100*time.Millisecond && dw == 0:
+					seen["root disk stalled alone"]++
+				}
+				mu.Unlock()
+				w.Sleep(10 * time.Millisecond)
+			}
+		}, dsttest.Mount("wal"))
+	})
+	if len(rep.Failed) > 0 {
+		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	for _, k := range []string{"mounted disk full alone", "root disk full alone", "mounted disk stalled alone", "root disk stalled alone"} {
+		if seen[k] == 0 {
+			t.Errorf("never: %s (%v)", k, seen)
+		}
+	}
+	t.Logf("%v", seen)
 }
