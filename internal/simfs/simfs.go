@@ -16,6 +16,17 @@
 //     own data only. With Ordered, everything is one queue in issue order
 //     and any Sync commits everything before it, like a journal commit on
 //     ext4's default data=ordered.
+//   - With UnorderedDirs (not in Ordered mode), directory changes are
+//     not one journal: at a crash each unsynced change survives on its
+//     own, but per name the surviving changes are a prefix of that name's
+//     changes (once one is dropped, every later change to the name is
+//     dropped too), and a rename survives on both its names or on
+//     neither. A directory Sync makes durable that directory's earlier
+//     changes, with every earlier change to the names they touch, but no
+//     other directory's. A file whose name is dropped is gone with its
+//     data, even if its data was synced. (XFS's delayed logging and ext4
+//     without a journal commit between changes behave this way under
+//     load.)
 //   - The first lost write of a file may survive in part (torn).
 //   - With HoleProb, in either mode, a file's unsynced writes may instead
 //     reach the disk out of order, page by page: after a crash each page
@@ -73,6 +84,12 @@
 //     in a file's unsynced pages, but none before the last Sync's point
 //     (what any Sync made durable stays, in every file) and none in
 //     another file's data or in a directory change.
+//   - [dirs-unordered] With UnorderedDirs, a crash may keep a later
+//     directory change and drop an earlier one, but the surviving changes
+//     are, per name, a prefix of its changes; renames are atomic; and a
+//     directory Sync is a barrier for its own directory only. Without
+//     UnorderedDirs, in either mode, the survivors are a prefix of all
+//     the changes.
 //   - [holes-own-stream] Hole decisions draw only from a stream of their
 //     own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
@@ -139,6 +156,10 @@ type Options struct {
 	HoleProb float64
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
+	// UnorderedDirs makes each unsynced directory change survive a crash
+	// on its own, per name in order (see the package doc). It has no
+	// effect in Ordered mode, whose journal orders everything.
+	UnorderedDirs bool
 }
 
 // ErrStale is returned by a file handle opened before a crash.
@@ -151,6 +172,7 @@ type FS struct {
 	m       *sched.Machine
 	rng     *rand.Rand
 	holes   *rand.Rand // hole decisions only ([holes-own-stream])
+	dirs    *rand.Rand // unordered directory changes' decisions only
 	root    *inode
 	gen     int // incremented by each crash; older handles are stale
 	nextIno int
@@ -168,6 +190,9 @@ type FS struct {
 	// OnHoles, if set, is told after a crash that left a file with holes
 	// (for coverage).
 	OnHoles func()
+	// OnDirsUnordered, if set, is told after a crash that kept a directory
+	// change and dropped an earlier one (UnorderedDirs; for coverage).
+	OnDirsUnordered func()
 	// OnError, if set, is told of each injected error: "full" (an ENOSPC),
 	// "sync", "write" or "read" (an EIO). For coverage.
 	OnError func(kind string)
@@ -218,6 +243,20 @@ func (o *op) isData() bool { return o.kind == opWrite || o.kind == opTruncate }
 
 // touches reports whether o concerns x (a file's data, or a directory's
 // entries).
+// dent is a name in a directory.
+type dent struct {
+	dir  *inode
+	name string
+}
+
+// dents lists the names a directory change touches: one, or a rename's two.
+func (o *op) dents() []dent {
+	if o.kind == opRename {
+		return []dent{{o.dir, o.name}, {o.dir2, o.name2}}
+	}
+	return []dent{{o.dir, o.name}}
+}
+
 func (o *op) touches(x *inode) bool {
 	if o.isData() {
 		return o.ino == x
@@ -228,7 +267,8 @@ func (o *op) touches(x *inode) bool {
 // New returns an empty disk for machine m. Its root directory exists and
 // is durable.
 func New(s *sched.Scheduler, m *sched.Machine, opts Options) *FS {
-	f := &FS{opts: opts, s: s, m: m, rng: s.Rand("machine/" + m.Name + "/disk"), holes: s.Rand("machine/" + m.Name + "/disk/holes")}
+	f := &FS{opts: opts, s: s, m: m, rng: s.Rand("machine/" + m.Name + "/disk"), holes: s.Rand("machine/" + m.Name + "/disk/holes"),
+		dirs: s.Rand("machine/" + m.Name + "/disk/dirs")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	m.OnCrash(f.crash)
 	return f
@@ -828,12 +868,19 @@ func (f *FS) sync(x *inode) error {
 			last = i
 		}
 	}
+	unordered := x.dir && !f.opts.Ordered && f.opts.UnorderedDirs
+	var covered map[int]bool
+	if unordered {
+		covered = f.dirSyncCovers(x, last)
+	}
 	var keep []*op
 	for i, o := range f.pending {
 		durable := false
 		switch {
 		case f.opts.Ordered:
 			durable = true // a journal commit: everything issued so far
+		case unordered:
+			durable = covered[i] // x's changes and, per name, what came before them
 		case x.dir:
 			durable = !o.isData() && i <= last // the journal up to x's last change
 		default:
@@ -847,6 +894,29 @@ func (f *FS) sync(x *inode) error {
 	}
 	f.pending = keep
 	return nil
+}
+
+// dirSyncCovers is what a Sync of directory x makes durable with
+// UnorderedDirs, by index in f.pending: its changes up to its last one,
+// and every earlier change to a name any covered change touches (so each
+// name's durable changes stay a prefix of its changes).
+func (f *FS) dirSyncCovers(x *inode, last int) map[int]bool {
+	covered := map[int]bool{}
+	names := map[dent]bool{}
+	for i := last; i >= 0; i-- {
+		o := f.pending[i]
+		if o.isData() {
+			continue
+		}
+		if !o.touches(x) && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+			continue
+		}
+		covered[i] = true
+		for _, d := range o.dents() {
+			names[d] = true
+		}
+	}
+	return covered
 }
 
 func (f *FS) makeDurable(o *op) {
@@ -974,7 +1044,7 @@ func (f *FS) crash() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
 		return
 	}
-	lost, torn, holed := 0, false, 0
+	lost, torn, holed, reordered := 0, false, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost
 	var tornOp *op
@@ -1048,11 +1118,35 @@ func (f *FS) crash() {
 			}
 		}
 		k := f.rng.IntN(len(meta) + 1)
-		for _, o := range meta[:k] {
-			survive(o)
+		if f.opts.UnorderedDirs {
+			// Each change on its own, drawn from the dirs stream (the
+			// prefix above is still drawn, so every other draw is what it
+			// would be): per name a prefix, a rename on both names or
+			// neither ([dirs-unordered]).
+			dropped := map[dent]bool{}
+			droppedAny := false
+			for _, o := range meta {
+				if !slices.ContainsFunc(o.dents(), func(d dent) bool { return dropped[d] }) && f.dirs.IntN(2) == 0 {
+					survive(o)
+					if droppedAny {
+						reordered = true
+					}
+					continue
+				}
+				for _, d := range o.dents() {
+					dropped[d] = true
+				}
+				droppedAny = true
+				lost++
+				lostOps = append(lostOps, o)
+			}
+		} else {
+			for _, o := range meta[:k] {
+				survive(o)
+			}
+			lost += len(meta) - k
+			lostOps = append(lostOps, meta[k:]...)
 		}
-		lost += len(meta) - k
-		lostOps = append(lostOps, meta[k:]...)
 		// Each file's writes: an independent prefix, maybe torn; or, with
 		// holes, page by page. The prefix and tear are drawn either way, so
 		// holes change no other draw.
@@ -1093,7 +1187,11 @@ func (f *FS) crash() {
 	}
 	f.pending = nil
 	f.resetLive(f.root, map[*inode]bool{})
-	f.s.Logf("disk of %s crashed: %d unsynced operations lost, torn=%v, files with holes=%d", f.m.Name, lost, torn, holed)
+	var dirsNote string
+	if f.opts.UnorderedDirs && !f.opts.Ordered {
+		dirsNote = fmt.Sprintf(", directory changes out of order=%v", reordered)
+	}
+	f.s.Logf("disk of %s crashed: %d unsynced operations lost, torn=%v, files with holes=%d%s", f.m.Name, lost, torn, holed, dirsNote)
 	if lossLine != "" {
 		f.s.Logf("disk of %s lost: %s", f.m.Name, lossLine)
 	}
@@ -1113,6 +1211,9 @@ func (f *FS) crash() {
 	}
 	if f.OnHoles != nil && holed > 0 {
 		f.OnHoles()
+	}
+	if f.OnDirsUnordered != nil && reordered {
+		f.OnDirsUnordered()
 	}
 }
 

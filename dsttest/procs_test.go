@@ -60,13 +60,15 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 	_ = runtime.GOMAXPROCS // the process's own count (2 here) is one value; all four appear
 
 	// Every other draw is what it was before GOMAXPROCS and NumCPU were
-	// added (a fingerprint taken then).
+	// added (a fingerprint taken then). DiskUnorderedDirs came later, from
+	// a stream of its own ([disk-dirs-unordered]): blanked too.
 	type plain Swarm // every field, not String's
 	h := fnv.New64a()
 	for seed := uint64(1); seed <= 200; seed++ {
 		s := newSwarm(seed, AllFaults, 10*time.Second)
-		s.GOMAXPROCS, s.NumCPU = 0, 0
-		fmt.Fprintf(h, "%s\n", strings.Replace(fmt.Sprintf("%+v", plain(s)), " GOMAXPROCS:0 NumCPU:0}", "}", 1))
+		s.GOMAXPROCS, s.NumCPU, s.DiskUnorderedDirs = 0, 0, false
+		v := strings.Replace(fmt.Sprintf("%+v", plain(s)), " DiskUnorderedDirs:false", "", 1)
+		fmt.Fprintf(h, "%s\n", strings.Replace(v, " GOMAXPROCS:0 NumCPU:0}", "}", 1))
 	}
 	if got := h.Sum64(); got != 0xd4c3661158cb7cc0 {
 		t.Errorf("the swarm's other draws changed: fingerprint %#x", got)

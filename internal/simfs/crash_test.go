@@ -162,6 +162,7 @@ type entry struct {
 type model struct {
 	ordered  bool
 	holes    bool // harsh mode: files may be written back page by page
+	dirs     bool // harsh mode: directory changes survive per name (UnorderedDirs)
 	live     map[string]*obj
 	liveData map[*obj]string
 	durNS    map[string]*obj
@@ -217,6 +218,43 @@ func (m *model) commitAll() {
 
 func dirOf(name string) string { return path.Dir(name) }
 
+// names lists the names a directory change touches.
+func (x mop) names() []string {
+	if x.k == kRename {
+		return []string{x.name, x.to}
+	}
+	return []string{x.name}
+}
+
+func (x mop) inDir(dir string) bool {
+	return dirOf(x.name) == dir || (x.k == kRename && dirOf(x.to) == dir)
+}
+
+// unorderedSurvivors lists every set of meta's changes an UnorderedDirs
+// crash may keep, each in issue order: a change survives only if every
+// earlier change to each of its names does.
+func unorderedSurvivors(meta []mop) [][]mop {
+	var out [][]mop
+	var rec func(i int, kept []mop, dropped map[string]bool)
+	rec = func(i int, kept []mop, dropped map[string]bool) {
+		if i == len(meta) {
+			out = append(out, kept)
+			return
+		}
+		x := meta[i]
+		if !slices.ContainsFunc(x.names(), func(n string) bool { return dropped[n] }) {
+			rec(i+1, append(slices.Clone(kept), x), dropped)
+		}
+		d := maps.Clone(dropped)
+		for _, n := range x.names() {
+			d[n] = true
+		}
+		rec(i+1, kept, d)
+	}
+	rec(0, nil, map[string]bool{})
+	return out
+}
+
 func (m *model) do(o fop) {
 	switch o.k {
 	case kCreate:
@@ -247,14 +285,39 @@ func (m *model) do(o fop) {
 		}
 		last := -1
 		for i, x := range m.meta {
-			if dirOf(x.name) == o.name || (x.k == kRename && dirOf(x.to) == o.name) {
+			if x.inDir(o.name) {
 				last = i
 			}
 		}
-		for _, x := range m.meta[:last+1] {
-			applyMeta(m.durNS, x)
+		if !m.dirs {
+			for _, x := range m.meta[:last+1] {
+				applyMeta(m.durNS, x)
+			}
+			m.meta = m.meta[last+1:]
+			return
 		}
-		m.meta = m.meta[last+1:]
+		// Unordered: this directory's changes, and every earlier change to
+		// a name one of those (or of these) touches.
+		covered := map[int]bool{}
+		names := map[string]bool{}
+		for i := last; i >= 0; i-- {
+			x := m.meta[i]
+			if x.inDir(o.name) || slices.ContainsFunc(x.names(), func(n string) bool { return names[n] }) {
+				covered[i] = true
+				for _, n := range x.names() {
+					names[n] = true
+				}
+			}
+		}
+		var rest []mop
+		for i, x := range m.meta {
+			if covered[i] {
+				applyMeta(m.durNS, x)
+			} else {
+				rest = append(rest, x)
+			}
+		}
+		m.meta = rest
 	case kRename:
 		x := m.live[o.name]
 		delete(m.live, o.name)
@@ -396,9 +459,16 @@ func (m *model) legal() map[string]bool {
 		}
 		return out
 	}
-	for k := 0; k <= len(m.meta); k++ {
+	survivors := unorderedSurvivors(m.meta)
+	if !m.dirs {
+		survivors = nil
+		for k := 0; k <= len(m.meta); k++ {
+			survivors = append(survivors, m.meta[:k])
+		}
+	}
+	for _, kept := range survivors {
 		ns := maps.Clone(m.durNS)
-		for _, x := range m.meta[:k] {
+		for _, x := range kept {
 			applyMeta(ns, x)
 		}
 		names := slices.Sorted(maps.Keys(ns))
@@ -452,11 +522,27 @@ func play(t *testing.T, ops []fop, seed uint64, ordered bool) (got string, legal
 // with probability holeProb per crash and file (testPage-byte pages).
 func playHoles(t *testing.T, ops []fop, seed uint64, ordered bool, holeProb float64) (got string, legal map[string]bool) {
 	t.Helper()
+	return playDisk(t, ops, seed, simfs.Options{Ordered: ordered, HoleProb: holeProb})
+}
+
+// playDirs is play on a harsh disk with UnorderedDirs.
+func playDirs(t *testing.T, ops []fop, seed uint64) (got string, legal map[string]bool) {
+	t.Helper()
+	return playDisk(t, ops, seed, simfs.Options{UnorderedDirs: true})
+}
+
+// playDisk is play on a disk with opts' Ordered, HoleProb and
+// UnorderedDirs (torn writes at 0.5, testPage-byte pages).
+func playDisk(t *testing.T, ops []fop, seed uint64, opts simfs.Options) (got string, legal map[string]bool) {
+	t.Helper()
+	ordered := opts.Ordered
 	m := newModel(ordered)
-	m.holes = holeProb > 0
+	m.holes = opts.HoleProb > 0
+	m.dirs = opts.UnorderedDirs && !ordered
+	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	var failure error
 	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simfs.Options{Ordered: ordered, TornWriteProb: 0.5, HoleProb: holeProb, PageSize: testPage}})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
 	res := sim.Run(func(*dst.World) {
 		fsys := disk.World.FS()
 		check := func(err error) {
@@ -931,6 +1017,106 @@ func TestLockDiesWithProcess(t *testing.T) {
 		}
 		if failure != nil {
 			t.Fatalf("kill %v: %v", kill, failure)
+		}
+	}
+}
+
+// Verifies: [dirs-unordered], [crash-is-legal], [crash-explores],
+// [sync-is-durable] (harsh mode with UnorderedDirs)
+// Fails if: with UnorderedDirs, a crash leaves a state the per-name rules
+// don't allow (a name's later change kept after an earlier one was
+// dropped, half a rename, a change a directory Sync covered lost), or
+// some state they allow never happens; or, against vacuity, no explored
+// sequence has a state only unordered directory changes allow.
+func TestCrashDirsUnordered(t *testing.T) {
+	r := rand.New(rand.NewPCG(42, 3))
+	for i := range 2000 {
+		ops := gen(r, 1+r.IntN(10))
+		for s := range uint64(3) {
+			got, legal := playDirs(t, ops, uint64(i)*8+s)
+			if !legal[got] {
+				t.Fatalf("dirs unordered: after %v and a crash, %q isn't legal; legal:\n  %s", ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
+			}
+		}
+	}
+	r = rand.New(rand.NewPCG(7, 3))
+	checked, dirsOnly := 0, 0
+	for range 300 {
+		ops := gen(r, 1+r.IntN(5))
+		_, legal := playDirs(t, ops, 0)
+		if len(legal) > 16 {
+			continue
+		}
+		checked++
+		_, prefixOnly := play(t, ops, 0, false)
+		if len(legal) > len(prefixOnly) {
+			dirsOnly++
+		}
+		seen := map[string]bool{}
+		for s := uint64(1); s <= 3000 && len(seen) < len(legal); s++ {
+			got, _ := playDirs(t, ops, s)
+			seen[got] = true
+		}
+		for o := range legal {
+			if !seen[o] {
+				t.Fatalf("dirs unordered: after %v, legal state %q never happened in 3000 seeds (saw %v)", ops, o, slices.Sorted(maps.Keys(seen)))
+			}
+		}
+	}
+	if checked < 100 || dirsOnly < 10 {
+		t.Fatalf("dirs unordered: %d sequences explored, %d with states only unordered directory changes allow; want at least 100 and 10", checked, dirsOnly)
+	}
+}
+
+// Verifies: [dirs-unordered]
+// Fails if: with UnorderedDirs, no seed of 400 keeps a later create (b)
+// and drops an earlier one (a), or none loses a create in "." that came
+// before a synced directory d's change (a Sync of d is a barrier for d
+// only); or a Sync of d ever loses d's change; or a rename across
+// directories ever survives on one name only. And without UnorderedDirs,
+// in either mode, a seed ever keeps b without a, or (harsh) loses a after
+// d's Sync.
+func TestDirsUnorderedKeepsLater(t *testing.T) {
+	exists := func(got, name string) bool {
+		return slices.ContainsFunc(strings.Split(got, ";"), func(p string) bool { return strings.HasPrefix(p, name+"=") })
+	}
+	creates := []fop{{k: kCreate, name: "a"}, {k: kCreate, name: "b"}}
+	barrier := []fop{{k: kCreate, name: "a"}, {k: kCreate, name: "d/c"}, {k: kSyncDir, name: "d"}}
+	rename := []fop{{k: kCreate, name: "a"}, {k: kWrite, name: "a", data: "x"}, {k: kSync, name: "a"}, {k: kSyncDir, name: "."}, {k: kRename, name: "a", to: "d/c"}}
+	type outcome struct{ laterOnly, lostBeforeBarrier int }
+	run := func(play func(ops []fop, seed uint64) string) (o outcome) {
+		for s := range uint64(400) {
+			if got := play(creates, s); exists(got, "b") && !exists(got, "a") {
+				o.laterOnly++
+			}
+			got := play(barrier, s)
+			if !exists(got, "d/c") {
+				t.Fatalf("seed %d: after %v, d/c is gone (%q): d's Sync covered it", s, barrier, got)
+			}
+			if !exists(got, "a") {
+				o.lostBeforeBarrier++
+			}
+			if got := play(rename, s); exists(got, "a") == exists(got, "d/c") {
+				t.Fatalf("seed %d: after %v, %q: the rename survived on one name or neither file is there", s, rename, got)
+			}
+		}
+		return o
+	}
+	dirs := run(func(ops []fop, seed uint64) string { got, _ := playDirs(t, ops, seed); return got })
+	if dirs.laterOnly == 0 || dirs.lostBeforeBarrier == 0 {
+		t.Fatalf("dirs unordered: of 400 seeds, %d kept b without a and %d lost a across d's Sync; want some of each", dirs.laterOnly, dirs.lostBeforeBarrier)
+	}
+	t.Logf("dirs unordered: of 400 seeds, %d kept b without a, %d lost a across d's Sync", dirs.laterOnly, dirs.lostBeforeBarrier)
+	for _, ordered := range []bool{false, true} {
+		o := run(func(ops []fop, seed uint64) string { got, _ := play(t, ops, seed, ordered); return got })
+		if o.laterOnly != 0 || o.lostBeforeBarrier != 0 {
+			t.Fatalf("%s: of 400 seeds, %d kept b without a and %d lost a across d's Sync; want none", modeName(ordered), o.laterOnly, o.lostBeforeBarrier)
+		}
+	}
+	// Ordered ignores UnorderedDirs: its journal orders everything.
+	for s := range uint64(400) {
+		if got, _ := playDisk(t, creates, s, simfs.Options{Ordered: true, UnorderedDirs: true}); exists(got, "b") && !exists(got, "a") {
+			t.Fatalf("ordered with UnorderedDirs, seed %d: kept b without a (%q)", s, got)
 		}
 	}
 }
