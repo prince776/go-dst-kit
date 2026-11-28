@@ -30,6 +30,14 @@ type Plant struct {
 	// faults, say); Setup, if set, replaces the setup.
 	Options func(*Options)
 	Setup   func(h *Harness)
+	// KnownBase lists seeds that fail for a bug of the system itself, not
+	// the plant (one the plant's schedule happens to reach), with why: a
+	// known seed that fails by another check is reported, not a problem.
+	// One that no longer fails that way (it passes, or the plant's own
+	// checks catch it) is reported as stale, not failed: seeds shift with
+	// every change to the fault model, so the list is a note to update.
+	// Known seeds don't count as the plant's catches.
+	KnownBase map[uint64]string
 }
 
 // Plants shows each plant caught by its own checks: a subtest sweeps
@@ -97,6 +105,9 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			for _, problem := range plantProblems(p, rep, registered, before, after) {
 				t.Error(problem)
 			}
+			for _, note := range knownBaseNotes(p, rep) {
+				t.Log(note)
+			}
 			if len(rep.Failed) > 0 {
 				t.Logf("%s: %d of %d seeds failed; first: seed %d: %s", p.Bug, len(rep.Failed), rep.Runs, rep.Failed[0].Seed, firstLine(rep.Failed[0].Err))
 			}
@@ -128,22 +139,62 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 			problems = append(problems, fmt.Sprintf("%s: the sweep never reached the switch %q (dstbugs.Bug): the workload can't trigger it", p.Bug, strings.TrimSpace(n)))
 		}
 	}
-	if len(rep.Failed) == 0 {
+	caught := 0
+	for _, f := range rep.Failed {
+		name, ok := checkName(f.Err)
+		own := ok && slices.Contains(p.Checks, name)
+		_, known := p.KnownBase[f.Seed]
+		switch {
+		case own && !known:
+			caught++
+		case !own && !known:
+			problems = append(problems, fmt.Sprintf("%s: seed %d failed, but not by %q: %s", p.Bug, f.Seed, p.Checks, firstLine(f.Err)))
+		}
+	}
+	if caught == 0 {
 		why := ""
 		if p.Why != "" {
 			why = " (" + p.Why + ")"
 		}
-		problems = append(problems, fmt.Sprintf("%s%s: no seed of %d failed", p.Bug, why, rep.Runs))
-	}
-	for _, f := range rep.Failed {
-		if name, ok := checkName(f.Err); !ok || !slices.Contains(p.Checks, name) {
-			problems = append(problems, fmt.Sprintf("%s: seed %d failed, but not by %q: %s", p.Bug, f.Seed, p.Checks, firstLine(f.Err)))
+		known := ""
+		if len(rep.Failed) > 0 {
+			known = fmt.Sprintf(" by its own checks (%d failed, all known base bugs)", len(rep.Failed))
 		}
+		problems = append(problems, fmt.Sprintf("%s%s: no seed of %d failed%s", p.Bug, why, rep.Runs, known))
 	}
 	for _, n := range rep.Nondeterministic {
 		problems = append(problems, fmt.Sprintf("%s: seed %d is nondeterministic", p.Bug, n.Seed))
 	}
 	return problems
+}
+
+// knownBaseNotes reports plant p's known base-bug seeds: those that failed
+// another way (as known), and those that are stale (they passed, or the
+// plant's own checks caught them). A seed the sweep didn't run is neither.
+func knownBaseNotes(p Plant, rep Report) []string {
+	var notes []string
+	failed := map[uint64]error{}
+	for _, f := range rep.Failed {
+		failed[f.Seed] = f.Err
+	}
+	ran := map[uint64]bool{}
+	for _, r := range rep.Results {
+		ran[r.Seed] = true
+	}
+	for _, seed := range slices.Sorted(maps.Keys(p.KnownBase)) {
+		why := p.KnownBase[seed]
+		err, failedIt := failed[seed]
+		name, ok := checkName(err)
+		switch {
+		case failedIt && !(ok && slices.Contains(p.Checks, name)):
+			notes = append(notes, fmt.Sprintf("%s: seed %d failed, a known base bug (%s): %s", p.Bug, seed, why, firstLine(err)))
+		case failedIt:
+			notes = append(notes, fmt.Sprintf("%s: known base bug seed %d is stale (%s): the plant's own checks caught it", p.Bug, seed, why))
+		case ran[seed]:
+			notes = append(notes, fmt.Sprintf("%s: known base bug seed %d is stale (%s): it passed", p.Bug, seed, why))
+		}
+	}
+	return notes
 }
 
 // WorkloadFinishes is the name of the runner's own liveness check, for
