@@ -73,6 +73,8 @@
 //     once: PostgreSQL's "fsyncgate"). Retrying the Sync doesn't help;
 //     only rewriting the data does.
 //   - A Write or Read may fail with EIO, doing nothing.
+//   - A failing operation takes time: EIOLatency for an EIO (a disk
+//     retrying before it gives up), NoSpaceLatency for an ENOSPC.
 //   - Directory operations may fail too, each doing nothing: a create
 //     (of a file or a directory), Link, Rename, Remove, Stat or ReadDir
 //     with EIO, and a create or Link also with ENOSPC while space is
@@ -83,9 +85,15 @@
 //     descriptor whatever it returns. These draw from a stream of their
 //     own.
 //
+// Silent corruption (Corrupt, called by the runner only with
+// Faults.Corrupt): a byte of a file flips (bit rot), or one of its pages
+// holds another page's content (a write that landed at the wrong
+// offset), in what reads see and what survives a crash alike, with no
+// error.
+//
 // Modes and times (Chmod, Chtimes) are durable at once. Not modelled: a
 // lost chmod, a failed fsync's pages being evicted (so reads return the
-// old data), bit rot, misdirected writes.
+// old data).
 //
 // Verified:
 //   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
@@ -116,6 +124,17 @@
 //     blocks until the stall ends and completes after it; an operation
 //     after the end doesn't block; a power loss ends the stall, a kill
 //     doesn't; without a Stall nothing blocks.
+//   - [error-latency] An operation that fails with an injected EIO
+//     returns after Options.EIOLatency, one that fails with ENOSPC after
+//     NoSpaceLatency, and one that succeeds takes no longer for them.
+//   - [open-files] OpenFiles lists exactly the handles opened and not
+//     yet closed (a Close that fails still closes), each by the name it
+//     was opened with, and none after a crash or a kill.
+//   - [corrupt] Corrupt changes one file and nothing else: one byte
+//     flipped, or one page replaced by another page of the same file, in
+//     its live and durable content alike, keeping its size; it returns
+//     what it did; it draws from a stream of its own, so a disk that is
+//     never corrupted crashes as before.
 //   - [mounts] With a Mux, every operation on a name at or under a
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
@@ -192,6 +211,11 @@ type Options struct {
 	// fails with EIO; CloseErrProb that a Close fails with EIO (closing
 	// the handle anyway). See the package doc.
 	MetaErrProb, MetaNoSpaceProb, DirSyncErrProb, CloseErrProb float64
+	// EIOLatency is how long an operation takes to fail with an injected
+	// EIO (a disk retrying, then giving up: milliseconds to a second);
+	// NoSpaceLatency how long one takes to fail with ENOSPC (a full disk
+	// answers at once, in microseconds). Zero: they fail at once.
+	EIOLatency, NoSpaceLatency time.Duration
 	// HoleProb is the chance, per crash and file with unsynced writes (in
 	// either mode), that the file is written back out of order, page by
 	// page (see the package doc).
@@ -220,6 +244,7 @@ type FS struct {
 	holes   *rand.Rand // hole decisions only ([holes-own-stream])
 	dirs    *rand.Rand // unordered directory changes' decisions only
 	meta    *rand.Rand // directory operation, directory Sync and Close errors only
+	corrupt *rand.Rand // Corrupt's choices only
 	root    *inode
 	gen     int // incremented by each crash; older handles are stale
 	nextIno int
@@ -237,6 +262,8 @@ type FS struct {
 	// OnHoles, if set, is told after a crash that left a file with holes
 	// (for coverage).
 	OnHoles func()
+	// OnCorrupt, if set, is told of each Corrupt.
+	OnCorrupt func(Corruption)
 	// OnDirsUnordered, if set, is told after a crash that kept a directory
 	// change and dropped an earlier one (UnorderedDirs; for coverage).
 	OnDirsUnordered func()
@@ -253,6 +280,100 @@ type FS struct {
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
 	stalls     []sched.Span // each stall, merged with the ones it overlaps
+	// open: the handles opened and not closed, since the last crash.
+	open map[*file]struct{}
+}
+
+// Corruption is what Corrupt did: the file (by a name it has in the
+// tree), the kind ("bit flip" or "misdirected write"), and the offset
+// changed (for a misdirected write, the page overwritten, From the page
+// whose content it now holds).
+type Corruption struct {
+	File      string
+	Kind      string
+	Off, From int64
+	Size      int // bytes changed
+}
+
+// Corrupt corrupts one regular file holding data, chosen from the disk's
+// corrupt stream: a byte flips, or one page takes another page's content
+// (a misdirected write), in reads and across crashes alike ([corrupt]).
+// ok is false if no file has two bytes of data. OnCorrupt, if set, is
+// told.
+func (f *FS) Corrupt() (c Corruption, ok bool) {
+	type cand struct {
+		name string
+		ino  *inode
+	}
+	var files []cand
+	seen := map[*inode]bool{}
+	var walk func(d *inode, prefix string)
+	walk = func(d *inode, prefix string) {
+		for _, name := range slices.Sorted(maps.Keys(d.liveDents)) {
+			ino := d.liveDents[name]
+			p := path.Join(prefix, name)
+			if ino.dir {
+				walk(ino, p)
+			} else if !seen[ino] && len(ino.live) >= 2 {
+				seen[ino] = true
+				files = append(files, cand{p, ino})
+			}
+		}
+	}
+	walk(f.root, f.outer("/"))
+	if len(files) == 0 {
+		return Corruption{}, false
+	}
+	x := files[f.corrupt.IntN(len(files))]
+	ps := f.opts.PageSize
+	if ps <= 0 {
+		ps = 4096
+	}
+	n := len(x.ino.live)
+	pages := (n + ps - 1) / ps
+	if pages >= 2 && f.corrupt.IntN(2) == 0 {
+		to, from := f.corrupt.IntN(pages), f.corrupt.IntN(pages-1)
+		if from >= to {
+			from++
+		}
+		src := make([]byte, ps)
+		copy(src, x.ino.live[from*ps:min((from+1)*ps, n)])
+		size := min(ps, n-to*ps)
+		apply := func(b []byte) {
+			if to*ps < len(b) {
+				copy(b[to*ps:min(to*ps+size, len(b))], src)
+			}
+		}
+		apply(x.ino.live)
+		apply(x.ino.durable)
+		c = Corruption{File: x.name, Kind: "misdirected write", Off: int64(to * ps), From: int64(from * ps), Size: size}
+	} else {
+		off := f.corrupt.IntN(n)
+		bit := byte(1) << f.corrupt.IntN(8)
+		x.ino.live[off] ^= bit
+		if off < len(x.ino.durable) {
+			x.ino.durable[off] ^= bit
+		}
+		c = Corruption{File: x.name, Kind: "bit flip", Off: int64(off), Size: 1}
+	}
+	f.s.Logf("disk of %s: silent corruption of %s: %s at %d (%d bytes)", f.m.Name, c.File, c.Kind, c.Off, c.Size)
+	if f.OnCorrupt != nil {
+		f.OnCorrupt(c)
+	}
+	return c, true
+}
+
+// OpenFiles lists the names of the files and directories open on the
+// disk (once per handle, sorted): every handle opened and not yet closed
+// since the last crash or kill, which ends the process holding them
+// ([open-files]).
+func (f *FS) OpenFiles() []string {
+	var names []string
+	for h := range f.open {
+		names = append(names, h.name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 type inode struct {
@@ -325,7 +446,7 @@ func New(s *sched.Scheduler, m *sched.Machine, opts Options) *FS {
 		label += "@" + path.Clean(opts.Dir) // a mounted disk: streams of its own
 	}
 	f := &FS{opts: opts, s: s, m: m, rng: s.Rand(label), holes: s.Rand(label + "/holes"),
-		dirs: s.Rand(label + "/dirs"), meta: s.Rand(label + "/meta")}
+		dirs: s.Rand(label + "/dirs"), meta: s.Rand(label + "/meta"), corrupt: s.Rand(label + "/corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	m.OnCrash(f.crash)
 	return f
@@ -374,6 +495,7 @@ func (f *FS) ioError(prob float64, kind string) bool {
 		return false
 	}
 	f.s.Logf("disk of %s: %s failed with EIO", f.m.Name, kind)
+	f.errLatency(f.opts.EIOLatency)
 	if f.OnError != nil {
 		f.OnError(kind)
 	}
@@ -389,6 +511,11 @@ func (f *FS) metaError(prob float64, kind, opName string) bool {
 		return false
 	}
 	f.s.Logf("disk of %s: %s failed with %s (%s)", f.m.Name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
+	if kind == "nospace" {
+		f.errLatency(f.opts.NoSpaceLatency)
+	} else {
+		f.errLatency(f.opts.EIOLatency)
+	}
 	if f.OnError != nil {
 		f.OnError(kind)
 	}
@@ -421,10 +548,18 @@ func (f *FS) room() int64 {
 	return max(0, f.capacity-f.used())
 }
 
-// noSpace reports an ENOSPC for coverage.
+// noSpace reports an ENOSPC for coverage, after its latency.
 func (f *FS) noSpace() {
+	f.errLatency(f.opts.NoSpaceLatency)
 	if f.OnError != nil {
 		f.OnError("full")
+	}
+}
+
+// errLatency is the time a failing operation takes ([error-latency]).
+func (f *FS) errLatency(d time.Duration) {
+	if d > 0 {
+		f.s.Sleep(d)
 	}
 }
 
@@ -601,6 +736,10 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 		return nil, pathErr("open", name, syscall.EISDIR)
 	}
 	h := &file{fs: f, ino: ino, name: name, flag: flag, gen: f.gen}
+	if f.open == nil {
+		f.open = map[*file]struct{}{}
+	}
+	f.open[h] = struct{}{}
 	if flag&os.O_TRUNC != 0 && !ino.dir && len(ino.live) > 0 {
 		ino.live = ino.live[:0:0]
 		ino.modTime = f.now()
@@ -1208,6 +1347,7 @@ func plural(n int, what string) string {
 // later power loss may still lose it.
 func (f *FS) crash() {
 	f.gen++
+	f.open = nil  // the process holding them is gone
 	f.locks = nil // the process holding them is gone
 	if f.m.Killed() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
@@ -1674,6 +1814,7 @@ func (h *file) Close() error {
 		return pathErr("close", h.name, fs.ErrClosed)
 	}
 	h.closed = true
+	delete(h.fs.open, h)
 	if h.fs.metaError(h.fs.opts.CloseErrProb, "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}

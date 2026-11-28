@@ -6,9 +6,11 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simfs"
@@ -461,4 +463,209 @@ func TestCrashLostKinds(t *testing.T) {
 		}
 	}
 	t.Logf("%v", seen)
+}
+
+// Verifies: [error-latency]
+// Fails if: a write, a Sync, a create or a read failing with an injected
+// EIO returns sooner or later than EIOLatency; a write or create failing
+// with ENOSPC on a full disk sooner or later than NoSpaceLatency; or an
+// operation that succeeds takes any time for them.
+func TestErrorLatency(t *testing.T) {
+	const eio, nospace = 250 * time.Millisecond, 10 * time.Microsecond
+	onWorld := func(opts simfs.Options, fn func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any))) {
+		t.Helper()
+		sim := simworld.New(simworld.Options{Seed: 1})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+		var failure error
+		check := func(cond bool, format string, args ...any) {
+			if !cond && failure == nil {
+				failure = fmt.Errorf(format, args...)
+			}
+		}
+		res := sim.Run(func(w *dst.World) { fn(w, disk.World.FS(), disk, check) })
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		if failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	took := func(w *dst.World, op func() error) (time.Duration, error) {
+		t0 := w.Now()
+		err := op()
+		return w.Now().Sub(t0), err
+	}
+	lat := simfs.Options{EIOLatency: eio, NoSpaceLatency: nospace}
+	// Successes take nothing.
+	onWorld(lat, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create: %v", err)
+		d, err := took(w, func() error { _, err := f.Write([]byte("x")); return err })
+		check(err == nil && d == 0, "a write that succeeds took %v (%v)", d, err)
+		d, err = took(w, f.Sync)
+		check(err == nil && d == 0, "a sync that succeeds took %v (%v)", d, err)
+	})
+	// Injected EIOs take EIOLatency.
+	errs := lat
+	errs.WriteErrProb, errs.ReadErrProb, errs.SyncErrProb, errs.MetaErrProb = 1, 1, 1, 1
+	onWorld(errs, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		d, err := took(w, func() error { _, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644); return err })
+		check(errors.Is(err, syscall.EIO) && d == eio, "a create failing with EIO took %v (%v), want %v", d, err, eio)
+		// An existing file, to write, sync and read.
+		disk.Disk.StopFaults()
+		f, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create g: %v", err)
+		f.Write([]byte("data"))
+		f.Close()
+	})
+	for _, c := range []struct {
+		name string
+		opts simfs.Options
+		op   func(f dst.File) error
+	}{
+		{"write", simfs.Options{WriteErrProb: 1}, func(f dst.File) error { _, err := f.Write([]byte("x")); return err }},
+		{"read", simfs.Options{ReadErrProb: 1}, func(f dst.File) error { _, err := f.ReadAt(make([]byte, 1), 0); return err }},
+		{"sync", simfs.Options{SyncErrProb: 1}, func(f dst.File) error { f.Write([]byte("x")); return f.Sync() }},
+	} {
+		o := c.opts
+		o.EIOLatency, o.NoSpaceLatency = eio, nospace
+		onWorld(o, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+			f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+			check(err == nil, "create: %v", err)
+			d, err := took(w, func() error { return c.op(f) })
+			check(errors.Is(err, syscall.EIO) && d >= eio && d < 2*eio, "a %s failing with EIO took %v (%v), want %v", c.name, d, err, eio)
+		})
+	}
+	// ENOSPC on a full disk takes NoSpaceLatency.
+	onWorld(lat, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create: %v", err)
+		disk.Disk.Fill()
+		d, err := took(w, func() error { _, err := f.Write([]byte("x")); return err })
+		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a write on a full disk took %v (%v), want %v", d, err, nospace)
+		d, err = took(w, func() error { _, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644); return err })
+		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a create on a full disk took %v (%v), want %v", d, err, nospace)
+	})
+}
+
+// Verifies: [open-files]
+// Fails if: OpenFiles misses a handle opened and not closed, lists one
+// closed (by a Close that succeeded or failed), names it otherwise than it
+// was opened, or lists anything after a kill or a power loss.
+func TestOpenFiles(t *testing.T) {
+	onDisk(t, 1, simfs.Options{CloseErrProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+		open := func(name string, flag int) dst.File {
+			f, err := fsys.OpenFile(name, flag, 0o644)
+			check(err == nil, "open %s: %v", name, err)
+			return f
+		}
+		check(fsys.Mkdir("d", 0o755) == nil, "mkdir")
+		a1 := open("a", os.O_CREATE|os.O_RDWR)
+		a2 := open("a", os.O_RDONLY)
+		c := open("d/c", os.O_CREATE|os.O_RDWR)
+		dir := open("d", os.O_RDONLY)
+		want := []string{"a", "a", "d", "d/c"}
+		check(slices.Equal(disk.Disk.OpenFiles(), want), "open: %v, want %v", disk.Disk.OpenFiles(), want)
+		failedClose := false
+		for _, f := range []dst.File{a2, dir} {
+			if err := f.Close(); err != nil {
+				failedClose = true
+			}
+		}
+		want = []string{"a", "d/c"}
+		check(slices.Equal(disk.Disk.OpenFiles(), want), "after closing two (a failed close: %v): %v, want %v", failedClose, disk.Disk.OpenFiles(), want)
+		_, _ = a1, c
+		disk.Kill()
+		check(len(disk.Disk.OpenFiles()) == 0, "after a kill: %v", disk.Disk.OpenFiles())
+		powerLoss() // the machine is down: this restarts it
+		open("a", os.O_RDONLY)
+		check(slices.Equal(disk.Disk.OpenFiles(), []string{"a"}), "after the restart: %v", disk.Disk.OpenFiles())
+		powerLoss()
+		check(len(disk.Disk.OpenFiles()) == 0, "after a power loss: %v", disk.Disk.OpenFiles())
+	})
+}
+
+// Verifies: [corrupt]
+// Fails if: Corrupt changes anything but one byte (a bit flip) or one
+// page (a misdirected write: the page then holds another page's
+// content), changes a file's size, touches a second file, isn't reported
+// as it happened, or doesn't last across a crash; or (its stream) a run
+// that corrupts file a ends a crash of file b's unsynced writes
+// differently from one that doesn't. Against vacuity, both kinds occur.
+func TestCorrupt(t *testing.T) {
+	const page = 4
+	orig := "0123456789abcdefghij" // five pages
+	kinds := map[string]int{}
+	for seed := range uint64(60) {
+		{
+			onDisk(t, seed, simfs.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+				for _, name := range []string{"a", "b"} {
+					f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+					check(err == nil, "create %s: %v", name, err)
+					if name == "a" {
+						f.Write([]byte(orig))
+					}
+					f.Sync()
+					f.Close()
+				}
+				check(dst.SyncDir(fsys, ".") == nil, "sync dir")
+				// Only a is a candidate: b is empty.
+				c, ok := disk.Disk.Corrupt()
+				check(ok && c.File == "a", "Corrupt: %+v, %v; want file a", c, ok)
+				got := readAll(fsys, "a")
+				check(len(got) == len(orig), "a's size changed: %d", len(got))
+				var diff []int
+				for i := range orig {
+					if got[i] != orig[i] {
+						diff = append(diff, i)
+					}
+				}
+				switch c.Kind {
+				case "bit flip":
+					x := got[c.Off] ^ orig[c.Off]
+					check(len(diff) == 1 && diff[0] == int(c.Off) && x != 0 && x&(x-1) == 0, "bit flip %+v: bytes differ at %v", c, diff)
+				case "misdirected write":
+					want := orig[:c.Off] + orig[c.From:c.From+int64(c.Size)] + orig[c.Off+int64(c.Size):]
+					check(got == want && c.Off%page == 0 && c.From%page == 0 && c.Off != c.From, "misdirected write %+v: a is %q, want %q", c, got, want)
+				default:
+					check(false, "unknown kind %q", c.Kind)
+				}
+				kinds[c.Kind]++
+				powerLoss()
+				check(readAll(fsys, "a") == got, "the corruption didn't survive the crash: %q, then %q", got, readAll(fsys, "a"))
+				check(readAll(fsys, "b") == "", "b changed: %q", readAll(fsys, "b"))
+			})
+		}
+	}
+	if kinds["bit flip"] == 0 || kinds["misdirected write"] == 0 {
+		t.Fatalf("vacuous: %v", kinds)
+	}
+	// The stream: corrupting a leaves b's crash as it was.
+	for seed := range uint64(60) {
+		var b [2]string
+		for i, corrupt := range []bool{false, true} {
+			onDisk(t, seed, simfs.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+				for _, name := range []string{"a", "b"} {
+					f, _ := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+					f.Write([]byte(orig))
+					f.Sync()
+					f.Close()
+				}
+				dst.SyncDir(fsys, ".")
+				f, _ := fsys.OpenFile("b", os.O_RDWR|os.O_APPEND, 0)
+				for _, chunk := range []string{"one;", "two;", "three;"} {
+					f.Write([]byte(chunk))
+				}
+				f.Close()
+				if corrupt {
+					disk.Disk.Corrupt()
+				}
+				powerLoss()
+				b[i] = readAll(fsys, "b")
+			})
+		}
+		if b[0] != b[1] && b[1][:len(orig)] == b[0][:len(orig)] {
+			t.Fatalf("seed %d: b's unsynced tail after a crash is %q with a Corrupt, %q without: Corrupt drew from the disk's main stream", seed, b[1], b[0])
+		}
+	}
 }

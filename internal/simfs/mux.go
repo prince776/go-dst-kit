@@ -90,6 +90,16 @@ func (m *Mux) mountsUnder(dir string) []*FS {
 	return out
 }
 
+// OpenFiles lists the files and directories open on every disk, sorted.
+func (m *Mux) OpenFiles() []string {
+	var names []string
+	for _, d := range m.Disks() {
+		names = append(names, d.OpenFiles()...)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Disks lists the disks, the root first.
 func (m *Mux) Disks() []*FS { return append([]*FS{m.root}, m.mounts...) }
 

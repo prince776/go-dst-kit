@@ -145,8 +145,9 @@ journaling filesystems allow, chosen by the seed:
   on Linux.
 - With gray failure on (`Faults.Gray`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
-  seeds) has a disk that now and then stops answering for 100ms to 30s
-  (log-uniform), every 2 to 10s on average. Every operation that reaches
+  seeds) has a disk that now and then stops answering, every quarter to
+  whole fault phase on average, for up to the fault phase (at most 30s;
+  log-uniform from a tenth of that, at most 100ms). Every operation that reaches
   it (open, read, write, sync, directory operations) blocks until the
   stall ends, then goes on as usual. A power loss ends a stall, a kill
   doesn't, and every stall ends by the end of the fault phase. This is
@@ -191,6 +192,10 @@ Disk errors (`Faults.DiskErrors`), as Linux reports them:
   anyway, as `close(2)` releases the descriptor whatever it returns.
   These draw from a stream of their own, so a seed's other draws are
   what they were.
+- **Failing takes time.** An injected EIO returns after a latency drawn
+  per seed, 1ms to 1s (log-uniform: a disk retrying before it gives up);
+  an ENOSPC after 10µs. A retry loop without backoff on an EIO is then
+  slow rather than free, and on a full disk it spins.
 - Rates are drawn per seed (none in a third of seeds per kind): a disk
   fills every 1 to 6s on average, fsyncs with data to write fail up to 5%
   of the time, writes and reads up to 0.5%; directory operations, creates
@@ -204,8 +209,18 @@ process, but acknowledged data must stay durable and nothing
 unacknowledged may appear half-written. Startup steps that hit the disk
 should retry: the errors pass.
 
+**Silent corruption** (`Faults.Corrupt`, not in `AllFaults`): now and
+then during the fault phase (every quarter to whole fault phase on
+average, per seed), a crashable machine's disk corrupts one file with
+no error. Either a byte flips (bit rot) or one page takes another page's
+content (a write that landed at the wrong offset). Reads see it, and it
+survives crashes. `Harness.OnCorrupt` is told of each one (file, kind,
+offset), so a test can tell a write the system lost and reported (an
+error, a fail-stop) from one it let pass as good data. Turn it on only
+for systems that checksum their data.
+
 Not modelled yet: a failed fsync's pages being evicted (reads returning
-the old data), bit rot, misdirected writes.
+the old data).
 
 ## Network (`internal/simnet`)
 
