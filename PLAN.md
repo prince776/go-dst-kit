@@ -898,7 +898,14 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   needed), 20 tries; the run's steps didn't fall (the dropped classes were
   off in the seed's swarm draw; a shorter phase failed differently). It
   tells which fault classes a failure needs; shortening a real run needs
-  per-event control (dropping single fault events), not built.
+  per-event control (dropping single fault events).
+  *Per-event dropping built (7436c33, Path.Drop "~3,7"):* events numbered
+  per nemesis turn, a dropped one keeping its turn and draws; paths without
+  drops unchanged (12-seed golden). Toy: 10 events to 1, steps halved.
+  raft 13725: 3 events to 2; memberlist 292: 249 to 113, 982: 189 to 151
+  (budget spent); rosedb: its 1-2 events all needed. Runs didn't get
+  shorter: phases and final checks fix their length. Done; a coarser pass
+  for stall-heavy runs is the open idea.
 
 ## Todo (Prince, 2026-11-26; propose each design before building)
 
