@@ -3,10 +3,12 @@ package simfs_test
 import (
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simfs"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -87,5 +89,39 @@ func TestDiskStall(t *testing.T) {
 	}
 	if failure != "" {
 		t.Fatal(failure)
+	}
+}
+
+// Verifies: [disk-stall]
+// Stalls reports each stall, overlapping ones merged: a 1s stall, a 2s
+// stall 500ms in (one span, 0 to 2.5s), then a 300ms stall at 3s cut short
+// by a power loss 100ms in (3s to 3.1s), and an ongoing one Open. Fails on
+// any other list.
+func TestDiskStallsReported(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{})
+	var got, ongoing []sched.Span
+	res := sim.Run(func(w *dst.World) {
+		disk.Disk.Stall(time.Second)
+		w.Sleep(500 * time.Millisecond)
+		disk.Disk.Stall(2 * time.Second)
+		w.Sleep(2500 * time.Millisecond)
+		disk.Disk.Stall(300 * time.Millisecond)
+		w.Sleep(100 * time.Millisecond)
+		disk.Crash()
+		got = disk.Disk.Stalls()
+		w.Sleep(time.Second)
+		disk.Disk.Stall(time.Second)
+		ongoing = disk.Disk.Stalls()
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	want := []sched.Span{{From: 0, To: 2500 * time.Millisecond}, {From: 3 * time.Second, To: 3100 * time.Millisecond}}
+	if !slices.Equal(got, want) {
+		t.Errorf("stalls %v, want %v", got, want)
+	}
+	if n := len(ongoing); n != 3 || !ongoing[2].Open || ongoing[2].From != 4100*time.Millisecond {
+		t.Errorf("with a stall going on: %v, want a third, Open, from 4.1s", ongoing)
 	}
 }

@@ -88,6 +88,10 @@
 //     marker ("fault: a machine crashed", "... was lost for good", "...
 //     paused", "fault: the network partitioned"): coverage, and anchors
 //     for forks just after a fault (with a strike, a second fault).
+//   - [machine-disk-stalls] Machine.DiskStalls lists every stall of each
+//     of the machine's disks, overlapping ones merged and a power loss
+//     ending one, as Pauses lists pauses: what a bounded-time check
+//     allows for.
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
 //     to the fork exactly, as any fork does: the nemesis learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.
@@ -732,6 +736,17 @@ func (m *Machine) Downtime() []Interval { return m.h.intervals(m.m.M.Downtime())
 // Pauses is when the machine was paused (by the runner, the test, or a
 // slow machine's stalls), each to its resume or the crash that ended it.
 func (m *Machine) Pauses() []Interval { return m.h.intervals(m.m.M.Pauses()) }
+
+// DiskStalls is when one of the machine's disks was stalled (Faults.Gray),
+// each disk's stalls in turn, in the order of Disks: a check that bounds
+// how long the machine takes must allow for them, as for Pauses.
+func (m *Machine) DiskStalls() []Interval {
+	var out []Interval
+	for _, d := range m.m.Disks {
+		out = append(out, m.h.intervals(d.Stalls())...)
+	}
+	return out
+}
 
 // Slow reports whether the machine is slow (Faults.Gray): it stalls for
 // short spells now and then, the whole fault phase.

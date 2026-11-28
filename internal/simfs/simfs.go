@@ -252,6 +252,7 @@ type FS struct {
 	temps    int // names MkdirTemp and CreateTemp have tried
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
+	stalls     []sched.Span // each stall, merged with the ones it overlaps
 }
 
 type inode struct {
@@ -462,8 +463,24 @@ func (f *FS) enter() {
 // stall's end): every operation that reaches it blocks until then. A
 // power loss ends it.
 func (f *FS) Stall(d time.Duration) {
-	f.stallUntil = max(f.stallUntil, f.s.Now()+d)
+	now := f.s.Now()
+	if n := len(f.stalls); n > 0 && f.stalls[n-1].To >= now {
+		f.stalls[n-1].To = max(f.stalls[n-1].To, now+d)
+	} else {
+		f.stalls = append(f.stalls, sched.Span{From: now, To: now + d})
+	}
+	f.stallUntil = max(f.stallUntil, now+d)
 	f.s.Logf("disk of %s stalls for %v", f.m.Name, d)
+}
+
+// Stalls is when the disk was stalled, overlapping stalls merged: each to
+// its end, Open while it lasts.
+func (f *FS) Stalls() []sched.Span {
+	out := slices.Clone(f.stalls)
+	if n := len(out); n > 0 && out[n-1].To > f.s.Now() {
+		out[n-1].To, out[n-1].Open = 0, true
+	}
+	return out
 }
 
 // clean turns a name relative to the root into an absolute path inside
@@ -1197,6 +1214,9 @@ func (f *FS) crash() {
 		return
 	}
 	f.stallUntil = 0 // a power loss resets the disk
+	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.s.Now() {
+		f.stalls[n-1].To = f.s.Now()
+	}
 	lost, torn, holed, reordered := 0, false, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost

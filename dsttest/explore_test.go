@@ -742,3 +742,49 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	}
 	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
 }
+
+// Verifies: [machine-disk-stalls]
+// Machine.DiskStalls reports the stalls the swarm injects: across 40
+// Gray seeds, a machine's list is non-empty exactly when the run marked
+// "a disk stalled" for it, and every stall it lists starts in the fault
+// phase. Fails otherwise, or if no seed stalled a disk (vacuous).
+func TestMachineDiskStalls(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Gray: true}, FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	stalledSeeds := 0
+	for seed := uint64(1); seed <= 40; seed++ {
+		var stalls []dsttest.Interval
+		var start time.Time
+		r := dsttest.RunPath(dsttest.Path{Seed: seed}, o, func(h *dsttest.Harness) {
+			start = h.World().Now()
+			m := h.Machine("a", func(w *dst.World) {
+				for {
+					w.FS().Stat(".")
+					w.Sleep(10 * time.Millisecond)
+				}
+			})
+			h.Go(func(w *dst.World) {
+				w.Sleep(o.FaultPhase)
+				stalls = m.DiskStalls()
+			})
+		}, nil)
+		if r.Err != nil {
+			t.Fatalf("seed %d: %v", seed, r.Err)
+		}
+		marked := r.Coverage["a disk stalled"] > 0
+		if marked != (len(stalls) > 0) {
+			t.Errorf("seed %d: marked a stall %v, DiskStalls %v", seed, marked, stalls)
+		}
+		for _, s := range stalls {
+			if s.From.Before(start) || s.From.After(start.Add(o.FaultPhase)) {
+				t.Errorf("seed %d: stall %v outside the fault phase", seed, s)
+			}
+		}
+		if marked {
+			stalledSeeds++
+		}
+	}
+	if stalledSeeds == 0 {
+		t.Fatal("no seed stalled a disk: vacuous")
+	}
+	t.Logf("%d of 40 seeds stalled the disk", stalledSeeds)
+}
