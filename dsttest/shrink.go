@@ -31,10 +31,15 @@ func (s Shrunk) String() string {
 // fault classes one at a time, drops forks one at a time (the last first),
 // and halves the fault phase, keeping each change under which the run
 // still fails the same way, and repeats until a round changes nothing or
-// budget runs are spent. A class switched off leaves the others' fault
-// schedules as they were where the class draws from a stream of its own,
-// so most of a run often survives a smaller configuration. If p passes,
-// Shrink returns it as it is.
+// budget runs are spent. If p passes, Shrink returns it as it is.
+//
+// A class dropped is one the failure doesn't need. A class kept is weak
+// evidence it does: switching a class off can reshape the rest of the run
+// (classes don't all draw from streams of their own; on memberlist,
+// switching off disk classes the system never touches changed the run),
+// so the run without it may fail differently or not at all for reasons
+// unrelated to that class. Nor does Shrink shorten a run within the
+// classes kept: it drops no single fault events.
 //
 // Verified:
 //   - [shrink-keeps-failure] The shrunk run fails with the original's
