@@ -95,10 +95,13 @@ func Open(fsys dst.FS, name string, bugs Bugs) (*Log, error) {
 		if err := f.Sync(); err != nil {
 			return nil, err
 		}
-		if !bugs.NoDirSync {
-			if err := dst.SyncDir(fsys, path.Dir(name)); err != nil {
-				return nil, err
-			}
+	}
+	// Sync the directory on every Open, not only when this call created
+	// the file: an earlier Open may have created it and then failed its
+	// directory sync (EIO), leaving a name that is visible but not durable.
+	if !bugs.NoDirSync {
+		if err := dst.SyncDir(fsys, path.Dir(name)); err != nil {
+			return nil, err
 		}
 	}
 	b, err := io.ReadAll(f)

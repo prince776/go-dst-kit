@@ -1,8 +1,10 @@
 package dedupe_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -14,10 +16,19 @@ import (
 
 const messages = 30
 
+func diskErr(err error) bool { return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENOSPC) }
+
 func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		consumer := h.Machine("consumer", func(w *dst.World) {
 			c, err := dedupe.NewConsumer(w, bugs)
+			// A disk error while recovering (an EIO reading the log, a
+			// failed directory sync) fails this attempt, not the system:
+			// retry, as a restarted process would.
+			for attempt := 0; err != nil && diskErr(err) && attempt < 1000; attempt++ {
+				w.Sleep(10 * time.Millisecond)
+				c, err = dedupe.NewConsumer(w, bugs)
+			}
 			if err != nil {
 				h.Failf("recover: %v", err)
 				return
