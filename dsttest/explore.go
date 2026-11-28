@@ -99,6 +99,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 	var divs []*Divergence
 	for gen := 0; len(results) < n; gen++ {
 		batch := make([]Path, min(opts.ExploreBatch, n-len(results)))
+		via := make([]string, len(batch)) // the feature each fork was drawn for
 		names := slices.Sorted(mapsKeys(feats))
 		for i := range batch {
 			if gen == 0 || rng.Float64() < opts.ExploreFresh {
@@ -148,6 +149,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 					fk := c.fork
 					fk.Seed = rng.Uint64()>>1 + 1
 					batch[i] = c.path.Then(fk)
+					via[i] = name
 					break
 				}
 			}
@@ -165,6 +167,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 			if r.Seed == 0 {
 				continue
 			}
+			r.Via = via[i]
 			results, divs = append(results, r), append(divs, ds[i])
 			if r.Err != nil {
 				stop = !opts.KeepGoing

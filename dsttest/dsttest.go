@@ -1297,7 +1297,11 @@ type Result struct {
 	// high-water mark (Harness.Progress) first reached each level, keyed by
 	// name, NUL, level; ProgressMax is each quantity's highest value.
 	FirstProgress map[string]uint64
-	ProgressMax   map[string]int64
+	// Via is, for a run Explore forked, the feature it was forked to go on
+	// from ("m:" a marker, "o:" an order, "p:" a pair, "s:" a state, "g:" a
+	// progress level); empty for a fresh seed or a sweep's run.
+	Via         string
+	ProgressMax map[string]int64
 }
 
 // RunSeed runs one seed and returns its result. logf, if set, receives the

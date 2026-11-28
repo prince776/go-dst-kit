@@ -311,6 +311,14 @@ func TestExploreByProgress(t *testing.T) {
 	if len(f.Path.Forks) == 0 || f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
 		t.Errorf("the failure %v isn't a fork at a step", f.Path)
 	}
+	if !strings.HasPrefix(f.Via, "g:level") {
+		t.Errorf("the failure %v was forked for %q, want a level of \"level\"", f.Path, f.Via)
+	}
+	for _, r := range sw.Results {
+		if r.Via != "" {
+			t.Fatalf("a sweep's run %v has Via %q", r.Path, r.Via)
+		}
+	}
 	if r := dsttest.RunPath(f.Path, o, gates, nil); r.Err == nil {
 		t.Errorf("path %v passed on replay", f.Path)
 	}
