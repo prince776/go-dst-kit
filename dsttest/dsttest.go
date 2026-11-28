@@ -539,6 +539,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 			"write": "a write failed (EIO)", "read": "a read failed (EIO)"}[kind])
 	}
 	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
+	sm.Disk.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
 	sm.Disk.OnCrashLoss = func(_ int, torn bool) {
 		h.Sometimes("disk lost unsynced writes")
 		if torn {

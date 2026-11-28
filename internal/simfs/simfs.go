@@ -158,6 +158,10 @@ type FS struct {
 	// OnCrashLoss, if set, is told after each crash how many unsynced
 	// operations were lost and whether a write was torn (for coverage).
 	OnCrashLoss func(lost int, torn bool)
+	// OnCrashLost, if set, is told after each crash each kind of unsynced
+	// operation it lost ("write", "truncate", "create", "remove",
+	// "rename"), once per kind.
+	OnCrashLost func(kind string)
 	// OnHoles, if set, is told after a crash that left a file with holes
 	// (for coverage).
 	OnHoles func()
@@ -189,6 +193,10 @@ const (
 	opRemove
 	opRename
 )
+
+func (k opKind) String() string {
+	return [...]string{"write", "truncate", "create", "remove", "rename"}[k]
+}
 
 type op struct {
 	seq  uint64
@@ -1088,6 +1096,17 @@ func (f *FS) crash() {
 	}
 	if f.OnCrashLoss != nil && (lost > 0 || torn) {
 		f.OnCrashLoss(lost, torn)
+	}
+	if f.OnCrashLost != nil {
+		var kinds [opRename + 1]bool
+		for _, o := range lostOps {
+			kinds[o.kind] = true
+		}
+		for k, ok := range kinds {
+			if ok {
+				f.OnCrashLost(opKind(k).String())
+			}
+		}
 	}
 	if f.OnHoles != nil && holed > 0 {
 		f.OnHoles()
