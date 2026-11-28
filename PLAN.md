@@ -892,6 +892,13 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   frontiers, waypoints) do, and they carry protocol knowledge.
 - **F. Shrinking.** Minimize fault events, then fork points, then phase
   lengths (shortlex); measured by trace length on B's failures.
+  *Built (13d5fee, dsttest.Shrink):* fault classes off one at a time,
+  forks dropped, the fault phase halved, each kept only if the run fails
+  with the same Signature. On raft 6.23's seed: 11 classes to 6 (no crash
+  needed), 20 tries; the run's steps didn't fall (the dropped classes were
+  off in the seed's swarm draw; a shorter phase failed differently). It
+  tells which fault classes a failure needs; shortening a real run needs
+  per-event control (dropping single fault events), not built.
 
 ## Todo (Prince, 2026-11-26; propose each design before building)
 
