@@ -25,6 +25,19 @@
 // Names are one namespace: a Bug and a Fix of the same name count
 // together in Hits.
 //
+// Keep the switched-off path the code as it is, exactly: test the switch
+// first, and do anything the bug or fix needs only inside its branch. In a
+// simulation, a lock, a channel operation or a clock read is a scheduling
+// point; one added to the condition (if last := r.lastSnapshot(); !Fix(...)
+// || ...) changes every run, so a seed that failed without the fix passes
+// "without" it too, and the switch measures nothing:
+//
+//	if !dstbugs.Fix("index-only-advances") {
+//		setLast(i) // the code as it is
+//	} else if last := getLast(); i > last { // the read only when on
+//		setLast(i)
+//	}
+//
 // Verified:
 //   - [off-is-free] Without the tag, Bug and Fix are false whatever the
 //     environment, Hits is 0, Tagged is false, and Bug and Fix inline.
