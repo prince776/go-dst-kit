@@ -59,6 +59,9 @@
 // old data), bit rot, misdirected writes.
 //
 // Verified:
+//   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
+//     operation a crash lost (dsttest marks each, "a crash lost an
+//     unsynced truncate" and so on, as guidance features).
 //   - [behaves-like-os] Without crashes, every operation matches the os
 //     package (the FS contract suite passes against both).
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
