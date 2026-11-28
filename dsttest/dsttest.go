@@ -116,6 +116,12 @@
 //     (DirSyncErrProb, up to 5%) and of closes (CloseErrProb, up to
 //     0.5%); without DiskErrors they are zero; every other field is what
 //     the seed draws without them.
+//   - [gray-disk-stalls] With Gray, about half the seeds stall disks: a
+//     share of the machines (Swarm.DiskStallShare, up to all) has a disk
+//     that now and then stops answering (every DiskStallEvery on average,
+//     2 to 10s), each stall 100ms to 30s (log-uniform) and ending by the
+//     end of the fault phase; every other field is what the seed draws
+//     without them, and nothing stalls without Gray.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -967,6 +973,8 @@ type Swarm struct {
 	SlowDiskFactor   float64       // a slow disk's fsync latency, as a multiple of the others' (at least 1ms)
 	UDPBlockShare    float64       // share of links that drop every datagram while TCP flows (a firewall)
 	MildGray         bool          // only one or two of the gray kinds above were kept on ([gray-mild])
+	DiskStallShare   float64       // share of machines whose disk stalls now and then ([gray-disk-stalls])
+	DiskStallEvery   time.Duration // mean time between a stalling disk's stalls (each 100ms to 30s)
 
 	// Disk errors (Faults.DiskErrors).
 	FullEvery    time.Duration // mean time between disks filling up (0: never); a full disk stays full until the faults stop
@@ -1017,8 +1025,9 @@ func (s Swarm) String() string {
 		fmt.Sprintf(", pause every ~%v (for ~%v), udp{loss %.3f, dup %.3f}, outage every ~%v (for ~%v), start %s, crash latency %v",
 			s.PauseEvery, s.PauseFor, s.UDPLossProb, s.UDPDupProb, s.OutageEvery, s.OutageFor, s.Start.Format(time.RFC3339Nano), s.CrashLatency) +
 		fmt.Sprintf(", loss every ~%v, kills %.2f", s.LossEvery, s.KillShare) +
-		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v}",
-			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray) +
+		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v, disk stalls %.2f every ~%v}",
+			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray,
+			s.DiskStallShare, s.DiskStallEvery) +
 		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f}",
 			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb) +
 		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
@@ -1179,6 +1188,9 @@ func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
 	if !noMetaErrors {
 		s = metaErrors(s, seed, f)
 	}
+	if !noDiskStalls {
+		s = diskStalls(s, seed, f)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1276,6 +1288,26 @@ func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
 	closeErr := sometimes(r, 0.005*r.Float64())
 	if f.DiskErrors {
 		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
+	}
+	return s
+}
+
+// noDiskStalls skips diskStalls's draws (tests of [gray-disk-stalls]
+// compare with it).
+var noDiskStalls bool
+
+// diskStalls draws the disk stalls: in half the Gray seeds, a share of
+// the machines (a third of those seeds all of them, the rest uniform up
+// to all) has a disk that stalls every 2 to 10s on average. It draws from
+// a stream of its own, whatever Faults says, so every other field is what
+// the seed draws without it.
+func diskStalls(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x7374616c)) // "stal"
+	on := r.IntN(2) == 0
+	share := []float64{1, r.Float64(), r.Float64()}[r.IntN(3)]
+	every := time.Duration(2000+r.IntN(8000)) * time.Millisecond
+	if f.Gray && on {
+		s.DiskStallShare, s.DiskStallEvery = share, every
 	}
 	return s
 }
@@ -1760,6 +1792,31 @@ func (h *Harness) nemesis(w *dst.World) {
 	}
 	if sw.FullEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(expFrom(rf, sw.FullEvery), fill)
+	}
+	// Stalling disks stop answering now and then ([gray-disk-stalls]),
+	// each on its own rhythm, from their own stream; a stall ends by the
+	// end of the fault phase.
+	if sw.DiskStallShare > 0 {
+		rd := h.sim.S.Rand("nemesis/diskstall")
+		for _, m := range h.machines {
+			if rd.Float64() >= sw.DiskStallShare {
+				continue
+			}
+			var stall func()
+			stall = func() {
+				if !m.Dead() && !m.lost {
+					d := time.Duration(100 * math.Pow(300, rd.Float64()) * float64(time.Millisecond))
+					d = min(d, end.Sub(w.Now()))
+					if d > 0 {
+						h.Logf("nemesis: the disk of %s stalls for %v", m.Name(), d)
+						h.Sometimes("a disk stalled")
+						m.m.Disk.Stall(d)
+					}
+				}
+				schedule(expFrom(rd, sw.DiskStallEvery), stall)
+			}
+			schedule(expFrom(rd, sw.DiskStallEvery), stall)
+		}
 	}
 	if sw.MassRestartEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(expFrom(rm, sw.MassRestartEvery), mass)

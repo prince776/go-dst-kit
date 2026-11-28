@@ -136,6 +136,15 @@ journaling filesystems allow, chosen by the seed:
   per crash and file (`Swarm.DiskHoleProb`), from a stream of its own:
   every other draw of a seed is as it was without holes.
 - Power can fail inside a `Write`, `Sync` or directory operation.
+- With gray failure on (`Faults.Gray`), half the seeds have **stalling
+  disks**: a share of the machines (all of them in a third of those
+  seeds) has a disk that now and then stops answering for 100ms to 30s
+  (log-uniform), every 2 to 10s on average. Every operation that reaches
+  it (open, read, write, sync, directory operations) blocks until the
+  stall ends, then goes on as usual. A power loss ends a stall, a kill
+  doesn't, and every stall ends by the end of the fault phase. This is
+  the failure disk-stall detectors and WAL failover exist for. Mild seeds
+  don't turn stalls off (they come from a stream of their own).
 - Files opened before a crash return `ESTALE`.
 - After a kill, nothing is lost: the page cache survives, so every
   completed write and directory change is still visible, and still

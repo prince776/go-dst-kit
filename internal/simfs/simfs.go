@@ -42,6 +42,10 @@
 //     before the journal commit that names it, not one file's pages
 //     among themselves).
 //   - Power can fail inside a Write, Sync or directory operation.
+//   - Stall makes the disk stop answering for a while: every operation
+//     that reaches it (an open, a read, a write, a Sync, a directory
+//     operation) blocks until the stall ends, then goes on as usual. A
+//     power loss ends a stall (the disk resets); a kill doesn't.
 //   - Open files go stale after a crash.
 //   - A kill (the process dies, the host stays up) keeps the page cache:
 //     every completed write and directory change is still there after
@@ -100,6 +104,10 @@
 //     own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
 //     it was.
+//   - [disk-stall] During a Stall, every operation that reaches the disk
+//     blocks until the stall ends and completes after it; an operation
+//     after the end doesn't block; a power loss ends the stall, a kill
+//     doesn't; without a Stall nothing blocks.
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
@@ -219,6 +227,8 @@ type FS struct {
 	full     bool
 	capacity int64
 	temps    int // names MkdirTemp and CreateTemp have tried
+	// stallUntil: Stall's end, in the scheduler's true time (0: none).
+	stallUntil time.Duration
 }
 
 type inode struct {
@@ -408,8 +418,22 @@ func (f *FS) used() int64 {
 	return n
 }
 
-// enter is the start of every operation: a scheduling point.
-func (f *FS) enter() { f.s.Yield() }
+// enter is the start of every operation: a scheduling point, and where a
+// stalled disk blocks ([disk-stall]).
+func (f *FS) enter() {
+	f.s.Yield()
+	for f.s.Now() < f.stallUntil {
+		f.s.Sleep(f.stallUntil - f.s.Now())
+	}
+}
+
+// Stall makes the disk stop answering for d from now (or until a later
+// stall's end): every operation that reaches it blocks until then. A
+// power loss ends it.
+func (f *FS) Stall(d time.Duration) {
+	f.stallUntil = max(f.stallUntil, f.s.Now()+d)
+	f.s.Logf("disk of %s stalls for %v", f.m.Name, d)
+}
 
 // clean turns a name relative to the root into an absolute path inside
 // it. Like os.Root, it rejects absolute names and names that escape.
@@ -1110,6 +1134,7 @@ func (f *FS) crash() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
 		return
 	}
+	f.stallUntil = 0 // a power loss resets the disk
 	lost, torn, holed, reordered := 0, false, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost

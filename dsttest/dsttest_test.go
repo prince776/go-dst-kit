@@ -1644,3 +1644,62 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [gray-disk-stalls] (the nemesis)
+// Fails if: over 40 Gray seeds no write waits 100ms or more for a stalled
+// disk, the "a disk stalled" marker never fires, or a stall outlasts the
+// fault phase: a write finishes waiting more than 500ms after it (by the
+// machine's clock, which may drift a little), or is still waiting at the
+// end of the run. (Writes, not Syncs: a slow disk slows only Syncs.)
+func TestGrayDiskStalls(t *testing.T) {
+	var mu sync.Mutex
+	stalled, late, stuck := 0, 0, 0
+	const fault = 5 * time.Second
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: dsttest.Faults{Gray: true}, FaultPhase: fault, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+		var waiting bool
+		h.Final("no write waits at the end", func(*dst.World) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if waiting {
+				stuck++
+			}
+			return nil
+		})
+		h.Machine("a", func(w *dst.World) {
+			start := w.Now()
+			f, err := w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+			if err != nil {
+				h.Fail(err)
+				return
+			}
+			for {
+				t0 := w.Now()
+				mu.Lock()
+				waiting = true
+				mu.Unlock()
+				f.Write([]byte("x"))
+				d := w.Now().Sub(t0)
+				mu.Lock()
+				waiting = false
+				if d >= 100*time.Millisecond {
+					stalled++
+				}
+				if w.Now().Sub(start) > fault+500*time.Millisecond && d > 0 {
+					late++ // waited, and still waiting well after the fault phase
+				}
+				mu.Unlock()
+				w.Sleep(5 * time.Millisecond)
+			}
+		})
+	})
+	if len(rep.Failed) > 0 {
+		t.Fatalf("seed %d failed: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	if stalled == 0 || rep.Coverage["a disk stalled"] == 0 {
+		t.Fatalf("no write waited for a stalled disk (%d), marker %d", stalled, rep.Coverage["a disk stalled"])
+	}
+	if late > 0 || stuck > 0 {
+		t.Fatalf("stalls outlasted the fault phase: %d writes finished waiting after it, %d seeds still waiting at the end", late, stuck)
+	}
+	t.Logf("%d writes waited 100ms or more on a stalled disk; marker %d", stalled, rep.Coverage["a disk stalled"])
+}
