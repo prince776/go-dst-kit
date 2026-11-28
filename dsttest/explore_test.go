@@ -645,6 +645,47 @@ func TestFaultsMarked(t *testing.T) {
 	}
 }
 
+// Verifies: [fork-strike]
+// A strike fork applied after the fault phase injects nothing and leaves
+// the recovery phase its length: forked at a marker first reached in the
+// recovery phase, the run reaches its Final checks a full recovery phase
+// after the fault phase, with Strike as without, and passes. Fails if
+// the strike wakes the runner early (Final runs at the fork, and the
+// workload's last step, due near the end of the recovery phase, never
+// ran).
+func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
+	setup := func(h *dsttest.Harness) {
+		late, done := false, false
+		h.Machine("a", func(w *dst.World) {})
+		h.Go(func(w *dst.World) {
+			for h.Phase() == dsttest.Faulty {
+				w.Sleep(time.Millisecond)
+			}
+			if !late {
+				late = true
+				h.Sometimes("recovery started")
+			}
+			w.Sleep(250 * time.Millisecond)
+			done = true
+		})
+		h.Final("the workload ran through the recovery phase", func(w *dst.World) error {
+			if !done {
+				return fmt.Errorf("Final ran at %v, before the workload's last step", h.Elapsed())
+			}
+			return nil
+		})
+	}
+	for _, strike := range []bool{false, true} {
+		for seed := uint64(1); seed <= 5; seed++ {
+			p := dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Marker: "recovery started", N: 1, Seed: 7, Strike: strike}}}
+			if r := dsttest.RunPath(p, o, setup, nil); r.Err != nil {
+				t.Errorf("seed %d, strike %v: %v", seed, strike, r.Err)
+			}
+		}
+	}
+}
+
 // Verifies: [fork-strike-prefix]
 // A fork that strikes replays its parent's run up to the fork: with
 // crashes, partitions and pauses on, a path forked at step 400 logs the
