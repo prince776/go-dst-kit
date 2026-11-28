@@ -106,6 +106,8 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now()
   faults in your own fakes, replaying a failure.
 - [Fault model](docs/fault-model.md): exactly what is simulated, and what
   isn't.
+- [Worked example](docs/worked-example.md): hashicorp/yamux adopted from
+  these docs alone, step by step, with the bug it found.
 - [Research](docs/research.md): how other approaches to deterministic
   simulation compare.
 
