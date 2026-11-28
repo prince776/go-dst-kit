@@ -17,14 +17,19 @@
 //     and any Sync commits everything before it, like a journal commit on
 //     ext4's default data=ordered.
 //   - The first lost write of a file may survive in part (torn).
-//   - With HoleProb, in harsh mode, a file's unsynced writes may instead
+//   - With HoleProb, in either mode, a file's unsynced writes may instead
 //     reach the disk out of order, page by page: after a crash each page
 //     they touched holds either its last written content or what was
 //     durable, independently of the other pages, and the file's size is
 //     either the durable one or the last written one (so a size past the
 //     data written reads as zeros, and a page not written back shows the
 //     file's older content, as in a reused file). Files with an unsynced
-//     truncate keep the prefix rule.
+//     truncate keep the prefix rule. In Ordered mode the queue's cut still
+//     decides every directory change and every other file; a file with
+//     holes holds, page by page, its content at the last Sync or its
+//     unsynced writes', as ext4's data=ordered allows (it orders data
+//     before the journal commit that names it, not one file's pages
+//     among themselves).
 //   - Power can fail inside a Write, Sync or directory operation.
 //   - Open files go stale after a crash.
 //   - A kill (the process dies, the host stays up) keeps the page cache:
@@ -61,6 +66,10 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [holes-ordered] With Ordered and HoleProb, a crash may leave holes
+//     in a file's unsynced pages, but none before the last Sync's point
+//     (what any Sync made durable stays, in every file) and none in
+//     another file's data or in a directory change.
 //   - [holes-own-stream] Hole decisions draw only from a stream of their
 //     own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
@@ -122,7 +131,7 @@ type Options struct {
 	// EIO (see the package doc).
 	SyncErrProb, WriteErrProb, ReadErrProb float64
 	// HoleProb is the chance, per crash and file with unsynced writes (in
-	// harsh mode), that the file is written back out of order, page by
+	// either mode), that the file is written back out of order, page by
 	// page (see the package doc).
 	HoleProb float64
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
@@ -966,6 +975,18 @@ func (f *FS) crash() {
 		}
 	}
 	if f.opts.Ordered {
+		// The content before this crash of each file with unsynced data,
+		// for holes ([holes-ordered]).
+		var holeFiles []*inode
+		base := map[*inode][]byte{}
+		if f.opts.HoleProb > 0 {
+			for _, o := range f.pending {
+				if o.isData() && base[o.ino] == nil {
+					base[o.ino] = slices.Clone(o.ino.durable)
+					holeFiles = append(holeFiles, o.ino)
+				}
+			}
+		}
 		k := f.rng.IntN(len(f.pending) + 1)
 		for _, o := range f.pending[:k] {
 			survive(o)
@@ -975,6 +996,31 @@ func (f *FS) crash() {
 		}
 		lost = len(f.pending) - k
 		lostOps = f.pending[k:]
+		// One queue for directory changes and across files, but a file's
+		// own unsynced pages may be written back in any order (ext4's
+		// data=ordered orders data before the journal commit that names
+		// it, not one file's pages among themselves): with holes, the file
+		// holds, page by page, what it held before this crash or its
+		// unsynced writes' content, whatever the queue's cut. Drawn after
+		// the cut and the tear, from the holes stream, so holes change no
+		// other draw ([holes-own-stream]).
+		for _, ino := range holeFiles {
+			var ops []*op
+			for _, o := range f.pending {
+				if o.isData() && o.ino == ino {
+					ops = append(ops, o)
+				}
+			}
+			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || f.holes.Float64() >= f.opts.HoleProb {
+				continue
+			}
+			full := slices.Clone(base[ino])
+			for _, o := range ops {
+				full = writeAt(full, o.off, o.data)
+			}
+			ino.durable = f.punch(base[ino], full)
+			holed++
+		}
 	} else {
 		// Directory journal: a prefix.
 		var meta []*op
