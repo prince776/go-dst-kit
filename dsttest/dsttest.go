@@ -109,6 +109,13 @@
 //     directory change and drop an earlier one, per name in order
 //     (simfs's UnorderedDirs); an ordered disk, or a seed without Disk,
 //     never does; every other field is what the seed draws without it.
+//   - [disk-meta-errors] With DiskErrors, about two thirds of the seeds
+//     draw each of the error rates of directory operations
+//     (Swarm.MetaErrProb, up to 0.5%), of creates and links finding no
+//     space (MetaNoSpaceProb, up to 0.5%), of directory fsyncs
+//     (DirSyncErrProb, up to 5%) and of closes (CloseErrProb, up to
+//     0.5%); without DiskErrors they are zero; every other field is what
+//     the seed draws without them.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -233,6 +240,10 @@ type Faults struct {
 	// freeing space makes room again), and fsyncs, writes and reads fail
 	// with EIO, a failed fsync losing the file's unsynced writes for good
 	// though the next fsync succeeds, as on Linux (docs/fault-model.md).
+	// Directory operations (create, mkdir, link, rename, remove, stat,
+	// readdir), directory fsyncs and closes fail too, doing nothing (a
+	// failed close closes the file anyway), and a create or link may find
+	// no space (ENOSPC) with bytes free ([disk-meta-errors]).
 	// Machines marked NeverCrash are spared.
 	DiskErrors bool
 	// MassRestart takes most of the machines down at once, now and then,
@@ -511,6 +522,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	disk := h.swarm.disk()
 	if m.neverCrash {
 		disk.IOCrashProb, disk.SyncErrProb, disk.WriteErrProb, disk.ReadErrProb = 0, 0, 0, 0
+		disk.MetaErrProb, disk.MetaNoSpaceProb, disk.DirSyncErrProb, disk.CloseErrProb = 0, 0, 0, 0
 	}
 	// Gray: whether this machine, and its disk, are slow (configuration,
 	// drawn per machine: kept at a fork).
@@ -525,7 +537,8 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	sm := h.sim.AddMachine(name, simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)})
 	sm.Disk.OnError = func(kind string) {
 		h.Sometimes(map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
-			"write": "a write failed (EIO)", "read": "a read failed (EIO)"}[kind])
+			"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
+			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
 	}
 	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
 	sm.Disk.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
@@ -960,6 +973,11 @@ type Swarm struct {
 	SyncErrProb  float64       // chance an fsync with data to write fails with EIO
 	WriteErrProb float64       // chance a write fails with EIO
 	ReadErrProb  float64       // chance a read fails with EIO
+	// Directory operations, directory fsyncs and closes ([disk-meta-errors]).
+	MetaErrProb     float64 // chance a create, mkdir, link, rename, remove, stat or readdir fails with EIO
+	MetaNoSpaceProb float64 // chance a create, mkdir or link fails with ENOSPC with bytes free
+	DirSyncErrProb  float64 // chance a directory fsync with changes to make durable fails with EIO
+	CloseErrProb    float64 // chance a close fails with EIO (the file is closed anyway)
 
 	// Mass restarts (Faults.MassRestart; [mass-restart]).
 	MassRestartEvery  time.Duration // mean time between mass restarts (0: none)
@@ -982,7 +1000,8 @@ type Swarm struct {
 
 func (s Swarm) disk() simfs.Options {
 	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
-		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb}
+		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb,
+		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb}
 }
 
 func (s Swarm) net() simnet.Options {
@@ -1000,7 +1019,8 @@ func (s Swarm) String() string {
 		fmt.Sprintf(", loss every ~%v, kills %.2f", s.LossEvery, s.KillShare) +
 		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v}",
 			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray) +
-		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f}", s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb) +
+		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f}",
+			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb) +
 		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
 		fmt.Sprintf(", GOMAXPROCS %d, NumCPU %d", s.GOMAXPROCS, s.NumCPU)
 }
@@ -1156,6 +1176,9 @@ func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
 	if !noDiskDirs {
 		s = diskDirs(s, seed, f)
 	}
+	if !noMetaErrors {
+		s = metaErrors(s, seed, f)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1233,6 +1256,26 @@ func diskDirs(s Swarm, seed uint64, f Faults) Swarm {
 	on := r.IntN(2) == 0
 	if f.Disk && !s.DiskOrdered {
 		s.DiskUnorderedDirs = on
+	}
+	return s
+}
+
+// noMetaErrors skips metaErrors's draws (tests of [disk-meta-errors]
+// compare with it).
+var noMetaErrors bool
+
+// metaErrors draws the error rates of directory operations, directory
+// fsyncs and closes: each in two thirds of the seeds, uniform up to its
+// cap. It draws from a stream of its own, whatever Faults says, so every
+// other field is what the seed draws without it.
+func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x6d657461)) // "meta"
+	meta := sometimes(r, 0.005*r.Float64())
+	noSpace := sometimes(r, 0.005*r.Float64())
+	dirSync := sometimes(r, 0.05*r.Float64())
+	closeErr := sometimes(r, 0.005*r.Float64())
+	if f.DiskErrors {
+		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
 	}
 	return s
 }

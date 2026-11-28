@@ -61,13 +61,16 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 
 	// Every other draw is what it was before GOMAXPROCS and NumCPU were
 	// added (a fingerprint taken then). DiskUnorderedDirs came later, from
-	// a stream of its own ([disk-dirs-unordered]): blanked too.
+	// a stream of its own ([disk-dirs-unordered]), and the directory
+	// operation error rates ([disk-meta-errors]): blanked too.
 	type plain Swarm // every field, not String's
 	h := fnv.New64a()
 	for seed := uint64(1); seed <= 200; seed++ {
 		s := newSwarm(seed, AllFaults, 10*time.Second)
 		s.GOMAXPROCS, s.NumCPU, s.DiskUnorderedDirs = 0, 0, false
+		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = 0, 0, 0, 0
 		v := strings.Replace(fmt.Sprintf("%+v", plain(s)), " DiskUnorderedDirs:false", "", 1)
+		v = strings.Replace(v, " MetaErrProb:0 MetaNoSpaceProb:0 DirSyncErrProb:0 CloseErrProb:0", "", 1)
 		fmt.Fprintf(h, "%s\n", strings.Replace(v, " GOMAXPROCS:0 NumCPU:0}", "}", 1))
 	}
 	if got := h.Sum64(); got != 0xd4c3661158cb7cc0 {
