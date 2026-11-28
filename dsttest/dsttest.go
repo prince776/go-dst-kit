@@ -49,7 +49,9 @@
 //   - [workload-finishes] Workload goroutines still running when recovery
 //     ends fail the seed. That covers h.Go goroutines and those they
 //     started; the report names what each waits for, and Final checks run
-//     only after the workload is done.
+//     only after the workload is done. A goroutine its machine's crash or
+//     kill ended is done (a workload goroutine may start goroutines on a
+//     machine it then crashes).
 //   - [slow-is-not-stuck] Unfinished workload is reported as slow if it
 //     finishes during one more fault-free recovery phase, else stuck.
 //   - [never-crash] The runner never crashes a NeverCrash machine.
@@ -79,6 +81,20 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [carriers-earliest] A feature's carriers are the runs that reached
+//     it earliest (a later one replaces none), so its forks get the most of
+//     the run.
+//   - [faults-marked] Every fault the nemesis injects is a Sometimes
+//     marker ("fault: a machine crashed", "... was lost for good", "...
+//     paused", "fault: the network partitioned"): coverage, and anchors
+//     for forks just after a fault (with a strike, a second fault).
+//   - [fork-strike-prefix] A fork that strikes replays its parent's run up
+//     to the fork exactly, as any fork does: the nemesis learns of the
+//     fork when it is applied (it is woken), and doesn't poll for it.
+//   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
+//     class its seed has on within strikePoll of the fork, during the fault
+//     phase; a path without strikes runs exactly as before, and a strike
+//     survives the path's text form.
 //   - [explore-known-failures] A guided run that fails the way an earlier
 //     run did (by Signature) closes its root, so forks don't keep
 //     re-finding a bug decided before their fork point.
@@ -159,8 +175,10 @@
 //   - [plants-caught-by-their-checks] Plants passes only if the sweep
 //     with no plant passes, and each plant's sweep fails with every
 //     failing seed failing one of the plant's named Always or Final
-//     checks; it reports a plant whose switch is never reached, and one
-//     naming a check the setup doesn't register.
+//     checks (WorkloadFinishes naming the runner's liveness check:
+//     workload stuck or too slow, or a deadlock); it reports a plant
+//     whose switch is never reached, and one naming a check the setup
+//     doesn't register.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -326,7 +344,10 @@ type Options struct {
 	ExploreFresh      float64
 	ExploreBudget     int
 	ExploreRootBudget int
-	ExploreBatch      int
+	// ExploreStrike is the share of forks that strike (Fork.Strike: a
+	// fault injected just after the fork); default 0.5, negative for none.
+	ExploreStrike float64
+	ExploreBatch  int
 	// ExploreBy is what guided runs steer by, a comma-separated set of
 	// "markers" (Sometimes), "order" (pairs of markers in the order runs
 	// first reached them), "pairs" (interleaving pairs: see
@@ -394,6 +415,9 @@ func (o *Options) defaults() {
 	}
 	if *flagExplore > 0 {
 		o.Explore = *flagExplore
+	}
+	if o.ExploreStrike == 0 {
+		o.ExploreStrike = 0.5
 	}
 	if o.ExploreRootBudget == 0 {
 		o.ExploreRootBudget = 8
@@ -476,6 +500,7 @@ type Harness struct {
 	always   []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
+	path        Path // the run's path (its forks' strikes: nemesis)
 	states      []func() uint64
 	firstStates map[uint64]uint64
 	lastStates  []uint64 // each State function's value after the last step
@@ -547,6 +572,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
 	}
 	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
+	sm.Disk.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
 	sm.Disk.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
 	sm.Disk.OnCrashLoss = func(_ int, torn bool) {
 		h.Sometimes("disk lost unsynced writes")
@@ -1398,7 +1424,11 @@ type Result struct {
 	// high-water mark (Harness.Progress) first reached each level, keyed by
 	// name, NUL, level; ProgressMax is each quantity's highest value.
 	FirstProgress map[string]uint64
-	ProgressMax   map[string]int64
+	// Via is, for a run Explore forked, the feature it was forked to go on
+	// from ("m:" a marker, "o:" an order, "p:" a pair, "s:" a state, "g:" a
+	// progress level); empty for a fresh seed or a sweep's run.
+	Via         string
+	ProgressMax map[string]int64
 }
 
 // RunSeed runs one seed and returns its result. logf, if set, receives the
@@ -1426,7 +1456,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	if !opts.Start.IsZero() {
 		swarm.Start = opts.Start
 	}
-	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed}
+	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed, path: path}
 	netOpts := swarm.net()
 	netOpts.Note = func(event string) { h.Sometimes(event) }
 	h.sim = simworld.New(simworld.Options{
@@ -1545,8 +1575,9 @@ func (h *Harness) unfinished(w *dst.World) error {
 		doneAt time.Duration
 	}
 	var pending []*late
+	ended := func(t *sched.Task) bool { return t.Done() || t.Killed() }
 	for _, t := range h.sim.S.Tasks() {
-		if t.Done() {
+		if ended(t) {
 			continue
 		}
 		for _, wl := range h.workload {
@@ -1568,7 +1599,7 @@ func (h *Harness) unfinished(w *dst.World) error {
 		left := 0
 		for _, p := range pending {
 			if p.doneAt < 0 {
-				if p.t.Done() {
+				if ended(p.t) {
 					p.doneAt = w.Since(start)
 				} else {
 					left++
@@ -1582,7 +1613,7 @@ func (h *Harness) unfinished(w *dst.World) error {
 	}
 	e := &StuckError{}
 	for _, p := range pending {
-		if p.doneAt < 0 && p.t.Done() {
+		if p.doneAt < 0 && ended(p.t) {
 			p.doneAt = w.Since(start)
 		}
 		if p.doneAt >= 0 {
@@ -1593,6 +1624,10 @@ func (h *Harness) unfinished(w *dst.World) error {
 	}
 	return e
 }
+
+// strikePoll bounds how soon after a fork that strikes its fault comes
+// (uniform in [0, strikePoll)).
+const strikePoll = 10 * time.Millisecond
 
 // nemesis injects faults until the fault phase ends.
 func (h *Harness) nemesis(w *dst.World) {
@@ -1635,14 +1670,18 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(rf, sw.FullEvery), fill)
 	}
-	loss = func() {
+	lossOne := func(rl *rand.Rand) {
 		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || !h.canLose(m) })
 		if len(cands) > 0 {
 			m := cands[rl.IntN(len(cands))]
 			h.Logf("nemesis: lose %s for good", m.Name())
 			m.Lose()
 			h.lost(m)
+			h.Sometimes("fault: a machine was lost for good")
 		}
+	}
+	loss = func() {
+		lossOne(rl)
 		schedule(expFrom(rl, sw.LossEvery), loss)
 	}
 	outage = func() {
@@ -1658,23 +1697,30 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(ro, sw.OutageEvery), outage)
 	}
-	crash = func() {
+	// crashOne, partitionOne and pauseOne inject one fault, drawing from
+	// rr (and rkk); the recurring classes call them with their own streams
+	// and reschedule, a strike calls them once.
+	crashOne := func(rr, rkk *rand.Rand) {
 		alive := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() && !massDown[m] || m.lost || m.neverCrash })
 		if len(alive) > 0 {
-			m := alive[r.IntN(len(alive))]
+			m := alive[rr.IntN(len(alive))]
 			delete(massDown, m) // this crash's restart owns it now
-			if sw.KillShare > 0 && rk.Float64() < sw.KillShare {
+			if sw.KillShare > 0 && rkk.Float64() < sw.KillShare {
 				h.Logf("nemesis: kill %s", m.Name())
 				m.Kill()
 			} else {
 				h.Logf("nemesis: crash %s", m.Name())
 				m.Crash()
 			}
-			schedule(exp(sw.Downtime), func() {
+			h.Sometimes("fault: a machine crashed")
+			schedule(expFrom(rr, sw.Downtime), func() {
 				h.Logf("nemesis: restart %s", m.Name())
 				m.Restart()
 			})
 		}
+	}
+	crash = func() {
+		crashOne(r, rk)
 		schedule(exp(sw.CrashEvery), crash)
 	}
 	mass = func() {
@@ -1720,7 +1766,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(rm, sw.MassRestartEvery), mass)
 	}
-	partition = func() {
+	partitionOne := func(r *rand.Rand) {
 		names := []string{"test"}
 		for _, m := range h.machines {
 			names = append(names, m.Name())
@@ -1738,22 +1784,71 @@ func (h *Harness) nemesis(w *dst.World) {
 		} else {
 			h.Partition(a, b)
 		}
-		schedule(exp(sw.PartitionFor), func() { h.Heal() })
+		h.Sometimes("fault: the network partitioned")
+		schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
+	}
+	partition = func() {
+		partitionOne(r)
 		schedule(exp(sw.PartitionEvery), partition)
 	}
-	pause = func() {
+	pauseOne := func(rp *rand.Rand) {
 		up := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() || m.Paused() })
 		if len(up) > 0 {
 			m := up[rp.IntN(len(up))]
 			h.Logf("nemesis: pause %s", m.Name())
 			m.Pause()
+			h.Sometimes("fault: a machine paused")
 			schedule(expFrom(rp, sw.PauseFor), func() {
 				h.Logf("nemesis: resume %s", m.Name())
 				m.Resume()
 			})
 		}
+	}
+	pause = func() {
+		pauseOne(rp)
 		schedule(expFrom(rp, sw.PauseEvery), pause)
 	}
+	// A strike (Fork.Strike): one fault of a class the seed has on, just
+	// after its fork, from its own stream.
+	var rs *rand.Rand
+	strike := func() {
+		var kinds []func()
+		if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
+			kinds = append(kinds, func() { crashOne(rs, rs) })
+		}
+		if sw.PartitionEvery > 0 && len(h.machines) > 0 {
+			kinds = append(kinds, func() { partitionOne(rs) })
+		}
+		if sw.PauseEvery > 0 && len(h.machines) > 0 {
+			kinds = append(kinds, func() { pauseOne(rs) })
+		}
+		if sw.LossEvery > 0 && h.canLose != nil {
+			kinds = append(kinds, func() { lossOne(rs) })
+		}
+		if len(kinds) == 0 {
+			return
+		}
+		if rs == nil {
+			rs = h.sim.S.Rand("nemesis/strike")
+		}
+		h.Sometimes("a fork struck")
+		kinds[rs.IntN(len(kinds))]()
+	}
+	// A fork that strikes wakes the nemesis (Interrupt), which schedules
+	// the strike a moment later. Until then the nemesis does exactly what
+	// it does without strikes: a strike fork's prefix is its parent's run
+	// ([fork-strike-prefix]).
+	woke := false
+	if slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike }) {
+		me := h.sim.S.Current()
+		h.sim.S.OnFork = func(n int) {
+			if h.path.Forks[n-1].Strike {
+				woke = true
+				h.sim.S.Interrupt(me)
+			}
+		}
+	}
+	struck := 0 // forks applied that the nemesis has handled
 	if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(exp(sw.CrashEvery), crash)
 	}
@@ -1838,6 +1933,20 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		if d := next.Sub(w.Now()); d > 0 {
 			w.Sleep(d)
+		}
+		if woke {
+			// Woken by a fork that strikes: schedule each new strike a
+			// moment later, then plan again.
+			woke = false
+			for n := h.sim.S.ForksApplied(); struck < n; struck++ {
+				if h.path.Forks[struck].Strike {
+					if rs == nil {
+						rs = h.sim.S.Rand("nemesis/strike")
+					}
+					schedule(time.Duration(rs.Int64N(int64(strikePoll))), strike)
+				}
+			}
+			continue
 		}
 		if i < 0 {
 			return

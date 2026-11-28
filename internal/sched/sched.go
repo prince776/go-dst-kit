@@ -124,6 +124,9 @@ type Scheduler struct {
 	// panic kills a Go process), so the machine is killed (Kill) rather
 	// than the run failed. It runs with the baton held.
 	OnPanic func(t *Task, v any) bool
+	// OnFork, if set, is told just after each fork is applied, with its
+	// number (1 for the first). It runs on the scheduler, between steps.
+	OnFork func(n int)
 
 	opts Options
 	rng  *rand.Rand
@@ -335,6 +338,7 @@ type Task struct {
 	state      state
 	killed     bool
 	blocked    string
+	sleepTimer Timer // the wake-up of the current Sleep (Interrupt stops it)
 	goid       uint64
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
@@ -477,6 +481,9 @@ func (s *Scheduler) fork(seed uint64) {
 	s.forkAt = append(s.forkAt, s.steps)
 	s.forkNow = false
 	s.Logf("fork %d: seed %d (step %d)", s.forked, seed, s.steps)
+	if s.OnFork != nil {
+		s.OnFork(s.forked)
+	}
 }
 
 // Mark records that the marker name was reached (a Sometimes): it anchors
@@ -920,9 +927,19 @@ func (s *Scheduler) Sleep(d time.Duration) {
 		s.Yield()
 		return
 	}
-	s.At(s.now+d, func() { s.Ready(t) })
+	t.sleepTimer = s.At(s.now+d, func() { s.Ready(t) })
 	t.sleepUntil = s.now + d
 	s.Park(sleeping)
+}
+
+// Interrupt ends t's Sleep now, if t is sleeping: its Sleep returns
+// early. Anything else t is blocked on, it leaves alone.
+func (s *Scheduler) Interrupt(t *Task) {
+	if t.state != parked || t.blocked != sleeping {
+		return
+	}
+	t.sleepTimer.Stop()
+	s.Ready(t)
 }
 
 // Crash kills every task of m: they never run again, their deferred
@@ -1222,6 +1239,10 @@ func (h *eventHeap) Pop() any {
 
 // Done reports whether the task has returned.
 func (t *Task) Done() bool { return t.state == finished }
+
+// Killed reports whether its machine's crash or kill ended t (it stays
+// parked, not finished, until Shutdown releases its goroutine).
+func (t *Task) Killed() bool { return t.killed }
 
 // Choose returns a seeded choice in [0, n), for nondeterminism the World
 // resolves (which ready select arm runs).

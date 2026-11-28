@@ -53,7 +53,9 @@ var (
 // few runs that had it after their own last fork, from distinct root
 // seeds (except for progress levels, where a lineage climbing level by
 // level is the point). Fault-point firings are coverage only. Forks keep
-// the root seed's fault mix and features, so exploration doesn't dig into
+// the root seed's fault mix and features; a share of them (ExploreStrike)
+// strike, injecting a fault just after the fork (Fork.Strike: Legolas's
+// faults aimed at states), so exploration doesn't dig into
 // one root for long: a root is forked at most ExploreRootBudget times
 // without result. A fork that reached something no earlier run had
 // refunds its use, and one that climbed a progress level renews the
@@ -78,7 +80,8 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 	rng := rand.New(rand.NewPCG(opts.FirstSeed, 0xe9a10e))
 	type carrier struct {
 		path Path
-		fork Fork // where to fork it (Seed unset)
+		fork Fork   // where to fork it (Seed unset)
+		at   uint64 // the step it reached the feature at
 	}
 	rootUses := map[uint64]int{}  // forks of each root seed that found nothing new
 	failSigs := map[string]bool{} // the failures (by Signature) runs have had
@@ -99,6 +102,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 	var divs []*Divergence
 	for gen := 0; len(results) < n; gen++ {
 		batch := make([]Path, min(opts.ExploreBatch, n-len(results)))
+		via := make([]string, len(batch)) // the feature each fork was drawn for
 		names := slices.Sorted(mapsKeys(feats))
 		for i := range batch {
 			if gen == 0 || rng.Float64() < opts.ExploreFresh {
@@ -147,7 +151,9 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 					rootUses[c.path.Seed]++ // refunded if it finds something new
 					fk := c.fork
 					fk.Seed = rng.Uint64()>>1 + 1
+					fk.Strike = rng.Float64() < opts.ExploreStrike
 					batch[i] = c.path.Then(fk)
+					via[i] = name
 					break
 				}
 			}
@@ -165,6 +171,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 			if r.Seed == 0 {
 				continue
 			}
+			r.Via = via[i]
 			results, divs = append(results, r), append(divs, ds[i])
 			if r.Err != nil {
 				stop = !opts.KeepGoing
@@ -182,15 +189,25 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 					novel = true
 				}
 				f.reached++
-				// Keep the first few runs that had it after their own last
-				// fork (a fork applies only after the earlier ones) with
-				// forks to spare: forks pick among them, so they don't all
-				// descend from one root.
-				// Carriers from distinct roots, except progress levels: a
-				// lineage climbing level by level is the point of them.
-				if len(f.from) < carriers && at > last && len(r.Path.Forks) < maxForks &&
+				// Keep a few runs that had it after their own last fork (a
+				// fork applies only after the earlier ones) with forks to
+				// spare: forks pick among them, so they don't all descend
+				// from one root. Carriers from distinct roots, except
+				// progress levels: a lineage climbing level by level is the
+				// point of them. Once there are enough, a run that reached
+				// it earlier replaces the latest: it leaves its forks the
+				// most of the run (Go-Explore keeps a cell's best exemplar;
+				// a late first arrival may be doomed).
+				if at > last && len(r.Path.Forks) < maxForks &&
 					(featureClass(name) == 0 || !slices.ContainsFunc(f.from, func(c carrier) bool { return c.path.Seed == r.Path.Seed })) {
-					f.from = append(f.from, carrier{r.Path, fk})
+					c := carrier{r.Path, fk, at}
+					if len(f.from) < carriers {
+						f.from = append(f.from, c)
+					} else if late := slices.IndexFunc(f.from, func(x carrier) bool {
+						return x.at == slices.MaxFunc(f.from, func(a, b carrier) int { return cmp.Compare(a.at, b.at) }).at
+					}); at < f.from[late].at {
+						f.from[late] = c
+					}
 				}
 			}
 			for _, ft := range runFeatures(r, by) {

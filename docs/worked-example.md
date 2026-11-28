@@ -69,10 +69,10 @@ test -tags dstbugs`), each plant a `dstbugs.Bug` switch in yamux:
 | `frame-copied-twice`: a frame's first byte is buffered twice | every echo is exact | 48 of 50 |
 | `window-update-never-sent`: updates without flags are dropped, so a stream past the window stalls | with no faults, every stream completes | 46 of 50 |
 
-A stall shows as the runner's "workload goroutines too slow" unless
-something inside the run notices it: the client's per-stream deadline
-(5s, inside the 10s phases) turns it into a failed stream the named
-check counts.
+The client bounds each stream with a deadline (5s, inside the 10s
+phases), so a stall is a failed stream the named check counts. Without
+it the stall is the runner's "workload goroutines too slow", which a
+plant names as `dsttest.WorkloadFinishes`.
 
 ## 5. What it found
 
@@ -102,7 +102,5 @@ tool:
   this adoption); a one-case select with a default needs no World.
 - Pooled World-bound values in a `dst.Pool`, and `Chan.Raw` for an
   exported channel (migrating.md §3).
-
-Still open: `dsttest.Plants` can match only named checks, so a plant
-whose bug is a stall needs the harness to notice the stall itself (as
-above).
+- A plant whose bug is a stall names the runner's liveness check,
+  `dsttest.WorkloadFinishes`.

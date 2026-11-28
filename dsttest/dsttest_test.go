@@ -281,6 +281,37 @@ func TestLeakedGoroutineReported(t *testing.T) {
 	}
 }
 
+// Verifies: [workload-finishes]
+// Fails if: a goroutine a workload goroutine started on another machine
+// counts as unfinished after that machine's crash or kill ended it, or one
+// on a machine that stays up and blocks forever goes unreported.
+func TestCrashEndsWorkloadGoroutines(t *testing.T) {
+	for _, end := range []string{"crash", "kill", "none"} {
+		r := dsttest.RunSeed(1, dsttest.Options{FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+			m := h.Machine("db", func(w *dst.World) {})
+			h.Go(func(w *dst.World) {
+				mw := m.World()
+				mw.GoNamed("flusher", func() { dst.MakeChan[int](mw, 0).Recv() }) // never
+				switch end {
+				case "crash":
+					m.Crash()
+					m.Restart()
+				case "kill":
+					m.Kill()
+					m.Restart()
+				}
+			})
+		}, nil)
+		var se *dsttest.StuckError
+		switch {
+		case end != "none" && r.Err != nil:
+			t.Errorf("%s: %v", end, r.Err)
+		case end == "none" && (!errors.As(r.Err, &se) || len(se.Stuck) != 1 || !strings.Contains(se.Stuck[0], "flusher (started by workload1)")):
+			t.Errorf("none: got %v", r.Err)
+		}
+	}
+}
+
 // Verifies: [slow-is-not-stuck]
 // Fails if: a goroutine that finishes late is called stuck, one blocked
 // forever is called slow, or the lateness isn't reported.

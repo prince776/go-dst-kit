@@ -406,3 +406,59 @@ func TestMetaErrorsOwnStream(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [crash-lost-kinds]
+// OnCrashLost names exactly the kinds of unsynced operation a crash lost:
+// after an unsynced truncate and an unsynced rename, a crash, and a reboot,
+// "truncate" is reported if and only if the file kept its old size, and
+// "rename" if and only if the file kept its old name. Fails on a kind
+// reported but not lost or lost but not reported, or if across 40 seeds
+// either kind is never lost or never kept (vacuous).
+func TestCrashLostKinds(t *testing.T) {
+	seen := map[string]int{}
+	for seed := uint64(1); seed <= 40; seed++ {
+		sim := simworld.New(simworld.Options{Seed: seed})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{})
+		got := map[string]bool{}
+		disk.Disk.OnCrashLost = func(kind string) { got[kind] = true }
+		var truncKept, renameKept bool
+		res := sim.Run(func(*dst.World) {
+			fsys := disk.World.FS()
+			f, _ := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+			f.Write([]byte("0123456789"))
+			f.Sync()
+			g, _ := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644)
+			g.Sync()
+			dst.SyncDir(fsys, ".")
+			f.Truncate(3)
+			fsys.Rename("g", "h")
+			disk.Crash()
+			sim.S.Restart(disk.M)
+			fsys = disk.World.FS()
+			if fi, err := fsys.Stat("f"); err == nil {
+				truncKept = fi.Size() == 3
+			}
+			_, err := fsys.Stat("h")
+			renameKept = err == nil
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		for kind, kept := range map[string]bool{"truncate": truncKept, "rename": renameKept} {
+			if got[kind] == kept {
+				t.Errorf("seed %d: %s kept=%v but reported lost=%v", seed, kind, kept, got[kind])
+			}
+			if kept {
+				seen[kind+" kept"]++
+			} else {
+				seen[kind+" lost"]++
+			}
+		}
+	}
+	for _, k := range []string{"truncate kept", "truncate lost", "rename kept", "rename lost"} {
+		if seen[k] == 0 {
+			t.Errorf("no seed had %s: the test is vacuous for it (%v)", k, seen)
+		}
+	}
+	t.Logf("%v", seen)
+}
