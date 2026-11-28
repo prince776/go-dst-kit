@@ -141,8 +141,10 @@
 //   - [plants-caught-by-their-checks] Plants passes only if the sweep
 //     with no plant passes, and each plant's sweep fails with every
 //     failing seed failing one of the plant's named Always or Final
-//     checks; it reports a plant whose switch is never reached, and one
-//     naming a check the setup doesn't register.
+//     checks (WorkloadFinishes naming the runner's liveness check:
+//     workload stuck or too slow, or a deadlock); it reports a plant
+//     whose switch is never reached, and one naming a check the setup
+//     doesn't register.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
