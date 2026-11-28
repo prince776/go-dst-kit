@@ -570,3 +570,37 @@ func TestStrikeLosesAServer(t *testing.T) {
 		t.Fatalf("with a strike %d seeds lost a server early, without %d: want most with, almost none without", early[true], early[false])
 	}
 }
+
+// Verifies: [faults-marked]
+// Each fault class the nemesis injects marks its marker: a sweep with
+// crashes, losses, pauses and partitions on covers all four, and one with
+// only crashes covers only the crash marker. Fails if a class's marker is
+// missing, or present when the class is off.
+func TestFaultsMarked(t *testing.T) {
+	setup := func(h *dsttest.Harness) {
+		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
+		for _, n := range []string{"a", "b", "c", "d"} {
+			h.Machine(n, func(w *dst.World) {
+				for {
+					w.Sleep(time.Millisecond)
+				}
+			})
+		}
+	}
+	marks := []string{"fault: a machine crashed", "fault: a machine was lost for good", "fault: a machine paused", "fault: the network partitioned"}
+	o := dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
+		Faults: dsttest.Faults{Crash: true, Loss: true, Pause: true, Partition: true}}
+	all := dsttest.Sweep(o, setup)
+	for _, m := range marks {
+		if all.Coverage[m] == 0 {
+			t.Errorf("no seed with every class on marked %q (coverage %v)", m, all.Coverage)
+		}
+	}
+	o.Faults = dsttest.Faults{Crash: true}
+	crashes := dsttest.Sweep(o, setup)
+	for i, m := range marks {
+		if (crashes.Coverage[m] > 0) != (i == 0) {
+			t.Errorf("crashes only: %q covered %d times", m, crashes.Coverage[m])
+		}
+	}
+}

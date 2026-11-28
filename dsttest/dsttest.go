@@ -84,6 +84,10 @@
 //   - [carriers-earliest] A feature's carriers are the runs that reached
 //     it earliest (a later one replaces none), so its forks get the most of
 //     the run.
+//   - [faults-marked] Every fault the nemesis injects is a Sometimes
+//     marker ("fault: a machine crashed", "... was lost for good", "...
+//     paused", "fault: the network partitioned"): coverage, and anchors
+//     for forks just after a fault (with a strike, a second fault).
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
 //     phase; a path without strikes runs exactly as before, and a strike
@@ -1566,6 +1570,7 @@ func (h *Harness) nemesis(w *dst.World) {
 			h.Logf("nemesis: lose %s for good", m.Name())
 			m.Lose()
 			h.lost(m)
+			h.Sometimes("fault: a machine was lost for good")
 		}
 	}
 	loss = func() {
@@ -1600,6 +1605,7 @@ func (h *Harness) nemesis(w *dst.World) {
 				h.Logf("nemesis: crash %s", m.Name())
 				m.Crash()
 			}
+			h.Sometimes("fault: a machine crashed")
 			schedule(expFrom(rr, sw.Downtime), func() {
 				h.Logf("nemesis: restart %s", m.Name())
 				m.Restart()
@@ -1671,6 +1677,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		} else {
 			h.Partition(a, b)
 		}
+		h.Sometimes("fault: the network partitioned")
 		schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
 	}
 	partition = func() {
@@ -1683,6 +1690,7 @@ func (h *Harness) nemesis(w *dst.World) {
 			m := up[rp.IntN(len(up))]
 			h.Logf("nemesis: pause %s", m.Name())
 			m.Pause()
+			h.Sometimes("fault: a machine paused")
 			schedule(expFrom(rp, sw.PauseFor), func() {
 				h.Logf("nemesis: resume %s", m.Name())
 				m.Resume()
