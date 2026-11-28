@@ -104,6 +104,11 @@
 //     (Swarm.DiskHoleProb) that a crash writes a file back out of order,
 //     page by page, whether the disk is ordered or not; without Disk it is
 //     zero; every other field is what the seed draws without it.
+//   - [disk-dirs-unordered] With Disk, about half the seeds whose disk
+//     isn't ordered draw Swarm.DiskUnorderedDirs: a crash may keep a
+//     directory change and drop an earlier one, per name in order
+//     (simfs's UnorderedDirs); an ordered disk, or a seed without Disk,
+//     never does; every other field is what the seed draws without it.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -523,6 +528,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 			"write": "a write failed (EIO)", "read": "a read failed (EIO)"}[kind])
 	}
 	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
+	sm.Disk.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
 	sm.Disk.OnCrashLoss = func(_ int, torn bool) {
 		h.Sometimes("disk lost unsynced writes")
 		if torn {
@@ -910,11 +916,12 @@ type Swarm struct {
 	PartitionFor   time.Duration // mean partition length
 	OneWay         bool          // partitions may be one way
 
-	DiskOrdered   bool          // writes reach the platter in order (else per-file, harsher)
-	TornWriteProb float64       // chance the first lost write is torn rather than lost whole
-	IOCrashProb   float64       // chance of power loss inside each disk I/O call
-	SyncLatency   time.Duration // how long an fsync takes
-	DiskHoleProb  float64       // chance, per crash and file, of out-of-order page write-back (either mode; [disk-holes])
+	DiskOrdered       bool          // writes reach the platter in order (else per-file, harsher)
+	TornWriteProb     float64       // chance the first lost write is torn rather than lost whole
+	IOCrashProb       float64       // chance of power loss inside each disk I/O call
+	SyncLatency       time.Duration // how long an fsync takes
+	DiskHoleProb      float64       // chance, per crash and file, of out-of-order page write-back (either mode; [disk-holes])
+	DiskUnorderedDirs bool          // directory changes survive a crash per name, not as one journal (unordered disks only; [disk-dirs-unordered])
 
 	MinLatency  time.Duration // network latency floor
 	MeanLatency time.Duration // mean of the latency tail
@@ -974,7 +981,7 @@ type Swarm struct {
 }
 
 func (s Swarm) disk() simfs.Options {
-	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb,
+	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
 		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb}
 }
 
@@ -985,9 +992,9 @@ func (s Swarm) net() simnet.Options {
 }
 
 func (s Swarm) String() string {
-	return fmt.Sprintf("crash every ~%v (down ~%v), partition every ~%v (for ~%v, one-way %v), disk{ordered %v, torn %.2f, power-loss-in-io %.4f, holes %.2f}, net{latency %v+%v, reset %.4f}",
+	return fmt.Sprintf("crash every ~%v (down ~%v), partition every ~%v (for ~%v, one-way %v), disk{ordered %v, torn %.2f, power-loss-in-io %.4f, holes %.2f, unordered dirs %v}, net{latency %v+%v, reset %.4f}",
 		s.CrashEvery, s.Downtime, s.PartitionEvery, s.PartitionFor, s.OneWay,
-		s.DiskOrdered, s.TornWriteProb, s.IOCrashProb, s.DiskHoleProb, s.MinLatency, s.MeanLatency, s.ResetProb) + s.sched() +
+		s.DiskOrdered, s.TornWriteProb, s.IOCrashProb, s.DiskHoleProb, s.DiskUnorderedDirs, s.MinLatency, s.MeanLatency, s.ResetProb) + s.sched() +
 		fmt.Sprintf(", pause every ~%v (for ~%v), udp{loss %.3f, dup %.3f}, outage every ~%v (for ~%v), start %s, crash latency %v",
 			s.PauseEvery, s.PauseFor, s.UDPLossProb, s.UDPDupProb, s.OutageEvery, s.OutageFor, s.Start.Format(time.RFC3339Nano), s.CrashLatency) +
 		fmt.Sprintf(", loss every ~%v, kills %.2f", s.LossEvery, s.KillShare) +
@@ -1146,6 +1153,9 @@ func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
 	if !noDiskHoles {
 		s = diskHoles(s, seed, f)
 	}
+	if !noDiskDirs {
+		s = diskDirs(s, seed, f)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1205,6 +1215,24 @@ func diskHoles(s Swarm, seed uint64, f Faults) Swarm {
 	p := sometimes(r, r.Float64())
 	if f.Disk {
 		s.DiskHoleProb = p
+	}
+	return s
+}
+
+// noDiskDirs skips diskDirs's draws (tests of [disk-dirs-unordered]
+// compare with it).
+var noDiskDirs bool
+
+// diskDirs draws whether a crash keeps directory changes per name rather
+// than as one journal (simfs's UnorderedDirs): in half the seeds with disk
+// faults whose disk isn't ordered. It draws from a stream of its own,
+// whatever Faults says, so every other field is what the seed draws
+// without it.
+func diskDirs(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x64697273)) // "dirs"
+	on := r.IntN(2) == 0
+	if f.Disk && !s.DiskOrdered {
+		s.DiskUnorderedDirs = on
 	}
 	return s
 }
