@@ -49,7 +49,9 @@
 //   - [workload-finishes] Workload goroutines still running when recovery
 //     ends fail the seed. That covers h.Go goroutines and those they
 //     started; the report names what each waits for, and Final checks run
-//     only after the workload is done.
+//     only after the workload is done. A goroutine its machine's crash or
+//     kill ended is done (a workload goroutine may start goroutines on a
+//     machine it then crashes).
 //   - [slow-is-not-stuck] Unfinished workload is reported as slow if it
 //     finishes during one more fault-free recovery phase, else stuck.
 //   - [never-crash] The runner never crashes a NeverCrash machine.
@@ -1462,8 +1464,9 @@ func (h *Harness) unfinished(w *dst.World) error {
 		doneAt time.Duration
 	}
 	var pending []*late
+	ended := func(t *sched.Task) bool { return t.Done() || t.Killed() }
 	for _, t := range h.sim.S.Tasks() {
-		if t.Done() {
+		if ended(t) {
 			continue
 		}
 		for _, wl := range h.workload {
@@ -1485,7 +1488,7 @@ func (h *Harness) unfinished(w *dst.World) error {
 		left := 0
 		for _, p := range pending {
 			if p.doneAt < 0 {
-				if p.t.Done() {
+				if ended(p.t) {
 					p.doneAt = w.Since(start)
 				} else {
 					left++
@@ -1499,7 +1502,7 @@ func (h *Harness) unfinished(w *dst.World) error {
 	}
 	e := &StuckError{}
 	for _, p := range pending {
-		if p.doneAt < 0 && p.t.Done() {
+		if p.doneAt < 0 && ended(p.t) {
 			p.doneAt = w.Since(start)
 		}
 		if p.doneAt >= 0 {
