@@ -1237,7 +1237,7 @@ func plural(n int, what string) string {
 // later power loss may still lose it.
 func (f *FS) crash() {
 	f.gen++
-	f.open = nil // the process holding them is gone
+	f.open = nil  // the process holding them is gone
 	f.locks = nil // the process holding them is gone
 	if f.m.Killed() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
