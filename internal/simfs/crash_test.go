@@ -299,12 +299,16 @@ const testPage = 2
 // write-back: its size durable or last written, each page from its last
 // written content or its durable content (zeros past either's end). A
 // file with an unsynced truncate has none (the prefix rule only).
-func holeVariants(o *obj) []string {
-	if len(o.pending) == 0 || slices.ContainsFunc(o.pending, func(d dop) bool { return !d.write }) {
+func holeVariants(o *obj) []string { return holeVariantsOf(o.durable, o.pending) }
+
+// holeVariantsOf is holeVariants for a file whose durable content is
+// durable and whose unsynced operations are pending.
+func holeVariantsOf(durable string, pending []dop) []string {
+	if len(pending) == 0 || slices.ContainsFunc(pending, func(d dop) bool { return !d.write }) {
 		return nil
 	}
-	live := o.durable
-	for _, d := range o.pending {
+	live := durable
+	for _, d := range pending {
 		live = d.apply(live)
 	}
 	pageOf := func(src string, off, size int) string {
@@ -315,14 +319,14 @@ func holeVariants(o *obj) []string {
 		return string(b)
 	}
 	var out []string
-	for _, size := range []int{len(o.durable), len(live)} {
+	for _, size := range []int{len(durable), len(live)} {
 		var rec func(off int, acc string)
 		rec = func(off int, acc string) {
 			if off >= size {
 				out = append(out, acc)
 				return
 			}
-			rec(off+testPage, acc+pageOf(o.durable, off, size))
+			rec(off+testPage, acc+pageOf(durable, off, size))
 			rec(off+testPage, acc+pageOf(live, off, size))
 		}
 		rec(0, "")
@@ -334,6 +338,14 @@ func holeVariants(o *obj) []string {
 func (m *model) legal() map[string]bool {
 	out := map[string]bool{}
 	if m.ordered {
+		// A file's unsynced data operations, for holes: every one in the
+		// queue, whatever the cut.
+		pending := map[*obj][]dop{}
+		for _, e := range m.all {
+			if e.data {
+				pending[e.o] = append(pending[e.o], e.d)
+			}
+		}
 		for k := 0; k <= len(m.all); k++ {
 			ns := maps.Clone(m.durNS)
 			cont := map[*obj]string{}
@@ -350,18 +362,37 @@ func (m *model) legal() map[string]bool {
 					applyMeta(ns, e.m)
 				}
 			}
-			out[render(ns, get)] = true
-			if k < len(m.all) && m.all[k].data {
-				e := m.all[k]
-				for _, v := range tornVariants(get(e.o), e.d) {
-					out[render(ns, func(o *obj) string {
-						if o == e.o {
-							return v
-						}
-						return get(o)
-					})] = true
+			// Each file: its content at the cut (the entry at the cut maybe
+			// torn) or, with holes, any of its hole variants.
+			choices := func(o *obj) []string {
+				opts := []string{get(o)}
+				if k < len(m.all) && m.all[k].data && m.all[k].o == o {
+					opts = append(opts, tornVariants(get(o), m.all[k].d)...)
+				}
+				if m.holes {
+					opts = append(opts, holeVariantsOf(o.durable, pending[o])...)
+				}
+				return opts
+			}
+			names := slices.Sorted(maps.Keys(ns))
+			var rec func(i int, acc map[*obj]string)
+			rec = func(i int, acc map[*obj]string) {
+				if i == len(names) {
+					out[render(ns, func(o *obj) string { return acc[o] })] = true
+					return
+				}
+				o := ns[names[i]]
+				if _, done := acc[o]; done {
+					rec(i+1, acc)
+					return
+				}
+				for _, v := range choices(o) {
+					next := maps.Clone(acc)
+					next[o] = v
+					rec(i+1, next)
 				}
 			}
+			rec(0, map[*obj]string{})
 		}
 		return out
 	}
@@ -422,7 +453,7 @@ func play(t *testing.T, ops []fop, seed uint64, ordered bool) (got string, legal
 func playHoles(t *testing.T, ops []fop, seed uint64, ordered bool, holeProb float64) (got string, legal map[string]bool) {
 	t.Helper()
 	m := newModel(ordered)
-	m.holes = holeProb > 0 && !ordered
+	m.holes = holeProb > 0
 	var failure error
 	sim := simworld.New(simworld.Options{Seed: seed})
 	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simfs.Options{Ordered: ordered, TornWriteProb: 0.5, HoleProb: holeProb, PageSize: testPage}})
@@ -499,20 +530,29 @@ func playHoles(t *testing.T, ops []fop, seed uint64, ordered bool, holeProb floa
 	return got, legal
 }
 
-// Verifies: [crash-is-legal], [crash-explores] (with holes)
-// Fails if: in harsh mode with holes, a crash leaves a state that neither
+// Verifies: [crash-is-legal], [crash-explores] (with holes), [holes-ordered]
+// Fails if: in either mode with holes, a crash leaves a state that neither
 // the prefix rules nor out-of-order page write-back allow (a page with
 // content that was never written there, a size neither durable nor
 // last written), or some legal state, holes included, never happens; or,
 // against vacuity, no explored sequence has a state only holes allow.
 func TestCrashHoles(t *testing.T) {
+	for _, ordered := range []bool{false, true} {
+		testCrashHoles(t, ordered)
+	}
+}
+
+// Verifies: [holes-ordered], [crash-is-legal], [crash-explores] (with
+// holes, in Ordered mode): TestCrashHoles's ordered half.
+func testCrashHoles(t *testing.T, ordered bool) {
+	mode := modeName(ordered)
 	r := rand.New(rand.NewPCG(42, 2))
 	for i := range 1000 {
 		ops := gen(r, 1+r.IntN(10))
 		for s := range uint64(3) {
-			got, legal := playHoles(t, ops, uint64(i)*8+s, false, 0.5)
+			got, legal := playHoles(t, ops, uint64(i)*8+s, ordered, 0.5)
 			if !legal[got] {
-				t.Fatalf("holes: after %v and a crash, %q isn't legal; legal:\n  %s", ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
+				t.Fatalf("%s, holes: after %v and a crash, %q isn't legal; legal:\n  %s", mode, ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
 			}
 		}
 	}
@@ -520,28 +560,28 @@ func TestCrashHoles(t *testing.T) {
 	checked, holeOnly := 0, 0
 	for range 300 {
 		ops := gen(r, 1+r.IntN(5))
-		_, legal := playHoles(t, ops, 0, false, 0.5)
+		_, legal := playHoles(t, ops, 0, ordered, 0.5)
 		if len(legal) > 16 {
 			continue
 		}
 		checked++
-		_, prefixOnly := play(t, ops, 0, false)
+		_, prefixOnly := play(t, ops, 0, ordered)
 		if len(legal) > len(prefixOnly) {
 			holeOnly++
 		}
 		seen := map[string]bool{}
 		for s := uint64(1); s <= 3000 && len(seen) < len(legal); s++ {
-			got, _ := playHoles(t, ops, s, false, 0.5)
+			got, _ := playHoles(t, ops, s, ordered, 0.5)
 			seen[got] = true
 		}
 		for o := range legal {
 			if !seen[o] {
-				t.Fatalf("holes: after %v, legal state %q never happened in 3000 seeds (saw %v)", ops, o, slices.Sorted(maps.Keys(seen)))
+				t.Fatalf("%s, holes: after %v, legal state %q never happened in 3000 seeds (saw %v)", mode, ops, o, slices.Sorted(maps.Keys(seen)))
 			}
 		}
 	}
 	if checked < 100 || holeOnly < 10 {
-		t.Fatalf("holes: %d sequences explored, %d with states only holes allow; want at least 100 and 10", checked, holeOnly)
+		t.Fatalf("%s, holes: %d sequences explored, %d with states only holes allow; want at least 100 and 10", mode, checked, holeOnly)
 	}
 }
 
@@ -552,26 +592,88 @@ func TestCrashHoles(t *testing.T) {
 // prefix and tear; or, against vacuity, holes at 0.5 never change an
 // outcome.
 func TestHolesOwnStream(t *testing.T) {
-	r := rand.New(rand.NewPCG(9, 3))
-	changed := 0
-	for i := range 1000 {
-		ops := gen(r, 1+r.IntN(10))
-		for s := range uint64(3) {
-			seed := uint64(i)*8 + s
-			off, _ := play(t, ops, seed, false)
-			never, _ := playHoles(t, ops, seed, false, 1e-300)
-			if never != off {
-				t.Fatalf("after %v, seed %d: %q with holes that never fire, %q without holes", ops, seed, never, off)
-			}
-			if on, _ := playHoles(t, ops, seed, false, 0.5); on != off {
-				changed++
+	for _, ordered := range []bool{false, true} {
+		r := rand.New(rand.NewPCG(9, 3))
+		changed := 0
+		for i := range 1000 {
+			ops := gen(r, 1+r.IntN(10))
+			for s := range uint64(3) {
+				seed := uint64(i)*8 + s
+				off, _ := play(t, ops, seed, ordered)
+				never, _ := playHoles(t, ops, seed, ordered, 1e-300)
+				if never != off {
+					t.Fatalf("%s: after %v, seed %d: %q with holes that never fire, %q without holes", modeName(ordered), ops, seed, never, off)
+				}
+				if on, _ := playHoles(t, ops, seed, ordered, 0.5); on != off {
+					changed++
+				}
 			}
 		}
+		if changed == 0 {
+			t.Fatalf("%s: holes at 0.5 never changed a crash's outcome", modeName(ordered))
+		}
+		t.Logf("%s: holes at 0.5 changed %d of 3000 outcomes", modeName(ordered), changed)
 	}
-	if changed == 0 {
-		t.Fatal("holes at 0.5 never changed a crash's outcome")
+}
+
+// Verifies: [holes-ordered]
+// Fails if: in Ordered mode with holes certain (HoleProb 1), a crash
+// changes what a Sync made durable (a's first write, synced, and all of
+// b, synced and never written again), or puts anything but a's synced
+// content or its unsynced write in a's later pages; or, against vacuity,
+// no seed leaves a hole (a page of the written size never written back).
+// And with HoleProb 0, in either mode, no seed leaves one.
+// (testPage is 2: a's unsynced write xyzw is pages "xy" and "zw".)
+func TestHolesOrderedKeepSynced(t *testing.T) {
+	ops := []fop{
+		{k: kCreate, name: "a"}, {k: kCreate, name: "b"}, {k: kSyncDir, name: "."},
+		{k: kWrite, name: "a", data: "AAAA"}, {k: kSync, name: "a"},
+		{k: kWrite, name: "b", data: "BBBB"}, {k: kSync, name: "b"},
+		{k: kWrite, name: "a", data: "xyzw"},
 	}
-	t.Logf("holes at 0.5 changed %d of 3000 outcomes", changed)
+	run := func(ordered bool, holeProb float64) (holes int) {
+		for s := range uint64(400) {
+			got, _ := playHoles(t, ops, s, ordered, holeProb)
+			// got is "a=...;b=..."
+			var a, b string
+			for _, part := range strings.Split(got, ";") {
+				name, content, _ := strings.Cut(part, "=")
+				switch name {
+				case "a":
+					a = content
+				case "b":
+					b = content
+				}
+			}
+			if b != "BBBB" {
+				t.Fatalf("%s, holes %v, seed %d: b is %q, want its synced BBBB", modeName(ordered), holeProb, s, b)
+			}
+			if !strings.HasPrefix(a, "AAAA") {
+				t.Fatalf("%s, holes %v, seed %d: a is %q, want its synced AAAA first", modeName(ordered), holeProb, s, a)
+			}
+			tail := a[4:]
+			// The cut and a tear leave a prefix of xyzw; holes leave the
+			// synced size, or the written one with each page written back
+			// or not (zeros past the synced end).
+			prefix := map[string]bool{"": true, "x": true, "xy": true, "xyz": true, "xyzw": true}
+			hole := map[string]bool{"\x00\x00zw": true, "xy\x00\x00": true, "\x00\x00\x00\x00": true}
+			if !prefix[tail] && !hole[tail] {
+				t.Fatalf("%s, holes %v, seed %d: a's unsynced part is %q, which no write-back leaves", modeName(ordered), holeProb, s, tail)
+			}
+			if hole[tail] {
+				holes++
+			}
+		}
+		return holes
+	}
+	if n := run(true, 1); n == 0 {
+		t.Fatal("ordered, holes 1: no seed of 400 left a hole in a's unsynced pages")
+	}
+	for _, ordered := range []bool{false, true} {
+		if n := run(ordered, 0); n != 0 {
+			t.Fatalf("%s, holes 0: %d seeds left a hole", modeName(ordered), n)
+		}
+	}
 }
 
 func modeName(ordered bool) string {

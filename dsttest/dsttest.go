@@ -102,8 +102,8 @@
 //     every field of the other seeds, is what the seed draws without it.
 //   - [disk-holes] With Disk, about two thirds of the seeds draw a chance
 //     (Swarm.DiskHoleProb) that a crash writes a file back out of order,
-//     page by page; without Disk it is zero; every other field is what
-//     the seed draws without it.
+//     page by page, whether the disk is ordered or not; without Disk it is
+//     zero; every other field is what the seed draws without it.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -914,7 +914,7 @@ type Swarm struct {
 	TornWriteProb float64       // chance the first lost write is torn rather than lost whole
 	IOCrashProb   float64       // chance of power loss inside each disk I/O call
 	SyncLatency   time.Duration // how long an fsync takes
-	DiskHoleProb  float64       // chance, per crash and file, of out-of-order page write-back (harsh mode; [disk-holes])
+	DiskHoleProb  float64       // chance, per crash and file, of out-of-order page write-back (either mode; [disk-holes])
 
 	MinLatency  time.Duration // network latency floor
 	MeanLatency time.Duration // mean of the latency tail
