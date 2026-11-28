@@ -2052,13 +2052,17 @@ type Report struct {
 	Failed           []Result
 	Nondeterministic []Divergence
 	Coverage         map[string]int
-	NeverHappened    []string         // Expect-ed behaviours no seed reached
-	States           int              // distinct abstract states the runs reached (Harness.State)
-	Progress         map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
-	SimTime          time.Duration
-	Steps            uint64
-	Wall             time.Duration
-	Results          []Result // every seed run, in seed order
+	// CoverageSeeds is, for each coverage marker, how many runs reached it
+	// at least once: sums hide thin coverage (531 torn writes can be 18%
+	// of the seeds).
+	CoverageSeeds map[string]int
+	NeverHappened []string         // Expect-ed behaviours no seed reached
+	States        int              // distinct abstract states the runs reached (Harness.State)
+	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
+	SimTime       time.Duration
+	Steps         uint64
+	Wall          time.Duration
+	Results       []Result // every seed run, in seed order
 }
 
 // OK reports whether the sweep found nothing wrong.
@@ -2159,9 +2163,20 @@ func runAll(paths []Path, opts Options, setup func(h *Harness), checks int) ([]R
 	return results, divs
 }
 
+// coverageTable lists each marker with the seeds that reached it (and
+// their share of the runs) and the times, summed over seeds.
+func coverageTable(rep Report) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(rep.Coverage)) {
+		n := rep.CoverageSeeds[k]
+		fmt.Fprintf(&b, "\n  %-48s %5d seeds (%5.1f%%) %8d times", k, n, 100*float64(n)/float64(max(rep.Runs, 1)), rep.Coverage[k])
+	}
+	return b.String()
+}
+
 // aggregate builds a Report from runs in order (skipping those not run).
 func aggregate(opts Options, results []Result, divs []*Divergence) Report {
-	rep := Report{FirstSeed: opts.FirstSeed, Coverage: map[string]int{}}
+	rep := Report{FirstSeed: opts.FirstSeed, Coverage: map[string]int{}, CoverageSeeds: map[string]int{}}
 	expect := map[string]bool{}
 	states := map[uint64]bool{}
 	for i, r := range results {
@@ -2174,6 +2189,9 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.Steps += r.Steps
 		for k, v := range r.Coverage {
 			rep.Coverage[k] += v
+			if v > 0 {
+				rep.CoverageSeeds[k]++
+			}
 		}
 		for _, e := range r.Expect {
 			expect[e] = true
@@ -2388,11 +2406,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps)
 	if len(rep.Coverage) > 0 {
-		var b strings.Builder
-		for _, k := range slices.Sorted(maps.Keys(rep.Coverage)) {
-			fmt.Fprintf(&b, "\n  %-40s %d", k, rep.Coverage[k])
-		}
-		t.Logf("coverage (times, summed over seeds):%s", b.String())
+		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
 	name := t.Name()
 	if i := strings.Index(name, "/"); i >= 0 {

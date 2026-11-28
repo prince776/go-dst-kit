@@ -1789,3 +1789,23 @@ func TestMountOption(t *testing.T) {
 	}
 	t.Logf("%v", seen)
 }
+
+// TestCoverageSeeds: Report.CoverageSeeds counts the runs that reached a
+// marker, not the times. Fails if a marker every seed reaches three times
+// isn't 20 seeds of 20, or one only odd seeds reach five times isn't 10,
+// or the sums stop being sums.
+func TestCoverageSeeds(t *testing.T) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 20, FaultPhase: time.Millisecond, RecoveryPhase: time.Millisecond}, func(h *dsttest.Harness) {
+		for range 3 {
+			h.Sometimes("every seed")
+		}
+		if h.Seed()%2 == 1 {
+			for range 5 {
+				h.Sometimes("odd seeds")
+			}
+		}
+	})
+	if got := [4]int{rep.CoverageSeeds["every seed"], rep.CoverageSeeds["odd seeds"], rep.Coverage["every seed"], rep.Coverage["odd seeds"]}; got != [4]int{20, 10, 60, 50} {
+		t.Fatalf("seeds every/odd %d/%d, times %d/%d; want 20/10, 60/50", got[0], got[1], got[2], got[3])
+	}
+}
