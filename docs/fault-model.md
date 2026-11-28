@@ -191,6 +191,10 @@ Disk errors (`Faults.DiskErrors`), as Linux reports them:
   anyway, as `close(2)` releases the descriptor whatever it returns.
   These draw from a stream of their own, so a seed's other draws are
   what they were.
+- **Failing takes time.** An injected EIO returns after a latency drawn
+  per seed, 1ms to 1s (log-uniform: a disk retrying before it gives up);
+  an ENOSPC after 10µs. A retry loop without backoff on an EIO is then
+  slow rather than free, and on a full disk it spins.
 - Rates are drawn per seed (none in a third of seeds per kind): a disk
   fills every 1 to 6s on average, fsyncs with data to write fail up to 5%
   of the time, writes and reads up to 0.5%; directory operations, creates

@@ -73,6 +73,8 @@
 //     once: PostgreSQL's "fsyncgate"). Retrying the Sync doesn't help;
 //     only rewriting the data does.
 //   - A Write or Read may fail with EIO, doing nothing.
+//   - A failing operation takes time: EIOLatency for an EIO (a disk
+//     retrying before it gives up), NoSpaceLatency for an ENOSPC.
 //   - Directory operations may fail too, each doing nothing: a create
 //     (of a file or a directory), Link, Rename, Remove, Stat or ReadDir
 //     with EIO, and a create or Link also with ENOSPC while space is
@@ -116,6 +118,9 @@
 //     blocks until the stall ends and completes after it; an operation
 //     after the end doesn't block; a power loss ends the stall, a kill
 //     doesn't; without a Stall nothing blocks.
+//   - [error-latency] An operation that fails with an injected EIO
+//     returns after Options.EIOLatency, one that fails with ENOSPC after
+//     NoSpaceLatency, and one that succeeds takes no longer for them.
 //   - [mounts] With a Mux, every operation on a name at or under a
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
@@ -192,6 +197,11 @@ type Options struct {
 	// fails with EIO; CloseErrProb that a Close fails with EIO (closing
 	// the handle anyway). See the package doc.
 	MetaErrProb, MetaNoSpaceProb, DirSyncErrProb, CloseErrProb float64
+	// EIOLatency is how long an operation takes to fail with an injected
+	// EIO (a disk retrying, then giving up: milliseconds to a second);
+	// NoSpaceLatency how long one takes to fail with ENOSPC (a full disk
+	// answers at once, in microseconds). Zero: they fail at once.
+	EIOLatency, NoSpaceLatency time.Duration
 	// HoleProb is the chance, per crash and file with unsynced writes (in
 	// either mode), that the file is written back out of order, page by
 	// page (see the package doc).
@@ -373,6 +383,7 @@ func (f *FS) ioError(prob float64, kind string) bool {
 		return false
 	}
 	f.s.Logf("disk of %s: %s failed with EIO", f.m.Name, kind)
+	f.errLatency(f.opts.EIOLatency)
 	if f.OnError != nil {
 		f.OnError(kind)
 	}
@@ -388,6 +399,11 @@ func (f *FS) metaError(prob float64, kind, opName string) bool {
 		return false
 	}
 	f.s.Logf("disk of %s: %s failed with %s (%s)", f.m.Name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
+	if kind == "nospace" {
+		f.errLatency(f.opts.NoSpaceLatency)
+	} else {
+		f.errLatency(f.opts.EIOLatency)
+	}
 	if f.OnError != nil {
 		f.OnError(kind)
 	}
@@ -420,10 +436,18 @@ func (f *FS) room() int64 {
 	return max(0, f.capacity-f.used())
 }
 
-// noSpace reports an ENOSPC for coverage.
+// noSpace reports an ENOSPC for coverage, after its latency.
 func (f *FS) noSpace() {
+	f.errLatency(f.opts.NoSpaceLatency)
 	if f.OnError != nil {
 		f.OnError("full")
+	}
+}
+
+// errLatency is the time a failing operation takes ([error-latency]).
+func (f *FS) errLatency(d time.Duration) {
+	if d > 0 {
+		f.s.Sleep(d)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simfs"
@@ -461,4 +462,87 @@ func TestCrashLostKinds(t *testing.T) {
 		}
 	}
 	t.Logf("%v", seen)
+}
+
+// Verifies: [error-latency]
+// Fails if: a write, a Sync, a create or a read failing with an injected
+// EIO returns sooner or later than EIOLatency; a write or create failing
+// with ENOSPC on a full disk sooner or later than NoSpaceLatency; or an
+// operation that succeeds takes any time for them.
+func TestErrorLatency(t *testing.T) {
+	const eio, nospace = 250 * time.Millisecond, 10 * time.Microsecond
+	onWorld := func(opts simfs.Options, fn func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any))) {
+		t.Helper()
+		sim := simworld.New(simworld.Options{Seed: 1})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+		var failure error
+		check := func(cond bool, format string, args ...any) {
+			if !cond && failure == nil {
+				failure = fmt.Errorf(format, args...)
+			}
+		}
+		res := sim.Run(func(w *dst.World) { fn(w, disk.World.FS(), disk, check) })
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		if failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	took := func(w *dst.World, op func() error) (time.Duration, error) {
+		t0 := w.Now()
+		err := op()
+		return w.Now().Sub(t0), err
+	}
+	lat := simfs.Options{EIOLatency: eio, NoSpaceLatency: nospace}
+	// Successes take nothing.
+	onWorld(lat, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create: %v", err)
+		d, err := took(w, func() error { _, err := f.Write([]byte("x")); return err })
+		check(err == nil && d == 0, "a write that succeeds took %v (%v)", d, err)
+		d, err = took(w, f.Sync)
+		check(err == nil && d == 0, "a sync that succeeds took %v (%v)", d, err)
+	})
+	// Injected EIOs take EIOLatency.
+	errs := lat
+	errs.WriteErrProb, errs.ReadErrProb, errs.SyncErrProb, errs.MetaErrProb = 1, 1, 1, 1
+	onWorld(errs, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		d, err := took(w, func() error { _, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644); return err })
+		check(errors.Is(err, syscall.EIO) && d == eio, "a create failing with EIO took %v (%v), want %v", d, err, eio)
+		// An existing file, to write, sync and read.
+		disk.Disk.StopFaults()
+		f, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create g: %v", err)
+		f.Write([]byte("data"))
+		f.Close()
+	})
+	for _, c := range []struct {
+		name string
+		opts simfs.Options
+		op   func(f dst.File) error
+	}{
+		{"write", simfs.Options{WriteErrProb: 1}, func(f dst.File) error { _, err := f.Write([]byte("x")); return err }},
+		{"read", simfs.Options{ReadErrProb: 1}, func(f dst.File) error { _, err := f.ReadAt(make([]byte, 1), 0); return err }},
+		{"sync", simfs.Options{SyncErrProb: 1}, func(f dst.File) error { f.Write([]byte("x")); return f.Sync() }},
+	} {
+		o := c.opts
+		o.EIOLatency, o.NoSpaceLatency = eio, nospace
+		onWorld(o, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+			f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+			check(err == nil, "create: %v", err)
+			d, err := took(w, func() error { return c.op(f) })
+			check(errors.Is(err, syscall.EIO) && d >= eio && d < 2*eio, "a %s failing with EIO took %v (%v), want %v", c.name, d, err, eio)
+		})
+	}
+	// ENOSPC on a full disk takes NoSpaceLatency.
+	onWorld(lat, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "create: %v", err)
+		disk.Disk.Fill()
+		d, err := took(w, func() error { _, err := f.Write([]byte("x")); return err })
+		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a write on a full disk took %v (%v), want %v", d, err, nospace)
+		d, err = took(w, func() error { _, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644); return err })
+		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a create on a full disk took %v (%v), want %v", d, err, nospace)
+	})
 }

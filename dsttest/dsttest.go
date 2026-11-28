@@ -138,6 +138,11 @@
 //     2 to 10s), each stall 100ms to 30s (log-uniform) and ending by the
 //     end of the fault phase; every other field is what the seed draws
 //     without them, and nothing stalls without Gray.
+//   - [disk-error-latency] With DiskErrors, every seed draws how long a
+//     failing disk operation takes: an injected EIO 1ms to 1s
+//     (Swarm.EIOLatency, log-uniform), an ENOSPC 10µs (NoSpaceLatency);
+//     without DiskErrors both are zero; every other field is what the
+//     seed draws without them.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -1045,6 +1050,9 @@ type Swarm struct {
 	MetaNoSpaceProb float64 // chance a create, mkdir or link fails with ENOSPC with bytes free
 	DirSyncErrProb  float64 // chance a directory fsync with changes to make durable fails with EIO
 	CloseErrProb    float64 // chance a close fails with EIO (the file is closed anyway)
+	// How long a failing operation takes ([disk-error-latency]).
+	EIOLatency     time.Duration // an injected EIO: 1ms to 1s, log-uniform, per seed
+	NoSpaceLatency time.Duration // an ENOSPC: 10µs
 
 	// Mass restarts (Faults.MassRestart; [mass-restart]).
 	MassRestartEvery  time.Duration // mean time between mass restarts (0: none)
@@ -1068,7 +1076,8 @@ type Swarm struct {
 func (s Swarm) disk() simfs.Options {
 	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
 		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb,
-		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb}
+		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb,
+		EIOLatency: s.EIOLatency, NoSpaceLatency: s.NoSpaceLatency}
 }
 
 func (s Swarm) net() simnet.Options {
@@ -1087,8 +1096,8 @@ func (s Swarm) String() string {
 		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v, disk stalls %.2f every ~%v}",
 			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray,
 			s.DiskStallShare, s.DiskStallEvery) +
-		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f}",
-			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb) +
+		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f, eio takes %v, enospc takes %v}",
+			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb, s.EIOLatency, s.NoSpaceLatency) +
 		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
 		fmt.Sprintf(", GOMAXPROCS %d, NumCPU %d", s.GOMAXPROCS, s.NumCPU)
 }
@@ -1250,6 +1259,9 @@ func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
 	if !noDiskStalls {
 		s = diskStalls(s, seed, f)
 	}
+	if !noErrLatency {
+		s = errLatency(s, seed, f)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1347,6 +1359,23 @@ func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
 	closeErr := sometimes(r, 0.005*r.Float64())
 	if f.DiskErrors {
 		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
+	}
+	return s
+}
+
+// noErrLatency skips errLatency's draws (tests of [disk-error-latency]
+// compare with it).
+var noErrLatency bool
+
+// errLatency draws how long failing disk operations take: with
+// DiskErrors, an EIO 1ms to 1s (log-uniform, per seed), an ENOSPC 10µs.
+// It draws from a stream of its own, whatever Faults says, so every other
+// field is what the seed draws without it.
+func errLatency(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x656c6174)) // "elat"
+	eio := time.Duration(math.Pow(1000, r.Float64()) * float64(time.Millisecond))
+	if f.DiskErrors {
+		s.EIOLatency, s.NoSpaceLatency = eio, 10*time.Microsecond
 	}
 	return s
 }
