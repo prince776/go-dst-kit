@@ -186,9 +186,12 @@ func TestRecoveryPhase(t *testing.T) {
 			// Synced writes in a loop: power loss inside I/O must also stop
 			// for the recovery phase (it once didn't).
 			h.Machine(n, func(w *dst.World) {
+				// It restarts after a power loss inside I/O during the fault
+				// phase, when the disk may be failing: retry the open.
 				f, err := w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
-				if err != nil {
-					panic(err)
+				for err != nil {
+					w.Sleep(time.Millisecond)
+					f, err = w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 				}
 				for {
 					f.Write([]byte("x"))
@@ -1860,4 +1863,51 @@ func TestCorruptClass(t *testing.T) {
 		t.Fatalf("without Corrupt: %v", kinds)
 	}
 	t.Logf("with Corrupt: %v", kinds)
+}
+
+// Verifies: [io-power-loss-restarts]
+// Fails if: a machine that loses power inside an I/O call during the
+// fault phase stays down for the rest of it (only the runner's restart at
+// the phase's end brings it back), in any seed where that happened; or,
+// against vacuity, no seed of 40 loses power inside I/O.
+func TestIOPowerLossRestarts(t *testing.T) {
+	var mu sync.Mutex
+	back := map[uint64]int{} // boots in the fault phase after the first
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: dsttest.Faults{Disk: true}, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		boots := 0
+		h.Machine("a", func(w *dst.World) {
+			boots++
+			if boots > 1 && h.Phase() == dsttest.Faulty {
+				mu.Lock()
+				back[h.Seed()]++
+				mu.Unlock()
+			}
+			f, err := w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+			if err != nil {
+				panic(err)
+			}
+			for {
+				f.Write([]byte("x"))
+				f.Sync()
+				w.Sleep(time.Millisecond)
+			}
+		})
+	})
+	if !rep.OK() {
+		t.Fatalf("%+v", rep.Failed)
+	}
+	losses := 0
+	for _, r := range rep.Results {
+		if r.Coverage["fault: a machine lost power inside an I/O call"] == 0 {
+			continue
+		}
+		losses++
+		if back[r.Seed] == 0 {
+			t.Errorf("seed %d: the machine lost power inside an I/O call and stayed down for the rest of the fault phase", r.Seed)
+		}
+	}
+	if losses == 0 {
+		t.Fatal("vacuous: no seed lost power inside an I/O call")
+	}
+	t.Logf("%d of 40 seeds lost power inside I/O; every one came back within the fault phase", losses)
 }

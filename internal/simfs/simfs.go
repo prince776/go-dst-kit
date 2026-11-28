@@ -259,6 +259,10 @@ type FS struct {
 	// operation it lost ("write", "truncate", "create", "remove",
 	// "rename"), once per kind.
 	OnCrashLost func(kind string)
+	// OnPowerLoss, if set, is called when the disk loses power inside an
+	// I/O call, just before the machine crashes (on its goroutine, which
+	// then stops): for a supervisor that restarts it.
+	OnPowerLoss func()
 	// OnHoles, if set, is told after a crash that left a file with holes
 	// (for coverage).
 	OnHoles func()
@@ -484,6 +488,9 @@ func (f *FS) issue(o *op) {
 func (f *FS) powerLoss() {
 	if f.opts.IOCrashProb > 0 && f.rng.Float64() < f.opts.IOCrashProb {
 		f.s.Logf("power loss on %s inside an I/O call", f.m.Name)
+		if f.OnPowerLoss != nil {
+			f.OnPowerLoss()
+		}
 		f.s.Crash(f.m)
 	}
 }

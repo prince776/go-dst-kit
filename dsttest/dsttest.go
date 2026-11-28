@@ -42,6 +42,11 @@
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every machine is running and
 //     the network is whole until the run ends.
+//   - [io-power-loss-restarts] A machine that loses power inside an I/O
+//     call during the fault phase is restarted after a downtime drawn like
+//     a crash's (Swarm.Downtime, from a stream of its own), unless it is
+//     already back up, as a supervisor would; it doesn't stay down for the
+//     rest of the phase.
 //   - [expected-coverage] A sweep fails if an Expect-ed behaviour never
 //     happened in any seed.
 //   - [finds-planted-bugs] Known-bad systems (a WAL without fsync, a pool
@@ -528,17 +533,18 @@ func (p Phase) String() string { return [...]string{"setup", "faults", "recovery
 // its checks. Its methods may be called only from the setup function and
 // goroutines of the simulation.
 type Harness struct {
-	sim       *simworld.Sim
-	test      *simworld.Machine
-	opts      Options
-	canLose   func(*Machine) bool // OnLoss
-	onCorrupt func(*Machine, Corruption)
-	lost      func(*Machine)
-	onPanic   func(v any) bool // OnPanic
-	swarm     Swarm
-	phase     Phase
-	machines  []*Machine
-	always    []named[func() error]
+	sim        *simworld.Sim
+	test       *simworld.Machine
+	ioLossRand *rand.Rand // restartAfterPowerLoss's downtimes
+	opts       Options
+	canLose    func(*Machine) bool // OnLoss
+	onCorrupt  func(*Machine, Corruption)
+	lost       func(*Machine)
+	onPanic    func(v any) bool // OnPanic
+	swarm      Swarm
+	phase      Phase
+	machines   []*Machine
+	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
 	path        Path // the run's path (its forks' strikes: nemesis)
@@ -627,12 +633,42 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	sm := h.sim.AddMachine(name, mo)
 	for _, d := range sm.Disks {
 		h.diskHooks(d)
+		d.OnPowerLoss = func() { h.restartAfterPowerLoss(m) }
 	}
 	sm.Start = start
 	m.m = sm
 	h.machines = append(h.machines, m)
 	sm.Boot()
 	return m
+}
+
+// restartAfterPowerLoss restarts m, which lost power inside an I/O call,
+// after a downtime drawn like a crash's ([io-power-loss-restarts]): a
+// supervisor brings it back, as the nemesis does after its own crashes.
+// Only in the fault phase (the runner restarts every machine when it
+// ends), and only if m is still down from this loss when the time comes.
+// The downtimes come from a stream of their own.
+func (h *Harness) restartAfterPowerLoss(m *Machine) {
+	if h.Phase() != Faulty {
+		return
+	}
+	if h.ioLossRand == nil {
+		h.ioLossRand = h.sim.S.Rand("nemesis/ioloss")
+	}
+	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.swarm.Downtime))
+	inc := m.m.M.Incarnation
+	h.Logf("nemesis: %s lost power inside an I/O call; restart in %v", m.Name(), down)
+	h.Sometimes("fault: a machine lost power inside an I/O call")
+	// On the test machine, as the nemesis's own work: not a workload
+	// goroutine (the recovery phase doesn't wait for it).
+	w := h.test.World
+	h.sim.S.Spawn(h.test.M, "nemesis/ioloss", func() {
+		w.Sleep(down)
+		if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
+			h.Logf("nemesis: restart %s", m.Name())
+			m.Restart()
+		}
+	})
 }
 
 // mountNote names a mounted disk for the log ("" for a machine's root disk).
@@ -1059,7 +1095,7 @@ func (h *Harness) intervals(ss []sched.Span) []Interval {
 // Swarm is one seed's fault mix.
 type Swarm struct {
 	CrashEvery     time.Duration // mean time between crashes (0: none)
-	Downtime       time.Duration // mean time a crashed machine stays down
+	Downtime       time.Duration // mean time a crashed machine stays down (also after a power loss inside I/O)
 	KillShare      float64       // share of crashes that are kills (the host stays up)
 	PartitionEvery time.Duration // mean time between partitions (0: none)
 	PartitionFor   time.Duration // mean partition length
@@ -1217,6 +1253,9 @@ func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm 
 	s.DiskOrdered = ordered
 	if f.Crash || f.Kill {
 		s.CrashEvery, s.Downtime = crashEvery, downtime
+	}
+	if f.Disk {
+		s.Downtime = downtime // also how long a power loss inside I/O keeps a machine down
 	}
 	if f.Partition {
 		s.PartitionEvery, s.PartitionFor, s.OneWay = partEvery, partFor, oneWay

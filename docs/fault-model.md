@@ -88,7 +88,9 @@ a law in the package that implements it, with a test.
   mass restart changes which machine a pause takes, as ordinary crashes
   already do. It isn't in `AllFaults`, so existing sweeps keep
   their seeds. A machine already down when its turn comes counts as taken.
-- A machine can also lose power inside an I/O call (below).
+- A machine can also lose power inside an I/O call (below). During the
+  fault phase it is restarted after a downtime drawn like a crash's, as
+  a supervisor would; it used to stay down until the phase ended.
 - **Pause** stops a machine without crashing it, like SIGSTOP, a long GC
   pause or a VM stall: its goroutines don't run, so its sleeps and timers
   return late, while its clock keeps going and data sent to it waits in
