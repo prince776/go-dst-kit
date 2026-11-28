@@ -25,9 +25,18 @@ import (
 //	17/"leader elected"#2:99    then, just after the 2nd Sometimes("leader elected"), seed 99
 //	17/@4821:99                 then, from step 4821, seed 99
 //	17/@4821:99!                the same, and a fault injected there (Fork.Strike)
+//	17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
 type Path struct {
 	Seed  uint64
 	Forks []Fork
+	// Drop leaves fault events out, by number: the nemesis numbers each
+	// fault event it fires during the fault phase (a fault class's turn,
+	// whether or not it finds a target, and a strike), from 1, in firing
+	// order, and skips the effect of those listed, drawing as it would
+	// have, so every other event fires at the same time with the same
+	// draws ([fault-event-drop]; the event log shows the numbers:
+	// "nemesis: fault event 3: crash"). Shrink fills it in.
+	Drop []int
 }
 
 // Fork continues a run with fresh randomness from Seed: just after the
@@ -47,7 +56,7 @@ type Fork struct {
 
 // Then returns p with one more fork.
 func (p Path) Then(f Fork) Path {
-	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f)}
+	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f), Drop: p.Drop}
 }
 
 func (p Path) String() string {
@@ -63,12 +72,34 @@ func (p Path) String() string {
 			b.WriteByte('!')
 		}
 	}
+	for i, n := range p.Drop {
+		if i == 0 {
+			b.WriteByte('~')
+		} else {
+			b.WriteByte(',')
+		}
+		fmt.Fprint(&b, n)
+	}
 	return b.String()
 }
 
 // ParsePath parses a path's text form.
 func ParsePath(s string) (Path, error) {
-	bad := func(why string) (Path, error) { return Path{}, fmt.Errorf("dsttest: path %q: %s", s, why) }
+	full := s
+	bad := func(why string) (Path, error) { return Path{}, fmt.Errorf("dsttest: path %q: %s", full, why) }
+	// Drops come last: "~N,N" (a marker may hold '~' only inside quotes,
+	// where what follows isn't digits and commas alone).
+	var drop []int
+	if j := strings.LastIndexByte(s, '~'); j >= 0 && strings.Trim(s[j+1:], "0123456789,") == "" {
+		for _, t := range strings.Split(s[j+1:], ",") {
+			n, err := strconv.Atoi(t)
+			if err != nil || n < 1 {
+				return bad("a drop list is ~N,N,... of fault events numbered from 1")
+			}
+			drop = append(drop, n)
+		}
+		s = s[:j]
+	}
 	i := strings.IndexByte(s, '/')
 	if i < 0 {
 		i = len(s)
@@ -77,7 +108,7 @@ func ParsePath(s string) (Path, error) {
 	if err != nil || seed == 0 {
 		return bad("the root seed must be a positive number")
 	}
-	p := Path{Seed: seed}
+	p := Path{Seed: seed, Drop: drop}
 	rest := s[i:]
 	for rest != "" {
 		if rest[0] != '/' {
@@ -132,7 +163,7 @@ func ParsePath(s string) (Path, error) {
 
 // flag is the command-line flag that replays p.
 func (p Path) flag() string {
-	if len(p.Forks) == 0 {
+	if len(p.Forks) == 0 && len(p.Drop) == 0 {
 		return fmt.Sprintf("-dst.seed=%d", p.Seed)
 	}
 	return "-dst.path='" + p.String() + "'"

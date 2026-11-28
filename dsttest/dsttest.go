@@ -100,6 +100,16 @@
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
 //     to the fork exactly, as any fork does: the nemesis learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.
+//   - [fault-event-drop] The nemesis numbers its fault events (each fault
+//     class's turn, and each strike, in firing order) and leaves out the
+//     effects of those a path's Drop lists, and nothing else of its own:
+//     every other fault event fires at the same time, with the same
+//     number and class, and a dropped one keeps its turn and its draws; so
+//     the run is the same up to the first dropped event and differs after
+//     it only through the system's response. A path without Drop (or one
+//     dropping events that never fire) runs exactly as before. (Switching
+//     a class off in Faults removes its turns, scheduling steps, so it
+//     moves the rest of the run; dropping its events doesn't.)
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
 //     phase; a strike fork applied after the fault phase injects nothing
@@ -547,7 +557,11 @@ type Harness struct {
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
-	path        Path // the run's path (its forks' strikes: nemesis)
+	path Path // the run's path (its forks' strikes and its drops: nemesis)
+	// faultsFired numbers the nemesis's fault events (Path.Drop);
+	// faultsDone are those that injected a fault.
+	faultsFired int
+	faultsDone  []faultEvent
 	states      []func() uint64
 	firstStates map[uint64]uint64
 	lastStates  []uint64 // each State function's value after the last step
@@ -1635,6 +1649,19 @@ type Result struct {
 	// progress level); empty for a fresh seed or a sweep's run.
 	Via         string
 	ProgressMax map[string]int64
+	// FaultEvents is how many fault events the nemesis injected (a fault
+	// class's turn that found a target, or a strike; Path.Drop's left
+	// out): what Shrink makes smaller.
+	FaultEvents int
+	faults      []faultEvent // the events injected, in order
+}
+
+// faultEvent is one fault the nemesis injected: its number (as Path.Drop
+// counts), its class, and when, from the fault phase's start.
+type faultEvent struct {
+	n     int
+	class string
+	at    time.Duration
 }
 
 // RunSeed runs one seed and returns its result. logf, if set, receives the
@@ -1768,7 +1795,8 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	return Result{Seed: seed, Err: r.Err, Swarm: swarm, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
-		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax}
+		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
+		FaultEvents: len(h.faultsDone), faults: h.faultsDone}
 }
 
 // unfinished reports workload goroutines (and goroutines they started)
@@ -1859,6 +1887,31 @@ func (h *Harness) nemesis(w *dst.World) {
 	schedule := func(after time.Duration, fn func()) {
 		events = append(events, event{w.Now().Add(after), fn})
 	}
+	// Fault events ([fault-event-drop]): each fault class's turn, and each
+	// strike, is numbered in firing order, whether it finds a target or
+	// not. A dropped one keeps its turn (the nemesis wakes as it would),
+	// makes the draws it would, and schedules its follow-ups as turns that
+	// do nothing (a partition's heal excepted: it ends every partition, as
+	// it would have); only its effect is left out.
+	start := w.Now()
+	drops := map[int]bool{}
+	for _, n := range h.path.Drop {
+		drops[n] = true
+	}
+	fire := func(class string) (drop bool) {
+		h.faultsFired++
+		n := h.faultsFired
+		if drops[n] {
+			h.Logf("nemesis: fault event %d at %v: %s, dropped", n, w.Now().Sub(start), class)
+			return true
+		}
+		h.Logf("nemesis: fault event %d at %v: %s", n, w.Now().Sub(start), class)
+		return false
+	}
+	done := func(class string) {
+		h.faultsDone = append(h.faultsDone, faultEvent{n: h.faultsFired, class: class, at: w.Now().Sub(start)})
+	}
+	nothing := func() {}
 	var crash, partition, pause, outage, loss, fill, mass func()
 	// massDown: down from a mass restart, and no ordinary crash since;
 	// ordinary crashes treat such a machine as up (it would be without
@@ -1871,6 +1924,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		return slices.DeleteFunc(slices.Clone(m.m.Disks), func(d *simfs.FS) bool { return filled[d] })
 	}
 	fill = func() {
+		drop := fire("disk fill")
 		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || len(unfilled(m)) == 0 })
 		if len(cands) > 0 {
 			m := cands[rf.IntN(len(cands))]
@@ -1879,17 +1933,24 @@ func (h *Harness) nemesis(w *dst.World) {
 			if len(m.m.Disks) > 1 { // a draw only for machines with mounts: others keep their seeds
 				d = disks[rf.IntN(len(disks))]
 			}
-			h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(d))
-			h.Sometimes("a disk filled up")
-			d.Fill()
-			filled[d] = true
+			if !drop {
+				h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(d))
+				h.Sometimes("a disk filled up")
+				d.Fill()
+				filled[d] = true
+				done("disk fill")
+			}
 		}
 		schedule(expFrom(rf, sw.FullEvery), fill)
 	}
-	lossOne := func(rl *rand.Rand) {
+	lossOne := func(rl *rand.Rand, drop bool, class string) {
 		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || !h.canLose(m) })
 		if len(cands) > 0 {
 			m := cands[rl.IntN(len(cands))]
+			if drop {
+				return
+			}
+			done(class)
 			h.Logf("nemesis: lose %s for good", m.Name())
 			m.Lose()
 			h.lost(m)
@@ -1897,12 +1958,19 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 	}
 	loss = func() {
-		lossOne(rl)
+		lossOne(rl, fire("loss"), "loss")
 		schedule(expFrom(rl, sw.LossEvery), loss)
 	}
 	outage = func() {
+		drop := fire("outage")
 		if svcs := h.points.Services(); len(svcs) > 0 {
 			svc := svcs[ro.IntN(len(svcs))]
+			if drop {
+				schedule(expFrom(ro, sw.OutageFor), nothing)
+				schedule(expFrom(ro, sw.OutageEvery), outage)
+				return
+			}
+			done("outage")
 			h.Logf("nemesis: outage of %s", svc)
 			h.Sometimes("service outage")
 			h.points.SetDown(svc, true)
@@ -1916,12 +1984,18 @@ func (h *Harness) nemesis(w *dst.World) {
 	// crashOne, partitionOne and pauseOne inject one fault, drawing from
 	// rr (and rkk); the recurring classes call them with their own streams
 	// and reschedule, a strike calls them once.
-	crashOne := func(rr, rkk *rand.Rand) {
+	crashOne := func(rr, rkk *rand.Rand, drop bool, class string) {
 		alive := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() && !massDown[m] || m.lost || m.neverCrash })
 		if len(alive) > 0 {
 			m := alive[rr.IntN(len(alive))]
+			kill := sw.KillShare > 0 && rkk.Float64() < sw.KillShare
+			if drop {
+				schedule(expFrom(rr, sw.Downtime), nothing)
+				return
+			}
+			done(class)
 			delete(massDown, m) // this crash's restart owns it now
-			if sw.KillShare > 0 && rkk.Float64() < sw.KillShare {
+			if kill {
 				h.Logf("nemesis: kill %s", m.Name())
 				m.Kill()
 			} else {
@@ -1936,10 +2010,11 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 	}
 	crash = func() {
-		crashOne(r, rk)
+		crashOne(r, rk, fire("crash"), "crash")
 		schedule(exp(sw.CrashEvery), crash)
 	}
 	mass = func() {
+		drop := fire("mass restart")
 		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
 		n := int(math.Ceil(sw.MassRestartShare * float64(len(cands))))
 		kill := sw.KillShare > 0 && rm.Float64() < sw.KillShare
@@ -1954,13 +2029,20 @@ func (h *Harness) nemesis(w *dst.World) {
 			if kill {
 				kind = "kills"
 			}
-			h.Logf("nemesis: mass restart (%d of %d within %v, %s)", n, len(cands), sw.MassRestartSpread, kind)
-			h.Sometimes("mass restart")
+			if !drop {
+				done("mass restart")
+				h.Logf("nemesis: mass restart (%d of %d within %v, %s)", n, len(cands), sw.MassRestartSpread, kind)
+				h.Sometimes("mass restart")
+			}
 			for _, i := range picked {
 				m := cands[i]
 				schedule(offsets[i], func() {
 					if m.Dead() || m.lost {
 						return // down already: it counts
+					}
+					if drop {
+						schedule(expFrom(rm, sw.MassRestartDown), nothing)
+						return
 					}
 					massDown[m] = true
 					if kill {
@@ -1982,7 +2064,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(rm, sw.MassRestartEvery), mass)
 	}
-	partitionOne := func(r *rand.Rand) {
+	partitionOne := func(r *rand.Rand, drop bool, class string) {
 		names := []string{"test"}
 		for _, m := range h.machines {
 			names = append(names, m.Name())
@@ -1990,7 +2072,14 @@ func (h *Harness) nemesis(w *dst.World) {
 		r.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
 		k := 1 + r.IntN(len(names)-1)
 		a, b := names[:k], names[k:]
-		if sw.OneWay && r.IntN(2) == 0 {
+		oneWay := sw.OneWay && r.IntN(2) == 0
+		if drop {
+			// The heal stays: it ends every partition then, as it would have.
+			schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
+			return
+		}
+		done(class)
+		if oneWay {
 			h.Sometimes("network partitioned one way")
 			for _, x := range a {
 				for _, y := range b {
@@ -2004,13 +2093,18 @@ func (h *Harness) nemesis(w *dst.World) {
 		schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
 	}
 	partition = func() {
-		partitionOne(r)
+		partitionOne(r, fire("partition"), "partition")
 		schedule(exp(sw.PartitionEvery), partition)
 	}
-	pauseOne := func(rp *rand.Rand) {
+	pauseOne := func(rp *rand.Rand, drop bool, class string) {
 		up := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() || m.Paused() })
 		if len(up) > 0 {
 			m := up[rp.IntN(len(up))]
+			if drop {
+				schedule(expFrom(rp, sw.PauseFor), nothing)
+				return
+			}
+			done(class)
 			h.Logf("nemesis: pause %s", m.Name())
 			m.Pause()
 			h.Sometimes("fault: a machine paused")
@@ -2021,25 +2115,26 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 	}
 	pause = func() {
-		pauseOne(rp)
+		pauseOne(rp, fire("pause"), "pause")
 		schedule(expFrom(rp, sw.PauseEvery), pause)
 	}
 	// A strike (Fork.Strike): one fault of a class the seed has on, just
 	// after its fork, from its own stream.
 	var rs *rand.Rand
 	strike := func() {
+		drop := fire("strike")
 		var kinds []func()
 		if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-			kinds = append(kinds, func() { crashOne(rs, rs) })
+			kinds = append(kinds, func() { crashOne(rs, rs, drop, "strike") })
 		}
 		if sw.PartitionEvery > 0 && len(h.machines) > 0 {
-			kinds = append(kinds, func() { partitionOne(rs) })
+			kinds = append(kinds, func() { partitionOne(rs, drop, "strike") })
 		}
 		if sw.PauseEvery > 0 && len(h.machines) > 0 {
-			kinds = append(kinds, func() { pauseOne(rs) })
+			kinds = append(kinds, func() { pauseOne(rs, drop, "strike") })
 		}
 		if sw.LossEvery > 0 && h.canLose != nil {
-			kinds = append(kinds, func() { lossOne(rs) })
+			kinds = append(kinds, func() { lossOne(rs, drop, "strike") })
 		}
 		if len(kinds) == 0 {
 			return
@@ -2047,7 +2142,9 @@ func (h *Harness) nemesis(w *dst.World) {
 		if rs == nil {
 			rs = h.sim.S.Rand("nemesis/strike")
 		}
-		h.Sometimes("a fork struck")
+		if !drop {
+			h.Sometimes("a fork struck")
+		}
 		kinds[rs.IntN(len(kinds))]()
 	}
 	// A fork that strikes wakes the nemesis (Interrupt), which schedules
@@ -2092,14 +2189,20 @@ func (h *Harness) nemesis(w *dst.World) {
 			}
 			var stall func()
 			stall = func() {
+				drop := fire("slow machine stall")
 				if !m.Dead() && !m.Paused() {
-					h.Sometimes("a slow machine stalled")
-					m.m.Pause()
-					schedule(expFrom(rs, sw.SlowStall), func() {
-						if !m.lost {
-							m.m.Resume()
-						}
-					})
+					if drop {
+						schedule(expFrom(rs, sw.SlowStall), nothing)
+					} else {
+						done("slow machine stall")
+						h.Sometimes("a slow machine stalled")
+						m.m.Pause()
+						schedule(expFrom(rs, sw.SlowStall), func() {
+							if !m.lost {
+								m.m.Resume()
+							}
+						})
+					}
 				}
 				schedule(expFrom(rs, sw.SlowStallEvery), stall)
 			}
@@ -2115,11 +2218,16 @@ func (h *Harness) nemesis(w *dst.World) {
 		rc := h.sim.S.Rand("nemesis/corrupt")
 		var corrupt func()
 		corrupt = func() {
+			drop := fire("corruption")
 			cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
 			if len(cands) > 0 {
 				m := cands[rc.IntN(len(cands))]
 				d := m.m.Disks[rc.IntN(len(m.m.Disks))]
-				if c, ok := d.Corrupt(); ok {
+				// A dropped corruption skips the disk's own draws for it:
+				// what it would damage depends on the disk's contents.
+				if drop {
+				} else if c, ok := d.Corrupt(); ok {
+					done("corruption")
 					h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
 					h.Sometimes("fault: silent corruption (" + c.Kind + ")")
 					if h.onCorrupt != nil {
@@ -2143,11 +2251,13 @@ func (h *Harness) nemesis(w *dst.World) {
 				}
 				var stall func()
 				stall = func() {
+					drop := fire("disk stall")
 					if !m.Dead() && !m.lost {
 						lo := min(100*time.Millisecond, sw.DiskStallMax/10)
 						d := time.Duration(float64(lo) * math.Pow(float64(sw.DiskStallMax)/float64(lo), rd.Float64()))
 						d = min(d, end.Sub(w.Now()))
-						if d > 0 {
+						if d > 0 && !drop {
+							done("disk stall")
 							h.Logf("nemesis: the disk of %s%s stalls for %v", m.Name(), mountNote(disk), d)
 							h.Sometimes("a disk stalled")
 							disk.Stall(d)

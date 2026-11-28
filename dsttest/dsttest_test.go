@@ -658,6 +658,9 @@ func TestFaultClassesIndependent(t *testing.T) {
 			h.OnLoss(func(*dsttest.Machine) bool { return false }, func(*dsttest.Machine) {})
 		}, func(format string, args ...any) {
 			line := fmt.Sprintf(format, args...)
+			if strings.Contains(line, "nemesis: fault event ") {
+				return // the numbering counts every class's turns: it moves with the classes on, by design ([fault-event-drop])
+			}
 			if strings.Contains(line, "nemesis: crash") || strings.Contains(line, "nemesis: restart") || strings.Contains(line, "partition") || strings.Contains(line, "heal") {
 				b.WriteString(line + "\n")
 			}
@@ -711,6 +714,9 @@ func TestFaultClassesIndependent(t *testing.T) {
 				if len(massDown) > 0 {
 					during++
 				}
+			}
+			if strings.Contains(line, "nemesis: fault event ") {
+				return // numbering: see above
 			}
 			if strings.Contains(line, "nemesis: crash") || strings.Contains(line, "nemesis: kill") || strings.Contains(line, "nemesis: restart") || strings.Contains(line, "partition") || strings.Contains(line, "heal") {
 				b.WriteString(line + "\n")
