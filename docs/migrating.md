@@ -255,6 +255,13 @@ The other flags:
   ```
 
   and uses `w`. The field is added to the type if it hasn't one.
+- With `-world 'T=$.w'`, a function without a receiver given a `T`
+  (`newStream(session *Session)`) takes that parameter's World
+  (`session.w`).
+- A select of one send or receive and a `default` needs no World: it
+  becomes `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got :=
+  ch.TryRecv(); got { ... } else { ... }`), unless a `break` in it would
+  change meaning.
 - With `-world 'T=$.w'`, a literal of `T` that leaves `w` unset gets
   the World at hand (`&T{w: w, ...}`), through one embedded struct
   too; a type with a method taking a World (an `init(w)`) sets its own,
