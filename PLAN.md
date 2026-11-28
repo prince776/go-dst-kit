@@ -823,6 +823,26 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   failing run 10-50% of the way in fails the same way 30-100% of the time
   (fresh: 0.1-2%; a fork at step 1: about fresh), so forking works and
   selection is what fails: rarity marks only 6.18's runs.
+  *Points of no return (2026-11-28):* forking a failing path at 16
+  points, 10 forks each, finds where it became doomed. For each of the
+  three hard raft bugs traced, it was a fault at the right moment, not a
+  state reached by chance: 6.11 (guided find), a crash that lost 25
+  unsynced raft.log truncates (compaction); 6.1, a second server lost
+  370ms after a first; 6.14, a server lost around a leadership transfer.
+  Hence crash-outcome markers ("a crash lost an unsynced truncate", ...),
+  fault markers ("fault: a machine was lost for good", ...), and strikes
+  that may lose a server. Marker count levels (forking after a marker's
+  2nd, 4th... hit) were tried and dropped (19 vs 16 failing runs on their
+  toy).
+  *Strike-prefix bug (fixed in 021d215):* with any strike fork on a path,
+  the nemesis polled from time 0, so strike forks (half of all forks)
+  diverged from their parents before the fork. Raft phase-4 runs with
+  strikes before 021d215 understate guidance.
+  *Metric:* runs to the first failure across several first seeds, against
+  plain. Failing runs reward re-finding one bug from one root, which root
+  budgets and known-failure closing avoid on purpose. On the toys, guided
+  finds first in about a fifth of plain's runs. Root budget 8 beat 12
+  and 16 across five toys.
   *What others do (research, 2026-11-28):* Antithesis: boolean sometimes
   assertions as checkpoints, "a percentage of tests" restart there; advice:
   assert rare, tricky situations, tune config so rare paths run. moonpool
