@@ -53,7 +53,9 @@ var (
 // few runs that had it after their own last fork, from distinct root
 // seeds (except for progress levels, where a lineage climbing level by
 // level is the point). Fault-point firings are coverage only. Forks keep
-// the root seed's fault mix and features, so exploration doesn't dig into
+// the root seed's fault mix and features; a share of them (ExploreStrike)
+// strike, injecting a fault just after the fork (Fork.Strike: Legolas's
+// faults aimed at states), so exploration doesn't dig into
 // one root for long: a root is forked at most ExploreRootBudget times
 // without result. A fork that reached something no earlier run had
 // refunds its use, and one that climbed a progress level renews the
@@ -148,6 +150,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 					rootUses[c.path.Seed]++ // refunded if it finds something new
 					fk := c.fork
 					fk.Seed = rng.Uint64()>>1 + 1
+					fk.Strike = rng.Float64() < opts.ExploreStrike
 					batch[i] = c.path.Then(fk)
 					via[i] = name
 					break

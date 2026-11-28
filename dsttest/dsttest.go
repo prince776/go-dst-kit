@@ -79,6 +79,10 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
+//     class its seed has on within strikePoll of the fork, during the fault
+//     phase; a path without strikes runs exactly as before, and a strike
+//     survives the path's text form.
 //   - [explore-known-failures] A guided run that fails the way an earlier
 //     run did (by Signature) closes its root, so forks don't keep
 //     re-finding a bug decided before their fork point.
@@ -306,7 +310,10 @@ type Options struct {
 	ExploreFresh      float64
 	ExploreBudget     int
 	ExploreRootBudget int
-	ExploreBatch      int
+	// ExploreStrike is the share of forks that strike (Fork.Strike: a
+	// fault injected just after the fork); default 0.5, negative for none.
+	ExploreStrike float64
+	ExploreBatch  int
 	// ExploreBy is what guided runs steer by, a comma-separated set of
 	// "markers" (Sometimes), "order" (pairs of markers in the order runs
 	// first reached them), "pairs" (interleaving pairs: see
@@ -374,6 +381,9 @@ func (o *Options) defaults() {
 	}
 	if *flagExplore > 0 {
 		o.Explore = *flagExplore
+	}
+	if o.ExploreStrike == 0 {
+		o.ExploreStrike = 0.5
 	}
 	if o.ExploreRootBudget == 0 {
 		o.ExploreRootBudget = 8
@@ -456,6 +466,7 @@ type Harness struct {
 	always   []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
+	path        Path // the run's path (its forks' strikes: nemesis)
 	states      []func() uint64
 	firstStates map[uint64]uint64
 	lastStates  []uint64 // each State function's value after the last step
@@ -1329,7 +1340,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	if !opts.Start.IsZero() {
 		swarm.Start = opts.Start
 	}
-	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed}
+	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed, path: path}
 	netOpts := swarm.net()
 	netOpts.Note = func(event string) { h.Sometimes(event) }
 	h.sim = simworld.New(simworld.Options{
@@ -1497,6 +1508,9 @@ func (h *Harness) unfinished(w *dst.World) error {
 	return e
 }
 
+// strikePoll is how soon after a fork that strikes its fault comes.
+const strikePoll = 10 * time.Millisecond
+
 // nemesis injects faults until the fault phase ends.
 func (h *Harness) nemesis(w *dst.World) {
 	end := w.Now().Add(h.opts.FaultPhase)
@@ -1561,23 +1575,29 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(ro, sw.OutageEvery), outage)
 	}
-	crash = func() {
+	// crashOne, partitionOne and pauseOne inject one fault, drawing from
+	// rr (and rkk); the recurring classes call them with their own streams
+	// and reschedule, a strike calls them once.
+	crashOne := func(rr, rkk *rand.Rand) {
 		alive := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() && !massDown[m] || m.lost || m.neverCrash })
 		if len(alive) > 0 {
-			m := alive[r.IntN(len(alive))]
+			m := alive[rr.IntN(len(alive))]
 			delete(massDown, m) // this crash's restart owns it now
-			if sw.KillShare > 0 && rk.Float64() < sw.KillShare {
+			if sw.KillShare > 0 && rkk.Float64() < sw.KillShare {
 				h.Logf("nemesis: kill %s", m.Name())
 				m.Kill()
 			} else {
 				h.Logf("nemesis: crash %s", m.Name())
 				m.Crash()
 			}
-			schedule(exp(sw.Downtime), func() {
+			schedule(expFrom(rr, sw.Downtime), func() {
 				h.Logf("nemesis: restart %s", m.Name())
 				m.Restart()
 			})
 		}
+	}
+	crash = func() {
+		crashOne(r, rk)
 		schedule(exp(sw.CrashEvery), crash)
 	}
 	mass = func() {
@@ -1623,7 +1643,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(rm, sw.MassRestartEvery), mass)
 	}
-	partition = func() {
+	partitionOne := func(r *rand.Rand) {
 		names := []string{"test"}
 		for _, m := range h.machines {
 			names = append(names, m.Name())
@@ -1641,10 +1661,13 @@ func (h *Harness) nemesis(w *dst.World) {
 		} else {
 			h.Partition(a, b)
 		}
-		schedule(exp(sw.PartitionFor), func() { h.Heal() })
+		schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
+	}
+	partition = func() {
+		partitionOne(r)
 		schedule(exp(sw.PartitionEvery), partition)
 	}
-	pause = func() {
+	pauseOne := func(rp *rand.Rand) {
 		up := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() || m.Paused() })
 		if len(up) > 0 {
 			m := up[rp.IntN(len(up))]
@@ -1655,8 +1678,36 @@ func (h *Harness) nemesis(w *dst.World) {
 				m.Resume()
 			})
 		}
+	}
+	pause = func() {
+		pauseOne(rp)
 		schedule(expFrom(rp, sw.PauseEvery), pause)
 	}
+	// A strike (Fork.Strike): one fault of a class the seed has on, just
+	// after its fork, from its own stream.
+	var rs *rand.Rand
+	strike := func() {
+		var kinds []func()
+		if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
+			kinds = append(kinds, func() { crashOne(rs, rs) })
+		}
+		if sw.PartitionEvery > 0 && len(h.machines) > 0 {
+			kinds = append(kinds, func() { partitionOne(rs) })
+		}
+		if sw.PauseEvery > 0 && len(h.machines) > 0 {
+			kinds = append(kinds, func() { pauseOne(rs) })
+		}
+		if len(kinds) == 0 {
+			return
+		}
+		if rs == nil {
+			rs = h.sim.S.Rand("nemesis/strike")
+		}
+		h.Sometimes("a fork struck")
+		kinds[rs.IntN(len(kinds))]()
+	}
+	strikes := slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike })
+	seenForks := 0
 	if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(exp(sw.CrashEvery), crash)
 	}
@@ -1714,8 +1765,25 @@ func (h *Harness) nemesis(w *dst.World) {
 				next, i = e.at, j
 			}
 		}
+		// With strikes, wake every strikePoll to see whether a fork that
+		// strikes was applied (a path without strikes runs as before).
+		if strikes {
+			if poll := w.Now().Add(strikePoll); poll.Before(next) {
+				next, i = poll, -2
+			}
+		}
 		if d := next.Sub(w.Now()); d > 0 {
 			w.Sleep(d)
+		}
+		if strikes {
+			for n := h.sim.S.ForksApplied(); seenForks < n; seenForks++ {
+				if h.path.Forks[seenForks].Strike {
+					strike()
+				}
+			}
+		}
+		if i == -2 {
+			continue
 		}
 		if i < 0 {
 			return

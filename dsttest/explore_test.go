@@ -382,6 +382,64 @@ func TestExploreClosesKnownFailures(t *testing.T) {
 	}
 }
 
+// crashInA: a machine that, 1 run in 50, enters a rare 30ms section A; a
+// crash inside it is the bug (the next boot finds the section unfinished).
+// Plain fault timing crashes it there about 1 run in 2500; a fork that
+// strikes just after "entered A" crashes it there whenever it picks a
+// crash.
+func crashInA(h *dsttest.Harness) {
+	inA, boots := false, 0
+	h.Machine("svc", func(w *dst.World) {
+		boots++
+		if boots > 1 && inA {
+			h.Fail(errors.New("crashed inside A"))
+			return
+		}
+		for round := 0; ; round++ {
+			if boots == 1 && round == 10 && w.Rand().IntN(50) == 0 {
+				inA = true
+				h.Sometimes("entered A")
+				w.Sleep(30 * time.Millisecond)
+				inA = false
+			}
+			w.Rand().Uint64()
+			w.Sleep(time.Millisecond)
+		}
+	})
+}
+
+// Verifies: [fork-strike]
+// A fork that strikes injects a fault just after its fork point, of the
+// classes the seed has on: exploring with strikes finds a crash inside a
+// rare 30ms section several times in 600 runs, several times more than
+// exploring without strikes and than a sweep. Fails if not, if the first
+// failure's last fork doesn't strike, if its path (strike included)
+// doesn't replay, or if a path's text loses the strike.
+func TestExploreForkStrike(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 600, 600, true, "markers"
+	sw := dsttest.Sweep(o, crashInA)
+	o.ExploreStrike = -1
+	noStrike := dsttest.Explore(o, crashInA)
+	o.ExploreStrike = 0
+	strikes := dsttest.Explore(o, crashInA)
+	t.Logf("failing runs: with strikes %d, without %d, sweep %d", len(strikes.Failed), len(noStrike.Failed), len(sw.Failed))
+	if n := len(strikes.Failed); n < 5 || n < 3*len(noStrike.Failed) || n < 3*len(sw.Failed) {
+		t.Fatalf("with strikes %d failing runs, without %d, sweep %d: want several times more with strikes", n, len(noStrike.Failed), len(sw.Failed))
+	}
+	f := strikes.Failed[0]
+	if k := len(f.Path.Forks); k == 0 || !f.Path.Forks[k-1].Strike {
+		t.Errorf("the first failure %v doesn't end in a strike", f.Path)
+	}
+	back, err := dsttest.ParsePath(f.Path.String())
+	if err != nil || back.String() != f.Path.String() || !back.Forks[len(back.Forks)-1].Strike {
+		t.Errorf("path %v doesn't survive its text form: %v, %v", f.Path, back, err)
+	}
+	if r := dsttest.RunPath(back, o, crashInA, nil); r.Err == nil {
+		t.Errorf("path %v passed on replay", back)
+	}
+}
+
 // An exploration is the same whatever the parallelism: the same paths, in
 // the same order, by markers and by every signal. By markers, each of the
 // two markers is forked from its budget's worth of times. Fails if they

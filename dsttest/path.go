@@ -24,6 +24,7 @@ import (
 //	17                          the seed alone
 //	17/"leader elected"#2:99    then, just after the 2nd Sometimes("leader elected"), seed 99
 //	17/@4821:99                 then, from step 4821, seed 99
+//	17/@4821:99!                the same, and a fault injected there (Fork.Strike)
 type Path struct {
 	Seed  uint64
 	Forks []Fork
@@ -37,6 +38,11 @@ type Fork struct {
 	N      int    `json:"n,omitempty"`
 	Step   uint64 `json:"step,omitempty"`
 	Seed   uint64 `json:"seed"`
+	// Strike: just after the fork, the runner injects one fault (a crash,
+	// a partition or a pause, of the classes the seed has on), so the fork
+	// tries a fault in the situation it was taken in (Legolas: faults
+	// aimed at states). Only within the fault phase.
+	Strike bool `json:"strike,omitempty"`
 }
 
 // Then returns p with one more fork.
@@ -52,6 +58,9 @@ func (p Path) String() string {
 			fmt.Fprintf(&b, "/%s#%d:%d", strconv.Quote(f.Marker), f.N, f.Seed)
 		} else {
 			fmt.Fprintf(&b, "/@%d:%d", f.Step, f.Seed)
+		}
+		if f.Strike {
+			b.WriteByte('!')
 		}
 	}
 	return b.String()
@@ -108,7 +117,11 @@ func ParsePath(s string) (Path, error) {
 		if j < 0 {
 			j = len(rest)
 		}
-		if f.Seed, err = strconv.ParseUint(rest[1:j], 10, 64); err != nil {
+		seedText := rest[1:j]
+		if t, ok := strings.CutSuffix(seedText, "!"); ok {
+			seedText, f.Strike = t, true
+		}
+		if f.Seed, err = strconv.ParseUint(seedText, 10, 64); err != nil {
 			return bad("bad fork seed")
 		}
 		rest = rest[j:]
