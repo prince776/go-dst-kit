@@ -843,6 +843,22 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   budgets and known-failure closing avoid on purpose. On the toys, guided
   finds first in about a fifth of plain's runs. Root budget 8 beat 12
   and 16 across five toys.
+  *Where guidance pays (2026-11-28, raft DST.md 10c, rosedb guided):*
+  measured as runs to the first find, plain vs guided, from several first
+  seeds, every find replayed against the fix or plant. Bugs plain finds
+  at 1 in 200: a tie (raft 2601 vs 2675 runs over 12 cells; rosedb
+  geometric means 108 vs 106); half of guided's runs are forks, so a bug
+  a fresh seed finds comes about 2x later. Bugs plain finds at 1 in 1000
+  or less: raft, 4 fork finds of bugs plain missed in 1000 seeds (6.1 at
+  run 44, 6.17 twice, 6.14 at run 62) and a new bug only a fork reached
+  (6.21); rosedb, torn-first-chunk-kept at run 125 against plain's 2108,
+  merge-hint-unsynced-multiseg twice where plain found 0 in 4000. 7 of the
+  9 fork finds were strikes (half of forks strike), at progress levels,
+  abstract states and log markers. Signals that found: progress levels,
+  abstract states fine enough not to saturate (rosedb's 100-value state
+  steered nothing; 188-681 values did), log markers. Bugs on the way,
+  exposed by the fault model rather than guidance: raft 6.19, 6.20;
+  rosedb 12, 13, 14; pebble F13-F16.
   *What others do (research, 2026-11-28):* Antithesis: boolean sometimes
   assertions as checkpoints, "a percentage of tests" restart there; advice:
   assert rare, tricky situations, tune config so rare paths run. moonpool
