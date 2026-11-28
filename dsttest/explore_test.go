@@ -2,6 +2,7 @@ package dsttest_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -63,32 +64,64 @@ func twoRareUnmarked(h *dsttest.Harness) {
 
 var exploreOpts = dsttest.Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
 
+// toFirstFailure is how many runs each of 8 explorations (or sweeps, with
+// by "sweep") of up to 3000 runs took to its first failure, from first
+// seeds 1, 5001, ...; 3000 when it found none. With the failures, for
+// their checks.
+func toFirstFailure(o dsttest.Options, by string, setup func(*dsttest.Harness)) (total int, firsts []dsttest.Result) {
+	o.KeepGoing = false
+	for k := range uint64(8) {
+		o.FirstSeed = 1 + 4000*k
+		var rep dsttest.Report
+		if by == "sweep" {
+			o.Seeds = 3000
+			rep = dsttest.Sweep(o, setup)
+		} else {
+			o.Explore, o.ExploreBy = 3000, by
+			rep = dsttest.Explore(o, setup)
+		}
+		if len(rep.Failed) == 0 {
+			total += 3000
+			continue
+		}
+		total += rep.Runs
+		firsts = append(firsts, rep.Failed[0])
+	}
+	return total, firsts
+}
+
 // Explore forks from a rare marker and finds a bug that needs a second
-// event after it several times more often than a sweep of as many runs
-// (expected: about 6 failures against 0.6), by markers alone and by every
-// signal. Fails if it doesn't, or if, by markers, the first failure isn't
-// a fork from the rare marker, or if a failing path doesn't replay.
+// event after it in far fewer runs than a sweep (the expected first find:
+// about 1000 runs for a sweep), by markers alone and by every signal: 8
+// explorations take under half the runs 8 sweeps do (about a third).
+// Fails if they don't, if fewer than half the first failures are forks
+// (the rest are fresh runs failing by chance), if, by markers, a fork's
+// failure isn't from the rare marker, or if a failing path doesn't replay.
 func TestExploreFindsWhatASweepMisses(t *testing.T) {
 	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing = 600, 600, true
-	sw := dsttest.Sweep(o, twoRare)
+	sweep, _ := toFirstFailure(o, "sweep", twoRare)
 	for _, by := range []string{"markers", ""} {
-		o.ExploreBy = by
-		ex := dsttest.Explore(o, twoRare)
-		if len(ex.Failed) < 3 || len(ex.Failed) < 3*len(sw.Failed) {
-			t.Fatalf("exploration by %q failed %d runs, the sweep %d: want several times more", by, len(ex.Failed), len(sw.Failed))
+		runs, firsts := toFirstFailure(o, by, twoRare)
+		t.Logf("exploration by %q: %d runs to 8 first failures; sweeps: %d", by, runs, sweep)
+		if 2*runs > sweep {
+			t.Fatalf("exploration by %q took %d runs to 8 first failures, the sweeps %d: want under half", by, runs, sweep)
 		}
-		t.Logf("exploration by %q: %d failing runs; sweep: %d", by, len(ex.Failed), len(sw.Failed))
-		f := ex.Failed[0]
-		if len(f.Path.Forks) == 0 {
-			t.Errorf("by %q: the first failure %v isn't a fork", by, f.Path)
+		forks := 0
+		for _, f := range firsts {
+			if len(f.Path.Forks) == 0 {
+				continue // a fresh run can fail on its own
+			}
+			forks++
+			if by == "markers" && f.Path.Forks[len(f.Path.Forks)-1].Marker != "A happened" {
+				t.Errorf("the failure %v wasn't a fork from the rare marker", f.Path)
+			}
 		}
-		if by == "markers" && f.Path.Forks[len(f.Path.Forks)-1].Marker != "A happened" {
-			t.Errorf("the failure %v wasn't a fork from the rare marker", f.Path)
+		if 2*forks < len(firsts) {
+			t.Errorf("by %q: %d of %d first failures are forks, want most", by, forks, len(firsts))
 		}
-		// Its failing path replays on its own.
-		if r := dsttest.RunPath(f.Path, o, twoRare, nil); r.Err == nil {
-			t.Errorf("by %q: path %v passed on replay", by, f.Path)
+		// A failing path replays on its own.
+		if r := dsttest.RunPath(firsts[0].Path, o, twoRare, nil); r.Err == nil {
+			t.Errorf("by %q: path %v passed on replay", by, firsts[0].Path)
 		}
 	}
 }
@@ -149,34 +182,41 @@ func twoRareHidden(h *dsttest.Harness) {
 
 // Verifies: [states-explored]
 // With the rare event visible only as an abstract state, exploring by
-// states finds the bug after it several times more often than a sweep, and
-// than exploring by markers and pairs (which see nothing): expected about
-// 10 failing runs against 1. The sweep's report counts the two states.
-// Fails if exploring by states doesn't win that clearly, if a failure
-// isn't a fork at a step, if its path doesn't replay, or if the state
-// count is off.
+// states finds the bug after it in far fewer runs than a sweep, and than
+// exploring by markers and pairs (which see nothing): 8 explorations by
+// states take under half the runs to their first failures that 8 sweeps
+// and 8 blind explorations do (about a third). The sweep's report counts
+// the two states. Fails if exploring by states doesn't win that clearly,
+// if a first failure isn't a fork at a step, if its path doesn't replay,
+// or if the state count is off.
 func TestExploreByStates(t *testing.T) {
 	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing = 1000, 1000, true
-	sw := dsttest.Sweep(o, twoRareHidden)
-	if sw.States != 2 {
+	o.Seeds = 300
+	if sw := dsttest.Sweep(o, twoRareHidden); sw.States != 2 {
 		t.Errorf("the sweep reached %d distinct states, want 2 (A or not)", sw.States)
 	}
-	o.ExploreBy = "markers,order,pairs"
-	blind := dsttest.Explore(o, twoRareHidden)
-	o.ExploreBy = "states"
-	byStates := dsttest.Explore(o, twoRareHidden)
-	t.Logf("failing runs: by states %d, by markers/order/pairs %d, sweep %d", len(byStates.Failed), len(blind.Failed), len(sw.Failed))
-	if n := len(byStates.Failed); n < 3 || n < 3*len(sw.Failed) || n < 3*len(blind.Failed) {
-		t.Fatalf("by states %d failing runs, by the other signals %d, sweep %d: want several times more by states",
-			n, len(blind.Failed), len(sw.Failed))
+	sweep, _ := toFirstFailure(o, "sweep", twoRareHidden)
+	blind, _ := toFirstFailure(o, "markers,order,pairs", twoRareHidden)
+	byStates, firsts := toFirstFailure(o, "states", twoRareHidden)
+	t.Logf("runs to 8 first failures: by states %d, by markers/order/pairs %d, sweeps %d", byStates, blind, sweep)
+	if 2*byStates > sweep || 2*byStates > blind {
+		t.Fatalf("by states %d runs to 8 first failures, by the other signals %d, sweeps %d: want under half", byStates, blind, sweep)
 	}
-	f := byStates.Failed[0]
-	if len(f.Path.Forks) == 0 || f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
-		t.Errorf("the failure %v isn't a fork at a step", f.Path)
+	forks := 0
+	for _, f := range firsts {
+		if len(f.Path.Forks) == 0 {
+			continue // a fresh run can fail on its own
+		}
+		forks++
+		if f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
+			t.Errorf("the failure %v isn't a fork at a step", f.Path)
+		}
 	}
-	if r := dsttest.RunPath(f.Path, o, twoRareHidden, nil); r.Err == nil {
-		t.Errorf("path %v passed on replay", f.Path)
+	if 2*forks < len(firsts) {
+		t.Errorf("%d of %d first failures are forks, want most", forks, len(firsts))
+	}
+	if r := dsttest.RunPath(firsts[0].Path, o, twoRareHidden, nil); r.Err == nil {
+		t.Errorf("path %v passed on replay", firsts[0].Path)
 	}
 }
 
@@ -603,4 +643,61 @@ func TestFaultsMarked(t *testing.T) {
 			t.Errorf("crashes only: %q covered %d times", m, crashes.Coverage[m])
 		}
 	}
+}
+
+// Verifies: [fork-strike-prefix]
+// A fork that strikes replays its parent's run up to the fork: with
+// crashes, partitions and pauses on, a path forked at step 400 logs the
+// same lines up to and including the fork (each step's random draw, the
+// fork's time) with Strike as without, in each of 20 seeds; and the strike
+// does change what follows in some. Fails on any difference before the
+// fork, or if no strike changed anything (vacuous).
+func TestForkStrikeKeepsPrefix(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Crash: true, Partition: true, Pause: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	setup := func(h *dsttest.Harness) {
+		for _, n := range []string{"a", "b", "c"} {
+			h.Machine(n, func(w *dst.World) {
+				for {
+					h.Logf("draw %s %d", n, w.Rand().Uint64())
+					w.Sleep(time.Millisecond)
+				}
+			})
+		}
+	}
+	run := func(seed uint64, strike bool) (prefix, rest []string) {
+		forked := false
+		dsttest.RunPath(dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Step: 400, Seed: 7, Strike: strike}}}, o, setup, func(f string, a ...any) {
+			l := fmt.Sprintf(f, a...)
+			if forked {
+				rest = append(rest, l)
+				return
+			}
+			prefix = append(prefix, l)
+			forked = strings.Contains(l, "fork 1:")
+		})
+		if !forked {
+			t.Fatalf("seed %d: the fork at step 400 was never applied", seed)
+		}
+		return prefix, rest
+	}
+	changed := 0
+	for seed := uint64(1); seed <= 20; seed++ {
+		p0, r0 := run(seed, false)
+		p1, r1 := run(seed, true)
+		if !slices.Equal(p0, p1) {
+			i := 0
+			for i < min(len(p0), len(p1)) && p0[i] == p1[i] {
+				i++
+			}
+			t.Errorf("seed %d: the strike fork's prefix differs from its parent's at line %d of %d/%d", seed, i, len(p0), len(p1))
+			continue
+		}
+		if !slices.Equal(r0, r1) {
+			changed++
+		}
+	}
+	if changed == 0 {
+		t.Errorf("no strike changed the run after its fork: vacuous")
+	}
+	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
 }

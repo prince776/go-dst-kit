@@ -88,6 +88,9 @@
 //     marker ("fault: a machine crashed", "... was lost for good", "...
 //     paused", "fault: the network partitioned"): coverage, and anchors
 //     for forks just after a fault (with a strike, a second fault).
+//   - [fork-strike-prefix] A fork that strikes replays its parent's run up
+//     to the fork exactly, as any fork does: the nemesis learns of the
+//     fork when it is applied (it is woken), and doesn't poll for it.
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
 //     phase; a path without strikes runs exactly as before, and a strike
@@ -1547,7 +1550,8 @@ func (h *Harness) unfinished(w *dst.World) error {
 	return e
 }
 
-// strikePoll is how soon after a fork that strikes its fault comes.
+// strikePoll bounds how soon after a fork that strikes its fault comes
+// (uniform in [0, strikePoll)).
 const strikePoll = 10 * time.Millisecond
 
 // nemesis injects faults until the fault phase ends.
@@ -1755,8 +1759,21 @@ func (h *Harness) nemesis(w *dst.World) {
 		h.Sometimes("a fork struck")
 		kinds[rs.IntN(len(kinds))]()
 	}
-	strikes := slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike })
-	seenForks := 0
+	// A fork that strikes wakes the nemesis (Interrupt), which schedules
+	// the strike a moment later. Until then the nemesis does exactly what
+	// it does without strikes: a strike fork's prefix is its parent's run
+	// ([fork-strike-prefix]).
+	woke := false
+	if slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike }) {
+		me := h.sim.S.Current()
+		h.sim.S.OnFork = func(n int) {
+			if h.path.Forks[n-1].Strike {
+				woke = true
+				h.sim.S.Interrupt(me)
+			}
+		}
+	}
+	struck := 0 // forks applied that the nemesis has handled
 	if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(exp(sw.CrashEvery), crash)
 	}
@@ -1814,24 +1831,21 @@ func (h *Harness) nemesis(w *dst.World) {
 				next, i = e.at, j
 			}
 		}
-		// With strikes, wake every strikePoll to see whether a fork that
-		// strikes was applied (a path without strikes runs as before).
-		if strikes {
-			if poll := w.Now().Add(strikePoll); poll.Before(next) {
-				next, i = poll, -2
-			}
-		}
 		if d := next.Sub(w.Now()); d > 0 {
 			w.Sleep(d)
 		}
-		if strikes {
-			for n := h.sim.S.ForksApplied(); seenForks < n; seenForks++ {
-				if h.path.Forks[seenForks].Strike {
-					strike()
+		if woke {
+			// Woken by a fork that strikes: schedule each new strike a
+			// moment later, then plan again.
+			woke = false
+			for n := h.sim.S.ForksApplied(); struck < n; struck++ {
+				if h.path.Forks[struck].Strike {
+					if rs == nil {
+						rs = h.sim.S.Rand("nemesis/strike")
+					}
+					schedule(time.Duration(rs.Int64N(int64(strikePoll))), strike)
 				}
 			}
-		}
-		if i == -2 {
 			continue
 		}
 		if i < 0 {
