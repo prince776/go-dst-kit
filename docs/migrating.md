@@ -199,6 +199,29 @@ dst.Select2(w,
   ```
 
   dstlint reports a pool whose New makes a value holding one.
+
+  A `dst.Pool` in a simulation keeps nothing (Get calls New, Put drops
+  the value), so there the problem is only that New can't know the
+  caller's World. For a pooled value that is itself World-bound (a
+  `*dst.Timer`), branch where the World is known, which keeps the real
+  World's pooling exactly:
+
+  ```go
+  var timerPool = &dst.Pool{New: func() any { return stoppedTimer(realworld.Default()) }}
+
+  func (s *Session) writeTimer() *dst.Timer {
+  	if s.world.Simulated() {
+  		return stoppedTimer(s.world) // the pool would make one anyway
+  	}
+  	return timerPool.Get().(*dst.Timer)
+  }
+  ```
+- **An exported API that returns a channel** (`CloseChan() <-chan
+  struct{}`): dstmigrate changes its result to `dst.Chan[T]`, which
+  breaks callers. Keep the signature with `c.Raw()`, the native channel
+  behind a real World's `dst.Chan` (it panics on a simulated one), and
+  give code that runs in a simulation the `dst.Chan` through another
+  method.
 - **Package-level primitives** (a global `dst.Mutex`, `Once` or `Cond`)
   are shared by every simulation running at once, a sweep's parallel
   seeds: one simulation can't wake another's goroutines, and the seeds
