@@ -125,6 +125,19 @@
 //     directory change and drop an earlier one, per name in order
 //     (simfs's UnorderedDirs); an ordered disk, or a seed without Disk,
 //     never does; every other field is what the seed draws without it.
+//   - [disk-meta-errors] With DiskErrors, about two thirds of the seeds
+//     draw each of the error rates of directory operations
+//     (Swarm.MetaErrProb, up to 0.5%), of creates and links finding no
+//     space (MetaNoSpaceProb, up to 0.5%), of directory fsyncs
+//     (DirSyncErrProb, up to 5%) and of closes (CloseErrProb, up to
+//     0.5%); without DiskErrors they are zero; every other field is what
+//     the seed draws without them.
+//   - [gray-disk-stalls] With Gray, about half the seeds stall disks: a
+//     share of the machines (Swarm.DiskStallShare, up to all) has a disk
+//     that now and then stops answering (every DiskStallEvery on average,
+//     2 to 10s), each stall 100ms to 30s (log-uniform) and ending by the
+//     end of the fault phase; every other field is what the seed draws
+//     without them, and nothing stalls without Gray.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -251,6 +264,10 @@ type Faults struct {
 	// freeing space makes room again), and fsyncs, writes and reads fail
 	// with EIO, a failed fsync losing the file's unsynced writes for good
 	// though the next fsync succeeds, as on Linux (docs/fault-model.md).
+	// Directory operations (create, mkdir, link, rename, remove, stat,
+	// readdir), directory fsyncs and closes fail too, doing nothing (a
+	// failed close closes the file anyway), and a create or link may find
+	// no space (ENOSPC) with bytes free ([disk-meta-errors]).
 	// Machines marked NeverCrash are spared.
 	DiskErrors bool
 	// MassRestart takes most of the machines down at once, now and then,
@@ -536,6 +553,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	disk := h.swarm.disk()
 	if m.neverCrash {
 		disk.IOCrashProb, disk.SyncErrProb, disk.WriteErrProb, disk.ReadErrProb = 0, 0, 0, 0
+		disk.MetaErrProb, disk.MetaNoSpaceProb, disk.DirSyncErrProb, disk.CloseErrProb = 0, 0, 0, 0
 	}
 	// Gray: whether this machine, and its disk, are slow (configuration,
 	// drawn per machine: kept at a fork).
@@ -550,7 +568,8 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	sm := h.sim.AddMachine(name, simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)})
 	sm.Disk.OnError = func(kind string) {
 		h.Sometimes(map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
-			"write": "a write failed (EIO)", "read": "a read failed (EIO)"}[kind])
+			"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
+			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
 	}
 	sm.Disk.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
 	sm.Disk.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
@@ -980,12 +999,19 @@ type Swarm struct {
 	SlowDiskFactor   float64       // a slow disk's fsync latency, as a multiple of the others' (at least 1ms)
 	UDPBlockShare    float64       // share of links that drop every datagram while TCP flows (a firewall)
 	MildGray         bool          // only one or two of the gray kinds above were kept on ([gray-mild])
+	DiskStallShare   float64       // share of machines whose disk stalls now and then ([gray-disk-stalls])
+	DiskStallEvery   time.Duration // mean time between a stalling disk's stalls (each 100ms to 30s)
 
 	// Disk errors (Faults.DiskErrors).
 	FullEvery    time.Duration // mean time between disks filling up (0: never); a full disk stays full until the faults stop
 	SyncErrProb  float64       // chance an fsync with data to write fails with EIO
 	WriteErrProb float64       // chance a write fails with EIO
 	ReadErrProb  float64       // chance a read fails with EIO
+	// Directory operations, directory fsyncs and closes ([disk-meta-errors]).
+	MetaErrProb     float64 // chance a create, mkdir, link, rename, remove, stat or readdir fails with EIO
+	MetaNoSpaceProb float64 // chance a create, mkdir or link fails with ENOSPC with bytes free
+	DirSyncErrProb  float64 // chance a directory fsync with changes to make durable fails with EIO
+	CloseErrProb    float64 // chance a close fails with EIO (the file is closed anyway)
 
 	// Mass restarts (Faults.MassRestart; [mass-restart]).
 	MassRestartEvery  time.Duration // mean time between mass restarts (0: none)
@@ -1008,7 +1034,8 @@ type Swarm struct {
 
 func (s Swarm) disk() simfs.Options {
 	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
-		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb}
+		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb,
+		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb}
 }
 
 func (s Swarm) net() simnet.Options {
@@ -1024,9 +1051,11 @@ func (s Swarm) String() string {
 		fmt.Sprintf(", pause every ~%v (for ~%v), udp{loss %.3f, dup %.3f}, outage every ~%v (for ~%v), start %s, crash latency %v",
 			s.PauseEvery, s.PauseFor, s.UDPLossProb, s.UDPDupProb, s.OutageEvery, s.OutageFor, s.Start.Format(time.RFC3339Nano), s.CrashLatency) +
 		fmt.Sprintf(", loss every ~%v, kills %.2f", s.LossEvery, s.KillShare) +
-		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v}",
-			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray) +
-		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f}", s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb) +
+		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v, disk stalls %.2f every ~%v}",
+			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray,
+			s.DiskStallShare, s.DiskStallEvery) +
+		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f}",
+			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb) +
 		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
 		fmt.Sprintf(", GOMAXPROCS %d, NumCPU %d", s.GOMAXPROCS, s.NumCPU)
 }
@@ -1182,6 +1211,12 @@ func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
 	if !noDiskDirs {
 		s = diskDirs(s, seed, f)
 	}
+	if !noMetaErrors {
+		s = metaErrors(s, seed, f)
+	}
+	if !noDiskStalls {
+		s = diskStalls(s, seed, f)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1259,6 +1294,46 @@ func diskDirs(s Swarm, seed uint64, f Faults) Swarm {
 	on := r.IntN(2) == 0
 	if f.Disk && !s.DiskOrdered {
 		s.DiskUnorderedDirs = on
+	}
+	return s
+}
+
+// noMetaErrors skips metaErrors's draws (tests of [disk-meta-errors]
+// compare with it).
+var noMetaErrors bool
+
+// metaErrors draws the error rates of directory operations, directory
+// fsyncs and closes: each in two thirds of the seeds, uniform up to its
+// cap. It draws from a stream of its own, whatever Faults says, so every
+// other field is what the seed draws without it.
+func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x6d657461)) // "meta"
+	meta := sometimes(r, 0.005*r.Float64())
+	noSpace := sometimes(r, 0.005*r.Float64())
+	dirSync := sometimes(r, 0.05*r.Float64())
+	closeErr := sometimes(r, 0.005*r.Float64())
+	if f.DiskErrors {
+		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
+	}
+	return s
+}
+
+// noDiskStalls skips diskStalls's draws (tests of [gray-disk-stalls]
+// compare with it).
+var noDiskStalls bool
+
+// diskStalls draws the disk stalls: in half the Gray seeds, a share of
+// the machines (a third of those seeds all of them, the rest uniform up
+// to all) has a disk that stalls every 2 to 10s on average. It draws from
+// a stream of its own, whatever Faults says, so every other field is what
+// the seed draws without it.
+func diskStalls(s Swarm, seed uint64, f Faults) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x7374616c)) // "stal"
+	on := r.IntN(2) == 0
+	share := []float64{1, r.Float64(), r.Float64()}[r.IntN(3)]
+	every := time.Duration(2000+r.IntN(8000)) * time.Millisecond
+	if f.Gray && on {
+		s.DiskStallShare, s.DiskStallEvery = share, every
 	}
 	return s
 }
@@ -1812,6 +1887,31 @@ func (h *Harness) nemesis(w *dst.World) {
 	}
 	if sw.FullEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(expFrom(rf, sw.FullEvery), fill)
+	}
+	// Stalling disks stop answering now and then ([gray-disk-stalls]),
+	// each on its own rhythm, from their own stream; a stall ends by the
+	// end of the fault phase.
+	if sw.DiskStallShare > 0 {
+		rd := h.sim.S.Rand("nemesis/diskstall")
+		for _, m := range h.machines {
+			if rd.Float64() >= sw.DiskStallShare {
+				continue
+			}
+			var stall func()
+			stall = func() {
+				if !m.Dead() && !m.lost {
+					d := time.Duration(100 * math.Pow(300, rd.Float64()) * float64(time.Millisecond))
+					d = min(d, end.Sub(w.Now()))
+					if d > 0 {
+						h.Logf("nemesis: the disk of %s stalls for %v", m.Name(), d)
+						h.Sometimes("a disk stalled")
+						m.m.Disk.Stall(d)
+					}
+				}
+				schedule(expFrom(rd, sw.DiskStallEvery), stall)
+			}
+			schedule(expFrom(rd, sw.DiskStallEvery), stall)
+		}
 	}
 	if sw.MassRestartEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(expFrom(rm, sw.MassRestartEvery), mass)

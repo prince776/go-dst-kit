@@ -136,6 +136,15 @@ journaling filesystems allow, chosen by the seed:
   per crash and file (`Swarm.DiskHoleProb`), from a stream of its own:
   every other draw of a seed is as it was without holes.
 - Power can fail inside a `Write`, `Sync` or directory operation.
+- With gray failure on (`Faults.Gray`), half the seeds have **stalling
+  disks**: a share of the machines (all of them in a third of those
+  seeds) has a disk that now and then stops answering for 100ms to 30s
+  (log-uniform), every 2 to 10s on average. Every operation that reaches
+  it (open, read, write, sync, directory operations) blocks until the
+  stall ends, then goes on as usual. A power loss ends a stall, a kill
+  doesn't, and every stall ends by the end of the fault phase. This is
+  the failure disk-stall detectors and WAL failover exist for. Mild seeds
+  don't turn stalls off (they come from a stream of their own).
 - Files opened before a crash return `ESTALE`.
 - After a kill, nothing is lost: the page cache survives, so every
   completed write and directory change is still visible, and still
@@ -163,12 +172,23 @@ Disk errors (`Faults.DiskErrors`), as Linux reports them:
   next `Sync` succeeds: Linux marks the pages clean after a writeback
   error and reports it once (PostgreSQL's "fsyncgate", 2018). Retrying the
   fsync is the bug this catches; the safe responses are to rewrite the
-  data or to crash. Directory syncs don't fail.
+  data or to crash.
 - **Writes and reads may fail with EIO**, doing nothing (no bytes, the
   offset unmoved).
+- **Directory operations fail too, doing nothing.** A create (file or
+  directory), link, rename, remove, `Stat` or `ReadDir` may fail with
+  EIO, and a create or link with ENOSPC while bytes are free (an inode
+  table full). A directory `Sync` with changes to make durable may fail
+  with EIO and make none of them durable (they stay pending; a later
+  `Sync` may succeed). A `Close` may fail with EIO, and the file is closed
+  anyway, as `close(2)` releases the descriptor whatever it returns.
+  These draw from a stream of their own, so a seed's other draws are
+  what they were.
 - Rates are drawn per seed (none in a third of seeds per kind): a disk
   fills every 1 to 6s on average, fsyncs with data to write fail up to 5%
-  of the time, writes and reads up to 0.5%. Machines marked `NeverCrash`
+  of the time, writes and reads up to 0.5%; directory operations, creates
+  finding no space and closes up to 0.5%, directory fsyncs up to 5%.
+  Machines marked `NeverCrash`
   are spared. Errors are `*fs.PathError`s wrapping `syscall.ENOSPC` or
   `syscall.EIO`, as `os` returns them.
 

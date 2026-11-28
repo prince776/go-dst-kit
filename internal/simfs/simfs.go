@@ -42,6 +42,10 @@
 //     before the journal commit that names it, not one file's pages
 //     among themselves).
 //   - Power can fail inside a Write, Sync or directory operation.
+//   - Stall makes the disk stop answering for a while: every operation
+//     that reaches it (an open, a read, a write, a Sync, a directory
+//     operation) blocks until the stall ends, then goes on as usual. A
+//     power loss ends a stall (the disk resets); a kill doesn't.
 //   - Open files go stale after a crash.
 //   - A kill (the process dies, the host stays up) keeps the page cache:
 //     every completed write and directory change is still there after
@@ -62,8 +66,17 @@
 //     crash, which loses them, and the next Sync succeeds (Linux marks
 //     the pages clean after a writeback error and reports the error
 //     once: PostgreSQL's "fsyncgate"). Retrying the Sync doesn't help;
-//     only rewriting the data does. Directory Syncs don't fail.
+//     only rewriting the data does.
 //   - A Write or Read may fail with EIO, doing nothing.
+//   - Directory operations may fail too, each doing nothing: a create
+//     (of a file or a directory), Link, Rename, Remove, Stat or ReadDir
+//     with EIO, and a create or Link also with ENOSPC while space is
+//     free (an inode table full). A directory Sync with changes to make
+//     durable may fail with EIO, making none of them durable (they stay
+//     pending, and a later Sync may succeed). A Close may fail with EIO:
+//     the handle is closed anyway, as Linux's close(2) releases the
+//     descriptor whatever it returns. These draw from a stream of their
+//     own.
 //
 // Modes and times (Chmod, Chtimes) are durable at once. Not modelled: a
 // lost chmod, a failed fsync's pages being evicted (so reads return the
@@ -94,6 +107,10 @@
 //     own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
 //     it was.
+//   - [disk-stall] During a Stall, every operation that reaches the disk
+//     blocks until the stall ends and completes after it; an operation
+//     after the end doesn't block; a power loss ends the stall, a kill
+//     doesn't; without a Stall nothing blocks.
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
@@ -108,6 +125,12 @@
 //     writes are unaffected.
 //   - [io-error-does-nothing] A Write or Read that fails with EIO
 //     transfers no bytes and moves no offset.
+//   - [meta-error-does-nothing] A create, Link, Rename, Remove or
+//     directory Sync that fails changes nothing: the live tree, and what
+//     a crash may leave, are what they were before the call; a failed
+//     Close closes the handle and changes nothing else. With the error
+//     rates at zero no directory operation, directory Sync or Close
+//     fails, and the disk draws nothing for them.
 //
 // Depends on: internal/sched
 package simfs
@@ -150,6 +173,13 @@ type Options struct {
 	// Sync of a file with unsynced writes, a Write, or a Read fails with
 	// EIO (see the package doc).
 	SyncErrProb, WriteErrProb, ReadErrProb float64
+	// MetaErrProb is the chance that a create (file or directory), Link,
+	// Rename, Remove, Stat or ReadDir fails with EIO; MetaNoSpaceProb that
+	// a create or Link fails with ENOSPC while space is free;
+	// DirSyncErrProb that a directory Sync with changes to make durable
+	// fails with EIO; CloseErrProb that a Close fails with EIO (closing
+	// the handle anyway). See the package doc.
+	MetaErrProb, MetaNoSpaceProb, DirSyncErrProb, CloseErrProb float64
 	// HoleProb is the chance, per crash and file with unsynced writes (in
 	// either mode), that the file is written back out of order, page by
 	// page (see the package doc).
@@ -173,6 +203,7 @@ type FS struct {
 	rng     *rand.Rand
 	holes   *rand.Rand // hole decisions only ([holes-own-stream])
 	dirs    *rand.Rand // unordered directory changes' decisions only
+	meta    *rand.Rand // directory operation, directory Sync and Close errors only
 	root    *inode
 	gen     int // incremented by each crash; older handles are stale
 	nextIno int
@@ -193,13 +224,18 @@ type FS struct {
 	// OnDirsUnordered, if set, is told after a crash that kept a directory
 	// change and dropped an earlier one (UnorderedDirs; for coverage).
 	OnDirsUnordered func()
-	// OnError, if set, is told of each injected error: "full" (an ENOSPC),
-	// "sync", "write" or "read" (an EIO). For coverage.
+	// OnError, if set, is told of each injected error: "full" (an ENOSPC
+	// from a full disk), "sync", "write" or "read" (an EIO), "meta" (an
+	// EIO from a directory operation), "nospace" (an ENOSPC from a create
+	// or Link with space free), "dirsync" or "close" (an EIO). For
+	// coverage.
 	OnError func(kind string)
 	// full: Fill capped the disk at capacity bytes (until StopFaults).
 	full     bool
 	capacity int64
 	temps    int // names MkdirTemp and CreateTemp have tried
+	// stallUntil: Stall's end, in the scheduler's true time (0: none).
+	stallUntil time.Duration
 }
 
 type inode struct {
@@ -268,7 +304,7 @@ func (o *op) touches(x *inode) bool {
 // is durable.
 func New(s *sched.Scheduler, m *sched.Machine, opts Options) *FS {
 	f := &FS{opts: opts, s: s, m: m, rng: s.Rand("machine/" + m.Name + "/disk"), holes: s.Rand("machine/" + m.Name + "/disk/holes"),
-		dirs: s.Rand("machine/" + m.Name + "/disk/dirs")}
+		dirs: s.Rand("machine/" + m.Name + "/disk/dirs"), meta: s.Rand("machine/" + m.Name + "/disk/meta")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	m.OnCrash(f.crash)
 	return f
@@ -323,6 +359,32 @@ func (f *FS) ioError(prob float64, kind string) bool {
 	return true
 }
 
+// metaError decides an injected error in a directory operation, a
+// directory Sync or a Close, with probability prob, from the meta stream
+// (drawing nothing when prob is 0). kind is "meta", "dirsync", "close"
+// or "nospace", for the log and OnError.
+func (f *FS) metaError(prob float64, kind, opName string) bool {
+	if prob <= 0 || f.meta.Float64() >= prob {
+		return false
+	}
+	f.s.Logf("disk of %s: %s failed with %s (%s)", f.m.Name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
+	if f.OnError != nil {
+		f.OnError(kind)
+	}
+	return true
+}
+
+// createErr is the injected error, if any, of a create or Link.
+func (f *FS) createErr(opName string) error {
+	if f.metaError(f.opts.MetaErrProb, "meta", opName) {
+		return syscall.EIO
+	}
+	if f.metaError(f.opts.MetaNoSpaceProb, "nospace", opName) {
+		return syscall.ENOSPC
+	}
+	return nil
+}
+
 // Fill makes the disk full from now on: it holds no more bytes than it
 // does now, until StopFaults (see the package doc).
 func (f *FS) Fill() {
@@ -367,8 +429,22 @@ func (f *FS) used() int64 {
 	return n
 }
 
-// enter is the start of every operation: a scheduling point.
-func (f *FS) enter() { f.s.Yield() }
+// enter is the start of every operation: a scheduling point, and where a
+// stalled disk blocks ([disk-stall]).
+func (f *FS) enter() {
+	f.s.Yield()
+	for f.s.Now() < f.stallUntil {
+		f.s.Sleep(f.stallUntil - f.s.Now())
+	}
+}
+
+// Stall makes the disk stop answering for d from now (or until a later
+// stall's end): every operation that reaches it blocks until then. A
+// power loss ends it.
+func (f *FS) Stall(d time.Duration) {
+	f.stallUntil = max(f.stallUntil, f.s.Now()+d)
+	f.s.Logf("disk of %s stalls for %v", f.m.Name, d)
+}
 
 // clean turns a name relative to the root into an absolute path inside
 // it. Like os.Root, it rejects absolute names and names that escape.
@@ -441,6 +517,9 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 			f.noSpace()
 			return nil, pathErr("open", name, syscall.ENOSPC)
 		}
+		if err := f.createErr("create"); err != nil {
+			return nil, pathErr("open", name, err)
+		}
 		ino = f.newInode(false, perm&fs.ModePerm)
 		d.liveDents[base] = ino
 		d.modTime = f.now()
@@ -479,6 +558,9 @@ func (f *FS) Mkdir(name string, perm fs.FileMode) error {
 	if f.room() == 0 {
 		f.noSpace()
 		return pathErr("mkdir", name, syscall.ENOSPC)
+	}
+	if err := f.createErr("mkdir"); err != nil {
+		return pathErr("mkdir", name, err)
 	}
 	ino := f.newInode(true, fs.ModeDir|perm&fs.ModePerm)
 	d.liveDents[base] = ino
@@ -530,6 +612,9 @@ func (f *FS) Remove(name string) error {
 	d, base, err := f.parent(p)
 	if err != nil {
 		return pathErr("remove", name, err)
+	}
+	if f.metaError(f.opts.MetaErrProb, "meta", "remove") {
+		return pathErr("remove", name, syscall.EIO)
 	}
 	delete(d.liveDents, base)
 	f.issue(&op{kind: opRemove, dir: d, name: base})
@@ -601,6 +686,9 @@ func (f *FS) Rename(oldpath, newpath string) error {
 	if ino.dir && strings.HasPrefix(op2+"/", op1+"/") {
 		return linkErr(syscall.EINVAL)
 	}
+	if f.metaError(f.opts.MetaErrProb, "meta", "rename") {
+		return linkErr(syscall.EIO)
+	}
 	delete(d1.liveDents, b1)
 	d2.liveDents[b2] = ino
 	f.issue(&op{kind: opRename, dir: d1, name: b1, dir2: d2, name2: b2, ino: ino})
@@ -640,6 +728,9 @@ func (f *FS) Link(oldname, newname string) error {
 	if f.room() == 0 {
 		f.noSpace()
 		return linkErr(syscall.ENOSPC)
+	}
+	if err := f.createErr("link"); err != nil {
+		return linkErr(err)
 	}
 	d.liveDents[base] = ino
 	d.modTime = f.now()
@@ -800,6 +891,9 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	if err != nil {
 		return nil, pathErr("stat", name, err)
 	}
+	if f.metaError(f.opts.MetaErrProb, "meta", "stat") {
+		return nil, pathErr("stat", name, syscall.EIO)
+	}
 	return info{name: path.Base(p), ino: ino}, nil
 }
 
@@ -816,6 +910,9 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	}
 	if !ino.dir {
 		return nil, pathErr("readdirent", name, syscall.ENOTDIR)
+	}
+	if f.metaError(f.opts.MetaErrProb, "meta", "readdir") {
+		return nil, pathErr("readdirent", name, syscall.EIO)
 	}
 	return dirEntries(ino), nil
 }
@@ -861,6 +958,10 @@ func (f *FS) sync(x *inode) error {
 		// the page cache's dirty set, never to be durable.
 		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x })
 		return syscall.EIO
+	}
+	if x.dir && f.opts.DirSyncErrProb > 0 && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
+		f.metaError(f.opts.DirSyncErrProb, "dirsync", "directory sync") {
+		return syscall.EIO // nothing made durable; the changes stay pending
 	}
 	last := -1
 	for i, o := range f.pending {
@@ -1044,6 +1145,7 @@ func (f *FS) crash() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
 		return
 	}
+	f.stallUntil = 0 // a power loss resets the disk
 	lost, torn, holed, reordered := 0, false, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost
@@ -1471,6 +1573,9 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 	if !h.ino.dir {
 		return nil, pathErr("readdirent", h.name, syscall.ENOTDIR)
 	}
+	if h.fs.metaError(h.fs.opts.MetaErrProb, "meta", "readdir") {
+		return nil, pathErr("readdirent", h.name, syscall.EIO)
+	}
 	if h.dirOrder == nil {
 		// Directory order is unspecified; make it seeded-random so code
 		// that relies on it fails in simulation (os.ReadDir sorts).
@@ -1498,6 +1603,9 @@ func (h *file) Close() error {
 		return pathErr("close", h.name, fs.ErrClosed)
 	}
 	h.closed = true
+	if h.fs.metaError(h.fs.opts.CloseErrProb, "close", "close") {
+		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
+	}
 	return nil
 }
 
@@ -1506,6 +1614,7 @@ func (h *file) Close() error {
 // runner still causes keep their usual effect.
 func (f *FS) StopFaults() {
 	f.opts.IOCrashProb, f.opts.SyncErrProb, f.opts.WriteErrProb, f.opts.ReadErrProb = 0, 0, 0, 0
+	f.opts.MetaErrProb, f.opts.MetaNoSpaceProb, f.opts.DirSyncErrProb, f.opts.CloseErrProb = 0, 0, 0, 0
 	f.full = false
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"syscall"
@@ -254,6 +255,156 @@ func TestPowerLossNamesFiles(t *testing.T) {
 		}
 	}
 	t.Logf("%s", lost)
+}
+
+// Verifies: [meta-error-does-nothing]
+// Fails if: a create, Mkdir, Link, Rename or Remove that fails (EIO, or
+// ENOSPC for a create or Link with space free) changes the live tree, or
+// its change shows up after a power loss; a failed directory Sync made a
+// change durable, or a succeeded one didn't; a failed Close leaves the
+// handle usable; a failed Stat or ReadDir returns something. Against
+// vacuity, every kind of error happens over the seeds, and some failed
+// directory Sync's change is lost to a power loss.
+func TestMetaErrorDoesNothing(t *testing.T) {
+	opts := simfs.Options{MetaErrProb: 0.4, MetaNoSpaceProb: 0.2, DirSyncErrProb: 0.5, CloseErrProb: 0.5}
+	count := map[string]int{}
+	isInjected := func(err error) bool { return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENOSPC) }
+	for seed := range uint64(200) {
+		onDisk(t, seed, opts, func(fsys dst.FS, _ *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+			retry := func(what string, op func() error) {
+				for i := 0; ; i++ {
+					err := op()
+					if err == nil {
+						return
+					}
+					check(isInjected(err) && i < 1000, "%s: %v", what, err)
+					if !isInjected(err) || i >= 1000 {
+						return
+					}
+				}
+			}
+			exists := func(name string) bool { _, err := dst.ReadFile(fsys, name); return err == nil }
+			dirExists := func(name string) bool { // open has no injected errors
+				f, err := fsys.OpenFile(name, os.O_RDONLY, 0)
+				if err == nil {
+					f.Close()
+				}
+				return err == nil
+			}
+			// A durable start: a holding "A", directory d.
+			retry("create a", func() error {
+				f, err := fsys.OpenFile("a", os.O_CREATE|os.O_RDWR, 0o644)
+				if err == nil {
+					_, err = f.Write([]byte("A"))
+					check(err == nil && f.Sync() == nil, "write and sync a")
+					f.Close() // may fail: the handle is closed either way
+				}
+				return err
+			})
+			retry("mkdir d", func() error { return fsys.Mkdir("d", 0o755) })
+			retry("sync .", func() error { return dst.SyncDir(fsys, ".") })
+
+			// Each change once, on its own name; a failed one must leave no
+			// trace, now or after the power loss.
+			failed := map[string]bool{}
+			try := func(what string, err error, unchanged func() bool) {
+				if err == nil {
+					return
+				}
+				check(isInjected(err), "%s: %v", what, err)
+				failed[what] = true
+				if errors.Is(err, syscall.ENOSPC) {
+					count["nospace"]++
+				} else {
+					count[what]++
+				}
+				check(unchanged(), "%s failed (%v) but changed the tree", what, err)
+			}
+			_, err := fsys.OpenFile("b", os.O_CREATE|os.O_RDWR, 0o644)
+			try("create", err, func() bool { return !exists("b") })
+			try("mkdir", fsys.Mkdir("e", 0o755), func() bool { return !dirExists("e") })
+			try("link", dst.Link(fsys, "a", "l"), func() bool { return !exists("l") })
+			try("rename", fsys.Rename("a", "r"), func() bool { return exists("a") && !exists("r") })
+			if _, err := fsys.Stat("d"); err != nil {
+				check(errors.Is(err, syscall.EIO), "stat d: %v", err)
+				count["stat"]++
+			}
+			if ents, err := fsys.ReadDir("."); err != nil {
+				check(errors.Is(err, syscall.EIO) && ents == nil, "readdir: %v, %v", ents, err)
+				count["readdir"]++
+			}
+			if f, err := fsys.OpenFile("d", os.O_RDONLY, 0); err == nil {
+				if err := f.Close(); err != nil {
+					check(errors.Is(err, syscall.EIO), "close: %v", err)
+					count["close"]++
+					_, rerr := f.ReadDir(-1)
+					check(errors.Is(rerr, os.ErrClosed), "after a failed Close, the handle still reads: %v", rerr)
+				}
+			}
+			// d/c, then a Sync of d: if it fails, the create stays pending.
+			retry("create d/c", func() error {
+				f, err := fsys.OpenFile("d/c", os.O_CREATE|os.O_RDWR, 0o644)
+				if err == nil {
+					f.Close()
+				}
+				return err
+			})
+			dirSynced := dst.SyncDir(fsys, "d") == nil
+			if !dirSynced {
+				count["dirsync"]++
+			}
+			removeErr := fsys.Remove("d/c")
+			if removeErr != nil {
+				try("remove", removeErr, func() bool { return exists("d/c") })
+			}
+			powerLoss()
+			check(readAll(fsys, "a") == "A" || exists("r"), "a's synced content is gone: %q", readAll(fsys, "a"))
+			for what, gone := range map[string]func() bool{
+				"create": func() bool { return !exists("b") },
+				"mkdir":  func() bool { return !dirExists("e") },
+				"link":   func() bool { return !exists("l") },
+				"rename": func() bool { return !exists("r") },
+			} {
+				if failed[what] {
+					check(gone(), "%s failed, but its change survived a power loss", what)
+				}
+			}
+			if dirSynced && removeErr != nil {
+				check(exists("d/c"), "d's Sync succeeded and the remove failed, but d/c is gone")
+			}
+			if !dirSynced && removeErr != nil && !exists("d/c") {
+				count["dirsync lost"]++
+			}
+		})
+	}
+	for _, k := range []string{"create", "mkdir", "link", "rename", "remove", "stat", "readdir", "close", "nospace", "dirsync", "dirsync lost"} {
+		if count[k] == 0 {
+			t.Errorf("vacuous: no %s error over 200 seeds (%v)", k, count)
+		}
+	}
+	t.Logf("200 seeds: %v", count)
+}
+
+// Verifies: [meta-error-does-nothing] (draws)
+// Fails if: a disk whose directory-operation, directory Sync and Close
+// error rates never fire (tiny rates) ends a sequence and crash
+// differently from a disk without them: their draws come from the disk's
+// main stream; or, with the rates at zero, any of these operations fails
+// (the crash model's sequences run with check on every call).
+func TestMetaErrorsOwnStream(t *testing.T) {
+	tiny := simfs.Options{MetaErrProb: 1e-300, MetaNoSpaceProb: 1e-300, DirSyncErrProb: 1e-300, CloseErrProb: 1e-300}
+	r := rand.New(rand.NewPCG(11, 4))
+	for i := range 500 {
+		ops := gen(r, 1+r.IntN(10))
+		for s := range uint64(3) {
+			seed := uint64(i)*8 + s
+			off, _ := play(t, ops, seed, false)
+			never, _ := playDisk(t, ops, seed, tiny)
+			if never != off {
+				t.Fatalf("after %v, seed %d: %q with error rates that never fire, %q without", ops, seed, never, off)
+			}
+		}
+	}
 }
 
 // Verifies: [crash-lost-kinds]
