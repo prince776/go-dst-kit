@@ -6,6 +6,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -544,5 +545,42 @@ func TestErrorLatency(t *testing.T) {
 		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a write on a full disk took %v (%v), want %v", d, err, nospace)
 		d, err = took(w, func() error { _, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644); return err })
 		check(errors.Is(err, syscall.ENOSPC) && d == nospace, "a create on a full disk took %v (%v), want %v", d, err, nospace)
+	})
+}
+
+// Verifies: [open-files]
+// Fails if: OpenFiles misses a handle opened and not closed, lists one
+// closed (by a Close that succeeded or failed), names it otherwise than it
+// was opened, or lists anything after a kill or a power loss.
+func TestOpenFiles(t *testing.T) {
+	onDisk(t, 1, simfs.Options{CloseErrProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+		open := func(name string, flag int) dst.File {
+			f, err := fsys.OpenFile(name, flag, 0o644)
+			check(err == nil, "open %s: %v", name, err)
+			return f
+		}
+		check(fsys.Mkdir("d", 0o755) == nil, "mkdir")
+		a1 := open("a", os.O_CREATE|os.O_RDWR)
+		a2 := open("a", os.O_RDONLY)
+		c := open("d/c", os.O_CREATE|os.O_RDWR)
+		dir := open("d", os.O_RDONLY)
+		want := []string{"a", "a", "d", "d/c"}
+		check(slices.Equal(disk.Disk.OpenFiles(), want), "open: %v, want %v", disk.Disk.OpenFiles(), want)
+		failedClose := false
+		for _, f := range []dst.File{a2, dir} {
+			if err := f.Close(); err != nil {
+				failedClose = true
+			}
+		}
+		want = []string{"a", "d/c"}
+		check(slices.Equal(disk.Disk.OpenFiles(), want), "after closing two (a failed close: %v): %v, want %v", failedClose, disk.Disk.OpenFiles(), want)
+		_, _ = a1, c
+		disk.Kill()
+		check(len(disk.Disk.OpenFiles()) == 0, "after a kill: %v", disk.Disk.OpenFiles())
+		powerLoss() // the machine is down: this restarts it
+		open("a", os.O_RDONLY)
+		check(slices.Equal(disk.Disk.OpenFiles(), []string{"a"}), "after the restart: %v", disk.Disk.OpenFiles())
+		powerLoss()
+		check(len(disk.Disk.OpenFiles()) == 0, "after a power loss: %v", disk.Disk.OpenFiles())
 	})
 }

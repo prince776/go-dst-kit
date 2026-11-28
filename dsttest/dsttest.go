@@ -737,6 +737,19 @@ func (m *Machine) Downtime() []Interval { return m.h.intervals(m.m.M.Downtime())
 // slow machine's stalls), each to its resume or the crash that ended it.
 func (m *Machine) Pauses() []Interval { return m.h.intervals(m.m.M.Pauses()) }
 
+// OpenFiles lists the files and directories the machine's process has
+// open, on all its disks, by the names it opened them with (once per
+// handle, sorted). A crash or kill closes them all. For checks that a
+// system closes what it opens.
+func (m *Machine) OpenFiles() []string {
+	var names []string
+	for _, d := range m.m.Disks {
+		names = append(names, d.OpenFiles()...)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Slow reports whether the machine is slow (Faults.Gray): it stalls for
 // short spells now and then, the whole fault phase.
 func (m *Machine) Slow() bool { return m.slow }

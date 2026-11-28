@@ -121,6 +121,9 @@
 //   - [error-latency] An operation that fails with an injected EIO
 //     returns after Options.EIOLatency, one that fails with ENOSPC after
 //     NoSpaceLatency, and one that succeeds takes no longer for them.
+//   - [open-files] OpenFiles lists exactly the handles opened and not
+//     yet closed (a Close that fails still closes), each by the name it
+//     was opened with, and none after a crash or a kill.
 //   - [mounts] With a Mux, every operation on a name at or under a
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
@@ -262,6 +265,21 @@ type FS struct {
 	temps    int // names MkdirTemp and CreateTemp have tried
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
+	// open: the handles opened and not closed, since the last crash.
+	open map[*file]struct{}
+}
+
+// OpenFiles lists the names of the files and directories open on the
+// disk (once per handle, sorted): every handle opened and not yet closed
+// since the last crash or kill, which ends the process holding them
+// ([open-files]).
+func (f *FS) OpenFiles() []string {
+	var names []string
+	for h := range f.open {
+		names = append(names, h.name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 type inode struct {
@@ -608,6 +626,10 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 		return nil, pathErr("open", name, syscall.EISDIR)
 	}
 	h := &file{fs: f, ino: ino, name: name, flag: flag, gen: f.gen}
+	if f.open == nil {
+		f.open = map[*file]struct{}{}
+	}
+	f.open[h] = struct{}{}
 	if flag&os.O_TRUNC != 0 && !ino.dir && len(ino.live) > 0 {
 		ino.live = ino.live[:0:0]
 		ino.modTime = f.now()
@@ -1215,6 +1237,7 @@ func plural(n int, what string) string {
 // later power loss may still lose it.
 func (f *FS) crash() {
 	f.gen++
+	f.open = nil // the process holding them is gone
 	f.locks = nil // the process holding them is gone
 	if f.m.Killed() {
 		f.s.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.m.Name, len(f.pending))
@@ -1678,6 +1701,7 @@ func (h *file) Close() error {
 		return pathErr("close", h.name, fs.ErrClosed)
 	}
 	h.closed = true
+	delete(h.fs.open, h)
 	if h.fs.metaError(h.fs.opts.CloseErrProb, "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}
