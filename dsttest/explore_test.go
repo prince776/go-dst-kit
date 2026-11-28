@@ -3,6 +3,7 @@ package dsttest_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -312,6 +313,64 @@ func TestExploreByProgress(t *testing.T) {
 	}
 	if r := dsttest.RunPath(f.Path, o, gates, nil); r.Err == nil {
 		t.Errorf("path %v passed on replay", f.Path)
+	}
+}
+
+// shallowAndDeep: a quarter of runs are doomed early (round 5) to a shallow
+// bug that fires late (round 90); a hundredth reach the rare state A, and
+// after it a 1-in-10 event is the deep bug (round 100). Forks of a doomed
+// run, after its markers, fail the shallow way again.
+func shallowAndDeep(h *dsttest.Harness) {
+	h.Go(func(w *dst.World) {
+		doomed, a := false, false
+		for round := range 120 {
+			switch round {
+			case 5:
+				doomed = w.Rand().IntN(4) == 0
+			case 10:
+				h.Sometimes("started")
+				if w.Rand().IntN(100) == 0 {
+					a = true
+					h.Sometimes("A happened")
+				}
+			case 90:
+				if doomed {
+					h.Fail(errors.New("shallow"))
+				}
+			case 100:
+				if a && w.Rand().IntN(10) == 0 {
+					h.Fail(errors.New("deep"))
+				}
+			}
+			w.Rand().Uint64()
+			w.Sleep(time.Millisecond)
+		}
+	})
+}
+
+// Verifies: [explore-known-failures]
+// A run that fails the way an earlier one did closes its root, so forks
+// don't keep re-finding a bug decided before their fork point (or re-find
+// any known bug from the same root): in 1000 runs few forks re-find the
+// shallow bug (4; without closing, 62) and the deep one is still found.
+// Fails if forks keep re-finding the shallow bug or the deep one isn't
+// found.
+func TestExploreClosesKnownFailures(t *testing.T) {
+	o := exploreOpts
+	o.Explore, o.KeepGoing, o.ExploreBy = 1000, true, "markers"
+	rep := dsttest.Explore(o, shallowAndDeep)
+	shallowForks, deep := 0, 0
+	for _, r := range rep.Failed {
+		switch {
+		case r.Err.Error() == "deep" || strings.HasSuffix(r.Err.Error(), "deep"):
+			deep++
+		case len(r.Path.Forks) > 0:
+			shallowForks++
+		}
+	}
+	t.Logf("deep %d, shallow failures among forks %d, failing runs %d", deep, shallowForks, len(rep.Failed))
+	if deep == 0 || shallowForks > 30 {
+		t.Fatalf("deep found %d times (want some), forks re-finding the shallow bug %d (want at most 30)", deep, shallowForks)
 	}
 }
 

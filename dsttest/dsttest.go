@@ -79,6 +79,9 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [explore-known-failures] A guided run that fails the way an earlier
+//     run did (by Signature) closes its root, so forks don't keep
+//     re-finding a bug decided before their fork point.
 //   - [explore-spreads] Exploration mixes fresh seeds (half by default)
 //     with forks, and doesn't dig into one root seed for long: forks of a
 //     root that find nothing new are capped (ExploreRootBudget), and a

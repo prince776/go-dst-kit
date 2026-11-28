@@ -57,7 +57,9 @@ var (
 // one root for long: a root is forked at most ExploreRootBudget times
 // without result. A fork that reached something no earlier run had
 // refunds its use, and one that climbed a progress level renews the
-// root's budget (a climb may cost several barren forks per level).
+// root's budget (a climb may cost several barren forks per level). A run
+// that fails the way an earlier one did (dsttest.Signature) closes its
+// root: its forks would keep re-finding the same bug.
 //
 // It runs opts.Explore runs (default opts.Seeds) and reports as Sweep
 // does, Results in run order.
@@ -79,6 +81,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 		fork Fork // where to fork it (Seed unset)
 	}
 	rootUses := map[uint64]int{} // forks of each root seed that found nothing new
+	failSigs := map[string]bool{} // the failures (by Signature) runs have had
 	rootOpen := func(c carrier) bool { return rootUses[c.path.Seed] < opts.ExploreRootBudget }
 	type feature struct {
 		reached int       // runs that had it
@@ -200,6 +203,18 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 			climbed := false
 			for _, at := range r.FirstProgress {
 				climbed = climbed || at > last
+			}
+			// A failure of a kind already found finds nothing: its root's
+			// forks would keep re-finding it, so the root closes. A new
+			// kind is new.
+			if r.Err != nil {
+				sig := Signature(r.Err)
+				if failSigs[sig] {
+					rootUses[r.Path.Seed] = opts.ExploreRootBudget
+					continue
+				}
+				failSigs[sig] = true
+				novel = true
 			}
 			switch {
 			case len(r.Path.Forks) == 0:
