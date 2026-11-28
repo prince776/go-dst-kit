@@ -496,7 +496,9 @@ func moveTo(n ast.Node, at token.Pos) {
 		}
 		v = v.Elem()
 		for i := range v.NumField() {
-			if f := v.Field(i); f.Type() == posType && f.CanSet() {
+			// A zero Pos is an absent token (a call's Ellipsis, an
+			// implicit semicolon): it stays absent.
+			if f := v.Field(i); f.Type() == posType && f.CanSet() && f.Int() != 0 {
 				f.SetInt(int64(at))
 			}
 		}

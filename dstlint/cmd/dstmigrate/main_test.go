@@ -622,12 +622,14 @@ func TestMigrateProcs(t *testing.T) {
 // would change meaning or the case is ctx.Done. The result builds.
 // Fails if newStream's channels don't use session.world, a simple
 // select stays a dst.Select (or wants a World), or the break and
-// ctx.Done selects are rewritten.
+// ctx.Done selects are rewritten, or a sent value's calls come out with
+// an Ellipsis ("..."; memberlist's probeNode, a call in the value).
 func TestMigrateTrySelect(t *testing.T) {
 	got, _ := migrateSample(t, "tryselect", "Session=$.world,Stream=$.session.world")
 	for _, want := range []string{
 		"notify: dst.MakeChan[struct{}](session.world, 1)",
 		"func asyncSendErr(ch dst.Chan[error], err error) {\n\tch.TrySend(err)\n}",
+		"\tch.TrySend(time.Unix(0, 0).Add(time.Duration(len(fmt.Sprint(1)))))\n",
 		"\tif s.notify.TrySend(struct{}{}) {\n\t\treturn true\n\t} else {\n\t\treturn false\n\t}",
 		"func (s *Stream) drain() {\n\ts.notify.TryRecv()\n}",
 		"\tif v, ok, got := s.data.TryRecv(); got {\n\t\treturn v, ok\n\t}",

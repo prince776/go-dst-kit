@@ -2,6 +2,8 @@ package p
 
 import (
 	"context"
+	"fmt"
+	"time"
 )
 
 type Session struct {
@@ -23,6 +25,15 @@ func newStream(session *Session) *Stream {
 func asyncSendErr(ch chan error, err error) {
 	select {
 	case ch <- err:
+	default:
+	}
+}
+
+// asyncSendNow sends a value built by calls, one of them variadic-free:
+// moving it onto the select's line must not give its calls an Ellipsis.
+func asyncSendNow(ch chan time.Time) {
+	select {
+	case ch <- time.Unix(0, 0).Add(time.Duration(len(fmt.Sprint(1)))):
 	default:
 	}
 }
