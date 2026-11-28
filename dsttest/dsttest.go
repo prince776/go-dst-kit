@@ -1556,7 +1556,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		schedule(expFrom(rf, sw.FullEvery), fill)
 	}
-	loss = func() {
+	lossOne := func(rl *rand.Rand) {
 		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || !h.canLose(m) })
 		if len(cands) > 0 {
 			m := cands[rl.IntN(len(cands))]
@@ -1564,6 +1564,9 @@ func (h *Harness) nemesis(w *dst.World) {
 			m.Lose()
 			h.lost(m)
 		}
+	}
+	loss = func() {
+		lossOne(rl)
 		schedule(expFrom(rl, sw.LossEvery), loss)
 	}
 	outage = func() {
@@ -1700,6 +1703,9 @@ func (h *Harness) nemesis(w *dst.World) {
 		}
 		if sw.PauseEvery > 0 && len(h.machines) > 0 {
 			kinds = append(kinds, func() { pauseOne(rs) })
+		}
+		if sw.LossEvery > 0 && h.canLose != nil {
+			kinds = append(kinds, func() { lossOne(rs) })
 		}
 		if len(kinds) == 0 {
 			return

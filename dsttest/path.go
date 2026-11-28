@@ -39,9 +39,9 @@ type Fork struct {
 	Step   uint64 `json:"step,omitempty"`
 	Seed   uint64 `json:"seed"`
 	// Strike: just after the fork, the runner injects one fault (a crash,
-	// a partition or a pause, of the classes the seed has on), so the fork
-	// tries a fault in the situation it was taken in (Legolas: faults
-	// aimed at states). Only within the fault phase.
+	// a partition, a pause or a server loss, of the classes the seed has
+	// on), so the fork tries a fault in the situation it was taken in
+	// (Legolas: faults aimed at states). Only within the fault phase.
 	Strike bool `json:"strike,omitempty"`
 }
 

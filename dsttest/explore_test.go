@@ -527,3 +527,46 @@ func TestExploreDeterministic(t *testing.T) {
 		t.Errorf("%d of %d runs were forks, want 40 (two markers' budgets)", forked, len(a))
 	}
 }
+
+// Verifies: [fork-strike]
+// A strike can lose a server, when the seed has losses on: a strike fork
+// at step 30 loses one within 60ms of the start in most seeds that have
+// losses (step 30 is about 10ms in), where without the strike the first
+// loss comes much later. Fails
+// if strikes lose no server early, or the unstruck path does too.
+func TestStrikeLosesAServer(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Loss: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	setup := func(first *time.Duration) func(h *dsttest.Harness) {
+		return func(h *dsttest.Harness) {
+			*first = -1
+			h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {
+				if *first < 0 {
+					*first = h.Elapsed()
+				}
+			})
+			for _, n := range []string{"a", "b", "c"} {
+				h.Machine(n, func(w *dst.World) {
+					for {
+						w.Rand().Uint64()
+						w.Sleep(time.Millisecond)
+					}
+				})
+			}
+		}
+	}
+	early := map[bool]int{}
+	for seed := uint64(1); seed <= 20; seed++ {
+		for _, strike := range []bool{false, true} {
+			var first time.Duration
+			p := dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Step: 30, Seed: 7, Strike: strike}}}
+			dsttest.RunPath(p, o, setup(&first), nil)
+			if first >= 0 && first < 60*time.Millisecond {
+				early[strike]++
+			}
+		}
+	}
+	t.Logf("seeds with a loss in the first 60ms: with a strike %d, without %d (of 20)", early[true], early[false])
+	if early[true] < 8 || early[false] > 2 {
+		t.Fatalf("with a strike %d seeds lost a server early, without %d: want most with, almost none without", early[true], early[false])
+	}
+}
