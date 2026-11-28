@@ -195,7 +195,10 @@
 //     checks (WorkloadFinishes naming the runner's liveness check:
 //     workload stuck or too slow, or a deadlock); it reports a plant
 //     whose switch is never reached, and one naming a check the setup
-//     doesn't register.
+//     doesn't register. A seed in the plant's KnownBase that fails by
+//     another check is reported, not a problem, and doesn't count as a
+//     catch; one that passes, or that the plant's checks catch, is
+//     reported as stale.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
