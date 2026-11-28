@@ -261,7 +261,14 @@ The other flags:
 - A select of one send or receive and a `default` needs no World: it
   becomes `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got :=
   ch.TryRecv(); got { ... } else { ... }`), unless a `break` in it would
-  change meaning.
+  change meaning. (A `dst.Select` draws from the seed's randomness and
+  TrySend doesn't, so this, like any change to the tool's output,
+  shifts what a seed does.)
+
+Regenerating with a newer dstmigrate may renumber seeds: what a seed
+does depends on the exact code it runs. Recorded seeds replay with the
+tool (and library) version they were found with; after regenerating,
+find them again with a sweep.
 - With `-world 'T=$.w'`, a literal of `T` that leaves `w` unset gets
   the World at hand (`&T{w: w, ...}`), through one embedded struct
   too; a type with a method taking a World (an `init(w)`) sets its own,
