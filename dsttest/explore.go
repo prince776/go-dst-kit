@@ -80,7 +80,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 		path Path
 		fork Fork // where to fork it (Seed unset)
 	}
-	rootUses := map[uint64]int{} // forks of each root seed that found nothing new
+	rootUses := map[uint64]int{}  // forks of each root seed that found nothing new
 	failSigs := map[string]bool{} // the failures (by Signature) runs have had
 	rootOpen := func(c carrier) bool { return rootUses[c.path.Seed] < opts.ExploreRootBudget }
 	type feature struct {
