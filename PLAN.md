@@ -857,6 +857,15 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   abstract states and log markers. Signals that found: progress levels,
   abstract states fine enough not to saturate (rosedb's 100-value state
   steered nothing; 188-681 values did), log markers. Bugs on the way,
+  rosedb's three rarest plants, final (a harness false positive fixed
+  first; every find replayed with and without its plant), 12 cells:
+  guided found 8 within 2000 runs, plain 6 within 4000; guided's 4 wins
+  were all strike forks (1.8x, 17x, >2.5x, 3.6x); where guided's find was
+  a fresh seed, plain got there 1.5-1.9x sooner. Strike share 0.9 vs 0.5,
+  on both systems: worse (raft 3 of 5 fork-won cells vs 5 of 5; rosedb
+  torn 11x later, install's fault-free state fork starved), though raft's
+  0.9 run found 6.22; the default stays 0.5. Raft 6.21 and 6.22 were found
+  only by guided runs.
   exposed by the fault model rather than guidance: raft 6.19, 6.20;
   rosedb 12, 13, 14; pebble F13-F16.
   *What others do (research, 2026-11-28):* Antithesis: boolean sometimes
