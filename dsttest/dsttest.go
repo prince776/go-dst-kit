@@ -145,6 +145,11 @@
 //     (Swarm.EIOLatency, log-uniform), an ENOSPC 10µs (NoSpaceLatency);
 //     without DiskErrors both are zero; every other field is what the
 //     seed draws without them.
+//   - [corrupt-class] With Faults.Corrupt, every seed corrupts files
+//     silently every Swarm.CorruptEvery on average (1/4 to 1x of the
+//     fault phase), on crashable machines, during the fault phase only,
+//     telling Harness.OnCorrupt each time; without it nothing is
+//     corrupted; every other field is what the seed draws without it.
 //   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
 //     and some links drop all UDP while TCP flows; neither happens after
 //     the fault phase, nor without Gray.
@@ -286,6 +291,26 @@ type Faults struct {
 	// Swarm.KillShare; with neither, power loss. Not in AllFaults, so
 	// existing sweeps keep their seeds.
 	MassRestart bool
+	// Corrupt corrupts files silently, now and then during the fault
+	// phase: a byte flips (bit rot), or a page holds another page's
+	// content (a write that landed at the wrong offset), on disk and in
+	// what reads see, with no error. Only for systems that check their
+	// data (checksums), and whose test knows what was corrupted
+	// (Harness.OnCorrupt): a corrupt record may then fail a request or
+	// stop a process, but must not pass as good data. Not in AllFaults,
+	// so existing sweeps keep their seeds ([corrupt-class]).
+	Corrupt bool
+}
+
+// Corruption is a silent corruption the runner made (Faults.Corrupt): the
+// file, as its machine names it; the kind ("bit flip" or "misdirected
+// write"); the offset changed and the bytes changed; for a misdirected
+// write, From, the offset of the page whose content now sits at Off.
+type Corruption struct {
+	File      string
+	Kind      string
+	Off, From int64
+	Size      int
 }
 
 // AllFaults enables every fault class but Loss, which only a system that
@@ -495,16 +520,17 @@ func (p Phase) String() string { return [...]string{"setup", "faults", "recovery
 // its checks. Its methods may be called only from the setup function and
 // goroutines of the simulation.
 type Harness struct {
-	sim      *simworld.Sim
-	test     *simworld.Machine
-	opts     Options
-	canLose  func(*Machine) bool // OnLoss
-	lost     func(*Machine)
-	onPanic  func(v any) bool // OnPanic
-	swarm    Swarm
-	phase    Phase
-	machines []*Machine
-	always   []named[func() error]
+	sim       *simworld.Sim
+	test      *simworld.Machine
+	opts      Options
+	canLose   func(*Machine) bool // OnLoss
+	onCorrupt func(*Machine, Corruption)
+	lost      func(*Machine)
+	onPanic   func(v any) bool // OnPanic
+	swarm     Swarm
+	phase     Phase
+	machines  []*Machine
+	always    []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
 	path        Path // the run's path (its forks' strikes: nemesis)
@@ -768,6 +794,12 @@ func (m *Machine) Slow() bool { return m.slow }
 func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
 	h.canLose, h.lost = canLose, lost
 }
+
+// OnCorrupt is told of each silent corruption (Faults.Corrupt), on the
+// runner's goroutine, right after it is made: a test's checks use it to
+// tell a lost write the system reported (an error, a fail-stop) from one
+// it let pass.
+func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = fn }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
 // system that panics when its disk fails, say, as hashicorp/raft does when
@@ -1076,6 +1108,9 @@ type Swarm struct {
 	MassRestartSpread time.Duration // the window an event's crashes fall in: 0 (a power event) to 10s
 	MassRestartDown   time.Duration // mean time each machine an event takes stays down
 
+	// Silent corruption (Faults.Corrupt; [corrupt-class]).
+	CorruptEvery time.Duration // mean time between corruptions: 1/4 to 1x the fault phase
+
 	// Start is what clocks read at the start of the run: in half the seeds
 	// a random instant in 2030, in the other half just before a midnight,
 	// a month or a new year, so the boundary falls inside the run.
@@ -1115,6 +1150,7 @@ func (s Swarm) String() string {
 		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f, eio takes %v, enospc takes %v}",
 			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb, s.EIOLatency, s.NoSpaceLatency) +
 		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
+		fmt.Sprintf(", corrupt every ~%v", s.CorruptEvery) +
 		fmt.Sprintf(", GOMAXPROCS %d, NumCPU %d", s.GOMAXPROCS, s.NumCPU)
 }
 
@@ -1285,6 +1321,9 @@ func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm 
 	if !noErrLatency {
 		s = errLatency(s, seed, f)
 	}
+	if !noCorrupt {
+		s = corruptions(s, seed, f, fault)
+	}
 	if !noMassRestart {
 		s = massRestart(s, seed, f)
 	}
@@ -1382,6 +1421,23 @@ func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
 	closeErr := sometimes(r, 0.005*r.Float64())
 	if f.DiskErrors {
 		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
+	}
+	return s
+}
+
+// noCorrupt skips corruptions's draws (tests of [corrupt-class] compare
+// with it).
+var noCorrupt bool
+
+// corruptions draws how often files are silently corrupted: with Corrupt,
+// every 1/4 to 1x of the fault phase on average. It draws from a stream
+// of its own, whatever Faults says, so every other field is what the seed
+// draws without it.
+func corruptions(s Swarm, seed uint64, f Faults, fault time.Duration) Swarm {
+	r := rand.New(rand.NewPCG(seed, 0x63727074)) // "crpt"
+	every := time.Duration((0.25 + 0.75*r.Float64()) * float64(fault))
+	if f.Corrupt && fault > 0 {
+		s.CorruptEvery = every
 	}
 	return s
 }
@@ -1983,6 +2039,28 @@ func (h *Harness) nemesis(w *dst.World) {
 	}
 	if sw.FullEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
 		schedule(expFrom(rf, sw.FullEvery), fill)
+	}
+	// Silent corruption ([corrupt-class]): a crashable machine's disk, from
+	// a stream of its own.
+	if sw.CorruptEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
+		rc := h.sim.S.Rand("nemesis/corrupt")
+		var corrupt func()
+		corrupt = func() {
+			cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
+			if len(cands) > 0 {
+				m := cands[rc.IntN(len(cands))]
+				d := m.m.Disks[rc.IntN(len(m.m.Disks))]
+				if c, ok := d.Corrupt(); ok {
+					h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
+					h.Sometimes("fault: silent corruption (" + c.Kind + ")")
+					if h.onCorrupt != nil {
+						h.onCorrupt(m, Corruption{File: c.File, Kind: c.Kind, Off: c.Off, From: c.From, Size: c.Size})
+					}
+				}
+			}
+			schedule(expFrom(rc, sw.CorruptEvery), corrupt)
+		}
+		schedule(expFrom(rc, sw.CorruptEvery), corrupt)
 	}
 	// Stalling disks stop answering now and then ([gray-disk-stalls]),
 	// each on its own rhythm, from their own stream; a stall ends by the

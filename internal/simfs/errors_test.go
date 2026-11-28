@@ -584,3 +584,88 @@ func TestOpenFiles(t *testing.T) {
 		check(len(disk.Disk.OpenFiles()) == 0, "after a power loss: %v", disk.Disk.OpenFiles())
 	})
 }
+
+// Verifies: [corrupt]
+// Fails if: Corrupt changes anything but one byte (a bit flip) or one
+// page (a misdirected write: the page then holds another page's
+// content), changes a file's size, touches a second file, isn't reported
+// as it happened, or doesn't last across a crash; or (its stream) a run
+// that corrupts file a ends a crash of file b's unsynced writes
+// differently from one that doesn't. Against vacuity, both kinds occur.
+func TestCorrupt(t *testing.T) {
+	const page = 4
+	orig := "0123456789abcdefghij" // five pages
+	kinds := map[string]int{}
+	for seed := range uint64(60) {
+		{
+			onDisk(t, seed, simfs.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+				for _, name := range []string{"a", "b"} {
+					f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+					check(err == nil, "create %s: %v", name, err)
+					if name == "a" {
+						f.Write([]byte(orig))
+					}
+					f.Sync()
+					f.Close()
+				}
+				check(dst.SyncDir(fsys, ".") == nil, "sync dir")
+				// Only a is a candidate: b is empty.
+				c, ok := disk.Disk.Corrupt()
+				check(ok && c.File == "a", "Corrupt: %+v, %v; want file a", c, ok)
+				got := readAll(fsys, "a")
+				check(len(got) == len(orig), "a's size changed: %d", len(got))
+				var diff []int
+				for i := range orig {
+					if got[i] != orig[i] {
+						diff = append(diff, i)
+					}
+				}
+				switch c.Kind {
+				case "bit flip":
+					x := got[c.Off] ^ orig[c.Off]
+					check(len(diff) == 1 && diff[0] == int(c.Off) && x != 0 && x&(x-1) == 0, "bit flip %+v: bytes differ at %v", c, diff)
+				case "misdirected write":
+					want := orig[:c.Off] + orig[c.From:c.From+int64(c.Size)] + orig[c.Off+int64(c.Size):]
+					check(got == want && c.Off%page == 0 && c.From%page == 0 && c.Off != c.From, "misdirected write %+v: a is %q, want %q", c, got, want)
+				default:
+					check(false, "unknown kind %q", c.Kind)
+				}
+				kinds[c.Kind]++
+				powerLoss()
+				check(readAll(fsys, "a") == got, "the corruption didn't survive the crash: %q, then %q", got, readAll(fsys, "a"))
+				check(readAll(fsys, "b") == "", "b changed: %q", readAll(fsys, "b"))
+			})
+		}
+	}
+	if kinds["bit flip"] == 0 || kinds["misdirected write"] == 0 {
+		t.Fatalf("vacuous: %v", kinds)
+	}
+	// The stream: corrupting a leaves b's crash as it was.
+	for seed := range uint64(60) {
+		var b [2]string
+		for i, corrupt := range []bool{false, true} {
+			onDisk(t, seed, simfs.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+				for _, name := range []string{"a", "b"} {
+					f, _ := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+					f.Write([]byte(orig))
+					f.Sync()
+					f.Close()
+				}
+				dst.SyncDir(fsys, ".")
+				f, _ := fsys.OpenFile("b", os.O_RDWR|os.O_APPEND, 0)
+				for _, chunk := range []string{"one;", "two;", "three;"} {
+					f.Write([]byte(chunk))
+				}
+				f.Close()
+				if corrupt {
+					disk.Disk.Corrupt()
+				}
+				powerLoss()
+				b[i] = readAll(fsys, "b")
+			})
+		}
+		if b[0] != b[1] && b[1][:len(orig)] == b[0][:len(orig)] {
+			t.Fatalf("seed %d: b's unsynced tail after a crash is %q with a Corrupt, %q without: Corrupt drew from the disk's main stream", seed, b[1], b[0])
+		}
+	}
+}

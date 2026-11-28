@@ -1809,3 +1809,55 @@ func TestCoverageSeeds(t *testing.T) {
 		t.Fatalf("seeds every/odd %d/%d, times %d/%d; want 20/10, 60/50", got[0], got[1], got[2], got[3])
 	}
 }
+
+// Verifies: [corrupt-class] (the nemesis)
+// Fails if: over 30 seeds with Faults.Corrupt, OnCorrupt is never told of
+// a corruption of each kind, is told of one outside the fault phase or of
+// a file the machine doesn't have, or the file's content doesn't show it;
+// or, without Faults.Corrupt, anything is corrupted.
+func TestCorruptClass(t *testing.T) {
+	// Four pages, each its own byte: any corruption shows.
+	data := bytes.Join([][]byte{bytes.Repeat([]byte("a"), 4096), bytes.Repeat([]byte("b"), 4096), bytes.Repeat([]byte("c"), 4096), bytes.Repeat([]byte("d"), 4096)}, nil)
+	run := func(f dsttest.Faults) (kinds map[string]int, bad []string) {
+		var mu sync.Mutex
+		kinds = map[string]int{}
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Faults: f, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+			var a *dsttest.Machine
+			h.OnCorrupt(func(m *dsttest.Machine, c dsttest.Corruption) {
+				mu.Lock()
+				defer mu.Unlock()
+				kinds[c.Kind]++
+				if h.Phase() != dsttest.Faulty || m != a || c.File != "data" {
+					bad = append(bad, fmt.Sprintf("%+v in phase %v", c, h.Phase()))
+					return
+				}
+				b, err := dst.ReadFile(m.World().FS(), "data")
+				if err != nil || bytes.Equal(b, data) {
+					bad = append(bad, fmt.Sprintf("%+v: the file reads as written (%v)", c, err))
+				}
+			})
+			a = h.Machine("a", func(w *dst.World) {
+				if _, err := w.FS().Stat("data"); err == nil {
+					return
+				}
+				f, _ := w.FS().OpenFile("data", os.O_CREATE|os.O_WRONLY, 0o644)
+				f.Write(data)
+				f.Sync()
+				f.Close()
+				dst.SyncDir(w.FS(), ".")
+			})
+		})
+		if len(rep.Failed) > 0 {
+			t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+		}
+		return kinds, bad
+	}
+	kinds, bad := run(dsttest.Faults{Corrupt: true})
+	if len(bad) > 0 || kinds["bit flip"] == 0 || kinds["misdirected write"] == 0 {
+		t.Fatalf("with Corrupt: kinds %v, bad %v", kinds, bad)
+	}
+	if kinds, _ := run(dsttest.Faults{Crash: true, Disk: true, DiskErrors: true}); len(kinds) > 0 {
+		t.Fatalf("without Corrupt: %v", kinds)
+	}
+	t.Logf("with Corrupt: %v", kinds)
+}

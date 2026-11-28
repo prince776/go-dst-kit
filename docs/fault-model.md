@@ -209,8 +209,18 @@ process, but acknowledged data must stay durable and nothing
 unacknowledged may appear half-written. Startup steps that hit the disk
 should retry: the errors pass.
 
+**Silent corruption** (`Faults.Corrupt`, not in `AllFaults`): now and
+then during the fault phase (every quarter to whole fault phase on
+average, per seed), a crashable machine's disk corrupts one file with
+no error. Either a byte flips (bit rot) or one page takes another page's
+content (a write that landed at the wrong offset). Reads see it, and it
+survives crashes. `Harness.OnCorrupt` is told of each one (file, kind,
+offset), so a test can tell a write the system lost and reported (an
+error, a fail-stop) from one it let pass as good data. Turn it on only
+for systems that checksum their data.
+
 Not modelled yet: a failed fsync's pages being evicted (reads returning
-the old data), bit rot, misdirected writes.
+the old data).
 
 ## Network (`internal/simnet`)
 

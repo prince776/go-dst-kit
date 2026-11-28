@@ -73,10 +73,12 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = 0, 0, 0, 0
 		s.DiskStallShare, s.DiskStallEvery, s.DiskStallMax = 0, 0, 0
 		s.EIOLatency, s.NoSpaceLatency = 0, 0
+		s.CorruptEvery = 0
 		v := strings.Replace(fmt.Sprintf("%+v", plain(s)), " DiskUnorderedDirs:false", "", 1)
 		v = strings.Replace(v, " MetaErrProb:0 MetaNoSpaceProb:0 DirSyncErrProb:0 CloseErrProb:0", "", 1)
 		v = strings.Replace(v, " DiskStallShare:0 DiskStallEvery:0s DiskStallMax:0s", "", 1)
 		v = strings.Replace(v, " EIOLatency:0s NoSpaceLatency:0s", "", 1)
+		v = strings.Replace(v, " CorruptEvery:0s", "", 1)
 		fmt.Fprintf(h, "%s\n", strings.Replace(v, " GOMAXPROCS:0 NumCPU:0}", "}", 1))
 	}
 	if got := h.Sum64(); got != 0xd4c3661158cb7cc0 {

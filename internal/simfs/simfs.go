@@ -85,9 +85,15 @@
 //     descriptor whatever it returns. These draw from a stream of their
 //     own.
 //
+// Silent corruption (Corrupt, called by the runner only with
+// Faults.Corrupt): a byte of a file flips (bit rot), or one of its pages
+// holds another page's content (a write that landed at the wrong
+// offset), in what reads see and what survives a crash alike, with no
+// error.
+//
 // Modes and times (Chmod, Chtimes) are durable at once. Not modelled: a
 // lost chmod, a failed fsync's pages being evicted (so reads return the
-// old data), bit rot, misdirected writes.
+// old data).
 //
 // Verified:
 //   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
@@ -124,6 +130,11 @@
 //   - [open-files] OpenFiles lists exactly the handles opened and not
 //     yet closed (a Close that fails still closes), each by the name it
 //     was opened with, and none after a crash or a kill.
+//   - [corrupt] Corrupt changes one file and nothing else: one byte
+//     flipped, or one page replaced by another page of the same file, in
+//     its live and durable content alike, keeping its size; it returns
+//     what it did; it draws from a stream of its own, so a disk that is
+//     never corrupted crashes as before.
 //   - [mounts] With a Mux, every operation on a name at or under a
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
@@ -233,6 +244,7 @@ type FS struct {
 	holes   *rand.Rand // hole decisions only ([holes-own-stream])
 	dirs    *rand.Rand // unordered directory changes' decisions only
 	meta    *rand.Rand // directory operation, directory Sync and Close errors only
+	corrupt *rand.Rand // Corrupt's choices only
 	root    *inode
 	gen     int // incremented by each crash; older handles are stale
 	nextIno int
@@ -250,6 +262,8 @@ type FS struct {
 	// OnHoles, if set, is told after a crash that left a file with holes
 	// (for coverage).
 	OnHoles func()
+	// OnCorrupt, if set, is told of each Corrupt.
+	OnCorrupt func(Corruption)
 	// OnDirsUnordered, if set, is told after a crash that kept a directory
 	// change and dropped an earlier one (UnorderedDirs; for coverage).
 	OnDirsUnordered func()
@@ -267,6 +281,85 @@ type FS struct {
 	stallUntil time.Duration
 	// open: the handles opened and not closed, since the last crash.
 	open map[*file]struct{}
+}
+
+// Corruption is what Corrupt did: the file (by a name it has in the
+// tree), the kind ("bit flip" or "misdirected write"), and the offset
+// changed (for a misdirected write, the page overwritten, From the page
+// whose content it now holds).
+type Corruption struct {
+	File      string
+	Kind      string
+	Off, From int64
+	Size      int // bytes changed
+}
+
+// Corrupt corrupts one regular file holding data, chosen from the disk's
+// corrupt stream: a byte flips, or one page takes another page's content
+// (a misdirected write), in reads and across crashes alike ([corrupt]).
+// ok is false if no file has two bytes of data. OnCorrupt, if set, is
+// told.
+func (f *FS) Corrupt() (c Corruption, ok bool) {
+	type cand struct {
+		name string
+		ino  *inode
+	}
+	var files []cand
+	seen := map[*inode]bool{}
+	var walk func(d *inode, prefix string)
+	walk = func(d *inode, prefix string) {
+		for _, name := range slices.Sorted(maps.Keys(d.liveDents)) {
+			ino := d.liveDents[name]
+			p := path.Join(prefix, name)
+			if ino.dir {
+				walk(ino, p)
+			} else if !seen[ino] && len(ino.live) >= 2 {
+				seen[ino] = true
+				files = append(files, cand{p, ino})
+			}
+		}
+	}
+	walk(f.root, f.outer("/"))
+	if len(files) == 0 {
+		return Corruption{}, false
+	}
+	x := files[f.corrupt.IntN(len(files))]
+	ps := f.opts.PageSize
+	if ps <= 0 {
+		ps = 4096
+	}
+	n := len(x.ino.live)
+	pages := (n + ps - 1) / ps
+	if pages >= 2 && f.corrupt.IntN(2) == 0 {
+		to, from := f.corrupt.IntN(pages), f.corrupt.IntN(pages-1)
+		if from >= to {
+			from++
+		}
+		src := make([]byte, ps)
+		copy(src, x.ino.live[from*ps:min((from+1)*ps, n)])
+		size := min(ps, n-to*ps)
+		apply := func(b []byte) {
+			if to*ps < len(b) {
+				copy(b[to*ps:min(to*ps+size, len(b))], src)
+			}
+		}
+		apply(x.ino.live)
+		apply(x.ino.durable)
+		c = Corruption{File: x.name, Kind: "misdirected write", Off: int64(to * ps), From: int64(from * ps), Size: size}
+	} else {
+		off := f.corrupt.IntN(n)
+		bit := byte(1) << f.corrupt.IntN(8)
+		x.ino.live[off] ^= bit
+		if off < len(x.ino.durable) {
+			x.ino.durable[off] ^= bit
+		}
+		c = Corruption{File: x.name, Kind: "bit flip", Off: int64(off), Size: 1}
+	}
+	f.s.Logf("disk of %s: silent corruption of %s: %s at %d (%d bytes)", f.m.Name, c.File, c.Kind, c.Off, c.Size)
+	if f.OnCorrupt != nil {
+		f.OnCorrupt(c)
+	}
+	return c, true
 }
 
 // OpenFiles lists the names of the files and directories open on the
@@ -352,7 +445,7 @@ func New(s *sched.Scheduler, m *sched.Machine, opts Options) *FS {
 		label += "@" + path.Clean(opts.Dir) // a mounted disk: streams of its own
 	}
 	f := &FS{opts: opts, s: s, m: m, rng: s.Rand(label), holes: s.Rand(label + "/holes"),
-		dirs: s.Rand(label + "/dirs"), meta: s.Rand(label + "/meta")}
+		dirs: s.Rand(label + "/dirs"), meta: s.Rand(label + "/meta"), corrupt: s.Rand(label + "/corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	m.OnCrash(f.crash)
 	return f
