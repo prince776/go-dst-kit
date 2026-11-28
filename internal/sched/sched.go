@@ -1223,6 +1223,10 @@ func (h *eventHeap) Pop() any {
 // Done reports whether the task has returned.
 func (t *Task) Done() bool { return t.state == finished }
 
+// Killed reports whether its machine's crash or kill ended t (it stays
+// parked, not finished, until Shutdown releases its goroutine).
+func (t *Task) Killed() bool { return t.killed }
+
 // Choose returns a seeded choice in [0, n), for nondeterminism the World
 // resolves (which ready select arm runs).
 func (s *Scheduler) Choose(n int) int { return s.rng.IntN(n) }
