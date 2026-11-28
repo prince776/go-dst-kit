@@ -6,6 +6,9 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+
+	"golang.org/x/tools/go/ast/astutil"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -168,12 +171,14 @@ const (
 	fallbackMarker = "__dstWorldFallback"
 	fillMarker     = "__dstWorldFill"
 	fieldMarker    = "__dstWorldField"
+	noElseMarker   = "__dstNoElse"
 )
 
 var (
 	paramRE     = regexp.MustCompile(`(?m)^(\t+)` + paramMarker + ` \*dst\.World, `)
 	paramOpenRE = regexp.MustCompile(`\(` + paramMarker + ` \*dst\.World,\n(\t+)`)
 	fieldRE     = regexp.MustCompile(`(?m)^(\t+)` + fieldMarker + `(\w+)\s+\*dst\.World\n`)
+	noElseRE    = regexp.MustCompile(`\} else \{\n\t*` + noElseMarker + `\(\)\n\t*\}`)
 	fallbackRE  = regexp.MustCompile(`(?m)^(\t+)` + fallbackMarker + `\((.*)\)\n`)
 	fillRE      = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
 )
@@ -184,6 +189,7 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = paramRE.ReplaceAll(src, []byte("${1}w *dst.World,\n${1}"))
 	src = paramOpenRE.ReplaceAll(src, []byte("(\n${1}w *dst.World,\n${1}"))
 	src = bytes.ReplaceAll(src, []byte(paramMarker), []byte("w"))
+	src = noElseRE.ReplaceAll(src, []byte("}"))
 	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the real World.\n${1}${2} *dst.World\n"))
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := ${2}\n${1}if w == nil {\n${1}\tw = realworld.Default()\n${1}}\n\n"))
 	for {
@@ -367,3 +373,158 @@ func isWorld(t types.Type) bool {
 	n, ok := p.Elem().(*types.Named)
 	return ok && n.Obj().Name() == "World" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == dstPath
 }
+
+// paramWorld is the World a function without a -world receiver gets from
+// a parameter of a -world type (newStream(session *Session) with
+// 'Session=$.world': session.world), or "".
+func (m *migrator) paramWorld(fd *ast.FuncDecl) string {
+	for _, f := range fd.Type.Params.List {
+		t := m.info.TypeOf(f.Type)
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		n, ok := t.(*types.Named)
+		if !ok || n.Obj().Pkg() != m.pkg {
+			continue
+		}
+		if tmpl, ok := m.worlds[n.Obj().Name()]; ok {
+			for _, name := range f.Names {
+				if name.Name != "_" {
+					return strings.ReplaceAll(tmpl, "$", name.Name)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// trySelect rewrites a select of one send or receive and a default (a
+// send or receive that doesn't wait) as TrySend or TryRecv, which need no
+// World: `select { case ch <- v: A; default: B }` is `if ch.TrySend(v)
+// { A } else { B }`. It reports whether it did; a select it can't
+// rewrite exactly (a break in it, a labeled select, an assignment
+// receive) is left to the planner.
+func (m *migrator) trySelect(c *astutil.Cursor, s *ast.SelectStmt) bool {
+	if len(s.Body.List) != 2 {
+		return false
+	}
+	if _, labeled := c.Parent().(*ast.LabeledStmt); labeled {
+		return false
+	}
+	var comm, def *ast.CommClause
+	for _, st := range s.Body.List {
+		cl := st.(*ast.CommClause)
+		if cl.Comm == nil {
+			def = cl
+		} else {
+			comm = cl
+		}
+	}
+	if comm == nil || def == nil || breaks(comm.Body) || breaks(def.Body) {
+		return false
+	}
+	at := s.Select
+	var cond ast.Expr
+	var init ast.Stmt
+	switch x := comm.Comm.(type) {
+	case *ast.SendStmt:
+		if !m.isChan(x.Chan) {
+			return false
+		}
+		moveTo(x, at)
+		cond = placedCall(x.Chan, "TrySend", at, x.Value)
+	case *ast.ExprStmt:
+		u, ok := x.X.(*ast.UnaryExpr)
+		if !ok || !m.isChan(u.X) || m.ctxDone(u.X) != "" {
+			return false
+		}
+		moveTo(x, at)
+		cond = placedCall(u.X, "TryRecv", at)
+		if len(comm.Body) > 0 || len(def.Body) > 0 {
+			init = &ast.AssignStmt{Lhs: []ast.Expr{placedIdent("_", at), placedIdent("_", at), placedIdent("got", at)}, Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{cond}}
+			cond = placedIdent("got", at)
+		}
+	case *ast.AssignStmt:
+		u, ok := x.Rhs[0].(*ast.UnaryExpr)
+		if x.Tok != token.DEFINE || !ok || !m.isChan(u.X) || m.ctxDone(u.X) != "" {
+			return false
+		}
+		moveTo(x, at)
+		lhs := append([]ast.Expr{}, x.Lhs...)
+		if len(lhs) == 1 {
+			lhs = append(lhs, placedIdent("_", at))
+		}
+		init = &ast.AssignStmt{Lhs: append(lhs, placedIdent("got", at)), Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{placedCall(u.X, "TryRecv", at)}}
+		cond = placedIdent("got", at)
+	default:
+		return false
+	}
+	if init == nil && len(comm.Body) == 0 && len(def.Body) == 0 {
+		// One statement where the select was: it ends on the select's
+		// last line, so no blank line opens after it.
+		cond.(*ast.CallExpr).Rparen = s.Body.Rbrace
+		m.replace(c, &ast.ExprStmt{X: cond})
+		m.changes++
+		return true
+	}
+	// The if starts on the select's line, and its blocks end where the
+	// clauses did, so the lines between statements stay as they were.
+	ifs := &ast.IfStmt{If: at, Init: init, Cond: cond, Body: &ast.BlockStmt{Lbrace: comm.Colon, List: comm.Body, Rbrace: def.Case}}
+	elseBody := def.Body
+	if len(elseBody) == 0 {
+		// An else holding a marker spliceWorld deletes: the if's closing
+		// brace then sits on the select's last line.
+		elseBody = []ast.Stmt{&ast.ExprStmt{X: &ast.CallExpr{Fun: placedIdent(noElseMarker, def.Colon), Lparen: def.Colon, Rparen: def.Colon}}}
+	}
+	ifs.Else = &ast.BlockStmt{Lbrace: def.Colon, List: elseBody, Rbrace: s.Body.Rbrace}
+	m.replace(c, ifs)
+	m.changes++
+	return true
+}
+
+// moveTo puts every position in n at at: the moved case's expressions,
+// printed on the select's line.
+func moveTo(n ast.Node, at token.Pos) {
+	posType := reflect.TypeOf(token.Pos(0))
+	ast.Inspect(n, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		v := reflect.ValueOf(n)
+		if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
+			return true
+		}
+		v = v.Elem()
+		for i := range v.NumField() {
+			if f := v.Field(i); f.Type() == posType && f.CanSet() {
+				f.SetInt(int64(at))
+			}
+		}
+		return true
+	})
+}
+
+// breaks reports whether stmts hold a break that would leave the select
+// they are in.
+func breaks(stmts []ast.Stmt) bool {
+	found := false
+	for _, st := range stmts {
+		ast.Inspect(st, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.FuncLit:
+				return false
+			case *ast.BranchStmt:
+				found = found || n.Tok == token.BREAK
+			}
+			return !found
+		})
+	}
+	return found
+}
+
+// placedCall is x.method(args), positioned at at.
+func placedCall(x ast.Expr, method string, at token.Pos, args ...ast.Expr) *ast.CallExpr {
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: x, Sel: placedIdent(method, at)}, Lparen: at, Args: args, Rparen: at}
+}
+
+func placedIdent(name string, at token.Pos) *ast.Ident { return &ast.Ident{Name: name, NamePos: at} }

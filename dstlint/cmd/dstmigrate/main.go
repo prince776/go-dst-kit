@@ -574,7 +574,9 @@ func (m *migrator) file(f *ast.File) bool {
 		case m.worldParam(fd):
 			m.world = "w"
 		default:
-			if from := m.configParam(fd); from != "" && !m.declaresW(fd) {
+			if from := m.paramWorld(fd); from != "" {
+				m.world = from
+			} else if from := m.configParam(fd); from != "" && !m.declaresW(fd) {
 				m.world, fallback = "w", from
 			}
 		}
@@ -757,6 +759,9 @@ func (m *migrator) decl(d ast.Node) {
 				}
 			}
 		case *ast.SelectStmt:
+			if m.trySelect(c, n) {
+				break
+			}
 			m.plans = append(m.plans, m.planSelect(n))
 			m.changes++
 		case *ast.SendStmt:

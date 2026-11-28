@@ -615,3 +615,32 @@ func TestMigrateProcs(t *testing.T) {
 		t.Errorf("no warning for the set:\n%s", stderr)
 	}
 }
+
+// A function without a receiver given a -world type takes that
+// parameter's World; a select of one send or receive and a default
+// becomes TrySend or TryRecv (no World needed), but not when a break
+// would change meaning or the case is ctx.Done. The result builds.
+// Fails if newStream's channels don't use session.world, a simple
+// select stays a dst.Select (or wants a World), or the break and
+// ctx.Done selects are rewritten.
+func TestMigrateTrySelect(t *testing.T) {
+	got, _ := migrateSample(t, "tryselect", "Session=$.world,Stream=$.session.world")
+	for _, want := range []string{
+		"notify: dst.MakeChan[struct{}](session.world, 1)",
+		"func asyncSendErr(ch dst.Chan[error], err error) {\n\tch.TrySend(err)\n}",
+		"\tif s.notify.TrySend(struct{}{}) {\n\t\treturn true\n\t} else {\n\t\treturn false\n\t}",
+		"func (s *Stream) drain() {\n\ts.notify.TryRecv()\n}",
+		"\tif v, ok, got := s.data.TryRecv(); got {\n\t\treturn v, ok\n\t}",
+		"dst.OnDone(ctx,",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "dst.Select(") != 2 {
+		t.Errorf("want dst.Select only for the select with a break and the ctx.Done one:\n%s", got)
+	}
+	if strings.Contains(got, "__w") {
+		t.Errorf("a World left unknown:\n%s", got)
+	}
+}

@@ -1,0 +1,77 @@
+package p
+
+import (
+	"context"
+)
+
+type Session struct {
+	world *dst.World
+	ch    chan error
+}
+
+type Stream struct {
+	session *Session
+	notify  chan struct{}
+	data    chan int
+}
+
+// newStream has no receiver: its World is its Session parameter's.
+func newStream(session *Session) *Stream {
+	return &Stream{session: session, notify: make(chan struct{}, 1), data: make(chan int, 1)}
+}
+
+func asyncSendErr(ch chan error, err error) {
+	select {
+	case ch <- err:
+	default:
+	}
+}
+
+func (s *Stream) poke() bool {
+	select {
+	case s.notify <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Stream) drain() {
+	select {
+	case <-s.notify:
+	default:
+	}
+}
+
+func (s *Stream) take() (int, bool) {
+	select {
+	case v, ok := <-s.data:
+		return v, ok
+	default:
+	}
+	return 0, false
+}
+
+func (s *Stream) spin(ctx context.Context) int {
+	n := 0
+	for {
+		select {
+		case <-s.notify:
+			n++
+			if n > 3 {
+				break // leaves the select, not the loop: stays a dst.Select
+			}
+		default:
+			return n
+		}
+	}
+}
+
+func (s *Stream) done(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
