@@ -19,7 +19,7 @@ const (
 
 // noteSite records where t hands off (Park, Yield).
 func (s *Scheduler) noteSite(t *Task) {
-	if !s.opts.Pairs {
+	if !s.opts.Pairs && !s.opts.RecordSteps {
 		return
 	}
 	t.site = callerSite()
@@ -94,7 +94,10 @@ func siteAt(pc uintptr) uint64 {
 	for {
 		f, more := frames.Next()
 		if f.Function != "" && !isLibrary(f.Function) {
-			return hashSite(f.Function + ":" + strconv.Itoa(f.Line))
+			name := f.Function + ":" + strconv.Itoa(f.Line)
+			h := hashSite(name)
+			siteNames.Store(h, name)
+			return h
 		}
 		if !more {
 			return 0
@@ -112,8 +115,13 @@ func startSite(name string) uint64 {
 	if i := strings.IndexByte(name, '/'); i >= 0 && !strings.Contains(name[:i], ".") {
 		name = name[i+1:]
 	}
-	return hashSite("go " + name)
+	h := hashSite("go " + name)
+	siteNames.Store(h, "go "+name)
+	return h
 }
+
+// siteNames maps a site to its function and line (SiteName).
+var siteNames sync.Map
 
 func hashSite(s string) uint64 {
 	h := fnv.New64a()

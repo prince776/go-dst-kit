@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -131,8 +132,12 @@ func TestFindsDeadlock(t *testing.T) {
 }
 
 // Verifies: [nondeterminism-reported]
-// Fails if: behaviour decided by map order isn't reported.
+// Fails if: behaviour decided by map order isn't reported, or the report
+// doesn't name the first differing step and the code that ran before it
+// (the map-ranging goroutine and its Sleep's line).
 func TestNondeterminismReported(t *testing.T) {
+	_, _, line, _ := runtime.Caller(0)
+	sleepLine := fmt.Sprintf("%d", line+5) // the w.Sleep below
 	leaky := func(h *dsttest.Harness) {
 		h.Go(func(w *dst.World) {
 			for k := range map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true} {
@@ -144,6 +149,20 @@ func TestNondeterminismReported(t *testing.T) {
 	if len(rep.Nondeterministic) == 0 {
 		t.Fatal("map-order nondeterminism wasn't reported")
 	}
+	located := 0
+	for _, d := range rep.Nondeterministic {
+		if d.At == "" {
+			continue
+		}
+		located++
+		if !strings.Contains(d.At, "first difference at step") || !strings.Contains(d.At, "TestNondeterminismReported.func1.1:"+sleepLine) {
+			t.Errorf("the report doesn't name the step and the Sleep at line %s:\n%v", sleepLine, d)
+		}
+	}
+	if located == 0 {
+		t.Errorf("no divergence was located to a step: %v", rep.Nondeterministic[0])
+	}
+	t.Logf("%v", rep.Nondeterministic[0])
 	// Negative: deterministic code isn't.
 	det := func(h *dsttest.Harness) {
 		h.Go(func(w *dst.World) { w.Sleep(time.Millisecond) })

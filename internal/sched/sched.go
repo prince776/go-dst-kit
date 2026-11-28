@@ -99,6 +99,38 @@ type Options struct {
 	// Pairs records interleaving pairs (see FirstPairs). It costs a stack
 	// walk at each scheduling point, so it is off unless exploring.
 	Pairs bool
+	// RecordSteps records every step (StepLog): the fingerprint after it,
+	// the task it ran and the code sites around it. Like Pairs it costs a
+	// stack walk per scheduling point and changes no decision; it is for
+	// locating where two runs of a seed diverge.
+	RecordSteps bool
+}
+
+// StepRecord is one step of a run (Options.RecordSteps): the fingerprint
+// after it, when it ran, the task it ran, the site that task resumed at,
+// and the site where the task before it handed off (what ran between the
+// two steps is the code from that task's resume site to that handoff).
+type StepRecord struct {
+	Hash    uint64
+	Now     time.Duration
+	Task    string
+	Resume  uint64
+	Handoff uint64
+}
+
+// SiteName is the function and line a site (StepRecord.Resume, Handoff)
+// stands for, "go f" for a task's start, or "" if unknown.
+func SiteName(site uint64) string {
+	switch site {
+	case siteFinished:
+		return "(returned)"
+	case siteLibrary:
+		return "(inside go-dst-kit)"
+	}
+	if v, ok := siteNames.Load(site); ok {
+		return v.(string)
+	}
+	return ""
 }
 
 // Fork is a point where a run continues with fresh randomness: just after
@@ -141,6 +173,7 @@ type Scheduler struct {
 	marks        map[string]int    // Mark counts
 	firstAt      map[string]uint64 // the step of each marker's first Mark
 	pairs        map[uint64]uint64 // interleaving pair -> the step it first ran
+	stepLog      []StepRecord      // every step, with Options.RecordSteps
 	lastSite     uint64            // the site the last task handed off at
 	now          time.Duration
 	events       eventHeap
@@ -570,6 +603,9 @@ func (s *Scheduler) Steps() uint64 { return s.steps }
 // Fingerprint is a hash of every scheduling decision, timer and traced
 // value so far.
 func (s *Scheduler) Fingerprint() uint64 { return s.hash }
+
+// StepLog is every step so far, with Options.RecordSteps (else nil).
+func (s *Scheduler) StepLog() []StepRecord { return s.stepLog }
 
 // Checkpoints are the fingerprints recorded every CheckpointEvery steps.
 func (s *Scheduler) Checkpoints() []uint64 { return s.checks }
@@ -1075,13 +1111,18 @@ func (s *Scheduler) Run(done func() bool) error {
 			s.Trace(uint64(t.ID))
 			s.steps++
 			t.steps++
-			if s.opts.Pairs {
+			if s.opts.Pairs || s.opts.RecordSteps {
 				if t.site == 0 {
 					t.site = startSite(t.Name)
 				}
+			}
+			if s.opts.Pairs {
 				if p := pairKey(s.lastSite, t.site); s.pairs[p] == 0 {
 					s.pairs[p] = s.steps
 				}
+			}
+			if s.opts.RecordSteps {
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.Name, Resume: t.site, Handoff: s.lastSite})
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)

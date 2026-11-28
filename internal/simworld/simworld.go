@@ -63,6 +63,8 @@ type Options struct {
 	Forks []sched.Fork
 	// Pairs records interleaving pairs (sched.Options.Pairs).
 	Pairs bool
+	// RecordSteps records every step (sched.Options.RecordSteps).
+	RecordSteps bool
 	// Start is what clocks read at the start of the run (zero: Epoch).
 	Start    time.Time
 	Seed     uint64
@@ -129,7 +131,7 @@ func New(opts Options) *Sim {
 	s := &Sim{
 		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, Logf: opts.Logf,
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
-			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs}),
+			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps}),
 		machines: map[string]*Machine{},
 	}
 	s.start = Epoch

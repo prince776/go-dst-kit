@@ -37,7 +37,10 @@
 //     replayed.
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the
 //     seed is reported as nondeterministic, with the step where runs
-//     diverge.
+//     diverge: to the nearest checkpoint, and, when reruns that record
+//     every step differ (Divergence.At), to the step, with each run's
+//     goroutine there and the code that ran just before it (the goroutine,
+//     the site it resumed at and the site it handed off at).
 //   - [always-checked] An Always invariant that breaks at any step fails
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every machine is running and
@@ -412,6 +415,9 @@ type Options struct {
 	ExploreBy string
 	// recordPairs makes runs record interleaving pairs (set by Explore).
 	recordPairs bool
+	// recordSteps makes runs record every step (Result.stepLog), to locate
+	// a divergence (pinpoint).
+	recordSteps bool
 	// Corpus is the directory of saved failing paths, replayed by Run
 	// before it sweeps (default testdata/dst, one directory per test).
 	Corpus string
@@ -1653,7 +1659,8 @@ type Result struct {
 	// class's turn that found a target, or a strike; Path.Drop's left
 	// out): what Shrink makes smaller.
 	FaultEvents int
-	faults      []faultEvent // the events injected, in order
+	faults      []faultEvent       // the events injected, in order
+	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
 }
 
 // faultEvent is one fault the nemesis injected: its number (as Path.Drop
@@ -1693,18 +1700,19 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	netOpts := swarm.net()
 	netOpts.Note = func(event string) { h.Sometimes(event) }
 	h.sim = simworld.New(simworld.Options{
-		Seed:       seed,
-		Logf:       logf,
-		MaxTime:    opts.FaultPhase + opts.RecoveryPhase + time.Hour,
-		MaxSteps:   opts.MaxSteps,
-		Net:        netOpts,
-		PCTDepth:   swarm.PCTDepth,
-		PCTHorizon: swarm.PCTHorizon,
-		Start:      swarm.Start,
-		Procs:      swarm.GOMAXPROCS,
-		CPUs:       swarm.NumCPU,
-		Forks:      path.schedForks(),
-		Pairs:      opts.recordPairs,
+		Seed:        seed,
+		Logf:        logf,
+		MaxTime:     opts.FaultPhase + opts.RecoveryPhase + time.Hour,
+		MaxSteps:    opts.MaxSteps,
+		Net:         netOpts,
+		PCTDepth:    swarm.PCTDepth,
+		PCTHorizon:  swarm.PCTHorizon,
+		Start:       swarm.Start,
+		Procs:       swarm.GOMAXPROCS,
+		CPUs:        swarm.NumCPU,
+		Forks:       path.schedForks(),
+		Pairs:       opts.recordPairs,
+		RecordSteps: opts.recordSteps,
 		AfterStep: func() error {
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
@@ -1796,7 +1804,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), faults: h.faultsDone}
+		FaultEvents: len(h.faultsDone), faults: h.faultsDone, stepLog: h.sim.S.StepLog()}
 }
 
 // unfinished reports workload goroutines (and goroutines they started)
@@ -2387,10 +2395,63 @@ type Divergence struct {
 	// Step is roughly where the runs diverged (to the nearest checkpoint).
 	Step uint64
 	A, B string // each run's outcome
+	// At is where they first differed, to the step, when the seed's runs
+	// were rerun recording every step and two of them differed: the step,
+	// and in each run the goroutine it ran and the code that ran just
+	// before it (one goroutine, from the site it resumed at to the site it
+	// handed off at). Empty if the reruns all agreed.
+	At string
 }
 
 func (d Divergence) String() string {
-	return fmt.Sprintf("seed %d is nondeterministic: runs diverged by step ~%d (%s vs %s). Something outside the World decides behaviour: a raw goroutine, time.Now, math/rand, map iteration order, or a pointer used as a key.", d.Seed, d.Step, d.A, d.B)
+	at := ""
+	if d.At != "" {
+		at = "\n" + d.At
+	}
+	return fmt.Sprintf("seed %d is nondeterministic: runs diverged by step ~%d (%s vs %s). Something outside the World decides behaviour: a raw goroutine, time.Now, math/rand, map iteration order, or a pointer used as a key.%s", d.Seed, d.Step, d.A, d.B, at)
+}
+
+// pinpoint reruns a nondeterministic path recording every step, up to
+// tries times, and describes the first step where two of the runs
+// differ ("" if they all agreed).
+func pinpoint(p Path, opts Options, setup func(h *Harness), tries int) string {
+	opts.recordSteps = true
+	first := runPath(p, opts, setup, nil)
+	for range tries - 1 {
+		r := runPath(p, opts, setup, nil)
+		if r.Fingerprint != first.Fingerprint || outcome(r) != outcome(first) {
+			return firstDifference(first.stepLog, r.stepLog)
+		}
+	}
+	return ""
+}
+
+// firstDifference describes the first step at which two step logs differ.
+func firstDifference(a, b []sched.StepRecord) string {
+	n := min(len(a), len(b))
+	i := 0
+	for i < n && a[i].Hash == b[i].Hash {
+		i++
+	}
+	if i == n {
+		return fmt.Sprintf("  the runs agree for %d steps; one then ends (%d vs %d steps)", n, len(a), len(b))
+	}
+	side := func(name string, l []sched.StepRecord) string {
+		r := l[i]
+		prev := "the run's start"
+		if i > 0 {
+			prev = fmt.Sprintf("%s, from %s to %s", l[i-1].Task, siteOr(l[i-1].Resume), siteOr(r.Handoff))
+		}
+		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, r.Now, r.Task, siteOr(r.Resume), prev)
+	}
+	return fmt.Sprintf("  first difference at step %d (the code just before it decided something the seed didn't):\n%s\n%s", i+1, side("A", a), side("B", b))
+}
+
+func siteOr(site uint64) string {
+	if n := sched.SiteName(site); n != "" {
+		return n
+	}
+	return fmt.Sprintf("site %x", site)
 }
 
 func outcome(r Result) string {
@@ -2459,7 +2520,10 @@ func runAll(paths []Path, opts Options, setup func(h *Harness), checks int) ([]R
 				r := runPath(paths[i], opts, setup, nil)
 				r.Wall = time.Since(t0)
 				if r.Err != nil || checked {
-					divs[i] = compare(r, runPath(paths[i], opts, setup, nil))
+					if d := compare(r, runPath(paths[i], opts, setup, nil)); d != nil {
+						d.At = pinpoint(paths[i], opts, setup, 4)
+						divs[i] = d
+					}
 				}
 				results[i] = r
 				if r.Err != nil && !opts.KeepGoing {
