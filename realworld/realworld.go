@@ -16,6 +16,11 @@
 //     the *os.File itself. With a Dir, names are relative to it and
 //     checked as a simulated disk checks them, so both reject the same
 //     names.
+//   - [devices-plug-in] Options.FS and Options.Net, if set, are the
+//     World's filesystem and network, exactly: every w.FS() and w.Net()
+//     call reaches them and nothing else, and nothing of the os or net
+//     packages is used for them. Nil, they are the os package's and the
+//     net package's, as with no Options at all; Dir with FS panics.
 //   - [default-is-one] Default returns one World every time, from any
 //     goroutine: New(Options{}) (the os filesystem, no root), and the
 //     World dst.Current gives a goroutine no simulated World started, so
@@ -40,11 +45,31 @@ type Options struct {
 	// Empty, the production default, means no root at all: w.FS() is the
 	// os package, and every name reaches it as the program gave it.
 	Dir string
+	// FS, if set, is the World's filesystem instead of the os package's:
+	// an in-memory one, a wrapper adding encryption or metrics, a remote
+	// store. Every w.FS() call reaches it unchanged. Dir roots only the
+	// os filesystem, so setting both is a mistake: New panics.
+	FS dst.FS
+	// Net, if set, is the World's network instead of the net package's:
+	// a proxy, a test transport, an overlay. Every w.Net() call reaches it
+	// unchanged.
+	Net dst.Net
 }
 
-// New returns a real World.
+// New returns a real World. It panics if opts sets both Dir and FS.
 func New(opts Options) *dst.World {
-	return worldhook.NewWorld(worldhook.Spec{FS: newFS(opts.Dir), Net: osNet{}}).(*dst.World)
+	var fsys dst.FS = newFS(opts.Dir)
+	if opts.FS != nil {
+		if opts.Dir != "" {
+			panic("realworld: Options.Dir roots the os filesystem; it can't apply to Options.FS")
+		}
+		fsys = opts.FS
+	}
+	var network dst.Net = osNet{}
+	if opts.Net != nil {
+		network = opts.Net
+	}
+	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network}).(*dst.World)
 }
 
 // Default returns the process's real World: New(Options{}), made once,
