@@ -149,3 +149,39 @@ hours in 6 wall hours. Its `Always`/`Sometimes` assertions inspired
 | always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes`, `h.Expect` |
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
+| sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
+| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `dsttest.Shrink` |
+
+## Shrinking a failing run
+
+What others do, checked 2026-11-29, and where `dsttest.Shrink` stands.
+
+| Approach | What it minimizes | How |
+|---|---|---|
+| Delta debugging ([Zeller and Hildebrandt 2002](https://www.st.cs.uni-saarland.de/papers/tse2002/)) | any list of inputs | ddmin: try halves, then finer subsets, keeping any that still fail |
+| DEMi ([Scott et al., NSDI 2016](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/scott)) | a distributed execution: external events (starts, crash-restarts, client messages), then internal events (message deliveries), then message contents | ddmin over external events; each candidate is replayed on a schedule as close to the original as possible, matching each pending message to the original's by a fingerprint, then by type, and exploring nearby schedules with DPOR on a fixed budget; then internal deliveries are dropped. Up to 97% shorter executions on Raft (akka-raft) and Spark |
+| Hypothesis ([MacIver and Donaldson, ECOOP 2020](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2020.13)) | the sequence of every random choice the generator made | shortlex reduction of the choice sequence; a test case is reduced by regenerating it, so every reduced case is one the generator could have produced |
+| Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns from each with fresh fault patterns, and plots the bug's probability over time: the jumps are the moments that decided it. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
+| TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
+
+`dsttest.Shrink` is DEMi's first phase over the nemesis's fault events.
+It switches classes off, drops forks, drops fault events (ddmin, each
+dropped event keeping its turn and draws so the rest of the schedule stays
+put), and cuts the fault phase. On raft, rosedb and memberlist it finds
+which few events a failure needs but rarely shortens the run.
+
+What it lacks, from the table:
+- **DEMi's "stay close to the original" replay.** After a drop, a run
+  keeps its random draws but the system's response moves, and the
+  failure often changes or vanishes. Replaying the original's scheduling
+  decisions where they still apply (matching runnable goroutines by name
+  and code site, which the step log now records) is DEMi's answer.
+- **Internal events.** Nothing drops a message delivery or a scheduling
+  step; DEMi does.
+- **Shrinking the workload.** A test's client operations come from its
+  code, not a recorded sequence, so neither Hypothesis-style choice
+  reduction nor dropping operations applies yet.
+- **Localization.** Antithesis's analysis needs only forks from points
+  along a failing path and a failure rate at each, which `Explore`'s
+  forks already provide; the point-of-no-return measurements in raft's
+  and rosedb's write-ups did it by hand.
