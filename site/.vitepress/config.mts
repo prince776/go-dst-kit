@@ -4,6 +4,8 @@ export default defineConfig({
   title: 'go-dst-kit',
   description: 'Deterministic simulation testing for ordinary Go',
   base: process.env.SITE_BASE ?? '/',
+  // Local review only: lets the dev server answer through an ngrok tunnel.
+  vite: { server: { allowedHosts: ['.ngrok-free.app'] } },
   cleanUrls: true,
   lastUpdated: false,
   themeConfig: {
@@ -30,6 +32,7 @@ export default defineConfig({
           { text: 'Writing a simulation test', link: '/guides/writing-tests' },
           { text: 'Checks that mean something', link: '/guides/checks' },
           { text: 'Faking the services you call', link: '/guides/fakes' },
+          { text: 'Your own filesystem or network', link: '/guides/devices' },
           { text: 'Proving your checks work', link: '/guides/proving-checks' },
           { text: 'When a seed fails', link: '/guides/debugging' },
           { text: 'Finding rare bugs', link: '/guides/guided-exploration' },

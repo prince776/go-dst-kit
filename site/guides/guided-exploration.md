@@ -31,6 +31,25 @@ works](/internals/explorer). This page is about using it well.
 So run the sweep first, with the same setup. When it has gone quiet,
 spend the next budget on guided exploration.
 
+### What it can't reach
+
+Guidance makes rare states common. It can't make a rare *step* common.
+Three limits showed up on real systems:
+
+- **A state the workload caps.** On pebble, one bug needs 8,192 records
+  waiting in one log file, and the workload's largest memtable fills
+  first. No fork can climb past the workload's own limits; change the
+  workload instead.
+- **A trigger one event wide.** The same bug needs the queue at *exactly*
+  8,192 entries and a sync before the very next write; one more write and
+  it's gone. A progress quantity can climb to the edge, but nothing can
+  steer the last step, and arranging it would be planting the bug, not
+  finding it.
+- **A marker drowned out.** On pebble, a near-miss marker was reached in
+  38 runs and never forked from: about 100 markers and thousands of
+  interleaving pairs shared the same class, and the explorer spent its
+  forks elsewhere. Make markers few and meaningful.
+
 ## What it steers by
 
 A fork starts from a **feature** a run reached that few runs have. The

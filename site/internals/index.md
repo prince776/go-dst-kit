@@ -11,22 +11,22 @@ failure reports and the limits make sense.
  ┌──────────────────────────────────────────────────────────────────────┐
  │ your code: goroutines, channels, files, sockets, through *dst.World  │
  └──────────────────────────────┬───────────────────────────────────────┘
-                                │ the dst API (one interface, two Worlds)
+                                │ the dst API: World (closed), FS and Net (interfaces)
               ┌─────────────────┴──────────────────┐
               ▼                                    ▼
-   ┌─────────────────────┐            ┌──────────────────────────────────┐
-   │ realworld           │            │ simulated World (internal/)      │
-   │ the standard library│            │  sched  : one goroutine at a     │
-   │ behind one branch   │            │           time, seeded, virtual  │
-   │                     │            │           time, machines         │
-   │                     │            │  simfs  : a disk that loses,     │
-   │                     │            │           tears, fills, errors   │
-   │                     │            │  simnet : TCP-like streams, UDP, │
-   │                     │            │           partitions, latency    │
-   │                     │            │  points : fault points, Buggify  │
-   └─────────────────────┘            └───────────────┬──────────────────┘
-        production                                    │ driven by
-                                     ┌────────────────┴─────────────────┐
+   ┌──────────────────────┐          ┌──────────────────────────────────┐
+   │ realworld            │          │ simulated World                  │
+   │  the standard library│          │  internal/sched: one goroutine   │
+   │  behind one branch   │          │  at a time, seeded, virtual time,│
+   │  FS: os, or yours    │          │  machines                        │
+   │  Net: net, or yours  │          │                                  │
+   └──────────────────────┘          │  devices (package device):       │
+        production                   │   simdisk  ─┐ ours, built only   │
+                                     │   simnet   ─┘ on the public API; │
+                                     │   or yours  : wrap or replace    │
+                                     └───────────────┬──────────────────┘
+                                                     │ driven by
+                                     ┌───────────────┴──────────────────┐
                                      │ dsttest: the runner              │
                                      │  swarm   : per-seed fault rates  │
                                      │  nemesis : injects the faults    │
@@ -48,6 +48,20 @@ Worlds, so the simulated disk behaves like `os` for every live operation,
 and the simulated network like `net`. A simulation may only differ from
 reality in ways reality also allows: what survives a crash, how long
 things take, which goroutine runs first.
+
+## What's closed, and what's pluggable
+
+The scheduler, time, goroutines, channels, locks and randomness are
+closed: they're what makes a run a function of its seed, and they're the
+hot paths, where an interface call on every lock would cost production.
+
+The filesystem and the network are not special. `dst.FS` and `dst.Net`
+are interfaces, and the disk and network the simulation gives every
+machine are ordinary **devices**: `device/simdisk` and `device/simnet`,
+built only on the public `device` package, which a test enforces. A test
+can wrap them or replace them with its own, and production can use its
+own filesystem or network through `realworld.Options`. See [Bringing
+your own filesystem or network](/guides/devices).
 
 ## A run, start to finish
 

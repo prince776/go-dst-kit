@@ -23,6 +23,16 @@ Code is written once, against `*dst.World`, and doesn't know which kind
 it has. That's the whole trick, and the reason a migration is mostly
 mechanical.
 
+**What you can swap, and what you can't.** The World is a concrete type,
+not an interface: its scheduler, clock, goroutines, channels, locks and
+randomness are fixed, because they're what make a run replay. Its
+filesystem and network are interfaces (`dst.FS`, `dst.Net`), and you can
+bring your own, for production or for simulation ([Your own filesystem or
+network](/guides/devices)). And the services your code calls, a database
+or a payments API, aren't part of the World at all: they stay behind your
+own interfaces, and a test plugs in a fake that fails on cue ([Faking the
+services you call](/guides/fakes)).
+
 ## 2. Machines
 
 A simulation runs several **machines** in one process. A machine is a

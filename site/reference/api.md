@@ -12,6 +12,7 @@ full documentation of every identifier is on
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, machines, faults, checks, replay |
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
+| [`device`](#device-simulated-devices), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`experimental/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
 
@@ -52,13 +53,15 @@ variants, `AfterDone`.
 
 **Fault points:** `Call`, `Do`, `Inject`, `Errors`, `ErrInjected`.
 
-**Escape hatch:** `Current()` returns the calling goroutine's World. It's
-a last resort; see [Migrating](/guides/migrating#if-you-re-a-library).
+**Nil Worlds:** `Or(w)` is `w`, or when it's nil the World the code runs on,
+reported inside a simulation; see [Migrating](/guides/migrating#if-you-re-a-library).
+`Current()` returns the calling goroutine's World, a last resort.
 
 ## `realworld`
 
 `realworld.New(Options)` makes a real World: each call is the standard
-library behind one branch. `realworld.Default()` is one real World for the
+library behind one branch. `Options.FS` and `Options.Net` swap in your own
+filesystem or network ([Your own filesystem or network](/guides/devices)). `realworld.Default()` is one real World for the
 whole process, for libraries whose callers pass none.
 
 ## `dsttest`: the runner
@@ -90,16 +93,30 @@ whole process, for libraries whose callers pass none.
 **A Machine** (`*dsttest.Machine`): `Name`, `World`; `Crash`, `Kill`,
 `Restart`, `Pause`, `Resume`, `Lose`; `Dead`, `Killed`, `Paused`, `Lost`,
 `Slow`; `Downtime`, `Pauses`, `DiskStalls`, `Clock`; `Goroutines`,
-`Waiting`, `OpenFiles`. Machine options: `NeverCrash`, `Mount(dir)`.
+`Waiting`, `OpenFiles`. Machine options: `NeverCrash`, `Mount(dir)`, `WithDisk`, `WithMount`.
+`DefaultDisk` and `DefaultNetwork` are ours, with the seed's draws, for
+wrapping.
 
 **Configuration:** `Options` (seeds, faults, phases, exploration; see
 [Flags and options](/reference/flags)), `Faults` and `AllFaults`,
 `ClockOptions`, `Point` (fault-point overrides).
 
-**Results:** `Report`, `Result`, `Path` (with `ParsePath`), `Fork`,
+**Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path` (with `ParsePath`), `Fork`,
 `Divergence`, `Swarm`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`. `IsDeadlock` and `Signature` help classify
 failures.
+
+## `device`: simulated devices
+
+`Disk` (a `dst.FS` plus `Crash` and `StopFaults`) and `Network` (`Attach`,
+`Crash`, `Block`, `Heal`, `StopFaults`) are what a simulated filesystem or
+network implements. `Env` and `NetEnv` are what the simulation gives them:
+seeded streams, true time, wait queues, timers, the enabled fault classes,
+markers. Optional interfaces (`Filler`, `Staller`, `Corrupter`,
+`CutReporter`, `LinkReporter`, `Describer`, …) let the nemesis and the
+report reach a device. `simdisk.New(env, opts)` and `simnet.New(env, opts)`
+are ours; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
+implementation. See [Your own filesystem or network](/guides/devices).
 
 ## `check`: oracles
 

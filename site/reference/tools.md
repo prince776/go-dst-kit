@@ -51,10 +51,7 @@ The other flags:
   with
 
   ```go
-  w := conf.World
-  if w == nil {
-  	w = realworld.Default()
-  }
+  w := dst.Or(conf.World)
   ```
 
   and uses `w`. The field is added to the type if it hasn't one.

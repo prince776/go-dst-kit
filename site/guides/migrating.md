@@ -37,27 +37,41 @@ In tests, `dsttest` gives each simulated machine its own World.
 
 A library often can't change its constructors' signatures: callers you
 don't control call `yamux.Server(conn, cfg)` or `raft.NewRaft(conf, ...)`.
-Add a World field to the options the library already takes, and treat
-nil as the real World:
+Add a World field to the options the library already takes, and fall
+back with `dst.Or` when it's nil:
 
 ```go
 type Config struct {
 	// World is what the library waits, sleeps, locks and spawns with.
-	// Nil means the real World: plain goroutines, time and os.
+	// Nil means the World the code runs on (dst.Or): in production, the
+	// real World of plain goroutines, time and os.
 	World *dst.World
 }
 
-func (c *Config) world() *dst.World {
-	if c.World == nil {
-		return realworld.Default()
-	}
-	return c.World
-}
+func (c *Config) world() *dst.World { return dst.Or(c.World) }
 ```
 
 Every existing caller keeps working unchanged, and a simulation sets the
 field. Read the World once, in the constructor, and keep it: a World
 mustn't change under a running instance.
+
+In production, `dst.Or(nil)` is the real World. Inside a simulation it's
+the calling machine's World, so the code still runs simulated. But a nil
+World there usually means a field someone forgot to set, or one a later
+struct assignment wiped, so the sweep reports each place it happened
+once, as a warning:
+
+```text
+dsttest: warning: a nil World fell back to the simulated one at config.go:57
+(mylib.(*Config).world) in 50 of 50 seeds
+```
+
+::: warning Don't fall back to `realworld.Default()`
+`if w == nil { w = realworld.Default() }` looks equivalent, and in
+production it is. Inside a simulation it silently runs the *real* World
+under simulated code: real sleeps, real files, nondeterminism, and no
+report.
+:::
 
 ::: tip The last resort: `dst.Current()`
 Leaf code that no World can reach (a package-level helper with no owner)
