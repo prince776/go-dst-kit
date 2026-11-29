@@ -5,12 +5,16 @@ import (
 	"errors"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsthttp"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 
@@ -61,7 +65,9 @@ func (n *recNet) ListenPacket(network, address string) (net.PacketConn, error) {
 // Fails if: a World given Options.FS or Options.Net hands out anything
 // else from w.FS() or w.Net(), a call (directly or through dst's helpers)
 // doesn't reach the given one, or one reaches the os or net packages
-// instead (a file appearing outside the given FS, a socket opened); if a
+// instead (a file appearing outside the given FS, a socket opened), dst's
+// DialTimeout and dsthttp's Transport, Client, DefaultClient and
+// ListenAndServe included; if a
 // World with neither set isn't the plain os and net passthrough (an
 // absolute name reaching os as given, a real listener); or if Dir with FS
 // doesn't panic.
@@ -111,6 +117,55 @@ func TestDevicesPlugIn(t *testing.T) {
 		t.Errorf("the Net saw %q", got)
 	}
 
+	// The helpers with real-World fast paths: each reaches the given Net,
+	// and none opens a socket. A real listener counts any connection that
+	// gets past it (a helper dialing the operating system's network).
+	real, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer real.Close()
+	var leaked atomic.Int32
+	go func() {
+		for {
+			c, err := real.Accept()
+			if err != nil {
+				return
+			}
+			leaked.Add(1)
+			c.Close()
+		}
+	}()
+	addr := real.Addr().String()
+	n.calls = nil
+	if _, err := dst.DialTimeout(w, "tcp", addr, time.Second); !errors.Is(err, errRefused) {
+		t.Errorf("dst.DialTimeout: %v, want the given Net's refusal", err)
+	}
+	if _, err := dsthttp.Transport(w).RoundTrip(must(http.NewRequest("GET", "http://"+addr+"/", nil))); !errors.Is(err, errRefused) {
+		t.Errorf("dsthttp.Transport: %v, want the given Net's refusal", err)
+	}
+	if _, err := dsthttp.Client(w).Get("http://" + addr + "/"); !errors.Is(err, errRefused) {
+		t.Errorf("dsthttp.Client: %v, want the given Net's refusal", err)
+	}
+	dc := dsthttp.DefaultClient(w)
+	if dc == http.DefaultClient || dsthttp.DefaultClient(w) != dc {
+		t.Errorf("dsthttp.DefaultClient: http.DefaultClient, or not one client per World")
+	}
+	if _, err := dc.Get("http://" + addr + "/"); !errors.Is(err, errRefused) {
+		t.Errorf("dsthttp.DefaultClient: %v, want the given Net's refusal", err)
+	}
+	if err := dsthttp.ListenAndServe(w, addr, nil); !errors.Is(err, errRefused) { // addr is in use: the os would say so
+		t.Errorf("dsthttp.ListenAndServe: %v, want the given Net's refusal", err)
+	}
+	want := "dialctx tcp " + addr + "; dialctx tcp " + addr + "; dialctx tcp " + addr + "; dialctx tcp " + addr + "; listen tcp " + addr
+	if got := strings.Join(n.calls, "; "); got != want {
+		t.Errorf("the Net saw %q, want %q", got, want)
+	}
+	time.Sleep(50 * time.Millisecond) // a leaked dial would have been accepted by now
+	if k := leaked.Load(); k > 0 {
+		t.Errorf("%d connections reached the operating system's network", k)
+	}
+
 	// Only one given: the other is the default.
 	if w := realworld.New(realworld.Options{Net: n}); w.FS() == dst.FS(f) {
 		t.Error("a World given only Net has the other World's FS")
@@ -145,4 +200,11 @@ func TestDevicesPlugIn(t *testing.T) {
 		}()
 		realworld.New(realworld.Options{Dir: inner, FS: f})
 	}()
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

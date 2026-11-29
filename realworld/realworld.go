@@ -69,7 +69,7 @@ func New(opts Options) *dst.World {
 	if opts.Net != nil {
 		network = opts.Net
 	}
-	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network}).(*dst.World)
+	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network, OSNet: opts.Net == nil}).(*dst.World)
 }
 
 // Default returns the process's real World: New(Options{}), made once,

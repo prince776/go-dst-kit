@@ -196,10 +196,10 @@ func (p *pipe) writeCloseError() error {
 }
 
 // DialTimeout is net.DialTimeout for a World: a Dial through w's network
-// that gives up after timeout (by the World's clock). In the real World it
-// is net.DialTimeout.
+// that gives up after timeout (by the World's clock). In the real World
+// with the operating system's network it is net.DialTimeout.
 func DialTimeout(w *World, network, address string, timeout time.Duration) (net.Conn, error) {
-	if w.s == nil {
+	if w.osNet {
 		return net.DialTimeout(network, address, timeout)
 	}
 	ctx, cancel := WithTimeout(w, context.Background(), timeout)

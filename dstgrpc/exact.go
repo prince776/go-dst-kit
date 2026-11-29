@@ -97,6 +97,9 @@ func ChainStreamInterceptorOption(is ...grpc.StreamServerInterceptor) grpc.Serve
 // transport.
 func NewClientExact(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn, error) {
 	if !w.Simulated() {
+		if t, dial, ok := ownNet(w, target); ok { // a network of the program's own: dial through it
+			target, opts = t, append(opts[:len(opts):len(opts)], dial)
+		}
 		cc, err := grpc.NewClient(target, opts...)
 		if err != nil {
 			return nil, err // not a typed-nil *grpc.ClientConn
