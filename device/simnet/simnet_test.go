@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/simnet"
+	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -98,13 +99,13 @@ func TestPartitionStalls(t *testing.T) {
 			c := pair(sim, w, &got, &gotErr)
 			c.Write([]byte("before "))
 			w.Sleep(50 * time.Millisecond)
-			sim.Net.Partition([]string{"main"}, []string{"srv"})
+			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 			c.Write([]byte("during "))
 			w.Sleep(50 * time.Millisecond)
 			if len(got) > 0 {
 				panic("ReadAll returned during the partition")
 			}
-			sim.Net.Heal()
+			sim.SimNet().Heal()
 			c.Write([]byte("after"))
 			c.Close()
 			w.Sleep(time.Second)
@@ -129,7 +130,7 @@ func TestPartitionStalls(t *testing.T) {
 			timedOut = errors.Is(err, osErrDeadline)
 		})
 		c, _ := w.Net().Dial("tcp", "srv:7")
-		sim.Net.Partition([]string{"main"}, []string{"srv"})
+		sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 		c.Write([]byte("x"))
 		w.Sleep(time.Second)
 	})
@@ -356,11 +357,11 @@ func TestLossDelays(t *testing.T) {
 		base := simworld.Options{Seed: seed, Net: simnet.Options{MinLatency: time.Millisecond, MeanLatency: time.Millisecond}}
 		lossy := base
 		lossy.Net.Links = simnet.LinkOptions{LossyShare: 1, LossProb: 0.2}
-		lossy.Net.Note = func(e string) {
+		lossy.Hooks = &devenv.Hooks{Mark: func(e string) {
 			if e == "link lost a segment" {
 				losses++
 			}
-		}
+		}}
 		sent, got, ok, took := sendAll(t, lossy, 100)
 		if !ok || !bytes.Equal(got, sent) {
 			t.Fatalf("seed %d: received %d bytes of %d (or out of order), clean %v", seed, len(got), len(sent), ok)
@@ -395,8 +396,8 @@ func TestLinksPerSeed(t *testing.T) {
 				w.Sleep(time.Second)
 			}
 			for _, l := range [][2]string{{"a", "b"}, {"b", "a"}, {"a", "c"}, {"c", "a"}, {"b", "c"}, {"c", "b"}} {
-				extra, loss := sim.Net.Link(l[0], l[1])
-				out = append(out, extra, time.Duration(loss*1e6))
+				li := sim.SimNet().Link(l[0], l[1])
+				out = append(out, li.Extra, time.Duration(li.Loss*1e6))
 			}
 		})
 		return out
@@ -460,9 +461,9 @@ func TestHealMayReset(t *testing.T) {
 			})
 			cross, _ := w.Net().Dial("tcp", "srv:7")
 			same, _ := w.Net().Dial("tcp", "peer:7")
-			sim.Net.Partition([]string{"main", "peer"}, []string{"srv"})
+			sim.SimNet().Partition([]string{"main", "peer"}, []string{"srv"})
 			w.Sleep(50 * time.Millisecond)
-			sim.Net.Heal()
+			sim.SimNet().Heal()
 			buf := make([]byte, 2)
 			_, crossErr = cross.Write([]byte("hi"))
 			if crossErr == nil {

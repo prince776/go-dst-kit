@@ -107,12 +107,15 @@ type World struct {
 	net   Net
 	// procs and cpus are a simulated World's GOMAXPROCS and NumCPU.
 	procs, cpus int
+	// osNet: net is the operating system's network (worldhook.Spec.OSNet).
+	osNet bool
 }
 
 func init() {
 	worldhook.SetCurrentReal = func(w any) { currentReal = w.(*World) }
+	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
 	worldhook.NewWorld = func(sp worldhook.Spec) any {
-		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1)}
+		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
 		w.cpus = max(sp.CPUs, w.procs)
 		if w.s != nil {
 			w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)

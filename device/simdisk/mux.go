@@ -1,4 +1,4 @@
-package simfs
+package simdisk
 
 import (
 	"io/fs"
@@ -9,35 +9,65 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 )
 
 // Mux is one machine's tree over several disks: a root disk, and disks
-// mounted at directories of it (each New'd with Options.Dir), like a
-// server with its WAL on a disk of its own. Every operation on a name at
-// or under a mount's directory goes to that disk, the rest to the root
-// ([mounts]). A rename or link between disks fails with EXDEV, and
-// removing or renaming a mount point fails with EBUSY, as on Linux.
+// mounted at directories of it, like a server with its WAL on a disk of
+// its own. Every operation on a name at or under a mount's directory goes
+// to that disk, the rest to the root ([mounts]). A rename or link between
+// disks fails with EXDEV, and removing or renaming a mount point fails
+// with EBUSY, as on Linux. The disks may be any device.Disk; the root
+// must be a device.Mounter. An error the Mux gives itself reaches the
+// disk it names as an operation would on a simdisk (waiting out a stall),
+// and is a scheduling point (Yield) on any other.
 type Mux struct {
-	root   *FS
-	mounts []*FS // deepest directory first
+	clock  device.Clock
+	root   device.Disk
+	mounts []mount // deepest directory first
 }
 
-// NewMux mounts each disk at its Options.Dir in root's tree, creating the
-// mount point there (durably: it exists before the run starts).
-func NewMux(root *FS, mounts ...*FS) *Mux {
-	m := &Mux{root: root, mounts: slices.Clone(mounts)}
-	slices.SortFunc(m.mounts, func(a, b *FS) int { return len(b.mountDir()) - len(a.mountDir()) })
-	for _, d := range m.mounts {
-		if d.opts.Dir == "" {
-			panic("simfs: a mounted disk needs Options.Dir")
+type mount struct {
+	dir string // path.Clean'd
+	d   device.Disk
+}
+
+// NewMux mounts each disk at its directory (dirs[i] for mounts[i]) in
+// root's tree, creating the mount point there (durably: it exists before
+// the run starts, PrepareMount).
+func NewMux(clock device.Clock, root device.Disk, dirs []string, mounts []device.Disk) *Mux {
+	pm, ok := root.(device.Mounter)
+	if !ok {
+		panic("simdisk: a machine's root disk must be a device.Mounter to have mounts")
+	}
+	m := &Mux{clock: clock, root: root}
+	for i, d := range mounts {
+		if dirs[i] == "" {
+			panic("simdisk: a mounted disk needs a directory")
 		}
-		root.mkdirDurable(d.mountDir())
+		m.mounts = append(m.mounts, mount{path.Clean(dirs[i]), d})
+	}
+	slices.SortFunc(m.mounts, func(a, b mount) int { return len(b.dir) - len(a.dir) })
+	for _, mt := range m.mounts {
+		pm.PrepareMount(mt.dir)
 	}
 	return m
 }
 
 func (f *FS) mountDir() string { return path.Clean(f.opts.Dir) }
+
+// PrepareMount creates dir and its parents, durably (device.Mounter).
+func (f *FS) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
+
+// enter is an operation reaching d that the Mux answers itself.
+func (m *Mux) enter(d device.Disk) {
+	if f, ok := d.(*FS); ok {
+		f.enter()
+		return
+	}
+	m.clock.Yield()
+}
 
 // Dir is the directory the disk is mounted at ("" for a root disk).
 func (f *FS) Dir() string {
@@ -62,11 +92,11 @@ func (f *FS) mkdirDurable(dir string) {
 }
 
 // disk is the disk holding name.
-func (m *Mux) disk(name string) *FS {
+func (m *Mux) disk(name string) device.Disk {
 	c := path.Clean(name)
-	for _, d := range m.mounts {
-		if dir := d.mountDir(); c == dir || strings.HasPrefix(c, dir+"/") {
-			return d
+	for _, mt := range m.mounts {
+		if c == mt.dir || strings.HasPrefix(c, mt.dir+"/") {
+			return mt.d
 		}
 	}
 	return m.root
@@ -75,33 +105,20 @@ func (m *Mux) disk(name string) *FS {
 // isMount reports whether name is a mount point.
 func (m *Mux) isMount(name string) bool {
 	c := path.Clean(name)
-	return slices.ContainsFunc(m.mounts, func(d *FS) bool { return d.mountDir() == c })
+	return slices.ContainsFunc(m.mounts, func(mt mount) bool { return mt.dir == c })
 }
 
 // mountsUnder lists the disks mounted at or under dir.
-func (m *Mux) mountsUnder(dir string) []*FS {
+func (m *Mux) mountsUnder(dir string) []mount {
 	c := path.Clean(dir)
-	var out []*FS
-	for _, d := range m.mounts {
-		if md := d.mountDir(); c == "." || md == c || strings.HasPrefix(md, c+"/") {
-			out = append(out, d)
+	var out []mount
+	for _, mt := range m.mounts {
+		if c == "." || mt.dir == c || strings.HasPrefix(mt.dir, c+"/") {
+			out = append(out, mt)
 		}
 	}
 	return out
 }
-
-// OpenFiles lists the files and directories open on every disk, sorted.
-func (m *Mux) OpenFiles() []string {
-	var names []string
-	for _, d := range m.Disks() {
-		names = append(names, d.OpenFiles()...)
-	}
-	slices.Sort(names)
-	return names
-}
-
-// Disks lists the disks, the root first.
-func (m *Mux) Disks() []*FS { return append([]*FS{m.root}, m.mounts...) }
 
 func (m *Mux) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	return m.disk(name).OpenFile(name, flag, perm)
@@ -117,7 +134,7 @@ func (m *Mux) MkdirAll(name string, perm fs.FileMode) error {
 
 func (m *Mux) Remove(name string) error {
 	if m.isMount(name) {
-		m.root.enter()
+		m.enter(m.root)
 		return pathErr("remove", name, syscall.EBUSY)
 	}
 	return m.disk(name).Remove(name)
@@ -134,13 +151,13 @@ func (m *Mux) RemoveAll(name string) error {
 	if len(under) == 0 {
 		return m.root.RemoveAll(name)
 	}
-	for _, d := range under {
-		ents, err := d.ReadDir(d.mountDir())
+	for _, mt := range under {
+		ents, err := mt.d.ReadDir(mt.dir)
 		if err != nil {
 			return err
 		}
 		for _, e := range ents {
-			if err := d.RemoveAll(path.Join(d.mountDir(), e.Name())); err != nil {
+			if err := mt.d.RemoveAll(path.Join(mt.dir, e.Name())); err != nil {
 				return err
 			}
 		}
@@ -179,12 +196,12 @@ func (m *Mux) RemoveAll(name string) error {
 func (m *Mux) Rename(oldpath, newpath string) error {
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
 	if m.isMount(oldpath) || m.isMount(newpath) {
-		m.root.enter()
+		m.enter(m.root)
 		return linkErr(syscall.EBUSY)
 	}
 	d1, d2 := m.disk(oldpath), m.disk(newpath)
 	if d1 != d2 {
-		d1.enter()
+		m.enter(d1)
 		return linkErr(syscall.EXDEV)
 	}
 	return d1.Rename(oldpath, newpath)
@@ -194,31 +211,31 @@ func (m *Mux) Rename(oldpath, newpath string) error {
 func (m *Mux) Link(oldname, newname string) error {
 	d1, d2 := m.disk(oldname), m.disk(newname)
 	if d1 != d2 {
-		d1.enter()
+		m.enter(d1)
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EXDEV}
 	}
-	return d1.Link(oldname, newname)
+	return dst.Link(d1, oldname, newname)
 }
 
 func (m *Mux) Stat(name string) (fs.FileInfo, error) { return m.disk(name).Stat(name) }
 func (m *Mux) ReadDir(name string) ([]fs.DirEntry, error) {
 	return m.disk(name).ReadDir(name)
 }
-func (m *Mux) Chmod(name string, mode fs.FileMode) error { return m.disk(name).Chmod(name, mode) }
+func (m *Mux) Chmod(name string, mode fs.FileMode) error { return dst.Chmod(m.disk(name), name, mode) }
 func (m *Mux) Chtimes(name string, atime, mtime time.Time) error {
-	return m.disk(name).Chtimes(name, atime, mtime)
+	return dst.Chtimes(m.disk(name), name, atime, mtime)
 }
-func (m *Mux) Truncate(name string, size int64) error { return m.disk(name).Truncate(name, size) }
+func (m *Mux) Truncate(name string, size int64) error { return dst.Truncate(m.disk(name), name, size) }
 
 // MkdirTemp is os.MkdirTemp: dir "" is the root disk's tmp.
 func (m *Mux) MkdirTemp(dir, pattern string) (string, error) {
-	return m.disk(dir).MkdirTemp(dir, pattern)
+	return dst.MkdirTemp(m.disk(dir), dir, pattern)
 }
 
 // CreateTemp is os.CreateTemp: dir "" is the root disk's tmp.
 func (m *Mux) CreateTemp(dir, pattern string) (dst.File, error) {
-	return m.disk(dir).CreateTemp(dir, pattern)
+	return dst.CreateTemp(m.disk(dir), dir, pattern)
 }
 
 // LockFile is dst.LockFile on the disk holding name.
-func (m *Mux) LockFile(name string) (func() error, error) { return m.disk(name).LockFile(name) }
+func (m *Mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }

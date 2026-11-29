@@ -38,7 +38,8 @@
 //   - [udp-blocked] A link that blocks UDP drops every datagram while TCP
 //     on it flows, until the network is calm.
 //
-// Depends on: dst, internal/sched, internal/simfs
+// Depends on: dst, device, internal/devenv, internal/sched, device/simdisk,
+// device/simnet
 package simworld
 
 import (
@@ -46,10 +47,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/device/simdisk"
+	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/sched"
-	"github.com/prince776/go-dst-kit/internal/simfs"
-	"github.com/prince776/go-dst-kit/internal/simnet"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
 
@@ -75,6 +78,11 @@ type Options struct {
 	// Net configures the network. Zero latencies get defaults (50µs + a
 	// 1ms mean tail).
 	Net simnet.Options
+	// NewNet, if set, makes the network instead of simnet.New(env, Net)
+	// (env.Defaults is Net, defaults applied).
+	NewNet func(env *devenv.NetEnv) device.Network
+	// Hooks are the runner's side of the devices' Envs (nil: none).
+	Hooks *devenv.Hooks
 	// AfterStep runs after every scheduling step (see sched.Options).
 	AfterStep func() error
 	// PCTDepth and PCTHorizon select PCT scheduling (see sched.Options).
@@ -91,22 +99,25 @@ type Sim struct {
 	procs    int       // Options.Procs and CPUs
 	cpus     int
 	S        *sched.Scheduler
-	Net      *simnet.Network
+	Net      device.Network
+	hooks    *devenv.Hooks
 	machines map[string]*Machine
 	order    []*Machine
 }
 
-// Machine is one simulated process: its goroutines, its disk (which
-// outlives crashes) and its network address.
+// Machine is one simulated process: its goroutines, its disks (which
+// outlive crashes) and its network address.
 type Machine struct {
 	Name  string
 	M     *sched.Machine
 	World *dst.World
-	Disk  *simfs.FS
-	// Disks are the machine's disks, Disk (the root) first, then those
-	// mounted at MachineOptions.Mounts' directories, in directory order.
-	Disks []*simfs.FS
-	Host  *simnet.Host
+	// Disks are the machine's disks, the root first, then those mounted
+	// at MachineOptions.Mounts' directories, in directory order (Dirs[i]
+	// is Disks[i]'s, "" for the root).
+	Disks []device.Disk
+	Dirs  []string
+	// Net is the machine's attachment to the network.
+	Net dst.Net
 	// Start is the machine's main function, run on Restart.
 	Start func(w *dst.World)
 	sim   *Sim
@@ -114,10 +125,14 @@ type Machine struct {
 
 // MachineOptions configure a machine.
 type MachineOptions struct {
-	Disk simfs.Options
+	Disk simdisk.Options
 	// Mounts are further disks, each at a directory of the machine's tree
-	// (simfs.Mux): every name at or under it is on that disk.
-	Mounts map[string]simfs.Options
+	// (simdisk.Mux): every name at or under it is on that disk.
+	Mounts map[string]simdisk.Options
+	// NewDisk, if set, makes each of the machine's disks (env.Mount() says
+	// which) instead of simdisk.New(env, its options); env.Defaults is
+	// those options.
+	NewDisk func(env *devenv.Env) device.Disk
 	// Clock is the machine's clock (default: true time). It persists
 	// across restarts.
 	Clock sched.Clock
@@ -139,7 +154,14 @@ func New(opts Options) *Sim {
 	if !opts.Start.IsZero() {
 		s.start = opts.Start
 	}
-	s.Net = simnet.New(s.S, s.start, opts.Net)
+	s.hooks = opts.Hooks
+	env := devenv.NewNetEnv(s.S, s.start, opts.Hooks)
+	env.Defaults = opts.Net
+	if opts.NewNet != nil {
+		s.Net = opts.NewNet(env)
+	} else {
+		s.Net = simnet.New(env, opts.Net)
+	}
 	return s
 }
 
@@ -163,21 +185,34 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		s.S.Logf("machine %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
 	}
 	m := &Machine{Name: name, M: sm, sim: s}
-	m.Disk = simfs.New(s.S, sm, opts.Disk)
-	m.Disks = []*simfs.FS{m.Disk}
-	var fsys any = m.Disk
-	if len(opts.Mounts) > 0 {
-		var mounted []*simfs.FS
-		for _, dir := range slices.Sorted(maps.Keys(opts.Mounts)) {
-			o := opts.Mounts[dir]
-			o.Dir = dir
-			mounted = append(mounted, simfs.New(s.S, sm, o))
+	newDisk := func(dir string, o simdisk.Options) device.Disk {
+		env := devenv.NewEnv(s.S, sm, dir, s.hooks)
+		env.Defaults = o
+		if opts.NewDisk != nil {
+			return opts.NewDisk(env)
 		}
-		m.Disks = append(m.Disks, mounted...)
-		fsys = simfs.NewMux(m.Disk, mounted...)
+		return simdisk.New(env, o)
 	}
-	m.Host = s.Net.Attach(sm)
-	m.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Host, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
+	var fsys dst.FS = m.Disks[0]
+	if len(opts.Mounts) > 0 {
+		dirs := slices.Sorted(maps.Keys(opts.Mounts))
+		for _, dir := range dirs {
+			m.Disks = append(m.Disks, newDisk(dir, opts.Mounts[dir]))
+		}
+		m.Dirs = append(m.Dirs, dirs...)
+		fsys = simdisk.NewMux(devenv.NewEnv(s.S, sm, "", s.hooks), m.Disks[0], dirs, m.Disks[1:])
+	}
+	m.Net = s.Net.Attach(devenv.Machine{M: sm})
+	// A crash reaches the disks, in order, then the network.
+	sm.OnCrash(func() {
+		kind := devenv.Kind(sm)
+		for _, d := range m.Disks {
+			d.Crash(kind)
+		}
+		s.Net.Crash(name, kind)
+	})
+	m.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	s.machines[name] = m
 	s.order = append(s.order, m)
 	return m
@@ -258,6 +293,19 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 func Run(opts Options, main func(w *dst.World)) Result { return New(opts).Run(main) }
 
 var (
-	_ dst.FS  = (*simfs.FS)(nil)
-	_ dst.Net = (*simnet.Host)(nil)
+	_ device.Disk    = (*simdisk.FS)(nil)
+	_ device.Network = (*simnet.Network)(nil)
 )
+
+// SimNet is the network as a simnet (nil if it is another device).
+func (s *Sim) SimNet() *simnet.Network {
+	n, _ := s.Net.(*simnet.Network)
+	return n
+}
+
+// SimDisk is the machine's i'th disk as a simdisk (nil if it is another
+// device).
+func (m *Machine) SimDisk(i int) *simdisk.FS {
+	d, _ := m.Disks[i].(*simdisk.FS)
+	return d
+}

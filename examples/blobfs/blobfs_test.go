@@ -1,0 +1,218 @@
+package blobfs_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/device/devicetest"
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/examples/blobfs"
+)
+
+const records = 300
+
+// logOn is a test whose machine "db" appends records to a log on a
+// blobfs, syncing each before it counts as acknowledged (a failed Sync is
+// retried: blobfs keeps the data dirty), and checks at each boot and at
+// the end that every acknowledged record is there. disks collects the
+// run's blobfs.
+func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
+	return func(h *dsttest.Harness) {
+		acked := 0
+		check := func(fsys dst.FS, when string) error {
+			b, err := dst.ReadFile(fsys, "log")
+			if errors.Is(err, fs.ErrNotExist) {
+				b, err = nil, nil
+			}
+			if err != nil {
+				return err
+			}
+			lines := strings.SplitAfter(string(b), "\n")
+			if lines[len(lines)-1] == "" {
+				lines = lines[:len(lines)-1]
+			}
+			for i, l := range lines {
+				if l != fmt.Sprintf("rec %d\n", i) {
+					return fmt.Errorf("%s: record %d is %q", when, i, l)
+				}
+			}
+			if len(lines) < acked {
+				return fmt.Errorf("%s: the log holds %d records, but %d were acknowledged", when, len(lines), acked)
+			}
+			return nil
+		}
+		db := h.Machine("db", func(w *dst.World) {
+			fsys := w.FS()
+			if err := check(fsys, "after a restart"); err != nil {
+				h.Fail(err)
+				return
+			}
+			b, _ := dst.ReadFile(fsys, "log")
+			f, err := fsys.OpenFile("log", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+			if err != nil {
+				h.Fail(err)
+				return
+			}
+			for i := bytes.Count(b, []byte("\n")); i < records; i++ {
+				if _, err := f.Write([]byte(fmt.Sprintf("rec %d\n", i))); err != nil {
+					h.Fail(err)
+					return
+				}
+				for f.Sync() != nil {
+					w.Sleep(time.Millisecond)
+				}
+				acked = i + 1
+				w.Sleep(20 * time.Millisecond)
+			}
+		}, dsttest.WithDisk(func(env device.Env) device.Disk {
+			d := blobfs.New(env, bugs)
+			if disks != nil {
+				*disks = append(*disks, d)
+			}
+			return d
+		}))
+		h.Final("every acknowledged record is in the log", func(*dst.World) error {
+			return check(db.World().FS(), "at the end")
+		})
+	}
+}
+
+var crashes = dsttest.Options{Faults: dsttest.Faults{Crash: true, Disk: true, DiskErrors: true, Gray: true}, DeterminismChecks: -1}
+
+// Verifies: [behaves-like-os]
+// Fails if: blobfs fails the FS suite; or (negative) NoDelimiter, a
+// listing of every name under a directory, isn't caught by the checks that
+// list directories.
+func TestFSContract(t *testing.T) {
+	devicetest.FS(t, func(env device.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{}) })
+	r := &recorder{TB: t}
+	devicetest.FS(r, func(env device.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{NoDelimiter: true}) })
+	if got := r.checks(); !slices.Contains(got, "fs/dirs") || !slices.Contains(got, "fs/walk-glob-dirfs") {
+		t.Errorf("NoDelimiter: failed checks %v, want fs/dirs and fs/walk-glob-dirfs among them", got)
+	}
+}
+
+// Verifies: [synced-survives]
+// Fails if: an acknowledged record is lost in 100 seeds of crashes, power
+// loss in uploads, failed and slow uploads; or (negative) the faults never
+// happen: no failed upload, no power loss in an upload or losing data.
+func TestSyncedSurvives(t *testing.T) {
+	o := crashes
+	o.Seeds = 100
+	rep := dsttest.Sweep(o, logOn(blobfs.Bugs{}, nil))
+	for _, f := range rep.Failed {
+		t.Errorf("seed %d: %v", f.Seed, f.Err)
+	}
+	for _, m := range []string{blobfs.MarkUploadFailed, blobfs.MarkLostUpload, blobfs.MarkLostOnCrash, blobfs.MarkSlow} {
+		if rep.Coverage[m] == 0 {
+			t.Errorf("no seed reached %q", m)
+		}
+	}
+}
+
+// Verifies: [honours-faults]
+// Fails if: with no fault class enabled, blobfs injects a fault or marks
+// one in any of 30 seeds, or describes faults; or (negative) IgnoreFaults,
+// which fails uploads anyway, isn't caught.
+func TestHonoursFaults(t *testing.T) {
+	injected := func(bugs blobfs.Bugs) (n int, marks []string, desc string) {
+		var disks []*blobfs.FS
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, DeterminismChecks: -1}, logOn(bugs, &disks))
+		for _, d := range disks {
+			n += d.Injected
+			if d.Describe() != "no faults" {
+				desc = d.Describe()
+			}
+		}
+		for m := range rep.Coverage {
+			if strings.HasPrefix(m, "blobfs:") {
+				marks = append(marks, m)
+			}
+		}
+		return n, marks, desc
+	}
+	if n, marks, desc := injected(blobfs.Bugs{}); n > 0 || len(marks) > 0 || desc != "" {
+		t.Errorf("Faults{}: %d faults injected, marks %v, described as %q", n, marks, desc)
+	}
+	if n, _, _ := injected(blobfs.Bugs{IgnoreFaults: true}); n == 0 {
+		t.Errorf("IgnoreFaults: no fault injected under Faults{}; the check can't fail")
+	}
+}
+
+// Verifies: [marks-steer]
+// Fails if: guided exploration, from 4 first seeds, doesn't find
+// SwallowUploadError (a failed upload reported durable, lost at the next
+// power loss) by forking from the failed upload's marker each time, in
+// fewer runs in all than sweeps from the same seeds; if a failure isn't
+// a lost acknowledged record; if the report doesn't carry blobfs's
+// description of the seed's faults; or if a failing path doesn't replay.
+func TestMarksSteer(t *testing.T) {
+	bug := logOn(blobfs.Bugs{SwallowUploadError: true}, nil)
+	o := crashes
+	o.FaultPhase, o.RecoveryPhase = 3*time.Second, 3*time.Second
+	runs := map[string]int{}
+	for k := range uint64(4) {
+		o.FirstSeed = 1 + 1000*k
+		o.Seeds, o.Explore = 400, 0
+		sweep := dsttest.Sweep(o, bug)
+		runs["sweep"] += sweep.Runs
+		o.Explore, o.ExploreBy = 400, "markers"
+		guided := dsttest.Explore(o, bug)
+		runs["guided"] += guided.Runs
+		if len(guided.Failed) == 0 {
+			t.Errorf("from seed %d: exploration found nothing in %d runs", o.FirstSeed, guided.Runs)
+			continue
+		}
+		f := guided.Failed[0]
+		t.Logf("from seed %d: exploration's first failure at run %d (%v); the sweep's at %d (%d found)", o.FirstSeed, guided.Runs, f.Path, sweep.Runs, len(sweep.Failed))
+		if n := len(f.Path.Forks); n == 0 || f.Path.Forks[n-1].Marker != blobfs.MarkUploadFailed {
+			t.Errorf("the failure %v isn't a fork from %q", f.Path, blobfs.MarkUploadFailed)
+		}
+		if !strings.Contains(f.Err.Error(), "were acknowledged") {
+			t.Errorf("the failure is %v, want a lost acknowledged record", f.Err)
+		}
+		if !slices.ContainsFunc(f.Devices, func(d string) bool { return strings.HasPrefix(d, "db disk: upload errors") }) {
+			t.Errorf("the report's devices are %q, want blobfs's description", f.Devices)
+		}
+		if r := dsttest.RunPath(f.Path, o, bug, nil); r.Err == nil {
+			t.Errorf("path %v passed on replay", f.Path)
+		}
+	}
+	if runs["guided"] >= runs["sweep"] {
+		t.Errorf("exploration took %d runs to its first failures, sweeps %d", runs["guided"], runs["sweep"])
+	}
+}
+
+// recorder is a testing.TB that keeps the suite's errors instead of
+// failing the test.
+type recorder struct {
+	testing.TB
+	errs []string
+}
+
+func (r *recorder) Helper() {}
+func (r *recorder) Errorf(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+func (r *recorder) checks() []string {
+	var out []string
+	for _, e := range r.errs {
+		name, _, _ := strings.Cut(e, " ")
+		name = strings.TrimSuffix(name, ":")
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

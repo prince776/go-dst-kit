@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/simnet"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -136,9 +136,9 @@ func TestUDPFaults(t *testing.T) {
 func TestUDPPartitionDrops(t *testing.T) {
 	got := udpRun(t, simnet.Options{}, sendN(300, 10*time.Millisecond), func(w *dst.World, sim *simworld.Sim, b *simworld.Machine) {
 		w.Sleep(time.Second)
-		sim.Net.Partition([]string{"a"}, []string{"b"})
+		sim.SimNet().Partition([]string{"a"}, []string{"b"})
 		w.Sleep(time.Second)
-		sim.Net.Heal()
+		sim.SimNet().Heal()
 	})
 	var before, during, after int
 	for _, v := range got {
@@ -288,7 +288,7 @@ func TestUDPLinks(t *testing.T) {
 			sendN(300, 10*time.Millisecond)(w, pc, to)
 		}, func(w *dst.World, sim *simworld.Sim, b *simworld.Machine) {
 			w.Sleep(500 * time.Millisecond)
-			sim.Net.StopFaults()
+			sim.SimNet().StopFaults()
 		})
 	}
 	if got := calm(simnet.Options{Links: simnet.LinkOptions{LossyShare: 1, LossProb: 0.3}}); len(got) != 300 {
@@ -349,7 +349,7 @@ func TestUDPBlocked(t *testing.T) {
 			b.Boot()
 			a.Boot()
 			w.Sleep(1500 * time.Millisecond)
-			sim.Net.StopFaults()
+			sim.SimNet().StopFaults()
 			calm = true
 			w.Sleep(3 * time.Second)
 		})

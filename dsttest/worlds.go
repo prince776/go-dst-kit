@@ -14,6 +14,7 @@ var worldPtrType = reflect.TypeOf((*dst.World)(nil))
 const (
 	dstPkg       = "github.com/prince776/go-dst-kit/dst"
 	internalPkgs = "github.com/prince776/go-dst-kit/internal/"
+	devicePkgs   = "github.com/prince776/go-dst-kit/device/"
 )
 
 // WorldsNot walks v's object graph and returns the paths of the
@@ -30,7 +31,7 @@ const (
 // arrays, slices and map keys and values; each pointer is visited once,
 // so cycles end. It doesn't see into channels, functions (closures'
 // captured variables) or the World's own types (package dst's and
-// go-dst-kit's internals), and it stops 64
+// go-dst-kit's internals and built-in devices), and it stops 64
 // elements into a slice, array or map and 64 levels deep. Paths start at
 // v ("v.store.cache[3].w"); map entries show as [key] for keys of basic
 // kinds, else [*].
@@ -49,7 +50,7 @@ func WorldsNot(v any, w *dst.World) []string {
 			}
 			return
 		}
-		if p := v.Type().PkgPath(); p == dstPkg || strings.HasPrefix(p, internalPkgs) {
+		if p := v.Type().PkgPath(); p == dstPkg || strings.HasPrefix(p, internalPkgs) || strings.HasPrefix(p, devicePkgs) {
 			return // the World's own machinery
 		}
 		switch v.Kind() {
