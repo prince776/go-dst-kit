@@ -1,4 +1,4 @@
-package simfs_test
+package simdisk_test
 
 import (
 	"fmt"
@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/sched"
-	"github.com/prince776/go-dst-kit/internal/simfs"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -21,7 +21,7 @@ import (
 // stalled; or a kill ends the stall.
 func TestDiskStall(t *testing.T) {
 	sim := simworld.New(simworld.Options{Seed: 1})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simfs.Options{}})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simdisk.Options{}})
 	var failure string
 	fail := func(format string, args ...any) {
 		if failure == "" {
@@ -59,8 +59,8 @@ func TestDiskStall(t *testing.T) {
 			if d := took(name, ops[name]); d != 0 {
 				fail("%s on a disk never stalled took %v", name, d)
 			}
-			disk.Disk.Stall(time.Second)
-			disk.Disk.Stall(10 * time.Millisecond) // shorter: must not cut it short
+			disk.SimDisk(0).Stall(time.Second)
+			disk.SimDisk(0).Stall(10 * time.Millisecond) // shorter: must not cut it short
 			if d := took(name, ops[name]); d < time.Second {
 				fail("%s on a disk stalled for 1s returned after %v", name, d)
 			}
@@ -69,14 +69,14 @@ func TestDiskStall(t *testing.T) {
 			}
 		}
 		// A kill keeps the stall; a power loss ends it.
-		disk.Disk.Stall(time.Second)
+		disk.SimDisk(0).Stall(time.Second)
 		disk.Kill()
 		sim.S.Restart(disk.M)
 		fsys = disk.World.FS()
 		if d := took("read after a kill", ops["read"]); d < 900*time.Millisecond {
 			fail("a read after a kill mid-stall returned after %v: the kill ended the stall", d)
 		}
-		disk.Disk.Stall(time.Hour)
+		disk.SimDisk(0).Stall(time.Hour)
 		disk.Crash()
 		sim.S.Restart(disk.M)
 		fsys = disk.World.FS()
@@ -100,24 +100,24 @@ func TestDiskStall(t *testing.T) {
 func TestDiskStallsReported(t *testing.T) {
 	sim := simworld.New(simworld.Options{Seed: 1})
 	disk := sim.AddMachine("disk", simworld.MachineOptions{})
-	var got, ongoing []sched.Span
+	var got, ongoing []device.Span
 	res := sim.Run(func(w *dst.World) {
-		disk.Disk.Stall(time.Second)
+		disk.SimDisk(0).Stall(time.Second)
 		w.Sleep(500 * time.Millisecond)
-		disk.Disk.Stall(2 * time.Second)
+		disk.SimDisk(0).Stall(2 * time.Second)
 		w.Sleep(2500 * time.Millisecond)
-		disk.Disk.Stall(300 * time.Millisecond)
+		disk.SimDisk(0).Stall(300 * time.Millisecond)
 		w.Sleep(100 * time.Millisecond)
 		disk.Crash()
-		got = disk.Disk.Stalls()
+		got = disk.SimDisk(0).Stalls()
 		w.Sleep(time.Second)
-		disk.Disk.Stall(time.Second)
-		ongoing = disk.Disk.Stalls()
+		disk.SimDisk(0).Stall(time.Second)
+		ongoing = disk.SimDisk(0).Stalls()
 	})
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
-	want := []sched.Span{{From: 0, To: 2500 * time.Millisecond}, {From: 3 * time.Second, To: 3100 * time.Millisecond}}
+	want := []device.Span{{From: 0, To: 2500 * time.Millisecond}, {From: 3 * time.Second, To: 3100 * time.Millisecond}}
 	if !slices.Equal(got, want) {
 		t.Errorf("stalls %v, want %v", got, want)
 	}

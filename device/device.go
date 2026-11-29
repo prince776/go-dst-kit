@@ -12,11 +12,25 @@
 // draws from Rand and ConfigRand, so every run of a seed takes the same
 // steps.
 //
-// STATUS: a proposal (Stage 2 of pluggable devices). Nothing implements
-// or uses these types yet; the port (Stage 3) moves simfs and simnet onto
-// them unchanged in behaviour, fingerprint for fingerprint.
+// # Who implements what
 //
-// # Plugging devices in (dsttest, proposed)
+// Env, NetEnv, Machine, Clock, Randomness, Reporting, Waiter and Timer
+// are implemented by the simulation only: they may gain methods in later
+// versions, and code outside go-dst-kit must not implement them. Disk and
+// Network are implemented by devices: they are fixed, and what a device
+// may add later comes as optional interfaces (Filler, Staller, ...),
+// which the runner checks for.
+//
+// # Where Env may be called
+//
+// From the simulation's goroutines (a device's methods run on the
+// machine's goroutine that called them) and from At callbacks, which run
+// on the scheduler and must never block (no Park, Sleep or Yield). Only
+// one goroutine runs at a time, so a device needs no locks, and must
+// never use a blocking primitive of its own (sync.Mutex, sync.Cond, a
+// channel): a goroutine blocked outside the simulation hangs the run.
+//
+// # Plugging devices in (dsttest)
 //
 //	h.Machine(name, start, dsttest.WithDisk(func(env device.Env) device.Disk {
 //		return myfs.New(env, ...)          // the machine's root disk
@@ -94,6 +108,14 @@ type Machine interface {
 // receive park this way). Park must be called from a goroutine of the
 // simulation; it returns after a WakeOne or WakeAll picks it (or the
 // goroutine's machine crashes, and it never returns).
+//
+// Check the condition and Park with no scheduling point in between (no
+// Yield, Sleep, Park, or World call that waits): only then can no wake
+// come between the check and the park and be lost.
+//
+//	for len(c.inbox) == 0 && !c.closed {
+//		c.ready.Park("read from " + c.peer)
+//	}
 type Waiter interface {
 	Park(why string)
 	// WakeOne makes the longest-parked goroutine runnable, reporting
@@ -130,8 +152,15 @@ type Clock interface {
 	AfterDone(ctx context.Context, f func()) (stop func() bool)
 }
 
-// Randomness is the device's share of the seed. Two kinds of stream,
-// told apart by when they are drawn:
+// Randomness is the device's share of the seed, namespaced: labels name
+// streams within the device, so two devices (two machines' disks, two
+// mounts) drawing from the same label get streams of their own, and none
+// can draw from another's or the runner's. A disk's streams are named
+// "machine/NAME/disk" (a mount's "machine/NAME/disk@DIR"), then "/" and
+// the label (Rand("") is that name itself); the network's Rand streams
+// "network" and "network/LABEL", its ConfigRand streams "net/LABEL"; a
+// disk's ConfigRand streams "config/machine/NAME/disk/LABEL". Two kinds
+// of stream, told apart by when they are drawn:
 //   - Rand(label) is a run stream: it follows the run, so a fork (guided
 //     exploration) reseeds it from the fork on. For decisions made as the
 //     run goes: whether this write fails, how long this datagram takes.
@@ -140,9 +169,7 @@ type Clock interface {
 //     run has from its start: whether a link is slow, a disk's size. Draw
 //     them on first use, never in an order that depends on traffic.
 //
-// Labels name streams: two devices or machines must use different ones
-// (ours: "machine/NAME/disk", "network", "net/link/A>B"). A stream drawn
-// from never changes another's draws.
+// A stream drawn from never changes another's draws.
 type Randomness interface {
 	Rand(label string) *rand.Rand
 	ConfigRand(label string) *rand.Rand
@@ -161,20 +188,31 @@ type Reporting interface {
 	Mark(marker string)
 }
 
+// FaultSet is the fault classes a test enabled (dsttest.Faults' fields
+// that are true, by name: "Disk", "DiskErrors", "Gray", "Corrupt",
+// "Network", "Partition", ...). A device injects a fault of its own only
+// when its class is on: a test with no faults gets none.
+type FaultSet interface {
+	Has(class string) bool
+}
+
 // Env is what the simulation gives one machine's disk.
 type Env interface {
 	Clock
 	Randomness
 	Reporting
+	// Faults is the classes this test enabled.
+	Faults() FaultSet
 	// Self is the machine the disk belongs to.
 	Self() Machine
 	// PowerLoss crashes the machine from inside one of the disk's own
 	// calls, on the calling goroutine, which never returns: power failing
 	// inside an I/O call. The runner restarts the machine later, as after
-	// any of its crashes. The disk's Crash runs first, with PowerLoss.
+	// any of its crashes. Every disk of the machine then gets
+	// Crash(PowerLoss), this one included.
 	PowerLoss()
-	// Mount is the directory of the machine's tree this disk holds ("/"
-	// for the root disk): the names its FS methods get are under it.
+	// Mount is the directory of the machine's tree this disk holds ("" for
+	// the root disk): the names its FS methods get are under it.
 	Mount() string
 }
 
@@ -184,6 +222,8 @@ type NetEnv interface {
 	Clock
 	Randomness
 	Reporting
+	// Faults is the classes this test enabled.
+	Faults() FaultSet
 	// Epoch is what machines' clocks read at true time zero: a deadline
 	// (a time.Time) on a machine is at local time deadline.Sub(Epoch).
 	Epoch() time.Time
@@ -229,9 +269,10 @@ type (
 	OpenFileLister interface{ OpenFiles() []string }
 	// Mounter is a root disk that can hold other disks' mount points:
 	// before the machine boots, the runner calls PrepareMount for each
-	// mount's directory, which must then exist, durably, with no fault
-	// drawn and no scheduling point (simdisk creates it as already
-	// synced). A root disk without it can't have mounts.
+	// mount's directory (and its parents), which must then exist as
+	// directories, durably, with no fault drawn and no scheduling point
+	// (simdisk creates them as already synced). A machine with mounts
+	// needs a root disk that is a Mounter.
 	Mounter interface{ PrepareMount(dir string) }
 )
 

@@ -193,7 +193,7 @@ func TestPartitionedCall(t *testing.T) {
 		s := dstgrpc.NewServer(srv.World)
 		hv1.RegisterHealthServer(s, &health{})
 		srv.World.Go(func() { s.Serve(ln) })
-		sim.Net.Partition([]string{"main"}, []string{"srv"})
+		sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 		conn, _ := dstgrpc.NewClient(w, "srv:50051")
 		ctx, cancel := dst.WithTimeout(w, context.Background(), time.Second)
 		defer cancel()

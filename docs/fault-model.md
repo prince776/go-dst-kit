@@ -98,7 +98,7 @@ a law in the package that implements it, with a test.
   except that time has jumped. Pause lengths are drawn per seed from 10ms
   to 2s.
 
-## Disk (`internal/simfs`)
+## Disk (`device/simdisk`)
 
 Live operations behave exactly like `os` (the same contract suite runs
 against both). What survives a crash is anything POSIX and real
@@ -224,7 +224,7 @@ for systems that checksum their data.
 Not modelled yet: a failed fsync's pages being evicted (reads returning
 the old data).
 
-## Network (`internal/simnet`)
+## Network (`device/simnet`)
 
 Connections are TCP-like streams (`net.Conn`), between hosts named after
 their machines. UDP is below.

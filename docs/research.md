@@ -140,10 +140,10 @@ hours in 6 wall hours. Its `Always`/`Sometimes` assertions inspired
 | replace the concurrency API, keep the code's shape | Temporal workflow SDK | `dst.World` |
 | injected I/O, passed like an allocator | FoundationDB, TigerBeetle, Zig `std.Io` | `w.FS()`, `w.Net()` |
 | one seed for everything, derived per subsystem | TigerBeetle | `Rand(label)` streams |
-| simulated machines, network and disk | gosim, turmoil | `dsttest` machines, `simnet`, `simfs` |
+| simulated machines, network and disk | gosim, turmoil | `dsttest` machines, `device/simnet`, `device/simdisk` |
 | swarm testing of fault rates | TigerBeetle, Groce et al. 2012 | `dsttest.Swarm` |
 | fault phase, then a liveness phase | TigerBeetle | `dsttest` phases |
-| adversarial but legal disk | FoundationDB, TigerBeetle | `simfs` |
+| adversarial but legal disk | FoundationDB, TigerBeetle | `device/simdisk` |
 | crashes inside I/O calls | ALICE, CrashMonkey, gosim's syscall layer | power loss inside I/O |
 | determinism self-check | S2, gosim | runs seeds twice, compares fingerprints |
 | always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes`, `h.Expect` |
