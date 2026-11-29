@@ -163,6 +163,39 @@ func TestNondeterminismReported(t *testing.T) {
 		t.Errorf("no divergence was located to a step: %v", rep.Nondeterministic[0])
 	}
 	t.Logf("%v", rep.Nondeterministic[0])
+
+	// Draws that differ before any decision does: the report must locate
+	// them at the step the draws happen, not later where the decisions
+	// first differ.
+	draws := func(h *dsttest.Harness) {
+		h.Go(func(w *dst.World) {
+			for k := range map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true} {
+				if k == 3 {
+					break
+				}
+				w.Rand().Uint64()
+			}
+			w.Sleep(time.Millisecond)
+			w.Sleep(time.Duration(w.Rand().IntN(1000)) * time.Microsecond)
+		})
+	}
+	rep = dsttest.Sweep(dsttest.Options{Seeds: 10, DeterminismChecks: 10, FaultPhase: time.Second, RecoveryPhase: time.Second}, draws)
+	if len(rep.Nondeterministic) == 0 {
+		t.Fatal("draw-count nondeterminism wasn't reported")
+	}
+	drawsLocated := 0
+	for _, d := range rep.Nondeterministic {
+		if d.At == "" {
+			continue
+		}
+		if !strings.Contains(d.At, "in the random draws") {
+			t.Errorf("draws that differed before any decision weren't located as draws:\n%v", d)
+		}
+		drawsLocated++
+	}
+	if drawsLocated == 0 {
+		t.Errorf("no draw divergence was located to a step: %v", rep.Nondeterministic[0])
+	}
 	// Negative: deterministic code isn't.
 	det := func(h *dsttest.Harness) {
 		h.Go(func(w *dst.World) { w.Sleep(time.Millisecond) })

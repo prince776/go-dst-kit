@@ -38,9 +38,11 @@
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the
 //     seed is reported as nondeterministic, with the step where runs
 //     diverge: to the nearest checkpoint, and, when reruns that record
-//     every step differ (Divergence.At), to the step, with each run's
-//     goroutine there and the code that ran just before it (the goroutine,
-//     the site it resumed at and the site it handed off at).
+//     every step differ (Divergence.At), to the first step at which the
+//     decisions, the code that ran, the random draws or the time differ
+//     (saying which), with each run's goroutine there and the code that
+//     ran just before it (the goroutine, the site it resumed at and the
+//     site it handed off at).
 //   - [always-checked] An Always invariant that breaks at any step fails
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every machine is running and
@@ -2430,7 +2432,7 @@ func pinpoint(p Path, opts Options, setup func(h *Harness), tries int) string {
 func firstDifference(a, b []sched.StepRecord) string {
 	n := min(len(a), len(b))
 	i := 0
-	for i < n && a[i].Hash == b[i].Hash {
+	for i < n && a[i] == b[i] {
 		i++
 	}
 	if i == n {
@@ -2444,7 +2446,20 @@ func firstDifference(a, b []sched.StepRecord) string {
 		}
 		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, r.Now, r.Task, siteOr(r.Resume), prev)
 	}
-	return fmt.Sprintf("  first difference at step %d (the code just before it decided something the seed didn't):\n%s\n%s", i+1, side("A", a), side("B", b))
+	var what []string
+	if a[i].Hash != b[i].Hash {
+		what = append(what, "the scheduling decisions")
+	}
+	if a[i].Task != b[i].Task || a[i].Resume != b[i].Resume || a[i].Handoff != b[i].Handoff {
+		what = append(what, "the code that ran")
+	}
+	if a[i].Streams != b[i].Streams {
+		what = append(what, "the random draws")
+	}
+	if a[i].Now != b[i].Now {
+		what = append(what, "the time")
+	}
+	return fmt.Sprintf("  first difference at step %d, in %s (the code just before it decided something the seed didn't):\n%s\n%s", i+1, strings.Join(what, ", "), side("A", a), side("B", b))
 }
 
 func siteOr(site uint64) string {

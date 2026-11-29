@@ -116,6 +116,22 @@ type StepRecord struct {
 	Task    string
 	Resume  uint64
 	Handoff uint64
+	// Streams hashes the state of every stream of choices (Rand), so two
+	// runs whose code drew differently are told apart at the step, even
+	// where the fingerprint (which folds in decisions, not draws) agrees.
+	Streams uint64
+}
+
+// streamsHash hashes every stream's state, in creation order.
+func (s *Scheduler) streamsHash() uint64 {
+	h := uint64(14695981039346656037)
+	for _, st := range s.streams {
+		b, _ := st.pcg.MarshalBinary()
+		for _, c := range b {
+			h = (h ^ uint64(c)) * 1099511628211
+		}
+	}
+	return h
 }
 
 // SiteName is the function and line a site (StepRecord.Resume, Handoff)
@@ -1122,7 +1138,7 @@ func (s *Scheduler) Run(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.Name, Resume: t.site, Handoff: s.lastSite})
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.Name, Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash()})
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)
