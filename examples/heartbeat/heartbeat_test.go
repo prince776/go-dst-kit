@@ -41,9 +41,15 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		})
 		live := map[string]*heartbeat.Worker{}
 		machines := map[string]*dsttest.Machine{}
+		sent := map[string][]time.Time{} // each worker's heartbeats sent in the recovery phase, in true time
 		for _, name := range workers {
 			machines[name] = h.Machine(name, func(w *dst.World) {
 				wk := heartbeat.NewWorker(w, name, "monitor:9", bugs)
+				wk.OnSend = func(uint64, heartbeat.Status) {
+					if h.Phase() == dsttest.Recovery {
+						sent[name] = append(sent[name], now())
+					}
+				}
 				live[name] = wk
 				wk.Run(leaveAfter[name])
 			})
@@ -55,9 +61,10 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		sw := h.Swarm()
 		// The worst delay includes the link's added latency when it is slow
 		// (Gray), which h.Link reports.
-		bound := func(worker string) time.Duration {
-			return heartbeat.Timeout + sw.MinLatency + 10*sw.MeanLatency + h.Link(worker, "monitor").Extra + 10*time.Millisecond
+		delay := func(worker string) time.Duration { // the worst delay of a heartbeat (latency is capped at 10x the mean)
+			return sw.MinLatency + 10*sw.MeanLatency + h.Link(worker, "monitor").Extra + 10*time.Millisecond
 		}
+		bound := func(worker string) time.Duration { return heartbeat.Timeout + delay(worker) }
 		h.Always("a worker down long enough is suspected", func() error {
 			t := now()
 			if monM.Dead() || monM.Paused() {
@@ -90,6 +97,38 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
+		// [accurate]: once faults stop (no datagram is lost), a heartbeat sent
+		// at s reaches a monitor running unpaused since s by s plus the worst
+		// delay, and is newer than any it had: from then until s plus
+		// Timeout, the worker is trusted. (Within 10ms of the edges the
+		// monitor's own clock may disagree.)
+		h.Always("a worker heard from is trusted", func() error {
+			t := now()
+			if h.Phase() != dsttest.Recovery || mon == nil || monRunning.IsZero() || monM.Dead() || monM.Paused() {
+				return nil
+			}
+			for _, name := range workers {
+				var s time.Time // the latest heartbeat that has surely arrived
+				keep := sent[name][:0]
+				for _, x := range sent[name] {
+					if t.Sub(x) <= heartbeat.Timeout {
+						keep = append(keep, x)
+					}
+					if t.Sub(x) >= delay(name) {
+						s = x
+					}
+				}
+				sent[name] = keep
+				if s.IsZero() || s.Before(monRunning) || t.Sub(s) > heartbeat.Timeout-10*time.Millisecond {
+					continue
+				}
+				if mon.Suspected(name) {
+					return fmt.Errorf("%s is suspected though a heartbeat it sent %v ago (the worst delay is %v) reached the monitor", name, t.Sub(s), delay(name))
+				}
+				h.Sometimes("a worker heard from is trusted")
+			}
+			return nil
+		})
 		// [eventually-accurate]
 		h.Final("every live worker is trusted, with its status", func(w *dst.World) error {
 			for _, name := range workers {
@@ -103,20 +142,25 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("monitor saw a worker leave", "a crashed worker suspected")
+		h.Expect("monitor saw a worker leave", "a crashed worker suspected", "a worker heard from is trusted")
 	}
 }
 
 func opts() dsttest.Options {
 	return dsttest.Options{
-		Seeds:         300,
-		Faults:        dsttest.AllFaults,
-		FaultPhase:    5 * time.Second,
-		RecoveryPhase: 2 * time.Second,
+		Seeds:      300,
+		Faults:     dsttest.AllFaults,
+		FaultPhase: 5 * time.Second,
+		// A worker leaves leaveAfter (up to 3s) after its process starts,
+		// so one restarted late in the fault phase leaves up to 3s into the
+		// recovery phase: the phase must outlast that, plus the time the
+		// monitor needs to hear of it over a slow link (Gray). 20,000
+		// seeds: 17 failed a 2s phase, 23 a 3s one, none 5s or 6s.
+		RecoveryPhase: 6 * time.Second,
 	}
 }
 
-// Verifies: [no-zombies], [complete], [eventually-accurate]
+// Verifies: [no-zombies], [complete], [accurate], [eventually-accurate]
 // Fails if: the correct detector breaks an invariant on any seed (the
 // planted bugs below show each invariant can fail).
 func TestHeartbeat(t *testing.T) {
@@ -130,7 +174,7 @@ func TestPlantedBugs(t *testing.T) {
 		want string
 	}{
 		"NoSeq":         {heartbeat.Bugs{NoSeq: true}, "zombie"},
-		"NoIncarnation": {heartbeat.Bugs{NoIncarnation: true}, "is up but suspected"},
+		"NoIncarnation": {heartbeat.Bugs{NoIncarnation: true}, "reached the monitor"},
 		"LearnsMembers": {heartbeat.Bugs{LearnsMembers: true}, "isn't suspected"},
 	} {
 		t.Run(name, func(t *testing.T) {

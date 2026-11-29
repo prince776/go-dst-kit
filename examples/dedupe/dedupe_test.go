@@ -85,8 +85,11 @@ var opts = dsttest.Options{
 	FaultPhase: 5 * time.Second,
 	// Retries back off up to ~2s, and on a slow network an attempt can
 	// time out even without faults: give the workload room to finish.
-	// (A 20,000-seed sweep found a 5s recovery phase too short.)
-	RecoveryPhase: 10 * time.Second,
+	// (A 20,000-seed sweep found a 5s recovery phase too short. Gray
+	// failure's slow links stay slow after the faults: at +256ms a
+	// message takes ~600ms, so the 28 left when faults stop needed 10.7s;
+	// 37 of 20,000 seeds failed a 10s phase, none of 20,000 at 15s or 20s.)
+	RecoveryPhase: 20 * time.Second,
 }
 
 // Verifies: [exactly-once], [eventually-delivered]
