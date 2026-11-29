@@ -96,11 +96,12 @@ var opts = dsttest.Options{
 	Seeds:      200,
 	Faults:     dsttest.AllFaults,
 	FaultPhase: 5 * time.Second,
-	// Gray failure outlasts the fault phase: a disk stall begun near its
-	// end can last as long as the phase (5s), and slow disks and links stay
-	// slow, so the nodes converge only after the stall and a few slow
-	// merges. 20,000 seeds: 45 failed a 3s phase, 7 at 5s, 1 at 8s, none at
-	// 10s or 12s (none at 3s with Gray off).
+	// Gray failure outlasts the fault phase: slow disks (fsync up to 100x
+	// slower) and slow links stay slow after it (stalls don't: they end
+	// with the phase), so each merge's two fsyncs and the gossip around
+	// them take long, and the nodes converge late. 20,000 seeds: 45 failed
+	// a 3s phase, 7 at 5s, 1 at 8s, none at 10s or 12s (none at 3s with
+	// Gray off).
 	RecoveryPhase: 12 * time.Second,
 }
 
