@@ -715,7 +715,9 @@ func (t *Task) main(fn func()) {
 			if _, ok := r.(killSignal); !ok {
 				if t.Machine != nil && t.s.OnPanic != nil && t.s.OnPanic(t, r) {
 					t.state = finished // this goroutine is ending already
-					t.s.Logf("goroutine %s panicked, killing its process: %v", t, r)
+					if t.s.Verbose() { // the log isn't in the fingerprint; the stack costs a walk
+						t.s.Logf("goroutine %s panicked, killing its process: %v\n%s", t, r, userStack())
+					}
 					t.s.Kill(t.Machine)
 				} else {
 					t.s.Fail(&PanicError{Task: t.String(), Value: r, Stack: userStack()})
