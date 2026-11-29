@@ -14,7 +14,7 @@ upstream yet; the forks hold the evidence and replay commands.
 | [hashicorp/raft](https://github.com/prince776/raft/tree/dst) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that can never elect a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
 | [rosedb](https://github.com/prince776/rosedb/tree/dst) | Bitcask key-value store and its WAL | **11 bugs**, 7 not reported before, most losing acknowledged data |
 | [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) | LSM storage engine (CockroachDB) | several findings that fail on upstream master; in progress |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) | gossip membership, SWIM and Lifeguard | **3 bugs and a doc gap**, each with a test that fails upstream |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two reached only by guided exploration |
 | [go-diskqueue](https://github.com/prince776/go-diskqueue) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
 | [LLM-Tor](https://github.com/prince776/LLM-Tor) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
 | [hashicorp/yamux](/case-studies/yamux) | stream multiplexer | a cut-short stream read as a whole one; [worked example](/case-studies/yamux) |
