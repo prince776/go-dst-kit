@@ -1,0 +1,88 @@
+# How it works
+
+This section explains how a single number can decide everything that
+happens in a cluster of real Go code, and what the library does with
+that power. You don't need any of it to use the library, but it makes the
+failure reports and the limits make sense.
+
+## The layers
+
+```text
+ ┌──────────────────────────────────────────────────────────────────────┐
+ │ your code: goroutines, channels, files, sockets, through *dst.World  │
+ └──────────────────────────────┬───────────────────────────────────────┘
+                                │ the dst API (one interface, two Worlds)
+              ┌─────────────────┴──────────────────┐
+              ▼                                    ▼
+   ┌─────────────────────┐            ┌──────────────────────────────────┐
+   │ realworld           │            │ simulated World (internal/)      │
+   │ the standard library│            │  sched  : one goroutine at a     │
+   │ behind one branch   │            │           time, seeded, virtual  │
+   │                     │            │           time, machines         │
+   │                     │            │  simfs  : a disk that loses,     │
+   │                     │            │           tears, fills, errors   │
+   │                     │            │  simnet : TCP-like streams, UDP, │
+   │                     │            │           partitions, latency    │
+   │                     │            │  points : fault points, Buggify  │
+   └─────────────────────┘            └───────────────┬──────────────────┘
+        production                                    │ driven by
+                                     ┌────────────────┴─────────────────┐
+                                     │ dsttest: the runner              │
+                                     │  swarm   : per-seed fault rates  │
+                                     │  nemesis : injects the faults    │
+                                     │  harness : machines, checks      │
+                                     │  explorer: guided exploration    │
+                                     └──────────────────────────────────┘
+```
+
+## One World, two implementations
+
+`dst.World` is a concrete type, not an interface. Every operation starts
+with one branch: if the World is real, call the standard library and
+return; otherwise hand the operation to the simulation. That branch is
+the whole production cost. Primitives allocate what their standard
+counterparts do, and uncontended locks measure within noise of `sync`'s.
+
+The same **contract suite** (`internal/worldtest`) runs against both
+Worlds, so the simulated disk behaves like `os` for every live operation,
+and the simulated network like `net`. A simulation may only differ from
+reality in ways reality also allows: what survives a crash, how long
+things take, which goroutine runs first.
+
+## A run, start to finish
+
+1. **The swarm draws.** The seed decides this run's fault rates: how
+   often machines crash, whether the disk keeps writes in order, how
+   lossy each link is, whether the scheduler is uniform or PCT. Each
+   class of draw comes from its own named random stream, so turning one
+   class on doesn't move the others.
+2. **The setup function runs**, declaring machines, the workload and the
+   checks.
+3. **The scheduler runs everything**, one goroutine at a time, advancing
+   virtual time when all are blocked. After every step it runs the
+   `Always` checks.
+4. **The nemesis** wakes on its own schedule during the fault phase and
+   injects faults: crashes, restarts, partitions, pauses, lost machines.
+   The disk and network inject their own faults inline, at the rates the
+   swarm drew.
+5. **The recovery phase**: faults stop, every machine is up, and the system
+   has to finish its work.
+6. **Final checks** run. The result carries the seed, the swarm's draws,
+   a fingerprint of every decision, and coverage counts.
+
+## The pages
+
+- [The scheduler](/internals/scheduler): the baton, how the next goroutine
+  is chosen, virtual time, machines and crashes.
+- [The simulated disk](/internals/disk): the page cache, what survives a
+  crash, and how disks fail.
+- [The simulated network](/internals/network): streams, datagrams,
+  partitions and gray failure.
+- [Faults and the swarm](/internals/faults): how each seed gets its own
+  mix of faults, and the nemesis that injects them.
+- [Determinism and replay](/internals/determinism): fingerprints,
+  checkpoints, paths, and how nondeterminism is caught and located.
+- [Guided exploration](/internals/explorer): generations, features, forks
+  and strikes.
+- [Shrinking](/internals/shrinking): reducing a failing run to the faults
+  it needs (experimental).

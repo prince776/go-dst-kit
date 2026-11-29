@@ -1,0 +1,77 @@
+import { defineConfig } from 'vitepress'
+
+export default defineConfig({
+  title: 'go-dst-kit',
+  description: 'Deterministic simulation testing for ordinary Go',
+  base: process.env.SITE_BASE ?? '/',
+  cleanUrls: true,
+  lastUpdated: false,
+  themeConfig: {
+    nav: [
+      { text: 'Quickstart', link: '/start/quickstart' },
+      { text: 'Guides', link: '/guides/migrating' },
+      { text: 'How it works', link: '/internals/' },
+      { text: 'Reference', link: '/reference/api' },
+      { text: 'Case studies', link: '/case-studies/' },
+    ],
+    sidebar: [
+      {
+        text: 'Start here',
+        items: [
+          { text: 'Why simulate?', link: '/start/why' },
+          { text: 'Quickstart', link: '/start/quickstart' },
+          { text: 'The mental model', link: '/start/concepts' },
+        ],
+      },
+      {
+        text: 'Guides',
+        items: [
+          { text: 'Migrating your code', link: '/guides/migrating' },
+          { text: 'Writing a simulation test', link: '/guides/writing-tests' },
+          { text: 'Checks that mean something', link: '/guides/checks' },
+          { text: 'Faking the services you call', link: '/guides/fakes' },
+          { text: 'Proving your checks work', link: '/guides/proving-checks' },
+          { text: 'When a seed fails', link: '/guides/debugging' },
+          { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
+          { text: 'Running in CI', link: '/guides/ci' },
+        ],
+      },
+      {
+        text: 'How it works',
+        items: [
+          { text: 'Architecture', link: '/internals/' },
+          { text: 'The scheduler', link: '/internals/scheduler' },
+          { text: 'The simulated disk', link: '/internals/disk' },
+          { text: 'The simulated network', link: '/internals/network' },
+          { text: 'Faults and the swarm', link: '/internals/faults' },
+          { text: 'Determinism and replay', link: '/internals/determinism' },
+          { text: 'Guided exploration', link: '/internals/explorer' },
+          { text: 'Shrinking (experimental)', link: '/internals/shrinking' },
+        ],
+      },
+      {
+        text: 'Reference',
+        items: [
+          { text: 'API at a glance', link: '/reference/api' },
+          { text: 'Substitutions', link: '/reference/substitutions' },
+          { text: 'The fault model', link: '/reference/fault-model' },
+          { text: 'Flags and options', link: '/reference/flags' },
+          { text: 'Tools', link: '/reference/tools' },
+        ],
+      },
+      {
+        text: 'Field notes',
+        items: [
+          { text: 'What it found', link: '/case-studies/' },
+          { text: 'Worked example: yamux', link: '/case-studies/yamux' },
+          { text: 'Limits', link: '/limits' },
+          { text: 'Related work', link: '/related-work' },
+        ],
+      },
+    ],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/prince776/go-dst-kit' }],
+    search: { provider: 'local' },
+    outline: { level: [2, 3] },
+    footer: { message: 'Apache-2.0. Pre-release: the API may still change.' },
+  },
+})

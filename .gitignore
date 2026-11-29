@@ -3,3 +3,6 @@
 /dstlint/cmd/dstlint/dstlint
 /cmd/dstbench/dstbench
 .DS_Store
+site/node_modules/
+site/.vitepress/cache/
+site/.vitepress/dist/
