@@ -17,6 +17,9 @@
 //     pauses and partitions.
 //   - [complete] A worker that has been down for Timeout plus the network's
 //     worst delay is suspected by a monitor that has been up that long.
+//   - [accurate] Once faults stop, a worker is trusted from the network's
+//     worst delay after it sent a heartbeat until Timeout after, by a
+//     monitor up and unpaused since it was sent.
 //   - [eventually-accurate] Once faults stop, every live worker is
 //     trusted, with its latest status.
 //
