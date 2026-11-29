@@ -906,6 +906,11 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
   (budget spent); rosedb: its 1-2 events all needed. Runs didn't get
   shorter: phases and final checks fix their length. Done; a coarser pass
   for stall-heavy runs is the open idea.
+  *Moved out of v1 (Prince, 2026-11-29):* shrinking is deferred to a later
+  version. `dsttest.Shrink`/`Shrunk` are now `shrink.Run`/`shrink.Result`
+  in `experimental/shrink` (no compatibility promise), with
+  [shrink-keeps-failure]. dsttest keeps Path.Drop, the event numbering,
+  Result.FaultEvents and a new Result.FaultLog ([fault-event-drop]).
 
 ## Todo (Prince, 2026-11-26; propose each design before building)
 

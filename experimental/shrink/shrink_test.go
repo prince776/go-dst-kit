@@ -1,12 +1,14 @@
-package dsttest_test
+package shrink_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/experimental/shrink"
 )
 
 // needs returns a setup that fails once a machine has crashed and, with
@@ -46,8 +48,11 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 // class dropped), no forks, one fault event and a shorter fault phase;
 // one that needs a crash and a partition keeps both, two fault events.
 // Each shrunk run fails the same way on replay, with no more fault events
-// than the original. Fails otherwise, or if nothing shrank (vacuous).
-func TestShrink(t *testing.T) {
+// than the original.
+// Fails if: a needed class is dropped or an unneeded one kept, forks or
+// the fault phase aren't shrunk, the shrunk run replays differently, or
+// nothing shrank (vacuous).
+func TestRun(t *testing.T) {
 	all := dsttest.Faults{Crash: true, Partition: true, Network: true, Pause: true, DiskErrors: true}
 	o := dsttest.Options{Faults: all, FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	for _, tc := range []struct {
@@ -68,19 +73,19 @@ func TestShrink(t *testing.T) {
 		if p.Seed == 0 {
 			t.Fatalf("%s: no failing path in 50 seeds", tc.name)
 		}
-		s := dsttest.Shrink(o, setup, p, 200)
+		s := shrink.Run(o, setup, p, 200)
 		t.Logf("%s: %v", tc.name, s)
-		if got := s.String(); !contains(got, "faults "+tc.want+",") {
+		if got := s.String(); !strings.Contains(got, "faults "+tc.want+",") {
 			t.Errorf("%s: shrunk to %s, want faults %s", tc.name, got, tc.want)
 		}
 		if len(s.Path.Forks) != 0 || s.FaultPhase >= o.FaultPhase {
 			t.Errorf("%s: forks %v and fault phase %v not shrunk", tc.name, s.Path.Forks, s.FaultPhase)
 		}
-		if s.Result.FaultEvents != tc.events || s.Result.FaultEvents > s.From.FaultEvents {
-			t.Errorf("%s: %d fault events (from %d), want %d", tc.name, s.Result.FaultEvents, s.From.FaultEvents, tc.events)
+		if s.Shrunk.FaultEvents != tc.events || s.Shrunk.FaultEvents > s.From.FaultEvents {
+			t.Errorf("%s: %d fault events (from %d), want %d", tc.name, s.Shrunk.FaultEvents, s.From.FaultEvents, tc.events)
 		}
-		if s.Result.FaultEvents == s.From.FaultEvents && s.Result.Steps > s.From.Steps {
-			t.Errorf("%s: as many fault events in more steps (%d, from %d): not smaller", tc.name, s.Result.Steps, s.From.Steps)
+		if s.Shrunk.FaultEvents == s.From.FaultEvents && s.Shrunk.Steps > s.From.Steps {
+			t.Errorf("%s: as many fault events in more steps (%d, from %d): not smaller", tc.name, s.Shrunk.Steps, s.From.Steps)
 		}
 		r := o
 		r.Faults, r.FaultPhase = s.Faults, s.FaultPhase
@@ -90,43 +95,39 @@ func TestShrink(t *testing.T) {
 	}
 }
 
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
+// aNeverCrashes is a setup whose Final check fails if machine a ever
+// crashed: the failure shows only at the end of the run.
+func aNeverCrashes(h *dsttest.Harness) {
+	var a *dsttest.Machine
+	for _, n := range []string{"a", "b", "c"} {
+		m := h.Machine(n, func(w *dst.World) {
+			for {
+				w.Rand().Uint64()
+				w.Sleep(time.Millisecond)
+			}
+		})
+		if n == "a" {
+			a = m
 		}
 	}
-	return false
+	h.Final("a never crashed", func(w *dst.World) error {
+		if len(a.Downtime()) > 0 {
+			return errors.New("a crashed")
+		}
+		return nil
+	})
 }
 
 // Verifies: [shrink-keeps-failure]
 // A failure that needs one crash of machine a, among many crashes,
 // partitions and pauses, and shows only at the end (a Final check),
 // shrinks to that one fault event, a shorter run and fault phase, and the
-// same failure on replay. Fails if fault events aren't dropped (it keeps
-// the others), or the shrunk run fails differently or not at all.
-func TestShrinkDropsEvents(t *testing.T) {
+// same failure on replay.
+// Fails if: fault events aren't dropped (it keeps the others), or the
+// shrunk run fails differently or not at all.
+func TestRunDropsEvents(t *testing.T) {
 	o := dsttest.Options{Faults: dsttest.Faults{Crash: true, Partition: true, Pause: true}, FaultPhase: 6 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
-	setup := func(h *dsttest.Harness) {
-		var a *dsttest.Machine
-		for _, n := range []string{"a", "b", "c"} {
-			m := h.Machine(n, func(w *dst.World) {
-				for {
-					w.Rand().Uint64()
-					w.Sleep(time.Millisecond)
-				}
-			})
-			if n == "a" {
-				a = m
-			}
-		}
-		h.Final("a never crashed", func(w *dst.World) error {
-			if len(a.Downtime()) > 0 {
-				return errors.New("a crashed")
-			}
-			return nil
-		})
-	}
+	setup := aNeverCrashes
 	var p dsttest.Path
 	var from dsttest.Result
 	for seed := uint64(1); seed < 100 && p.Seed == 0; seed++ {
@@ -137,14 +138,44 @@ func TestShrinkDropsEvents(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no seed of 100 failed with 6 fault events or more")
 	}
-	s := dsttest.Shrink(o, setup, p, 200)
+	s := shrink.Run(o, setup, p, 200)
 	t.Logf("%v", s)
-	if s.Result.FaultEvents != 1 || s.Result.Steps >= from.Steps || s.FaultPhase >= o.FaultPhase {
-		t.Errorf("shrunk to %d fault events (from %d), %d steps (from %d), fault phase %v: want 1, fewer, shorter", s.Result.FaultEvents, from.FaultEvents, s.Result.Steps, from.Steps, s.FaultPhase)
+	if s.Shrunk.FaultEvents != 1 || s.Shrunk.Steps >= from.Steps || s.FaultPhase >= o.FaultPhase {
+		t.Errorf("shrunk to %d fault events (from %d), %d steps (from %d), fault phase %v: want 1, fewer, shorter", s.Shrunk.FaultEvents, from.FaultEvents, s.Shrunk.Steps, from.Steps, s.FaultPhase)
 	}
 	r := o
 	r.Faults, r.FaultPhase = s.Faults, s.FaultPhase
 	if got := dsttest.RunPath(s.Path, r, setup, nil); got.Err == nil || dsttest.Signature(got.Err) != dsttest.Signature(from.Err) {
 		t.Errorf("the shrunk run replays as %v, want %v", got.Err, from.Err)
+	}
+}
+
+// Verifies: [shrink-keeps-failure]
+// Options are taken as dsttest takes them: with FaultPhase left zero, Run
+// replays the original as dsttest runs it (the same fingerprint and steps
+// as RunPath with FaultPhase zero, for a failure that shows only at the
+// end, so the phase's length is in the run), and cuts the phase from
+// dsttest's default.
+// Fails if: Run's default fault phase differs from dsttest's (the
+// original replays as a different run), or a zero phase isn't shrunk.
+func TestDefaultFaultPhase(t *testing.T) {
+	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	setup := aNeverCrashes
+	var p dsttest.Path
+	var want dsttest.Result
+	for seed := uint64(1); seed < 50 && p.Seed == 0; seed++ {
+		if r := dsttest.RunPath(dsttest.Path{Seed: seed}, o, setup, nil); r.Err != nil {
+			p, want = dsttest.Path{Seed: seed}, r
+		}
+	}
+	if p.Seed == 0 {
+		t.Fatal("no failing seed in 50")
+	}
+	s := shrink.Run(o, setup, p, 50)
+	if s.From.Fingerprint != want.Fingerprint || s.From.Steps != want.Steps {
+		t.Errorf("with FaultPhase zero, Run's original run is %#x in %d steps, dsttest's %#x in %d: not dsttest's default phase", s.From.Fingerprint, s.From.Steps, want.Fingerprint, want.Steps)
+	}
+	if s.FaultPhase <= 0 || s.FaultPhase >= 10*time.Second {
+		t.Errorf("shrunk fault phase %v: want cut below dsttest's default 10s", s.FaultPhase)
 	}
 }
