@@ -126,6 +126,7 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now()
 | [`dstgrpc`](dstgrpc) | gRPC servers and clients over it (own module: depends on grpc-go) |
 | [`dstlint`](dstlint) | the analyzer (own module: depends on x/tools) |
 | [`examples`](examples) | six systems, each with planted bugs the runner must catch (own module) |
+| [`experimental/shrink`](experimental/shrink) | experimental, outside v1 and with no compatibility promise: shrinks a failing path (fault classes, forks, fault events, the fault phase) |
 
 The library module has no dependencies and needs Go 1.25.
 

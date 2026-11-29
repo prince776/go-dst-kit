@@ -62,9 +62,10 @@ func faultLines(log []string) []string {
 // where it was: the same numbers, times and classes, with k marked
 // dropped and not injected; the run is the same up to k and differs after
 // (the drop did something). A drop of an event that never fires leaves the
-// run identical, log line for line. Fails if a drop skips or moves another
-// event's draws, injects the dropped one, or changes a run it doesn't
-// reach.
+// run identical, log line for line. Result.FaultLog lists FaultEvents
+// events, each with the number, class and time its log line shows. Fails
+// if a drop skips or moves another event's draws, injects the dropped one,
+// or changes a run it doesn't reach, or if FaultLog misreports an event.
 func TestDropLeavesOtherEvents(t *testing.T) {
 	o := Options{Faults: Faults{Crash: true, Kill: true, Partition: true, Pause: true}, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *Harness) {
@@ -86,14 +87,24 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 	for seed := uint64(1); seed <= 10; seed++ {
 		r0, l0 := run(Path{Seed: seed})
 		e0 := faultLines(l0)
+		// FaultLog: each event that injected a fault, as its log line has it.
+		for _, e := range r0.FaultLog {
+			line := fmt.Sprintf(" nemesis: fault event %d at %v: %s", e.N, e.At, e.Class)
+			if !slices.ContainsFunc(l0, func(l string) bool { return strings.HasSuffix(l, line) }) {
+				t.Errorf("seed %d: FaultLog has event %d (%s at %v), with no such log line", seed, e.N, e.Class, e.At)
+			}
+		}
+		if len(r0.FaultLog) != r0.FaultEvents {
+			t.Errorf("seed %d: FaultLog has %d events, FaultEvents is %d", seed, len(r0.FaultLog), r0.FaultEvents)
+		}
 		// Each class's first injected event, dropped in turn.
 		var ks []int
 		seen := map[string]bool{}
-		for _, e := range r0.faults {
-			if !seen[e.class] {
-				seen[e.class] = true
-				ks = append(ks, e.n)
-				tried[e.class]++
+		for _, e := range r0.FaultLog {
+			if !seen[e.Class] {
+				seen[e.Class] = true
+				ks = append(ks, e.N)
+				tried[e.Class]++
 			}
 		}
 		for _, k := range ks {
@@ -107,7 +118,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 			if !slices.Equal(e1, want) {
 				t.Errorf("seed %d, event %d dropped: the fault events moved:\n got %q\nwant %q", seed, k, e1, want)
 			}
-			if slices.ContainsFunc(r1.faults, func(e faultEvent) bool { return e.n == k }) {
+			if slices.ContainsFunc(r1.FaultLog, func(e FaultEvent) bool { return e.N == k }) {
 				t.Errorf("seed %d: event %d was dropped but injected", seed, k)
 			}
 			at := slices.IndexFunc(l0, func(l string) bool { return strings.Contains(l, fmt.Sprintf(" nemesis: fault event %d ", k)) })

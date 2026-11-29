@@ -1,0 +1,251 @@
+// Package shrink looks for a smaller run that fails the way a failing
+// dsttest path does, to make the failure quicker to understand.
+//
+// Experimental: shrinking is deferred to a later version of go-dst-kit.
+// This package has no compatibility promise; its API and what it does may
+// change or go away in any release. dsttest's pieces it builds on
+// (Path.Drop, the nemesis's fault-event numbering, Result.FaultEvents and
+// Result.FaultLog) are part of dsttest.
+//
+// What it does: switches fault classes off, drops forks, drops fault
+// events (Path.Drop: each dropped event keeps its turn and its draws, so
+// the rest of the schedule stays put) and cuts the fault phase, keeping
+// each change under which the run still fails with the same
+// dsttest.Signature. The steps are listed on Run.
+//
+// What it doesn't do:
+//   - Stay close to the original after a drop. A run keeps its random
+//     draws, but the system's response moves, and the failure often
+//     changes or vanishes. DEMi (Scott et al., NSDI 2016) replays the
+//     original's scheduling decisions where they still apply and explores
+//     nearby schedules on a budget; this package doesn't.
+//   - Drop internal events: no message delivery or scheduling step is
+//     dropped (DEMi's second phase).
+//   - Shrink the workload: a test's client operations come from its code,
+//     not a recorded sequence.
+//   - Shorten real runs much: on raft, rosedb and memberlist it found which
+//     fault events a failure needs, often few of many, but seldom a shorter
+//     run, whose length the test's phases and final checks fix.
+//
+// Compared with DEMi: Run is DEMi's first phase (delta debugging over
+// external events) over the nemesis's fault events, with forks and fault
+// classes as further external choices; docs/research.md ("Shrinking a
+// failing run") compares it with delta debugging, DEMi, Hypothesis and
+// Antithesis.
+//
+// Verified:
+//   - [shrink-keeps-failure] The shrunk run fails with the original's
+//     Signature on replay, and has no more fault classes, forks, fault
+//     events or fault phase than the original; a class, fork or event the
+//     failure needs is kept. Options are taken as dsttest takes them (a
+//     zero FaultPhase is dsttest's default).
+package shrink
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+)
+
+// defaultFaultPhase is dsttest's default Options.FaultPhase, which Run
+// needs to cut a phase the caller left zero (TestDefaultFaultPhase pins
+// it to dsttest's).
+const defaultFaultPhase = 10 * time.Second
+
+// Result is the smallest failing run Run found: replay it with
+// dsttest.RunPath(r.Path, o, setup, nil), where o is the options it
+// shrank with r.Faults and r.FaultPhase set.
+type Result struct {
+	Path       dsttest.Path
+	Faults     dsttest.Faults
+	FaultPhase time.Duration
+	Shrunk     dsttest.Result // the shrunk run's result: it fails as the original did
+	From       dsttest.Result // the original run's
+	Tries      int            // runs made, the original included
+}
+
+// String is a one-line summary: the shrunk path (its drops included), the
+// fault classes left, the fault phase, and the fault events (with the
+// ones left: number, class, time) and steps against the original's.
+func (r Result) String() string {
+	var evs []string
+	for _, e := range r.Shrunk.FaultLog {
+		evs = append(evs, fmt.Sprintf("%d %s at %v", e.N, e.Class, e.At.Round(time.Millisecond)))
+	}
+	return fmt.Sprintf("path %v, faults %s, fault phase %v: %d fault events (from %d) [%s], %d steps (from %d), %d tries",
+		r.Path, faultNames(r.Faults), r.FaultPhase, r.Shrunk.FaultEvents, r.From.FaultEvents, strings.Join(evs, "; "), r.Shrunk.Steps, r.From.Steps, r.Tries)
+}
+
+// Run looks for a smaller run that fails the way path p does (the same
+// Signature), keeping each change under which the run still fails the
+// same way, until budget runs are spent (default 100):
+//
+//  1. fault classes switched off one at a time, and forks dropped one at a
+//     time (the last first), until neither changes anything;
+//  2. the fault events of one class at a time dropped (Path.Drop), kept
+//     only if the run gets smaller (fewer fault events, or as many in
+//     fewer steps): the nemesis keeps their turns and draws, so unlike
+//     switching the class off (which removes the nemesis's turns,
+//     scheduling steps, and so moves the rest of the run) nothing else of
+//     the run moves before the system's response to the missing faults;
+//  3. single fault events dropped, ddmin's way (halves, then quarters,
+//     ... down to single events), on the same condition;
+//  4. the fault phase cut to just after the last fault event left, then
+//     halved while the run still fails.
+//
+// If p passes, Run returns it as it is.
+//
+// Why step 2 and not only step 1: a fault class that is on gives the
+// nemesis turns even where it finds nothing to hit (outages in a system
+// with no services, disk fills where nothing writes), and each turn is a
+// scheduling step, so switching the class off changes every later
+// scheduling draw and can lose a failure the class plays no part in
+// (memberlist seed 982 kept Services and DiskErrors this way). Dropping
+// the class's events keeps those turns. A class step 1 couldn't switch
+// off but whose events step 2 dropped is in the shrunk Faults yet injects
+// nothing: count the shrunk run's FaultEvents, not its classes.
+func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, budget int) Result {
+	if opts.FaultPhase == 0 {
+		opts.FaultPhase = defaultFaultPhase
+	}
+	if budget <= 0 {
+		budget = 100
+	}
+	s := Result{Path: p, Faults: opts.Faults, FaultPhase: opts.FaultPhase}
+	run := func(p dsttest.Path, f dsttest.Faults, phase time.Duration) dsttest.Result {
+		o := opts
+		o.Faults, o.FaultPhase = f, phase
+		s.Tries++
+		return dsttest.RunPath(p, o, setup, nil)
+	}
+	s.From = run(p, s.Faults, s.FaultPhase)
+	s.Shrunk = s.From
+	if s.From.Err == nil {
+		return s
+	}
+	sig := dsttest.Signature(s.From.Err)
+	// try keeps a change under which the run still fails the same way;
+	// with smaller, only if the run is also smaller: fewer fault events,
+	// or as many in fewer steps (dropping an event the failure needs
+	// often lets a later one do its work, later in a longer run).
+	try := func(p dsttest.Path, f dsttest.Faults, phase time.Duration, smaller bool) bool {
+		if s.Tries >= budget {
+			return false
+		}
+		r := run(p, f, phase)
+		if r.Err == nil || dsttest.Signature(r.Err) != sig {
+			return false
+		}
+		if smaller && !(r.FaultEvents < s.Shrunk.FaultEvents || r.FaultEvents == s.Shrunk.FaultEvents && r.Steps < s.Shrunk.Steps) {
+			return false
+		}
+		s.Path, s.Faults, s.FaultPhase, s.Shrunk = p, f, phase, r
+		return true
+	}
+	for changed := true; changed && s.Tries < budget; {
+		changed = false
+		// (Classes and forks first: both renumber the fault events.)
+		// Fault classes, in Faults' field order.
+		v := reflect.ValueOf(&s.Faults).Elem()
+		for i := 0; i < v.NumField(); i++ {
+			if v.Field(i).Kind() != reflect.Bool || !v.Field(i).Bool() {
+				continue
+			}
+			f := s.Faults
+			reflect.ValueOf(&f).Elem().Field(i).SetBool(false)
+			if try(s.Path, f, s.FaultPhase, false) {
+				changed = true
+				v = reflect.ValueOf(&s.Faults).Elem()
+			}
+		}
+		// Forks, the last first.
+		for i := len(s.Path.Forks) - 1; i >= 0; i-- {
+			q := dsttest.Path{Seed: s.Path.Seed, Forks: append(append([]dsttest.Fork(nil), s.Path.Forks[:i]...), s.Path.Forks[i+1:]...)}
+			if len(q.Forks) == 0 {
+				q.Forks = nil
+			}
+			if try(q, s.Faults, s.FaultPhase, false) {
+				changed = true
+			}
+		}
+	}
+	// Fault events, a class at a time.
+	var classes []string
+	for _, e := range s.Shrunk.FaultLog {
+		if !slices.Contains(classes, e.Class) {
+			classes = append(classes, e.Class)
+		}
+	}
+	for _, c := range classes {
+		var ns []int
+		for _, e := range s.Shrunk.FaultLog {
+			if e.Class == c {
+				ns = append(ns, e.N)
+			}
+		}
+		try(dropping(s.Path, ns), s.Faults, s.FaultPhase, true)
+	}
+	// Single fault events, ddmin: drop each of n chunks of the events left;
+	// on a success start over with one chunk fewer, else split finer.
+	left := func() []int {
+		var ns []int
+		for _, e := range s.Shrunk.FaultLog {
+			ns = append(ns, e.N)
+		}
+		return ns
+	}
+	for ev, n := left(), 2; len(ev) > 0 && s.Tries < budget; {
+		n = min(n, len(ev))
+		size := (len(ev) + n - 1) / n
+		cut := false
+		for i := 0; i < len(ev) && s.Tries < budget; i += size {
+			if try(dropping(s.Path, ev[i:min(i+size, len(ev))]), s.Faults, s.FaultPhase, true) {
+				ev, n, cut = left(), max(n-1, 2), true
+				break
+			}
+		}
+		if !cut {
+			if size == 1 {
+				break
+			}
+			n *= 2
+		}
+	}
+	// The fault phase: just past the last fault event left, then halved.
+	if k := len(s.Shrunk.FaultLog); k > 0 {
+		if end := s.Shrunk.FaultLog[k-1].At.Truncate(time.Millisecond) + 2*time.Millisecond; end < s.FaultPhase {
+			try(s.Path, s.Faults, end, false)
+		}
+	}
+	for s.FaultPhase > time.Millisecond && try(s.Path, s.Faults, s.FaultPhase/2, false) {
+	}
+	return s
+}
+
+// dropping is p with the fault events ns dropped too, the list sorted.
+func dropping(p dsttest.Path, ns []int) dsttest.Path {
+	q := dsttest.Path{Seed: p.Seed, Forks: p.Forks, Drop: slices.Clone(p.Drop)}
+	for _, n := range ns {
+		if !slices.Contains(q.Drop, n) {
+			q.Drop = append(q.Drop, n)
+		}
+	}
+	slices.Sort(q.Drop)
+	return q
+}
+
+// faultNames lists the fault classes on, in Faults' field order.
+func faultNames(f dsttest.Faults) string {
+	v := reflect.ValueOf(f)
+	var on []string
+	for i := 0; i < v.NumField(); i++ {
+		if v.Field(i).Kind() == reflect.Bool && v.Field(i).Bool() {
+			on = append(on, v.Type().Field(i).Name)
+		}
+	}
+	return "{" + strings.Join(on, ", ") + "}"
+}

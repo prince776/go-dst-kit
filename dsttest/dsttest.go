@@ -115,6 +115,8 @@
 //     dropping events that never fire) runs exactly as before. (Switching
 //     a class off in Faults removes its turns, scheduling steps, so it
 //     moves the rest of the run; dropping its events doesn't.)
+//     Result.FaultLog lists the events that injected a fault, with the
+//     numbers, classes and times the event log shows.
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
 //     class its seed has on within strikePoll of the fork, during the fault
 //     phase; a strike fork applied after the fault phase injects nothing
@@ -569,7 +571,7 @@ type Harness struct {
 	// faultsFired numbers the nemesis's fault events (Path.Drop);
 	// faultsDone are those that injected a fault.
 	faultsFired int
-	faultsDone  []faultEvent
+	faultsDone  []FaultEvent
 	states      []func() uint64
 	firstStates map[uint64]uint64
 	lastStates  []uint64 // each State function's value after the last step
@@ -1659,18 +1661,20 @@ type Result struct {
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the nemesis injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
-	// out): what Shrink makes smaller.
+	// out), and FaultLog those events, in order: what a shrinker drops
+	// (experimental/shrink).
 	FaultEvents int
-	faults      []faultEvent       // the events injected, in order
+	FaultLog    []FaultEvent
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
 }
 
-// faultEvent is one fault the nemesis injected: its number (as Path.Drop
-// counts), its class, and when, from the fault phase's start.
-type faultEvent struct {
-	n     int
-	class string
-	at    time.Duration
+// FaultEvent is one fault the nemesis injected: its number N (as
+// Path.Drop counts), its class ("crash", "partition", ..., "strike"), and
+// when, from the fault phase's start.
+type FaultEvent struct {
+	N     int
+	Class string
+	At    time.Duration
 }
 
 // RunSeed runs one seed and returns its result. logf, if set, receives the
@@ -1806,7 +1810,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), faults: h.faultsDone, stepLog: h.sim.S.StepLog()}
+		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, stepLog: h.sim.S.StepLog()}
 }
 
 // unfinished reports workload goroutines (and goroutines they started)
@@ -1919,7 +1923,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		return false
 	}
 	done := func(class string) {
-		h.faultsDone = append(h.faultsDone, faultEvent{n: h.faultsFired, class: class, at: w.Now().Sub(start)})
+		h.faultsDone = append(h.faultsDone, FaultEvent{N: h.faultsFired, Class: class, At: w.Now().Sub(start)})
 	}
 	nothing := func() {}
 	var crash, partition, pause, outage, loss, fill, mass func()

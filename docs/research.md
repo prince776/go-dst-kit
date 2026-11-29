@@ -150,11 +150,13 @@ hours in 6 wall hours. Its `Always`/`Sometimes` assertions inspired
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
-| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `dsttest.Shrink` |
+| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `experimental/shrink` (deferred past v1) |
 
 ## Shrinking a failing run
 
-What others do, checked 2026-11-29, and where `dsttest.Shrink` stands.
+What others do, checked 2026-11-29, and where `shrink.Run` stands. It is
+in `experimental/shrink`, outside the v1 surface: shrinking is deferred
+to a later version, and the package has no compatibility promise.
 
 | Approach | What it minimizes | How |
 |---|---|---|
@@ -164,7 +166,7 @@ What others do, checked 2026-11-29, and where `dsttest.Shrink` stands.
 | Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns from each with fresh fault patterns, and plots the bug's probability over time: the jumps are the moments that decided it. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
 | TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
 
-`dsttest.Shrink` is DEMi's first phase over the nemesis's fault events.
+`shrink.Run` is DEMi's first phase over the nemesis's fault events.
 It switches classes off, drops forks, drops fault events (ddmin, each
 dropped event keeping its turn and draws so the rest of the schedule stays
 put), and cuts the fault phase. On raft, rosedb and memberlist it finds
