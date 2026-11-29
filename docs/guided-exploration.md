@@ -5,7 +5,8 @@ A sweep runs fresh seeds. Guided exploration (`dsttest.Explore`, or
 continuing a run from where it first did something rare, with fresh
 randomness from there: a *fork*. This page says when that pays, what to
 give it to steer by, and how to tell whether it worked. Everything here
-was measured on hashicorp/raft and rosedb (the numbers are at the end).
+was measured on hashicorp/raft, rosedb and hashicorp/memberlist (the
+numbers are at the end).
 
 ## When it pays
 
@@ -15,7 +16,10 @@ there.
 - A bug a plain sweep finds about once in 200 seeds: guided exploration
   ties with the sweep. Half of its runs are forks, so a bug a fresh seed
   would find arrives about twice as late; forks find such bugs about as
-  often per run as fresh seeds do.
+  often per run as fresh seeds do. memberlist confirms it: on five plants
+  at 1 in 10 to 1 in 100, forks diluted the fresh seeds and guided runs
+  took about 1.3 times as many runs to the first finds (1.6 times on the
+  worst cell).
 - A bug a sweep finds once in 1000 seeds or less: guided exploration finds
   it where the sweep doesn't, or many times sooner (17 times sooner in one
   rosedb cell; raft bugs a 1000-seed sweep never found, at runs 44 to 742).
@@ -70,10 +74,11 @@ fork, the runner injects one fault of a class the seed has on (a crash, a
 partition, a pause, a server lost for good). For the hard bugs measured,
 the moment a run became doomed was a fault at the right time: a crash
 that lost compaction's truncates, a second server lost soon after a first.
-A strike puts a fault where the run is, and nearly every guided find on
-both systems was a strike fork. Don't raise the share: at 0.9, both
-systems did worse, because forks that need no fault (an abstract-state
-fork found a raft liveness bug) were starved.
+A strike puts a fault where the run is, and most guided finds on raft and
+rosedb were strike forks. Not all: raft's 6.21 and memberlist's only
+guided-only find came from unstruck forks via an abstract state. Don't
+raise the share: at 0.9, raft and rosedb both did worse, because forks
+that need no fault were starved.
 
 ## How to tell whether it worked
 
@@ -90,11 +95,15 @@ fork found a raft liveness bug) were starved.
   candidate fix on.
 - **Always run a no-bug control,** guided, after any change to the
   explorer or the harness: every bug fixed or switched off, the same
-  budget. It must find nothing. The control caught three false positives
-  of our own: a strike that ended the recovery phase early, a goroutine a
-  crash killed counted as unfinished work, and a durability model that
-  claimed writes the system never synced. Each failed guided runs at a
-  rate close to the planted bugs' own.
+  budget. It should find nothing, and whatever it finds is a lead to
+  classify, not proof of a harness bug. The control caught three false
+  positives of our own: a strike that ended the recovery phase early, a
+  goroutine a crash killed counted as unfinished work, and a durability
+  model that claimed writes the system never synced. Each failed guided
+  runs at a rate close to the planted bugs' own. memberlist's controls
+  found two more checks that promised more than the system does (a
+  detection premise below the lost process's own incarnation; a moved
+  node's old links), and one real mechanism (#312's, below).
 - **Validate a candidate fix with a large hunt** (1000 seeds, every fix
   on), not 300: one raft fix was right for its bug and broke liveness
   elsewhere, once in about 1000 seeds.
@@ -119,6 +128,9 @@ to 8 across five toys.
 | raft, 6 hard bugs, 1000 runs from 4 first seeds | 0 found | 4 fork finds (6.1, 6.17 twice, 6.14) |
 | raft, bugs found only by guided runs | | 6.21 (a removed voter holds the only copy of a change), 6.22 (a transient read error forgets a snapshot) |
 | rosedb, 3 rarest plants, 12 cells | 6 found in 4000 seeds | 8 found in 2000 runs; wins 1.8x, 17x, >2.5x, 3.6x, all strike forks |
+| memberlist, 5 plants at 1 in 10-100, 5 cells from 4 first seeds (runs to the first finds) | 906 | 1197; 3 of 20 finds were forks, none sooner than plain |
+| memberlist, #312's mechanism (a revival after a detected loss) | not reached by two 1000-seed hunts | found in the no-bug control, by an unstruck fork two deep via an abstract state |
 
 The details are in the adopters' write-ups: raft's DST.md, section 10c,
-and rosedb's GUIDED.md (branch `guided` of the forks).
+rosedb's GUIDED.md (branch `guided` of the forks), and memberlist's
+DST.md, section 21.
