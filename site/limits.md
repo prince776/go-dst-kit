@@ -33,11 +33,12 @@ rare states sooner, but it's still sampling.
 
 ## Replay needs the same code
 
-A seed replays exactly with the same code: your code, the library
-version, and the Go version. A new Go release can change standard-library
-behaviour the simulation depends on, and with it what a seed does.
-Failures stay real failures; their seed numbers just stop pointing at
-them. That's why a fixed bug deserves its own small test.
+A seed replays exactly with the same code (your code and the library
+version) and, for now, on the same CPU architecture: floating-point
+arithmetic the compiler fuses on arm64 but not on amd64 can make a seed
+run differently on a Mac and on Linux CI. Failures stay real failures;
+their seed numbers just stop pointing at them. That's why a fixed bug
+deserves its own small test.
 
 ## Not modelled yet
 

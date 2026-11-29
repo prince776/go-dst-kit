@@ -82,11 +82,14 @@ run it makes replays on its own.
 
 ## What replay promises, and what it doesn't
 
-A path replays exactly given **the same code**: your code, the library
-version, and, today, the same Go version. The simulation depends on
-standard-library behaviour (sorting, hashing, the random number
-generators), and a Go release can change it. Change any of these, and the
-same seed explores a different history.
+A path replays exactly given **the same code**: your code and the library
+version. Change either, and the same seed explores a different history.
+
+Today it also needs **the same CPU architecture**. On arm64 the Go
+compiler may fuse a floating-point `x*y + z` into one instruction that
+rounds once, where amd64 rounds twice, and the spec allows both. A few of
+the simulation's random draws use such arithmetic, so a seed can run
+slightly differently on a Mac and on a Linux CI machine.
 
 That's why a seed is entropy, not a test case. The corpus
 (`-dst.save`) stores each failing path with its trace, so after a change
