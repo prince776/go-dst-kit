@@ -736,7 +736,7 @@ func (h *Harness) drawClock(name string) sched.Clock {
 			}
 			return bound
 		}
-		return (2*r.Float64() - 1) * bound
+		return (float64(2*r.Float64()) - 1) * bound
 	}
 	offset := time.Duration(draw(float64(c.MaxOffset)))
 	return sched.Clock{Offset: offset, Rate: 1 + draw(c.MaxDrift)}
@@ -1305,12 +1305,12 @@ func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm 
 	// 100,000 steps, since a run's length isn't known in advance.
 	if r.IntN(2) == 0 {
 		s.PCTDepth = 1 + r.IntN(3)
-		s.PCTHorizon = uint64(math.Pow(10, 2+3*r.Float64()))
+		s.PCTHorizon = uint64(math.Pow(10, 2+float64(3*r.Float64())))
 	}
 	// Pauses, drawn after everything above for the same reason. Lengths
 	// are log-uniform from 10ms (a GC pause) to 2s (a VM stall).
 	pauseEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	pauseFor := time.Duration(math.Pow(10, 1+2.3*r.Float64())) * time.Millisecond
+	pauseFor := time.Duration(math.Pow(10, 1+float64(2.3*r.Float64()))) * time.Millisecond
 	if f.Pause {
 		s.PauseEvery, s.PauseFor = pauseEvery, pauseFor
 	}
@@ -1325,7 +1325,7 @@ func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm 
 	// (Fault points draw their own settings, from streams named after
 	// them.)
 	outageEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	outageFor := time.Duration(math.Pow(10, 1+2.5*r.Float64())) * time.Millisecond
+	outageFor := time.Duration(math.Pow(10, 1+float64(2.5*r.Float64()))) * time.Millisecond
 	if f.Services {
 		s.OutageEvery, s.OutageFor = outageEvery, outageFor
 	}
@@ -1349,13 +1349,13 @@ func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm 
 		SlowLinkShare:    sometimes(r, 0.5*r.Float64()),
 		SlowLinkMean:     time.Duration(5*math.Pow(60, r.Float64())) * time.Millisecond,
 		LossyLinkShare:   sometimes(r, 0.5*r.Float64()),
-		LinkLossProb:     0.01 + 0.19*r.Float64(),
+		LinkLossProb:     0.01 + float64(0.19*r.Float64()),
 		HealResetProb:    sometimes(r, r.Float64()),
 		SlowMachineShare: sometimes(r, 0.4*r.Float64()),
 		SlowStall:        time.Duration(2+r.IntN(48)) * time.Millisecond,
 		SlowStallEvery:   time.Duration(10+r.IntN(90)) * time.Millisecond,
 		SlowDiskShare:    sometimes(r, 0.4*r.Float64()),
-		SlowDiskFactor:   10 + 90*r.Float64(),
+		SlowDiskFactor:   10 + float64(90*r.Float64()),
 	}
 	if f.Gray {
 		s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb = g.SlowLinkShare, g.SlowLinkMean, g.LossyLinkShare, g.LinkLossProb
@@ -1442,7 +1442,7 @@ func massRestart(s Swarm, seed uint64, f Faults) Swarm {
 	r := rand.New(rand.NewPCG(seed, 0x6d617373)) // "mass"
 	every := sometimes(r, time.Duration(2000+r.IntN(6000))*time.Millisecond)
 	all := r.IntN(4) == 0
-	share := 0.5 + 0.5*r.Float64()
+	share := 0.5 + float64(0.5*r.Float64())
 	instant := r.IntN(4) == 0
 	spread := time.Duration(10 * math.Pow(1000, r.Float64()) * float64(time.Millisecond))
 	down := time.Duration(10 * math.Pow(300, r.Float64()) * float64(time.Millisecond))
@@ -1523,7 +1523,7 @@ var noCorrupt bool
 // draws without it.
 func corruptions(s Swarm, seed uint64, f Faults, fault time.Duration) Swarm {
 	r := rand.New(rand.NewPCG(seed, 0x63727074)) // "crpt"
-	every := time.Duration((0.25 + 0.75*r.Float64()) * float64(fault))
+	every := time.Duration((0.25 + float64(0.75*r.Float64())) * float64(fault))
 	if f.Corrupt && fault > 0 {
 		s.CorruptEvery = every
 	}
@@ -1561,7 +1561,7 @@ func diskStalls(s Swarm, seed uint64, f Faults, fault time.Duration) Swarm {
 	r := rand.New(rand.NewPCG(seed, 0x7374616c)) // "stal"
 	on := r.IntN(2) == 0
 	share := []float64{1, r.Float64(), r.Float64()}[r.IntN(3)]
-	every := time.Duration((0.25 + 0.75*r.Float64()) * float64(fault))
+	every := time.Duration((0.25 + float64(0.75*r.Float64())) * float64(fault))
 	if f.Gray && on && fault > 0 {
 		s.DiskStallShare, s.DiskStallEvery, s.DiskStallMax = share, every, min(30*time.Second, fault)
 	}

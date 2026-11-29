@@ -81,7 +81,12 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 		v = strings.Replace(v, " CorruptEvery:0s", "", 1)
 		fmt.Fprintf(h, "%s\n", strings.Replace(v, " GOMAXPROCS:0 NumCPU:0}", "}", 1))
 	}
-	if got := h.Sum64(); got != 0xd4c3661158cb7cc0 {
+	// The fingerprint is the same on every architecture: the draws convert
+	// each product explicitly (float64(a*b)), so arm64 can't fuse a*b+c into
+	// one rounding where amd64 rounds twice. (Taken first on arm64 before
+	// the conversions, it was 0xd4c3661158cb7cc0 there and this value on
+	// amd64.)
+	if got := h.Sum64(); got != 0xa247b22fb0e5771 {
 		t.Errorf("the swarm's other draws changed: fingerprint %#x", got)
 	}
 }

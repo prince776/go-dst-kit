@@ -177,7 +177,7 @@ func draw(r *rand.Rand, buggify bool) Config {
 	}
 	var c Config
 	if r.IntN(3) != 0 {
-		p := math.Pow(10, -3+2.3*r.Float64())
+		p := math.Pow(10, -3+float64(2.3*r.Float64()))
 		after := r.Float64()
 		c.Fail, c.FailAfter = p*(1-after), p*after
 	}
@@ -194,7 +194,7 @@ func slowOnly(r *rand.Rand, buggify bool) Config {
 	if buggify || r.IntN(3) == 0 {
 		return Config{}
 	}
-	return Config{Slow: 0.1 + 0.4*r.Float64(), Latency: time.Duration(math.Pow(10, 2.5*r.Float64())) * time.Millisecond}
+	return Config{Slow: 0.1 + float64(0.4*r.Float64()), Latency: time.Duration(math.Pow(10, 2.5*r.Float64())) * time.Millisecond}
 }
 
 // Inject decides one call of a fault point: whether it fails, and how much
