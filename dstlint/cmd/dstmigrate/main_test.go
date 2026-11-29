@@ -558,8 +558,8 @@ func TestMigrateGosched(t *testing.T) {
 
 // -world-param gives the named functions the World as w and passes the
 // World at hand at every call (uncopied by a go statement); -world-field
-// starts a function given the config with the World from its field (the
-// real World when nil), and adds the field where it is missing; literals
+// starts a function given the config with the World from its field (through
+// dst.Or), and adds the field where it is missing; literals
 // of types keeping their World in a field get the World at hand, through
 // an embedded struct too, unless the type sets its own or the literal
 // is positional. The result builds (go vet).
@@ -575,11 +575,11 @@ func TestMigrateWorldThreading(t *testing.T) {
 		"func startMonitor(\n\tw *dst.World,\n\tname string,\n",
 		"m := newMetric(w, name)",
 		"goArg1 := jitter(w, every)\n\t\tw.Go(func() { report(m, goArg1) })",
-		"\tw := conf.World\n\tif w == nil {\n\t\tw = realworld.Default()\n\t}\n\n\t// Validate the configuration.\n",
+		"\tw := dst.Or(conf.World)\n\n\t// Validate the configuration.\n",
 		"\t\tstate:   state{w: w},\n\t\ttimeout: jitter(w, conf.Timeout),",
 		"\treturn &metric{\n\t\tw:    w,\n\t\tlast: w.Now(),",
-		"\tName string\n\n\t// World is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the real World.\n\tWorld *dst.World\n}",
-		"w := opts.World",
+		"\tName string\n\n\t// World is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the World the code\n\t// runs on (dst.Or): the real World in production.\n\tWorld *dst.World\n}",
+		"w := dst.Or(opts.World)",
 		"return startMonitor(w, opts.Name, time.Second)",
 		"return jitter(s.w, s.timeout)",
 		"s.w.Go(func() { logEvery(s.w, goArg2) })",
@@ -591,8 +591,8 @@ func TestMigrateWorldThreading(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "realworld.Default()") != 2 {
-		t.Errorf("want fallbacks in NewServer and Open only:\n%s", got)
+	if strings.Count(got, "dst.Or(") != 2 || strings.Contains(got, "realworld") {
+		t.Errorf("want dst.Or fallbacks in NewServer and Open only, and no realworld import:\n%s", got)
 	}
 	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing"} {
 		if !strings.Contains(stderr, want) {

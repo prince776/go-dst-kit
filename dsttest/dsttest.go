@@ -1784,7 +1784,10 @@ type Result struct {
 	// Devices are the test's own devices' descriptions of their per-seed
 	// draws (device.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
-	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
+	// NilWorlds are the sites where a nil World fell back to the
+	// machine's (dst.Or), and how often (Seeds is 1), sorted by site.
+	NilWorlds []NilWorld
+	stepLog   []sched.StepRecord // every step, when recorded (pinpoint)
 }
 
 // FaultEvent is one fault the nemesis injected: its number N (as
@@ -1942,7 +1945,33 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), stepLog: h.sim.S.StepLog()}
+		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+}
+
+// NilWorld is a site where a nil World fell back to the simulated one
+// (dst.Or): "file.go:LINE (pkg.Func)", in how many runs, how many times
+// in all. Most likely a World field never set, or wiped.
+type NilWorld struct {
+	Site  string `json:"site"`
+	Seeds int    `json:"seeds"`
+	Times int    `json:"times"`
+}
+
+func nilWorlds(sites []sched.NilWorldSite) []NilWorld {
+	var out []NilWorld
+	for _, s := range sites {
+		out = append(out, NilWorld{Site: s.Site, Seeds: 1, Times: s.Times})
+	}
+	return out
+}
+
+// nilWorldWarnings is the sweep's warning for each nil-World site.
+func nilWorldWarnings(rep Report) []string {
+	var out []string
+	for _, n := range rep.NilWorlds {
+		out = append(out, fmt.Sprintf("dsttest: warning: a nil World fell back to the simulated one at %s in %d of %d seeds (%d times): a World field left unset? (dst.Or)", n.Site, n.Seeds, rep.Runs, n.Times))
+	}
+	return out
 }
 
 // describe collects the devices' descriptions of their draws
@@ -2544,6 +2573,7 @@ type Report struct {
 	NeverHappened []string         // Expect-ed behaviours no seed reached
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
+	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
@@ -2741,6 +2771,14 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.Results = append(rep.Results, r)
 		rep.SimTime += r.SimTime
 		rep.Steps += r.Steps
+		for _, n := range r.NilWorlds {
+			if i := slices.IndexFunc(rep.NilWorlds, func(x NilWorld) bool { return x.Site == n.Site }); i >= 0 {
+				rep.NilWorlds[i].Seeds++
+				rep.NilWorlds[i].Times += n.Times
+			} else {
+				rep.NilWorlds = append(rep.NilWorlds, n)
+			}
+		}
 		for k, v := range r.Coverage {
 			rep.Coverage[k] += v
 			if v > 0 {
@@ -2766,6 +2804,7 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 			rep.Nondeterministic = append(rep.Nondeterministic, *divs[i])
 		}
 	}
+	slices.SortFunc(rep.NilWorlds, func(a, b NilWorld) int { return strings.Compare(a.Site, b.Site) })
 	rep.States = len(states)
 	if len(rep.Failed) == 0 {
 		for _, e := range slices.Sorted(maps.Keys(expect)) {
@@ -2816,6 +2855,8 @@ type seedRecord struct {
 	WallNS   int64           `json:"wall_ns"`
 	Coverage map[string]int  `json:"coverage,omitempty"`
 	Features map[string]bool `json:"features,omitempty"`
+	// NilWorlds are the run's nil-World sites (dst.Or).
+	NilWorlds []NilWorld `json:"nil_worlds,omitempty"`
 }
 
 // writeJSON appends a line per run of rep to path.
@@ -2827,7 +2868,7 @@ func writeJSON(path, test string, call int, rep Report) error {
 	enc := json.NewEncoder(f)
 	for i, r := range rep.Results {
 		rec := seedRecord{Test: test, Call: call, Trace: fmt.Sprintf("%016x", r.Fingerprint), Seed: r.Seed, Index: i, Path: r.Path.String(), Failed: r.Err != nil,
-			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features}
+			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
 		if r.Err != nil {
 			rec.Error = strings.SplitN(r.Err.Error(), "\n", 2)[0]
 		}
@@ -2932,10 +2973,13 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.Forked, len(r.Path.Forks))
 		}
 		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %v%s%s", r.Seed, outcome(r), r.SimTime, r.Steps, r.Swarm, deviceList(r.Devices), featureList(r.Features))
+		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
+			t.Logf("%s", w)
+		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
-		return Report{Runs: 1, Coverage: r.Coverage}
+		return Report{Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds}
 	}
 	call := runCall(t)
 	if *flagCorpus && os.Getenv(childEnv) == "" {
@@ -2969,6 +3013,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps)
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
+	}
+	for _, w := range nilWorldWarnings(rep) {
+		t.Logf("%s", w)
 	}
 	name := t.Name()
 	if i := strings.Index(name, "/"); i >= 0 {

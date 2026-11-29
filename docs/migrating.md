@@ -39,29 +39,32 @@ In tests, `dsttest` gives each simulated machine its own World.
 
 **A library** whose constructors have callers it can't change
 (`yamux.Server(conn, cfg)`, `raft.NewRaft(conf, ...)`) adds a World field
-to the options it already takes, and uses the real World when it's nil,
-so every existing caller keeps working unchanged:
+to the options it already takes, and falls back with `dst.Or` when it's
+nil, so every existing caller keeps working unchanged:
 
 ```go
 type Config struct {
 	// ...
 	// World is what the library waits, sleeps, locks and spawns with.
-	// Nil means the real World: plain goroutines, time and os.
+	// Nil means the World the code runs on (dst.Or): in production the
+	// real World, plain goroutines, time and os.
 	World *dst.World
 }
 
-func (c *Config) world() *dst.World {
-	if c.World == nil {
-		return realworld.Default()
-	}
-	return c.World
-}
+func (c *Config) world() *dst.World { return dst.Or(c.World) }
 ```
 
-`realworld.Default()` is one real World for the whole process, made at
-start; it is also the World `dst.Current` gives goroutines no simulation
-started. Read the World once, in the constructor, into a field: a World
-must not change under a running instance.
+`dst.Or(nil)` is `dst.Current()`: in production `realworld.Default()`,
+one real World for the whole process, made at start. Inside a
+simulation it is the calling machine's World, and since a nil World
+there is most likely a field never set (or wiped by a later struct
+assignment), the run records where it happened and the sweep reports
+each site once, as a warning: `dsttest: warning: a nil World fell back to
+the simulated one at config.go:57 (mylib.(*Config).world) in 50 of 50
+seeds`. Don't write `if w == nil { w = realworld.Default() }`: inside a
+simulation that silently runs the real World under the simulated code.
+Read the World once, in the constructor, into a field: a World must not
+change under a running instance.
 
 **Last resort: `dst.Current()`.** Leaf code that no World can reach (a
 package-level helper called from everywhere, with no owner to pass it
@@ -271,10 +274,7 @@ The other flags:
   with
 
   ```go
-  w := conf.World
-  if w == nil {
-  	w = realworld.Default()
-  }
+  w := dst.Or(conf.World)
   ```
 
   and uses `w`. The field is added to the type if it hasn't one.

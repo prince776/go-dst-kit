@@ -156,13 +156,15 @@ func (m *migrator) configParam(fd *ast.FuncDecl) string {
 }
 
 // worldFallback starts fd's body with the World from the config field
-// (expression from), the real World when it's nil: a marker statement
+// (expression from), through dst.Or: when it's nil, the World the code
+// runs on (the real one in production; inside a simulation the
+// machine's, and the run reports the site). A marker statement
 // here, which spliceWorld writes out, so the body's comments stay where
 // they were and a blank line follows.
 func (m *migrator) worldFallback(fd *ast.FuncDecl, from string) {
 	mark := &ast.ExprStmt{X: &ast.CallExpr{Fun: &ast.Ident{Name: fallbackMarker, NamePos: fd.Body.Lbrace + 1}, Args: []ast.Expr{ast.NewIdent(from)}, Lparen: fd.Body.Lbrace + 1, Rparen: fd.Body.Lbrace + 1}}
 	fd.Body.List = append([]ast.Stmt{mark}, fd.Body.List...)
-	m.need(realworldPath)
+	m.need(dstPath)
 	m.changes++
 }
 
@@ -190,8 +192,8 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = paramOpenRE.ReplaceAll(src, []byte("(\n${1}w *dst.World,\n${1}"))
 	src = bytes.ReplaceAll(src, []byte(paramMarker), []byte("w"))
 	src = noElseRE.ReplaceAll(src, []byte("}"))
-	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the real World.\n${1}${2} *dst.World\n"))
-	src = fallbackRE.ReplaceAll(src, []byte("${1}w := ${2}\n${1}if w == nil {\n${1}\tw = realworld.Default()\n${1}}\n\n"))
+	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
+	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))
 	for {
 		loc := fillRE.FindSubmatchIndex(src)
 		if loc == nil {

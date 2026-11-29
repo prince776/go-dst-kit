@@ -76,15 +76,13 @@ func New(opts Options) *dst.World {
 // so its filesystem is the os package's with no root. It is the World
 // dst.Current returns to a goroutine no simulated World started.
 //
-// It is for code given no World, where the real one is meant: a
-// library's Config with a nil World field, an entry point.
+// It is for an entry point, where the real World is meant. Code given a
+// World that may be nil (a library's Config field) falls back with
+// dst.Or instead, which is this World in production and the machine's
+// inside a simulation (reported as a warning), where falling back to
+// Default would silently run the real World:
 //
-//	func (c *Config) world() *dst.World {
-//		if c.World == nil {
-//			return realworld.Default()
-//		}
-//		return c.World
-//	}
+//	func (c *Config) world() *dst.World { return dst.Or(c.World) }
 func Default() *dst.World { return def }
 
 // def is Default's World, made at init: the dst package's init (which

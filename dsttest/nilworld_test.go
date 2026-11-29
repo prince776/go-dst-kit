@@ -1,0 +1,131 @@
+package dsttest_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+)
+
+// queue is an adopter-style part with a World field and a wrapper that
+// falls back, as pebble's recordQueue did.
+type queue struct{ w *dst.World }
+
+func (q *queue) world() *dst.World { return dst.Or(q.w) } // the line the warning must name
+
+// orLine is "nilworld_test.go:N (dsttest_test.(*queue).world)", N the
+// line of queue.world's call to dst.Or, found in this file's source.
+func orLine(t *testing.T) string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range strings.Split(string(src), "\n") {
+		if strings.HasPrefix(l, "func (q *queue) world() *dst.World") {
+			return fmt.Sprintf("%s:%d (dsttest_test.(*queue).world)", filepath.Base(file), i+1)
+		}
+	}
+	t.Fatal("queue.world not found")
+	return ""
+}
+
+// logRecorder is a testing.TB that keeps what Run logs.
+type logRecorder struct {
+	testing.TB
+	logs []string
+}
+
+func (r *logRecorder) Helper() {}
+func (r *logRecorder) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+// Verifies: [or-falls-back]
+// Fails if: dst.Or(nil) on a machine's goroutine isn't that machine's
+// World, or the run doesn't record it at the wrapper's file:line (in
+// Result.NilWorlds, Report.NilWorlds and Run's warning, never as a
+// failure); or (negative) Or(nil) on a goroutine no World started, while
+// the run goes on, isn't the real World or is recorded; or Or(w) isn't w;
+// or a run that sets the field records anything.
+func TestOrFallsBack(t *testing.T) {
+	want := orLine(t)
+	var mu sync.Mutex
+	var wrong []string
+	setup := func(set bool) func(h *dsttest.Harness) {
+		return func(h *dsttest.Harness) {
+			h.Machine("db", func(w *dst.World) {
+				q := &queue{}
+				if set {
+					q.w = w
+				}
+				for range 3 {
+					if got := q.world(); got != w {
+						mu.Lock()
+						wrong = append(wrong, "the machine's goroutine got another World")
+						mu.Unlock()
+					}
+				}
+				// A goroutine no World started: the real World, not recorded.
+				var raw *dst.World
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go func() { defer wg.Done(); raw = (&queue{}).world() }()
+				wg.Wait()
+				if raw.Simulated() {
+					mu.Lock()
+					wrong = append(wrong, "a raw goroutine got a simulated World")
+					mu.Unlock()
+				}
+			})
+		}
+	}
+	o := dsttest.Options{Seeds: 4, DeterminismChecks: -1}
+	rep := dsttest.Sweep(o, setup(false))
+	if len(wrong) > 0 {
+		t.Fatalf("%v", wrong)
+	}
+	if len(rep.Failed) > 0 {
+		t.Fatalf("a nil World failed the run: %v", rep.Failed[0].Err)
+	}
+	for _, r := range rep.Results {
+		if len(r.NilWorlds) != 1 || r.NilWorlds[0] != (dsttest.NilWorld{Site: want, Seeds: 1, Times: 3}) {
+			t.Errorf("seed %d: NilWorlds %+v, want one site %q, 3 times (the raw goroutine's not counted)", r.Seed, r.NilWorlds, want)
+		}
+	}
+	if len(rep.NilWorlds) != 1 || rep.NilWorlds[0] != (dsttest.NilWorld{Site: want, Seeds: 4, Times: 12}) {
+		t.Errorf("Report.NilWorlds %+v, want %q in 4 seeds, 12 times", rep.NilWorlds, want)
+	}
+
+	r := &logRecorder{TB: t}
+	dsttest.Run(r, o, setup(false))
+	warned := 0
+	for _, l := range r.logs {
+		if strings.Contains(l, "warning: a nil World fell back to the simulated one at "+want+" in 4 of 4 seeds") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("Run warned %d times for %s, want once; it logged:\n%s", warned, want, strings.Join(r.logs, "\n"))
+	}
+
+	// Set: nothing recorded, nothing warned.
+	if rep := dsttest.Sweep(o, setup(true)); len(rep.NilWorlds) > 0 || len(wrong) > 0 {
+		t.Errorf("with the World set: NilWorlds %+v, %v", rep.NilWorlds, wrong)
+	}
+	// Outside any simulation: the real World, and Or(w) is w.
+	if w := (&queue{}).world(); w.Simulated() || w != dst.Current() {
+		t.Errorf("outside a simulation Or(nil) is %v, want the real World", w)
+	}
+	real := dst.Current()
+	if dst.Or(real) != real {
+		t.Errorf("Or(w) isn't w")
+	}
+}

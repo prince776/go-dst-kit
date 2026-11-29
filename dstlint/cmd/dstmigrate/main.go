@@ -79,7 +79,7 @@
 // -world-param names functions given the World as a new first
 // parameter, w, every call passing the World at hand; -world-field names
 // config types (Config.World) whose functions take the World from that
-// field, the real World when nil. A literal of a -world type that leaves
+// field through dst.Or (the World the code runs on when nil). A literal of a -world type that leaves
 // its World field unset gets the World at hand.
 //
 // Usage: dstmigrate [-world MAP] [-world-param FUNCS] [-world-field
@@ -274,7 +274,7 @@ func main() {
 	mapFlag := flag.String("map", "", "calls rewritten to a function taking the World first: 'importpath.Func=importpath.Func,(importpath.Type).Method=importpath.Func'")
 	realFS := flag.String("real-fs", "", "files whose os file I/O is left as is, by base name pattern: 'peersjson.go,*_test.go'")
 	worldParamFlag := flag.String("world-param", "", "functions given the World as a new first parameter, w, with every call passing the World at hand: 'Func,Type.Method'")
-	worldFieldFlag := flag.String("world-field", "", "config types whose field holds the World: a function given one takes its World from the field (the real World when nil); the field is added if missing: 'Config.World'")
+	worldFieldFlag := flag.String("world-field", "", "config types whose field holds the World: a function given one takes its World from the field (dst.Or: the World the code runs on when nil); the field is added if missing: 'Config.World'")
 	goschedFlag := flag.String("gosched", "", "functions whose runtime.Gosched is a turn for others in a loop that makes its own progress, kept as w.Gosched (elsewhere it becomes w.Yield): 'Type.Method,Func'")
 	flag.Parse()
 	gosched := map[string]bool{}

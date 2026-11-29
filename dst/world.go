@@ -166,6 +166,39 @@ func Current() *World {
 	return currentReal
 }
 
+// Or is w, or, if w is nil, Current(): for code that takes a World that
+// may be unset (a Config field, an option), so a caller that sets none
+// gets the World it runs on. Production pays one nil check.
+//
+//	w := dst.Or(cfg.World)
+//
+// Inside a simulation a nil World is most likely a mistake (a field never
+// set, or wiped by a later struct assignment), harmless only because of
+// the fallback: so when it happens on a simulated goroutine, the run
+// records where (the first frame outside go-dst-kit), and dsttest reports
+// each site once, as a warning (Result.NilWorlds). Prefer it to falling
+// back to realworld.Default(), which inside a simulation silently runs
+// the real World.
+//
+// Verified:
+//   - [or-falls-back] Or(w) is w. Or(nil) on a simulated goroutine is that
+//     goroutine's World, and the run records Or's caller by file and line
+//     (through a wrapper, the wrapper's line); on any other goroutine,
+//     even while a simulation runs, it is the real World and nothing is
+//     recorded.
+func Or(w *World) *World {
+	if w != nil {
+		return w
+	}
+	if t := sched.CurrentTask(); t != nil {
+		if sw, ok := t.Machine.World.(*World); ok {
+			t.Sched().NoteNilWorld()
+			return sw
+		}
+	}
+	return currentReal
+}
+
 // currentReal is Current's real World: realworld.Default() once the
 // realworld package is linked in (its init sets it, before any goroutine
 // runs), else a real World with no filesystem or network.

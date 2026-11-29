@@ -118,7 +118,7 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now()
 | Package | What |
 |---|---|
 | [`dst`](dst) | the World and everything code uses from it |
-| [`realworld`](realworld) | the production World: plain goroutines, `os`, `net`; `realworld.Default()` for code given none |
+| [`realworld`](realworld) | the production World: plain goroutines, `os`, `net`; `realworld.Default()` for entry points (`dst.Or` for a World that may be nil) |
 | [`dsttest`](dsttest) | the runner: seeds, machines, faults, phases, invariants, replay; `Plants` shows each check catches its planted bug |
 | [`dstbugs`](dstbugs) | switches for planted bugs and candidate fixes: on only with the `dstbugs` build tag, constant false otherwise |
 | [`check`](check) | oracles: a linearizability checker, a KV model, a history recorder, a recovered-prefix model and self-identifying values |
