@@ -107,12 +107,15 @@ type World struct {
 	net   Net
 	// procs and cpus are a simulated World's GOMAXPROCS and NumCPU.
 	procs, cpus int
+	// osNet: net is the operating system's network (worldhook.Spec.OSNet).
+	osNet bool
 }
 
 func init() {
 	worldhook.SetCurrentReal = func(w any) { currentReal = w.(*World) }
+	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
 	worldhook.NewWorld = func(sp worldhook.Spec) any {
-		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1)}
+		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
 		w.cpus = max(sp.CPUs, w.procs)
 		if w.s != nil {
 			w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
@@ -158,6 +161,39 @@ func Current() *World {
 	if t := sched.CurrentTask(); t != nil {
 		if w, ok := t.Machine.World.(*World); ok {
 			return w
+		}
+	}
+	return currentReal
+}
+
+// Or is w, or, if w is nil, Current(): for code that takes a World that
+// may be unset (a Config field, an option), so a caller that sets none
+// gets the World it runs on. Production pays one nil check.
+//
+//	w := dst.Or(cfg.World)
+//
+// Inside a simulation a nil World is most likely a mistake (a field never
+// set, or wiped by a later struct assignment), harmless only because of
+// the fallback: so when it happens on a simulated goroutine, the run
+// records where (the first frame outside go-dst-kit), and dsttest reports
+// each site once, as a warning (Result.NilWorlds). Prefer it to falling
+// back to realworld.Default(), which inside a simulation silently runs
+// the real World.
+//
+// Verified:
+//   - [or-falls-back] Or(w) is w. Or(nil) on a simulated goroutine is that
+//     goroutine's World, and the run records Or's caller by file and line
+//     (through a wrapper, the wrapper's line); on any other goroutine,
+//     even while a simulation runs, it is the real World and nothing is
+//     recorded.
+func Or(w *World) *World {
+	if w != nil {
+		return w
+	}
+	if t := sched.CurrentTask(); t != nil {
+		if sw, ok := t.Machine.World.(*World); ok {
+			t.Sched().NoteNilWorld()
+			return sw
 		}
 	}
 	return currentReal

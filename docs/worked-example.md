@@ -14,7 +14,8 @@ yamux: it is a local branch.)
   existing `Config` gets its `World` from the tool (step 2). Nothing in
   yamux's public API changes: `Server(conn, config)` and
   `Client(conn, config)` keep their signatures, and a nil
-  `Config.World` is the real World.
+  `Config.World` is the World the code runs on (`dst.Or`): the real
+  World in production.
 
 ## 2. Migrate
 
@@ -27,7 +28,7 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -tests \
 
 What that did, across 7 files: every `go`, channel, `select`, timer,
 `sync` primitive and clock read moved to the World; `newSession(config,
-...)` starts with `w := config.World` (the real World when nil) and its
+...)` starts with `w := dst.Or(config.World)` and its
 `&Session{...}` literal gets `world: w`; `newStream(session, ...)`
 takes `session.world`; the notify helpers' `select { case ch <- v:
 default: }` became `ch.TrySend(v)`, which needs no World; yamux's own
@@ -94,7 +95,7 @@ tool:
 - An install line and dstmigrate on the README's first screen; an
   up-to-date substitution table.
 - The library pattern: a World field in the options a library already
-  takes, nil meaning `realworld.Default()` (migrating.md §1), and
+  takes, nil falling back with `dst.Or` (migrating.md §1), and
   `-world-field` to write it.
 - dstmigrate's flags: `-tests`, `-test-world`, `-real-fs`, `-gosched`,
   `-world-param`, `-world-field`.

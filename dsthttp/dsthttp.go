@@ -5,8 +5,10 @@
 //	go dsthttp.Serve(w, ln, mux)                          // instead of http.Serve(ln, mux)
 //	client := &http.Client{Transport: dsthttp.Transport(w)} // instead of http.DefaultClient
 //
-// In the real World these are http.Serve and http.DefaultTransport. In a
-// simulated World, the server is a small loop that parses requests with
+// In the real World these are http.Serve and http.DefaultTransport (with
+// a network of the program's own, realworld.Options.Net, the transport is
+// http.DefaultTransport's settings dialing through it). In a simulated
+// World, the server is a small loop that parses requests with
 // http.ReadRequest and calls the handler, and the transport dials through
 // the World's network, one connection per request.
 //
@@ -21,6 +23,9 @@
 //   - [default-client-is-std] DefaultClient is http.DefaultClient in the
 //     real World and one client per simulated World; ListenAndServe serves
 //     on the World's network (http.ListenAndServe in the real World).
+//     With a network of the program's own (realworld.Options.Net),
+//     Transport, Client, DefaultClient (one per World) and ListenAndServe
+//     dial and listen through it only, never the operating system's.
 //   - [handler-panic-fails-run] A panic in a handler fails the simulated
 //     run (unlike net/http, which logs it), except http.ErrAbortHandler.
 //
@@ -146,21 +151,47 @@ func (r *responseWriter) response() *http.Response {
 
 // Transport is the http.RoundTripper for w.
 func Transport(w *dst.World) http.RoundTripper {
-	if !w.Simulated() {
+	if worldhook.OSNet(w) {
 		return http.DefaultTransport
+	}
+	if !w.Simulated() {
+		return ownNetTransport(w)
 	}
 	return transport{w}
 }
+
+// ownNetTransport is a real World's transport over its own network
+// (realworld.Options.Net): http.DefaultTransport's settings, dialing
+// through w.Net(), one per World so connections are pooled as
+// http.DefaultTransport pools them.
+func ownNetTransport(w *dst.World) http.RoundTripper {
+	key := weak.Make(w)
+	if t, ok := ownNetTransports.Load(key); ok {
+		return t.(http.RoundTripper)
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = w.Net().DialContext
+	got, loaded := ownNetTransports.LoadOrStore(key, t)
+	if !loaded {
+		runtime.AddCleanup(w, func(k weak.Pointer[dst.World]) { ownNetTransports.Delete(k) }, key)
+	}
+	return got.(http.RoundTripper)
+}
+
+// ownNetTransports holds ownNetTransport's transports, by World (held
+// weakly).
+var ownNetTransports sync.Map
 
 // Client returns a new http.Client using Transport(w).
 func Client(w *dst.World) *http.Client { return &http.Client{Transport: Transport(w)} }
 
 // DefaultClient is http.DefaultClient for w: http.DefaultClient itself in
 // the real World (settings a program makes on it apply, as they would
-// there); in a simulated World one client per World, so settings made on
-// it last for that World, as on http.DefaultClient.
+// there); in a simulated World, or a real one with its own network, one
+// client per World, so settings made on it last for that World, as on
+// http.DefaultClient.
 func DefaultClient(w *dst.World) *http.Client {
-	if !w.Simulated() {
+	if worldhook.OSNet(w) {
 		return http.DefaultClient
 	}
 	key := weak.Make(w)
@@ -174,15 +205,15 @@ func DefaultClient(w *dst.World) *http.Client {
 	return c.(*http.Client)
 }
 
-// defaultClients holds DefaultClient's simulated clients, by World (held
+// defaultClients holds DefaultClient's per-World clients, by World (held
 // weakly: a finished simulation's Worlds go, and their clients with them).
 var defaultClients sync.Map
 
 // ListenAndServe is http.ListenAndServe for w: it listens on addr ("tcp")
 // on the World's network and serves h there (http.ListenAndServe itself
-// in the real World).
+// in the real World with the operating system's network).
 func ListenAndServe(w *dst.World, addr string, h http.Handler) error {
-	if !w.Simulated() {
+	if worldhook.OSNet(w) {
 		return http.ListenAndServe(addr, h)
 	}
 	if h == nil {

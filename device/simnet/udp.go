@@ -6,6 +6,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/prince776/go-dst-kit/device"
 )
 
 // UDP: datagrams between hosts. Each datagram is delivered whole or not at
@@ -53,6 +55,7 @@ type datagram struct {
 type packetConn struct {
 	n           *Network
 	h           *Host
+	w           device.Waiter // ReadFrom's
 	inc         int
 	a           udpAddr
 	buf         []datagram
@@ -63,7 +66,7 @@ type packetConn struct {
 
 // ListenPacket is net.ListenPacket on this machine (UDP only).
 func (h *Host) ListenPacket(network, address string) (net.PacketConn, error) {
-	h.n.s.Yield()
+	h.n.env.Yield()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
 	if !isUDP(network) {
 		return nil, opErr(net.UnknownNetworkError(network))
@@ -89,7 +92,7 @@ func (h *Host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
 	if h.packets[port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	pc := &packetConn{n: h.n, h: h, inc: h.m.Incarnation, a: udpAddr{addr{h.name, port}}}
+	pc := &packetConn{n: h.n, h: h, w: h.n.env.NewWaiter(), inc: h.m.Incarnation(), a: udpAddr{addr{h.name, port}}}
 	h.packets[port] = pc
 	return pc, nil
 }
@@ -100,7 +103,7 @@ func (pc *packetConn) opErr(op string, err error) error {
 
 // ReadFrom is net.PacketConn.ReadFrom: one datagram, truncated to len(p).
 func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
-	pc.n.s.Yield()
+	pc.n.env.Yield()
 	for {
 		switch {
 		case pc.closed:
@@ -118,9 +121,9 @@ func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
 
 // wait parks until woken or the deadline passes; it reports a timeout.
 func (pc *packetConn) wait(deadline time.Time, why string) bool {
-	s := pc.n.s
+	s := pc.n.env
 	if deadline.IsZero() {
-		s.ParkOn(pc, why)
+		pc.w.Park(why)
 		return false
 	}
 	if !pc.h.now().Before(deadline) {
@@ -129,10 +132,10 @@ func (pc *packetConn) wait(deadline time.Time, why string) bool {
 	gen := pc.deadlineGen
 	t := s.At(pc.h.trueAt(deadline), func() {
 		if gen == pc.deadlineGen {
-			s.WakeAll(pc)
+			pc.w.WakeAll()
 		}
 	})
-	s.ParkOn(pc, why)
+	pc.w.Park(why)
 	t.Stop()
 	return !pc.h.now().Before(deadline)
 }
@@ -141,7 +144,7 @@ func (pc *packetConn) wait(deadline time.Time, why string) bool {
 // handed to the network, which may lose, duplicate or delay it.
 func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 	n := pc.n
-	n.s.Yield()
+	n.env.Yield()
 	switch {
 	case pc.closed:
 		return 0, pc.opErr("write", net.ErrClosed)
@@ -164,7 +167,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 	if n.opts.Links.on() {
 		l = n.link(pc.h.name, dst.host)
 		if l.udpBlocked && !n.calm {
-			n.s.Logf("network: link %s -> %s blocks UDP; dropped a datagram", pc.h.name, dst.host)
+			n.env.Logf("network: link %s -> %s blocks UDP; dropped a datagram", pc.h.name, dst.host)
 			n.note("link blocked a datagram")
 			return len(p), nil
 		}
@@ -175,7 +178,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 	}
 	for range copies {
 		if n.opts.UDPLossProb > 0 && n.rng.Float64() < n.opts.UDPLossProb {
-			n.s.Logf("network: lost a datagram %s -> %s", pc.a, dst)
+			n.env.Logf("network: lost a datagram %s -> %s", pc.a, dst)
 			continue
 		}
 		d := n.latency()
@@ -185,10 +188,10 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 			// network's, so they move no other draw.
 			if l.loss > 0 && !n.calm {
 				if n.udpRng == nil {
-					n.udpRng = n.s.Rand("network/udp-links")
+					n.udpRng = n.env.Rand("udp-links")
 				}
 				if n.udpRng.Float64() < l.loss {
-					n.s.Logf("network: lossy link %s -> %s lost a datagram", pc.h.name, dst.host)
+					n.env.Logf("network: lossy link %s -> %s lost a datagram", pc.h.name, dst.host)
 					n.note("link lost a datagram")
 					continue
 				}
@@ -196,7 +199,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 		data := append([]byte(nil), p...) // the receiver gets its own copy
 		from := pc.a
-		n.s.At(n.s.Now()+d, func() { n.deliverUDP(from, dst, data) })
+		n.env.At(n.env.Now()+d, func() { n.deliverUDP(from, dst, data) })
 	}
 	return len(p), nil
 }
@@ -210,19 +213,19 @@ func (n *Network) deliverUDP(from udpAddr, to addr, data []byte) {
 		return
 	}
 	pc := h.packets[to.port]
-	if pc == nil || pc.closed || pc.inc != h.m.Incarnation {
+	if pc == nil || pc.closed || pc.inc != h.m.Incarnation() {
 		return // nobody listens there
 	}
 	if len(pc.buf) >= udpBuffer {
-		n.s.Logf("network: %s's receive buffer is full; dropped a datagram", pc.a)
+		n.env.Logf("network: %s's receive buffer is full; dropped a datagram", pc.a)
 		return
 	}
 	pc.buf = append(pc.buf, datagram{from: from, data: data})
-	n.s.WakeAll(pc)
+	pc.w.WakeAll()
 }
 
 func (pc *packetConn) Close() error {
-	pc.n.s.Yield()
+	pc.n.env.Yield()
 	pc.close()
 	return nil
 }
@@ -235,7 +238,7 @@ func (pc *packetConn) close() {
 	if pc.h.packets[pc.a.port] == pc {
 		delete(pc.h.packets, pc.a.port)
 	}
-	pc.n.s.WakeAll(pc)
+	pc.w.WakeAll()
 }
 
 func (pc *packetConn) LocalAddr() net.Addr { return pc.a.udp() }
@@ -260,7 +263,7 @@ func (pc *packetConn) SetWriteDeadline(t time.Time) error {
 
 func (pc *packetConn) deadlineChanged() {
 	pc.deadlineGen++
-	pc.n.s.WakeAll(pc) // waiters recheck against the new deadline
+	pc.w.WakeAll() // waiters recheck against the new deadline
 }
 
 // udpConn is a connected UDP socket (Dial("udp", ...)): it sends to its
@@ -271,7 +274,7 @@ type udpConn struct {
 }
 
 func (h *Host) dialUDP(network, address string) (net.Conn, error) {
-	h.n.s.Yield()
+	h.n.env.Yield()
 	opErr := func(err error) error { return &net.OpError{Op: "dial", Net: network, Err: err} }
 	to, err := h.resolve(address)
 	if err != nil {

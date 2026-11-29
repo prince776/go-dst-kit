@@ -2,7 +2,10 @@ package sched
 
 import (
 	"hash/fnv"
+	"maps"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,8 +44,10 @@ var libraryPrefixes = []string{
 	"github.com/prince776/go-dst-kit/dst.",
 	"github.com/prince776/go-dst-kit/internal/sched.",
 	"github.com/prince776/go-dst-kit/internal/simworld.",
-	"github.com/prince776/go-dst-kit/internal/simfs.",
-	"github.com/prince776/go-dst-kit/internal/simnet.",
+	"github.com/prince776/go-dst-kit/internal/devenv.",
+	"github.com/prince776/go-dst-kit/device.",
+	"github.com/prince776/go-dst-kit/device/simdisk.",
+	"github.com/prince776/go-dst-kit/device/simnet.",
 	"github.com/prince776/go-dst-kit/internal/points.",
 	"github.com/prince776/go-dst-kit/internal/worldhook.",
 	"github.com/prince776/go-dst-kit/realworld.",
@@ -136,4 +141,74 @@ func pairKey(a, b uint64) uint64 {
 		k = 1
 	}
 	return k
+}
+
+// NoteNilWorld records that a nil World fell back to the calling task's
+// (dst.Or), at the first frame outside go-dst-kit: "file.go:LINE
+// (pkg.Func)". It is a record only: no step, no draw, nothing in the
+// fingerprint.
+func (s *Scheduler) NoteNilWorld() {
+	site := nilWorldSite()
+	if s.nilWorlds == nil {
+		s.nilWorlds = map[string]int{}
+	}
+	if s.nilWorlds[site] == 0 {
+		s.Logf("a nil World fell back to the machine's World at %s", site)
+	}
+	s.nilWorlds[site]++
+}
+
+// NilWorldSite is a site where a nil World fell back, and how often.
+type NilWorldSite struct {
+	Site  string
+	Times int
+}
+
+// NilWorlds lists NoteNilWorld's sites, sorted.
+func (s *Scheduler) NilWorlds() []NilWorldSite {
+	var out []NilWorldSite
+	for _, k := range slices.Sorted(maps.Keys(s.nilWorlds)) {
+		out = append(out, NilWorldSite{k, s.nilWorlds[k]})
+	}
+	return out
+}
+
+// nilSiteCache maps a program counter to its nil-World site ("" if only
+// library frames are there).
+var nilSiteCache sync.Map
+
+// nilWorldSite is the first frame of the caller's stack outside
+// go-dst-kit, as "file.go:LINE (pkg.Func)".
+func nilWorldSite() string {
+	var pcs [32]uintptr
+	n := runtime.Callers(3, pcs[:])
+	for _, pc := range pcs[:n] {
+		if v, ok := nilSiteCache.Load(pc); ok {
+			if site := v.(string); site != "" {
+				return site
+			}
+			continue
+		}
+		site := ""
+		frames := runtime.CallersFrames([]uintptr{pc})
+		for {
+			f, more := frames.Next()
+			if f.Function != "" && !isLibrary(f.Function) {
+				fn := f.Function
+				if i := strings.LastIndexByte(fn, '/'); i >= 0 {
+					fn = fn[i+1:]
+				}
+				site = filepath.Base(f.File) + ":" + strconv.Itoa(f.Line) + " (" + fn + ")"
+				break
+			}
+			if !more {
+				break
+			}
+		}
+		nilSiteCache.Store(pc, site)
+		if site != "" {
+			return site
+		}
+	}
+	return "go-dst-kit"
 }

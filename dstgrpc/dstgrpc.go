@@ -33,10 +33,15 @@
 //     both sides.
 //   - [exact-is-grpc] NewServerExact and NewClientExact take grpc's own
 //     options and are grpc.NewServer and grpc.NewClient in the real World
-//     (no default added); in both Worlds a client without credentials is
+//     (no default added, except a dialer through a network of the
+//     program's own, below); in both Worlds a client without credentials is
 //     refused with grpc's error, a second unary server interceptor panics
 //     as in grpc, and the carried interceptors (UnaryInterceptorOption,
 //     WithChainUnaryInterceptorOption, ...) run in grpc's order.
+//   - [own-net-dials-it] In a real World with a network of the program's
+//     own (realworld.Options.Net), NewClient and NewClientExact dial
+//     through it, never the operating system's network or resolver (a
+//     target without a scheme goes to the dialer as it is).
 //   - [graceful-stop-waits] GracefulStop returns only after the calls
 //     being served have finished, and no new call is accepted.
 //
@@ -62,6 +67,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
 
 // ---- options ----
@@ -543,9 +549,30 @@ func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, err
 		real = append(real, o.real...)
 	}
 	if !w.Simulated() {
+		if t, dial, ok := ownNet(w, target); ok {
+			target, real = t, append(real, dial)
+		}
 		return grpc.NewClient(target, real...)
 	}
 	return cc, nil
+}
+
+// ownNet is, for a real World with a network of the program's own
+// (realworld.Options.Net), what makes grpc dial through it: a context
+// dialer on w.Net() ("tcp"), and the target as grpc's passthrough
+// resolver hands it to the dialer unchanged, so the operating system's
+// resolver never sees it (a target naming a scheme, "dns:///..." or
+// "unix:...", is left as it is). ok is false for any other World.
+func ownNet(w *dst.World, target string) (string, grpc.DialOption, bool) {
+	if w.Simulated() || worldhook.OSNet(w) {
+		return target, nil, false
+	}
+	if !strings.Contains(target, "://") && !strings.HasPrefix(target, "unix:") {
+		target = "passthrough:///" + target
+	}
+	return target, grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+		return w.Net().DialContext(ctx, "tcp", addr)
+	}), true
 }
 
 type client struct {

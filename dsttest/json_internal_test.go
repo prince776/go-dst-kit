@@ -13,12 +13,16 @@ import (
 
 // A KeepGoing sweep reports every seed in Results, in seed order, and
 // -dst.json writes one line per seed with its position and outcome. Fails
-// if a seed is missing, out of order, or its failure is lost.
+// if a seed is missing, out of order, or its failure or nil-World site
+// (nil_worlds) is lost.
 func TestSweepResultsAndJSON(t *testing.T) {
 	opts := Options{Seeds: 12, FirstSeed: 40, KeepGoing: true, FaultPhase: 10_000_000, RecoveryPhase: 10_000_000}
 	rep := Sweep(opts, func(h *Harness) {
 		h.Machine("m", func(w *dst.World) {
 			h.Sometimes("ran")
+			if h.Seed()%2 == 0 {
+				dst.Or(nil) // a nil World: in nil_worlds
+			}
 			if h.Seed()%3 == 0 {
 				h.Fail(errors.New("multiple of three"))
 			}
@@ -48,6 +52,9 @@ func TestSweepResultsAndJSON(t *testing.T) {
 		}
 		if want := rec.Seed%3 == 0; rec.Failed != want || (want && rec.Error == "") {
 			t.Fatalf("seed %d: failed %v (%q), want %v", rec.Seed, rec.Failed, rec.Error, want)
+		}
+		if got := len(rec.NilWorlds); got != int(1-rec.Seed%2) || (got == 1 && rec.NilWorlds[0].Times != 1) {
+			t.Fatalf("seed %d: nil_worlds %+v", rec.Seed, rec.NilWorlds)
 		}
 		if rec.Coverage["ran"] != 1 || rec.WallNS <= 0 {
 			t.Fatalf("seed %d: coverage %v, wall %d", rec.Seed, rec.Coverage, rec.WallNS)

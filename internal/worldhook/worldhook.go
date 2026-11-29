@@ -20,7 +20,16 @@ type Spec struct {
 	// Procs and CPUs are what a simulated World's GOMAXPROCS and NumCPU
 	// report (0: 1, and at least Procs).
 	Procs, CPUs int
+	// OSNet says Net is the operating system's network (the real World's
+	// default): helpers may then call the net and net/http packages
+	// directly. False for a simulated network or a user's own
+	// (realworld.Options.Net), which every helper must go through.
+	OSNet bool
 }
+
+// OSNet reports whether w's (a *dst.World's) network is the operating
+// system's (Spec.OSNet). dst sets it in its init function.
+var OSNet func(w any) bool
 
 // NewWorld returns a *dst.World (as any, to avoid an import cycle).
 var NewWorld func(Spec) any

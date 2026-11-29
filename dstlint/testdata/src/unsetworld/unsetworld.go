@@ -48,6 +48,19 @@ func assignedLater(w *dst.World) *Store {
 	return s
 }
 
+// Set before the literal is assigned over it: the assignment wipes the set
+// (as pebble's recordQueue.init did: q.world = world, then *q = T{...}).
+func (s *Store) setBeforeOverwrite(w *dst.World) {
+	s.w = w
+	*s = Store{name: "k"} // want `Store literal leaves w unset while w is at hand`
+}
+
+// Set after the literal is assigned over the receiver: excused.
+func (s *Store) setAfterOverwrite(w *dst.World) {
+	*s = Store{name: "l"}
+	s.w = w
+}
+
 // Set by a setter afterwards, directly or through another setter.
 func setterLater(w *dst.World) *Store {
 	s := &Store{name: "g"}

@@ -238,7 +238,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -248,11 +250,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/device/simdisk"
+	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
-	"github.com/prince776/go-dst-kit/internal/simfs"
-	"github.com/prince776/go-dst-kit/internal/simnet"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -428,6 +432,9 @@ type Options struct {
 	// Start pins what clocks read at the start of every run (default:
 	// drawn per seed, see Swarm.Start).
 	Start time.Time
+	// Network makes the run's network (default DefaultNetwork): a test's
+	// own device, or a wrapper of ours (package device).
+	Network func(env device.NetEnv) device.Network
 }
 
 // ClockOptions bound the machines' clocks. Each machine's clock starts
@@ -564,6 +571,7 @@ type Harness struct {
 	swarm      Swarm
 	phase      Phase
 	machines   []*Machine
+	cuts       map[[2]string][]device.Span // Block's, until Heal (for a network that doesn't report its own)
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
@@ -605,6 +613,8 @@ type Machine struct {
 	lost       bool
 	slow       bool // Gray: keeps stalling during the fault phase
 	mounts     []string
+	disk       func(env device.Env) device.Disk            // WithDisk
+	mountDisks map[string]func(env device.Env) device.Disk // WithMount
 }
 
 // MachineOption configures a machine.
@@ -623,6 +633,50 @@ var NeverCrash MachineOption = func(m *Machine) { m.neverCrash = true }
 // between the disks fails with EXDEV.
 func Mount(dir string) MachineOption {
 	return func(m *Machine) { m.mounts = append(m.mounts, dir) }
+}
+
+// WithDisk gives the machine a root disk of the test's own (package
+// device) instead of DefaultDisk: newDisk makes it, once, before the
+// machine boots. It keeps its contents across restarts, as ours does.
+func WithDisk(newDisk func(env device.Env) device.Disk) MachineOption {
+	return func(m *Machine) { m.disk = newDisk }
+}
+
+// WithMount is Mount with a disk of the test's own: newDisk makes the
+// disk mounted at dir. The machine's root disk must be a device.Mounter
+// (DefaultDisk is).
+func WithMount(dir string, newDisk func(env device.Env) device.Disk) MachineOption {
+	return func(m *Machine) {
+		m.mounts = append(m.mounts, dir)
+		if m.mountDisks == nil {
+			m.mountDisks = map[string]func(env device.Env) device.Disk{}
+		}
+		m.mountDisks[path.Clean(dir)] = newDisk
+	}
+}
+
+// DefaultDisk is the disk dsttest gives a machine: a simdisk with this
+// seed's draws (Faults.Disk, DiskErrors, Gray and the rest, a slow disk's
+// latency, none of the crash faults under NeverCrash). env must be the
+// one dsttest gave WithDisk's or WithMount's function, for a wrapper
+// that adds to ours.
+func DefaultDisk(env device.Env) device.Disk {
+	e, ok := env.(*devenv.Env)
+	if !ok {
+		panic("dsttest: DefaultDisk needs the device.Env dsttest gave")
+	}
+	return simdisk.New(e, e.Defaults.(simdisk.Options))
+}
+
+// DefaultNetwork is the network dsttest gives a run: a simnet with this
+// seed's draws (Faults.Network, Partition, Gray). env must be the one
+// dsttest gave Options.Network, for a wrapper that adds to ours.
+func DefaultNetwork(env device.NetEnv) device.Network {
+	e, ok := env.(*devenv.NetEnv)
+	if !ok {
+		panic("dsttest: DefaultNetwork needs the device.NetEnv dsttest gave")
+	}
+	return simnet.New(e, e.Defaults.(simnet.Options))
 }
 
 // Machine adds a machine running start (again after each restart), and
@@ -649,16 +703,24 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	}
 	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)}
 	if len(m.mounts) > 0 {
-		mo.Mounts = map[string]simfs.Options{}
+		mo.Mounts = map[string]simdisk.Options{}
 		for _, dir := range m.mounts {
 			mo.Mounts[dir] = disk
 		}
 	}
-	sm := h.sim.AddMachine(name, mo)
-	for _, d := range sm.Disks {
-		h.diskHooks(d)
-		d.OnPowerLoss = func() { h.restartAfterPowerLoss(m) }
+	if m.disk != nil || m.mountDisks != nil {
+		mo.NewDisk = func(env *devenv.Env) device.Disk {
+			newDisk := m.disk
+			if env.Mount() != "" {
+				newDisk = m.mountDisks[env.Mount()]
+			}
+			if newDisk == nil {
+				return DefaultDisk(env)
+			}
+			return newDisk(env)
+		}
 	}
+	sm := h.sim.AddMachine(name, mo)
 	sm.Start = start
 	m.m = sm
 	h.machines = append(h.machines, m)
@@ -695,30 +757,36 @@ func (h *Harness) restartAfterPowerLoss(m *Machine) {
 	})
 }
 
-// mountNote names a mounted disk for the log ("" for a machine's root disk).
-func mountNote(d *simfs.FS) string {
-	if dir := d.Dir(); dir != "" {
-		return " (mounted at " + dir + ")"
+// mountNote names a mounted disk for the log ("" for a machine's root
+// disk), by its directory.
+func mountNote(dir string) string {
+	if dir != "" {
+		return " (mounted at " + path.Clean(dir) + ")"
 	}
 	return ""
 }
 
-// diskHooks reports a disk's faults as coverage.
-func (h *Harness) diskHooks(d *simfs.FS) {
-	d.OnError = func(kind string) {
-		h.Sometimes(map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
-			"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
-			"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}[kind])
-	}
-	d.OnHoles = func() { h.Sometimes("disk wrote a file back out of order (holes)") }
-	d.OnCrashLost = func(kind string) { h.Sometimes("a crash lost an unsynced " + kind) }
-	d.OnDirsUnordered = func() { h.Sometimes("disk kept a directory change without an earlier one") }
-	d.OnCrashLoss = func(_ int, torn bool) {
-		h.Sometimes("disk lost unsynced writes")
-		if torn {
-			h.Sometimes("disk tore a write")
+// machineOf is the test's machine running on sm (nil for the test
+// machine).
+func (h *Harness) machineOf(sm *sched.Machine) *Machine {
+	for _, m := range h.machines {
+		if m.m.M == sm {
+			return m
 		}
 	}
+	return nil
+}
+
+// faultSet is a Faults as a device.FaultSet: its true fields, by name.
+func faultSet(f Faults) device.FaultSet {
+	c := devenv.Classes{}
+	v := reflect.ValueOf(f)
+	for i := range v.NumField() {
+		if v.Field(i).Kind() == reflect.Bool && v.Field(i).Bool() {
+			c[v.Type().Field(i).Name] = true
+		}
+	}
+	return c
 }
 
 // drawClock picks a machine's clock from its own random stream, so adding
@@ -833,11 +901,20 @@ func (m *Machine) Lost() bool { return m.lost }
 
 // Downtime is when the machine was down: each crash, kill, power loss in
 // an I/O call or loss, to its restart (To zero if it hasn't restarted).
-func (m *Machine) Downtime() []Interval { return m.h.intervals(m.m.M.Downtime()) }
+func (m *Machine) Downtime() []Interval { return m.h.intervals(spans(m.m.M.Downtime())) }
 
 // Pauses is when the machine was paused (by the runner, the test, or a
 // slow machine's stalls), each to its resume or the crash that ended it.
-func (m *Machine) Pauses() []Interval { return m.h.intervals(m.m.M.Pauses()) }
+func (m *Machine) Pauses() []Interval { return m.h.intervals(spans(m.m.M.Pauses())) }
+
+// spans are the scheduler's spans as device.Spans.
+func spans(ss []sched.Span) []device.Span {
+	out := make([]device.Span, len(ss))
+	for i, sp := range ss {
+		out[i] = device.Span(sp)
+	}
+	return out
+}
 
 // DiskStalls is when one of the machine's disks was stalled (Faults.Gray),
 // each disk's stalls in turn, in the order of Disks: a check that bounds
@@ -845,7 +922,9 @@ func (m *Machine) Pauses() []Interval { return m.h.intervals(m.m.M.Pauses()) }
 func (m *Machine) DiskStalls() []Interval {
 	var out []Interval
 	for _, d := range m.m.Disks {
-		out = append(out, m.h.intervals(d.Stalls())...)
+		if st, ok := d.(device.Staller); ok {
+			out = append(out, m.h.intervals(st.Stalls())...)
+		}
 	}
 	return out
 }
@@ -857,7 +936,9 @@ func (m *Machine) DiskStalls() []Interval {
 func (m *Machine) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
-		names = append(names, d.OpenFiles()...)
+		if ol, ok := d.(device.OpenFileLister); ok {
+			names = append(names, ol.OpenFiles()...)
+		}
 	}
 	slices.Sort(names)
 	return names
@@ -1077,11 +1158,36 @@ func (h *Harness) Logf(format string, args ...any) { h.sim.S.Logf(format, args..
 // test machine is "test").
 func (h *Harness) Partition(a, b []string) {
 	h.Sometimes("network partitioned")
-	h.sim.Net.Partition(a, b)
+	for _, x := range a {
+		for _, y := range b {
+			h.block(x, y)
+			h.block(y, x)
+		}
+	}
+}
+
+// block stops traffic from one machine to another, and notes when, for a
+// network that doesn't report its own cuts.
+func (h *Harness) block(from, to string) {
+	k := [2]string{from, to}
+	if c := h.cuts[k]; len(c) == 0 || !c[len(c)-1].Open {
+		if h.cuts == nil {
+			h.cuts = map[[2]string][]device.Span{}
+		}
+		h.cuts[k] = append(c, device.Span{From: h.sim.S.Now(), Open: true})
+	}
+	h.sim.Net.Block(from, to)
 }
 
 // Heal ends every partition.
-func (h *Harness) Heal() { h.sim.Net.Heal() }
+func (h *Harness) Heal() {
+	for _, c := range h.cuts { // closing each: order doesn't matter
+		if len(c) > 0 && c[len(c)-1].Open {
+			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
+		}
+	}
+	h.sim.Net.Heal()
+}
 
 // Interval is a stretch of a run in true time, as h.World().Now() reads
 // it. To is zero while it lasts.
@@ -1090,7 +1196,12 @@ type Interval struct{ From, To time.Time }
 // Cut is when traffic from one machine to another (by name; "test" is the
 // test machine) was blocked by a partition, each to the heal that ended
 // it. A one-way partition shows in one direction only.
-func (h *Harness) Cut(from, to string) []Interval { return h.intervals(h.sim.Net.Cuts(from, to)) }
+func (h *Harness) Cut(from, to string) []Interval {
+	if cr, ok := h.sim.Net.(device.CutReporter); ok {
+		return h.intervals(cr.Cuts(from, to))
+	}
+	return h.intervals(slices.Clone(h.cuts[[2]string{from, to}]))
+}
 
 // LinkInfo is how a link (one direction between two machines) behaves in
 // this run, drawn once per seed (Faults.Gray).
@@ -1101,14 +1212,19 @@ type LinkInfo struct {
 }
 
 // Link reports how the link from one machine to another behaves.
+// A network without a device.LinkReporter has links that add nothing.
 func (h *Harness) Link(from, to string) LinkInfo {
-	extra, loss := h.sim.Net.Link(from, to)
-	return LinkInfo{Extra: extra, Loss: loss, UDPBlocked: h.sim.Net.UDPBlocked(from, to)}
+	lr, ok := h.sim.Net.(device.LinkReporter)
+	if !ok {
+		return LinkInfo{}
+	}
+	l := lr.Link(from, to)
+	return LinkInfo{Extra: l.Extra, Loss: l.Loss, UDPBlocked: l.UDPBlocked}
 }
 
 // intervals converts the scheduler's spans (true durations) to times on
 // the test machine's clock, which is true time.
-func (h *Harness) intervals(ss []sched.Span) []Interval {
+func (h *Harness) intervals(ss []device.Span) []Interval {
 	base := h.World().Now().Add(-h.sim.S.Now()) // true time zero
 	out := make([]Interval, len(ss))
 	for i, sp := range ss {
@@ -1209,8 +1325,8 @@ type Swarm struct {
 	GOMAXPROCS, NumCPU int
 }
 
-func (s Swarm) disk() simfs.Options {
-	return simfs.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
+func (s Swarm) disk() simdisk.Options {
+	return simdisk.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
 		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb,
 		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb,
 		EIOLatency: s.EIOLatency, NoSpaceLatency: s.NoSpaceLatency}
@@ -1665,7 +1781,13 @@ type Result struct {
 	// (experimental/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
-	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	// Devices are the test's own devices' descriptions of their per-seed
+	// draws (device.Describer), "db1 disk: ...", "network: ...".
+	Devices []string
+	// NilWorlds are the sites where a nil World fell back to the
+	// machine's (dst.Or), and how often (Seeds is 1), sorted by site.
+	NilWorlds []NilWorld
+	stepLog   []sched.StepRecord // every step, when recorded (pinpoint)
 }
 
 // FaultEvent is one fault the nemesis injected: its number N (as
@@ -1703,14 +1825,27 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		swarm.Start = opts.Start
 	}
 	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed, path: path}
-	netOpts := swarm.net()
-	netOpts.Note = func(event string) { h.Sometimes(event) }
+	hooks := &devenv.Hooks{
+		Mark:   func(marker string) { h.Sometimes(marker) },
+		Faults: faultSet(opts.Faults),
+		PowerLoss: func(sm *sched.Machine) {
+			if m := h.machineOf(sm); m != nil {
+				h.restartAfterPowerLoss(m)
+			}
+		},
+	}
+	var newNet func(env *devenv.NetEnv) device.Network
+	if opts.Network != nil {
+		newNet = func(env *devenv.NetEnv) device.Network { return opts.Network(env) }
+	}
 	h.sim = simworld.New(simworld.Options{
+		Hooks:       hooks,
+		NewNet:      newNet,
 		Seed:        seed,
 		Logf:        logf,
 		MaxTime:     opts.FaultPhase + opts.RecoveryPhase + time.Hour,
 		MaxSteps:    opts.MaxSteps,
-		Net:         netOpts,
+		Net:         swarm.net(),
 		PCTDepth:    swarm.PCTDepth,
 		PCTHorizon:  swarm.PCTHorizon,
 		Start:       swarm.Start,
@@ -1810,7 +1945,50 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, stepLog: h.sim.S.StepLog()}
+		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+}
+
+// NilWorld is a site where a nil World fell back to the simulated one
+// (dst.Or): "file.go:LINE (pkg.Func)", in how many runs, how many times
+// in all. Most likely a World field never set, or wiped.
+type NilWorld struct {
+	Site  string `json:"site"`
+	Seeds int    `json:"seeds"`
+	Times int    `json:"times"`
+}
+
+func nilWorlds(sites []sched.NilWorldSite) []NilWorld {
+	var out []NilWorld
+	for _, s := range sites {
+		out = append(out, NilWorld{Site: s.Site, Seeds: 1, Times: s.Times})
+	}
+	return out
+}
+
+// nilWorldWarnings is the sweep's warning for each nil-World site.
+func nilWorldWarnings(rep Report) []string {
+	var out []string
+	for _, n := range rep.NilWorlds {
+		out = append(out, fmt.Sprintf("dsttest: warning: a nil World fell back to the simulated one at %s in %d of %d seeds (%d times): a World field left unset? (dst.Or)", n.Site, n.Seeds, rep.Runs, n.Times))
+	}
+	return out
+}
+
+// describe collects the devices' descriptions of their draws
+// (device.Describer).
+func (h *Harness) describe() []string {
+	var out []string
+	if d, ok := h.sim.Net.(device.Describer); ok {
+		out = append(out, "network: "+d.Describe())
+	}
+	for _, m := range h.machines {
+		for i, disk := range m.m.Disks {
+			if d, ok := disk.(device.Describer); ok {
+				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+			}
+		}
+	}
+	return out
 }
 
 // unfinished reports workload goroutines (and goroutines they started)
@@ -1933,9 +2111,15 @@ func (h *Harness) nemesis(w *dst.World) {
 	massDown := map[*Machine]bool{}
 	rm := h.sim.S.Rand("nemesis/mass")
 	rf := h.sim.S.Rand("nemesis/full")
-	filled := map[*simfs.FS]bool{}
-	unfilled := func(m *Machine) []*simfs.FS {
-		return slices.DeleteFunc(slices.Clone(m.m.Disks), func(d *simfs.FS) bool { return filled[d] })
+	filled := map[device.Disk]bool{}
+	unfilled := func(m *Machine) []int { // the disks that can fill and haven't, by index
+		var out []int
+		for i, d := range m.m.Disks {
+			if _, ok := d.(device.Filler); ok && !filled[d] {
+				out = append(out, i)
+			}
+		}
+		return out
 	}
 	fill = func() {
 		drop := fire("disk fill")
@@ -1943,14 +2127,14 @@ func (h *Harness) nemesis(w *dst.World) {
 		if len(cands) > 0 {
 			m := cands[rf.IntN(len(cands))]
 			disks := unfilled(m)
-			d := disks[0]
+			i := disks[0]
 			if len(m.m.Disks) > 1 { // a draw only for machines with mounts: others keep their seeds
-				d = disks[rf.IntN(len(disks))]
+				i = disks[rf.IntN(len(disks))]
 			}
-			if !drop {
-				h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(d))
+			if d := m.m.Disks[i]; !drop {
+				h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(m.m.Dirs[i]))
 				h.Sometimes("a disk filled up")
-				d.Fill()
+				d.(device.Filler).Fill()
 				filled[d] = true
 				done("disk fill")
 			}
@@ -2097,7 +2281,7 @@ func (h *Harness) nemesis(w *dst.World) {
 			h.Sometimes("network partitioned one way")
 			for _, x := range a {
 				for _, y := range b {
-					h.sim.Net.Block(x, y)
+					h.block(x, y)
 				}
 			}
 		} else {
@@ -2236,10 +2420,10 @@ func (h *Harness) nemesis(w *dst.World) {
 			cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
 			if len(cands) > 0 {
 				m := cands[rc.IntN(len(cands))]
-				d := m.m.Disks[rc.IntN(len(m.m.Disks))]
+				d, _ := m.m.Disks[rc.IntN(len(m.m.Disks))].(device.Corrupter)
 				// A dropped corruption skips the disk's own draws for it:
 				// what it would damage depends on the disk's contents.
-				if drop {
+				if drop || d == nil {
 				} else if c, ok := d.Corrupt(); ok {
 					done("corruption")
 					h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
@@ -2259,10 +2443,15 @@ func (h *Harness) nemesis(w *dst.World) {
 	if sw.DiskStallShare > 0 {
 		rd := h.sim.S.Rand("nemesis/diskstall")
 		for _, m := range h.machines {
-			for _, disk := range m.m.Disks { // each disk on its own ([mounts])
+			for i, d := range m.m.Disks { // each disk on its own ([mounts])
+				disk, ok := d.(device.Staller)
+				if !ok {
+					continue // it can't stall
+				}
 				if rd.Float64() >= sw.DiskStallShare {
 					continue
 				}
+				dir := m.m.Dirs[i]
 				var stall func()
 				stall = func() {
 					drop := fire("disk stall")
@@ -2272,7 +2461,7 @@ func (h *Harness) nemesis(w *dst.World) {
 						d = min(d, end.Sub(w.Now()))
 						if d > 0 && !drop {
 							done("disk stall")
-							h.Logf("nemesis: the disk of %s%s stalls for %v", m.Name(), mountNote(disk), d)
+							h.Logf("nemesis: the disk of %s%s stalls for %v", m.Name(), mountNote(dir), d)
 							h.Sometimes("a disk stalled")
 							disk.Stall(d)
 						}
@@ -2384,6 +2573,7 @@ type Report struct {
 	NeverHappened []string         // Expect-ed behaviours no seed reached
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
+	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
@@ -2581,6 +2771,14 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.Results = append(rep.Results, r)
 		rep.SimTime += r.SimTime
 		rep.Steps += r.Steps
+		for _, n := range r.NilWorlds {
+			if i := slices.IndexFunc(rep.NilWorlds, func(x NilWorld) bool { return x.Site == n.Site }); i >= 0 {
+				rep.NilWorlds[i].Seeds++
+				rep.NilWorlds[i].Times += n.Times
+			} else {
+				rep.NilWorlds = append(rep.NilWorlds, n)
+			}
+		}
 		for k, v := range r.Coverage {
 			rep.Coverage[k] += v
 			if v > 0 {
@@ -2606,6 +2804,7 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 			rep.Nondeterministic = append(rep.Nondeterministic, *divs[i])
 		}
 	}
+	slices.SortFunc(rep.NilWorlds, func(a, b NilWorld) int { return strings.Compare(a.Site, b.Site) })
 	rep.States = len(states)
 	if len(rep.Failed) == 0 {
 		for _, e := range slices.Sorted(maps.Keys(expect)) {
@@ -2618,6 +2817,14 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 }
 
 // featureList is "\nfeatures: a on, b off", or "" with no features.
+// deviceList is the report's line for the test's own devices.
+func deviceList(d []string) string {
+	if len(d) == 0 {
+		return ""
+	}
+	return "\ndevices: " + strings.Join(d, "; ")
+}
+
 func featureList(f map[string]bool) string {
 	if len(f) == 0 {
 		return ""
@@ -2648,6 +2855,8 @@ type seedRecord struct {
 	WallNS   int64           `json:"wall_ns"`
 	Coverage map[string]int  `json:"coverage,omitempty"`
 	Features map[string]bool `json:"features,omitempty"`
+	// NilWorlds are the run's nil-World sites (dst.Or).
+	NilWorlds []NilWorld `json:"nil_worlds,omitempty"`
 }
 
 // writeJSON appends a line per run of rep to path.
@@ -2659,7 +2868,7 @@ func writeJSON(path, test string, call int, rep Report) error {
 	enc := json.NewEncoder(f)
 	for i, r := range rep.Results {
 		rec := seedRecord{Test: test, Call: call, Trace: fmt.Sprintf("%016x", r.Fingerprint), Seed: r.Seed, Index: i, Path: r.Path.String(), Failed: r.Err != nil,
-			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features}
+			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
 		if r.Err != nil {
 			rec.Error = strings.SplitN(r.Err.Error(), "\n", 2)[0]
 		}
@@ -2763,11 +2972,14 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		if len(r.Path.Forks) > 0 && r.Forked < len(r.Path.Forks) {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.Forked, len(r.Path.Forks))
 		}
-		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %v%s", r.Seed, outcome(r), r.SimTime, r.Steps, r.Swarm, featureList(r.Features))
+		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %v%s%s", r.Seed, outcome(r), r.SimTime, r.Steps, r.Swarm, deviceList(r.Devices), featureList(r.Features))
+		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
+			t.Logf("%s", w)
+		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
-		return Report{Runs: 1, Coverage: r.Coverage}
+		return Report{Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds}
 	}
 	call := runCall(t)
 	if *flagCorpus && os.Getenv(childEnv) == "" {
@@ -2802,6 +3014,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
+	for _, w := range nilWorldWarnings(rep) {
+		t.Logf("%s", w)
+	}
 	name := t.Name()
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
@@ -2811,7 +3026,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
 			break
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %v%s\ntrace: %016x\nreplay: go test -run '^%s$' %s -dst.v", r.Seed, r.Err, r.Swarm, featureList(r.Features), r.Fingerprint, name, r.Path.flag())
+		t.Errorf("seed %d failed: %v\nfaults: %v%s%s\ntrace: %016x\nreplay: go test -run '^%s$' %s -dst.v", r.Seed, r.Err, r.Swarm, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, name, r.Path.flag())
 	}
 	for _, d := range rep.Nondeterministic {
 		t.Error(d)

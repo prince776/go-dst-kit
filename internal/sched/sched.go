@@ -224,6 +224,7 @@ type Scheduler struct {
 	abort     chan struct{}
 	abortOnce sync.Once
 	queues    map[any][]*Task
+	nilWorlds map[string]int // NoteNilWorld's sites, and how often each fell back
 	ids       int
 	stopped   bool
 	// The watchdog (a goroutine per Run) reads these: the task holding the

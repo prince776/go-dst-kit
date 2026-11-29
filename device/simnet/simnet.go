@@ -75,7 +75,7 @@
 // not *net.UDPAddr, unless the host is named by an IP. Its laws are
 // verified through simworld.
 //
-// Depends on: internal/sched
+// Depends on: dst, device
 package simnet
 
 import (
@@ -92,8 +92,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/prince776/go-dst-kit/internal/sched"
-	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/dst"
 )
 
 // Options configure the network.
@@ -111,9 +111,6 @@ type Options struct {
 	// HealResetProb is the chance that a connection crossing a partition
 	// is reset when it heals.
 	HealResetProb float64
-	// Note, if set, is told of each event a test may want to see happen:
-	// "a link is slow", "link lost a segment", "connection reset at heal".
-	Note func(event string)
 }
 
 // LinkOptions draw each link's behaviour, once per link and seed: with
@@ -148,7 +145,7 @@ func (n *Network) link(from, to string) *link {
 	if l, ok := n.links[k]; ok {
 		return l
 	}
-	r := n.s.ConfigRand("net/link/" + from + ">" + to)
+	r := n.env.ConfigRand("link/" + from + ">" + to)
 	l := &link{}
 	lo := n.opts.Links
 	if r.Float64() < lo.SlowShare {
@@ -167,33 +164,23 @@ func (n *Network) link(from, to string) *link {
 }
 
 // Link reports the behaviour of the link from one host to another: its
-// added latency and its chance of losing a segment.
-func (n *Network) Link(from, to string) (extra time.Duration, loss float64) {
+// added latency, its chance of losing a segment, and whether it drops
+// datagrams (while the network isn't calm).
+func (n *Network) Link(from, to string) device.LinkInfo {
 	if !n.opts.Links.on() {
-		return 0, 0
+		return device.LinkInfo{}
 	}
 	l := n.link(from, to)
-	return l.extra, l.loss
+	return device.LinkInfo{Extra: l.extra, Loss: l.loss, UDPBlocked: l.udpBlocked}
 }
 
-// UDPBlocked reports whether the link from one host to another drops
-// datagrams (while the network isn't calm).
-func (n *Network) UDPBlocked(from, to string) bool {
-	if !n.opts.Links.on() {
-		return false
-	}
-	return n.link(from, to).udpBlocked
-}
-
-func (n *Network) note(event string) {
-	if n.opts.Note != nil {
-		n.opts.Note(event)
-	}
-}
+// note marks an event a test may want to see happen: "a link is slow",
+// "link lost a segment", "connection reset at heal".
+func (n *Network) note(event string) { n.env.Mark(event) }
 
 // Network connects machines.
 type Network struct {
-	s       *sched.Scheduler
+	env     device.NetEnv
 	rng     *rand.Rand
 	opts    Options
 	epoch   time.Time
@@ -202,22 +189,24 @@ type Network struct {
 	pipes   []*pipe
 	dials   []*dial
 	links   map[[2]string]*link
-	calm    bool                       // StopFaults: links no longer lose segments or datagrams, nor block UDP
-	udpRng  *rand.Rand                 // lossy links' datagram losses (its own stream: other draws stay put)
-	cuts    map[[2]string][]sched.Span // when each directed pair was blocked
+	calm    bool                        // StopFaults: links no longer lose segments or datagrams, nor block UDP
+	udpRng  *rand.Rand                  // lossy links' datagram losses (its own stream: other draws stay put)
+	cuts    map[[2]string][]device.Span // when each directed pair was blocked
 }
 
-// New returns a network with no machines.
-func New(s *sched.Scheduler, epoch time.Time, opts Options) *Network {
-	return &Network{s: s, rng: s.Rand("network"), opts: opts, epoch: epoch,
-		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, cuts: map[[2]string][]sched.Span{}}
+// New returns a network with no machines. Its streams are env's: Rand("")
+// for its own draws, "udp-links" for lossy links' datagrams, and
+// ConfigRand("link/A>B") for each link's behaviour.
+func New(env device.NetEnv, opts Options) *Network {
+	return &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
+		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, cuts: map[[2]string][]device.Span{}}
 }
 
 // Host is one machine's attachment to the network; it implements dst.Net.
 type Host struct {
 	n         *Network
 	name      string
-	m         *sched.Machine
+	m         device.Machine
 	listeners map[int]*listener
 	packets   map[int]*packetConn // UDP sockets by port
 	nextPort  int
@@ -230,43 +219,47 @@ func (h *Host) now() time.Time { return h.n.epoch.Add(h.m.LocalNow()) }
 // trueAt is the true time at which the host's clock reaches deadline.
 func (h *Host) trueAt(deadline time.Time) time.Duration { return h.m.TrueAt(deadline.Sub(h.n.epoch)) }
 
-// Attach connects machine m to the network under its name.
-func (n *Network) Attach(m *sched.Machine) *Host {
-	h := &Host{n: n, name: m.Name, m: m, listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
-	n.hosts[m.Name] = h
-	m.OnCrash(func() {
-		if m.Killed() {
-			// The process died, its host didn't: the kernel closes the
-			// process's sockets. What it wrote is still sent, then a FIN;
-			// data arriving later is answered with a reset (deliver).
-			for _, p := range n.pipes {
-				if e := p.from; e.h == h && e.inc == m.Incarnation && !e.closed {
-					e.closed = true
-					if e.err == nil {
-						e.out.push(segment{fin: true})
-					}
-					n.s.WakeAll(e)
+// Attach connects machine m to the network under its name; the dst.Net
+// it returns is a *Host.
+func (n *Network) Attach(m device.Machine) dst.Net {
+	h := &Host{n: n, name: m.Name(), m: m, listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
+	n.hosts[m.Name()] = h
+	return h
+}
+
+// Crash closes the machine's sockets: after a kill as the kernel closes
+// them (what the process wrote is still sent, then a FIN; data arriving
+// later is answered with a reset, see deliver), after a power loss at
+// once, sending nothing.
+func (n *Network) Crash(machine string, kind device.CrashKind) {
+	h := n.hosts[machine]
+	if kind == device.Kill {
+		for _, p := range n.pipes {
+			if e := p.from; e.h == h && e.inc == h.m.Incarnation() && !e.closed {
+				e.closed = true
+				if e.err == nil {
+					e.out.push(segment{fin: true})
 				}
+				e.w.WakeAll()
 			}
 		}
-		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-			h.listeners[port].closeNow()
-		}
-		for _, port := range slices.Sorted(maps.Keys(h.packets)) {
-			h.packets[port].close()
-		}
-	})
-	return h
+	}
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		h.listeners[port].closeNow()
+	}
+	for _, port := range slices.Sorted(maps.Keys(h.packets)) {
+		h.packets[port].close()
+	}
 }
 
 // Block stops traffic from one machine to another (one way).
 func (n *Network) Block(from, to string) {
 	k := [2]string{from, to}
 	if !n.blocked[k] {
-		n.cuts[k] = append(n.cuts[k], sched.Span{From: n.s.Now(), Open: true})
+		n.cuts[k] = append(n.cuts[k], device.Span{From: n.env.Now(), Open: true})
 	}
 	n.blocked[k] = true
-	n.s.Logf("network: block %s -> %s", from, to)
+	n.env.Logf("network: block %s -> %s", from, to)
 }
 
 // Partition cuts every path between the two groups, both ways.
@@ -303,11 +296,11 @@ func (n *Network) Heal() {
 	}
 	for k := range n.blocked { // closing each: order doesn't matter
 		if c := n.cuts[k]; len(c) > 0 && c[len(c)-1].Open {
-			c[len(c)-1].To, c[len(c)-1].Open = n.s.Now(), false
+			c[len(c)-1].To, c[len(c)-1].Open = n.env.Now(), false
 		}
 	}
 	n.blocked = map[[2]string]bool{}
-	n.s.Logf("network: heal")
+	n.env.Logf("network: heal")
 	for _, p := range n.pipes {
 		p.pump()
 	}
@@ -318,7 +311,7 @@ func (n *Network) Heal() {
 
 // Cuts is when traffic from one host to another was blocked, each block
 // to the heal that ended it (Open while it lasts).
-func (n *Network) Cuts(from, to string) []sched.Span {
+func (n *Network) Cuts(from, to string) []device.Span {
 	return slices.Clone(n.cuts[[2]string{from, to}])
 }
 
@@ -394,6 +387,7 @@ func checkNetwork(network string) error {
 
 type listener struct {
 	h      *Host
+	w      device.Waiter // Accept's
 	a      addr
 	queue  []*endpoint
 	closed bool
@@ -401,7 +395,7 @@ type listener struct {
 
 // Listen is net.Listen on this machine.
 func (h *Host) Listen(network, address string) (net.Listener, error) {
-	h.n.s.Yield()
+	h.n.env.Yield()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
 	if err := checkNetwork(network); err != nil {
 		return nil, opErr(err)
@@ -423,7 +417,7 @@ func (h *Host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a}
+	l := &listener{h: h, a: a, w: h.n.env.NewWaiter()}
 	h.listeners[a.port] = l
 	return l, nil
 }
@@ -431,7 +425,7 @@ func (h *Host) Listen(network, address string) (net.Listener, error) {
 func (l *listener) Addr() net.Addr { return l.a.tcp() }
 
 func (l *listener) Accept() (net.Conn, error) {
-	s := l.h.n.s
+	s := l.h.n.env
 	s.Yield()
 	for {
 		if l.closed {
@@ -442,12 +436,12 @@ func (l *listener) Accept() (net.Conn, error) {
 			l.queue = l.queue[1:]
 			return e, nil
 		}
-		s.ParkOn(l, "accept on "+l.a.String())
+		l.w.Park("accept on " + l.a.String())
 	}
 }
 
 func (l *listener) Close() error {
-	l.h.n.s.Yield()
+	l.h.n.env.Yield()
 	if l.closed {
 		return &net.OpError{Op: "close", Net: "tcp", Addr: l.a, Err: net.ErrClosed}
 	}
@@ -464,13 +458,14 @@ func (l *listener) closeNow() {
 		e.reset() // never accepted
 	}
 	l.queue = nil
-	l.h.n.s.WakeAll(l)
+	l.w.WakeAll()
 }
 
 // ---- dialing ----
 
 type dial struct {
 	h    *Host
+	w    device.Waiter // DialContext's
 	to   addr
 	done bool
 	conn *endpoint
@@ -488,7 +483,7 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	if isUDP(network) {
 		return h.dialUDP(network, address) // connectionless: nothing to wait for
 	}
-	n, s := h.n, h.n.s
+	n, s := h.n, h.n.env
 	s.Yield()
 	opErr := func(err error) error { return &net.OpError{Op: "dial", Net: network, Err: err} }
 	if err := checkNetwork(network); err != nil {
@@ -504,20 +499,22 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	if err := ctx.Err(); err != nil {
 		return nil, opErr(err)
 	}
-	d := &dial{h: h, to: to}
+	d := &dial{h: h, to: to, w: s.NewWaiter()}
 	n.dials = append(n.dials, d)
 	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
-	var timer sched.Timer
+	var timer device.Timer
 	if deadline, ok := ctx.Deadline(); ok {
 		timer = s.At(h.trueAt(deadline), func() { d.finish(nil, os.ErrDeadlineExceeded) })
 	}
-	stop := worldhook.AfterDoneSync(ctx, func() { d.finish(nil, ctx.Err()) })
+	stop := s.AfterDone(ctx, func() { d.finish(nil, ctx.Err()) })
 	for !d.done {
-		s.ParkOn(d, "dial "+to.String())
+		d.w.Park("dial " + to.String())
 	}
 	stop()
-	timer.Stop()
+	if timer != nil {
+		timer.Stop()
+	}
 	if d.err != nil {
 		return nil, opErr(d.err)
 	}
@@ -528,13 +525,13 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 // holds it (retried on Heal).
 func (d *dial) send() {
 	n := d.h.n
-	n.s.At(n.s.Now()+n.latency(), func() {
+	n.env.At(n.env.Now()+n.latency(), func() {
 		if d.done || n.cut(d.h.name, d.to.host) {
 			return // lost in the partition; Heal retries
 		}
 		dst := n.hosts[d.to.host]
 		reply := func(fn func()) {
-			n.s.At(n.s.Now()+n.latency(), func() {
+			n.env.At(n.env.Now()+n.latency(), func() {
 				if d.done || n.cut(d.to.host, d.h.name) {
 					return
 				}
@@ -553,7 +550,7 @@ func (d *dial) send() {
 		d.h.nextPort++
 		a, b := newConn(n, d.h, local, dst, d.to)
 		l.queue = append(l.queue, b)
-		n.s.WakeOne(l)
+		l.w.WakeOne()
 		reply(func() { d.finish(a, nil) })
 	})
 }
@@ -569,7 +566,7 @@ func (d *dial) finish(c *endpoint, err error) {
 		return
 	}
 	d.done, d.conn, d.err = true, c, err
-	d.h.n.s.WakeAll(d)
+	d.w.WakeAll()
 }
 
 // ---- connections ----
@@ -594,7 +591,8 @@ type pipe struct {
 type endpoint struct {
 	n           *Network
 	h           *Host
-	inc         int // the host incarnation that owns this end
+	w           device.Waiter // Read's and Write's
+	inc         int           // the host incarnation that owns this end
 	local, rem  addr
 	peer        *endpoint
 	out         *pipe
@@ -607,8 +605,8 @@ type endpoint struct {
 }
 
 func newConn(n *Network, ha *Host, aa addr, hb *Host, ab addr) (*endpoint, *endpoint) {
-	a := &endpoint{n: n, h: ha, inc: ha.m.Incarnation, local: aa, rem: ab}
-	b := &endpoint{n: n, h: hb, inc: hb.m.Incarnation, local: ab, rem: aa}
+	a := &endpoint{n: n, h: ha, w: n.env.NewWaiter(), inc: ha.m.Incarnation(), local: aa, rem: ab}
+	b := &endpoint{n: n, h: hb, w: n.env.NewWaiter(), inc: hb.m.Incarnation(), local: ab, rem: aa}
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
@@ -634,7 +632,7 @@ func (p *pipe) push(seg segment) {
 			p.rto = 0
 		}
 	}
-	seg.due = max(n.s.Now()+d, p.lastDue)
+	seg.due = max(n.env.Now()+d, p.lastDue)
 	p.lastDue = seg.due
 	p.segs = append(p.segs, seg)
 	p.pump()
@@ -645,7 +643,7 @@ func (p *pipe) pump() {
 		return
 	}
 	p.armed = true
-	p.n.s.At(p.segs[0].due, func() {
+	p.n.env.At(p.segs[0].due, func() {
 		p.armed = false
 		p.deliver()
 	})
@@ -653,7 +651,7 @@ func (p *pipe) pump() {
 
 func (p *pipe) deliver() {
 	n := p.n
-	for len(p.segs) > 0 && p.segs[0].due <= n.s.Now() {
+	for len(p.segs) > 0 && p.segs[0].due <= n.env.Now() {
 		if n.cut(p.from.h.name, p.to.h.name) {
 			return // stalled; Heal pumps again
 		}
@@ -671,7 +669,7 @@ func (p *pipe) deliver() {
 		if to.err != nil {
 			continue
 		}
-		if to.h.m.Incarnation != to.inc || (to.closed && !seg.fin) {
+		if to.h.m.Incarnation() != to.inc || (to.closed && !seg.fin) {
 			// The machine restarted, or this end was closed: it answers
 			// with a reset, behind whatever it already sent.
 			p.segs = nil
@@ -684,7 +682,7 @@ func (p *pipe) deliver() {
 		} else {
 			to.buf = append(to.buf, seg.data...)
 		}
-		n.s.WakeAll(to)
+		to.w.WakeAll()
 	}
 	p.pump()
 }
@@ -697,7 +695,7 @@ func (e *endpoint) abort() {
 	}
 	e.out.segs = nil
 	e.buf = nil
-	e.n.s.WakeAll(e)
+	e.w.WakeAll()
 }
 
 // reset aborts this end and tells the peer.
@@ -714,7 +712,7 @@ func (e *endpoint) opErr(op string, err error) error {
 
 // wait parks until woken or the deadline passes; it reports a timeout.
 func (e *endpoint) wait(deadline time.Time, why string) bool {
-	s := e.n.s
+	s := e.n.env
 	if !deadline.IsZero() {
 		if !e.h.now().Before(deadline) {
 			return true
@@ -722,19 +720,19 @@ func (e *endpoint) wait(deadline time.Time, why string) bool {
 		gen := e.deadlineGen
 		t := s.At(e.h.trueAt(deadline), func() {
 			if gen == e.deadlineGen {
-				s.WakeAll(e)
+				e.w.WakeAll()
 			}
 		})
-		s.ParkOn(e, why)
+		e.w.Park(why)
 		t.Stop()
 		return !e.h.now().Before(deadline)
 	}
-	s.ParkOn(e, why)
+	e.w.Park(why)
 	return false
 }
 
 func (e *endpoint) Read(p []byte) (int, error) {
-	e.n.s.Yield()
+	e.n.env.Yield()
 	for {
 		switch {
 		case e.closed:
@@ -758,7 +756,7 @@ func (e *endpoint) Read(p []byte) (int, error) {
 
 func (e *endpoint) Write(p []byte) (int, error) {
 	n := e.n
-	n.s.Yield()
+	n.env.Yield()
 	switch {
 	case e.closed:
 		return 0, e.opErr("write", net.ErrClosed)
@@ -771,7 +769,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		return 0, nil
 	}
 	if n.opts.ResetProb > 0 && n.rng.Float64() < n.opts.ResetProb {
-		n.s.Logf("network: reset %s -> %s", e.local, e.rem)
+		n.env.Logf("network: reset %s -> %s", e.local, e.rem)
 		e.reset()
 		return 0, e.opErr("write", e.err)
 	}
@@ -780,7 +778,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 }
 
 func (e *endpoint) Close() error {
-	e.n.s.Yield()
+	e.n.env.Yield()
 	if e.closed {
 		return e.opErr("close", net.ErrClosed)
 	}
@@ -788,7 +786,7 @@ func (e *endpoint) Close() error {
 	if e.err == nil {
 		e.out.push(segment{fin: true})
 	}
-	e.n.s.WakeAll(e)
+	e.w.WakeAll()
 	return nil
 }
 
@@ -803,7 +801,7 @@ func (e *endpoint) SetDeadline(t time.Time) error {
 func (e *endpoint) SetReadDeadline(t time.Time) error {
 	e.rdl = t
 	e.deadlineGen++
-	e.n.s.WakeAll(e) // a blocked Read rechecks against the new deadline
+	e.w.WakeAll() // a blocked Read rechecks against the new deadline
 	return nil
 }
 
@@ -813,6 +811,13 @@ func (e *endpoint) SetWriteDeadline(t time.Time) error {
 }
 
 var _ net.Conn = (*endpoint)(nil)
+
+// What the runner reads of a simnet.
+var (
+	_ device.Network      = (*Network)(nil)
+	_ device.CutReporter  = (*Network)(nil)
+	_ device.LinkReporter = (*Network)(nil)
+)
 
 // ErrTimeout reports whether err is a deadline timeout.
 func ErrTimeout(err error) bool { return errors.Is(err, os.ErrDeadlineExceeded) }
