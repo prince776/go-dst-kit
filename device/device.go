@@ -51,6 +51,18 @@
 // ConfigRand("gray/NAME"), in today's order, and hands them to simdisk.New
 // and simnet.New (the Default functions); a device of a test's own draws
 // its configuration from Env.ConfigRand.
+//
+// devicetest holds a device to the os and net packages' semantics;
+// examples/blobfs is a device of a test's own, end to end.
+//
+// Verified:
+//   - [public-face] Package device, simdisk and simnet import nothing of
+//     go-dst-kit but dst and device: a test's own device can do whatever
+//     ours do.
+//   - [streams-namespaced] Two devices drawing from the same label (two
+//     machines' disks, a root disk and a mount, a disk and the network)
+//     get streams of their own, none the runner's; the built-ins' streams
+//     are exactly the labels they drew from before this package.
 package device
 
 import (

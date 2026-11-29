@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/prince776/go-dst-kit/device/devicetest"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/internal/worldtest"
 	"github.com/prince776/go-dst-kit/realworld"
@@ -78,50 +80,17 @@ func TestSuiteCanFail(t *testing.T) {
 
 // Verifies: [behaves-like-os]
 // Fails if: the simulated disk differs from the operating system's
-// filesystem in any checked way (or the real World's FS isn't os).
+// filesystem in any checked way (or the real World's FS isn't os). The
+// suite can fail: devicetest's TestSuiteCatches.
 func TestFSContract(t *testing.T) {
-	for _, c := range worldtest.FSChecks {
-		t.Run(c.Name+"/real", func(t *testing.T) {
-			done := make(chan error)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- fmt.Errorf("%v", r)
-					}
-				}()
-				c.Fn(realworld.New(realworld.Options{Dir: t.TempDir()}))
-				done <- nil
-			}()
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run(c.Name+"/sim", func(t *testing.T) {
-			for seed := uint64(1); seed <= 5; seed++ {
-				if r := simworld.Run(simworld.Options{Seed: seed}, c.Fn); r.Err != nil {
-					t.Fatalf("seed %d: %v", seed, r.Err)
-				}
-			}
-		})
-	}
+	devicetest.RealFS(t, func() dst.FS { return realworld.New(realworld.Options{Dir: t.TempDir()}).FS() })
+	devicetest.FS(t, dsttest.DefaultDisk)
 }
 
 // Verifies: [behaves-like-net]
 // Fails if: the simulated network differs from the OS network in any
-// checked way.
+// checked way. The suite can fail: devicetest's TestSuiteCatches.
 func TestNetContract(t *testing.T) {
-	for _, c := range worldtest.NetChecks {
-		t.Run(c.Name+"/real", func(t *testing.T) {
-			if err := runReal(c.Fn); err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run(c.Name+"/sim", func(t *testing.T) {
-			for seed := uint64(1); seed <= 20; seed++ {
-				if r := simworld.Run(simworld.Options{Seed: seed}, c.Fn); r.Err != nil {
-					t.Fatalf("seed %d: %v", seed, r.Err)
-				}
-			}
-		})
-	}
+	devicetest.RealNet(t, nil)
+	devicetest.Net(t, dsttest.DefaultNetwork)
 }
