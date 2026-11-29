@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -16,10 +17,12 @@ import (
 // function (reachable from a parameter, the receiver or a local by up to
 // three field selections; the variable of the literal, or of a literal
 // it is nested in, doesn't count). A
-// literal bound to a variable whose World field the function sets later,
-// by assignment or by calling a setter on it (a method of this package
-// whose body sets its receiver's World field, or calls such a setter on
-// its receiver), is not reported.
+// literal bound to a variable whose World field the function sets after
+// the literal, by assignment or by calling a setter on it (a method of
+// this package whose body sets its receiver's World field, or calls such
+// a setter on its receiver), is not reported. A set before the literal
+// doesn't excuse it: assigning the literal to the variable (as in
+// `*q = T{...}`) wipes that set.
 
 const reachDepth = 3
 
@@ -182,7 +185,7 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 				}
 			}
 		}
-		later := map[types.Object]bool{} // variables whose World field is set later
+		sets := map[types.Object][]token.Pos{} // where each variable's World field is set
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.Ident:
@@ -190,7 +193,8 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 			case *ast.CallExpr:
 				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && setters[pass.TypesInfo.Uses[sel.Sel]] {
 					if id := rootIdent(sel.X); id != nil {
-						later[pass.TypesInfo.ObjectOf(id)] = true
+						o := pass.TypesInfo.ObjectOf(id)
+						sets[o] = append(sets[o], n.Pos())
 					}
 				}
 			case *ast.AssignStmt:
@@ -198,7 +202,8 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 					if sel, ok := l.(*ast.SelectorExpr); ok {
 						if t := pass.TypesInfo.TypeOf(sel); t != nil && isWorldPtr(t) {
 							if id := rootIdent(sel.X); id != nil {
-								later[pass.TypesInfo.ObjectOf(id)] = true
+								o := pass.TypesInfo.ObjectOf(id)
+								sets[o] = append(sets[o], n.Pos())
 							}
 						}
 					}
@@ -277,8 +282,8 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 					}
 				}
 			}
-			if obj := bound[cl]; obj != nil && later[obj] {
-				return true
+			if obj := bound[cl]; obj != nil && slices.ContainsFunc(sets[obj], func(p token.Pos) bool { return p > cl.End() }) {
+				return true // set after the literal
 			}
 			// A World at hand through any root but the literal's own
 			// variable, or an enclosing literal's (which this literal is
@@ -295,7 +300,7 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 			}
 			for _, name := range fields {
 				if !set[name] {
-					report(cl.Pos(), "%s literal leaves %s unset while %s is at hand: it falls back to the real World", typeName(t), name, at)
+					report(cl.Pos(), "%s literal leaves %s unset while %s is at hand: a nil World panics, or behind a dst.Current() fallback is the caller's World (the real World outside a simulation)", typeName(t), name, at)
 					break
 				}
 			}

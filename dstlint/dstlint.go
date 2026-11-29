@@ -41,10 +41,14 @@
 //     literal of a struct with a *dst.World field that leaves it unset is
 //     reported when a World is at hand in the function (from a parameter,
 //     the receiver or a local, by up to three field selections; not the
-//     variable of the literal or of one it is nested in), unless the function sets that variable's
-//     World later, by assignment or through a setter method of the
-//     package. Such a literal falls back to the real World inside a
-//     simulation.
+//     variable of the literal or of one it is nested in), unless the
+//     function sets that variable's World after the literal, by
+//     assignment or through a setter method of the package (a set before
+//     it, wiped by the literal's assignment, doesn't count). Such a
+//     literal's nil World panics on use, or, behind an adopter's
+//     dst.Current() fallback, is the caller's World: right inside a
+//     simulated task, the real World outside one, and the missing wiring
+//     never shows.
 //
 // Depends on: golang.org/x/tools/go/analysis
 package dstlint
