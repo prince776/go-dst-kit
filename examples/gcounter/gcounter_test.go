@@ -93,9 +93,9 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 }
 
 var opts = dsttest.Options{
-	Seeds:         200,
-	Faults:        dsttest.AllFaults,
-	FaultPhase:    5 * time.Second,
+	Seeds:      200,
+	Faults:     dsttest.AllFaults,
+	FaultPhase: 5 * time.Second,
 	// Gray failure outlasts the fault phase: a disk stall begun near its
 	// end can last as long as the phase (5s), and slow disks and links stay
 	// slow, so the nodes converge only after the stall and a few slow
