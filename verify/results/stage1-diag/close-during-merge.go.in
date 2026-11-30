@@ -1,0 +1,26 @@
+package rosedb
+
+import (
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+)
+
+func TestVerifyCloseDuringMerge(t *testing.T) {
+	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync,truncate-torn-tail,iterator-merge-safe,close-waits-merge")
+	odd := 0
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 200, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, closeDuringMerge(&odd))
+	f, _ := os.Create(os.Getenv("VERIFY_OUT"))
+	defer f.Close()
+	for _, r := range rep.Results {
+		e := ""
+		if r.Err != nil {
+			e = fmt.Sprintf("%.160v", r.Err)
+		}
+		fmt.Fprintf(f, "%d\t%d\t%v\t%s\n", r.Seed, r.Steps, r.Err != nil, e)
+	}
+	t.Logf("CDM %d of %d failed, odd %d", len(rep.Failed), rep.Runs, odd)
+}

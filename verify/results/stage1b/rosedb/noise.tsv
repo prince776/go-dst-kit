@@ -1,0 +1,1 @@
+rosedb.TestCloseDuringMerge	with the fix, 1 of 40 seeds hits the 10M-step limit (no faults injected); a 200-seed probe fails 1/200 on both sides (seed 77 at the baseline, seed 1 now: "the run didn't finish within 10000000 steps"): the seed shift moved it into the 40

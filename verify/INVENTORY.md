@@ -490,3 +490,11 @@ compare has no exclusion (its plant cells flag nothing without it). Stages 2
 and 3: verify/lean.sh (examples at 3000, raft's and memberlist's plant
 chunks, the fault-count diagnostic in verify/diag; raft's excluded seeds
 measured both sides; compare.txt). No guided runs unless a rate cell flags.
+
+rosedb TestCloseDuringMerge (adopter finding, triage pending): with the fix
+(close-waits-merge), 1 of its 40 seeds hits the 10M-step limit; no faults
+injected. Pre-existing: 1/200 on both sides (seed 77 at the baseline, seed 1
+at c464a03; results/stage1-diag/close-during-merge-*.tsv); the shift moved
+it into the 40. Read as noise in the compare. Note: even with no faults,
+no seed's step count matches across the two kits (0 of 200), so runs are
+not seed-for-seed identical between ae764e5 and c464a03 for this test.
