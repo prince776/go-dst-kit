@@ -106,18 +106,21 @@ bench() {
 	local dir=$1 cfg=$2 seeds=$3 out=$4 prefix=$5
 	shift 5
 	# CHUNK=i/n runs every n-th bug from the i-th (the baseline with chunk 1),
-	# so a long config splits into jobs under 15 minutes; ONLY=a,b runs those.
-	python3 -I - "$cfg" "$dir/.verify.dstbench.json" "${CHUNK:-1/1}" "${ONLY:-}" <<-'PY'
+	# so a long config splits into jobs under 15 minutes; ONLY=a,b runs those
+	# (into OUT-only-a), EXCEPT=a,b leaves those out.
+	python3 -I - "$cfg" "$dir/.verify.dstbench.json" "${CHUNK:-1/1}" "${ONLY:-}" "${EXCEPT:-}" <<-'PY'
 		import json, sys
 		cfg = json.load(open(sys.argv[1]))
 		i, n = map(int, sys.argv[3].split("/"))
 		only = [b for b in sys.argv[4].split(",") if b]
-		cfg["bugs"] = [b for k, b in enumerate(cfg["bugs"]) if k % n == i - 1 and (not only or b["name"] in only)]
+		ex = [b for b in sys.argv[5].split(",") if b]
+		cfg["bugs"] = [b for k, b in enumerate(cfg["bugs"]) if k % n == i - 1 and (not only or b["name"] in only) and b["name"] not in ex]
 		if i != 1 or only:
 		    cfg["baseline"] = []
 		json.dump(cfg, open(sys.argv[2], "w"), indent=1)
 	PY
 	if [ -n "${CHUNK:-}" ]; then out=$out-${CHUNK%/*}; fi
+	if [ -n "${ONLY:-}" ]; then out=$out-only-${ONLY%%,*}; fi
 	throttle
 	log "dstbench $(basename "$cfg") -seeds $seeds $*"
 	"$(dstbench_bin)" -config "$dir/.verify.dstbench.json" -seeds "$seeds" -first "${FIRST:-1}" -held-out -out "$out.json" "$@" >"$out.txt" 2>&1 || {

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # go-dst-kit's own examples/ module, at the commit under test.
 #
-#   verify/examples.sh COMMIT LABEL [plants] [regress]
+#   verify/examples.sh COMMIT LABEL [plants] [guided] [regress]
 #
-# plants   every Bugs switch of every example, 300 seeds each, through
+# plants   every Bugs switch of every example, 3000 seeds each, through
 #          dstbench and an overlay test (overlay/examples: the example's own
 #          options and harness, with the switch named by VERIFY_BUG on)
+# guided   the plants under 2% at the baseline ($GUIDED): guided runs to
+#          the first failure, 3 first seeds, $BUDGET runs (1000)
 # regress  the module's whole suite (go test -json ./...): TestPlantedBugs
 #          and the other negative tests (TestAmbiguityBugsNeedFaultPoints,
 #          TestClockBugsNeedSkew, TestFSContract's NoDelimiter, TestHonoursFaults'
@@ -15,13 +17,13 @@
 source "$(dirname "$0")/lib.sh"
 COMMIT=$1 LABEL=$2
 shift 2
-PARTS=" ${*:-plants regress} "
+PARTS=" ${*:-plants guided regress} "
 want() { [[ $PARTS == *" $1 "* ]]; }
 
 KIT=$(kit_at "$COMMIT")
 OUT=$(run_dir "$LABEL" examples)
 meta "$OUT" kit "$(git -C "$KIT" rev-parse HEAD)"
-SEEDS=${SEEDS:-300}
+SEEDS=${SEEDS:-3000}
 
 # The switches, per package (each an exported field of the package's Bugs).
 BUGS="
@@ -59,6 +61,25 @@ if want plants; then
 		log "examples/$pkg: $bugs ($SEEDS seeds each, and the baseline)"
 		GOFLAGS="-overlay=$ov" "$bench" -config "$cfg" -seeds "$SEEDS" -held-out -out "$OUT/raw/plants-$pkg.json" >"$OUT/raw/plants-$pkg.txt" 2>&1
 		python3 -I "$VERIFY/rows.py" dstbench "$OUT/raw/plants-$pkg.json" "$pkg." >>"$OUT/raw/plants.rows"
+	done
+fi
+
+# guided: the plants under 2% of seeds at the baseline, guided runs to
+# the first failure (TestVerifyPlant with -dst.explore) from 3 first seeds.
+GUIDED="lease:ClockFromReply lease:NoDriftMargin twophase:SendBeforeLog"
+if want guided; then
+	ov=$OUT/raw/overlay-guided.json
+	python3 -I - "$KIT" "$VERIFY/overlay/examples" "$ov" $PKGS <<-'EOF'
+		import json, sys
+		kit, src, out, pkgs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+		json.dump({"Replace": {f"{kit}/examples/{p}/zz_verify_{p}_test.go": f"{src}/zz_verify_{p}_test.go.in" for p in pkgs}}, open(out, "w"))
+	EOF
+	for g in $GUIDED; do
+		pkg=${g%%:*} bug=${g#*:}
+		rm -f "$OUT/raw/guided-$pkg-$bug.rows"
+		for root in 1 1001 2001; do
+			VERIFY_BUG=$bug GOFLAGS="-overlay=$ov" explore "$KIT/examples" "./$pkg" "" TestVerifyPlant "${BUDGET:-1000}" $root "$OUT/raw/guided-$pkg-$bug" "examples.$pkg.$bug"
+		done
 	done
 fi
 

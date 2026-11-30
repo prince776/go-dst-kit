@@ -6,8 +6,13 @@
 Reads every <adopter>/summary.tsv under both directories (rows as rows.py
 writes them) and flags, per row id:
 
-  plant       the new 95% Wilson interval lies entirely below the baseline's
-              (bug-finding lost); also reported, not flagged: entirely above
+  plant       a one-sided Fisher exact test that the new catch rate is lower
+              than the baseline's: flagged at p < 0.01, warned at p < 0.05
+              (and the other direction noted at p < 0.01). Then per adopter,
+              in aggregate: every plant's catches summed before and after,
+              the same test, so a drift spread over many cells shows up
+              before any single cell flags. The expected number of false
+              flags and warns for the number of cells is printed with them.
   baseline    a sweep with no bug that passed every seed now fails some
   regression  any change of status (a test that showed its bug, or passed
               with its fix, no longer does; or a test that went missing)
@@ -17,7 +22,7 @@ writes them) and flags, per row id:
   perf        a value over 1.25 times the baseline's (reported for review:
               timing is noisy)
 
-A row only in the baseline is flagged as missing (with --common, skipped:
+Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
 for the noise floor, a few cells against the full baseline); a row only in the new run
 is listed. Exit status 1 if anything is flagged.
 """
@@ -37,6 +42,24 @@ def wilson(k, n):
     mid = (p + z * z / (2 * n)) / d
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def _lchoose(n, k):
+    return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+
+def fisher_lower(kb, nb, kn, nn):
+    """One-sided Fisher exact p-value that the new rate (kn/nn) is below the
+    baseline's (kb/nb): P(X <= kn) for X hypergeometric with the margins."""
+    K, N = kb + kn, nb + nn
+    if nn == 0 or nb == 0:
+        return 1.0
+    lo = max(0, K - nb)
+    denom = _lchoose(N, nn)
+    p = 0.0
+    for x in range(lo, min(kn, K) + 1):
+        p += math.exp(_lchoose(K, x) + _lchoose(N - K, nn - x) - denom)
+    return min(1.0, p)
 
 
 def load(root, adopters):
@@ -81,7 +104,8 @@ def main():
     common = "--common" in sys.argv
     base_dir, new_dir, adopters = args[0], args[1], set(args[2:])
     base, new = load(base_dir, adopters), load(new_dir, adopters)
-    flags, notes, ok = [], [], 0
+    flags, warns, notes, ok, cells = [], [], [], 0, 0
+    agg = defaultdict(lambda: [0, 0, 0, 0])
     for key in sorted(base):
         a, kind, ident = key
         b = base[key]
@@ -106,13 +130,20 @@ def main():
                     ok += 1
             elif nn == 0:
                 flags.append(f"NO SEEDS    {name}: the new run has no seeds ({n[4]})")
-            elif nhi < blo:
-                flags.append(f"RATE DOWN   {name}: {desc}")
-            elif nlo > bhi:
-                notes.append(f"rate up     {name}: {desc}")
-                ok += 1
             else:
-                ok += 1
+                cells += 1
+                agg[a][0] += bk; agg[a][1] += bn; agg[a][2] += nk; agg[a][3] += nn
+                pd = fisher_lower(bk, bn, nk, nn)
+                pu = fisher_lower(nk, nn, bk, bn)
+                if pd < 0.01:
+                    flags.append(f"RATE DOWN   {name}: p={pd:.4f}: {desc}")
+                elif pd < 0.05:
+                    warns.append(f"rate down?  {name}: p={pd:.3f}: {desc}")
+                    ok += 1
+                else:
+                    ok += 1
+                if pu < 0.01:
+                    notes.append(f"rate up     {name}: p={pu:.4f}: {desc}")
         elif kind == "regression":
             if b[4] != n[4]:
                 flags.append(f"REGRESSION  {name}: {b[4]} -> {n[4]}")
@@ -142,13 +173,32 @@ def main():
                 ok += 1
     for key in sorted(set(new) - set(base)):
         notes.append(f"new row     {key[0]} {key[1]} {key[2]}")
+    for a in sorted(agg):
+        bk, bn, nk, nn = agg[a]
+        if not bn or not nn:
+            continue
+        pd = fisher_lower(bk, bn, nk, nn)
+        desc = f"{bk}/{bn} ({pct(bk / bn)}) -> {nk}/{nn} ({pct(nk / nn)}), p={pd:.4f}"
+        if pd < 0.01:
+            flags.append(f"SUITE DOWN  {a}: every plant's catches summed: {desc}")
+        elif pd < 0.05:
+            warns.append(f"suite down? {a}: every plant's catches summed: {desc}")
+        else:
+            notes.append(f"suite       {a}: every plant's catches summed: {desc}")
     for f in flags:
         print(f)
+    if warns:
+        print()
+        for w in warns:
+            print(w)
     if notes:
         print()
         for x in notes:
             print(x)
-    print(f"\n{ok} rows within the baseline, {len(flags)} flagged")
+    print(f"\n{ok} rows within the baseline, {len(warns)} warned, {len(flags)} flagged")
+    print(f"{cells} rate cells compared: by chance alone, expect about {0.01 * cells:.1f} flags (p < 0.01) "
+          f"and {0.05 * cells:.1f} flags or warns (p < 0.05) even with nothing changed (fewer for cells "
+          f"near 0% or 100%, where the exact test can't reach those p-values)")
     sys.exit(1 if flags else 0)
 
 

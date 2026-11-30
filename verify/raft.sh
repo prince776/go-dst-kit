@@ -9,7 +9,7 @@
 #          seed) per cell: each of the 16 plants with every fix on, and each
 #          of the 14 real bugs with its fix off (DST.md 10b). VERIFY_CELL
 #          picks the cell (overlay/raft: raft's phase3Switches). $SEEDS
-#          seeds (300); CHUNK=i/n runs a share of the cells.
+#          seeds (1000); CHUNK=i/n runs a share of the cells.
 # guided   phase 4's runner (TestDSTPhase4, guided arm only, stopping at
 #          the first failure): the guided-only finds 6.21 and 6.22 and the
 #          plants plain finds under 2%, runs to the first find from 4 first
@@ -34,7 +34,7 @@ meta "$OUT" kit "$(git -C "$KIT" rev-parse HEAD)"
 meta "$OUT" adopter "$(git -C "$A" rev-parse HEAD)"
 
 if want plants; then
-	GOFLAGS="-overlay=$OUT/raw/overlay.json" bench "$A" "$VERIFY/cells/raft.dstbench.json" "${SEEDS:-300}" "$OUT/raw/plants" "raft."
+	GOFLAGS="-overlay=$OUT/raw/overlay.json" bench "$A" "$VERIFY/cells/raft.dstbench.json" "${SEEDS:-1000}" "$OUT/raw/plants" "raft."
 fi
 
 # The guided cells: 6.21 and 6.22 (found only by guided exploration, DST.md
@@ -46,7 +46,7 @@ if want guided; then
 		rm -f "$rows"
 		strike=0.5
 		[ "$cell" = fix-off:snapshot-read-error-fails ] && strike=0.9 # as 6.22 was found (DST.md 6.22)
-		for root in 1 5001 9001 13001; do
+		for root in ${RROOTS:-1 5001 9001 13001}; do
 			throttle
 			log "raft guided $cell from $root, up to ${BUDGET:-1000} runs (strike $strike)"
 			log_=$OUT/raw/guided-${cell//:/_}-$root.txt

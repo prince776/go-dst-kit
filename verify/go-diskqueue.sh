@@ -5,7 +5,7 @@
 #   verify/go-diskqueue.sh COMMIT LABEL [plants] [guided] [regress]
 #
 # plants   cells/go-diskqueue.dstbench.json: each re-inserted bug (dstbugs
-#          tag, DSTBUG) on the sweeps that catch it most, $SEEDS seeds (300)
+#          tag, DSTBUG) on the sweeps that catch it most, $SEEDS seeds (3000)
 # guided   the two rare bugs, guided exploration from 3 first seeds
 # regress  the default build's whole suite (upstream's tests and the DST
 #          sweeps, which must pass on the fixed queue)
@@ -23,7 +23,7 @@ gowork "$GOWORK" "$A" "$KIT"
 meta "$OUT" kit "$(git -C "$KIT" rev-parse HEAD)"
 meta "$OUT" adopter "$(git -C "$A" rev-parse HEAD)"
 
-want plants && bench "$A" "$VERIFY/cells/go-diskqueue.dstbench.json" "${SEEDS:-300}" "$OUT/raw/plants" "diskqueue."
+want plants && bench "$A" "$VERIFY/cells/go-diskqueue.dstbench.json" "${SEEDS:-3000}" "$OUT/raw/plants" "diskqueue."
 
 if want guided; then
 	rm -f "$OUT"/raw/guided*.rows
