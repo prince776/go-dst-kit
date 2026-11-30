@@ -3,6 +3,7 @@ package dsttest
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,5 +120,53 @@ func TestDevicesByName(t *testing.T) {
 	check(dst.Device[*fakeHSM](rw, "hsm-a") == hsm, "realworld's Named device isn't dst.Device's")
 	if len(got) > 0 || !reached {
 		t.Fatalf("reached the end: %v\n%s", reached, strings.Join(got, "\n"))
+	}
+}
+
+// vault is a named device for the at-rest test; it records nothing.
+type vault struct{}
+
+// Verifies: [devices-by-name]
+// Fails if: over 30 seeds of power losses and service outages,
+// fault.DevicesAtRest[T]("vault") never picks the named device of a host
+// that is down, or of a service in an outage, or ever picks another
+// device (one of another name); or fault.Devices[T]("vault") picks one on
+// a host or service that is down.
+func TestDevicesAtRestByName(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]int{}
+	note := func(k string) { mu.Lock(); seen[k]++; mu.Unlock() }
+	pick := func(which string, ch fault.Chooser[fault.Device]) fault.Fault {
+		return fault.Scheduled("test."+which, fault.Every(50*time.Millisecond, 50*time.Millisecond), ch,
+			func(d fault.Device, _ *fault.Injection) fault.Undo {
+				state := "up"
+				if !d.Host().Up() {
+					state = "down"
+				}
+				note(which + " " + d.Name() + " " + state)
+				return fault.Undo{}
+			})
+	}
+	mix := fault.Enable("host.power-loss", "service.outage").With(
+		pick("rest", fault.DevicesAtRest[vault]("vault")),
+		pick("live", fault.Devices[vault]("vault")))
+	rep := Sweep(Options{Seeds: 30, Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) {
+		mk := Device("vault", func(sim.Env) vault { return vault{} })
+		other := Device("safe", func(sim.Env) vault { return vault{} })
+		h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) }, mk, other)
+		h.Service("svc", func(w *dst.World) {}, mk)
+	})
+	if len(rep.Failed) > 0 {
+		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	for k := range seen {
+		if strings.Contains(k, "safe") || strings.HasPrefix(k, "live") && strings.HasSuffix(k, "down") {
+			t.Errorf("picked %q (%d times)", k, seen[k])
+		}
+	}
+	for _, k := range []string{"rest a/vault down", "rest svc/vault down", "rest a/vault up", "live svc/vault up"} {
+		if seen[k] == 0 {
+			t.Errorf("never %q; saw %v", k, seen)
+		}
 	}
 }

@@ -19,7 +19,10 @@ import (
 //     returns the only one; each panics, naming what it wanted, when
 //     there is none (or, Get, more than one) or it isn't a T, where
 //     LookupDevice reports false. A host's processes see the same
-//     devices.
+//     devices. In a simulation a fault chooses one by its name alone
+//     (fault.Devices[T]("hsm-a")), on a host or a service host;
+//     fault.DevicesAtRest also while its host is down or its service in
+//     an outage.
 func Device[T any](w *World, name string) T {
 	v, ok := w.devices[name]
 	if !ok {
