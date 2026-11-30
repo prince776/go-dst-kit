@@ -1,0 +1,18 @@
+== old: 1000 seeds, 0 failed; gray (default timeouts) 951: {'disk.slow': 526, 'host.slow': 540, 'link.lossy': 533, 'link.slow': 518}
+   machine-taking actions/seed (kills+power-offs, mass members included): mean 3.59, median 2.0, p10 0, p90 9, max 24, zero 372
+     dist: 0:372 1:58 2:85 3:88 4:85 5:74 6:47 7:40 8:27 9:28 10:15 11:13 12:13 13:9 14+:46
+   kills/seed: mean 1.91, median 0.0, p10 0, p90 7, max 22, zero 597
+   power-offs/seed: mean 1.67, median 0.0, p10 0, p90 5, max 24, zero 607
+   power lost inside I/O (separate): total 501
+   seeds by mix of actions: {'kill-only': 235, 'none': 372, 'power-only': 225, 'both': 168}
+   KillShare draw: =1 260, =0 261, between 479
+   fault-log classes (totals): slow machine stall=111108, disk stall=4347, partition=3648, crash=3587, pause=3510, disk fill=1914, loss=189
+== new: 1000 seeds, 0 failed; gray (default timeouts) 996: {'disk.slow': 664, 'host.slow': 658, 'link.lossy': 683, 'link.slow': 659}
+   machine-taking actions/seed (kills+power-offs, mass members included): mean 6.94, median 6.0, p10 0, p90 15, max 28, zero 123
+     dist: 0:123 1:38 2:67 3:77 4:78 5:84 6:76 7:71 8:62 9:52 10:50 11:29 12:35 13:28 14+:130
+   kills/seed: mean 3.52, median 3.0, p10 0, p90 9, max 25, zero 330
+   power-offs/seed: mean 3.42, median 2.0, p10 0, p90 9, max 23, zero 367
+   power lost inside I/O (separate): total 432
+   seeds by mix of actions: {'power-only': 207, 'none': 123, 'both': 426, 'kill-only': 244}
+   on per seed: {'kill=false,power=true,mass=false': 206, 'kill=false,power=false,mass=false': 104, 'kill=true,power=true,mass=false': 448, 'kill=true,power=false,mass=false': 242}
+   fault-log classes (totals): host.slow=134937, disk.stall=3809, link.cut=3730, host.pause=3614, process.kill=3519, host.power-loss=3418, disk.full=1962, host.lose=173

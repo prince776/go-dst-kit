@@ -1,0 +1,82 @@
+package raft
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+)
+
+// TestVerifyGray: per seed 1..1000 of the phase 3 sweep (known fixes, no
+// plant), the gray switch, the kill/power-loss mix, the fault log's classes,
+// and the machine-taking actions from the event log.
+func TestVerifyGray(t *testing.T) {
+	setSwitches(knownFixes)
+	defer setSwitches("")
+	o := dsttest.Options{Faults: phase3Faults, FaultPhase: 10 * time.Second, RecoveryPhase: 10 * time.Second, DeterminismChecks: -1}
+	
+	rows := make([]string, 1001)
+	var wg sync.WaitGroup
+	next := make(chan uint64)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for seed := range next {
+				var gray, mix string
+				var kill, power, iopower int
+				logf := func(format string, args ...any) {
+					l := fmt.Sprintf(format, args...)
+					switch {
+					case strings.Contains(l, "nemesis: kill "), strings.Contains(l, "nemesis: mass: kill "):
+						kill++
+					case strings.Contains(l, "nemesis: crash "), strings.Contains(l, "nemesis: mass: crash "), strings.Contains(l, "nemesis: power off "):
+						power++
+					case strings.Contains(l, "lost power inside an I/O call"):
+						iopower++
+					}
+				}
+				r := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
+					sw := h.Swarm(); a, b, m, d := sw.SlowLinkShare > 0, sw.LossyLinkShare > 0, sw.SlowMachineShare > 0, sw.SlowDiskShare > 0
+					var on []string
+					for k, v := range map[string]bool{"link.slow": a, "link.lossy": b, "host.slow": m, "disk.slow": d} {
+						if v {
+							on = append(on, k)
+						}
+					}
+					sort.Strings(on)
+					gray = strings.Join(on, ",")
+					mix = fmt.Sprintf("killshare=%.3f", sw.KillShare)
+					phase3Setup(h)
+				}, logf)
+				cls := map[string]int{}
+				for _, e := range r.FaultLog {
+					cls[e.Class]++
+				}
+				var parts []string
+				for k, v := range cls {
+					parts = append(parts, fmt.Sprintf("%s=%d", k, v))
+				}
+				sort.Strings(parts)
+				rows[seed] = fmt.Sprintf("%d\t%v\t%s\t%s\t%d\t%d\t%d\t%s", seed, r.Err != nil, gray, mix, kill, power, iopower, strings.Join(parts, ","))
+			}
+		}()
+	}
+	for s := uint64(1); s <= 1000; s++ {
+		next <- s
+	}
+	close(next)
+	wg.Wait()
+	f, _ := os.Create(os.Getenv("VERIFY_OUT"))
+	defer f.Close()
+	fmt.Fprintln(f, "seed\tfailed\tgray\tmix\tkills\tpoweroffs\tiopower\tfaultlog")
+	for _, l := range rows[1:] {
+		fmt.Fprintln(f, l)
+	}
+	t.Logf("GRAY wrote 1000 rows")
+}
