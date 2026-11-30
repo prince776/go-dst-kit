@@ -1,0 +1,61 @@
+--- FAIL: TestDSTPhase3Sweep (0.46s)
+    dst_phase3_test.go:263: 1 seeds from 369: 30.05s simulated in 278ms (108x), 26532 steps
+    dst_phase3_test.go:263: coverage (seeds that reached it, and times summed over seeds):
+          a ReadIndex read                                     1 seeds (100.0%)       42 times
+          a close failed (EIO)                                 1 seeds (100.0%)        1 times
+          a directory operation failed (EIO)                   1 seeds (100.0%)        2 times
+          a link is slow                                       1 seeds (100.0%)       11 times
+          a membership change was refused                      1 seeds (100.0%)        1 times
+          a node's startup failed on the disk                  1 seeds (100.0%)        1 times
+          a read through the log                               1 seeds (100.0%)       32 times
+          a remote client followed a redirect                  1 seeds (100.0%)       28 times
+          a remote client retried                              1 seeds (100.0%)       31 times
+          a remote client's operation succeeded                1 seeds (100.0%)       66 times
+          a retried command was deduplicated                   1 seeds (100.0%)        6 times
+          a server was lost for good                           1 seeds (100.0%)        1 times
+          a snapshot was persisted                             1 seeds (100.0%)        2 times
+          a write committed                                    1 seeds (100.0%)       66 times
+          an FSM was restored from a snapshot                  1 seeds (100.0%)        4 times
+          an fsync failed (EIO)                                1 seeds (100.0%)        2 times
+          fault: disk.errors.close                             1 seeds (100.0%)        1 times
+          fault: disk.errors.fsync                             1 seeds (100.0%)        2 times
+          fault: disk.errors.meta                              1 seeds (100.0%)        2 times
+          fault: host.crash                                    1 seeds (100.0%)        6 times
+          fault: host.lose                                     1 seeds (100.0%)        1 times
+          fault: link.reset                                    1 seeds (100.0%)        2 times
+          link lost a segment                                  1 seeds (100.0%)       34 times
+          machine crashed                                      1 seeds (100.0%)        7 times
+          machine lost                                         1 seeds (100.0%)        1 times
+          membership: AddVoter                                 1 seeds (100.0%)        1 times
+          raft config: few trailing logs                       1 seeds (100.0%)        1 times
+          raft config: pre-vote off                            1 seeds (100.0%)        1 times
+          raft config: small append batches                    1 seeds (100.0%)        1 times
+          two membership changes at once                       1 seeds (100.0%)        1 times
+    dst_phase3_test.go:263: states: 20 distinct; progress (highest reached): largest commit lag 107, ms a Figure 8 window stayed open 28, ms without a leader 23341, stress conditions at once 6, term spread 23
+    dst_phase3_test.go:263: seed 369 failed: final check "the cluster recovers" failed: no leader 10s after the faults ended:
+          raft config: timeouts x1.00 (election x1.0, lease x1.00), pre-vote off true, max append 1, trailing logs 4, snapshot threshold 64, batch apply false, snapshots retained 2
+          n0: lost
+          n1: Candidate term 23, last log 107 (term 3), commit 0, applied 84, dead false
+              latest [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Voter n5 n5:7000}]
+              committed [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000}]
+          n2: Follower term 23, last log 102 (term 3), commit 0, applied 73, dead false
+              latest [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000}]
+              committed [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000}]
+          n3: Follower term 0, last log 0 (term 0), commit 0, applied 0, dead false
+              latest []
+              committed []
+          n4: Follower term 0, last log 0 (term 0), commit 0, applied 0, dead false
+              latest []
+              committed []
+          n5: Follower term 23, last log 111 (term 3), commit 107, applied 107, dead false
+              latest [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Nonvoter n5 n5:7000}]
+              committed [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Voter n5 n5:7000}]
+        
+        faults: disk.errors.close (rate 0.438%); disk.errors.dir-fsync (rate 2.63%); disk.errors.fsync (rate 0.406%); disk.errors.meta (rate 0.36%); disk.errors.no-space (rate 0.2%); disk.errors.read (rate 0.415%); disk.holes (rate 93.5%); disk.slow (4.06% of targets, level 17.8); disk.torn (rate 14%); host.crash (every ~1.37s, for ~1.42s, 0% of turns process.kill, the rest host.power-loss); host.lose (every ~3.03s, hosts); link.heal-reset (rate 38.3%); link.lossy (48% of targets, level 0.0544); link.reset (rate 0.152%); link.slow (27.7% of targets, size ~14.4ms); link.udp-loss (rate 14.6%); points.latency (rate 100%); service.outage (every ~2.23s, for ~327ms, any service); 11 off
+        settings: sched pct depth 2, horizon 8283, start 2030-08-03T23:59:42.127236475Z, GOMAXPROCS 4, NumCPU 4, net latency 50µs+1.122ms, disk{ordered true, fsync 18µs}
+        features: leadership transfers off, servers forward to the leader off
+        trace: 842d40001b1f7731
+        replay: go test -tags dstbugs -run '^TestDSTPhase3Sweep$' -v github.com/hashicorp/raft -dst.seed=369 -dst.v
+FAIL
+FAIL	github.com/hashicorp/raft	1.292s
+FAIL

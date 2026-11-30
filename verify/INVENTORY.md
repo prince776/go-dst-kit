@@ -424,3 +424,20 @@ four re-run on the fix; the examples' results stand (no kill), as will
 go-diskqueue's and LLM-Tor's. Noted, within chance: examples
 wal.ChecksumDataOnly 101 -> 76/3000 (p=0.033; about 2.6 warns expected
 by chance over 51 cells).
+
+Fix, go-dst-kit c464a03 (label stage1b; refs raft b8b0453, rosedb
+de06945, rosedb guided 7d63dbe, pebble 63b54ed3, LLM-Tor 1580508,
+go-diskqueue fb71549, memberlist pending): the diagnostic is back on the
+baseline's numbers (actions/seed mean 3.54, 351 seeds without; kill-only
+232, power-only 230, both 187; each gray kind on in 529-554 seeds), though
+not seed for seed (75 seeds draw the same counts).
+
+Seed 369: new no-bug liveness failure, suspected harness envelope (quorum
+permanently lost); triage pending. Raft phase 3, knownFixes, c464a03
+(results/stage1-diag/seed369-c464a03.txt): "the cluster recovers" fails,
+no leader. n0 lost for good; n1 Candidate (log 107) on latest config
+[n0 n1 n2 n5] voters; n2 Follower alive (log 102) on [n0 n1 n2]; n5
+Follower alive (log 111), its latest config making it a Nonvoter, its
+committed one a Voter. So n2 is not fail-stopped: n1 needs n5's vote and
+n5 (longer log) refuses, while n5 never campaigns. Pre-vote off, two
+membership changes at once, host.crash x6 (power-offs), host.lose x1.
