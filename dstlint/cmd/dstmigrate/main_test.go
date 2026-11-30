@@ -565,10 +565,13 @@ func TestMigrateGosched(t *testing.T) {
 // is positional. The result builds (go vet).
 // Fails if any of these is missing or lands where it shouldn't: a
 // fallback in a function that needs no World, a World field filled in a
-// self-setting type, a parameter list on its own lines joined onto one.
+// self-setting type, a parameter list on its own lines joined onto one, a
+// -world type's missing field not added or its literal not filled (or a
+// literal with no World at hand not reported), an
+// added field broken by the doc comment of the type after the struct.
 func TestMigrateWorldThreading(t *testing.T) {
-	got, stderr := migrateSample(t, "worldthread", "Server=$.w,metric=$.w,pending=$.w",
-		"-world-param", "jitter,newMetric,startMonitor,logEvery,nowhere", "-world-field", "Config.World,Options.World,Missing.World")
+	got, stderr := migrateSample(t, "worldthread", "Server=$.w,metric=$.w,pending=$.w,Client=$.w",
+		"-world-param", "jitter,newMetric,startMonitor,logEvery,nowhere", "-world-field", "Config.World,Options.World,Missing.World,Settings.World")
 	for _, want := range []string{
 		"func jitter(w *dst.World, d time.Duration) time.Duration {",
 		"func newMetric(w *dst.World, name string) *metric {",
@@ -586,15 +589,21 @@ func TestMigrateWorldThreading(t *testing.T) {
 		"p := &pending{}",
 		"_ = metric{s.w, time.Time{}, \"positional\"}",
 		"func Describe(conf *Config) string { return conf.Timeout.String() }",
+		"type Settings struct {\n\tRetries int\n\n\t// World is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the World the code\n\t// runs on (dst.Or): the real World in production.\n\tWorld *dst.World\n}\n\n// State is a breaker's state.\ntype State int",
+		"\tw := dst.Or(s.World)\n\n\tw.Sleep(",
+		"type Client struct {\n\taddr string\n\n\t// w is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Its constructors set it.\n\tw *dst.World\n}",
+		"func (c *Client) Ping() { c.w.Sleep(time.Millisecond) }",
+		"\tw := dst.Or(opts.World)\n\n\treturn &Client{\n\t\tw:    w,\n\t\taddr: addr,\n\t}",
+		"func NewClient(addr string) *Client { return &Client{addr: addr} }",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "dst.Or(") != 2 || strings.Contains(got, "realworld") {
-		t.Errorf("want dst.Or fallbacks in NewServer and Open only, and no realworld import:\n%s", got)
+	if strings.Count(got, "dst.Or(") != 4 || strings.Contains(got, "realworld") {
+		t.Errorf("want dst.Or fallbacks in NewServer, Open, Probe and OpenClient only, and no realworld import:\n%s", got)
 	}
-	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing"} {
+	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing", "a Client literal with no World at hand: the migration adds its field w; set it by hand"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -644,5 +653,120 @@ func TestMigrateTrySelect(t *testing.T) {
 	}
 	if strings.Contains(got, "__w") {
 		t.Errorf("a World left unknown:\n%s", got)
+	}
+}
+
+// A positional literal of a -world type whose field the migration adds
+// won't build any more (it lacks a value for the new field): it is
+// reported, as the result can't be vetted. Fails if it isn't.
+func TestMigrateWorldPositionalReported(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "worldpositional", "p.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/migr\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-world", "Client=$.w", ".")
+	cmd.Dir = dir
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("dstmigrate: %v\n%s", err, stderr.String())
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if !strings.Contains(stderr.String(), "a positional Client literal: the migration adds its field w; add the World by hand") {
+		t.Errorf("the positional literal isn't reported:\n%s\n%s", stderr.String(), got)
+	}
+	if !strings.Contains(string(got), "\tw *dst.World\n}") {
+		t.Errorf("the field isn't added:\n%s", got)
+	}
+}
+
+// -faults moves a package's tests from the old fault struct to package
+// fault: the sample (written for the old API: Faults literals and their
+// type, fields set and read, AllFaults changed in a function literal,
+// Swarm reads through a variable, a tuple and directly, the interval
+// methods, Cut, Slow, the renamed markers, a local named faults) migrates
+// to code that vets against the kit. Fails if it doesn't, if any old
+// construct survives, if a rewrite isn't the one expected, if strings.Cut
+// is touched, or if a marker mapping isn't reported.
+func TestMigrateFaults(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "faults", "p_test.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fm\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p_test.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	notes := run(bin, "-faults", ".")
+	run("go", "vet", ".")
+	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
+	for _, bad := range []string{`if f\.Enables\("host\.power-loss"\)`, `dsttest\.Faults`, `Swarm`, `\.Downtime\(\)`, `\.Pauses\(\)`, `\.DiskStalls\(\)`, `\.Slow\(\)`, `h\.Cut\(`, `"mass restart"`, `Kill: true`} {
+		if regexp.MustCompile(bad).Match(got) {
+			t.Errorf("%s survived:\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{
+		`{"crash", fault.Enable("host.power-loss", "points.latency").Enable(dstfaults.Disk...)}`,
+		`fault.Enable("process.kill", "host.mass-restart", "points.latency").Set("host.mass-restart", fault.Level(1, 1))`,
+		`{"none", fault.Mix{}}`,
+		`f = f.Off(dstfaults.Gray...)`,
+		`o.Faults = o.Faults.Enable("disk.full", "disk.errors")`,
+		`more = more.Enable("host.pause")`, // a copy of a Faults is one too
+		`// opts adds disk errors (disk.full and disk.errors) to f.`,
+		`gray := h.Rate("link.slow") > 0 || h.On("host.slow")`,
+		`rtt := 2 * (h.Settings().MinLatency + h.Settings().MeanLatency)`,
+		`duty := float64(h.FaultSettings("host.slow").Lasting) / float64(h.FaultSettings("host.slow").Lasting+h.FaultSettings("host.slow").Every)`,
+		`if h.Rate("disk.errors.read") > 0 && !h.On("disk.full") && h2 != nil {`,
+		`if o.Faults.Enables("host.lose") {`,
+		`h.Timeline().For(a.Name() + ">" + b.Name()).Of(dsttest.Cut).Intervals()`,
+		`a.Timeline().Of(dsttest.Paused).Intervals(), a.Timeline().Of(dsttest.Stalled).Intervals()...`,
+		`strings.Cut("x:y", ":")`,
+		`a.Faulted("host.slow")`,
+		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.crash")`,
+		`h.Sometimes("network partitioned")`, // not an Expect: the test's own
+		`dstfaults "github.com/prince776/go-dst-kit/faults"`,
+		"\t\tif !h.On(\"disk.dirs-unordered\") || h.Rate(\"disk.power-loss-in-io\") > 0 {", // the if's init dropped
+		"\t\tif h.On(\"disk.dirs-unordered\") {",
+		`{"both", fault.Enable("host.crash", "link.cut", "points.latency")}`,  // Crash with Kill: one schedule
+		`f = f.Off("host.power-loss").Enable("host.crash", "points.latency")`, // Kill on a copy of AllFaults
+		"if o.Faults.Enables(\"host.power-loss\") {\n\t\to.Faults = o.Faults.Off(\"host.power-loss\").Enable(\"host.crash\", \"points.latency\")\n\t} else {\n\t\to.Faults = o.Faults.Enable(\"process.kill\", \"points.latency\")\n\t}",
+		"if more.Enables(\"host.crash\") {\n\t\tmore = more.Enable(\"process.kill\")\n\t}\n\tmore = more.Off(\"host.power-loss\", \"host.crash\")",
+		`if o.Faults.Enables("process.kill") || o.Faults.Enables("host.crash") {`,
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("want %s in:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(notes, `marker "network partitioned" is now "fault: link.cut"`) || strings.Contains(notes, "Swarm") {
+		t.Errorf("notes:\n%s", notes)
 	}
 }

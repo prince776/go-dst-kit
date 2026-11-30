@@ -309,6 +309,7 @@ func (g *WaitGroup) Go(w *World, fn func()) {
 		g.wg.Go(fn)
 		return
 	}
+	nilFunc(fn == nil, "WaitGroup.Go")
 	g.Add(1)
 	w.GoNamed(funcName(fn), func() {
 		defer g.Done()
@@ -333,7 +334,8 @@ func (g *WaitGroup) Wait() {
 }
 
 // park waits for a wake-up, counted as a waiter until it returns or the
-// goroutine is killed (a crash unwinds it through its defers).
+// goroutine is killed (a crash parks it for good; the end-of-run Goexit
+// runs its defers).
 func (g *WaitGroup) park(s *sched.Scheduler) {
 	g.waiters.Add(1)
 	defer g.waiters.Add(-1)
@@ -350,6 +352,7 @@ type Once struct {
 // Do is (*sync.Once).Do: sync.Once's algorithm, its fast path inlined
 // as sync.Once's is.
 func (o *Once) Do(f func()) {
+	nilFunc(f == nil, "Once.Do")
 	if !o.done.Load() {
 		o.doSlow(f)
 	}

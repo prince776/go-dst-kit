@@ -173,6 +173,7 @@ const (
 	fallbackMarker = "__dstWorldFallback"
 	fillMarker     = "__dstWorldFill"
 	fieldMarker    = "__dstWorldField"
+	ownMarker      = "__dstWorldOwn"
 	noElseMarker   = "__dstNoElse"
 )
 
@@ -180,6 +181,7 @@ var (
 	paramRE     = regexp.MustCompile(`(?m)^(\t+)` + paramMarker + ` \*dst\.World, `)
 	paramOpenRE = regexp.MustCompile(`\(` + paramMarker + ` \*dst\.World,\n(\t+)`)
 	fieldRE     = regexp.MustCompile(`(?m)^(\t+)` + fieldMarker + `(\w+)\s+\*dst\.World\n`)
+	ownRE       = regexp.MustCompile(`(?m)^(\t+)` + ownMarker + `(\w+)\s+\*dst\.World\n`)
 	noElseRE    = regexp.MustCompile(`\} else \{\n\t*` + noElseMarker + `\(\)\n\t*\}`)
 	fallbackRE  = regexp.MustCompile(`(?m)^(\t+)` + fallbackMarker + `\((.*)\)\n`)
 	fillRE      = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
@@ -192,6 +194,7 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = paramOpenRE.ReplaceAll(src, []byte("(\n${1}w *dst.World,\n${1}"))
 	src = bytes.ReplaceAll(src, []byte(paramMarker), []byte("w"))
 	src = noElseRE.ReplaceAll(src, []byte("}"))
+	src = ownRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Its constructors set it.\n${1}${2} *dst.World\n"))
 	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))
 	for {
@@ -217,8 +220,28 @@ func leadingTabs(b []byte) string {
 	return string(b[:n])
 }
 
+// missingWorldFields maps each -world type of pkg whose template names a
+// field the type lacks (not even promoted) to that field.
+func missingWorldFields(pkg *types.Package, worlds map[string]string) map[string]string {
+	out := map[string]string{}
+	for name, tmpl := range worlds {
+		fld := worldFieldOf(tmpl)
+		tn, ok := pkg.Scope().Lookup(name).(*types.TypeName)
+		if fld == "" || !ok {
+			continue
+		}
+		if _, ok := tn.Type().Underlying().(*types.Struct); !ok {
+			continue
+		}
+		if obj, _, _ := types.LookupFieldOrMethod(tn.Type(), true, pkg, fld); obj == nil {
+			out[name] = fld
+		}
+	}
+	return out
+}
+
 // addWorldFields gives each -world-field type declared in f the World
-// field, when it hasn't one.
+// field, when it hasn't one, and each type in m.missing its own.
 func (m *migrator) addWorldFields(f *ast.File) {
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)
@@ -227,11 +250,18 @@ func (m *migrator) addWorldFields(f *ast.File) {
 		}
 		for _, s := range g.Specs {
 			ts := s.(*ast.TypeSpec)
+			marker := fieldMarker
 			fld, ok := m.threading.fields[ts.Name.Name]
+			if !ok {
+				fld, ok = m.missing[ts.Name.Name]
+				marker = ownMarker
+			}
 			if !ok || m.info.Defs[ts.Name] == nil || m.info.Defs[ts.Name].Pkg() != m.pkg {
 				continue
 			}
-			m.threading.met[ts.Name.Name] = true
+			if marker == fieldMarker {
+				m.threading.met[ts.Name.Name] = true
+			}
 			st, ok := ts.Type.(*ast.StructType)
 			if !ok {
 				continue
@@ -246,8 +276,12 @@ func (m *migrator) addWorldFields(f *ast.File) {
 				continue
 			}
 			// A marker spliceWorld writes out with its doc comment, after a
-			// blank line.
-			st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{{Name: fieldMarker + fld, NamePos: st.Fields.Closing - 1}}, Type: &ast.StarExpr{Star: st.Fields.Closing - 1, X: sel(ast.NewIdent("dst"), "World")}})
+			// blank line. Every node of it is at the closing brace: one
+			// without a position lets the printer put the comments that
+			// follow the struct (the next type's doc) inside the field.
+			at := st.Fields.Closing - 1
+			typ := &ast.StarExpr{Star: at, X: &ast.SelectorExpr{X: &ast.Ident{Name: "dst", NamePos: at}, Sel: &ast.Ident{Name: "World", NamePos: at}}}
+			st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{{Name: marker + fld, NamePos: at}}, Type: typ})
 			m.changes++
 		}
 	}
@@ -273,15 +307,19 @@ func worldFieldOf(tmpl string) string {
 // World is at hand: through one embedded struct (Raft{raftState:
 // raftState{w: w}}) when the field is promoted.
 func (m *migrator) fillWorld(n *ast.CompositeLit) {
-	if m.world == "__w" {
-		return
-	}
 	t := m.info.TypeOf(n)
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
 	}
 	named, ok := t.(*types.Named)
 	if !ok || named.Obj().Pkg() != m.pkg {
+		return
+	}
+	if fld, ok := m.missing[named.Obj().Name()]; ok {
+		m.fillAdded(n, named.Obj().Name(), fld)
+		return
+	}
+	if m.world == "__w" {
 		return
 	}
 	fld := worldFieldOf(m.worlds[named.Obj().Name()])
@@ -340,6 +378,30 @@ func (m *migrator) fillWorld(n *ast.CompositeLit) {
 	if len(n.Elts) > 0 && m.fset.Position(n.Elts[0].Pos()).Line > m.fset.Position(n.Lbrace).Line {
 		// Elements on lines of their own: a marker spliceWorld writes out
 		// on a line of its own.
+		var b strings.Builder
+		printer.Fprint(&b, token.NewFileSet(), elt)
+		m.fills = append(m.fills, b.String())
+		elt = &ast.Ident{Name: fillMarker + strconv.Itoa(len(m.fills)-1), NamePos: n.Lbrace + 1}
+	}
+	n.Elts = append([]ast.Expr{elt}, n.Elts...)
+	m.changes++
+}
+
+// fillAdded gives a literal of a type that gets its World field from this
+// migration (m.missing) the World at hand, or reports why it can't.
+func (m *migrator) fillAdded(n *ast.CompositeLit, typ, fld string) {
+	if len(n.Elts) > 0 {
+		if _, keyed := n.Elts[0].(*ast.KeyValueExpr); !keyed {
+			m.warn(n, "a positional "+typ+" literal: the migration adds its field "+fld+"; add the World by hand")
+			return
+		}
+	}
+	if m.world == "__w" {
+		m.warn(n, "a "+typ+" literal with no World at hand: the migration adds its field "+fld+"; set it by hand")
+		return
+	}
+	elt := ast.Expr(&ast.KeyValueExpr{Key: ast.NewIdent(fld), Value: m.w()})
+	if len(n.Elts) > 0 && m.fset.Position(n.Elts[0].Pos()).Line > m.fset.Position(n.Lbrace).Line {
 		var b strings.Builder
 		printer.Fprint(&b, token.NewFileSet(), elt)
 		m.fills = append(m.fills, b.String())

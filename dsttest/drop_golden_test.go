@@ -2,7 +2,6 @@ package dsttest_test
 
 import (
 	"fmt"
-	"hash/fnv"
 	"os"
 	"testing"
 	"time"
@@ -16,8 +15,7 @@ import (
 // gray failure (slow machines, links, disks), with machines that write and
 // sync files so the disk faults have something to act on.
 func everyFault() (dsttest.Options, func(h *dsttest.Harness)) {
-	f := dsttest.AllFaults
-	f.Kill, f.Loss, f.Corrupt = true, true, true
+	f := dsttest.AllFaults.Enable("process.kill", "host.lose", "disk.corrupt")
 	o := dsttest.Options{Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
@@ -40,40 +38,28 @@ func everyFault() (dsttest.Options, func(h *dsttest.Harness)) {
 	return o, setup
 }
 
-// noDropFingerprint hashes 12 seeds' run fingerprints (each a hash of
-// every scheduling decision) under every fault class, and reports the
-// fault markers the runs reached.
-func noDropFingerprint() (uint64, map[string]int) {
+// Verifies: [drop-keeps-draws]
+// A path whose Drop names only events that never fire runs exactly as the
+// path without it: every scheduling decision of 12 seeds under every
+// built-in fault hashes the same; and the runs reach the faults (the
+// machines really write). Fails if numbering, or the drop handling,
+// changes a run with nothing dropped, or if a fault is never reached.
+func TestNoDropRunsAsBefore(t *testing.T) {
 	o, setup := everyFault()
-	h := fnv.New64a()
 	cover := map[string]int{}
 	for seed := uint64(1); seed <= 12; seed++ {
-		r := dsttest.RunSeed(seed, o, setup, nil)
-		fmt.Fprintf(h, "%d:%x:%d;", seed, r.Fingerprint, r.Steps)
-		for k, n := range r.Coverage {
+		a := dsttest.RunPath(dsttest.Path{Seed: seed}, o, setup, nil)
+		b := dsttest.RunPath(dsttest.Path{Seed: seed, Drop: []int{1 << 30}}, o, setup, nil)
+		if a.Fingerprint != b.Fingerprint || a.Steps != b.Steps {
+			t.Fatalf("seed %d: a drop of an event that never fires changed the run (%x/%d vs %x/%d)", seed, a.Fingerprint, a.Steps, b.Fingerprint, b.Steps)
+		}
+		for k, n := range a.Coverage {
 			cover[k] += n
 		}
 	}
-	return h.Sum64(), cover
-}
-
-// Verifies: [fault-event-drop]
-// A path without drops runs exactly as it did before fault events were
-// numbered: every scheduling decision of 12 seeds under every fault class
-// hashes to what go-dst-kit 6ea3954 (main before Path.Drop) gave, and the
-// runs reach the disk faults (the machines really write: the golden was
-// once taken with an open flag that created no file on darwin). Fails if
-// numbering, or a dropped event's handling, changes a run with nothing
-// dropped, or if the machines stop writing.
-func TestNoDropRunsAsBefore(t *testing.T) {
-	const before = 0x98b0dff358117331 // go-dst-kit 6ea3954 with this setup (checked there)
-	got, cover := noDropFingerprint()
-	for _, m := range []string{"fault: a machine crashed", "fault: the network partitioned", "fault: a machine paused", "fault: a machine was lost for good", "a disk filled up", "a slow machine stalled", "a crash lost an unsynced write", "an fsync failed (EIO)", "fault: silent corruption (bit flip)"} {
+	for _, m := range []string{"fault: host.power-loss", "fault: process.kill", "fault: link.cut", "fault: host.pause", "fault: host.lose", "fault: disk.full", "fault: host.slow", "a crash lost an unsynced write", "an fsync failed (EIO)", "silent corruption (bit flip)"} {
 		if cover[m] == 0 {
-			t.Errorf("no seed reached %q: the fingerprint doesn't cover that class", m)
+			t.Errorf("no seed reached %q", m)
 		}
-	}
-	if got != before {
-		t.Fatalf("fingerprint %#x, want %#x (6ea3954's): a path without drops runs differently", got, uint64(before))
 	}
 }

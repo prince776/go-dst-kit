@@ -58,23 +58,24 @@ type Options struct {
 
 // New returns a real World. It panics if opts sets both Dir and FS.
 func New(opts Options) *dst.World {
-	var fsys dst.FS = newFS(opts.Dir)
-	if opts.FS != nil {
-		if opts.Dir != "" {
-			panic("realworld: Options.Dir roots the os filesystem; it can't apply to Options.FS")
-		}
-		fsys = opts.FS
+	fsys := opts.FS
+	if fsys == nil {
+		fsys = worldhook.OSFS(opts.Dir).(dst.FS)
+	} else if opts.Dir != "" {
+		panic("realworld: Options.Dir roots the os filesystem; it can't apply to Options.FS")
 	}
-	var network dst.Net = osNet{}
-	if opts.Net != nil {
-		network = opts.Net
+	network := opts.Net
+	if network == nil {
+		network = worldhook.OSNetwork().(dst.Net)
 	}
 	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network, OSNet: opts.Net == nil}).(*dst.World)
 }
 
-// Default returns the process's real World: New(Options{}), made once,
-// so its filesystem is the os package's with no root. It is the World
-// dst.Current returns to a goroutine no simulated World started.
+// Default returns the process's real World: what New(Options{}) makes,
+// made once by package dst, so its filesystem is the os package's with
+// no root. It is the World dst.Current and dst.Or(nil) return to a
+// goroutine no simulated World started, also in a program that never
+// links this package.
 //
 // It is for an entry point, where the real World is meant. Code given a
 // World that may be nil (a library's Config field) falls back with
@@ -85,8 +86,6 @@ func New(opts Options) *dst.World {
 //	func (c *Config) world() *dst.World { return dst.Or(c.World) }
 func Default() *dst.World { return def }
 
-// def is Default's World, made at init: the dst package's init (which
-// New needs) has run by then, and no goroutine has started.
-var def = New(Options{})
-
-func init() { worldhook.SetCurrentReal(def) }
+// def is Default's World: dst's, which is initialized before this
+// package.
+var def = worldhook.RealDefault().(*dst.World)

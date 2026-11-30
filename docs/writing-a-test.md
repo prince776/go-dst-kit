@@ -58,10 +58,14 @@ state the run uses must be created inside it.
   workload makes as it goes).
 - What the faults did, for checks that depend on it ("X was up and
   reachable throughout", "this seed's links stayed fast"):
-  `m.Downtime()` and `m.Pauses()` (intervals of true time, `To` zero while
-  open), `m.Slow()`, `h.Cut(from, to)` (when a partition blocked that
-  direction) and `h.Link(from, to)` (the link's added latency, loss and
-  UDP block for this run). They record what happened, whoever caused it.
+  `h.Timeline()` (every power loss, kill, pause, cut, stall, full disk and
+  slow or lossy link, each with its target, the fault that began it, and
+  its true times, `To` zero while it lasts; filter it with `For`, `Of`,
+  `Without` and `By`), `h.Quiet(ms...)` (when nothing on the timeline
+  touched those machines or the links between them: what a bounded check
+  runs over), `m.Faulted("host.slow")` and `h.Link(from, to)` (the link's
+  added latency, loss and UDP block for this run). The timeline records
+  what happened, whoever caused it.
 
 ## Phases
 
@@ -95,6 +99,10 @@ for range 100 {
 	doOneOperation(w)
 }
 ```
+
+Phase is Faulty from the moment setup starts (the faults themselves
+start when it returns), so a goroutine setup starts never finds another
+phase first, however soon it runs.
 
 ## Turning an end-to-end test into a simulation test
 
@@ -669,10 +677,14 @@ that matters. Each of these made a real sweep pass while bugs were there.
   that rejection-samples from `dst.CryptoReader` takes a key-dependent
   number of bytes from the World's stream, shifting every later draw. Load
   fixed test keys from testdata.
-- **Dates.** Every simulation starts at 2030-01-01 00:00 UTC, with machine
-  clocks up to `Clock.MaxOffset` apart, so code that buckets by day, month
-  or year straddles a boundary at the start of every seed. That finds
-  boundary bugs; it also means nothing in your sweep starts mid-month.
+- **Dates.** Each seed draws when its clocks start (`Swarm.Start`): in
+  half the seeds a random instant in 2030; in the other half just before a
+  midnight, the first of a month or the new year 2031, close enough that
+  the boundary falls inside the run. Machine clocks are up to
+  `Clock.MaxOffset` apart. So a sweep covers both ordinary days and the
+  boundaries code that buckets by day, month or year gets wrong.
+  `Options.Start` pins one start for every seed (a test of a date-specific
+  behaviour, say).
 
 ## Reading many failures
 

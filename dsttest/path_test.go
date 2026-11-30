@@ -7,6 +7,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 // forkWorkload draws from every kind of stream (machine Rand, a named
@@ -46,7 +47,7 @@ func forkWorkload(obs *forkObs) func(h *dsttest.Harness) {
 	}
 }
 
-var forkOpts = dsttest.Options{Faults: dsttest.Faults{Points: true}, FaultPhase: 2 * time.Second, RecoveryPhase: 10 * time.Millisecond,
+var forkOpts = dsttest.Options{Faults: fault.Enable(fault.Points), FaultPhase: 2 * time.Second, RecoveryPhase: 10 * time.Millisecond,
 	Points: map[string]dsttest.Point{"svc.": {Fail: 0.5}}}
 
 // Verifies: a fork keeps the run up to its anchor and the configuration,

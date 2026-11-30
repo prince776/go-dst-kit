@@ -37,6 +37,19 @@
 //     dst.Chan, Timer or Ticker (through pointers and struct fields, at
 //     any depth) is reported: the pool can hand the value to code in
 //     another World, where its channel would wait outside that World.
+//   - [flags-now-sub] In an opted-in package, a comparison of two times
+//     (time.Time's Sub, Before, After, Compare or Equal) with an operand
+//     from a World's Now (w.Now(), w.Now().Add(d), or a local variable
+//     only ever set from one) is reported when the other operand may
+//     carry a monotonic reading (another Now, a field, a parameter): in a
+//     simulation a clock step moves both readings' wall time, where Go's
+//     monotonic readings wouldn't see it; w.Since and w.Until don't. Not
+//     reported: comparing with a time that provably has no monotonic
+//     reading (time.Unix, UnixMilli, UnixMicro, Date, Parse,
+//     ParseInLocation, the zero Time; t.UTC(), Local, In, Round,
+//     Truncate, AddDate; such a time plus a duration; a local only ever
+//     set from one), where Go does wall arithmetic in production too, and
+//     comparing times with no World's Now in them.
 //   - [flags-unset-world] In an opted-in package's non-test files, a keyed
 //     literal of a struct with a *dst.World field that leaves it unset is
 //     reported when a World is at hand in the function (from a parameter,
@@ -163,6 +176,7 @@ func run(pass *analysis.Pass) (any, error) {
 			unsetWorld(pass, f, setters, report)
 			sharedPrimitives(pass, f, report)
 			pooledWorldValues(pass, f, report)
+			nowSub(pass, f, report)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if sel, isSel := n.(*ast.SelectorExpr); isSel {

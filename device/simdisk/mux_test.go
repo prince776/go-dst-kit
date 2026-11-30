@@ -18,10 +18,10 @@ import (
 
 // onMounted runs fn on a machine whose root disk has rootOpts and which
 // has a second disk at "wal" with walOpts.
-func onMounted(t *testing.T, seed uint64, rootOpts, walOpts simdisk.Options, fn func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any))) {
+func onMounted(t *testing.T, seed uint64, rootOpts, walOpts testOpts, fn func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any))) {
 	t.Helper()
-	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: rootOpts, Mounts: map[string]simdisk.Options{"wal": walOpts}})
+	sim := newSim(seed, rootOpts, walOpts)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: rootOpts.disk(), Mounts: map[string]simdisk.Options{"wal": walOpts.disk()}})
 	var failure error
 	check := func(cond bool, format string, args ...any) {
 		if !cond && failure == nil {
@@ -51,7 +51,7 @@ func onMounted(t *testing.T, seed uint64, rootOpts, walOpts simdisk.Options, fn 
 func TestMounts(t *testing.T) {
 	rootLost := 0
 	for seed := range uint64(40) {
-		onMounted(t, seed, simdisk.Options{}, simdisk.Options{NoDurability: true}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
+		onMounted(t, seed, testOpts{}, testOpts{NoDurability: true}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
 			fsys := disk.World.FS()
 			for _, name := range []string{"a", "wal/x"} {
 				f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
@@ -77,7 +77,7 @@ func TestMounts(t *testing.T) {
 		t.Fatal("vacuous: the root disk never lost its unsynced file")
 	}
 
-	onMounted(t, 1, simdisk.Options{}, simdisk.Options{}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
+	onMounted(t, 1, testOpts{}, testOpts{}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
 		fsys := disk.World.FS()
 		write := func(name string) error {
 			f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
@@ -149,8 +149,8 @@ func TestMountsOwnStreams(t *testing.T) {
 	for i := range 300 {
 		ops := gen(r, 1+r.IntN(10))
 		seed := uint64(i)
-		without, _ := playDisk(t, ops, seed, simdisk.Options{})
-		with, _ := playDiskMounts(t, ops, seed, simdisk.Options{}, map[string]simdisk.Options{"m": {TornWriteProb: 0.5}})
+		without, _ := playDisk(t, ops, seed, testOpts{})
+		with, _ := playDiskMounts(t, ops, seed, testOpts{}, map[string]testOpts{"m": {TornWriteProb: 0.5}})
 		if with != without {
 			t.Fatalf("after %v, seed %d: %q with an unused mounted disk, %q without", ops, seed, with, without)
 		}
@@ -164,7 +164,7 @@ func TestMountsOwnStreams(t *testing.T) {
 func TestMountsDrawApart(t *testing.T) {
 	differ := 0
 	for seed := range uint64(60) {
-		onMounted(t, seed, simdisk.Options{TornWriteProb: 0.5}, simdisk.Options{TornWriteProb: 0.5}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
+		onMounted(t, seed, testOpts{TornWriteProb: 0.5}, testOpts{TornWriteProb: 0.5}, func(w *dst.World, disk *simworld.Machine, sim *simworld.Sim, check func(bool, string, ...any)) {
 			fsys := disk.World.FS()
 			for _, name := range []string{"a", "wal/a"} {
 				f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)

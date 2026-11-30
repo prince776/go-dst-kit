@@ -13,7 +13,10 @@
 //   - durations, not timestamps, cross the network: clocks disagree;
 //   - a client that can't renew stops acting when its lease ends;
 //   - a restarted server, which forgot its grants, waits one lease length
-//     before granting anything.
+//     before granting anything;
+//   - time passing is measured with w.Since and w.Until, on the
+//     monotonic clock, as time.Since is: a wall reading jumps when NTP
+//     steps the clock.
 //
 // Bugs plants the classic mistakes; the test shows the simulator catches
 // each.
@@ -25,10 +28,15 @@
 //
 // Verified:
 //   - [one-holder] At no moment do two live clients believe they hold the
-//     lease, under crashes, partitions and latency spikes.
+//     lease, under crashes, partitions, latency spikes and clock steps.
 //   - [writes-are-fenced] The store never accepts a token lower than one it
 //     already accepted, under pauses, crashes and partitions.
 //   - [lease-is-granted] Once faults stop, some client gets the lease.
+//   - [lease-granted-when-quiet] Whenever the server and a client have
+//     been quiet together (up, unpaused, the link between them neither
+//     cut nor slow: Harness.Quiet) for FailoverBound, the server granted
+//     the lease within FailoverBound of the quiet's start, during faults
+//     too.
 //
 // Depends on: dst
 //
@@ -52,6 +60,13 @@ import (
 
 // TTL is how long a lease lasts.
 const TTL = 200 * time.Millisecond
+
+// FailoverBound is how soon a client that can reach a working server gets
+// a lease granted (to it, or to a holder renewing): a lapsed lease runs
+// out (TTL), the client's retry comes (under TTL), and one request may
+// time out (TTL/4), plus a restarted server's wait (TTL) and room for a
+// lost connection or two.
+const FailoverBound = 5 * TTL
 
 // DefaultMaxDrift is the clock drift a Client tolerates unless told
 // otherwise: any machine's clock runs at a rate within 1% of true time.
@@ -81,6 +96,18 @@ type Bugs struct {
 	// a holder that paused (or whose write was delayed) past its lease
 	// overwrites the next holder's work.
 	NoFencing bool
+	// HolderGrace makes the server keep a lapsed lease for its last
+	// holder for ten more lease lengths, so a holder whose renewal was
+	// late can win it back: safe, but a holder that is gone (crashed, cut
+	// off) holds everyone else up for two seconds.
+	HolderGrace bool
+	// WallClockLease makes the server keep its lease table on disk, the
+	// holder and the expiry as text (a row in a database), and judge the
+	// lease by it: a restarted server knows the lease, so it needn't wait,
+	// but the expiry it compares with is a wall time, which a step of the
+	// server's clock (NTP) moves: stepped forward, it grants while the
+	// lease runs.
+	WallClockLease bool
 }
 
 // Server grants leases. Leases are in memory; the generation that makes
@@ -126,7 +153,37 @@ func NewServer(w *dst.World, bugs Bugs) *Server {
 	if err := dst.SyncDir(fsys, "."); err != nil {
 		panic(err)
 	}
+	if bugs.WallClockLease { // the lease table, as the last grant left it
+		if b, err := dst.ReadFile(fsys, "lease"); err == nil {
+			holder, until, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+			s.holder = holder
+			s.until, _ = time.Parse(time.RFC3339Nano, until)
+		}
+	}
 	return s
+}
+
+// persist writes the lease table (holder and expiry, as text) and reads
+// the expiry back, as a database would give it (WallClockLease's).
+func (s *Server) persist() {
+	fsys := s.w.FS()
+	text := s.until.Format(time.RFC3339Nano)
+	s.until, _ = time.Parse(time.RFC3339Nano, text)
+	f, err := fsys.OpenFile("lease.tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintln(f, s.holder, text)
+	if err := f.Sync(); err != nil {
+		panic(err)
+	}
+	f.Close()
+	if err := fsys.Rename("lease.tmp", "lease"); err != nil {
+		panic(err)
+	}
+	if err := dst.SyncDir(fsys, "."); err != nil {
+		panic(err)
+	}
 }
 
 func (s *Server) handle(cmd, client string) string {
@@ -135,13 +192,23 @@ func (s *Server) handle(cmd, client string) string {
 	now := s.w.Now()
 	switch cmd {
 	case "acquire":
-		if !s.bugs.ServerForgets && now.Before(s.start.Add(TTL)) {
+		if !s.bugs.ServerForgets && !s.bugs.WallClockLease && s.w.Since(s.start) < TTL {
 			return "denied" // a lease from before the restart may be running
 		}
-		if s.holder != "" && s.holder != client && now.Before(s.until) {
+		running := s.w.Until(s.until) > 0
+		if s.bugs.WallClockLease {
+			running = now.Before(s.until) //dst:ok WallClockLease's bug: a parsed expiry is a wall time, in production too
+		}
+		if s.holder != "" && s.holder != client && running {
 			return "denied"
 		}
+		if s.bugs.HolderGrace && s.holder != "" && s.holder != client && s.w.Until(s.until.Add(10*TTL)) > 0 {
+			return "denied" // kept for its last holder a while
+		}
 		s.holder, s.until = client, now.Add(TTL)
+		if s.bugs.WallClockLease {
+			s.persist()
+		}
 		s.grants++
 		token := s.gen<<32 | s.grants
 		if s.OnGrant != nil {
@@ -201,7 +268,7 @@ func NewClient(w *dst.World, name, addr string, bugs Bugs) *Client {
 }
 
 // Holds reports whether the client believes it holds the lease now.
-func (c *Client) Holds() bool { return c.w.Now().Before(c.End) }
+func (c *Client) Holds() bool { return c.w.Until(c.End) > 0 }
 
 // request sends one command; it reports a grant, when the client's lease
 // ends by its own clock, and the grant's fencing token.

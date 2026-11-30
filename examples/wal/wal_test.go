@@ -12,6 +12,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/wal"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 
@@ -98,7 +100,7 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:         300,
-	Faults:        dsttest.Faults{Crash: true, Disk: true},
+	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...),
 	FaultPhase:    5 * time.Second,
 	RecoveryPhase: time.Second,
 }
@@ -138,7 +140,7 @@ func TestPlantedBugs(t *testing.T) {
 // for good) to the crash faults.
 var diskErrors = func() dsttest.Options {
 	o := opts
-	o.Faults.DiskErrors = true
+	o.Faults = o.Faults.Enable("disk.full", "disk.errors")
 	return o
 }()
 

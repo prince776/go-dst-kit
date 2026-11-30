@@ -14,7 +14,7 @@ import "runtime"
 //     are runtime.GOMAXPROCS(0) and runtime.NumCPU(), following a change
 //     to GOMAXPROCS.
 //   - [procs-drawn-per-seed] In a simulated World they are the seed's
-//     draw (dsttest.Swarm.GOMAXPROCS and NumCPU): GOMAXPROCS from 1, 2,
+//     draw (dsttest.Settings.GOMAXPROCS and NumCPU): GOMAXPROCS from 1, 2,
 //     4 and 8, NumCPU at least that, the same on every machine and in
 //     every replay, whatever the process's own counts are.
 func (w *World) GOMAXPROCS() int {

@@ -3,6 +3,7 @@ package dsttest_test
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // twoRare fails only when a rare event A (1 in 100 runs) happens and,
@@ -318,48 +321,55 @@ func gates(h *dsttest.Harness) {
 
 // Verifies: [progress-explored]
 // Exploring by progress climbs a high-water mark: past six gates of 1 in 4
-// each, it fails many times in 600 runs where a sweep expects 0.15, alone
-// and alongside states (whose noise would spread the forks), and more
-// often than by states alone. Fails if it doesn't, if the first failure
-// isn't a fork at a step, if its path doesn't replay, or if the sweep's
-// report doesn't carry the highest level reached.
+// each, over five roots of 600 runs (where a sweep expects 0.15 failures
+// per root), it fails at least 20 times in all, alone and alongside states
+// (whose noise would spread the forks), and at least four times as often
+// as by states alone and as a sweep (main and this version: about 46 and
+// 52 failures against 3 by states and 1 by sweeps). Fails if it doesn't,
+// if a failure isn't a fork at a step for a level, if its path doesn't
+// replay, or if the sweep's report doesn't carry the highest level
+// reached.
 func TestExploreByProgress(t *testing.T) {
-	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing = 600, 600, true
-	sw := dsttest.Sweep(o, gates)
-	if top := sw.Progress["level"]; top < 3 || top > 6 {
-		t.Errorf("the sweep's highest level is %d, want 3 to 6", top)
-	}
-	o.ExploreBy = "states"
-	byStates := dsttest.Explore(o, gates)
-	o.ExploreBy = "progress"
-	byProgress := dsttest.Explore(o, gates)
-	o.ExploreBy = "states,progress"
-	both := dsttest.Explore(o, gates)
-	t.Logf("failing runs: by progress %d, by states and progress %d, by states %d, sweep %d",
-		len(byProgress.Failed), len(both.Failed), len(byStates.Failed), len(sw.Failed))
-	for _, c := range []struct {
-		name string
-		rep  dsttest.Report
-	}{{"progress", byProgress}, {"states and progress", both}} {
-		if n := len(c.rep.Failed); n < 5 || n < 3*len(sw.Failed) || n <= len(byStates.Failed) {
-			t.Fatalf("by %s %d failing runs, by states %d, sweep %d: want several times the sweep's, and more than by states",
-				c.name, n, len(byStates.Failed), len(sw.Failed))
+	n := map[string]int{}
+	var first dsttest.Result
+	var fo dsttest.Options
+	for _, root := range []uint64{1, 1001, 2001, 3001, 4001} {
+		o := exploreOpts
+		o.Seeds, o.Explore, o.KeepGoing, o.FirstSeed = 600, 600, true, root
+		sw := dsttest.Sweep(o, gates)
+		if top := sw.Progress["level"]; top < 3 || top > 6 {
+			t.Errorf("root %d: the sweep's highest level is %d, want 3 to 6", root, top)
+		}
+		for _, r := range sw.Results {
+			if r.Via != "" {
+				t.Fatalf("a sweep's run %v has Via %q", r.Path, r.Via)
+			}
+		}
+		n["sweep"] += len(sw.Failed)
+		for _, by := range []string{"states", "progress", "states,progress"} {
+			o.ExploreBy = by
+			rep := dsttest.Explore(o, gates)
+			n[by] += len(rep.Failed)
+			if by == "progress" && first.Err == nil && len(rep.Failed) > 0 {
+				first, fo = rep.Failed[0], o
+			}
 		}
 	}
-	f := byProgress.Failed[0]
+	t.Logf("failing runs over 5 roots: by progress %d, by states and progress %d, by states %d, sweep %d",
+		n["progress"], n["states,progress"], n["states"], n["sweep"])
+	for _, by := range []string{"progress", "states,progress"} {
+		if n[by] < 20 || n[by] < 4*n["states"] || n[by] < 4*n["sweep"] {
+			t.Fatalf("by %s %d failing runs, by states %d, sweep %d: want at least 20, and four times the others'", by, n[by], n["states"], n["sweep"])
+		}
+	}
+	f := first
 	if len(f.Path.Forks) == 0 || f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
 		t.Errorf("the failure %v isn't a fork at a step", f.Path)
 	}
 	if !strings.HasPrefix(f.Via, "g:level") {
 		t.Errorf("the failure %v was forked for %q, want a level of \"level\"", f.Path, f.Via)
 	}
-	for _, r := range sw.Results {
-		if r.Via != "" {
-			t.Fatalf("a sweep's run %v has Via %q", r.Path, r.Via)
-		}
-	}
-	if r := dsttest.RunPath(f.Path, o, gates, nil); r.Err == nil {
+	if r := dsttest.RunPath(f.Path, fo, gates, nil); r.Err == nil {
 		t.Errorf("path %v passed on replay", f.Path)
 	}
 }
@@ -456,7 +466,7 @@ func crashInA(h *dsttest.Harness) {
 // failure's last fork doesn't strike, if its path (strike included)
 // doesn't replay, or if a path's text loses the strike.
 func TestExploreForkStrike(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 600, 600, true, "markers"
 	sw := dsttest.Sweep(o, crashInA)
 	o.ExploreStrike = -1
@@ -575,7 +585,7 @@ func TestExploreDeterministic(t *testing.T) {
 // loss comes much later. Fails
 // if strikes lose no server early, or the unstruck path does too.
 func TestStrikeLosesAServer(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Loss: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.lose"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(first *time.Duration) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
 			*first = -1
@@ -611,11 +621,11 @@ func TestStrikeLosesAServer(t *testing.T) {
 	}
 }
 
-// Verifies: [faults-marked]
-// Each fault class the nemesis injects marks its marker: a sweep with
-// crashes, losses, pauses and partitions on covers all four, and one with
-// only crashes covers only the crash marker. Fails if a class's marker is
-// missing, or present when the class is off.
+// Verifies: [faults-numbered] (the built-ins' markers)
+// Each built-in fault the nemesis injects marks "fault: NAME": a sweep
+// with power losses, losses, pauses and cuts on covers all four, and one
+// with only power losses covers only its marker. Fails if a fault's
+// marker is missing, or present when the fault is off.
 func TestFaultsMarked(t *testing.T) {
 	setup := func(h *dsttest.Harness) {
 		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
@@ -627,16 +637,16 @@ func TestFaultsMarked(t *testing.T) {
 			})
 		}
 	}
-	marks := []string{"fault: a machine crashed", "fault: a machine was lost for good", "fault: a machine paused", "fault: the network partitioned"}
+	marks := []string{"fault: host.power-loss", "fault: host.lose", "fault: host.pause", "fault: link.cut"}
 	o := dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
-		Faults: dsttest.Faults{Crash: true, Loss: true, Pause: true, Partition: true}}
+		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "points.latency")}
 	all := dsttest.Sweep(o, setup)
 	for _, m := range marks {
 		if all.Coverage[m] == 0 {
 			t.Errorf("no seed with every class on marked %q (coverage %v)", m, all.Coverage)
 		}
 	}
-	o.Faults = dsttest.Faults{Crash: true}
+	o.Faults = fault.Enable("host.power-loss", "points.latency")
 	crashes := dsttest.Sweep(o, setup)
 	for i, m := range marks {
 		if (crashes.Coverage[m] > 0) != (i == 0) {
@@ -654,7 +664,7 @@ func TestFaultsMarked(t *testing.T) {
 // workload's last step, due near the end of the recovery phase, never
 // ran).
 func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		late, done := false, false
 		h.Machine("a", func(w *dst.World) {})
@@ -694,7 +704,7 @@ func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
 // does change what follows in some. Fails on any difference before the
 // fork, or if no strike changed anything (vacuous).
 func TestForkStrikeKeepsPrefix(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true, Partition: true, Pause: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		for _, n := range []string{"a", "b", "c"} {
 			h.Machine(n, func(w *dst.World) {
@@ -743,13 +753,14 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
 }
 
-// Verifies: [machine-disk-stalls]
-// Machine.DiskStalls reports the stalls the swarm injects: across 40
-// Gray seeds, a machine's list is non-empty exactly when the run marked
-// "a disk stalled" for it, and every stall it lists starts in the fault
-// phase. Fails otherwise, or if no seed stalled a disk (vacuous).
-func TestMachineDiskStalls(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Gray: true}, FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+// Verifies: [timeline-periods]
+// The timeline has the stalls the swarm injects: across 40 Gray seeds, a
+// machine's Stalled entries exist exactly when the run marked "fault:
+// disk.stall", each named disk.stall with its event's number, each
+// starting in the fault phase. Fails otherwise, or if no seed stalled a
+// disk (vacuous).
+func TestTimelineDiskStalls(t *testing.T) {
+	o := dsttest.Options{Faults: fault.Enable(faults.Gray...), FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	stalledSeeds := 0
 	for seed := uint64(1); seed <= 40; seed++ {
 		var stalls []dsttest.Interval
@@ -764,15 +775,21 @@ func TestMachineDiskStalls(t *testing.T) {
 			})
 			h.Go(func(w *dst.World) {
 				w.Sleep(o.FaultPhase)
-				stalls = m.DiskStalls()
+				tl := h.Timeline().For(m.Name()).Of(dsttest.Stalled)
+				for _, e := range tl {
+					if e.Fault != "disk.stall" || e.N == 0 {
+						t.Errorf("seed %d: a stall named %q, event %d: want disk.stall's", seed, e.Fault, e.N)
+					}
+				}
+				stalls = tl.Intervals()
 			})
 		}, nil)
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", seed, r.Err)
 		}
-		marked := r.Coverage["a disk stalled"] > 0
+		marked := r.Coverage["fault: disk.stall"] > 0
 		if marked != (len(stalls) > 0) {
-			t.Errorf("seed %d: marked a stall %v, DiskStalls %v", seed, marked, stalls)
+			t.Errorf("seed %d: marked a stall %v, the timeline's stalls %v", seed, marked, stalls)
 		}
 		for _, s := range stalls {
 			if s.From.Before(start) || s.From.After(start.Add(o.FaultPhase)) {
@@ -828,4 +845,48 @@ func TestMachineWaiting(t *testing.T) {
 		t.Errorf("want 3 live goroutines, one blocked on a receive and two asleep; got:\n%s", all)
 	}
 	t.Logf("%s", all)
+}
+
+// Verifies: [via-readable]
+// Fails if: a forked run's Via holds a NUL (the internal separator of
+// an order's two markers, or a progress level's name and level), or
+// isn't one of the documented forms; or, non-vacuous, exploring by order
+// and progress never forks for an order or a level.
+func TestViaReadable(t *testing.T) {
+	o := exploreOpts
+	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 200, 200, true, "order,progress"
+	rep := dsttest.Explore(o, func(h *dsttest.Harness) {
+		gates(h)
+		h.Go(func(w *dst.World) {
+			a, b := "first one", "second one"
+			if w.Rand().IntN(2) == 0 {
+				a, b = b, a
+			}
+			w.Sleep(time.Millisecond)
+			h.Sometimes(a)
+			w.Sleep(time.Millisecond)
+			h.Sometimes(b)
+		})
+	})
+	form := regexp.MustCompile(`^(m:.+|o:.+ then .+|p:[0-9a-f]+|s:[0-9a-f]+|g:.+ at level [0-9]+)$`)
+	seen := map[byte]int{}
+	for _, r := range rep.Results {
+		if r.Via == "" {
+			continue
+		}
+		if strings.ContainsRune(r.Via, 0) || !form.MatchString(r.Via) {
+			t.Fatalf("run %v: Via %q", r.Path, r.Via)
+		}
+		seen[r.Via[0]]++
+	}
+	if seen['o'] == 0 || seen['g'] == 0 {
+		t.Fatalf("vacuous: forks by kind %v", seen)
+	}
+	for _, r := range rep.Results {
+		for l := range r.FirstProgress {
+			if got, want := l.String(), fmt.Sprintf("%s at level %d", l.Name, l.Level); got != want || l.Name != "level" {
+				t.Fatalf("a progress level reads %q, want %q", got, want)
+			}
+		}
+	}
 }

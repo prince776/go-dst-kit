@@ -60,6 +60,13 @@ a law in the package that implements it, with a test.
   Deferred functions don't run (as with `kill -9` or power loss). Its
   timers and tickers never fire again, and its open connections go
   silent.
+- **At the end of the run** every goroutine still alive, a crashed
+  machine's included, is ended with `runtime.Goexit`, so none outlives
+  the simulation. Its deferred functions run then, after the checks;
+  a World operation one of them makes ends it the same way, and
+  `recover` can't stop it (a retry loop that recovers ends too). A
+  deferred function that blocks outside the World is abandoned after
+  the watchdog, and the run fails naming it, with its stack.
 - **Kill** (`Faults.Kill`, `Machine.Kill`) is a crash of the process
   alone (kill -9, a panic, the OOM killer): its goroutines stop the same
   way, but the host stays up, so the disk keeps everything written,
@@ -104,7 +111,12 @@ Live operations behave exactly like `os` (the same contract suite runs
 against both). What survives a crash is anything POSIX and real
 journaling filesystems allow, chosen by the seed:
 
-- File data is durable only after the file's `Sync`.
+- File data is durable only after the file's `Sync`. A file opened with
+  `O_SYNC` or `O_DSYNC` syncs after every write: once the write returns
+  it is durable, and a power loss can land inside it. If that sync fails,
+  the write fails with EIO, though its bytes are in the file and the
+  offset moved past them (as on Linux), and they are lost for good as
+  below.
 - Directory changes (create, mkdir, link, rename, remove) form one ordered
   journal: a crash keeps a prefix of the unsynced ones, and `Sync` on a
   directory (`dst.SyncDir`) makes it durable up to that directory's last
@@ -118,8 +130,10 @@ journaling filesystems allow, chosen by the seed:
   survives on both names or neither, and a directory `Sync` makes only
   that directory's changes durable (with the earlier changes to the
   names they touch). A file whose name is dropped is gone with its data,
-  even if the data was synced. XFS's delayed logging and ext4 without a
-  journal commit between changes behave this way under load.
+  even if the data was synced. This is harsher than a filesystem with a
+  metadata journal, which commits directory changes in order; it is what
+  one without a journal (ext2, ext4 with its journal off) may leave, and
+  code that is safe here doesn't depend on the journal's ordering.
 - Per seed, one of two modes:
   - **harsh** (like ext4 `data=writeback`, XFS): each file's unsynced writes
     survive independently of other files', and a file's `Sync` covers only
@@ -181,8 +195,13 @@ Disk errors (`Faults.DiskErrors`), as Linux reports them:
   durable (they stay readable until a crash, which loses them), and the
   next `Sync` succeeds: Linux marks the pages clean after a writeback
   error and reports it once (PostgreSQL's "fsyncgate", 2018). Retrying the
-  fsync is the bug this catches; the safe responses are to rewrite the
-  data or to crash.
+  fsync is the bug this catches. The safe responses are to write the data
+  again from a copy you still hold, or, for data a log can rebuild, to
+  crash and replay the log (PostgreSQL's fix). Crashing doesn't save the
+  log itself: after a process restart the page cache still holds the
+  failed pages, so the restarted process reads records that may never
+  reach the disk (a kill keeps them readable here too), and a power loss
+  later drops them.
 - **Writes and reads may fail with EIO**, doing nothing (no bytes, the
   offset unmoved).
 - **Directory operations fail too, doing nothing.** A create (file or
@@ -222,7 +241,12 @@ error, a fail-stop) from one it let pass as good data. Turn it on only
 for systems that checksum their data.
 
 Not modelled yet: a failed fsync's pages being evicted (reads returning
-the old data).
+the old data). `OpenFile` fails with an error wrapping
+`simdisk.ErrUnsupportedFlag`, naming the bits, for any flag the disk
+doesn't model (`O_DIRECT`, `O_NOFOLLOW`, `O_DIRECTORY`, `O_NONBLOCK`,
+`O_NOATIME`, ...) rather than ignoring it. It models the access mode,
+`O_APPEND`, `O_CREATE`, `O_EXCL`, `O_TRUNC`, `O_SYNC` and `O_DSYNC`, and
+accepts `O_CLOEXEC` (and `O_LARGEFILE` on Linux), which `os` sets itself.
 
 ## Network (`device/simnet`)
 

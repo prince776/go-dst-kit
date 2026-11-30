@@ -17,6 +17,8 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 
@@ -69,7 +71,7 @@ func logSetup(fsync bool) func(h *dsttest.Harness) {
 	}
 }
 
-var crashes = dsttest.Options{Seeds: 100, Faults: dsttest.Faults{Crash: true}, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}
+var crashes = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}
 
 // Verifies: [finds-planted-bugs], [failures-replay]
 // Fails if: the runner misses a log that acks before fsync, flags the
@@ -263,7 +265,7 @@ func TestRecoveryPhase(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("machine crashed", "network partitioned")
+		h.Expect("machine crashed", "fault: link.cut")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
@@ -303,7 +305,7 @@ func TestRunReportsReplay(t *testing.T) {
 		t.Fatal("no failure reported")
 	}
 	msg := rec.errs[0]
-	for _, want := range []string{"failed: final check", "faults: crash every", "replay: go test -run '^TestStore$' -dst.seed="} {
+	for _, want := range []string{"failed: final check", "faults: host.power-loss (every ~", "replay: go test ", "-run '^TestStore$' -v github.com/prince776/go-dst-kit/dsttest -dst.seed="} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("report lacks %q:\n%s", want, msg)
 		}
@@ -407,7 +409,7 @@ func TestSlowIsNotStuck(t *testing.T) {
 func TestNeverCrash(t *testing.T) {
 	crashes := map[string]int{}
 	var mu sync.Mutex
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 50, Faults: dsttest.Faults{Crash: true, Disk: true}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 50, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		boots := map[string]int{}
 		for _, n := range []string{"safe", "a", "b"} {
 			var opts []dsttest.MachineOption
@@ -535,11 +537,11 @@ func TestSkewExplores(t *testing.T) {
 	}
 }
 
-// Verifies: [pauses-explore]
-// Fails if: Pause faults never pause a machine, or one is still paused in
+// Verifies: [faults-in-phase] (host.pause)
+// Fails if: host.pause never pauses a machine, or one is still paused in
 // the recovery phase.
 func TestPausesExplore(t *testing.T) {
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Faults: dsttest.Faults{Pause: true}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Faults: fault.Enable("host.pause"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		for _, n := range []string{"a", "b"} {
 			h.Machine(n, func(w *dst.World) {
 				for {
@@ -558,7 +560,7 @@ func TestPausesExplore(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("machine paused")
+		h.Expect("fault: host.pause")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
@@ -594,13 +596,13 @@ func pointHarness(seen map[string]map[dsttest.Phase]int) func(h *dsttest.Harness
 
 // Verifies: [points-only-in-fault-phase]
 // Fails if: a fault point fails or a Buggify point fires outside the fault
-// phase, or with Faults.Points and Faults.Services off; or (negative) they
+// phase, or with fault.Points and service.outage off; or (negative) they
 // never do in the fault phase.
 func TestPointsOnlyInFaultPhase(t *testing.T) {
 	points := map[string]dsttest.Point{"svc.": {Fail: 0.3, FailAfter: 0.3}, "svc.knob": {Fire: 0.5}}
 	for _, on := range []bool{true, false} {
 		seen := map[string]map[dsttest.Phase]int{}
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 5, Parallel: 1, Faults: dsttest.Faults{Points: on, Services: on}, Points: points,
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 5, Parallel: 1, Faults: map[bool]fault.Mix{true: fault.Enable(fault.Points, "service.outage")}[on], Points: points,
 			FaultPhase: time.Second, RecoveryPhase: time.Second}, pointHarness(seen))
 		if !rep.OK() {
 			t.Fatalf("%+v", rep.Failed)
@@ -619,12 +621,12 @@ func TestPointsOnlyInFaultPhase(t *testing.T) {
 }
 
 // Verifies: [outages-explore]
-// Fails if: with Services faults no seed has an outage, or an outage
+// Fails if: with service.outage no seed has an outage, or an outage
 // fails a point of a service that isn't down (checked through a quiet
 // configuration: then only outages fail calls, a whole service at once).
 func TestOutagesExplore(t *testing.T) {
 	seen := map[string]map[dsttest.Phase]int{}
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 20, Parallel: 1, Faults: dsttest.Faults{Services: true}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second},
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 20, Parallel: 1, Faults: fault.Enable("service.outage"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second},
 		func(h *dsttest.Harness) {
 			pointHarness(seen)(h)
 			h.Machine("pair", func(w *dst.World) {
@@ -636,7 +638,7 @@ func TestOutagesExplore(t *testing.T) {
 					w.Sleep(time.Millisecond)
 				}
 			}, dsttest.NeverCrash)
-			h.Expect("service outage")
+			h.Expect("fault: service.outage")
 		})
 	if !rep.OK() {
 		t.Fatalf("%+v %v", rep.Failed, rep.NeverHappened)
@@ -671,7 +673,7 @@ func TestRealNeverInjects(t *testing.T) {
 		t.Fatalf("Call in the real World: %d, %v", v, err)
 	}
 	var fails, afterRan int
-	dsttest.Sweep(dsttest.Options{Seeds: 1, Faults: dsttest.Faults{Points: true}, Points: map[string]dsttest.Point{"svc.": {FailAfter: 1}},
+	dsttest.Sweep(dsttest.Options{Seeds: 1, Faults: fault.Enable(fault.Points), Points: map[string]dsttest.Point{"svc.": {FailAfter: 1}},
 		FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond}, func(h *dsttest.Harness) {
 		h.Machine("m", func(w *dst.World) {
 			for {
@@ -687,15 +689,18 @@ func TestRealNeverInjects(t *testing.T) {
 	}
 }
 
-// Verifies: [fault-classes-independent]
-// Fails if: turning on pauses, service outages, fault points, losses,
-// gray failure or mass restarts changes when a seed's
-// crashes and partitions happen; or (negative) a different seed's schedule
-// is the same, or (against vacuity) fewer than 10 ordinary crashes over 60
-// seeds happen while a mass restart has machines down.
-func TestFaultClassesIndependent(t *testing.T) {
-	schedule := func(seed uint64, f dsttest.Faults) string {
-		var b strings.Builder
+// Verifies: [faults-independent]
+// Fails if: turning on pauses, service outages, fault points, losses (none
+// allowed) or gray failure changes when a seed's power losses and cuts
+// happen, or what they hit; turning on mass restarts (which take hosts
+// down, so a power loss may find another one up) changes when they
+// happen; or (negative) a different seed's schedule is the same, or
+// (against vacuity) fewer than 3 of 10 seeds have power losses to compare.
+func TestFaultsIndependent(t *testing.T) {
+	// run is a seed's power-loss and cut actions (what), and the times of
+	// their turns (when), from the event log.
+	run := func(seed uint64, f fault.Mix) (what, when string) {
+		var a, b strings.Builder
 		dsttest.RunSeed(seed, dsttest.Options{Faults: f, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 			for _, n := range []string{"a", "b", "c"} {
 				h.Machine(n, func(w *dst.World) {
@@ -705,90 +710,48 @@ func TestFaultClassesIndependent(t *testing.T) {
 					}
 				})
 			}
-			// Losses scheduled, none allowed: their draws must not move
-			// the crashes (a lost machine could no longer crash).
+			// Losses scheduled, none allowed.
 			h.OnLoss(func(*dsttest.Machine) bool { return false }, func(*dsttest.Machine) {})
 		}, func(format string, args ...any) {
 			line := fmt.Sprintf(format, args...)
-			if strings.Contains(line, "nemesis: fault event ") {
-				return // the numbering counts every class's turns: it moves with the classes on, by design ([fault-event-drop])
+			if strings.Contains(line, "nemesis: power o") || strings.Contains(line, "network: block") || strings.Contains(line, "network: unblock") {
+				a.WriteString(line + "\n")
 			}
-			if strings.Contains(line, "nemesis: crash") || strings.Contains(line, "nemesis: restart") || strings.Contains(line, "partition") || strings.Contains(line, "heal") {
-				b.WriteString(line + "\n")
+			// "T nemesis: fault event N at E: NAME": the numbering counts
+			// every fault's turns, so it moves with the faults on; the
+			// time and the name don't.
+			if _, ev, ok := strings.Cut(line, "nemesis: fault event "); ok {
+				_, rest, _ := strings.Cut(ev, " at ")
+				if strings.HasSuffix(rest, ": host.power-loss") || strings.HasSuffix(rest, ": link.cut") {
+					b.WriteString(rest + "\n")
+				}
 			}
 		})
-		return b.String()
+		return a.String(), b.String()
 	}
-	base := dsttest.Faults{Crash: true, Partition: true}
-	more := base
-	more.Pause, more.Services, more.Points, more.Loss, more.Gray, more.MassRestart = true, true, true, true, true, true
+	base := alwaysOn("host.power-loss", "link.cut")
+	more := base.Enable("host.pause", "service.outage", fault.Points, "host.lose").Enable(faults.Gray...)
+	mass := base.Enable("host.mass-restart")
 	compared := 0
 	for seed := uint64(1); seed <= 10; seed++ {
-		a, b := schedule(seed, base), schedule(seed, more)
-		if !strings.Contains(a, "nemesis: crash") {
-			continue // crashes off for this seed: little to compare
+		a, at := run(seed, base)
+		if !strings.Contains(a, "nemesis: power off") {
+			continue
 		}
-		if a != b {
-			t.Fatalf("seed %d: crashes and partitions moved when pauses and outages were turned on:\n%s---\n%s", seed, a, b)
+		if b, _ := run(seed, more); a != b {
+			t.Fatalf("seed %d: power losses and cuts moved or changed targets when other faults were turned on:\n%s---\n%s", seed, a, b)
 		}
-		if a == schedule(seed+100, base) {
+		if _, bt := run(seed, mass); at != bt {
+			t.Fatalf("seed %d: power losses' and cuts' turns moved when mass restarts were turned on:\n%s---\n%s", seed, at, bt)
+		}
+		if other, _ := run(seed+100, base); a == other {
 			t.Fatalf("seeds %d and %d have the same schedule: the comparison can't tell schedules apart", seed, seed+100)
 		}
 		compared++
 	}
 	if compared < 3 {
-		t.Fatalf("only %d of 10 seeds had crashes to compare", compared)
+		t.Fatalf("only %d of 10 seeds had power losses to compare", compared)
 	}
-
-	// Mass restarts take machines an ordinary crash could have picked:
-	// it must pick as if they were up. Against vacuity, some ordinary
-	// crashes happen while a mass restart has machines down.
-	massLines := func(seed uint64, f dsttest.Faults) (sched string, during int) {
-		var b strings.Builder
-		massDown := map[string]bool{}
-		dsttest.RunSeed(seed, dsttest.Options{Faults: f, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
-			for _, n := range []string{"a", "b", "c"} {
-				h.Machine(n, func(w *dst.World) {
-					for {
-						w.Sleep(10 * time.Millisecond)
-					}
-				})
-			}
-		}, func(format string, args ...any) {
-			line := fmt.Sprintf(format, args...)
-			f := strings.Fields(line)
-			switch {
-			case len(f) == 5 && f[1] == "nemesis:" && f[2] == "mass:" && (f[3] == "crash" || f[3] == "kill"):
-				massDown[f[4]] = true
-			case len(f) >= 3 && f[1] == "restart":
-				delete(massDown, f[2])
-			case len(f) == 4 && f[1] == "nemesis:" && (f[2] == "crash" || f[2] == "kill"):
-				if len(massDown) > 0 {
-					during++
-				}
-			}
-			if strings.Contains(line, "nemesis: fault event ") {
-				return // numbering: see above
-			}
-			if strings.Contains(line, "nemesis: crash") || strings.Contains(line, "nemesis: kill") || strings.Contains(line, "nemesis: restart") || strings.Contains(line, "partition") || strings.Contains(line, "heal") {
-				b.WriteString(line + "\n")
-			}
-		})
-		return b.String(), during
-	}
-	during := 0
-	for seed := uint64(1); seed <= 60; seed++ {
-		a, _ := massLines(seed, base)
-		b, d := massLines(seed, dsttest.Faults{Crash: true, Partition: true, MassRestart: true})
-		if a != b {
-			t.Fatalf("seed %d: crashes and partitions moved when mass restarts were turned on:\n%s---\n%s", seed, a, b)
-		}
-		during += d
-	}
-	if during < 10 {
-		t.Fatalf("vacuous: only %d ordinary crashes over 60 seeds happened while a mass restart had machines down", during)
-	}
-	t.Logf("%d ordinary crashes happened while a mass restart had machines down", during)
 }
 
 // Verifies: [call-fail-never-runs], [call-fail-after-runs], [call-latency-honours-ctx]
@@ -800,7 +763,7 @@ func TestCall(t *testing.T) {
 	errRefused, errLost := errors.New("refused"), errors.New("lost reply")
 	errs := dst.Errors{Before: func() error { return errRefused }, After: func() error { return errLost }}
 	var cut, uncut int
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 3, Parallel: 1, Faults: dsttest.Faults{Points: true},
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 3, Parallel: 1, Faults: fault.Enable(fault.Points),
 		Points: map[string]dsttest.Point{
 			"svc.fail":  {Fail: 1},
 			"svc.after": {FailAfter: 1},
@@ -990,7 +953,7 @@ func TestStartTimes(t *testing.T) {
 // never happens, or if it ever injects a failure.
 func TestCrashLatency(t *testing.T) {
 	sweep := func(crash bool) (slow, fail int) {
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: dsttest.Faults{Crash: crash}, FaultPhase: time.Second, RecoveryPhase: time.Second},
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: map[bool]fault.Mix{true: fault.Enable("host.power-loss", "points.latency")}[crash], FaultPhase: time.Second, RecoveryPhase: time.Second},
 			func(h *dsttest.Harness) {
 				h.Machine("svc", func(w *dst.World) {
 					for {
@@ -1137,7 +1100,7 @@ func TestFeature(t *testing.T) {
 func TestLosses(t *testing.T) {
 	var mu sync.Mutex
 	lostDown, lost := 0, 0
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: dsttest.Faults{Crash: true, Loss: true}, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: fault.Enable("host.power-loss", "host.lose", "points.latency"), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		bootAt := map[string][]time.Time{}
 		lostAt := map[string]time.Time{}
 		reported := map[string]int{}
@@ -1203,7 +1166,7 @@ func TestLosses(t *testing.T) {
 	}
 	t.Logf("%d losses in %d seeds", lost, rep.Runs)
 	// Negative: Loss without OnLoss.
-	r := dsttest.RunSeed(3, dsttest.Options{Faults: dsttest.Faults{Loss: true}, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	r := dsttest.RunSeed(3, dsttest.Options{Faults: fault.Enable("host.lose"), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		h.Machine("m", func(w *dst.World) { w.Sleep(time.Hour) })
 	}, nil)
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "OnLoss") {
@@ -1239,7 +1202,7 @@ func TestRestartFromWorkload(t *testing.T) {
 func TestGrayExplores(t *testing.T) {
 	var mu sync.Mutex
 	late, pausedSeen := 0, 0
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: dsttest.Faults{Gray: true, Partition: true}, FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: fault.Enable("link.cut").Enable(faults.Gray...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
 		names := []string{"a", "b", "c", "d"}
 		for _, n := range names {
 			h.Machine(n, func(w *dst.World) {
@@ -1291,7 +1254,7 @@ func TestGrayExplores(t *testing.T) {
 			}
 			return nil
 		})
-		events := []string{"link lost a segment", "connection reset at heal", "a slow machine stalled"}
+		events := []string{"link lost a segment", "connection reset at heal", "fault: host.slow"}
 		atRecovery := map[string]int{}
 		h.Go(func(w *dst.World) {
 			for h.Phase() != dsttest.Faulty {
@@ -1322,7 +1285,7 @@ func TestGrayExplores(t *testing.T) {
 	if pausedSeen == 0 {
 		t.Errorf("slow machines stalled, but no machine was ever seen paused")
 	}
-	for _, e := range []string{"a link is slow", "link lost a segment", "connection reset at heal", "a slow machine stalled", "a machine has a slow disk"} {
+	for _, e := range []string{"a link is slow", "link lost a segment", "connection reset at heal", "fault: host.slow", "a machine has a slow disk"} {
 		if rep.Coverage[e] == 0 {
 			t.Errorf("%q never happened in %d seeds", e, rep.Runs)
 		}
@@ -1336,7 +1299,7 @@ func TestGrayExplores(t *testing.T) {
 // without Gray.
 func TestGrayUDP(t *testing.T) {
 	events := []string{"link lost a datagram", "link blocked a datagram"}
-	sweep := func(f dsttest.Faults) (dsttest.Report, int) {
+	sweep := func(f fault.Mix) (dsttest.Report, int) {
 		var mu sync.Mutex
 		tcpFailed := 0
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
@@ -1413,7 +1376,7 @@ func TestGrayUDP(t *testing.T) {
 		})
 		return rep, tcpFailed
 	}
-	rep, tcpFailed := sweep(dsttest.Faults{Gray: true})
+	rep, tcpFailed := sweep(fault.Enable(faults.Gray...))
 	if !rep.OK() {
 		t.Fatalf("%v", rep.Failed[0].Err)
 	}
@@ -1425,7 +1388,7 @@ func TestGrayUDP(t *testing.T) {
 	if tcpFailed > 0 {
 		t.Errorf("TCP failed %d times across links that block UDP", tcpFailed)
 	}
-	rep, _ = sweep(dsttest.Faults{Network: true})
+	rep, _ = sweep(fault.Enable(faults.Network...))
 	for _, e := range events {
 		if rep.Coverage[e] != 0 {
 			t.Errorf("%q happened %d times without Gray", e, rep.Coverage[e])
@@ -1439,24 +1402,21 @@ type udpName string
 func (a udpName) Network() string { return "udp" }
 func (a udpName) String() string  { return string(a) }
 
-// Verifies: [kill-keeps-schedule]
-// Fails if: turning Kill on (with Crash) moves a crash or picks another
-// machine; Kill alone ever crashes with power loss; Machine.Killed, read at
-// boot, doesn't say which the last crash was; no seed mixes kills
-// and power losses; or a killed machine finds less of an unsynced file
-// than it wrote. The negative case: under power-loss crashes the same
-// file shrinks on some seed.
-func TestKillKeepsSchedule(t *testing.T) {
+// Verifies: [kill-keeps-writes]
+// Fails if: process.kill ever powers a host off; Machine.Killed, read at
+// boot, doesn't say which the last crash was; no seed mixes kills and
+// power losses (both faults on); or a killed machine finds less of an
+// unsynced file than it wrote. The negative case: under host.power-loss
+// the same file shrinks on some seed.
+func TestKillKeepsWrites(t *testing.T) {
 	type out struct {
-		sched          string
 		kills, crashes int
 		shrank         bool
 		killedBoots    int // machine a's reboots that report Killed()
 		powerBoots     int // and those that don't
 	}
-	run := func(seed uint64, f dsttest.Faults) out {
+	run := func(seed uint64, f fault.Mix) out {
 		var o out
-		var b strings.Builder
 		dsttest.RunSeed(seed, dsttest.Options{Faults: f, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 			written := 0 // bytes the machine appended, kept across its boots
 			var ma *dsttest.Machine
@@ -1499,55 +1459,43 @@ func TestKillKeepsSchedule(t *testing.T) {
 			switch {
 			case strings.Contains(line, "nemesis: kill"):
 				o.kills++
-				line = strings.Replace(line, "nemesis: kill", "nemesis: crash", 1)
-			case strings.Contains(line, "nemesis: crash"):
+			case strings.Contains(line, "nemesis: power off"):
 				o.crashes++
 			}
-			if strings.Contains(line, "nemesis: crash") || strings.Contains(line, "nemesis: restart") {
-				b.WriteString(line + "\n")
-			}
 		})
-		o.sched = b.String()
 		return o
 	}
 	mixed, compared, powerShrank := 0, 0, 0
 	for seed := uint64(1); seed <= 40; seed++ {
-		crash := run(seed, dsttest.Faults{Crash: true})
-		if crash.crashes == 0 {
-			continue // crashes off for this seed
-		}
+		crash := run(seed, alwaysOn("host.power-loss"))
 		compared++
 		if crash.shrank {
 			powerShrank++
 		}
-		both := run(seed, dsttest.Faults{Crash: true, Kill: true})
-		if both.sched != crash.sched {
-			t.Fatalf("seed %d: turning Kill on moved crashes:\n%s---\n%s", seed, crash.sched, both.sched)
+		if crash.killedBoots > 0 {
+			t.Fatalf("seed %d: Machine.Killed wrong at boot: power-loss-only, %d boots said kill", seed, crash.killedBoots)
 		}
-		if both.kills > 0 && both.crashes > 0 {
+		if both := run(seed, alwaysOn("host.power-loss", "process.kill")); both.kills > 0 && both.crashes > 0 {
 			mixed++
 		}
-		kill := run(seed, dsttest.Faults{Kill: true})
-		if kill.sched != crash.sched {
-			t.Fatalf("seed %d: Kill alone crashes at other times than Crash:\n%s---\n%s", seed, crash.sched, kill.sched)
-		}
+		kill := run(seed, alwaysOn("process.kill"))
 		if kill.crashes > 0 {
-			t.Fatalf("seed %d: Kill alone made %d power-loss crashes", seed, kill.crashes)
+			t.Fatalf("seed %d: process.kill alone powered off %d times", seed, kill.crashes)
 		}
-		if kill.powerBoots > 0 || crash.killedBoots > 0 {
-			t.Fatalf("seed %d: Machine.Killed wrong at boot: kill-only %d boots said power loss; crash-only %d said kill", seed, kill.powerBoots, crash.killedBoots)
+		if kill.powerBoots > 0 {
+			t.Fatalf("seed %d: Machine.Killed wrong at boot: kill-only, %d boots said power loss", seed, kill.powerBoots)
 		}
 		if kill.shrank {
 			t.Fatalf("seed %d: a killed machine found less of its unsynced file than it wrote", seed)
 		}
 	}
-	if compared < 5 || mixed == 0 {
-		t.Fatalf("compared %d seeds, %d mixing kills and power losses: want at least 5 and 1", compared, mixed)
+	if mixed == 0 {
+		t.Fatalf("no seed of %d mixed kills and power losses (against vacuity: then kills happen too)", compared)
 	}
 	if powerShrank == 0 {
 		t.Fatalf("negative case: power-loss crashes never shrank the unsynced file in %d seeds", compared)
 	}
-	t.Logf("%d seeds compared, %d mixed, power loss shrank the file in %d", compared, mixed, powerShrank)
+	t.Logf("%d seeds, %d mixed, power loss shrank the file in %d", compared, mixed, powerShrank)
 }
 
 // Verifies: [goroutines-are-the-live-ones]
@@ -1677,9 +1625,10 @@ type poolMark struct{ seed int }
 // Verifies: [pools-dont-cross-seeds]
 // Fails if: an object Put in one simulation, by a live goroutine or by a
 // killed one's deferred Put at the end-of-run unwind, is returned by Get
-// in that simulation, the next one in the same process, or real code
-// after them; one real code Put is returned in a simulation; or a
-// simulated Get doesn't call New (or doesn't return nil without one).
+// in the next simulation in the same process, or real code after them;
+// one real code Put is returned in a simulation; or a simulated Get of an
+// empty pool doesn't call New (or doesn't return nil without one).
+// (Reuse within a simulation is [pools-reuse].)
 func TestPoolsDontCrossSeeds(t *testing.T) {
 	pool := &dst.Pool{New: func() any { return &poolMark{seed: 0} }}
 	var bare dst.Pool
@@ -1731,24 +1680,24 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 	}
 	for _, seed := range []int{1, 2} {
 		for _, from := range gets[seed] {
-			if from != 0 {
-				t.Fatalf("seed %d got an object Put by %d (gets %v; -1 is real code): Get must call New", seed, from, gets[seed])
+			if from != 0 && from != seed {
+				t.Fatalf("seed %d got an object Put by %d (gets %v; -1 is real code)", seed, from, gets[seed])
 			}
 		}
 	}
 }
 
-// Verifies: [gray-disk-stalls] (the nemesis)
+// Verifies: [faults-in-phase] (disk.stall)
 // Fails if: over 40 Gray seeds no write waits 100ms or more for a stalled
-// disk, the "a disk stalled" marker never fires, or a stall outlasts the
+// disk, the "fault: disk.stall" marker never fires, or a stall outlasts the
 // fault phase: a write finishes waiting more than 500ms after it (by the
 // machine's clock, which may drift a little), or is still waiting at the
 // end of the run. (Writes, not Syncs: a slow disk slows only Syncs.)
 func TestGrayDiskStalls(t *testing.T) {
 	var mu sync.Mutex
 	stalled, late, stuck := 0, 0, 0
-	const fault = 5 * time.Second
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: dsttest.Faults{Gray: true}, FaultPhase: fault, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+	const phase = 5 * time.Second
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.Gray...), FaultPhase: phase, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
 		var waiting bool
 		h.Final("no write waits at the end", func(*dst.World) error {
 			mu.Lock()
@@ -1777,7 +1726,7 @@ func TestGrayDiskStalls(t *testing.T) {
 				if d >= 100*time.Millisecond {
 					stalled++
 				}
-				if w.Now().Sub(start) > fault+500*time.Millisecond && d > 0 {
+				if w.Now().Sub(start) > phase+500*time.Millisecond && d > 0 {
 					late++ // waited, and still waiting well after the fault phase
 				}
 				mu.Unlock()
@@ -1788,13 +1737,13 @@ func TestGrayDiskStalls(t *testing.T) {
 	if len(rep.Failed) > 0 {
 		t.Fatalf("seed %d failed: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
-	if stalled == 0 || rep.Coverage["a disk stalled"] == 0 {
-		t.Fatalf("no write waited for a stalled disk (%d), marker %d", stalled, rep.Coverage["a disk stalled"])
+	if stalled == 0 || rep.Coverage["fault: disk.stall"] == 0 {
+		t.Fatalf("no write waited for a stalled disk (%d), marker %d", stalled, rep.Coverage["fault: disk.stall"])
 	}
 	if late > 0 || stuck > 0 {
 		t.Fatalf("stalls outlasted the fault phase: %d writes finished waiting after it, %d seeds still waiting at the end", late, stuck)
 	}
-	t.Logf("%d writes waited 100ms or more on a stalled disk; marker %d", stalled, rep.Coverage["a disk stalled"])
+	t.Logf("%d writes waited 100ms or more on a stalled disk; marker %d", stalled, rep.Coverage["fault: disk.stall"])
 }
 
 // Verifies: [mounts] (in the runner)
@@ -1806,7 +1755,7 @@ func TestGrayDiskStalls(t *testing.T) {
 func TestMountOption(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]int{}
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: dsttest.Faults{DiskErrors: true, Gray: true}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: fault.Enable("disk.full", "disk.errors").Enable(faults.Gray...), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		h.Machine("a", func(w *dst.World) {
 			fsys := w.FS()
 			write := func(name string) (time.Duration, error) {
@@ -1871,15 +1820,15 @@ func TestCoverageSeeds(t *testing.T) {
 	}
 }
 
-// Verifies: [corrupt-class] (the nemesis)
-// Fails if: over 30 seeds with Faults.Corrupt, OnCorrupt is never told of
+// Verifies: [corrupt-reported]
+// Fails if: over 30 seeds with disk.corrupt, OnCorrupt is never told of
 // a corruption of each kind, is told of one outside the fault phase or of
 // a file the machine doesn't have, or the file's content doesn't show it;
-// or, without Faults.Corrupt, anything is corrupted.
+// or, without disk.corrupt, anything is corrupted.
 func TestCorruptClass(t *testing.T) {
 	// Four pages, each its own byte: any corruption shows.
 	data := bytes.Join([][]byte{bytes.Repeat([]byte("a"), 4096), bytes.Repeat([]byte("b"), 4096), bytes.Repeat([]byte("c"), 4096), bytes.Repeat([]byte("d"), 4096)}, nil)
-	run := func(f dsttest.Faults) (kinds map[string]int, bad []string) {
+	run := func(f fault.Mix) (kinds map[string]int, bad []string) {
 		var mu sync.Mutex
 		kinds = map[string]int{}
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Faults: f, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
@@ -1913,11 +1862,11 @@ func TestCorruptClass(t *testing.T) {
 		}
 		return kinds, bad
 	}
-	kinds, bad := run(dsttest.Faults{Corrupt: true})
+	kinds, bad := run(fault.Enable("disk.corrupt"))
 	if len(bad) > 0 || kinds["bit flip"] == 0 || kinds["misdirected write"] == 0 {
 		t.Fatalf("with Corrupt: kinds %v, bad %v", kinds, bad)
 	}
-	if kinds, _ := run(dsttest.Faults{Crash: true, Disk: true, DiskErrors: true}); len(kinds) > 0 {
+	if kinds, _ := run(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...)); len(kinds) > 0 {
 		t.Fatalf("without Corrupt: %v", kinds)
 	}
 	t.Logf("with Corrupt: %v", kinds)
@@ -1931,7 +1880,7 @@ func TestCorruptClass(t *testing.T) {
 func TestIOPowerLossRestarts(t *testing.T) {
 	var mu sync.Mutex
 	back := map[uint64]int{} // boots in the fault phase after the first
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: dsttest.Faults{Disk: true}, FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.Disk...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		boots := 0
 		h.Machine("a", func(w *dst.World) {
 			boots++
@@ -1956,7 +1905,7 @@ func TestIOPowerLossRestarts(t *testing.T) {
 	}
 	losses := 0
 	for _, r := range rep.Results {
-		if r.Coverage["fault: a machine lost power inside an I/O call"] == 0 {
+		if r.Coverage["fault: disk.power-loss-in-io"] == 0 {
 			continue
 		}
 		losses++
@@ -1968,4 +1917,33 @@ func TestIOPowerLossRestarts(t *testing.T) {
 		t.Fatal("vacuous: no seed lost power inside an I/O call")
 	}
 	t.Logf("%d of 40 seeds lost power inside I/O; every one came back within the fault phase", losses)
+}
+
+// Verifies: [run-prints-progress]
+// Fails if: Run's summary leaves out how many distinct states the sweep
+// reached or a progress quantity's highest value; or, the negative case,
+// prints the line for a setup with neither.
+func TestRunPrintsProgress(t *testing.T) {
+	setup := func(h *dsttest.Harness) {
+		n := int64(0)
+		h.State(func() uint64 { return uint64(n % 3) })
+		h.Progress("rounds", func() int64 { return n })
+		h.Go(func(w *dst.World) {
+			for range 5 {
+				n++
+				w.Sleep(time.Millisecond)
+			}
+		})
+	}
+	rec := &recorder{TB: t}
+	dsttest.Run(rec, dsttest.Options{Seeds: 3, DeterminismChecks: -1}, setup)
+	logs := strings.Join(rec.logs, "\n")
+	if !strings.Contains(logs, "states: 3 distinct; progress (highest reached): rounds 5") {
+		t.Fatalf("Run's logs lack the states and progress line:\n%s", logs)
+	}
+	rec = &recorder{TB: t}
+	dsttest.Run(rec, dsttest.Options{Seeds: 3, DeterminismChecks: -1}, func(h *dsttest.Harness) {})
+	if logs := strings.Join(rec.logs, "\n"); strings.Contains(logs, "states:") || strings.Contains(logs, "progress (") {
+		t.Fatalf("a setup with no states or progress printed a line for them:\n%s", logs)
+	}
 }

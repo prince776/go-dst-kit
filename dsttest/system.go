@@ -1,0 +1,426 @@
+package dsttest
+
+import (
+	"errors"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/fault"
+)
+
+// The runner's side of package fault: the System a fault sees, and its
+// targets. In this version a host is a machine with exactly one process,
+// so a host is up exactly when its process is; Host and Process stay
+// separate types so that a host with several processes needs no change to
+// the fault API.
+//
+// Every action that changes something sets h.acted, so the nemesis can
+// tell an injection that did nothing (every action refused: the host was
+// spared, already down, or a limit said no) from one that did. The limits
+// (fault.MaxDown, MaxCut) are enforced here, at the action, so no
+// injector, a test's own included, can break them; the test's own calls
+// (Machine.Crash, Partition) aren't limited, but count. Each action that
+// begins something tags it with the fault in progress, for the timeline.
+
+// system is the run's fault.System.
+type system struct{ h *Harness }
+
+func (s system) Hosts() []fault.Host {
+	out := make([]fault.Host, len(s.h.machines))
+	for i, m := range s.h.machines {
+		out[i] = hostT{m}
+	}
+	return out
+}
+
+func (s system) Processes() []fault.Process {
+	out := make([]fault.Process, len(s.h.machines))
+	for i, m := range s.h.machines {
+		out[i] = procT{m}
+	}
+	return out
+}
+
+func (s system) Links() []fault.Link {
+	names := []string{"test"}
+	for _, m := range s.h.machines {
+		names = append(names, m.Name())
+	}
+	var out []fault.Link
+	for _, a := range names {
+		for _, b := range names {
+			if a != b {
+				out = append(out, linkT{s.h, a, b})
+			}
+		}
+	}
+	return out
+}
+
+func (s system) Devices() []fault.Device {
+	var out []fault.Device
+	for _, m := range s.h.machines {
+		for i := range m.m.Disks {
+			out = append(out, devT{m, i})
+		}
+	}
+	return out
+}
+
+func (s system) Services() []fault.Host {
+	var out []fault.Host
+	for _, name := range s.h.points.Services() {
+		out = append(out, svcT{s.h, name})
+	}
+	return out
+}
+
+func (s system) Elapsed() time.Duration { return s.h.sim.S.Now() - s.h.faultStart }
+
+// hostT is a machine as a fault.Host.
+type hostT struct{ m *Machine }
+
+func (t hostT) Name() string              { return t.m.Name() }
+func (t hostT) Labels() map[string]string { return t.m.labels }
+func (t hostT) Up() bool                  { return !t.m.Dead() && !t.m.lost }
+func (t hostT) Paused() bool              { return t.m.Paused() }
+func (t hostT) Lost() bool                { return t.m.lost }
+func (t hostT) Spared() bool              { return t.m.neverCrash }
+
+// Losable asks the test's OnLoss; a fault that asks with no OnLoss fails
+// the run: nothing says which machines a loss may take.
+func (t hostT) Losable() bool {
+	h := t.m.h
+	if h.canLose == nil {
+		if !h.lossAsked {
+			h.lossAsked = true
+			h.Fail(errors.New("dsttest: a fault (host.lose?) asked whether a machine may be lost, but the test never called OnLoss to say which machines a loss may take"))
+		}
+		return false
+	}
+	return h.canLose(t.m)
+}
+func (t hostT) Processes() []fault.Process {
+	return []fault.Process{procT(t)}
+}
+
+func (t hostT) Devices() []fault.Device {
+	out := make([]fault.Device, len(t.m.m.Disks))
+	for i := range out {
+		out[i] = devT{t.m, i}
+	}
+	return out
+}
+
+func (t hostT) Clock() fault.Clock { return clockT(t) }
+
+func (t hostT) PowerOff() bool {
+	m := t.m
+	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: power off %s", m.Name())
+	m.Crash()
+	m.h.tag(m.Name())
+	return true
+}
+
+func (t hostT) PowerOn() {
+	m := t.m
+	if m.Dead() && !m.lost {
+		m.h.acted = true
+		m.h.Logf("nemesis: power on %s", m.Name())
+		m.Restart()
+	}
+}
+
+func (t hostT) Freeze() bool {
+	m := t.m
+	if m.Dead() || m.Paused() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: freeze %s", m.Name())
+	m.m.Pause()
+	m.h.tag(m.Name())
+	return true
+}
+
+func (t hostT) Thaw() {
+	m := t.m
+	if m.Paused() && !m.lost {
+		m.h.Logf("nemesis: thaw %s", m.Name())
+		m.Resume()
+	}
+}
+
+func (t hostT) Lose() bool {
+	m := t.m
+	if m.lost || m.neverCrash || !m.h.limitDown(m) || !t.Losable() {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: lose %s for good", m.Name())
+	m.Lose()
+	m.h.tag(m.Name())
+	if m.h.lost != nil {
+		m.h.lost(m)
+	}
+	return true
+}
+
+// Report is how an Injection's Report reaches the test: a disk's
+// corruption (OnCorrupt).
+func (t hostT) Report(name string, v any) { t.m.h.report(t.m, name, v) }
+
+// procT is a machine's process as a fault.Process.
+type procT struct{ m *Machine }
+
+func (p procT) Name() string     { return p.m.Name() }
+func (p procT) Host() fault.Host { return hostT(p) }
+func (p procT) Up() bool         { return !p.m.Dead() && !p.m.lost }
+
+func (p procT) Kill() bool {
+	m := p.m
+	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: kill %s", m.Name())
+	m.Kill()
+	m.h.tag(m.Name())
+	return true
+}
+
+// Terminate is process.terminate's (a later version): refused for now.
+func (p procT) Terminate(grace time.Duration) bool { return false }
+
+func (p procT) Pause() bool { return hostT(p).Freeze() }
+func (p procT) Resume()     { hostT(p).Thaw() }
+
+func (p procT) Restart() {
+	m := p.m
+	if m.Dead() && !m.lost {
+		m.h.acted = true
+		m.h.Logf("nemesis: restart %s", m.Name())
+		m.Restart()
+	}
+}
+
+// clockT is a machine's clock as a fault.Clock.
+type clockT struct{ m *Machine }
+
+// Step moves the machine's wall clock (w.Now) by d, its local clock
+// staying put; a run whose faults don't declare fault.StepsClocks fails,
+// once: its times carry no era, so Since couldn't stay monotonic.
+func (c clockT) Step(d time.Duration) {
+	m := c.m
+	if !m.m.M.Step(d) {
+		if !m.h.stepAsked {
+			m.h.stepAsked = true
+			m.h.Fail(errors.New("dsttest: a fault stepped a clock, but no fault on in this run declares fault.StepsClocks"))
+		}
+		return
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: step the clock of %s by %v", m.Name(), d)
+}
+
+func (c clockT) Steps() time.Duration  { return c.m.m.M.Era().Steps }
+func (c clockT) Offset() time.Duration { o, _ := c.m.Clock(); return o }
+func (c clockT) Rate() float64         { _, r := c.m.Clock(); return r }
+
+// devT is one of a machine's disks as a fault.Device: "db1/disk", or
+// "db1/disk@/wal" for the one mounted at /wal.
+type devT struct {
+	m *Machine
+	i int
+}
+
+func (d devT) Name() string {
+	if dir := d.m.m.Dirs[d.i]; dir != "" {
+		return d.m.Name() + "/disk@" + path.Clean(dir)
+	}
+	return d.m.Name() + "/disk"
+}
+func (d devT) Host() fault.Host          { return hostT{d.m} }
+func (d devT) Value() any                { return d.m.m.Disks[d.i] }
+func (d devT) Report(name string, v any) { d.m.h.report(d.m, name, v) }
+
+// linkT is the path from one node to another, one way.
+type linkT struct {
+	h        *Harness
+	from, to string
+}
+
+func (l linkT) Name() string { return l.from + ">" + l.to }
+func (l linkT) From() string { return l.from }
+func (l linkT) To() string   { return l.to }
+
+func (l linkT) Cut() bool {
+	if l.h.blocked(l.from, l.to) || !l.h.limitCut() {
+		l.h.refused = true
+		return false
+	}
+	l.h.acted = true
+	l.h.block(l.from, l.to)
+	l.h.tag(l.Name())
+	return true
+}
+
+func (l linkT) Heal() { l.h.unblock(l.from, l.to) }
+
+// Slow, Lossy and Reset on a link are for faults of a later version:
+// refused for now.
+func (l linkT) Slow(d time.Duration) bool { return false }
+func (l linkT) Lossy(p float64) bool      { return false }
+func (l linkT) Reset()                    {}
+
+// svcT is a service (fault points named "svc.op") as a host: powering it
+// off fails every point of it until it is back.
+type svcT struct {
+	h    *Harness
+	name string
+}
+
+func (s svcT) Name() string               { return s.name }
+func (s svcT) Labels() map[string]string  { return nil }
+func (s svcT) Up() bool                   { return !s.h.svcDown[s.name] }
+func (s svcT) Paused() bool               { return false }
+func (s svcT) Lost() bool                 { return false }
+func (s svcT) Spared() bool               { return false }
+func (s svcT) Losable() bool              { return false }
+func (s svcT) Processes() []fault.Process { return nil }
+func (s svcT) Devices() []fault.Device    { return nil }
+func (s svcT) Clock() fault.Clock         { return nil }
+func (s svcT) Freeze() bool               { return false }
+func (s svcT) Thaw()                      {}
+func (s svcT) Lose() bool                 { return false }
+
+func (s svcT) PowerOff() bool {
+	if s.h.svcDown[s.name] {
+		s.h.refused = true
+		return false
+	}
+	s.h.acted = true
+	if s.h.svcDown == nil {
+		s.h.svcDown = map[string]bool{}
+	}
+	s.h.svcDown[s.name] = true
+	if s.h.svcSpans == nil {
+		s.h.svcSpans = map[string][]svcSpan{}
+	}
+	var c cause
+	if s.h.cause != nil {
+		c = *s.h.cause
+	}
+	s.h.svcSpans[s.name] = append(s.h.svcSpans[s.name], svcSpan{device.Span{From: s.h.sim.S.Now(), Open: true}, c})
+	s.h.Logf("nemesis: outage of %s", s.name)
+	s.h.points.SetDown(s.name, true)
+	return true
+}
+
+func (s svcT) PowerOn() {
+	if s.h.svcDown[s.name] {
+		delete(s.h.svcDown, s.name)
+		if sp := s.h.svcSpans[s.name]; len(sp) > 0 && sp[len(sp)-1].Open {
+			sp[len(sp)-1].To, sp[len(sp)-1].Open = s.h.sim.S.Now(), false
+		}
+		s.h.Logf("nemesis: %s is back", s.name)
+		s.h.points.SetDown(s.name, false)
+	}
+}
+
+// report hands an Injection's Report to the test.
+func (h *Harness) report(m *Machine, name string, v any) {
+	if c, ok := v.(device.Corruption); ok {
+		h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
+		h.Sometimes("silent corruption (" + c.Kind + ")")
+		if h.onCorrupt != nil {
+			h.onCorrupt(m, Corruption(c))
+		}
+	}
+}
+
+// blocked reports whether traffic from one node to another is cut.
+func (h *Harness) blocked(from, to string) bool {
+	c := h.cuts[[2]string{from, to}]
+	return len(c) > 0 && c[len(c)-1].Open
+}
+
+// unblock heals one link: through the network's Unblock if it has one,
+// else by healing everything and cutting the rest again.
+func (h *Harness) unblock(from, to string) {
+	k := [2]string{from, to}
+	c := h.cuts[k]
+	if len(c) == 0 || !c[len(c)-1].Open {
+		return
+	}
+	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
+	if u, ok := h.sim.Net.(device.Unblocker); ok {
+		u.Unblock(from, to)
+		return
+	}
+	h.sim.Net.Heal()
+	for _, k2 := range slices.SortedFunc(maps.Keys(h.cuts), func(a, b [2]string) int { return strings.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
+		if c2 := h.cuts[k2]; len(c2) > 0 && c2[len(c2)-1].Open {
+			h.sim.Net.Block(k2[0], k2[1])
+		}
+	}
+}
+
+// down reports whether a machine counts as down for MaxDown: crashed,
+// killed, lost or frozen.
+func (m *Machine) down() bool { return m.Dead() || m.lost || m.Paused() }
+
+// mayGoDown reports whether MaxDown lets m go down now: it is down
+// already, or fewer than MaxDown machines are.
+func (h *Harness) mayGoDown(m *Machine) bool {
+	if h.maxDown < 0 || m.down() {
+		return true
+	}
+	n := 0
+	for _, o := range h.machines {
+		if o.down() {
+			n++
+		}
+	}
+	return n < h.maxDown
+}
+
+// limitDown is mayGoDown for an action, noting a refusal's limit.
+func (h *Harness) limitDown(m *Machine) bool {
+	if h.mayGoDown(m) {
+		return true
+	}
+	h.refusedBy = "MaxDown"
+	return false
+}
+
+// limitCut reports whether MaxCut lets one more link be cut, noting a
+// refusal's limit.
+func (h *Harness) limitCut() bool {
+	if h.maxCut < 0 {
+		return true
+	}
+	n := 0
+	for k := range h.cuts {
+		if h.blocked(k[0], k[1]) {
+			n++
+		}
+	}
+	if n < h.maxCut {
+		return true
+	}
+	h.refusedBy = "MaxCut"
+	return false
+}

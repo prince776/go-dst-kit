@@ -89,7 +89,8 @@ func TestPlantsSkipsUntagged(t *testing.T) {
 }
 
 // TestPlantsTaggedBuild runs Plants end to end in a build with the
-// dstbugs tag: a correct table passes; a table naming the wrong check,
+// dstbugs tag: a correct table passes; one with Options.Explore explores
+// (Verifies: [plants-explore]); a table naming the wrong check,
 // and a switch never reached, fails, saying so; a system failing with no
 // plant fails the baseline.
 // Fails if any goes the other way, or a reason is missing.
@@ -106,6 +107,10 @@ func TestPlantsTaggedBuild(t *testing.T) {
 	out, err := run("TestPlantsTagged")
 	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTagged/lost-update") || !strings.Contains(out, "--- PASS: TestPlantsTagged/goes-negative") || !strings.Contains(out, "--- PASS: TestPlantsTagged/stall") || !strings.Contains(out, "--- PASS: TestPlantsTagged/none") {
 		t.Fatalf("a correct table: %v\n%s", err, out)
+	}
+	out, err = run("TestPlantsTaggedExplore")
+	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTaggedExplore/past-gates") {
+		t.Errorf("Plants with Options.Explore didn't explore (a sweep can't catch this plant): %v\n%s", err, out)
 	}
 	out, err = run("TestPlantsTaggedBrokenBaseline")
 	if err == nil || !strings.Contains(out, "--- FAIL: TestPlantsTaggedBrokenBaseline/none") || !strings.Contains(out, `failed with no plant: final check "broken anyway"`) {

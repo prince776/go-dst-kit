@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -176,3 +177,39 @@ func (p Path) schedForks() []sched.Fork {
 	}
 	return out
 }
+
+// replayCommand is the command that replays p in the test named name: the build tags
+// the test binary was built with, -run for the top-level test, -v so the
+// event log shows, the package, then the path and -dst.v
+// ([replay-command]).
+func replayCommand(name string, p Path) string {
+	var tags, pkg string
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "-tags" {
+				tags = s.Value
+			}
+		}
+		pkg = strings.TrimSuffix(bi.Path, ".test")
+	}
+	return replayLine(name, p, tags, pkg)
+}
+
+func replayLine(name string, p Path, tags, pkg string) string {
+	if i := strings.Index(name, "/"); i >= 0 {
+		name = name[:i]
+	}
+	cmd := "go test"
+	if tags != "" {
+		cmd += " -tags " + tags
+	}
+	cmd += " -run '^" + name + "$' -v"
+	if pkg != "" && pkg != bi0 {
+		cmd += " " + pkg
+	}
+	return cmd + " " + p.flag() + " -dst.v"
+}
+
+// bi0 is the package path of a test binary built from files named on
+// the command line, which go test can't be given back.
+const bi0 = "command-line-arguments"

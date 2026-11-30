@@ -13,8 +13,11 @@ waits or is nondeterministic. The design and its approved decisions:
 | `dst/` | the World API: goroutines, Chan, Select, time, sync, context, rand, FS, Net |
 | `realworld/` | the production World |
 | `internal/sched/` | the baton scheduler: one goroutine at a time, seeded choices, virtual time, machines |
-| `internal/simfs/`, `internal/simnet/` | crash-prone disk; network with TCP-like streams and UDP |
-| `internal/simworld/` | wires them into simulated Worlds and machines |
+| `device/` | the device API: what a simulated filesystem (`Disk`) or network implements, and the `Env` the simulation gives it |
+| `device/simdisk/`, `device/simnet/` | the built-in devices, on the public API only: crash-prone disk; network with TCP-like streams and UDP |
+| `device/devicetest/` | contract suites for any FS or Net, simulated or real |
+| `internal/devenv/` | implements `device.Env`/`NetEnv` over the scheduler |
+| `internal/simworld/` | wires devices into simulated Worlds and machines |
 | `internal/worldtest/` | the contract suite run against both Worlds |
 | `internal/points/` | fault-point registry behind `dst.Inject` and `w.Buggify` |
 | `dsttest/` | the runner: seeds, swarm faults, phases, invariants, replay |
@@ -22,7 +25,7 @@ waits or is nondeterministic. The design and its approved decisions:
 | `dsthttp/` | net/http over the World |
 | `dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
 | `dstlint/` | analyzer for `//dst:simulated` packages (own module: x/tools) |
-| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool |
+| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, quickstart, blobfs (a third-party device) |
 
 The library module (`go.mod`, Go 1.25) has **no dependencies**; keep it
 that way. Public APIs must not expose `internal/` types.
@@ -35,7 +38,7 @@ that way. Public APIs must not expose `internal/` types.
   map iteration order reach anything observable (sort keys). `dstlint`
   checks the World substitutions (not map order yet: see PLAN.md Todo).
 - **Library internals** that the simulation drives (`internal/sched`,
-  `simfs`, `simnet`) must be deterministic given the seed: no wall clock,
+  `device/simdisk`, `device/simnet`) must be deterministic given the seed: no wall clock,
   no global rand, sorted iteration.
 - **Laws (PAP).** Contracts live in doc comments. Each `Verified:` law has
   a test marked `// Verifies: [id]` with a `// Fails if:` line, and the

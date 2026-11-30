@@ -49,6 +49,9 @@ type Plant struct {
 // switch the sweep never reached, and a plant naming a check the setup
 // doesn't register.
 //
+// With Options.Explore (or -dst.explore) each sweep is a guided
+// exploration instead, as in Run ([plants-explore]).
+//
 // It needs a build with the dstbugs tag and skips without one. Set
 // $DSTFIX (t.Setenv) first if candidate fixes should be on. A sweep stops
 // at its first failure unless opts.KeepGoing: with it, every failing
@@ -60,7 +63,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	}
 	t.Run("none", func(t *testing.T) {
 		t.Setenv("DSTBUG", "")
-		rep := Sweep(opts, setup)
+		rep := sweepOrExplore(opts, setup)
 		if !rep.OK() {
 			for _, f := range rep.Failed {
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
@@ -90,7 +93,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			registered := map[string]bool{WorkloadFinishes: true}
 			names := strings.Split(p.Bug, ",")
 			before := hitsOf(names)
-			rep := Sweep(o, func(h *Harness) {
+			rep := sweepOrExplore(o, func(h *Harness) {
 				su(h)
 				mu.Lock()
 				defer mu.Unlock()
@@ -227,4 +230,13 @@ func firstLine(err error) string {
 		s = s[:300] + "…"
 	}
 	return s
+}
+
+// sweepOrExplore is Explore with Options.Explore or -dst.explore, else
+// Sweep, as Run decides.
+func sweepOrExplore(opts Options, setup func(h *Harness)) Report {
+	if opts.Explore > 0 || *flagExplore > 0 {
+		return Explore(opts, setup)
+	}
+	return Sweep(opts, setup)
 }

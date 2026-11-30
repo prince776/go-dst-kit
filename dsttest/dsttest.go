@@ -17,22 +17,37 @@
 // The setup function runs once per seed, possibly in parallel with other
 // seeds: keep every piece of state the run uses inside it.
 //
-// Each seed runs in phases. During the fault phase the runner crashes and
-// restarts machines, pauses them, partitions the network and lets disks
-// lose unsynced data, at rates chosen per seed (swarm testing: some seeds turn whole
-// fault classes off). During the recovery phase every machine is back and
+// Each seed runs in phases. The setup function runs at the start of the
+// fault phase (Phase reports Faulty), before any fault: a workload it
+// starts never finds another phase first. During the fault phase the
+// runner injects the faults Options.Faults enables (package faults' and
+// the test's own, package fault): it powers machines off and on, pauses
+// them, cuts links, and its disks and network inject their own, at rates
+// chosen per seed (swarm testing: each fault is off in some seeds).
+// During the recovery phase every machine is back and
 // the network is whole: a correct system must recover. Then the Final
 // checks run. A failing seed prints:
 //
-//	go test -run '^TestStore$' -dst.seed=2891 -dst.v
+//	go test -run '^TestStore$' -v example.com/store -dst.seed=2891 -dst.v
 //
-// which reruns exactly that seed with an event log.
+// (with -tags when the test binary was built with them), which reruns
+// exactly that seed with an event log.
 //
 // Flags: -dst.seed=N (one seed), -dst.seeds=N, -dst.first=N|random (where
 // the sweep starts; nightly runs use random), -dst.v (event log),
 // -dst.parallel=N.
 //
 // Verified:
+//   - [crash-mix] host.crash is the old swarm's Crash with Kill: off in a
+//     third of runs; of the rest, a quarter kill at every turn, a quarter
+//     never, and the rest kill in a uniform share of turns, all on one
+//     schedule; host.mass-restart's events are kills in a share drawn the
+//     same way.
+//   - [gray-mild] In a third of runs, of the gray kinds on in the run
+//     (link.slow, link.lossy, link.heal-reset, host.slow, disk.slow,
+//     link.udp-block), only one or two stay on, and the rest are off
+//     (faults.GrayMild); disk.stall is drawn on its own, and every other
+//     fault's draws are what the seed draws without it.
 //   - [failures-replay] A failing seed fails again, identically, when
 //     replayed.
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the
@@ -47,11 +62,16 @@
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every machine is running and
 //     the network is whole until the run ends.
+//   - [workload-never-sees-setup] A goroutine setup starts (h.Go, a
+//     machine), whenever it first runs, reads Faulty until the fault phase
+//     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
+//     work.
 //   - [io-power-loss-restarts] A machine that loses power inside an I/O
-//     call during the fault phase is restarted after a downtime drawn like
-//     a crash's (Swarm.Downtime, from a stream of its own), unless it is
-//     already back up, as a supervisor would; it doesn't stay down for the
-//     rest of the phase.
+//     call (device.Env.PowerLoss: disk.power-loss-in-io, or a test's own
+//     device) during the fault phase is restarted after a downtime
+//     exponential around the run's Settings.SelfCrashRestart (from a
+//     stream of its own), unless it is already back up, as a supervisor would; it
+//     doesn't stay down for the rest of the phase.
 //   - [expected-coverage] A sweep fails if an Expect-ed behaviour never
 //     happened in any seed.
 //   - [finds-planted-bugs] Known-bad systems (a WAL without fsync, a pool
@@ -69,16 +89,30 @@
 //     and -dst.first=N from N.
 //   - [skew-explores] Machine clocks stay within the Clock bounds; fast,
 //     slow and at-bound clocks all occur.
-//   - [pauses-explore] With Pause faults the runner pauses machines and
-//     resumes every one by the recovery phase.
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
-//     fire only during the fault phase, and never with Faults.Points and
-//     Faults.Services off.
-//   - [outages-explore] With Services faults the runner takes whole
+//     fire only during the fault phase, and never with fault.Points and
+//     service.outage off.
+//   - [outages-explore] With service.outage the runner takes whole
 //     services down: every point of the service fails together.
-//   - [fault-classes-independent] Turning on pauses, outages, fault
-//     points, losses or mass restarts leaves the times of each seed's
-//     crashes and partitions as they were.
+//   - [faults-independent] Turning faults on or off leaves the times of
+//     every other fault's turns as they were (each draws its waits from a
+//     stream of its own), and what they hit too unless the faults turned
+//     on change what is up (a mass restart takes hosts down).
+//   - [faults-in-phase] A fault (a built-in or the test's own) is
+//     injected only in the fault phase, and every injection's Undo (and
+//     each Next after it) runs by the phase's end: what lasts longer is
+//     ended then, before the recovery phase.
+//   - [swarm-turns-off] Across seeds every enabled fault is on in some
+//     runs and off in others (each its own draw, OffShare of the runs
+//     off, a third by default; one declared OffShare 0 is on in all); the report's faults line names exactly
+//     the faults on, each with its settings, then how many are off.
+//   - [set-off-override] In a run, a Mix's Set overrides a fault's
+//     declared settings (OffShare 0 keeps it on in every run), Off removes
+//     it, and a Set, Off or Cap naming no fault fails the run.
+//   - [happens-gated] A device's Happens is true only for a per-call
+//     fault the Mix enables and the swarm left on, in the fault phase,
+//     at its run's rate, and never on a NeverCrash machine's devices for
+//     a fault that AvoidsSpared; Has holds a property for the whole run.
 //   - [states-explored] Each run records where it first reached each
 //     abstract state (Harness.State), a sweep counts the distinct states
 //     its runs reached, and exploring by states forks from rarely reached
@@ -91,37 +125,53 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [replay-command] A failing seed's replay line, and a failing corpus
+//     entry's, is a command that replays it: the test binary's build tags,
+//     -run for the top-level test, -v, the package, the seed or path, and
+//     -dst.v.
+//   - [plants-explore] With Options.Explore (or -dst.explore), Plants
+//     explores each sweep, as Run does, so a plant only guided
+//     exploration reaches is caught.
+//   - [run-prints-progress] Run's summary says how many distinct states
+//     the sweep reached (Harness.State) and each progress quantity's
+//     highest value (Harness.Progress), when the setup registers them.
+//   - [via-readable] A forked run's Result.Via names the feature it was
+//     forked for in words, never with a NUL: "o:A then B", "g:NAME at
+//     level N" (and "m:", "p:", "s:" as before); FirstProgress is keyed
+//     by ProgressLevel, whose String reads the same way.
 //   - [carriers-earliest] A feature's carriers are the runs that reached
 //     it earliest (a later one replaces none), so its forks get the most of
 //     the run.
-//   - [faults-marked] Every fault the nemesis injects is a Sometimes
-//     marker ("fault: a machine crashed", "... was lost for good", "...
-//     paused", "fault: the network partitioned"): coverage, and anchors
-//     for forks just after a fault (with a strike, a second fault).
-//   - [machine-disk-stalls] Machine.DiskStalls lists every stall of each
-//     of the machine's disks, overlapping ones merged and a power loss
-//     ending one, as Pauses lists pauses: what a bounded-time check
-//     allows for.
+//   - [faults-numbered] Every injection of a fault (a built-in or the
+//     test's own) is numbered in firing order (as Path.Drop counts), is
+//     the marker "fault: NAME" (coverage, and an anchor for forks), is
+//     an entry of Result.FaultLog with its event line in the log, and the
+//     fault, with its run's settings, is on the report's faults line.
+//   - [timeline-periods] What a device reports of itself (device.Period)
+//     is on the timeline, on that device: each disk stall (a Stalled
+//     entry exactly in the runs disk.stall fired, inside the fault phase,
+//     named disk.stall with its event's number), a full disk, a slow or
+//     lossy link.
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
 //     to the fork exactly, as any fork does: the nemesis learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.
-//   - [fault-event-drop] The nemesis numbers its fault events (each fault
-//     class's turn, and each strike, in firing order) and leaves out the
+//   - [drop-keeps-draws] The nemesis numbers its fault events (each
+//     fault's turn, and each strike, in firing order) and leaves out the
 //     effects of those a path's Drop lists, and nothing else of its own:
 //     every other fault event fires at the same time, with the same
-//     number and class, and a dropped one keeps its turn and its draws; so
-//     the run is the same up to the first dropped event and differs after
-//     it only through the system's response. A path without Drop (or one
-//     dropping events that never fire) runs exactly as before. (Switching
-//     a class off in Faults removes its turns, scheduling steps, so it
-//     moves the rest of the run; dropping its events doesn't.)
-//     Result.FaultLog lists the events that injected a fault, with the
-//     numbers, classes and times the event log shows.
-//   - [fork-strike] A fork that strikes (Fork.Strike) gets one fault of a
-//     class its seed has on within strikePoll of the fork, during the fault
-//     phase; a strike fork applied after the fault phase injects nothing
-//     and leaves the recovery phase its length; a path without strikes
-//     runs exactly as before, and a strike survives the path's text form.
+//     number and class, and a dropped one keeps its turn and its draws
+//     (Choose is still asked; each injection draws from a stream of its
+//     own); so the run is the same up to the first dropped event and
+//     differs after it only through the system's response. A path
+//     without Drop (or one dropping events that never fire) runs exactly
+//     as before. Result.FaultLog lists the events that injected a fault,
+//     with the numbers, classes and times the event log shows.
+//   - [fork-strike] A fork that strikes (Fork.Strike) gets one injection
+//     of a scheduled fault that is on (any of them, a test's own too),
+//     within strikePoll of the fork, during the fault phase; a strike
+//     fork applied after the fault phase injects nothing and leaves the
+//     recovery phase its length; a path without strikes runs exactly as
+//     before, and a strike survives the path's text form.
 //   - [explore-known-failures] A guided run that fails the way an earlier
 //     run did (by Signature) closes its root, so forks don't keep
 //     re-finding a bug decided before their fork point.
@@ -129,66 +179,55 @@
 //     with forks, and doesn't dig into one root seed for long: forks of a
 //     root that find nothing new are capped (ExploreRootBudget), and a
 //     feature's carriers come from distinct roots.
-//   - [gray-explores] With Gray faults, across seeds: slow links, lossy
-//     links losing segments, connections reset at a heal, slow machines
-//     stalling, and slow disks all occur; none of the stalls, losses or
-//     resets happen after the fault phase.
-//   - [timeline-is-faithful] A machine's Downtime and Pauses, and a pair's
-//     Cut, are exactly the crashes and kills to their restarts, the pauses
-//     to their resumes (or the crash that ended them), and the blocks to
-//     their heal, at the true times they happened; no machine runs inside
-//     one of its Down or Pause intervals.
-//   - [gray-mild] In about a third of the Gray seeds (Swarm.MildGray),
-//     only one or two of the gray kinds that would be on (slow links,
-//     lossy links, resets at heal, slow machines, slow disks, UDP
-//     blackholes) stay on, and the rest are off; every other field, and
-//     every field of the other seeds, is what the seed draws without it.
-//   - [disk-holes] With Disk, about two thirds of the seeds draw a chance
-//     (Swarm.DiskHoleProb) that a crash writes a file back out of order,
-//     page by page, whether the disk is ordered or not; without Disk it is
-//     zero; every other field is what the seed draws without it.
-//   - [disk-dirs-unordered] With Disk, about half the seeds whose disk
-//     isn't ordered draw Swarm.DiskUnorderedDirs: a crash may keep a
-//     directory change and drop an earlier one, per name in order
-//     (simfs's UnorderedDirs); an ordered disk, or a seed without Disk,
-//     never does; every other field is what the seed draws without it.
-//   - [disk-meta-errors] With DiskErrors, about two thirds of the seeds
-//     draw each of the error rates of directory operations
-//     (Swarm.MetaErrProb, up to 0.5%), of creates and links finding no
-//     space (MetaNoSpaceProb, up to 0.5%), of directory fsyncs
-//     (DirSyncErrProb, up to 5%) and of closes (CloseErrProb, up to
-//     0.5%); without DiskErrors they are zero; every other field is what
-//     the seed draws without them.
-//   - [gray-disk-stalls] With Gray, about half the seeds stall disks: a
-//     share of the machines (Swarm.DiskStallShare, up to all) has a disk
-//     that now and then stops answering (every DiskStallEvery on average,
-//     a quarter to all of the fault phase), each stall up to
-//     DiskStallMax (the fault phase, at most 30s; log-uniform from a tenth
-//     of it, at most 100ms) and ending by the end of the fault phase;
-//     every other field is what the seed draws without them, and nothing
-//     stalls without Gray.
-//   - [disk-error-latency] With DiskErrors, every seed draws how long a
-//     failing disk operation takes: an injected EIO 1ms to 1s
-//     (Swarm.EIOLatency, log-uniform), an ENOSPC 10µs (NoSpaceLatency);
-//     without DiskErrors both are zero; every other field is what the
-//     seed draws without them.
-//   - [corrupt-class] With Faults.Corrupt, every seed corrupts files
-//     silently every Swarm.CorruptEvery on average (1/4 to 1x of the
-//     fault phase), on crashable machines, during the fault phase only,
-//     telling Harness.OnCorrupt each time; without it nothing is
-//     corrupted; every other field is what the seed draws without it.
-//   - [gray-udp] With Gray faults, across seeds, lossy links lose datagrams
-//     and some links drop all UDP while TCP flows; neither happens after
-//     the fault phase, nor without Gray.
+//   - [gray-explores] With the gray faults (faults.Gray), across seeds:
+//     slow links, lossy links losing segments, connections reset at a
+//     heal, slow hosts stalling, and slow disks all occur; none of the
+//     stalls, losses or resets happen after the fault phase.
+//   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries
+//     are exactly the crashes and kills to their restarts, the pauses to
+//     their resumes (or the crash that ended them), and the blocks to
+//     their heal, at the true times they happened, whoever caused them;
+//     no machine runs inside one of its Down or Paused entries; each
+//     entry a fault began names it and its event (Result.FaultLog's N),
+//     and one the test began names none.
+//   - [rate-is-the-runs] Harness.Rate is the rate a device's Happens
+//     fires at in the run (a per-call fault's, set by the Mix or drawn),
+//     and a property's share; 0 for a fault off this run or scheduled.
+//   - [fault-settings-are-the-runs] Harness.FaultSettings is what the
+//     fault runs with: a built-in's Every and Lasting are the means its
+//     injections' gaps and lengths average (host.slow's stalls and gaps
+//     included), a per-call fault's Rate its chance; zero when it's off.
+//   - [quiet-is-complement] Harness.Quiet (Timeline.Quiet) is exactly
+//     the stretches no entry touching the hosts covers: on one of them or
+//     their disks, or on a link between two of them; an instant splits a
+//     window.
+//   - [limits-hold] With fault.MaxDown(n), no fault ever has more than n
+//     machines down at once (crashed, killed, lost or frozen; the test's
+//     own actions aren't limited, but count), a power loss inside an I/O
+//     call included; with MaxCut(n), no fault leaves more than n links
+//     cut at once (one way each). A refused injection is logged as
+//     skipped, with the limit, and isn't a fault event of the FaultLog.
+//   - [cap-holds] With fault.Cap(name, max), every size the named fault
+//     draws (a property's included: a slow link's added latency) is at
+//     most max.
+//   - [corrupt-reported] With disk.corrupt, files are silently corrupted
+//     on crashable machines during the fault phase only, and
+//     Harness.OnCorrupt is told of each, the file reading otherwise than
+//     written; without it nothing is corrupted.
+//   - [gray-udp] With the gray faults, across seeds, lossy links lose
+//     datagrams and some links drop all UDP while TCP flows; neither
+//     happens after the fault phase, nor without them.
 //   - [losses-are-final] A lost machine never boots again, even when a
 //     restart was already scheduled; the runner loses only machines the
 //     test's OnLoss accepts at that moment, and reports each loss once.
-//     With Faults.Loss and no OnLoss, the seed fails.
+//     A fault that asks whether a machine may be lost (host.lose), with
+//     no OnLoss, fails the seed.
 //   - [boots-are-no-ones-work] A machine restarted from a workload
 //     goroutine doesn't count as that goroutine's work.
-//   - [kill-keeps-schedule] Turning Kill on changes which crashes keep the
-//     page cache, not when crashes happen or to which machine; Kill alone
-//     only kills; and a killed machine finds everything it wrote.
+//   - [kill-keeps-writes] process.kill kills a process and never powers
+//     its host off: Machine.Killed says so at the next boot, and the
+//     process finds everything it wrote (synced or not), where a power
+//     loss may lose what wasn't synced.
 //   - [goroutines-are-the-live-ones] A machine's Goroutines are exactly
 //     its current incarnation's goroutines that haven't returned: a
 //     returned one isn't listed, a parked one is, a crashed incarnation's
@@ -198,15 +237,12 @@
 //     pointer, an interface, an unexported field, in an array, a slice,
 //     a map's key or value; it reports none that is w, none inside
 //     the World's own types (package dst's), and it ends on cycles.
-//   - [mass-restart] With Faults.MassRestart, across seeds: each mass
-//     restart has at least ⌈Swarm.MassRestartShare·k⌉ of the k crashable
-//     machines (not NeverCrash, not lost) down at some instant within
-//     Swarm.MassRestartSpread of its start, and every one comes back;
-//     it takes no NeverCrash machine, and no machine goes down in the
-//     recovery phase; every machine an event takes down is killed with
-//     Faults.Kill alone and loses power without it. Without the fault none
-//     happens, and the four MassRestart fields are zero; every other
-//     Swarm field is what the seed draws without it.
+//   - [mass-restart] With host.mass-restart, across seeds: an event takes
+//     at least half the crashable machines (not NeverCrash, not lost)
+//     down within its spread (at most 10s), and every one comes back; it
+//     takes no NeverCrash machine, and no machine goes down in the
+//     recovery phase; its kill share (a Level, Set to 0 or 1) decides
+//     kills or power loss. Without the fault none happens.
 //   - [panic-fail-stop] With OnPanic, a panic it accepts kills only its
 //     machine's process (its other goroutines stop; its disk keeps the
 //     page cache) and the machine restarts; a panic it rejects, any panic
@@ -233,14 +269,12 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
-	"math"
 	"math/bits"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -254,7 +288,10 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -275,68 +312,7 @@ var (
 // childEnv marks a test binary run by the cross-process replay check.
 const childEnv = "DSTTEST_REPLAY_CHILD"
 
-// Faults selects the fault classes the runner may inject. Rates are drawn
-// per seed.
-type Faults struct {
-	Crash     bool // crash and restart machines (power loss: unsynced data may be lost)
-	Partition bool // partition the network, symmetrically or one way
-	Disk      bool // torn writes and power loss inside I/O calls
-	Network   bool // connection resets, latency spikes, datagram loss and duplication
-	Pause     bool // pause machines without crashing them (GC pauses, VM stalls)
-	Points    bool // fault points (dst.Inject) and Buggify points fire
-	Services  bool // service outages: every point of a service fails for a while
-	// Gray is gray failure: components that are slow or flaky rather than
-	// down. Some links are slow (added latency) or lossy (lost segments,
-	// retransmitted after a timeout: the stream stalls); a partition's heal
-	// may reset the connections that crossed it (a middlebox that forgot
-	// them); some machines are slow (their goroutines keep stalling for
-	// short spells, a starved CPU); some disks are slow (fsync many times
-	// slower). Slow links and disks are properties of a run, so they stay
-	// in the recovery phase; losses, resets and stalls stop there.
-	Gray bool
-	// Kill kills machines' processes (kill -9, a panic, the OOM killer)
-	// and restarts them: like Crash, but the host stays up, so the disk
-	// keeps everything written, synced or not (a later power loss may
-	// still lose what wasn't synced). With Crash too, each crash is a kill
-	// or a power loss, by a share drawn per seed (some seeds all one or
-	// the other); when crashes happen doesn't change.
-	Kill bool
-	// Loss loses machines for good: one crashes and never restarts, with
-	// its disk (a dead server, replaced by a new one). The test says which
-	// machines may be lost and what happens then with Harness.OnLoss.
-	Loss bool
-	// DiskErrors are the errors disks return: a disk fills up and stays
-	// full until the faults stop (writes that don't fit fail with ENOSPC;
-	// freeing space makes room again), and fsyncs, writes and reads fail
-	// with EIO, a failed fsync losing the file's unsynced writes for good
-	// though the next fsync succeeds, as on Linux (docs/fault-model.md).
-	// Directory operations (create, mkdir, link, rename, remove, stat,
-	// readdir), directory fsyncs and closes fail too, doing nothing (a
-	// failed close closes the file anyway), and a create or link may find
-	// no space (ENOSPC) with bytes free ([disk-meta-errors]).
-	// Machines marked NeverCrash are spared.
-	DiskErrors bool
-	// MassRestart takes most of the machines down at once, now and then,
-	// and brings each back after its own downtime: a power event (all
-	// within an instant), or a fast rolling deploy or a cluster-wide
-	// restart (spread over up to 10s). Lost and NeverCrash machines are
-	// spared. Each event is one kind: kills (the host stays up) with
-	// Faults.Kill, power loss with Faults.Crash, and with both, kills by
-	// Swarm.KillShare; with neither, power loss. Not in AllFaults, so
-	// existing sweeps keep their seeds.
-	MassRestart bool
-	// Corrupt corrupts files silently, now and then during the fault
-	// phase: a byte flips (bit rot), or a page holds another page's
-	// content (a write that landed at the wrong offset), on disk and in
-	// what reads see, with no error. Only for systems that check their
-	// data (checksums), and whose test knows what was corrupted
-	// (Harness.OnCorrupt): a corrupt record may then fail a request or
-	// stop a process, but must not pass as good data. Not in AllFaults,
-	// so existing sweeps keep their seeds ([corrupt-class]).
-	Corrupt bool
-}
-
-// Corruption is a silent corruption the runner made (Faults.Corrupt): the
+// Corruption is a silent corruption the runner made (disk.corrupt): the
 // file, as its machine names it; the kind ("bit flip" or "misdirected
 // write"); the offset changed and the bytes changed; for a misdirected
 // write, From, the offset of the page whose content now sits at Off.
@@ -346,12 +322,6 @@ type Corruption struct {
 	Off, From int64
 	Size      int
 }
-
-// AllFaults enables every fault class but Loss, which only a system that
-// replaces lost machines can take (see Harness.OnLoss). Gray failure is
-// in: a correct system's timeouts must outlast its slowest path, and slow
-// links and disks stay slow in the recovery phase.
-var AllFaults = Faults{Crash: true, Partition: true, Disk: true, Network: true, Pause: true, Points: true, Services: true, Gray: true, DiskErrors: true}
 
 // Point sets a fault point's behaviour for every seed, replacing the
 // per-seed draw (see Options.Points). The zero Point never fires.
@@ -369,8 +339,12 @@ type Options struct {
 	Seeds int
 	// FirstSeed is the first seed (default 1).
 	FirstSeed uint64
-	// Faults are the fault classes to inject (default none).
-	Faults Faults
+	// Faults are the faults the runner injects (default none): built-in
+	// ones (package faults) a Mix enables by name, and the test's own
+	// (Mix.With). Each fault is off in some seeds, its settings drawn per
+	// seed from its declared ranges (swarm testing). AllFaults is a Mix to
+	// start from.
+	Faults fault.Mix
 	// FaultPhase is how long faults are injected, in simulated time
 	// (default 10s). RecoveryPhase follows, with no faults (default 10s).
 	FaultPhase, RecoveryPhase time.Duration
@@ -430,7 +404,7 @@ type Options struct {
 	// before it sweeps (default testdata/dst, one directory per test).
 	Corpus string
 	// Start pins what clocks read at the start of every run (default:
-	// drawn per seed, see Swarm.Start).
+	// drawn per seed, see Settings.Start).
 	Start time.Time
 	// Network makes the run's network (default DefaultNetwork): a test's
 	// own device, or a wrapper of ours (package device).
@@ -548,8 +522,8 @@ func firstSeedFlag() uint64 {
 type Phase int
 
 const (
-	Setup    Phase = iota // the setup function is running
-	Faulty                // faults are being injected
+	Setup    Phase = iota // before the run: no code of the test's ever reads it
+	Faulty                // setup, then faults are being injected
 	Recovery              // faults stopped; the system must recover
 	Checking              // Final checks are running
 )
@@ -568,10 +542,34 @@ type Harness struct {
 	onCorrupt  func(*Machine, Corruption)
 	lost       func(*Machine)
 	onPanic    func(v any) bool // OnPanic
-	swarm      Swarm
+	settings   Settings
+	faults     *faultrun.Run // the run's faults (the Mix resolved, each configured)
+	faultStart time.Duration // when the fault phase's faults started, in true time
+	// acted and refused: whether an injection's actions did something, or
+	// were refused (system.go), and refusedBy the limit that refused one
+	// ("MaxDown", "MaxCut"; "" none).
+	acted, refused bool
+	refusedBy      string
+	// maxDown and maxCut are the Mix's limits (-1: none).
+	maxDown, maxCut int
+	// The timeline's records (timeline.go): the cause of the fault action
+	// in progress (nil: none), what each began, every injection that did
+	// something, and the services' outages.
+	cause      *cause
+	tags       map[tagKey]cause
+	injections []injection
+	svcSpans   map[string][]svcSpan
+	lossAsked  bool                       // a fault asked Losable with no OnLoss
+	stepAsked  bool                       // a fault stepped a clock with none declaring StepsClocks
+	svcDown    map[string]bool            // services in an outage
+	hit        map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
+	spared     map[string]bool            // NeverCrash machines, by name (for their disks)
+	triggers   []trigger                  // the Triggered faults that are on
+	fired      []trigger                  // their events, for the nemesis
+	nemTask    *sched.Task                // the nemesis, while it runs
 	phase      Phase
 	machines   []*Machine
-	cuts       map[[2]string][]device.Span // Block's, until Heal (for a network that doesn't report its own)
+	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
@@ -588,7 +586,7 @@ type Harness struct {
 	// first reached at.
 	progress      []named[func() int64]
 	progressTop   []int
-	firstProgress map[string]uint64
+	firstProgress map[ProgressLevel]uint64
 	progressMax   map[string]int64
 	final         []named[func(w *dst.World) error]
 	cover         map[string]int
@@ -611,7 +609,7 @@ type Machine struct {
 	h          *Harness
 	neverCrash bool
 	lost       bool
-	slow       bool // Gray: keeps stalling during the fault phase
+	labels     map[string]string // Labels
 	mounts     []string
 	disk       func(env device.Env) device.Disk            // WithDisk
 	mountDisks map[string]func(env device.Env) device.Disk // WithMount
@@ -620,10 +618,23 @@ type Machine struct {
 // MachineOption configures a machine.
 type MachineOption func(*Machine)
 
-// NeverCrash exempts a machine from the runner's crashes: the nemesis never
-// crashes it and its disk never loses power inside an I/O call. It can
-// still be partitioned, and the test can still crash it with m.Crash.
+// NeverCrash exempts a machine from the runner's crashes: faults never
+// power it off, kill it or lose it (fault.Host.Spared), and its disks
+// inject no errors and never lose power inside an I/O call. It can still
+// be partitioned and paused, and the test can still crash it with
+// m.Crash.
 var NeverCrash MachineOption = func(m *Machine) { m.neverCrash = true }
+
+// Labels labels the machine's host (fault.Labeled picks hosts by label:
+// "role": "leader-candidate").
+func Labels(kv map[string]string) MachineOption {
+	return func(m *Machine) {
+		if m.labels == nil {
+			m.labels = map[string]string{}
+		}
+		maps.Copy(m.labels, kv)
+	}
+}
 
 // Mount gives the machine a second disk (or a third, ...) at dir of its
 // tree, like a server with its WAL on a disk of its own: every name at
@@ -656,7 +667,7 @@ func WithMount(dir string, newDisk func(env device.Env) device.Disk) MachineOpti
 }
 
 // DefaultDisk is the disk dsttest gives a machine: a simdisk with this
-// seed's draws (Faults.Disk, DiskErrors, Gray and the rest, a slow disk's
+// run's faults (the disk faults it asks about, package faults', a slow disk's
 // latency, none of the crash faults under NeverCrash). env must be the
 // one dsttest gave WithDisk's or WithMount's function, for a wrapper
 // that adds to ours.
@@ -669,7 +680,7 @@ func DefaultDisk(env device.Env) device.Disk {
 }
 
 // DefaultNetwork is the network dsttest gives a run: a simnet with this
-// seed's draws (Faults.Network, Partition, Gray). env must be the one
+// run's faults (the link faults it asks about). env must be the one
 // dsttest gave Options.Network, for a wrapper that adds to ours.
 func DefaultNetwork(env device.NetEnv) device.Network {
 	e, ok := env.(*devenv.NetEnv)
@@ -682,24 +693,17 @@ func DefaultNetwork(env device.NetEnv) device.Network {
 // Machine adds a machine running start (again after each restart), and
 // boots it. Its network address is its name ("db1:8080").
 func (h *Harness) Machine(name string, start func(w *dst.World), opts ...MachineOption) *Machine {
+	nilFunc(start == nil, "Harness.Machine("+strconv.Quote(name)+")")
 	m := &Machine{h: h}
 	for _, o := range opts {
 		o(m)
 	}
-	disk := h.swarm.disk()
+	disk := h.settings.disk()
 	if m.neverCrash {
-		disk.IOCrashProb, disk.SyncErrProb, disk.WriteErrProb, disk.ReadErrProb = 0, 0, 0, 0
-		disk.MetaErrProb, disk.MetaNoSpaceProb, disk.DirSyncErrProb, disk.CloseErrProb = 0, 0, 0, 0
-	}
-	// Gray: whether this machine, and its disk, are slow (configuration,
-	// drawn per machine: kept at a fork).
-	if sw := h.swarm; sw.SlowDiskShare > 0 || sw.SlowMachineShare > 0 {
-		r := h.sim.S.ConfigRand("gray/" + name)
-		if r.Float64() < sw.SlowDiskShare {
-			disk.SyncLatency = time.Duration(float64(max(disk.SyncLatency, time.Millisecond)) * sw.SlowDiskFactor)
-			h.Sometimes("a machine has a slow disk")
+		if h.spared == nil {
+			h.spared = map[string]bool{}
 		}
-		m.slow = r.Float64() < sw.SlowMachineShare
+		h.spared[name] = true // its disks inject no errors, no power loss
 	}
 	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)}
 	if len(m.mounts) > 0 {
@@ -728,12 +732,14 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	return m
 }
 
-// restartAfterPowerLoss restarts m, which lost power inside an I/O call,
-// after a downtime drawn like a crash's ([io-power-loss-restarts]): a
-// supervisor brings it back, as the nemesis does after its own crashes.
-// Only in the fault phase (the runner restarts every machine when it
-// ends), and only if m is still down from this loss when the time comes.
-// The downtimes come from a stream of their own.
+// restartAfterPowerLoss restarts m, which lost power from inside one of
+// its own device's calls (device.Env.PowerLoss: a disk's
+// disk.power-loss-in-io, or a test's own device's), after a downtime
+// exponential around the run's SelfCrashRestart mean
+// ([io-power-loss-restarts]): a supervisor brings it back, as after any
+// crash. Only in the fault phase (the runner restarts every machine when
+// it ends), and only if m is still down from this loss when the time
+// comes. The downtimes come from a stream of their own.
 func (h *Harness) restartAfterPowerLoss(m *Machine) {
 	if h.Phase() != Faulty {
 		return
@@ -741,10 +747,9 @@ func (h *Harness) restartAfterPowerLoss(m *Machine) {
 	if h.ioLossRand == nil {
 		h.ioLossRand = h.sim.S.Rand("nemesis/ioloss")
 	}
-	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.swarm.Downtime))
+	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.settings.SelfCrashRestart))
 	inc := m.m.M.Incarnation
 	h.Logf("nemesis: %s lost power inside an I/O call; restart in %v", m.Name(), down)
-	h.Sometimes("fault: a machine lost power inside an I/O call")
 	// On the test machine, as the nemesis's own work: not a workload
 	// goroutine (the recovery phase doesn't wait for it).
 	w := h.test.World
@@ -775,18 +780,6 @@ func (h *Harness) machineOf(sm *sched.Machine) *Machine {
 		}
 	}
 	return nil
-}
-
-// faultSet is a Faults as a device.FaultSet: its true fields, by name.
-func faultSet(f Faults) device.FaultSet {
-	c := devenv.Classes{}
-	v := reflect.ValueOf(f)
-	for i := range v.NumField() {
-		if v.Field(i).Kind() == reflect.Bool && v.Field(i).Bool() {
-			c[v.Type().Field(i).Name] = true
-		}
-	}
-	return c
 }
 
 // drawClock picks a machine's clock from its own random stream, so adding
@@ -881,6 +874,7 @@ func (m *Machine) Paused() bool { return m.m.Paused() }
 func (m *Machine) Restart() {
 	if m.m.Dead() && !m.lost {
 		m.m.Restart()
+		m.h.fireTriggers(true, "")
 	}
 }
 
@@ -899,36 +893,6 @@ func (m *Machine) Lose() {
 // Lost reports whether the machine was lost for good.
 func (m *Machine) Lost() bool { return m.lost }
 
-// Downtime is when the machine was down: each crash, kill, power loss in
-// an I/O call or loss, to its restart (To zero if it hasn't restarted).
-func (m *Machine) Downtime() []Interval { return m.h.intervals(spans(m.m.M.Downtime())) }
-
-// Pauses is when the machine was paused (by the runner, the test, or a
-// slow machine's stalls), each to its resume or the crash that ended it.
-func (m *Machine) Pauses() []Interval { return m.h.intervals(spans(m.m.M.Pauses())) }
-
-// spans are the scheduler's spans as device.Spans.
-func spans(ss []sched.Span) []device.Span {
-	out := make([]device.Span, len(ss))
-	for i, sp := range ss {
-		out[i] = device.Span(sp)
-	}
-	return out
-}
-
-// DiskStalls is when one of the machine's disks was stalled (Faults.Gray),
-// each disk's stalls in turn, in the order of Disks: a check that bounds
-// how long the machine takes must allow for them, as for Pauses.
-func (m *Machine) DiskStalls() []Interval {
-	var out []Interval
-	for _, d := range m.m.Disks {
-		if st, ok := d.(device.Staller); ok {
-			out = append(out, m.h.intervals(st.Stalls())...)
-		}
-	}
-	return out
-}
-
 // OpenFiles lists the files and directories the machine's process has
 // open, on all its disks, by the names it opened them with (once per
 // handle, sorted). A crash or kill closes them all. For checks that a
@@ -944,27 +908,29 @@ func (m *Machine) OpenFiles() []string {
 	return names
 }
 
-// Slow reports whether the machine is slow (Faults.Gray): it stalls for
-// short spells now and then, the whole fault phase.
-func (m *Machine) Slow() bool { return m.slow }
+// Faulted reports whether the fault name has hit the machine (its host,
+// its process or one of its disks) so far in this run.
+func (m *Machine) Faulted(name string) bool { return m.h.hit[name][m.Name()] }
 
-// OnLoss enables permanent losses (Faults.Loss) for this test. At each loss
+// OnLoss enables permanent losses (host.lose) for this test. At each loss
 // the runner picks, among machines canLose accepts at that moment (lost
 // ones aside, crashed ones included: a server that died and never came
 // back), one to Lose, and then calls lost with it, on the runner's own
 // goroutine: lost should hand the news to the system (an operator's
 // ticket, say) rather than wait. canLose is where the test keeps losses
 // survivable (a raft cluster: only while a majority of voters would
-// remain). With Faults.Loss and no OnLoss, the seed fails: nothing says
+// remain). With host.lose on and no OnLoss, the seed fails: nothing says
 // which machines a loss may take.
+//
+// A nil canLose is no OnLoss; a nil lost tells the system nothing.
 func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
 	h.canLose, h.lost = canLose, lost
 }
 
-// OnCorrupt is told of each silent corruption (Faults.Corrupt), on the
+// OnCorrupt is told of each silent corruption (disk.corrupt), on the
 // runner's goroutine, right after it is made: a test's checks use it to
 // tell a lost write the system reported (an error, a fail-stop) from one
-// it let pass.
+// it let pass. A nil fn is none.
 func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = fn }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
@@ -974,7 +940,8 @@ func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = f
 // kills a Go process; its disk keeps the page cache) and restarts it after
 // a downtime, as a supervisor would. Any other panic, and any panic on a
 // NeverCrash machine, fails the run as before: keep isFailStop narrow, so
-// a real bug (a nil dereference) still fails.
+// a real bug (a nil dereference) still fails. A nil isFailStop is none:
+// every panic fails the run.
 func (h *Harness) OnPanic(isFailStop func(v any) bool) { h.onPanic = isFailStop }
 
 // panicked is the scheduler's OnPanic: whether t's panic kills its process.
@@ -989,10 +956,7 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	m := h.machines[i]
 	h.Logf("a panic killed the process of %s: %v", m.Name(), v)
 	h.Sometimes("a process died of a panic")
-	down := h.swarm.Downtime
-	if down <= 0 {
-		down = 100 * time.Millisecond
-	}
+	down := h.settings.RestartDelay
 	h.sim.S.SpawnRoot(h.test.M, "restart after a panic", func() {
 		h.test.World.Sleep(down)
 		m.Restart()
@@ -1023,6 +987,7 @@ func (h *Harness) World() *dst.World { return h.test.World }
 //		op(w)
 //	}
 func (h *Harness) Go(fn func(w *dst.World)) {
+	nilFunc(fn == nil, "Harness.Go")
 	w := h.test.World
 	s := h.sim.S
 	h.workload = append(h.workload, s.Spawn(h.test.M, fmt.Sprintf("workload%d", len(h.workload)+1), func() { fn(w) }))
@@ -1031,14 +996,54 @@ func (h *Harness) Go(fn func(w *dst.World)) {
 	}
 }
 
-// Phase reports the current phase.
+// Phase reports the current phase: Faulty from the start of setup (the
+// faults start when setup returns), then Recovery, then Checking.
 func (h *Harness) Phase() Phase { return h.phase }
 
 // Seed is the run's seed.
 func (h *Harness) Seed() uint64 { return h.sim.S.Seed() }
 
-// Swarm is the fault mix chosen for this seed.
-func (h *Harness) Swarm() Swarm { return h.swarm }
+// On reports whether the fault name is on in this run: enabled by the
+// test's Mix, and not turned off by the swarm.
+func (h *Harness) On(name string) bool { return h.faults.On(name) != nil }
+
+// Rate is a per-call fault's chance per call in this run, or a
+// property's share of targets: what a check that models the faults reads
+// (a reply lost with chance Rate("link.udp-loss")). 0 if it is off this
+// run, or is neither ([rate-is-the-runs]).
+func (h *Harness) Rate(name string) float64 {
+	if c := h.faults.Call(name); c != nil {
+		return c.Rate
+	}
+	if p := h.faults.Prop(name); p != nil {
+		return p.Share
+	}
+	return 0
+}
+
+// FaultSettings is the fault's settings in this run as numbers (its mean
+// gap, mean length, Size, Level and rate), for a check that models it;
+// zero if it is off this run or doesn't report them
+// ([fault-settings-are-the-runs]).
+func (h *Harness) FaultSettings(name string) fault.RunSettings {
+	if sr, ok := h.faults.On(name).(fault.SettingsReporter); ok {
+		return sr.Settings()
+	}
+	return fault.RunSettings{}
+}
+
+// Summary is the fault's settings in this run ("every ~1.2s, for ~480ms"),
+// "" if it is off.
+func (h *Harness) Summary(name string) string {
+	if inj := h.faults.On(name); inj != nil {
+		return inj.Summary()
+	}
+	return ""
+}
+
+// Settings are the run's settings that aren't faults (the scheduler, the
+// start, the network's and disks' constant behaviour).
+func (h *Harness) Settings() Settings { return h.settings }
 
 // State registers an abstract state of the system under test: fn reduces
 // what matters about it now to a hash (for a cluster, say, each node's role
@@ -1051,11 +1056,15 @@ func (h *Harness) Swarm() Swarm { return h.swarm }
 // rarely reached states ("states" in ExploreBy), forking just after the
 // step a run first reached one. Choose a state small enough to recur and
 // fine enough to tell situations apart: a hash of every byte never
-// recurs, a single bit tells nothing.
+// recurs, a single bit tells nothing. A nil fn is none.
 //
 // Several State functions are kept apart: equal values from two of them
 // are two states.
-func (h *Harness) State(fn func() uint64) { h.states = append(h.states, fn) }
+func (h *Harness) State(fn func() uint64) {
+	if fn != nil { // nil: none
+		h.states = append(h.states, fn)
+	}
+}
 
 // Progress registers a quantity a run can push toward trouble, which
 // exploration climbs: fn returns it now (for a cluster, say, how long it
@@ -1069,14 +1078,55 @@ func (h *Harness) State(fn func() uint64) { h.states = append(h.states, fn) }
 // after a run sets a level, preferring progress to state novelty and both
 // to markers and interleavings (see Explore). Choose quantities a bug is
 // more likely after: a high-water mark that doesn't make failure likelier
-// steers exploration away from it.
+// steers exploration away from it. A nil fn is none.
 func (h *Harness) Progress(name string, fn func() int64) {
+	if fn == nil {
+		return // none
+	}
 	h.progress = append(h.progress, named[func() int64]{name, fn})
 }
 
 // Elapsed is the simulated time since the run started. Unlike the World's
 // clock it may be read between steps (in Always, State and Progress).
 func (h *Harness) Elapsed() time.Duration { return h.sim.S.Now() }
+
+// ProgressLevel is one level of a progress quantity (Harness.Progress).
+type ProgressLevel struct {
+	Name  string
+	Level int
+}
+
+func (p ProgressLevel) String() string { return fmt.Sprintf("%s at level %d", p.Name, p.Level) }
+
+// key is the level's feature key: the order exploration visits levels in.
+func (p ProgressLevel) key() string { return p.Name + "\x00" + strconv.Itoa(p.Level) }
+
+// statesLine is Run's summary of the sweep's states (Harness.State) and
+// progress quantities (Harness.Progress): "states: N distinct; progress
+// (highest reached): name V, ..." with the names sorted, or "" with
+// neither ([run-prints-progress]).
+func statesLine(rep Report) string {
+	var parts []string
+	if rep.States > 0 {
+		parts = append(parts, fmt.Sprintf("states: %d distinct", rep.States))
+	}
+	if len(rep.Progress) > 0 {
+		var ps []string
+		for _, name := range slices.Sorted(maps.Keys(rep.Progress)) {
+			ps = append(ps, fmt.Sprintf("%s %d", name, rep.Progress[name]))
+		}
+		parts = append(parts, "progress (highest reached): "+strings.Join(ps, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// nilFunc panics, in the caller, for a nil function given to api
+// ([nil-func-panics]).
+func nilFunc(isNil bool, api string) {
+	if isNil {
+		panic("dsttest: " + api + " with a nil func")
+	}
+}
 
 // progressLevel buckets a high-water mark: the value itself up to 8, then
 // four levels per doubling, so a quantity measured in milliseconds or in
@@ -1093,6 +1143,7 @@ func progressLevel(v int64) int {
 // runs on the scheduler, between steps: it may read the system's state but
 // must not use the World. Keep it cheap.
 func (h *Harness) Always(name string, fn func() error) {
+	nilFunc(fn == nil, "Harness.Always("+strconv.Quote(name)+")")
 	h.always = append(h.always, named[func() error]{name, fn})
 }
 
@@ -1100,6 +1151,7 @@ func (h *Harness) Always(name string, fn func() error) {
 // goroutine of the test machine (it may use the World: talk to the
 // system, wait with deadlines).
 func (h *Harness) Final(name string, fn func(w *dst.World) error) {
+	nilFunc(fn == nil, "Harness.Final("+strconv.Quote(name)+")")
 	h.final = append(h.final, named[func(w *dst.World) error]{name, fn})
 }
 
@@ -1134,6 +1186,9 @@ func (h *Harness) Feature(name string) bool {
 func (h *Harness) Sometimes(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
+	if h.triggers != nil {
+		h.fireTriggers(false, name)
+	}
 }
 
 // Count is how many times the behaviour name (a Sometimes marker, a fault
@@ -1193,18 +1248,8 @@ func (h *Harness) Heal() {
 // it. To is zero while it lasts.
 type Interval struct{ From, To time.Time }
 
-// Cut is when traffic from one machine to another (by name; "test" is the
-// test machine) was blocked by a partition, each to the heal that ended
-// it. A one-way partition shows in one direction only.
-func (h *Harness) Cut(from, to string) []Interval {
-	if cr, ok := h.sim.Net.(device.CutReporter); ok {
-		return h.intervals(cr.Cuts(from, to))
-	}
-	return h.intervals(slices.Clone(h.cuts[[2]string{from, to}]))
-}
-
 // LinkInfo is how a link (one direction between two machines) behaves in
-// this run, drawn once per seed (Faults.Gray).
+// this run, decided once per run (link.slow, link.lossy, link.udp-block).
 type LinkInfo struct {
 	Extra      time.Duration // added latency: a slow link (stays slow in recovery)
 	Loss       float64       // chance a segment is lost (retransmitted) or a datagram lost, in the fault phase
@@ -1236,484 +1281,12 @@ func (h *Harness) intervals(ss []device.Span) []Interval {
 	return out
 }
 
-// ---- swarm ----
-
-// Swarm is one seed's fault mix.
-type Swarm struct {
-	CrashEvery     time.Duration // mean time between crashes (0: none)
-	Downtime       time.Duration // mean time a crashed machine stays down (also after a power loss inside I/O)
-	KillShare      float64       // share of crashes that are kills (the host stays up)
-	PartitionEvery time.Duration // mean time between partitions (0: none)
-	PartitionFor   time.Duration // mean partition length
-	OneWay         bool          // partitions may be one way
-
-	DiskOrdered       bool          // writes reach the platter in order (else per-file, harsher)
-	TornWriteProb     float64       // chance the first lost write is torn rather than lost whole
-	IOCrashProb       float64       // chance of power loss inside each disk I/O call
-	SyncLatency       time.Duration // how long an fsync takes
-	DiskHoleProb      float64       // chance, per crash and file, of out-of-order page write-back (either mode; [disk-holes])
-	DiskUnorderedDirs bool          // directory changes survive a crash per name, not as one journal (unordered disks only; [disk-dirs-unordered])
-
-	MinLatency  time.Duration // network latency floor
-	MeanLatency time.Duration // mean of the latency tail
-	ResetProb   float64       // chance a segment resets its connection
-
-	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
-	PCTHorizon uint64 // steps PCT's priority drops are drawn from
-
-	PauseEvery time.Duration // mean time between machine pauses (0: none)
-	PauseFor   time.Duration // mean pause length
-
-	UDPLossProb float64 // chance a datagram is lost
-	UDPDupProb  float64 // chance a datagram is delivered twice
-
-	OutageEvery time.Duration // mean time between service outages (0: none)
-	OutageFor   time.Duration // mean outage length
-
-	LossEvery time.Duration // mean time between permanent losses (0: none)
-
-	// Gray failure (Faults.Gray).
-	SlowLinkShare    float64       // share of links that are slow
-	SlowLinkMean     time.Duration // a slow link's added latency (per link, half to 1.5x this)
-	LossyLinkShare   float64       // share of links that are lossy
-	LinkLossProb     float64       // a lossy link's chance of losing a segment
-	HealResetProb    float64       // chance a connection crossing a partition is reset at heal
-	SlowMachineShare float64       // share of machines that are slow
-	SlowStall        time.Duration // a slow machine's mean stall
-	SlowStallEvery   time.Duration // and mean time between its stalls
-	SlowDiskShare    float64       // share of machines whose disk is slow
-	SlowDiskFactor   float64       // a slow disk's fsync latency, as a multiple of the others' (at least 1ms)
-	UDPBlockShare    float64       // share of links that drop every datagram while TCP flows (a firewall)
-	MildGray         bool          // only one or two of the gray kinds above were kept on ([gray-mild])
-	DiskStallShare   float64       // share of machines whose disk stalls now and then ([gray-disk-stalls])
-	DiskStallEvery   time.Duration // mean time between a stalling disk's stalls: 1/4 to 1x the fault phase
-	DiskStallMax     time.Duration // a stall's longest: the fault phase, at most 30s (each from a tenth of it, at most 100ms, log-uniform)
-
-	// Disk errors (Faults.DiskErrors).
-	FullEvery    time.Duration // mean time between disks filling up (0: never); a full disk stays full until the faults stop
-	SyncErrProb  float64       // chance an fsync with data to write fails with EIO
-	WriteErrProb float64       // chance a write fails with EIO
-	ReadErrProb  float64       // chance a read fails with EIO
-	// Directory operations, directory fsyncs and closes ([disk-meta-errors]).
-	MetaErrProb     float64 // chance a create, mkdir, link, rename, remove, stat or readdir fails with EIO
-	MetaNoSpaceProb float64 // chance a create, mkdir or link fails with ENOSPC with bytes free
-	DirSyncErrProb  float64 // chance a directory fsync with changes to make durable fails with EIO
-	CloseErrProb    float64 // chance a close fails with EIO (the file is closed anyway)
-	// How long a failing operation takes ([disk-error-latency]).
-	EIOLatency     time.Duration // an injected EIO: 1ms to 1s, log-uniform, per seed
-	NoSpaceLatency time.Duration // an ENOSPC: 10µs
-
-	// Mass restarts (Faults.MassRestart; [mass-restart]).
-	MassRestartEvery  time.Duration // mean time between mass restarts (0: none)
-	MassRestartShare  float64       // share of the crashable machines each takes down, 0.5 to 1
-	MassRestartSpread time.Duration // the window an event's crashes fall in: 0 (a power event) to 10s
-	MassRestartDown   time.Duration // mean time each machine an event takes stays down
-
-	// Silent corruption (Faults.Corrupt; [corrupt-class]).
-	CorruptEvery time.Duration // mean time between corruptions: 1/4 to 1x the fault phase
-
-	// Start is what clocks read at the start of the run: in half the seeds
-	// a random instant in 2030, in the other half just before a midnight,
-	// a month or a new year, so the boundary falls inside the run.
-	Start time.Time
-	// CrashLatency: with crashes on and fault points off, points still add
-	// latency (never failures), so crashes land between a request's steps.
-	CrashLatency bool
-
-	// GOMAXPROCS and NumCPU are what the machines' Worlds report
-	// (w.GOMAXPROCS, w.NumCPU): 1, 2, 4 or 8, and at least that.
-	GOMAXPROCS, NumCPU int
-}
-
-func (s Swarm) disk() simdisk.Options {
-	return simdisk.Options{Ordered: s.DiskOrdered, TornWriteProb: s.TornWriteProb, IOCrashProb: s.IOCrashProb, SyncLatency: s.SyncLatency, HoleProb: s.DiskHoleProb, UnorderedDirs: s.DiskUnorderedDirs,
-		SyncErrProb: s.SyncErrProb, WriteErrProb: s.WriteErrProb, ReadErrProb: s.ReadErrProb,
-		MetaErrProb: s.MetaErrProb, MetaNoSpaceProb: s.MetaNoSpaceProb, DirSyncErrProb: s.DirSyncErrProb, CloseErrProb: s.CloseErrProb,
-		EIOLatency: s.EIOLatency, NoSpaceLatency: s.NoSpaceLatency}
-}
-
-func (s Swarm) net() simnet.Options {
-	return simnet.Options{MinLatency: s.MinLatency, MeanLatency: s.MeanLatency, ResetProb: s.ResetProb, UDPLossProb: s.UDPLossProb, UDPDupProb: s.UDPDupProb,
-		Links:         simnet.LinkOptions{SlowShare: s.SlowLinkShare, SlowMean: s.SlowLinkMean, LossyShare: s.LossyLinkShare, LossProb: s.LinkLossProb, UDPBlockShare: s.UDPBlockShare},
-		HealResetProb: s.HealResetProb}
-}
-
-func (s Swarm) String() string {
-	return fmt.Sprintf("crash every ~%v (down ~%v), partition every ~%v (for ~%v, one-way %v), disk{ordered %v, torn %.2f, power-loss-in-io %.4f, holes %.2f, unordered dirs %v}, net{latency %v+%v, reset %.4f}",
-		s.CrashEvery, s.Downtime, s.PartitionEvery, s.PartitionFor, s.OneWay,
-		s.DiskOrdered, s.TornWriteProb, s.IOCrashProb, s.DiskHoleProb, s.DiskUnorderedDirs, s.MinLatency, s.MeanLatency, s.ResetProb) + s.sched() +
-		fmt.Sprintf(", pause every ~%v (for ~%v), udp{loss %.3f, dup %.3f}, outage every ~%v (for ~%v), start %s, crash latency %v",
-			s.PauseEvery, s.PauseFor, s.UDPLossProb, s.UDPDupProb, s.OutageEvery, s.OutageFor, s.Start.Format(time.RFC3339Nano), s.CrashLatency) +
-		fmt.Sprintf(", loss every ~%v, kills %.2f", s.LossEvery, s.KillShare) +
-		fmt.Sprintf(", gray{slow links %.2f (+%v), lossy links %.2f (%.3f), heal resets %.2f, slow machines %.2f (stall %v every %v), slow disks %.2f (x%.0f), udp blocked %.2f, mild %v, disk stalls %.2f every ~%v up to %v}",
-			s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb, s.HealResetProb, s.SlowMachineShare, s.SlowStall, s.SlowStallEvery, s.SlowDiskShare, s.SlowDiskFactor, s.UDPBlockShare, s.MildGray,
-			s.DiskStallShare, s.DiskStallEvery, s.DiskStallMax) +
-		fmt.Sprintf(", disk errors{full every ~%v, fsync %.3f, write %.4f, read %.4f, dir ops %.4f, no space %.4f, dir fsync %.3f, close %.4f, eio takes %v, enospc takes %v}",
-			s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb, s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb, s.EIOLatency, s.NoSpaceLatency) +
-		fmt.Sprintf(", mass restart every ~%v (share %.2f, spread %v, down ~%v)", s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown) +
-		fmt.Sprintf(", corrupt every ~%v", s.CorruptEvery) +
-		fmt.Sprintf(", GOMAXPROCS %d, NumCPU %d", s.GOMAXPROCS, s.NumCPU)
-}
-
-func (s Swarm) sched() string {
-	if s.PCTDepth == 0 {
-		return ", sched{uniform}"
-	}
-	return fmt.Sprintf(", sched{pct depth %d, horizon %d}", s.PCTDepth, s.PCTHorizon)
-}
-
-// sometimes returns v with probability 2/3 (swarm testing: whole fault
-// classes are off for some seeds).
-func sometimes[T any](r *rand.Rand, v T) T {
-	var zero T
-	if r.IntN(3) == 0 {
-		return zero
-	}
-	return v
-}
-
-func newSwarm(seed uint64, f Faults, runLen time.Duration) Swarm {
-	return newSwarmPhases(seed, f, runLen, 0)
-}
-
-// newSwarmPhases is newSwarm for a run with these phases: draws that
-// scale with the fault phase (disk stalls) take it from here.
-func newSwarmPhases(seed uint64, f Faults, fault, recovery time.Duration) Swarm {
-	runLen := fault + recovery
-	r := rand.New(rand.NewPCG(seed, 0x5a4f5a4f))
-	s := Swarm{MinLatency: 50 * time.Microsecond}
-	s.MeanLatency = time.Duration(100+r.IntN(2000)) * time.Microsecond
-	s.SyncLatency = time.Duration(r.IntN(2000)) * time.Microsecond
-	// Every draw happens whatever Faults says, so a seed means the same
-	// mix when fault classes are switched on or off.
-	crashEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	downtime := time.Duration(10+r.IntN(2000)) * time.Millisecond
-	partEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	partFor := time.Duration(10+r.IntN(3000)) * time.Millisecond
-	oneWay := r.IntN(2) == 0
-	ordered := r.IntN(2) == 0
-	torn := sometimes(r, r.Float64())
-	ioCrash := sometimes(r, float64(r.IntN(20))/10000)
-	reset := sometimes(r, float64(r.IntN(20))/10000)
-	spike := r.IntN(4) == 0
-	s.DiskOrdered = ordered
-	if f.Crash || f.Kill {
-		s.CrashEvery, s.Downtime = crashEvery, downtime
-	}
-	if f.Disk {
-		s.Downtime = downtime // also how long a power loss inside I/O keeps a machine down
-	}
-	if f.Partition {
-		s.PartitionEvery, s.PartitionFor, s.OneWay = partEvery, partFor, oneWay
-	}
-	if f.Disk {
-		s.TornWriteProb, s.IOCrashProb = torn, ioCrash
-	}
-	if f.Network {
-		s.ResetProb = reset
-		if spike {
-			s.MeanLatency *= 20
-		}
-	}
-	// Scheduling (not a fault class: on for every test). Drawn last, so
-	// adding it left every earlier knob's value unchanged for each seed.
-	// Half the seeds use PCT; its horizon is log-uniform over 100 to
-	// 100,000 steps, since a run's length isn't known in advance.
-	if r.IntN(2) == 0 {
-		s.PCTDepth = 1 + r.IntN(3)
-		s.PCTHorizon = uint64(math.Pow(10, 2+float64(3*r.Float64())))
-	}
-	// Pauses, drawn after everything above for the same reason. Lengths
-	// are log-uniform from 10ms (a GC pause) to 2s (a VM stall).
-	pauseEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	pauseFor := time.Duration(math.Pow(10, 1+float64(2.3*r.Float64()))) * time.Millisecond
-	if f.Pause {
-		s.PauseEvery, s.PauseFor = pauseEvery, pauseFor
-	}
-	// UDP faults (part of Network), drawn last for the same reason: loss
-	// up to 20%, duplication up to 5%.
-	udpLoss := sometimes(r, 0.2*r.Float64())
-	udpDup := sometimes(r, 0.05*r.Float64())
-	if f.Network {
-		s.UDPLossProb, s.UDPDupProb = udpLoss, udpDup
-	}
-	// Service outages, last again; lengths log-uniform from 10ms to 3s.
-	// (Fault points draw their own settings, from streams named after
-	// them.)
-	outageEvery := sometimes(r, time.Duration(500+r.IntN(4000))*time.Millisecond)
-	outageFor := time.Duration(math.Pow(10, 1+float64(2.5*r.Float64()))) * time.Millisecond
-	if f.Services {
-		s.OutageEvery, s.OutageFor = outageEvery, outageFor
-	}
-	// The start time, and crash latency, last again.
-	s.Start = drawStart(r, runLen)
-	crashLatency := r.IntN(3) != 0
-	if (f.Crash || f.Kill) && !f.Points {
-		s.CrashLatency = crashLatency
-	}
-	// Permanent losses, last: a mean of 1 to 6s between them (Harness.OnLoss
-	// bounds how many a test allows).
-	lossEvery := sometimes(r, time.Duration(1000+r.IntN(5000))*time.Millisecond)
-	if f.Loss {
-		s.LossEvery = lossEvery
-	}
-	// Gray failure, last again. Shares up to half the links and 40% of
-	// machines; slow links add 5ms to 300ms (log-uniform); lossy links lose
-	// 1% to 20% of segments; slow machines stall 2ms to 50ms every 10ms to
-	// 100ms; slow disks fsync 10x to 100x slower.
-	g := Swarm{
-		SlowLinkShare:    sometimes(r, 0.5*r.Float64()),
-		SlowLinkMean:     time.Duration(5*math.Pow(60, r.Float64())) * time.Millisecond,
-		LossyLinkShare:   sometimes(r, 0.5*r.Float64()),
-		LinkLossProb:     0.01 + float64(0.19*r.Float64()),
-		HealResetProb:    sometimes(r, r.Float64()),
-		SlowMachineShare: sometimes(r, 0.4*r.Float64()),
-		SlowStall:        time.Duration(2+r.IntN(48)) * time.Millisecond,
-		SlowStallEvery:   time.Duration(10+r.IntN(90)) * time.Millisecond,
-		SlowDiskShare:    sometimes(r, 0.4*r.Float64()),
-		SlowDiskFactor:   10 + float64(90*r.Float64()),
-	}
-	if f.Gray {
-		s.SlowLinkShare, s.SlowLinkMean, s.LossyLinkShare, s.LinkLossProb = g.SlowLinkShare, g.SlowLinkMean, g.LossyLinkShare, g.LinkLossProb
-		s.HealResetProb = g.HealResetProb
-		s.SlowMachineShare, s.SlowStall, s.SlowStallEvery = g.SlowMachineShare, g.SlowStall, g.SlowStallEvery
-		s.SlowDiskShare, s.SlowDiskFactor = g.SlowDiskShare, g.SlowDiskFactor
-	}
-	// Kills, last of all: with Crash as well, a quarter of the seeds kill
-	// every time, a quarter never, the rest a uniform share.
-	killShare := []float64{1, 0, r.Float64(), r.Float64()}[r.IntN(4)]
-	switch {
-	case f.Kill && f.Crash:
-		s.KillShare = killShare
-	case f.Kill:
-		s.KillShare = 1
-	}
-	// Disk errors, last again: a disk fills every 1 to 6s on average (and
-	// stays full), fsyncs with data to write fail up to 5% of the time,
-	// writes and reads up to 0.5%.
-	fullEvery := sometimes(r, time.Duration(1000+r.IntN(5000))*time.Millisecond)
-	syncErr := sometimes(r, 0.05*r.Float64())
-	writeErr := sometimes(r, 0.005*r.Float64())
-	readErr := sometimes(r, 0.005*r.Float64())
-	if f.DiskErrors {
-		s.FullEvery, s.SyncErrProb, s.WriteErrProb, s.ReadErrProb = fullEvery, syncErr, writeErr, readErr
-	}
-	// UDP blackholes (Gray), last again: in a quarter of the seeds up to
-	// 30% of links drop datagrams while TCP flows; lifted at recovery.
-	udpBlock := 0.0
-	if r.IntN(4) == 0 {
-		udpBlock = 0.3 * r.Float64()
-	}
-	if f.Gray {
-		s.UDPBlockShare = udpBlock
-	}
-	if !noMildGray {
-		s = mildGray(s, seed, f)
-	}
-	if !noDiskHoles {
-		s = diskHoles(s, seed, f)
-	}
-	if !noDiskDirs {
-		s = diskDirs(s, seed, f)
-	}
-	if !noMetaErrors {
-		s = metaErrors(s, seed, f)
-	}
-	if !noDiskStalls {
-		s = diskStalls(s, seed, f, fault)
-	}
-	if !noErrLatency {
-		s = errLatency(s, seed, f)
-	}
-	if !noCorrupt {
-		s = corruptions(s, seed, f, fault)
-	}
-	if !noMassRestart {
-		s = massRestart(s, seed, f)
-	}
-	s.GOMAXPROCS, s.NumCPU = drawProcs(seed)
-	return s
-}
-
 // drawProcs draws a seed's GOMAXPROCS and NumCPU, from a stream of their
 // own so every other draw stays what it was ([procs-drawn-per-seed]).
 func drawProcs(seed uint64) (procs, cpus int) {
 	r := rand.New(rand.NewPCG(seed, 0x70726f6373))
 	procs = 1 << r.IntN(4)
 	return procs, procs << r.IntN(2)
-}
-
-// noMassRestart skips massRestart's draws (tests of [mass-restart]
-// compare with it).
-var noMassRestart bool
-
-// massRestart draws the mass restarts: in two thirds of the seeds, one
-// every 2 to 8s on average; a quarter of them take every crashable
-// machine, the rest a share uniform in [0.5, 1); a quarter happen in an
-// instant (a power event), the rest spread over 10ms to 10s
-// (log-uniform); machines stay down 10ms to 3s on average (log-uniform).
-// It draws from a stream of its own, whatever Faults says, so every
-// other field is what the seed draws without it.
-func massRestart(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x6d617373)) // "mass"
-	every := sometimes(r, time.Duration(2000+r.IntN(6000))*time.Millisecond)
-	all := r.IntN(4) == 0
-	share := 0.5 + float64(0.5*r.Float64())
-	instant := r.IntN(4) == 0
-	spread := time.Duration(10 * math.Pow(1000, r.Float64()) * float64(time.Millisecond))
-	down := time.Duration(10 * math.Pow(300, r.Float64()) * float64(time.Millisecond))
-	if !f.MassRestart || every == 0 {
-		return s
-	}
-	if all {
-		share = 1
-	}
-	if instant {
-		spread = 0
-	}
-	s.MassRestartEvery, s.MassRestartShare, s.MassRestartSpread, s.MassRestartDown = every, share, spread, down
-	return s
-}
-
-// noDiskHoles skips diskHoles's draws (tests of [disk-holes] compare with it).
-var noDiskHoles bool
-
-// diskHoles draws the chance that a crash writes a file back out of order,
-// page by page (simfs's HoleProb): in two thirds of the seeds with disk
-// faults, uniform in [0, 1). It draws from a stream of its own, whatever
-// Faults says, so every other field is what the seed draws without it.
-func diskHoles(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x686f6c65)) // "hole"
-	p := sometimes(r, r.Float64())
-	if f.Disk {
-		s.DiskHoleProb = p
-	}
-	return s
-}
-
-// noDiskDirs skips diskDirs's draws (tests of [disk-dirs-unordered]
-// compare with it).
-var noDiskDirs bool
-
-// diskDirs draws whether a crash keeps directory changes per name rather
-// than as one journal (simfs's UnorderedDirs): in half the seeds with disk
-// faults whose disk isn't ordered. It draws from a stream of its own,
-// whatever Faults says, so every other field is what the seed draws
-// without it.
-func diskDirs(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x64697273)) // "dirs"
-	on := r.IntN(2) == 0
-	if f.Disk && !s.DiskOrdered {
-		s.DiskUnorderedDirs = on
-	}
-	return s
-}
-
-// noMetaErrors skips metaErrors's draws (tests of [disk-meta-errors]
-// compare with it).
-var noMetaErrors bool
-
-// metaErrors draws the error rates of directory operations, directory
-// fsyncs and closes: each in two thirds of the seeds, uniform up to its
-// cap. It draws from a stream of its own, whatever Faults says, so every
-// other field is what the seed draws without it.
-func metaErrors(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x6d657461)) // "meta"
-	meta := sometimes(r, 0.005*r.Float64())
-	noSpace := sometimes(r, 0.005*r.Float64())
-	dirSync := sometimes(r, 0.05*r.Float64())
-	closeErr := sometimes(r, 0.005*r.Float64())
-	if f.DiskErrors {
-		s.MetaErrProb, s.MetaNoSpaceProb, s.DirSyncErrProb, s.CloseErrProb = meta, noSpace, dirSync, closeErr
-	}
-	return s
-}
-
-// noCorrupt skips corruptions's draws (tests of [corrupt-class] compare
-// with it).
-var noCorrupt bool
-
-// corruptions draws how often files are silently corrupted: with Corrupt,
-// every 1/4 to 1x of the fault phase on average. It draws from a stream
-// of its own, whatever Faults says, so every other field is what the seed
-// draws without it.
-func corruptions(s Swarm, seed uint64, f Faults, fault time.Duration) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x63727074)) // "crpt"
-	every := time.Duration((0.25 + float64(0.75*r.Float64())) * float64(fault))
-	if f.Corrupt && fault > 0 {
-		s.CorruptEvery = every
-	}
-	return s
-}
-
-// noErrLatency skips errLatency's draws (tests of [disk-error-latency]
-// compare with it).
-var noErrLatency bool
-
-// errLatency draws how long failing disk operations take: with
-// DiskErrors, an EIO 1ms to 1s (log-uniform, per seed), an ENOSPC 10µs.
-// It draws from a stream of its own, whatever Faults says, so every other
-// field is what the seed draws without it.
-func errLatency(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x656c6174)) // "elat"
-	eio := time.Duration(math.Pow(1000, r.Float64()) * float64(time.Millisecond))
-	if f.DiskErrors {
-		s.EIOLatency, s.NoSpaceLatency = eio, 10*time.Microsecond
-	}
-	return s
-}
-
-// noDiskStalls skips diskStalls's draws (tests of [gray-disk-stalls]
-// compare with it).
-var noDiskStalls bool
-
-// diskStalls draws the disk stalls: in half the Gray seeds, a share of
-// the machines (a third of those seeds all of them, the rest uniform up
-// to all) has a disk that stalls every quarter to whole fault phase on
-// average, each stall up to the fault phase long (and at most 30s). It
-// draws from a stream of its own, whatever Faults says, so every other
-// field is what the seed draws without it.
-func diskStalls(s Swarm, seed uint64, f Faults, fault time.Duration) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x7374616c)) // "stal"
-	on := r.IntN(2) == 0
-	share := []float64{1, r.Float64(), r.Float64()}[r.IntN(3)]
-	every := time.Duration((0.25 + float64(0.75*r.Float64())) * float64(fault))
-	if f.Gray && on && fault > 0 {
-		s.DiskStallShare, s.DiskStallEvery, s.DiskStallMax = share, every, min(30*time.Second, fault)
-	}
-	return s
-}
-
-// noMildGray skips mildGray's draws (tests of [gray-mild] compare with it).
-var noMildGray bool
-
-// mildGray makes about a third of the Gray seeds mild: of the gray kinds
-// that are on (a share above zero), only one or two, picked at random,
-// stay on, so survivable gray failure is common (a test's checks that
-// hold only inside an envelope of gray failure need such seeds). It draws
-// from a stream of its own, whatever Faults says, so every other field is
-// what the seed draws without it.
-func mildGray(s Swarm, seed uint64, f Faults) Swarm {
-	r := rand.New(rand.NewPCG(seed, 0x6d696c64)) // "mild"
-	mild := r.IntN(3) == 0
-	keep := 1 + r.IntN(2)
-	kinds := []*float64{&s.SlowLinkShare, &s.LossyLinkShare, &s.HealResetProb, &s.SlowMachineShare, &s.SlowDiskShare, &s.UDPBlockShare}
-	order := r.Perm(len(kinds))
-	if !f.Gray || !mild {
-		return s
-	}
-	s.MildGray = true
-	for _, i := range order {
-		if *kinds[i] == 0 {
-			continue
-		}
-		if keep > 0 {
-			keep--
-			continue
-		}
-		*kinds[i] = 0
-	}
-	return s
 }
 
 // drawStart picks the start time: half the time anywhere in 2030, else
@@ -1740,9 +1313,12 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 
 // Result is one seed's run.
 type Result struct {
-	Seed        uint64
-	Err         error
-	Swarm       Swarm
+	Seed uint64
+	Err  error
+	// Faults are the enabled faults, each on or off in this run, with its
+	// settings; Settings the run's other settings.
+	Faults      []FaultState
+	Settings    Settings
 	Fingerprint uint64
 	Checkpoints []uint64
 	Steps       uint64
@@ -1767,12 +1343,13 @@ type Result struct {
 	// was first reached in the run, keyed by the state's hash.
 	FirstStates map[uint64]uint64
 	// FirstProgress is the step at which each progress quantity's
-	// high-water mark (Harness.Progress) first reached each level, keyed by
-	// name, NUL, level; ProgressMax is each quantity's highest value.
-	FirstProgress map[string]uint64
+	// high-water mark (Harness.Progress) first reached each level;
+	// ProgressMax is each quantity's highest value.
+	FirstProgress map[ProgressLevel]uint64
 	// Via is, for a run Explore forked, the feature it was forked to go on
-	// from ("m:" a marker, "o:" an order, "p:" a pair, "s:" a state, "g:" a
-	// progress level); empty for a fresh seed or a sweep's run.
+	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
+	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
+	// for a fresh seed or a sweep's run.
 	Via         string
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the nemesis injected (a fault
@@ -1791,8 +1368,8 @@ type Result struct {
 }
 
 // FaultEvent is one fault the nemesis injected: its number N (as
-// Path.Drop counts), its class ("crash", "partition", ..., "strike"), and
-// when, from the fault phase's start.
+// Path.Drop counts), its class (the fault's name, or "strike"), and when,
+// from the fault phase's start.
 type FaultEvent struct {
 	N     int
 	Class string
@@ -1820,18 +1397,34 @@ func runSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format
 func runPath(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
 	seed := path.Seed
 	opts.defaults()
-	swarm := newSwarmPhases(seed, opts.Faults, opts.FaultPhase, opts.RecoveryPhase)
+	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
 	if !opts.Start.IsZero() {
-		swarm.Start = opts.Start
+		settings.Start = opts.Start
 	}
-	h := &Harness{opts: opts, swarm: swarm, cover: map[string]int{}, seed: seed, path: path}
+	h := &Harness{opts: opts, settings: settings, cover: map[string]int{}, seed: seed, path: path, maxDown: -1, maxCut: -1}
+	if n, ok := opts.Faults.MaxDown(); ok {
+		h.maxDown = max(n, 0)
+	}
+	if n, ok := opts.Faults.MaxCut(); ok {
+		h.maxCut = max(n, 0)
+	}
 	hooks := &devenv.Hooks{
 		Mark:   func(marker string) { h.Sometimes(marker) },
-		Faults: faultSet(opts.Faults),
-		PowerLoss: func(sm *sched.Machine) {
-			if m := h.machineOf(sm); m != nil {
-				h.restartAfterPowerLoss(m)
+		Spared: func(name string) bool { return h.spared[name] },
+		PowerLoss: func(sm *sched.Machine, fault string) bool {
+			m := h.machineOf(sm)
+			if m == nil {
+				return true
 			}
+			if !h.mayGoDown(m) {
+				h.Logf("nemesis: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
+				return false
+			}
+			h.cause = &cause{fault: fault}
+			h.tag(m.Name())
+			h.cause = nil
+			h.restartAfterPowerLoss(m)
+			return true
 		},
 	}
 	var newNet func(env *devenv.NetEnv) device.Network
@@ -1845,12 +1438,14 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		Logf:        logf,
 		MaxTime:     opts.FaultPhase + opts.RecoveryPhase + time.Hour,
 		MaxSteps:    opts.MaxSteps,
-		Net:         swarm.net(),
-		PCTDepth:    swarm.PCTDepth,
-		PCTHorizon:  swarm.PCTHorizon,
-		Start:       swarm.Start,
-		Procs:       swarm.GOMAXPROCS,
-		CPUs:        swarm.NumCPU,
+		Net:         settings.net(),
+		Faults:      opts.Faults,
+		FaultRun:    fault.Run{FaultPhase: opts.FaultPhase},
+		PCTDepth:    settings.PCTDepth,
+		PCTHorizon:  settings.PCTHorizon,
+		Start:       settings.Start,
+		Procs:       settings.GOMAXPROCS,
+		CPUs:        settings.NumCPU,
 		Forks:       path.schedForks(),
 		Pairs:       opts.recordPairs,
 		RecordSteps: opts.recordSteps,
@@ -1872,9 +1467,9 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 				for lv > h.progressTop[i] {
 					h.progressTop[i]++
 					if h.firstProgress == nil {
-						h.firstProgress = map[string]uint64{}
+						h.firstProgress = map[ProgressLevel]uint64{}
 					}
-					h.firstProgress[p.name+"\x00"+strconv.Itoa(h.progressTop[i])] = h.sim.S.Steps()
+					h.firstProgress[ProgressLevel{p.name, h.progressTop[i]}] = h.sim.S.Steps()
 				}
 				if v > h.progressMax[p.name] {
 					if h.progressMax == nil {
@@ -1905,17 +1500,32 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	// Fault-point firings count as coverage, but aren't markers: they
 	// look rare (the swarm turns points off) and forking from them rarely
 	// leads anywhere; exploration guides on the test's own Sometimes.
-	h.points = newRegistry(seed, opts, swarm, func(name string) { h.cover[name]++ }, h.Logf)
+	h.faults = h.sim.Faults
+	if l, ok := h.sim.Net.(interface {
+		Latency() (time.Duration, time.Duration)
+	}); ok {
+		h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
+	}
+	h.faults.Fire = func(c *faultrun.Call) { h.cover[c.Marker]++ }
+	for _, p := range h.faults.Resolved.Problems {
+		h.Fail(errors.New("dsttest: Options.Faults: " + p))
+	}
+	h.points = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
 	h.points.NewRand = h.sim.S.Rand // per-call decisions fork with the run
 	h.sim.S.Points = h.points
 	h.sim.S.OnPanic = h.panicked
 	h.test = h.sim.Machine("test")
 	r := h.sim.RunOn(h.test, func(w *dst.World) {
-		setup(h)
+		// Faulty before setup runs: a goroutine setup starts (h.Go, a
+		// machine's) may run before setup returns, and must find the
+		// phase its loop waits for ([workload-never-sees-setup]). The
+		// faults themselves start when setup returns.
 		h.phase = Faulty
+		setup(h)
 		h.points.SetActive(true)
 		h.nemesis(w)
 		h.points.SetActive(false) // and every outage with it
+		h.faults.Active = false   // no per-call fault fires from now on
 		h.phase = Recovery
 		h.sim.Net.StopFaults() // first, so the last heal resets nothing
 		h.Heal()
@@ -1941,7 +1551,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			}
 		}
 	})
-	return Result{Seed: seed, Err: r.Err, Swarm: swarm, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
+	return Result{Seed: seed, Err: r.Err, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
@@ -2051,469 +1661,6 @@ func (h *Harness) unfinished(w *dst.World) error {
 		}
 	}
 	return e
-}
-
-// strikePoll bounds how soon after a fork that strikes its fault comes
-// (uniform in [0, strikePoll)).
-const strikePoll = 10 * time.Millisecond
-
-// nemesis injects faults until the fault phase ends.
-func (h *Harness) nemesis(w *dst.World) {
-	end := w.Now().Add(h.opts.FaultPhase)
-	r := h.sim.S.Rand("nemesis")
-	sw := h.swarm
-	exp := func(mean time.Duration) time.Duration {
-		return time.Duration(r.ExpFloat64() * float64(mean))
-	}
-	// Classes added later draw from their own streams, so turning them on
-	// leaves the crash and partition schedule of each seed as it was.
-	rp, ro, rl, rk := h.sim.S.Rand("nemesis/pause"), h.sim.S.Rand("nemesis/outage"), h.sim.S.Rand("nemesis/loss"), h.sim.S.Rand("nemesis/kill")
-	expFrom := func(rr *rand.Rand, mean time.Duration) time.Duration {
-		return time.Duration(rr.ExpFloat64() * float64(mean))
-	}
-	type event struct {
-		at time.Time
-		fn func()
-	}
-	var events []event
-	schedule := func(after time.Duration, fn func()) {
-		events = append(events, event{w.Now().Add(after), fn})
-	}
-	// Fault events ([fault-event-drop]): each fault class's turn, and each
-	// strike, is numbered in firing order, whether it finds a target or
-	// not. A dropped one keeps its turn (the nemesis wakes as it would),
-	// makes the draws it would, and schedules its follow-ups as turns that
-	// do nothing (a partition's heal excepted: it ends every partition, as
-	// it would have); only its effect is left out.
-	start := w.Now()
-	drops := map[int]bool{}
-	for _, n := range h.path.Drop {
-		drops[n] = true
-	}
-	fire := func(class string) (drop bool) {
-		h.faultsFired++
-		n := h.faultsFired
-		if drops[n] {
-			h.Logf("nemesis: fault event %d at %v: %s, dropped", n, w.Now().Sub(start), class)
-			return true
-		}
-		h.Logf("nemesis: fault event %d at %v: %s", n, w.Now().Sub(start), class)
-		return false
-	}
-	done := func(class string) {
-		h.faultsDone = append(h.faultsDone, FaultEvent{N: h.faultsFired, Class: class, At: w.Now().Sub(start)})
-	}
-	nothing := func() {}
-	var crash, partition, pause, outage, loss, fill, mass func()
-	// massDown: down from a mass restart, and no ordinary crash since;
-	// ordinary crashes treat such a machine as up (it would be without
-	// mass restarts), so they pick, and draw, as they would without them.
-	massDown := map[*Machine]bool{}
-	rm := h.sim.S.Rand("nemesis/mass")
-	rf := h.sim.S.Rand("nemesis/full")
-	filled := map[device.Disk]bool{}
-	unfilled := func(m *Machine) []int { // the disks that can fill and haven't, by index
-		var out []int
-		for i, d := range m.m.Disks {
-			if _, ok := d.(device.Filler); ok && !filled[d] {
-				out = append(out, i)
-			}
-		}
-		return out
-	}
-	fill = func() {
-		drop := fire("disk fill")
-		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || len(unfilled(m)) == 0 })
-		if len(cands) > 0 {
-			m := cands[rf.IntN(len(cands))]
-			disks := unfilled(m)
-			i := disks[0]
-			if len(m.m.Disks) > 1 { // a draw only for machines with mounts: others keep their seeds
-				i = disks[rf.IntN(len(disks))]
-			}
-			if d := m.m.Disks[i]; !drop {
-				h.Logf("nemesis: the disk of %s fills up%s", m.Name(), mountNote(m.m.Dirs[i]))
-				h.Sometimes("a disk filled up")
-				d.(device.Filler).Fill()
-				filled[d] = true
-				done("disk fill")
-			}
-		}
-		schedule(expFrom(rf, sw.FullEvery), fill)
-	}
-	lossOne := func(rl *rand.Rand, drop bool, class string) {
-		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash || !h.canLose(m) })
-		if len(cands) > 0 {
-			m := cands[rl.IntN(len(cands))]
-			if drop {
-				return
-			}
-			done(class)
-			h.Logf("nemesis: lose %s for good", m.Name())
-			m.Lose()
-			h.lost(m)
-			h.Sometimes("fault: a machine was lost for good")
-		}
-	}
-	loss = func() {
-		lossOne(rl, fire("loss"), "loss")
-		schedule(expFrom(rl, sw.LossEvery), loss)
-	}
-	outage = func() {
-		drop := fire("outage")
-		if svcs := h.points.Services(); len(svcs) > 0 {
-			svc := svcs[ro.IntN(len(svcs))]
-			if drop {
-				schedule(expFrom(ro, sw.OutageFor), nothing)
-				schedule(expFrom(ro, sw.OutageEvery), outage)
-				return
-			}
-			done("outage")
-			h.Logf("nemesis: outage of %s", svc)
-			h.Sometimes("service outage")
-			h.points.SetDown(svc, true)
-			schedule(expFrom(ro, sw.OutageFor), func() {
-				h.Logf("nemesis: %s is back", svc)
-				h.points.SetDown(svc, false)
-			})
-		}
-		schedule(expFrom(ro, sw.OutageEvery), outage)
-	}
-	// crashOne, partitionOne and pauseOne inject one fault, drawing from
-	// rr (and rkk); the recurring classes call them with their own streams
-	// and reschedule, a strike calls them once.
-	crashOne := func(rr, rkk *rand.Rand, drop bool, class string) {
-		alive := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() && !massDown[m] || m.lost || m.neverCrash })
-		if len(alive) > 0 {
-			m := alive[rr.IntN(len(alive))]
-			kill := sw.KillShare > 0 && rkk.Float64() < sw.KillShare
-			if drop {
-				schedule(expFrom(rr, sw.Downtime), nothing)
-				return
-			}
-			done(class)
-			delete(massDown, m) // this crash's restart owns it now
-			if kill {
-				h.Logf("nemesis: kill %s", m.Name())
-				m.Kill()
-			} else {
-				h.Logf("nemesis: crash %s", m.Name())
-				m.Crash()
-			}
-			h.Sometimes("fault: a machine crashed")
-			schedule(expFrom(rr, sw.Downtime), func() {
-				h.Logf("nemesis: restart %s", m.Name())
-				m.Restart()
-			})
-		}
-	}
-	crash = func() {
-		crashOne(r, rk, fire("crash"), "crash")
-		schedule(exp(sw.CrashEvery), crash)
-	}
-	mass = func() {
-		drop := fire("mass restart")
-		cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
-		n := int(math.Ceil(sw.MassRestartShare * float64(len(cands))))
-		kill := sw.KillShare > 0 && rm.Float64() < sw.KillShare
-		offsets := make([]time.Duration, len(cands))
-		for i := range offsets {
-			offsets[i] = time.Duration(rm.Float64() * float64(sw.MassRestartSpread))
-		}
-		picked := rm.Perm(len(cands))[:n]
-		// An event that wouldn't finish in the fault phase is skipped.
-		if n > 0 && !w.Now().Add(sw.MassRestartSpread).After(end) {
-			kind := "power loss"
-			if kill {
-				kind = "kills"
-			}
-			if !drop {
-				done("mass restart")
-				h.Logf("nemesis: mass restart (%d of %d within %v, %s)", n, len(cands), sw.MassRestartSpread, kind)
-				h.Sometimes("mass restart")
-			}
-			for _, i := range picked {
-				m := cands[i]
-				schedule(offsets[i], func() {
-					if m.Dead() || m.lost {
-						return // down already: it counts
-					}
-					if drop {
-						schedule(expFrom(rm, sw.MassRestartDown), nothing)
-						return
-					}
-					massDown[m] = true
-					if kill {
-						h.Logf("nemesis: mass: kill %s", m.Name())
-						m.Kill()
-					} else {
-						h.Logf("nemesis: mass: crash %s", m.Name())
-						m.Crash()
-					}
-					schedule(expFrom(rm, sw.MassRestartDown), func() {
-						if massDown[m] { // else an ordinary crash's restart owns it
-							delete(massDown, m)
-							h.Logf("nemesis: mass: restart %s", m.Name())
-							m.Restart()
-						}
-					})
-				})
-			}
-		}
-		schedule(expFrom(rm, sw.MassRestartEvery), mass)
-	}
-	partitionOne := func(r *rand.Rand, drop bool, class string) {
-		names := []string{"test"}
-		for _, m := range h.machines {
-			names = append(names, m.Name())
-		}
-		r.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
-		k := 1 + r.IntN(len(names)-1)
-		a, b := names[:k], names[k:]
-		oneWay := sw.OneWay && r.IntN(2) == 0
-		if drop {
-			// The heal stays: it ends every partition then, as it would have.
-			schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
-			return
-		}
-		done(class)
-		if oneWay {
-			h.Sometimes("network partitioned one way")
-			for _, x := range a {
-				for _, y := range b {
-					h.block(x, y)
-				}
-			}
-		} else {
-			h.Partition(a, b)
-		}
-		h.Sometimes("fault: the network partitioned")
-		schedule(expFrom(r, sw.PartitionFor), func() { h.Heal() })
-	}
-	partition = func() {
-		partitionOne(r, fire("partition"), "partition")
-		schedule(exp(sw.PartitionEvery), partition)
-	}
-	pauseOne := func(rp *rand.Rand, drop bool, class string) {
-		up := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.Dead() || m.Paused() })
-		if len(up) > 0 {
-			m := up[rp.IntN(len(up))]
-			if drop {
-				schedule(expFrom(rp, sw.PauseFor), nothing)
-				return
-			}
-			done(class)
-			h.Logf("nemesis: pause %s", m.Name())
-			m.Pause()
-			h.Sometimes("fault: a machine paused")
-			schedule(expFrom(rp, sw.PauseFor), func() {
-				h.Logf("nemesis: resume %s", m.Name())
-				m.Resume()
-			})
-		}
-	}
-	pause = func() {
-		pauseOne(rp, fire("pause"), "pause")
-		schedule(expFrom(rp, sw.PauseEvery), pause)
-	}
-	// A strike (Fork.Strike): one fault of a class the seed has on, just
-	// after its fork, from its own stream.
-	var rs *rand.Rand
-	strike := func() {
-		drop := fire("strike")
-		var kinds []func()
-		if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-			kinds = append(kinds, func() { crashOne(rs, rs, drop, "strike") })
-		}
-		if sw.PartitionEvery > 0 && len(h.machines) > 0 {
-			kinds = append(kinds, func() { partitionOne(rs, drop, "strike") })
-		}
-		if sw.PauseEvery > 0 && len(h.machines) > 0 {
-			kinds = append(kinds, func() { pauseOne(rs, drop, "strike") })
-		}
-		if sw.LossEvery > 0 && h.canLose != nil {
-			kinds = append(kinds, func() { lossOne(rs, drop, "strike") })
-		}
-		if len(kinds) == 0 {
-			return
-		}
-		if rs == nil {
-			rs = h.sim.S.Rand("nemesis/strike")
-		}
-		if !drop {
-			h.Sometimes("a fork struck")
-		}
-		kinds[rs.IntN(len(kinds))]()
-	}
-	// A fork that strikes wakes the nemesis (Interrupt), which schedules
-	// the strike a moment later. Until then the nemesis does exactly what
-	// it does without strikes: a strike fork's prefix is its parent's run
-	// ([fork-strike-prefix]).
-	// The nemesis runs in the runner's own task, which then sleeps
-	// through the recovery phase: a strike fork applied after the fault
-	// phase must not wake it (no strike there, and the recovery phase
-	// keeps its length).
-	woke := false
-	if slices.ContainsFunc(h.path.Forks, func(f Fork) bool { return f.Strike }) {
-		me := h.sim.S.Current()
-		h.sim.S.OnFork = func(n int) {
-			if h.path.Forks[n-1].Strike {
-				woke = true
-				h.sim.S.Interrupt(me)
-			}
-		}
-		defer func() { h.sim.S.OnFork = nil }()
-	}
-	struck := 0 // forks applied that the nemesis has handled
-	if sw.CrashEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-		schedule(exp(sw.CrashEvery), crash)
-	}
-	if sw.PartitionEvery > 0 && len(h.machines) > 0 {
-		schedule(exp(sw.PartitionEvery), partition)
-	}
-	if sw.PauseEvery > 0 && len(h.machines) > 0 {
-		schedule(expFrom(rp, sw.PauseEvery), pause)
-	}
-	if sw.OutageEvery > 0 { // after pauses, for the same reason
-		schedule(expFrom(ro, sw.OutageEvery), outage)
-	}
-	// Slow machines stall for short spells (a starved CPU), each on its own
-	// rhythm, from their own stream.
-	if sw.SlowMachineShare > 0 {
-		rs := h.sim.S.Rand("nemesis/slow")
-		for _, m := range h.machines {
-			if !m.slow {
-				continue
-			}
-			var stall func()
-			stall = func() {
-				drop := fire("slow machine stall")
-				if !m.Dead() && !m.Paused() {
-					if drop {
-						schedule(expFrom(rs, sw.SlowStall), nothing)
-					} else {
-						done("slow machine stall")
-						h.Sometimes("a slow machine stalled")
-						m.m.Pause()
-						schedule(expFrom(rs, sw.SlowStall), func() {
-							if !m.lost {
-								m.m.Resume()
-							}
-						})
-					}
-				}
-				schedule(expFrom(rs, sw.SlowStallEvery), stall)
-			}
-			schedule(expFrom(rs, sw.SlowStallEvery), stall)
-		}
-	}
-	if sw.FullEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-		schedule(expFrom(rf, sw.FullEvery), fill)
-	}
-	// Silent corruption ([corrupt-class]): a crashable machine's disk, from
-	// a stream of its own.
-	if sw.CorruptEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-		rc := h.sim.S.Rand("nemesis/corrupt")
-		var corrupt func()
-		corrupt = func() {
-			drop := fire("corruption")
-			cands := slices.DeleteFunc(slices.Clone(h.machines), func(m *Machine) bool { return m.lost || m.neverCrash })
-			if len(cands) > 0 {
-				m := cands[rc.IntN(len(cands))]
-				d, _ := m.m.Disks[rc.IntN(len(m.m.Disks))].(device.Corrupter)
-				// A dropped corruption skips the disk's own draws for it:
-				// what it would damage depends on the disk's contents.
-				if drop || d == nil {
-				} else if c, ok := d.Corrupt(); ok {
-					done("corruption")
-					h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
-					h.Sometimes("fault: silent corruption (" + c.Kind + ")")
-					if h.onCorrupt != nil {
-						h.onCorrupt(m, Corruption{File: c.File, Kind: c.Kind, Off: c.Off, From: c.From, Size: c.Size})
-					}
-				}
-			}
-			schedule(expFrom(rc, sw.CorruptEvery), corrupt)
-		}
-		schedule(expFrom(rc, sw.CorruptEvery), corrupt)
-	}
-	// Stalling disks stop answering now and then ([gray-disk-stalls]),
-	// each on its own rhythm, from their own stream; a stall ends by the
-	// end of the fault phase.
-	if sw.DiskStallShare > 0 {
-		rd := h.sim.S.Rand("nemesis/diskstall")
-		for _, m := range h.machines {
-			for i, d := range m.m.Disks { // each disk on its own ([mounts])
-				disk, ok := d.(device.Staller)
-				if !ok {
-					continue // it can't stall
-				}
-				if rd.Float64() >= sw.DiskStallShare {
-					continue
-				}
-				dir := m.m.Dirs[i]
-				var stall func()
-				stall = func() {
-					drop := fire("disk stall")
-					if !m.Dead() && !m.lost {
-						lo := min(100*time.Millisecond, sw.DiskStallMax/10)
-						d := time.Duration(float64(lo) * math.Pow(float64(sw.DiskStallMax)/float64(lo), rd.Float64()))
-						d = min(d, end.Sub(w.Now()))
-						if d > 0 && !drop {
-							done("disk stall")
-							h.Logf("nemesis: the disk of %s%s stalls for %v", m.Name(), mountNote(dir), d)
-							h.Sometimes("a disk stalled")
-							disk.Stall(d)
-						}
-					}
-					schedule(expFrom(rd, sw.DiskStallEvery), stall)
-				}
-				schedule(expFrom(rd, sw.DiskStallEvery), stall)
-			}
-		}
-	}
-	if sw.MassRestartEvery > 0 && slices.ContainsFunc(h.machines, func(m *Machine) bool { return !m.neverCrash }) {
-		schedule(expFrom(rm, sw.MassRestartEvery), mass)
-	}
-	if sw.LossEvery > 0 {
-		if h.canLose == nil {
-			h.Fail(errors.New("dsttest: Faults.Loss is on but the test never called OnLoss to say which machines a loss may take"))
-			return
-		}
-		schedule(expFrom(rl, sw.LossEvery), loss)
-	}
-	for {
-		next := end
-		i := -1
-		for j, e := range events {
-			if e.at.Before(next) {
-				next, i = e.at, j
-			}
-		}
-		if d := next.Sub(w.Now()); d > 0 {
-			w.Sleep(d)
-		}
-		if woke {
-			// Woken by a fork that strikes: schedule each new strike a
-			// moment later, then plan again.
-			woke = false
-			for n := h.sim.S.ForksApplied(); struck < n; struck++ {
-				if h.path.Forks[struck].Strike {
-					if rs == nil {
-						rs = h.sim.S.Rand("nemesis/strike")
-					}
-					schedule(time.Duration(rs.Int64N(int64(strikePoll))), strike)
-				}
-			}
-			continue
-		}
-		if i < 0 {
-			return
-		}
-		fn := events[i].fn
-		events = slices.Delete(events, i, i+1)
-		fn()
-	}
 }
 
 // InvariantError is a broken Always invariant.
@@ -2972,7 +2119,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		if len(r.Path.Forks) > 0 && r.Forked < len(r.Path.Forks) {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.Forked, len(r.Path.Forks))
 		}
-		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %v%s%s", r.Seed, outcome(r), r.SimTime, r.Steps, r.Swarm, deviceList(r.Devices), featureList(r.Features))
+		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s", r.Seed, outcome(r), r.SimTime, r.Steps, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features))
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
@@ -2986,11 +2133,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		replayCorpus(t, t.Name(), opts, setup, *flagSave)
 	}
 	var rep Report
-	if opts.Explore > 0 || *flagExplore > 0 {
-		rep = Explore(opts, setup)
-	} else {
-		rep = Sweep(opts, setup)
-	}
+	rep = sweepOrExplore(opts, setup)
 	if *flagSave {
 		saveFailures(t, t.Name(), opts, rep)
 	}
@@ -3014,19 +2157,18 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
+	if line := statesLine(rep); line != "" {
+		t.Logf("%s", line)
+	}
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
-	}
-	name := t.Name()
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
 	}
 	for i, r := range rep.Failed {
 		if i == 3 && !opts.KeepGoing {
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
 			break
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %v%s%s\ntrace: %016x\nreplay: go test -run '^%s$' %s -dst.v", r.Seed, r.Err, r.Swarm, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, name, r.Path.flag())
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s", r.Seed, r.Err, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path))
 	}
 	for _, d := range rep.Nondeterministic {
 		t.Error(d)
@@ -3045,17 +2187,21 @@ func IsDeadlock(err error) bool {
 	return errors.As(err, &d) || (errors.As(err, &s) && len(s.Stuck) > 0)
 }
 
-// newRegistry builds a seed's fault-point registry. With Faults.Points
-// off, every point is quiet (service outages still fail them).
-func newRegistry(seed uint64, opts Options, swarm Swarm, cover func(string), logf func(string, ...any)) *points.Registry {
+// newRegistry builds a seed's fault-point registry. With fault.Points not
+// enabled, every point is quiet (service outages still fail them), unless
+// points.latency is on: then points add latency and never fail, so
+// crashes land between a request's steps.
+func newRegistry(seed uint64, opts Options, run *faultrun.Run, cover func(string), logf func(string, ...any)) *points.Registry {
 	ov := map[string]points.Config{}
 	for prefix, p := range opts.Points {
 		ov[prefix] = points.Config(p)
 	}
 	slowOnly := false
-	if !opts.Faults.Points {
-		if swarm.CrashLatency {
-			slowOnly, ov = true, nil // latency only, as when fault points are off: no overrides
+	if !opts.Faults.Enables(fault.Points) {
+		// E1: points are the registry's until stage 2, which makes them
+		// faults of their own and removes this name.
+		if run.Call(faults.PointsLatency.Name()) != nil {
+			slowOnly, ov = true, nil // latency only: no overrides
 		} else {
 			ov = map[string]points.Config{"": {}}
 		}
@@ -3064,4 +2210,17 @@ func newRegistry(seed uint64, opts Options, swarm Swarm, cover func(string), log
 	r.SlowOnly = slowOnly
 	r.Cover, r.Logf = cover, logf
 	return r
+}
+
+// faultStates are the run's enabled faults, on or off.
+func faultStates(run *faultrun.Run) []FaultState {
+	var out []FaultState
+	for _, e := range run.Entries {
+		st := FaultState{Name: e.Fault.Name(), On: e.Inj != nil}
+		if st.On {
+			st.Settings = e.Inj.Summary()
+		}
+		out = append(out, st)
+	}
+	return out
 }

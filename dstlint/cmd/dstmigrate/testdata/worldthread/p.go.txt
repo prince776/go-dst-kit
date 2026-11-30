@@ -92,3 +92,37 @@ func logEvery(d time.Duration) { time.Sleep(d) }
 
 // run starts a -world-param function: the World argument isn't copied.
 func (s *Server) run() { go logEvery(s.timeout) }
+
+// Settings is followed by a commented type: the World field added to it
+// must stay inside it, with the comment after it.
+type Settings struct {
+	Retries int
+}
+
+// State is a breaker's state.
+type State int
+
+// Probe waits, so it needs the Settings' World.
+func Probe(s *Settings) State {
+	time.Sleep(time.Duration(s.Retries) * time.Millisecond)
+	return State(s.Retries)
+}
+
+// Client is a -world type (Client=$.w) without the field its template
+// names: the migration adds it.
+type Client struct {
+	addr string
+}
+
+// Ping waits on the Client's World.
+func (c *Client) Ping() { time.Sleep(time.Millisecond) }
+
+// OpenClient has a World at hand (its Options'): the literal gets it.
+func OpenClient(opts *Options, addr string) *Client {
+	return &Client{
+		addr: addr,
+	}
+}
+
+// NewClient has none: the literal is reported.
+func NewClient(addr string) *Client { return &Client{addr: addr} }

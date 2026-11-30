@@ -41,10 +41,27 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [since-is-monotonic] In a simulation whose clocks may be stepped
+//     (clock.step), Now jumps with each step, but Since and Until of a
+//     time from the machine's own Now, a context's deadline and a
+//     connection's, follow its local clock as if no step happened; a time
+//     without its era (t.UTC(), parsed, another machine's) is measured on
+//     the wall clock, as Go does for a time without a monotonic reading.
+//     With no clock-stepping fault on, times are in time.UTC and every
+//     run is what it was.
 //   - [select-picks-ready] Select runs exactly one case, preferring ready
 //     ones. A ready case is chosen at random among the ready ones; with
 //     none ready it runs Default if there is one, else waits for the first
 //     to become ready.
+//   - [nil-case-is-empty] A Select case with a nil body (OnRecv, OnSend,
+//     OnDone, Default) is an empty one, as `case <-c:` is: it receives
+//     (or sends), runs nothing, and the select returns, in both Worlds
+//     and through Select, Select2 and Select3.
+//   - [nil-func-panics] In a simulation, a nil function given to Go,
+//     GoNamed, AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call, naming the API, rather than
+//     later in a goroutine of its own; Once.Do, OnceFunc, OnceValue and
+//     OnceValues do in both Worlds. (dsttest's Machine, Go, Always and
+//     Final do too; its optional hooks take nil as none.)
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
 //   - [raw-is-the-channel] In the real World, Chan.Raw is the native
@@ -112,27 +129,32 @@ type World struct {
 }
 
 func init() {
-	worldhook.SetCurrentReal = func(w any) { currentReal = w.(*World) }
+	worldhook.RealDefault = func() any { return currentReal }
+	worldhook.OSFS = func(dir string) any { return newOSFS(dir) }
+	worldhook.OSNetwork = func() any { return osNetwork{} }
 	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
-	worldhook.NewWorld = func(sp worldhook.Spec) any {
-		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
-		w.cpus = max(sp.CPUs, w.procs)
-		if w.s != nil {
-			w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
-		} else {
-			w.rnd = realRand{}
-		}
-		if sp.FS != nil {
-			w.fs = sp.FS.(FS)
-		}
-		if sp.Net != nil {
-			w.net = sp.Net.(Net)
-		}
-		if sp.Machine != nil {
-			sp.Machine.World = w
-		}
-		return w
+	worldhook.NewWorld = func(sp worldhook.Spec) any { return newWorld(sp) }
+}
+
+// newWorld is the World sp describes.
+func newWorld(sp worldhook.Spec) *World {
+	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
+	w.cpus = max(sp.CPUs, w.procs)
+	if w.s != nil {
+		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
+	} else {
+		w.rnd = realRand{}
 	}
+	if sp.FS != nil {
+		w.fs = sp.FS.(FS)
+	}
+	if sp.Net != nil {
+		w.net = sp.Net.(Net)
+	}
+	if sp.Machine != nil {
+		sp.Machine.World = w
+	}
+	return w
 }
 
 // Current returns the World of the calling goroutine, for code that no
@@ -148,15 +170,18 @@ func init() {
 // clock, and nothing reports it. The determinism check is the backstop:
 // a seed whose runs differ because of it is reported as
 // nondeterministic. Outside a simulation the World Current returns is
-// realworld.Default(), with the os filesystem and network, when the
-// program links the realworld package; without it, a real World with no
-// filesystem or network.
+// the real World, with the os filesystem and network, whether or not the
+// program links the realworld package (realworld.Default() is this
+// World).
 //
 // Verified:
 //   - [current-is-the-callers] A goroutine a simulated World started gets
 //     its own machine's World (even with other machines and other
 //     simulations running at once); a goroutine no World started gets the
 //     real World.
+//   - [real-without-realworld] In a program that never links realworld,
+//     Current() and Or(nil) outside a simulation are the real World all
+//     the same: its filesystem and network are the os and net packages'.
 func Current() *World {
 	if t := sched.CurrentTask(); t != nil {
 		if w, ok := t.Machine.World.(*World); ok {
@@ -199,10 +224,10 @@ func Or(w *World) *World {
 	return currentReal
 }
 
-// currentReal is Current's real World: realworld.Default() once the
-// realworld package is linked in (its init sets it, before any goroutine
-// runs), else a real World with no filesystem or network.
-var currentReal = &World{rnd: realRand{}}
+// currentReal is Current's real World, and realworld.Default(): the os
+// filesystem (no root) and network, whatever the program links, made
+// when dst is initialized (before any package that imports it).
+var currentReal = newWorld(worldhook.Spec{FS: newOSFS(""), Net: osNetwork{}, OSNet: true})
 
 // Simulated reports whether w is a simulated World.
 func (w *World) Simulated() bool { return w.s != nil }
@@ -213,6 +238,7 @@ func (w *World) Go(fn func()) {
 		go fn()
 		return
 	}
+	nilFunc(fn == nil, "World.Go")
 	w.GoNamed(funcName(fn), fn)
 }
 
@@ -223,9 +249,21 @@ func (w *World) GoNamed(name string, fn func()) {
 		go fn()
 		return
 	}
+	nilFunc(fn == nil, "World.GoNamed")
 	w.s.Current()
 	w.s.Spawn(w.m, name, fn)
 	w.s.Yield()
+}
+
+// nilFunc panics, in the caller, for a nil function given to api: where
+// the real World would fail (a `go` of nil panics at once; a nil
+// time.AfterFunc or WaitGroup.Go only when it runs, in another
+// goroutine), a simulation fails at the call that registered it
+// ([nil-func-panics]).
+func nilFunc(isNil bool, api string) {
+	if isNil {
+		panic("dst: " + api + " with a nil func")
+	}
 }
 
 // Yield lets other goroutines run, as runtime.Gosched does in a spin. Use
@@ -295,19 +333,44 @@ func (w *World) Sleep(d time.Duration) {
 	w.s.Sleep(w.m.TrueAfter(d) - w.s.Now()) // d by this machine's clock
 }
 
-// Now is time.Now.
+// Now is time.Now. In a simulation it is the machine's wall clock: its
+// local clock plus the steps taken (clock.step), in a Location naming its
+// era when steps may happen ("UTC", offset 0), else time.UTC.
 func (w *World) Now() time.Time {
 	if w.s == nil {
 		return time.Now()
 	}
+	if e := w.m.Era(); e.Loc != nil {
+		return w.epoch.Add(w.m.LocalNow() + e.Steps).In(e.Loc)
+	}
 	return w.epoch.Add(w.m.LocalNow())
 }
 
-// Since is time.Since.
-func (w *World) Since(t time.Time) time.Duration { return w.Now().Sub(t) }
+// Since is time.Since. In a simulation it is monotonic, as Go's is for a
+// time from Now: a time from this machine's Now is measured on its local
+// clock, which a step doesn't move; one without its era (stripped by UTC
+// or In, parsed, another machine's) by the wall clock, as Go does for a
+// time without a monotonic reading ([since-is-monotonic]).
+func (w *World) Since(t time.Time) time.Duration {
+	if w.s == nil {
+		return time.Since(t)
+	}
+	return sched.SatSub(w.Now().Sub(t), w.m.Era().Steps-w.m.StepsOf(t.Location()))
+}
 
-// Until is time.Until.
-func (w *World) Until(t time.Time) time.Duration { return t.Sub(w.Now()) }
+// Until is time.Until, monotonic as Since is.
+func (w *World) Until(t time.Time) time.Duration {
+	if w.s == nil {
+		return time.Until(t)
+	}
+	return sched.SatSub(t.Sub(w.Now()), w.m.StepsOf(t.Location())-w.m.Era().Steps)
+}
+
+// local is the machine's local clock reading a wall time of it stands for:
+// its era's steps taken off (saturating, as Sub does).
+func (w *World) local(t time.Time) time.Duration {
+	return sched.SatSub(t.Sub(w.epoch), w.m.StepsOf(t.Location()))
+}
 
 // Rand is the World's randomness, for math/rand and crypto/rand uses that
 // decide behaviour (IDs, jitter, election timeouts).

@@ -37,8 +37,8 @@ tests run on the real World.
 ## 3. The two hand edits left
 
 - **A pool of timers.** `timerPool` is a package-level pool of stopped
-  timers. A `dst.Pool` in a simulation keeps nothing (Get calls New), so
-  only New's World was wrong: `Session.writeTimer()` makes the timer in
+  timers. A `dst.Pool` in a simulation pools per machine, so what Get
+  returns was Put in the same World; only New's World was wrong: `Session.writeTimer()` makes the timer in
   the session's World when it's simulated, and takes it from the pool
   otherwise (New uses `realworld.Default()`). Production keeps its
   pooling, behind one branch.

@@ -12,17 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
 // onDisk runs fn on one machine's simulated disk; powerLoss crashes the
 // machine (power loss) and restarts it.
-func onDisk(t *testing.T, seed uint64, opts simdisk.Options, fn func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any))) {
+func onDisk(t *testing.T, seed uint64, opts testOpts, fn func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any))) {
 	t.Helper()
-	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+	sim := newSim(seed, opts)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 	var failure error
 	check := func(cond bool, format string, args ...any) {
 		if !cond && failure == nil {
@@ -54,7 +53,7 @@ func readAll(fsys dst.FS, name string) string {
 // data written before is lost; or StopFaults leaves the cap. The negative:
 // before Fill, and after StopFaults, the same writes succeed whole.
 func TestFullStaysFull(t *testing.T) {
-	onDisk(t, 1, simdisk.Options{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+	onDisk(t, 1, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 		a, err := fsys.OpenFile("a", os.O_CREATE|os.O_RDWR, 0o644)
 		check(err == nil, "create a: %v", err)
 		_, err = a.Write([]byte(strings.Repeat("a", 100)))
@@ -109,7 +108,7 @@ func TestFsyncErrorForgets(t *testing.T) {
 	failed, kept, retriedLost := 0, 0, 0
 	for seed := range uint64(200) {
 		holes := seed%2 == 1
-		opts := simdisk.Options{SyncErrProb: 0.5}
+		opts := testOpts{SyncErrProb: 0.5}
 		if holes {
 			opts.HoleProb = 1
 		}
@@ -170,7 +169,7 @@ func TestFsyncErrorForgets(t *testing.T) {
 func TestIOErrorDoesNothing(t *testing.T) {
 	werr, rerr := 0, 0
 	for seed := range uint64(50) {
-		onDisk(t, seed, simdisk.Options{WriteErrProb: 0.3, ReadErrProb: 0.3}, func(fsys dst.FS, _ *simworld.Machine, _ func(), check func(bool, string, ...any)) {
+		onDisk(t, seed, testOpts{WriteErrProb: 0.3, ReadErrProb: 0.3}, func(fsys dst.FS, _ *simworld.Machine, _ func(), check func(bool, string, ...any)) {
 			f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
 			check(err == nil, "create: %v", err)
 			var want strings.Builder
@@ -220,10 +219,10 @@ func TestIOErrorDoesNothing(t *testing.T) {
 // (finding where a crash cut is the first question after a failure).
 func TestPowerLossNamesFiles(t *testing.T) {
 	var lines []string
-	sim := simworld.New(simworld.Options{Seed: 1, Logf: func(format string, args ...any) {
+	sim := simworld.New(simworld.Options{Seed: 1, Faults: mix(testOpts{TornWriteProb: 1}), Logf: func(format string, args ...any) {
 		lines = append(lines, fmt.Sprintf(format, args...))
 	}})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simdisk.Options{TornWriteProb: 1}})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{})
 	res := sim.Run(func(*dst.World) {
 		fsys := disk.World.FS()
 		fsys.MkdirAll("d", 0o755)
@@ -268,7 +267,7 @@ func TestPowerLossNamesFiles(t *testing.T) {
 // vacuity, every kind of error happens over the seeds, and some failed
 // directory Sync's change is lost to a power loss.
 func TestMetaErrorDoesNothing(t *testing.T) {
-	opts := simdisk.Options{MetaErrProb: 0.4, MetaNoSpaceProb: 0.2, DirSyncErrProb: 0.5, CloseErrProb: 0.5}
+	opts := testOpts{MetaErrProb: 0.4, MetaNoSpaceProb: 0.2, DirSyncErrProb: 0.5, CloseErrProb: 0.5}
 	count := map[string]int{}
 	isInjected := func(err error) bool { return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENOSPC) }
 	for seed := range uint64(200) {
@@ -394,7 +393,7 @@ func TestMetaErrorDoesNothing(t *testing.T) {
 // main stream; or, with the rates at zero, any of these operations fails
 // (the crash model's sequences run with check on every call).
 func TestMetaErrorsOwnStream(t *testing.T) {
-	tiny := simdisk.Options{MetaErrProb: 1e-300, MetaNoSpaceProb: 1e-300, DirSyncErrProb: 1e-300, CloseErrProb: 1e-300}
+	tiny := testOpts{MetaErrProb: 1e-300, MetaNoSpaceProb: 1e-300, DirSyncErrProb: 1e-300, CloseErrProb: 1e-300}
 	r := rand.New(rand.NewPCG(11, 4))
 	for i := range 500 {
 		ops := gen(r, 1+r.IntN(10))
@@ -472,10 +471,12 @@ func TestCrashLostKinds(t *testing.T) {
 // operation that succeeds takes any time for them.
 func TestErrorLatency(t *testing.T) {
 	const eio, nospace = 250 * time.Millisecond, 10 * time.Microsecond
-	onWorld := func(opts simdisk.Options, fn func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any))) {
+	var stopFaults func() // the runner's end of the fault phase
+	onWorld := func(opts testOpts, fn func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any))) {
 		t.Helper()
-		sim := simworld.New(simworld.Options{Seed: 1})
-		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+		sim := newSim(1, opts)
+		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
+		stopFaults = func() { sim.Faults.Active = false; disk.SimDisk(0).StopFaults() }
 		var failure error
 		check := func(cond bool, format string, args ...any) {
 			if !cond && failure == nil {
@@ -495,7 +496,7 @@ func TestErrorLatency(t *testing.T) {
 		err := op()
 		return w.Now().Sub(t0), err
 	}
-	lat := simdisk.Options{EIOLatency: eio, NoSpaceLatency: nospace}
+	lat := testOpts{EIOLatency: eio, NoSpaceLatency: nospace}
 	// Successes take nothing.
 	onWorld(lat, func(w *dst.World, fsys dst.FS, disk *simworld.Machine, check func(bool, string, ...any)) {
 		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
@@ -512,7 +513,7 @@ func TestErrorLatency(t *testing.T) {
 		d, err := took(w, func() error { _, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644); return err })
 		check(errors.Is(err, syscall.EIO) && d == eio, "a create failing with EIO took %v (%v), want %v", d, err, eio)
 		// An existing file, to write, sync and read.
-		disk.SimDisk(0).StopFaults()
+		stopFaults()
 		f, err := fsys.OpenFile("g", os.O_CREATE|os.O_RDWR, 0o644)
 		check(err == nil, "create g: %v", err)
 		f.Write([]byte("data"))
@@ -520,12 +521,12 @@ func TestErrorLatency(t *testing.T) {
 	})
 	for _, c := range []struct {
 		name string
-		opts simdisk.Options
+		opts testOpts
 		op   func(f dst.File) error
 	}{
-		{"write", simdisk.Options{WriteErrProb: 1}, func(f dst.File) error { _, err := f.Write([]byte("x")); return err }},
-		{"read", simdisk.Options{ReadErrProb: 1}, func(f dst.File) error { _, err := f.ReadAt(make([]byte, 1), 0); return err }},
-		{"sync", simdisk.Options{SyncErrProb: 1}, func(f dst.File) error { f.Write([]byte("x")); return f.Sync() }},
+		{"write", testOpts{WriteErrProb: 1}, func(f dst.File) error { _, err := f.Write([]byte("x")); return err }},
+		{"read", testOpts{ReadErrProb: 1}, func(f dst.File) error { _, err := f.ReadAt(make([]byte, 1), 0); return err }},
+		{"sync", testOpts{SyncErrProb: 1}, func(f dst.File) error { f.Write([]byte("x")); return f.Sync() }},
 	} {
 		o := c.opts
 		o.EIOLatency, o.NoSpaceLatency = eio, nospace
@@ -553,7 +554,7 @@ func TestErrorLatency(t *testing.T) {
 // closed (by a Close that succeeded or failed), names it otherwise than it
 // was opened, or lists anything after a kill or a power loss.
 func TestOpenFiles(t *testing.T) {
-	onDisk(t, 1, simdisk.Options{CloseErrProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+	onDisk(t, 1, testOpts{CloseErrProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 		open := func(name string, flag int) dst.File {
 			f, err := fsys.OpenFile(name, flag, 0o644)
 			check(err == nil, "open %s: %v", name, err)
@@ -598,7 +599,7 @@ func TestCorrupt(t *testing.T) {
 	kinds := map[string]int{}
 	for seed := range uint64(60) {
 		{
-			onDisk(t, seed, simdisk.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+			onDisk(t, seed, testOpts{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 				for _, name := range []string{"a", "b"} {
 					f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
 					check(err == nil, "create %s: %v", name, err)
@@ -644,7 +645,7 @@ func TestCorrupt(t *testing.T) {
 	for seed := range uint64(60) {
 		var b [2]string
 		for i, corrupt := range []bool{false, true} {
-			onDisk(t, seed, simdisk.Options{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+			onDisk(t, seed, testOpts{PageSize: page, TornWriteProb: 0.5}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 				for _, name := range []string{"a", "b"} {
 					f, _ := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
 					f.Write([]byte(orig))

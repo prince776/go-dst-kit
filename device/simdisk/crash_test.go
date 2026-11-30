@@ -522,24 +522,24 @@ func play(t *testing.T, ops []fop, seed uint64, ordered bool) (got string, legal
 // with probability holeProb per crash and file (testPage-byte pages).
 func playHoles(t *testing.T, ops []fop, seed uint64, ordered bool, holeProb float64) (got string, legal map[string]bool) {
 	t.Helper()
-	return playDisk(t, ops, seed, simdisk.Options{Ordered: ordered, HoleProb: holeProb})
+	return playDisk(t, ops, seed, testOpts{Ordered: ordered, HoleProb: holeProb})
 }
 
 // playDirs is play on a harsh disk with UnorderedDirs.
 func playDirs(t *testing.T, ops []fop, seed uint64) (got string, legal map[string]bool) {
 	t.Helper()
-	return playDisk(t, ops, seed, simdisk.Options{UnorderedDirs: true})
+	return playDisk(t, ops, seed, testOpts{UnorderedDirs: true})
 }
 
 // playDisk is play on a disk with opts' Ordered, HoleProb and
 // UnorderedDirs (torn writes at 0.5, testPage-byte pages).
-func playDisk(t *testing.T, ops []fop, seed uint64, opts simdisk.Options) (got string, legal map[string]bool) {
+func playDisk(t *testing.T, ops []fop, seed uint64, opts testOpts) (got string, legal map[string]bool) {
 	t.Helper()
 	return playDiskMounts(t, ops, seed, opts, nil)
 }
 
 // playDiskMounts is playDisk on a machine with further disks mounted.
-func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts simdisk.Options, mounts map[string]simdisk.Options) (got string, legal map[string]bool) {
+func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts testOpts, mounts map[string]testOpts) (got string, legal map[string]bool) {
 	t.Helper()
 	ordered := opts.Ordered
 	m := newModel(ordered)
@@ -547,8 +547,17 @@ func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts simdisk.Options, 
 	m.dirs = opts.UnorderedDirs && !ordered
 	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	var failure error
-	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts, Mounts: mounts})
+	all := []testOpts{opts}
+	mo := map[string]simdisk.Options{}
+	for dir, o := range mounts {
+		o.PageSize = testPage
+		all, mo[dir] = append(all, o), o.disk()
+	}
+	if len(mo) == 0 {
+		mo = nil
+	}
+	sim := newSim(seed, all...)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk(), Mounts: mo})
 	res := sim.Run(func(*dst.World) {
 		fsys := disk.World.FS()
 		check := func(err error) {
@@ -859,8 +868,9 @@ func playKill(t *testing.T, ops []fop, seed uint64, ordered, power bool) (live, 
 	t.Helper()
 	m := newModel(ordered)
 	var failure error
-	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simdisk.Options{Ordered: ordered, TornWriteProb: 0.5}})
+	o := testOpts{Ordered: ordered, TornWriteProb: 0.5}
+	sim := newSim(seed, o)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: o.disk()})
 	read := func(fsys dst.FS, check func(error)) string {
 		ns := map[string]*obj{}
 		cont := map[*obj]string{}
@@ -987,7 +997,7 @@ func TestKillKeepsCache(t *testing.T) {
 func TestLockDiesWithProcess(t *testing.T) {
 	for _, kill := range []bool{false, true} {
 		sim := simworld.New(simworld.Options{Seed: 1})
-		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simdisk.Options{}})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{})
 		var failure error
 		check := func(cond bool, format string, args ...any) {
 			if !cond && failure == nil {
@@ -1121,7 +1131,7 @@ func TestDirsUnorderedKeepsLater(t *testing.T) {
 	}
 	// Ordered ignores UnorderedDirs: its journal orders everything.
 	for s := range uint64(400) {
-		if got, _ := playDisk(t, creates, s, simdisk.Options{Ordered: true, UnorderedDirs: true}); exists(got, "b") && !exists(got, "a") {
+		if got, _ := playDisk(t, creates, s, testOpts{Ordered: true, UnorderedDirs: true}); exists(got, "b") && !exists(got, "a") {
 			t.Fatalf("ordered with UnorderedDirs, seed %d: kept b without a (%q)", s, got)
 		}
 	}

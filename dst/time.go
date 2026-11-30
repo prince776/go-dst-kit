@@ -31,6 +31,7 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 	if w.s == nil {
 		return &Timer{real: time.AfterFunc(d, fn)}
 	}
+	nilFunc(fn == nil, "World.AfterFunc")
 	t := &Timer{w: w, fn: fn}
 	t.arm(d)
 	return t

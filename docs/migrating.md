@@ -54,8 +54,12 @@ type Config struct {
 func (c *Config) world() *dst.World { return dst.Or(c.World) }
 ```
 
-`dst.Or(nil)` is `dst.Current()`: in production `realworld.Default()`,
-one real World for the whole process, made at start. Inside a
+`dst.Or(nil)` is `dst.Current()`: in production the real World (the
+os filesystem and network, plain goroutines and time), one for the
+whole process, made at start, the same one `realworld.Default()`
+returns. A library using the pattern doesn't need its users to import
+realworld: in a program that never links it, the fallback's files and
+sockets are still the operating system's. Inside a
 simulation it is the calling machine's World, and since a nil World
 there is most likely a field never set (or wiped by a later struct
 assignment), the run records where it happened and the sweep reports
@@ -203,9 +207,12 @@ dst.Select2(w,
 
   dstlint reports a pool whose New makes a value holding one.
 
-  A `dst.Pool` in a simulation keeps nothing (Get calls New, Put drops
-  the value), so there the problem is only that New can't know the
-  caller's World. For a pooled value that is itself World-bound (a
+  A `dst.Pool` in a simulation pools per machine (each is a process of
+  its own), emptied when it crashes, so what Get returns was Put in the
+  same World; there the problem is only that New can't know the caller's
+  World. Get reuses what was Put on some seeds and calls New on others,
+  each choice drawn from the seed, so a use after Put fails a run that
+  replays. For a pooled value that is itself World-bound (a
   `*dst.Timer`), branch where the World is known, which keeps the real
   World's pooling exactly:
 
@@ -278,6 +285,11 @@ The other flags:
   ```
 
   and uses `w`. The field is added to the type if it hasn't one.
+- With `-world 'T=$.w'`, a `T` that has no field `w` gets one
+  (`w *dst.World`), and each keyed `T{...}` literal where a World is at
+  hand gets `w: w`. A literal with no World at hand, or a positional one
+  (which no longer builds once the field is added), is reported: set
+  those by hand.
 - With `-world 'T=$.w'`, a function without a receiver given a `T`
   (`newStream(session *Session)`) takes that parameter's World
   (`session.w`).

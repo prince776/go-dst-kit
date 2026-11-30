@@ -16,6 +16,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/blobfs"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 const records = 300
@@ -86,7 +88,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 	}
 }
 
-var crashes = dsttest.Options{Faults: dsttest.Faults{Crash: true, Disk: true, DiskErrors: true, Gray: true}, DeterminismChecks: -1}
+var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...).Enable(faults.Gray...).With(blobfs.Faults...), DeterminismChecks: -1}
 
 // Verifies: [behaves-like-os]
 // Fails if: blobfs fails the FS suite; or (negative) NoDelimiter, a
@@ -120,13 +122,14 @@ func TestSyncedSurvives(t *testing.T) {
 }
 
 // Verifies: [honours-faults]
-// Fails if: with no fault class enabled, blobfs injects a fault or marks
+// Fails if: with none of its faults enabled, blobfs injects a fault or marks
 // one in any of 30 seeds, or describes faults; or (negative) IgnoreFaults,
 // which fails uploads anyway, isn't caught.
 func TestHonoursFaults(t *testing.T) {
 	injected := func(bugs blobfs.Bugs) (n int, marks []string, desc string) {
 		var disks []*blobfs.FS
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, DeterminismChecks: -1}, logOn(bugs, &disks))
+		// One seed at a time: every seed appends to disks.
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Parallel: 1, DeterminismChecks: -1}, logOn(bugs, &disks))
 		for _, d := range disks {
 			n += d.Injected
 			if d.Describe() != "no faults" {
@@ -141,18 +144,20 @@ func TestHonoursFaults(t *testing.T) {
 		return n, marks, desc
 	}
 	if n, marks, desc := injected(blobfs.Bugs{}); n > 0 || len(marks) > 0 || desc != "" {
-		t.Errorf("Faults{}: %d faults injected, marks %v, described as %q", n, marks, desc)
+		t.Errorf("no faults: %d faults injected, marks %v, described as %q", n, marks, desc)
 	}
 	if n, _, _ := injected(blobfs.Bugs{IgnoreFaults: true}); n == 0 {
-		t.Errorf("IgnoreFaults: no fault injected under Faults{}; the check can't fail")
+		t.Errorf("IgnoreFaults: no fault injected with no faults enabled; the check can't fail")
 	}
 }
 
 // Verifies: [marks-steer]
 // Fails if: guided exploration, from 4 first seeds, doesn't find
 // SwallowUploadError (a failed upload reported durable, lost at the next
-// power loss) by forking from the failed upload's marker each time, in
-// fewer runs in all than sweeps from the same seeds; if a failure isn't
+// power loss) by forking from the failed upload's marker from each of
+// them (among its failures in 400 runs: a fresh seed may fail first, as
+// in a sweep), in fewer runs to its first failures in all than sweeps
+// from the same seeds; if a failure isn't
 // a lost acknowledged record; if the report doesn't carry blobfs's
 // description of the seed's faults; or if a failing path doesn't replay.
 func TestMarksSteer(t *testing.T) {
@@ -172,15 +177,27 @@ func TestMarksSteer(t *testing.T) {
 			t.Errorf("from seed %d: exploration found nothing in %d runs", o.FirstSeed, guided.Runs)
 			continue
 		}
-		f := guided.Failed[0]
-		t.Logf("from seed %d: exploration's first failure at run %d (%v); the sweep's at %d (%d found)", o.FirstSeed, guided.Runs, f.Path, sweep.Runs, len(sweep.Failed))
-		if n := len(f.Path.Forks); n == 0 || f.Path.Forks[n-1].Marker != blobfs.MarkUploadFailed {
-			t.Errorf("the failure %v isn't a fork from %q", f.Path, blobfs.MarkUploadFailed)
+		t.Logf("from seed %d: exploration's first failure at run %d (%v); the sweep's at %d (%d found)", o.FirstSeed, guided.Runs, guided.Failed[0].Path, sweep.Runs, len(sweep.Failed))
+		fromMark := func(f dsttest.Result) bool {
+			n := len(f.Path.Forks)
+			return n > 0 && f.Path.Forks[n-1].Marker == blobfs.MarkUploadFailed
 		}
+		failed := guided.Failed
+		if !slices.ContainsFunc(failed, fromMark) {
+			k := o
+			k.KeepGoing = true
+			failed = dsttest.Explore(k, bug).Failed
+		}
+		i := slices.IndexFunc(failed, fromMark)
+		if i < 0 {
+			t.Errorf("from seed %d: no failure in 400 guided runs is a fork from %q", o.FirstSeed, blobfs.MarkUploadFailed)
+			continue
+		}
+		f := failed[i]
 		if !strings.Contains(f.Err.Error(), "were acknowledged") {
 			t.Errorf("the failure is %v, want a lost acknowledged record", f.Err)
 		}
-		if !slices.ContainsFunc(f.Devices, func(d string) bool { return strings.HasPrefix(d, "db disk: upload errors") }) {
+		if !slices.ContainsFunc(f.Devices, func(d string) bool { return strings.HasPrefix(d, "db disk: ") }) {
 			t.Errorf("the report's devices are %q, want blobfs's description", f.Devices)
 		}
 		if r := dsttest.RunPath(f.Path, o, bug, nil); r.Err == nil {

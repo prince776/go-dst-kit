@@ -10,6 +10,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/objstore"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
@@ -62,7 +63,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("point objstore.put: fail-after", "service outage")
+		h.Expect("point objstore.put: fail-after", "fault: service.outage")
 	}
 }
 
@@ -109,9 +110,9 @@ func TestPlantedBugs(t *testing.T) {
 
 // The ambiguity bugs only show when a write can time out after taking
 // effect. Without fault points or latency nothing times out, and they pass
-// every seed; with latency alone (crashes on, fault points off: the swarm
-// slows points then) a slow write lands after the caller gave up, and both
-// are caught.
+// every seed; with latency alone (points.latency: fault points that only
+// slow down) a slow write lands after the caller gave up, and both are
+// caught.
 func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 	for name, bugs := range map[string]objstore.Bugs{
 		"BlindRetry":       {BlindRetry: true},
@@ -119,12 +120,13 @@ func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 	} {
 		o := opts()
 		o.Seeds, o.DeterminismChecks = 100, -1
-		o.Faults.Points, o.Faults.Services, o.Faults.Crash = false, false, false
-		rep := dsttest.Sweep(o, harness(bugs)) // (its coverage expectations go unmet: no points)
+		all := o.Faults
+		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in AllFaults
+		rep := dsttest.Sweep(o, harness(bugs))                                // (its coverage expectations go unmet: no points)
 		if len(rep.Failed) > 0 {
 			t.Errorf("%s caught without fault points or latency: %v", name, rep.Failed[0].Err)
 		}
-		o.Faults.Crash = true // and so latency on fault points, in two thirds of seeds
+		o.Faults = all.Off(fault.Points, "service.outage").Enable("points.latency") // and latency on fault points, in two thirds of seeds
 		if rep := dsttest.Sweep(o, harness(bugs)); len(rep.Failed) == 0 {
 			t.Errorf("%s not caught with latency alone in %d seeds", name, rep.Runs)
 		}
