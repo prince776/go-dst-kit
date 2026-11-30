@@ -20,6 +20,7 @@ type params struct {
 	off              float64
 	hasOff           bool
 	capMax           time.Duration // 0: no cap
+	avoidSpared      bool
 }
 
 type paramFunc func(p *params)
@@ -146,6 +147,12 @@ func Chance(lo, hi float64) Param {
 func OffShare(share float64) Param {
 	return paramFunc(func(p *params) { p.off, p.hasOff = share, true })
 }
+
+// AvoidsSpared keeps a per-call fault off a spared host's devices
+// (Host.Spared, dsttest.NeverCrash): an error or a power loss a device
+// would inject in its own calls. A fault without it (a torn write at a
+// crash) still applies there.
+func AvoidsSpared() Param { return paramFunc(func(p *params) { p.avoidSpared = true }) }
 
 func capParam(max time.Duration) Param {
 	return paramFunc(func(p *params) {
@@ -426,6 +433,9 @@ type CallInjector interface {
 	// Injection is an Injection from r with the run's settings (Size,
 	// Level) for a component to use.
 	Injection(r *rand.Rand) *Injection
+	// AvoidsSpared is whether the fault stays off spared hosts' devices
+	// (the AvoidsSpared Param).
+	AvoidsSpared() bool
 }
 
 type callRun struct {
@@ -436,6 +446,7 @@ type callRun struct {
 func (c *callRun) Wait(*rand.Rand) (time.Duration, bool) { return 0, false }
 func (c *callRun) Choose(System, *rand.Rand) []Target    { return nil }
 func (c *callRun) Inject([]Target, *rand.Rand) Undo      { return Undo{} }
+func (c *callRun) AvoidsSpared() bool                    { return c.rp.avoidSpared }
 func (c *callRun) Rate() float64                         { return c.rp.chance }
 func (c *callRun) Injection(r *rand.Rand) *Injection     { return c.rp.injection(c.name, r, nil) }
 func (c *callRun) Summary() string {

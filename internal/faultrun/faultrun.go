@@ -38,8 +38,10 @@ type Entry struct {
 type Call struct {
 	Name   string
 	Marker string // "fault: NAME"
-	Rate   float64
-	Inj    fault.CallInjector
+	// AvoidsSpared: off on spared hosts' devices (fault.AvoidsSpared).
+	AvoidsSpared bool
+	Rate         float64
+	Inj          fault.CallInjector
 }
 
 // Prop is a property's run: its share.
@@ -64,7 +66,7 @@ func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, run fault.Run
 		case *fault.PropertyFault:
 			r.props[f.Name()] = &Prop{Name: f.Name(), Share: ci.Rate(), Inj: ci}
 		default:
-			r.calls[f.Name()] = &Call{Name: f.Name(), Marker: "fault: " + f.Name(), Rate: ci.Rate(), Inj: ci}
+			r.calls[f.Name()] = &Call{Name: f.Name(), Marker: "fault: " + f.Name(), Rate: ci.Rate(), Inj: ci, AvoidsSpared: ci.AvoidsSpared()}
 		}
 	}
 	return r

@@ -55,9 +55,12 @@ type Settings struct {
 	NoSpaceLatency time.Duration // an ENOSPC: 10µs
 
 	// RestartDelay is how long a process that died of a panic (OnPanic)
-	// stays down, and a host that lost power inside an I/O call when
-	// disk.power-loss-in-io's own downtime isn't known: 10ms to 2s.
+	// stays down: 10ms to 2s.
 	RestartDelay time.Duration
+	// SelfCrashRestart is the mean time a machine that lost power from
+	// inside its own device's call (device.Env.PowerLoss) stays down,
+	// each downtime exponential around it: 10ms to 2s, uniform.
+	SelfCrashRestart time.Duration
 }
 
 func (s Settings) disk() simdisk.Options {
@@ -103,6 +106,7 @@ func drawSettings(seed uint64, runLen time.Duration) Settings {
 	s.SyncLatency = time.Duration(r.IntN(2000)) * time.Microsecond
 	s.EIOLatency = time.Duration(math.Pow(1000, r.Float64()) * float64(time.Millisecond))
 	s.RestartDelay = time.Duration(10+runRand(seed, "run/restart").IntN(2000)) * time.Millisecond
+	s.SelfCrashRestart = time.Duration(10+runRand(seed, "run/restart-after-self-crash").IntN(2000)) * time.Millisecond
 	return s
 }
 

@@ -1,7 +1,6 @@
 package dsttest
 
 import (
-	"errors"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -118,10 +117,6 @@ func (h *Harness) nemesis(w *dst.World) {
 			continue // asked by the devices
 		}
 		f := &nemFault{name: e.Fault.Name(), marker: "fault: " + e.Fault.Name(), inj: e.Inj, loop: s.Rand("fault/" + e.Fault.Name())}
-		if f.name == "host.lose" && h.canLose == nil {
-			h.Fail(errors.New("dsttest: host.lose is on but the test never called OnLoss to say which machines a loss may take"))
-			return
-		}
 		if tr, ok := e.Inj.(fault.Triggered); ok {
 			h.triggers = append(h.triggers, trigger{f, tr.Trigger()})
 			continue

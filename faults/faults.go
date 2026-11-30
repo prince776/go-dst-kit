@@ -198,17 +198,17 @@ var DiskStall fault.Fault = &rhythm[fault.Device]{
 
 // Per-call faults a disk asks about.
 var (
-	DiskPowerLossInIO = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform()) // the downtime after
-	DiskTorn          = fault.PerCall("disk.torn", fault.Chance(0, 1))                                                                                      // the first lost write survives in part, per crash and file
-	DiskHoles         = fault.PerCall("disk.holes", fault.Chance(0, 1))                                                                                     // a file written back out of order, per crash and file
+	DiskPowerLossInIO = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.AvoidsSpared()) // the runner restarts the machine (Settings.SelfCrashRestart)
+	DiskTorn          = fault.PerCall("disk.torn", fault.Chance(0, 1))                                       // the first lost write survives in part, per crash and file
+	DiskHoles         = fault.PerCall("disk.holes", fault.Chance(0, 1))                                      // a file written back out of order, per crash and file
 
-	DiskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05))
-	DiskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005))
-	DiskErrorsRead     = fault.PerCall("disk.errors.read", fault.Chance(0, 0.005))
-	DiskErrorsMeta     = fault.PerCall("disk.errors.meta", fault.Chance(0, 0.005))     // create, mkdir, link, rename, remove, stat, readdir: EIO
-	DiskErrorsNoSpace  = fault.PerCall("disk.errors.no-space", fault.Chance(0, 0.005)) // create, mkdir, link: ENOSPC with bytes free
-	DiskErrorsDirFsync = fault.PerCall("disk.errors.dir-fsync", fault.Chance(0, 0.05))
-	DiskErrorsClose    = fault.PerCall("disk.errors.close", fault.Chance(0, 0.005))
+	DiskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
+	DiskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	DiskErrorsRead     = fault.PerCall("disk.errors.read", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	DiskErrorsMeta     = fault.PerCall("disk.errors.meta", fault.Chance(0, 0.005), fault.AvoidsSpared())     // create, mkdir, link, rename, remove, stat, readdir: EIO
+	DiskErrorsNoSpace  = fault.PerCall("disk.errors.no-space", fault.Chance(0, 0.005), fault.AvoidsSpared()) // create, mkdir, link: ENOSPC with bytes free
+	DiskErrorsDirFsync = fault.PerCall("disk.errors.dir-fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
+	DiskErrorsClose    = fault.PerCall("disk.errors.close", fault.Chance(0, 0.005), fault.AvoidsSpared())
 )
 
 // Properties a disk asks about, once per disk.

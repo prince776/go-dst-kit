@@ -239,7 +239,9 @@ func TestSetOffOverride(t *testing.T) {
 // only in the fault phase: a disk wrapper asking a test's own per-call
 // fault (always on, at a rate of 1) on every Write gets true in the fault
 // phase and false in recovery; with the fault not enabled, or turned off
-// (OffShare 1), always false; a property always on holds the whole run.
+// (OffShare 1), always false; on a NeverCrash machine, false for a fault
+// that AvoidsSpared (true for one that doesn't); a property always on
+// holds the whole run.
 // Fails on any other answer, or (against vacuity) if no write asks.
 func TestHappensGated(t *testing.T) {
 	call := fault.PerCall("test.call", fault.Chance(1, 1), fault.OffShare(0))
@@ -275,6 +277,34 @@ func TestHappensGated(t *testing.T) {
 	}
 	if on["has false"] != nil || on["has true"][dsttest.Recovery] == 0 {
 		t.Errorf("a property always on: %v", on)
+	}
+	// On a NeverCrash machine: a fault that AvoidsSpared never happens,
+	// one that doesn't does.
+	spared := func(f fault.Fault) (yes, no int) { // the Mix's call, asked by its name
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 2, Parallel: 1, Faults: fault.Mix{}.With(f), FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
+			func(h *dsttest.Harness) {
+				var env device.Env
+				h.Machine("a", func(w *dst.World) {
+					for {
+						if env.Happens(call) {
+							yes++
+						} else if h.Phase() == dsttest.Faulty {
+							no++
+						}
+						w.Sleep(time.Millisecond)
+					}
+				}, dsttest.NeverCrash, dsttest.WithDisk(func(e device.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+			})
+		if !rep.OK() {
+			t.Fatal(rep.Failed[0].Err)
+		}
+		return
+	}
+	if yes, no := spared(call.With(fault.AvoidsSpared())); yes > 0 || no == 0 {
+		t.Errorf("AvoidsSpared on a NeverCrash machine: happened %d times (asked %d)", yes, no)
+	}
+	if yes, _ := spared(call); yes == 0 {
+		t.Errorf("without AvoidsSpared, a NeverCrash machine's device never got the fault")
 	}
 	for name, m := range map[string]fault.Mix{"not enabled": {}, "off": fault.Mix{}.With(call.With(fault.OffShare(1)), prop.With(fault.OffShare(1)))} {
 		if got := run(m); got["happens true"] != nil || got["has true"] != nil || got["happens false"] == nil {

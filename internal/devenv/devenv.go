@@ -13,7 +13,6 @@ import (
 	"context"
 	"math/rand/v2"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -42,7 +41,7 @@ type base struct {
 	h      *Hooks
 	prefix string // Rand's stream names
 	config string // ConfigRand's stream names, before the label
-	spared bool   // a disk of a spared machine: no injected errors (sparedSkips)
+	spared bool   // a disk of a spared machine: no fault that AvoidsSpared
 	calls  map[*fault.CallFault]*envCall
 	props  map[string]*envProp
 }
@@ -103,7 +102,7 @@ func (b *base) Happens(f *fault.CallFault) bool {
 			b.calls = map[*fault.CallFault]*envCall{}
 		}
 		c = &envCall{c: b.run().Call(f.Name())}
-		if b.spared && sparedSkips(f.Name()) {
+		if b.spared && c.c != nil && c.c.AvoidsSpared {
 			c.c = nil
 		}
 		b.calls[f] = c
@@ -123,14 +122,6 @@ func (b *base) Happens(f *fault.CallFault) bool {
 
 // On is device.Faults' On.
 func (b *base) On(f fault.Fault) bool { return b.run().On(f.Name()) != nil }
-
-// sparedSkips is whether a spared machine's (dsttest.NeverCrash) disk
-// never has the per-call fault: the errors and power losses it would
-// inject in its own calls. What a crash does (a torn write, holes) it
-// still has, for the crashes the test makes itself.
-func sparedSkips(name string) bool {
-	return strings.HasPrefix(name, "disk.errors.") || name == "disk.power-loss-in-io"
-}
 
 // Has is device.Faults' Has: decided once per key, from
 // ConfigRand("fault/NAME/KEY").

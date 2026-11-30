@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"errors"
 	"maps"
 	"path"
 	"slices"
@@ -85,7 +86,20 @@ func (t hostT) Up() bool                  { return !t.m.Dead() && !t.m.lost }
 func (t hostT) Paused() bool              { return t.m.Paused() }
 func (t hostT) Lost() bool                { return t.m.lost }
 func (t hostT) Spared() bool              { return t.m.neverCrash }
-func (t hostT) Losable() bool             { return t.m.h.canLose != nil && t.m.h.canLose(t.m) }
+
+// Losable asks the test's OnLoss; a fault that asks with no OnLoss fails
+// the run: nothing says which machines a loss may take.
+func (t hostT) Losable() bool {
+	h := t.m.h
+	if h.canLose == nil {
+		if !h.lossAsked {
+			h.lossAsked = true
+			h.Fail(errors.New("dsttest: a fault (host.lose?) asked whether a machine may be lost, but the test never called OnLoss to say which machines a loss may take"))
+		}
+		return false
+	}
+	return h.canLose(t.m)
+}
 func (t hostT) Processes() []fault.Process {
 	return []fault.Process{procT(t)}
 }

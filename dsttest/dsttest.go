@@ -57,9 +57,10 @@
 //     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
 //     work.
 //   - [io-power-loss-restarts] A machine that loses power inside an I/O
-//     call (disk.power-loss-in-io) during the fault phase is restarted
-//     after a downtime drawn from that fault's Lasting (from a stream of
-//     its own), unless it is already back up, as a supervisor would; it
+//     call (device.Env.PowerLoss: disk.power-loss-in-io, or a test's own
+//     device) during the fault phase is restarted after a downtime
+//     exponential around the run's Settings.SelfCrashRestart (from a
+//     stream of its own), unless it is already back up, as a supervisor would; it
 //     doesn't stay down for the rest of the phase.
 //   - [expected-coverage] A sweep fails if an Expect-ed behaviour never
 //     happened in any seed.
@@ -100,7 +101,8 @@
 //     it, and a Set, Off or Cap naming no fault fails the run.
 //   - [happens-gated] A device's Happens is true only for a per-call
 //     fault the Mix enables and the swarm left on, in the fault phase,
-//     at its run's rate; Has holds a property for the whole run.
+//     at its run's rate, and never on a NeverCrash machine's devices for
+//     a fault that AvoidsSpared; Has holds a property for the whole run.
 //   - [states-explored] Each run records where it first reached each
 //     abstract state (Harness.State), a sweep counts the distinct states
 //     its runs reached, and exploring by states forks from rarely reached
@@ -185,7 +187,8 @@
 //   - [losses-are-final] A lost machine never boots again, even when a
 //     restart was already scheduled; the runner loses only machines the
 //     test's OnLoss accepts at that moment, and reports each loss once.
-//     With host.lose on and no OnLoss, the seed fails.
+//     A fault that asks whether a machine may be lost (host.lose), with
+//     no OnLoss, fails the seed.
 //   - [boots-are-no-ones-work] A machine restarted from a workload
 //     goroutine doesn't count as that goroutine's work.
 //   - [kill-keeps-writes] process.kill kills a process and never powers
@@ -512,6 +515,7 @@ type Harness struct {
 	// acted and refused: whether an injection's actions did something, or
 	// were refused (system.go).
 	acted, refused bool
+	lossAsked      bool                       // a fault asked Losable with no OnLoss
 	svcDown        map[string]bool            // services in an outage
 	hit            map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
 	spared         map[string]bool            // NeverCrash machines, by name (for their disks)
@@ -683,12 +687,14 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	return m
 }
 
-// restartAfterPowerLoss restarts m, which lost power inside an I/O call,
-// after a downtime drawn like a crash's ([io-power-loss-restarts]): a
-// supervisor brings it back, as the nemesis does after its own crashes.
-// Only in the fault phase (the runner restarts every machine when it
-// ends), and only if m is still down from this loss when the time comes.
-// The downtimes come from a stream of their own.
+// restartAfterPowerLoss restarts m, which lost power from inside one of
+// its own device's calls (device.Env.PowerLoss: a disk's
+// disk.power-loss-in-io, or a test's own device's), after a downtime
+// exponential around the run's SelfCrashRestart mean
+// ([io-power-loss-restarts]): a supervisor brings it back, as after any
+// crash. Only in the fault phase (the runner restarts every machine when
+// it ends), and only if m is still down from this loss when the time
+// comes. The downtimes come from a stream of their own.
 func (h *Harness) restartAfterPowerLoss(m *Machine) {
 	if h.Phase() != Faulty {
 		return
@@ -696,10 +702,7 @@ func (h *Harness) restartAfterPowerLoss(m *Machine) {
 	if h.ioLossRand == nil {
 		h.ioLossRand = h.sim.S.Rand("nemesis/ioloss")
 	}
-	down := h.settings.RestartDelay
-	if c := h.faults.Call(faults.DiskPowerLossInIO.Name()); c != nil {
-		down = c.Inj.Injection(h.ioLossRand).For(nil).After
-	}
+	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.settings.SelfCrashRestart))
 	inc := m.m.M.Incarnation
 	h.Logf("nemesis: %s lost power inside an I/O call; restart in %v", m.Name(), down)
 	// On the test machine, as the nemesis's own work: not a workload
@@ -889,11 +892,6 @@ func (m *Machine) OpenFiles() []string {
 	slices.Sort(names)
 	return names
 }
-
-// Slow reports whether the machine is a slow host (host.slow) that has
-// stalled so far in this run: it stalls for short spells now and then, the
-// whole fault phase.
-func (m *Machine) Slow() bool { return m.Faulted("host.slow") }
 
 // Faulted reports whether the fault name has hit the machine (its host,
 // its process or one of its disks) so far in this run.
@@ -2154,6 +2152,8 @@ func newRegistry(seed uint64, opts Options, run *faultrun.Run, cover func(string
 	}
 	slowOnly := false
 	if !opts.Faults.Enables(fault.Points) {
+		// E1: points are the registry's until stage 2, which makes them
+		// faults of their own and removes this name.
 		if run.Call(faults.PointsLatency.Name()) != nil {
 			slowOnly, ov = true, nil // latency only: no overrides
 		} else {
