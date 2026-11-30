@@ -528,3 +528,12 @@ path; not checked.
 
 Not measured at stage 1: perf; raft-rare-3/4 guided; the wave-2 guided
 cells and the noise floor; go-diskqueue's exclusion (incomplete).
+
+Recheck (item 6), pebble wal-ignore-sync-offset@TestDSTW1Corrupt at 1500
+seeds (8 noisy excluded; results/recheck-pebble-{base,s1b}): 25/1492 at
+ae764e5 -> 6/1492 at c464a03 (one-sided Fisher p=0.0004). A real drift in
+the corrupt mode, not noise: seeds where the silent-corruption fault fired
+1110 -> 651 of 1500 (bit flip 1110 -> 576, misdirected write 253 -> 89),
+"a WAL corrupted" 449 -> 167, "a silent corruption" 1175 -> 619. Pebble's
+port is a straight Faults.Corrupt -> Enable("disk.corrupt"), so the change
+is in the kit's disk.corrupt draw (on in fewer seeds, or at a lower rate).
