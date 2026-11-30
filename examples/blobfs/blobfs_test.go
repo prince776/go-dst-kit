@@ -126,7 +126,8 @@ func TestSyncedSurvives(t *testing.T) {
 func TestHonoursFaults(t *testing.T) {
 	injected := func(bugs blobfs.Bugs) (n int, marks []string, desc string) {
 		var disks []*blobfs.FS
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, DeterminismChecks: -1}, logOn(bugs, &disks))
+		// One seed at a time: every seed appends to disks.
+		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Parallel: 1, DeterminismChecks: -1}, logOn(bugs, &disks))
 		for _, d := range disks {
 			n += d.Injected
 			if d.Describe() != "no faults" {
