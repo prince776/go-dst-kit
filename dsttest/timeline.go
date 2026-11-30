@@ -231,6 +231,11 @@ func (h *Harness) Timeline() Timeline {
 	return out
 }
 
+// Timeline is the run's timeline on the machine and its disks
+// (Harness.Timeline().For(m.Name())): m.Timeline().Of(dsttest.Down) is
+// when it was down.
+func (m *Machine) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
+
 // Quiet is when nothing on the timeline touched the machines (Timeline's
 // Quiet, from the run's start until now): none of them down, paused, stalled, full or slow,
 // no link between two of them cut, slow or lossy. A bounded check (a

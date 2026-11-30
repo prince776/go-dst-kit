@@ -180,6 +180,9 @@
 //     no machine runs inside one of its Down or Paused entries; each
 //     entry a fault began names it and its event (Result.FaultLog's N),
 //     and one the test began names none.
+//   - [rate-is-the-runs] Harness.Rate is the rate a device's Happens
+//     fires at in the run (a per-call fault's, set by the Mix or drawn),
+//     and a property's share; 0 for a fault off this run or scheduled.
 //   - [quiet-is-complement] Harness.Quiet (Timeline.Quiet) is exactly
 //     the stretches no entry touching the hosts covers: on one of them or
 //     their disks, or on a link between two of them; an instant splits a
@@ -988,6 +991,20 @@ func (h *Harness) Seed() uint64 { return h.sim.S.Seed() }
 // On reports whether the fault name is on in this run: enabled by the
 // test's Mix, and not turned off by the swarm.
 func (h *Harness) On(name string) bool { return h.faults.On(name) != nil }
+
+// Rate is a per-call fault's chance per call in this run, or a
+// property's share of targets: what a check that models the faults reads
+// (a reply lost with chance Rate("link.udp-loss")). 0 if it is off this
+// run, or is neither ([rate-is-the-runs]).
+func (h *Harness) Rate(name string) float64 {
+	if c := h.faults.Call(name); c != nil {
+		return c.Rate
+	}
+	if p := h.faults.Prop(name); p != nil {
+		return p.Share
+	}
+	return 0
+}
 
 // Summary is the fault's settings in this run ("every ~1.2s, for ~480ms"),
 // "" if it is off.

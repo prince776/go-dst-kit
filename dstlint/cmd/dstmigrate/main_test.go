@@ -690,3 +690,73 @@ func TestMigrateWorldPositionalReported(t *testing.T) {
 		t.Errorf("the field isn't added:\n%s", got)
 	}
 }
+
+// -faults moves a package's tests from the old fault struct to package
+// fault: the sample (written for the old API: Faults literals and their
+// type, fields set and read, AllFaults changed in a function literal,
+// Swarm reads through a variable, a tuple and directly, the interval
+// methods, Cut, Slow, the renamed markers, a local named faults) migrates
+// to code that vets against the kit. Fails if it doesn't, if any old
+// construct survives, if a rewrite isn't the one expected, if strings.Cut
+// is touched, or if a marker mapping isn't reported.
+func TestMigrateFaults(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "faults", "p_test.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fm\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p_test.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	notes := run(bin, "-faults", ".")
+	run("go", "vet", ".")
+	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
+	for _, bad := range []string{`dsttest\.Faults`, `Swarm`, `\.Downtime\(\)`, `\.Pauses\(\)`, `\.DiskStalls\(\)`, `\.Slow\(\)`, `h\.Cut\(`, `"mass restart"`, `Kill: true`} {
+		if regexp.MustCompile(bad).Match(got) {
+			t.Errorf("%s survived:\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{
+		`{"crash", fault.Enable("host.power-loss", "points.latency").Enable(dstfaults.Disk...)}`,
+		`fault.Enable("process.kill", "host.mass-restart", "points.latency").Set("host.mass-restart", fault.Level(1, 1))`,
+		`{"none", fault.Mix{}}`,
+		`f = f.Off(dstfaults.Gray...)`,
+		`o.Faults = o.Faults.Enable("disk.full", "disk.errors")`,
+		`gray := h.Rate("link.slow") > 0 || h.On("host.slow")`,
+		`rtt := 2 * (h.Settings().MinLatency + h.Settings().MeanLatency)`,
+		`if h.Rate("disk.errors.read") > 0 && !h.On("disk.full") && h2 != nil {`,
+		`if o.Faults.Enables("host.lose") {`,
+		`h.Timeline().For(a.Name() + ">" + b.Name()).Of(dsttest.Cut).Intervals()`,
+		`a.Timeline().Of(dsttest.Paused).Intervals(), a.Timeline().Of(dsttest.Stalled).Intervals()...`,
+		`strings.Cut("x:y", ":")`,
+		`a.Faulted("host.slow")`,
+		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.power-loss")`,
+		`h.Sometimes("network partitioned")`, // not an Expect: the test's own
+		`dstfaults "github.com/prince776/go-dst-kit/faults"`,
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("want %s in:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(notes, `marker "network partitioned" is now "fault: link.cut"`) || strings.Contains(notes, "Swarm") {
+		t.Errorf("notes:\n%s", notes)
+	}
+}

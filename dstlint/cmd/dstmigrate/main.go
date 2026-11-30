@@ -88,6 +88,23 @@
 // of a -world type that leaves its World field unset gets the World at
 // hand.
 //
+// -faults does only the move from dsttest's old fault struct to package
+// fault, on code written for the old API (it works on syntax, so the
+// code needn't compile): Faults literals become a fault.Mix of fault
+// names (Crash "host.power-loss", Kill "process.kill", Partition
+// "link.cut", ... with "points.latency" where a crash came without
+// Points, and the mass restart's kill share from Crash and Kill); the
+// Faults type becomes fault.Mix; f.Kill = true becomes f =
+// f.Enable("process.kill", ...), false Off, and a read Mix.Enables;
+// Swarm reads become Harness.Settings, Rate (a per-call fault's rate, a
+// property's share), or On (a field compared with zero); m.Downtime(),
+// Pauses() and DiskStalls() become m.Timeline().Of(...).Intervals(),
+// h.Cut(a, b) the timeline's For(a+">"+b), m.Slow() m.Faulted("host.slow");
+// the runner's renamed markers become "fault: NAME" (in an Expect list,
+// "network partitioned" and "machine paused" too, which faults no longer
+// mark). Each marker it maps, and everything it can't rewrite, is
+// reported. Usage: dstmigrate -faults [-n] dirs... (dir/... for a tree).
+//
 // Usage: dstmigrate [-world MAP] [-world-param FUNCS] [-world-field
 // TYPE.FIELD] [-map MAP] [-tests] [-test-world EXPR] [-real-fs PATTERNS]
 // [-gosched FUNCS] [-n] packages...
@@ -281,8 +298,13 @@ func main() {
 	realFS := flag.String("real-fs", "", "files whose os file I/O is left as is, by base name pattern: 'peersjson.go,*_test.go'")
 	worldParamFlag := flag.String("world-param", "", "functions given the World as a new first parameter, w, with every call passing the World at hand: 'Func,Type.Method'")
 	worldFieldFlag := flag.String("world-field", "", "config types whose field holds the World: a function given one takes its World from the field (dst.Or: the World the code runs on when nil); the field is added if missing: 'Config.World'")
+	faultsFlag := flag.Bool("faults", false, "only move the packages' tests from dsttest's Faults struct and Swarm to package fault's Mix, the timeline and Harness.On/Rate/Settings (run on code written for the old API; directories, or dir/...)")
 	goschedFlag := flag.String("gosched", "", "functions whose runtime.Gosched is a turn for others in a loop that makes its own progress, kept as w.Gosched (elsewhere it becomes w.Yield): 'Type.Method,Func'")
 	flag.Parse()
+	if *faultsFlag {
+		migrateFaults(flag.Args(), *dryRun)
+		return
+	}
 	gosched := map[string]bool{}
 	for _, name := range strings.Split(*goschedFlag, ",") {
 		if name = strings.TrimSpace(name); name != "" {

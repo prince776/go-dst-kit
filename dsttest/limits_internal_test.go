@@ -388,3 +388,30 @@ func cmpOr(errs ...error) error {
 	}
 	return nil
 }
+
+// Verifies: [rate-is-the-runs]
+// Fails if: h.Rate isn't a Set rate (0.3 for link.reset), the share Set
+// for a property (link.slow, 0.4), and 0 for a fault off this run, a
+// scheduled fault, and one not enabled; or m.Timeline isn't the
+// harness's For(m.Name()).
+func TestRateIsTheRuns(t *testing.T) {
+	mix := alwaysOn("link.reset", "link.slow", "host.pause").Set("link.reset", fault.Chance(0.3, 0.3)).Set("link.slow", fault.Chance(0.4, 0.4)).
+		Enable("disk.errors.fsync").Set("disk.errors.fsync", fault.OffShare(1))
+	res := runSeed(1, Options{Faults: mix, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+		m := h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Final("rates", func(*dst.World) error {
+			for name, want := range map[string]float64{"link.reset": 0.3, "link.slow": 0.4, "disk.errors.fsync": 0, "host.pause": 0, "disk.torn": 0} {
+				if got := h.Rate(name); got != want {
+					return fmt.Errorf("Rate(%s) = %v, want %v", name, got, want)
+				}
+			}
+			if got, want := m.Timeline(), h.Timeline().For("a"); !reflect.DeepEqual(got, want) || len(got) == 0 {
+				return fmt.Errorf("m.Timeline() %v, h's %v (want equal, not empty)", got, want)
+			}
+			return nil
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+}
