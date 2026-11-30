@@ -74,3 +74,19 @@ func TestP(t *testing.T) {
 	}
 	_ = everything
 }
+
+// Run settings read only in an if's init and condition, in a function
+// literal assigned with := (rosedb's scripted tests): the init goes with
+// the rewrite.
+func scripted() func(h *dsttest.Harness, m *dsttest.Machine) error {
+	fn := func(h *dsttest.Harness, m *dsttest.Machine) error {
+		if sw := h.Swarm(); !sw.DiskUnorderedDirs || sw.IOCrashProb > 0 {
+			return nil
+		}
+		if sw := h.Swarm(); sw.DiskUnorderedDirs {
+			h.Logf("unordered")
+		}
+		return nil
+	}
+	return fn
+}

@@ -614,19 +614,22 @@ func (m *faultsMigrator) rewrite() {
 		}
 	}
 	// Drop the Swarm variables nothing reads any more; report the rest.
+	// A use is any of their names outside the edits but where one is
+	// declared (name := h.Swarm(), at any depth: in an if's init, or in a
+	// function literal that is itself assigned).
+	decl := map[*ast.Ident]bool{}
 	ast.Inspect(m.file, func(n ast.Node) bool {
-		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.DEFINE {
-			for _, r := range as.Rhs {
-				ast.Inspect(r, func(n ast.Node) bool {
-					if id, ok := n.(*ast.Ident); ok && m.swarms[id.Name] != nil && !m.edited(id.Pos()) {
-						uses[id.Name]++
-					}
-					return true
-				})
+		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				if id, ok := l.(*ast.Ident); ok && swarmCall(as.Rhs[i]) != nil {
+					decl[id] = true
+				}
 			}
-			return false
 		}
-		if id, ok := n.(*ast.Ident); ok && m.swarms[id.Name] != nil && !m.edited(id.Pos()) {
+		return true
+	})
+	ast.Inspect(m.file, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && m.swarms[id.Name] != nil && !decl[id] && !m.edited(id.Pos()) {
 			uses[id.Name]++
 		}
 		return true

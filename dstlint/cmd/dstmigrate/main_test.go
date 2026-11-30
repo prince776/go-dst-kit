@@ -754,6 +754,8 @@ func TestMigrateFaults(t *testing.T) {
 		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.power-loss")`,
 		`h.Sometimes("network partitioned")`, // not an Expect: the test's own
 		`dstfaults "github.com/prince776/go-dst-kit/faults"`,
+		"\t\tif !h.On(\"disk.dirs-unordered\") || h.Rate(\"disk.power-loss-in-io\") > 0 {", // the if's init dropped
+		"\t\tif h.On(\"disk.dirs-unordered\") {",
 	} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("want %s in:\n%s", want, got)
