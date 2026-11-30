@@ -128,6 +128,21 @@ a law in the package that implements it, with a test.
   stays up and its kernel closes the process's sockets: peers read what
   it had sent, then EOF, at once; their next write is reset; dials to its
   ports are refused until it listens again. (A power loss stays silent.)
+- **Termination** (`process.terminate`, opt-in) is a graceful stop: a
+  rolling deploy, a scale-in, `systemctl stop`. The process is sent
+  SIGTERM, which code sees through `dst.NotifyContext(w, ctx,
+  syscall.SIGTERM)` (in the real World, `signal.NotifyContext`). It has
+  a grace period, fixed per run between 100ms and 5s. It exits when its
+  last goroutine returns, or is killed when the grace period ends,
+  whichever comes first, and goes down as after a kill. A process with
+  no SIGTERM registration dies at once, as a Go process does. It
+  restarts a downtime after the grace period. While it terminates, it
+  counts as down for `MaxDown`.
+
+  Termination reaches the shutdown path, which kills and power loss
+  never run: a consumer committing its batch on SIGTERM before
+  processing it (`examples/consumer`) passes 300 seeds of `host.crash`
+  and is caught by `process.terminate`.
 - **Restart** runs the machine's start function again on what its disk
   kept. It's a new incarnation: nothing in memory survives.
 - **Mass restarts** (`Faults.MassRestart`) take most machines down at

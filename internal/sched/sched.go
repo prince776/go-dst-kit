@@ -62,6 +62,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -272,7 +273,49 @@ type Machine struct {
 	// eras are the clock's wall eras (TagEras), each with the steps taken
 	// before it and its Location; nil: untagged, no steps.
 	eras []Era
+	// sigs are the incarnation's signal registrations (Notify); onDrain
+	// runs when its last live task returns (OnDrain). A crash clears both.
+	sigs    []*sigReg
+	onDrain func()
 }
+
+type sigReg struct {
+	sigs []os.Signal
+	fn   func(os.Signal)
+}
+
+// Notify registers fn for sigs (every signal if none) sent to this
+// incarnation of the machine (Signal), as signal.Notify does for a
+// process; stop unregisters it. A crash or kill ends the registration.
+func (m *Machine) Notify(sigs []os.Signal, fn func(os.Signal)) (stop func()) {
+	r := &sigReg{sigs: slices.Clone(sigs), fn: fn}
+	m.sigs = append(m.sigs, r)
+	inc := m.Incarnation
+	return func() {
+		if m.Incarnation == inc {
+			m.sigs = slices.DeleteFunc(m.sigs, func(x *sigReg) bool { return x == r })
+		}
+	}
+}
+
+// Signal delivers sig to the machine's registrations for it, in the
+// order they were made, and reports whether any took it: with none, Go's
+// default for a terminating signal is that the process dies.
+func (m *Machine) Signal(sig os.Signal) bool {
+	took := false
+	for _, r := range slices.Clone(m.sigs) {
+		if len(r.sigs) == 0 || slices.Contains(r.sigs, sig) {
+			took = true
+			r.fn(sig)
+		}
+	}
+	return took
+}
+
+// OnDrain runs fn (once, from the task that returns last) when the
+// machine's last live task returns: the process has exited on its own.
+// nil cancels it; a crash or kill does too.
+func (m *Machine) OnDrain(fn func()) { m.onDrain = fn }
 
 // SatSub is a - b, saturating at the Durations' bounds as time.Time.Sub
 // does.
@@ -835,6 +878,11 @@ func (t *Task) main(fn func()) {
 		if t.s.opts.Pairs {
 			t.s.lastSite = siteFinished
 		}
+		if m := t.Machine; m != nil && m.onDrain != nil && !t.killed && !m.dead && len(m.Live()) == 0 {
+			fn := m.onDrain
+			m.onDrain = nil
+			fn()
+		}
 		t.s.handOff()
 	}()
 	if t.killed {
@@ -1140,6 +1188,7 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		return
 	}
 	m.dead, m.killed = true, kill
+	m.sigs, m.onDrain = nil, nil
 	m.down = open(m.down, s.now)
 	if m.paused { // a crash ends a pause (and Restart starts unpaused)
 		m.paused = false

@@ -41,6 +41,12 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [notify-context] In a simulation, NotifyContext's context is
+//     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)
+//     when a fault sends its machine one of its signals, any if it named
+//     none, and by stop, which also ends the registration; a crash or
+//     kill ends it too. A machine with no registration for SIGTERM left
+//     dies when sent it. In the real World it is signal.NotifyContext.
 //   - [since-is-monotonic] In a simulation whose clocks may be stepped
 //     (clock.step), Now jumps with each step, but Since and Until of a
 //     time from the machine's own Now, a context's deadline and a
@@ -95,7 +101,7 @@
 //
 // Children: World, Current, Chan, Select, Mutex, RWMutex, WaitGroup, Once, OnceFunc,
 // OnceValue, OnceValues, Cond, Pool, Timer, Ticker, WithCancel, WithCancelCause,
-// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, AfterDone, Rand, N,
+// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, NotifyContext, AfterDone, Rand, N,
 // MathRand, CryptoReader, CryptoText, Pipe, NetPipe, DialTimeout, Inject, Do, Call, Buggify
 // Depends on: internal/sched (the simulator's engine)
 package dst

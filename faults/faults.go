@@ -4,7 +4,7 @@
 // Their names are the dotted families a test enables (fault.Enable):
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
-//	process.kill
+//	process.kill process.terminate                            (process.terminate: not in dsttest.AllFaults)
 //	host.crash (process.kill or host.power-loss, mixed per run: one schedule)
 //	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
@@ -64,6 +64,23 @@ var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Milliseco
 		}
 		return inj.For(p.Restart)
 	}, fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
+
+// ProcessTerminate terminates a process (a rolling deploy, a scale-in,
+// systemctl stop): SIGTERM, which code sees through dst.NotifyContext,
+// then a grace period fixed for the run, after which the process is
+// killed unless it has exited (every goroutine returned); it restarts a
+// downtime after the grace period ends. A process with no SIGTERM
+// registration dies at once, as a Go process does (not in AllFaults).
+var ProcessTerminate = fault.Scheduled("process.terminate", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.AnyProcess().Where(func(p fault.Process) bool { return !p.Host().Spared() }),
+	func(p fault.Process, inj *fault.Injection) fault.Undo {
+		grace := inj.Size()
+		if !p.Terminate(grace) {
+			return fault.Undo{}
+		}
+		return fault.Undo{After: grace, Next: func() fault.Undo { return inj.For(p.Restart) }}
+	}, fault.Size(100*time.Millisecond, 5*time.Second).PerEvent(fault.Fixed),
+	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // HostCrash takes a machine down, by a process kill or a power loss, mixed
 // per run: one schedule, each turn a kill in the run's share of turns
@@ -294,7 +311,7 @@ var PointsLatency = fault.PerCall("points.latency", fault.Chance(1, 1))
 // All is every built-in fault, the runner's catalog, in a fixed order.
 func All() []fault.Fault {
 	return []fault.Fault{
-		HostPowerLoss, ProcessKill, LinkCut, LinkCutOneWay, HostPause, ServiceOutage, HostLose, HostMassRestart,
+		HostPowerLoss, ProcessKill, ProcessTerminate, LinkCut, LinkCutOneWay, HostPause, ServiceOutage, HostLose, HostMassRestart,
 		HostSlow, DiskFull, DiskCorrupt, DiskStall,
 		DiskPowerLossInIO, DiskTorn, DiskHoles,
 		DiskErrorsFsync, DiskErrorsWrite, DiskErrorsRead, DiskErrorsMeta, DiskErrorsNoSpace, DiskErrorsDirFsync, DiskErrorsClose,

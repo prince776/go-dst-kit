@@ -6,6 +6,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -213,14 +214,64 @@ func (p procT) Kill() bool {
 	return true
 }
 
-// Terminate is process.terminate's (a later version): refused for now.
-func (p procT) Terminate(grace time.Duration) bool { return false }
+// Terminate sends the process SIGTERM. With no registration for it
+// (dst.NotifyContext), it dies at once, as a Go process does: a kill.
+// Otherwise it exits when its last goroutine returns, or is killed when
+// grace has passed on its clock, whichever comes first; either way it is
+// then down as after a kill (its host and disk stay up), until a Restart,
+// which also ends a termination still under way ([terminate-exits]).
+func (p procT) Terminate(grace time.Duration) bool {
+	m := p.m
+	if m.neverCrash || m.lost || m.Dead() || m.terminating() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	sm := m.m.M
+	if !sm.Signal(syscall.SIGTERM) {
+		m.h.Logf("nemesis: terminate %s: no SIGTERM handler, it dies", m.Name())
+		m.Kill()
+		m.h.tag(m.Name())
+		return true
+	}
+	m.h.Logf("nemesis: terminate %s, grace %v", m.Name(), grace)
+	m.h.Sometimes("machine terminated")
+	inc := sm.Incarnation
+	m.term = inc + 1
+	var c cause
+	if m.h.cause != nil {
+		c = *m.h.cause
+	}
+	m.endTerm = func(how string) {
+		if !sm.Alive(inc) {
+			return
+		}
+		sm.OnDrain(nil)
+		prev := m.h.cause
+		m.h.cause = &c
+		m.h.Logf("nemesis: %s %s", m.Name(), how)
+		m.Kill()
+		m.h.tag(m.Name())
+		m.h.cause = prev
+	}
+	if len(sm.Live()) == 0 {
+		m.endTerm("exited")
+		return true
+	}
+	sm.OnDrain(func() { m.endTerm("exited") })
+	end := m.endTerm
+	m.h.sim.S.At(sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
+	return true
+}
 
 func (p procT) Pause() bool { return hostT(p).Freeze() }
 func (p procT) Resume()     { hostT(p).Thaw() }
 
 func (p procT) Restart() {
 	m := p.m
+	if m.terminating() { // the fault phase ended within its grace period
+		m.endTerm("killed: restarted while terminating")
+	}
 	if m.Dead() && !m.lost {
 		m.h.acted = true
 		m.h.Logf("nemesis: restart %s", m.Name())
@@ -392,7 +443,13 @@ func (h *Harness) unblock(from, to string) {
 
 // down reports whether a machine counts as down for MaxDown: crashed,
 // killed, lost or frozen.
-func (m *Machine) down() bool { return m.Dead() || m.lost || m.Paused() }
+func (m *Machine) down() bool { return m.Dead() || m.lost || m.Paused() || m.terminating() }
+
+// terminating reports whether the process has been sent SIGTERM and
+// hasn't exited yet (it goes down at its exit or grace: MaxDown counts it).
+func (m *Machine) terminating() bool {
+	return m.term != 0 && m.term == m.m.M.Incarnation+1 && !m.Dead()
+}
 
 // mayGoDown reports whether MaxDown lets m go down now: it is down
 // already, or fewer than MaxDown machines are.

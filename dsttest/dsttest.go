@@ -38,6 +38,14 @@
 // -dst.parallel=N.
 //
 // Verified:
+//   - [terminate-exits] Under process.terminate, a process whose
+//     dst.NotifyContext takes SIGTERM goes down (as after a kill) when its
+//     last goroutine returns, or when the grace period has passed on its
+//     clock if that is sooner; one with no SIGTERM registration left goes
+//     down at once; it is back a downtime after the grace period, and a
+//     termination still under way at the fault phase's end ends there,
+//     the process killed and restarted. MaxDown counts a terminating
+//     process as down.
 //   - [boot-faults-first] An AtBoot fault injects as a machine restarts in
 //     the fault phase, before the machine's own code runs, and its chooser
 //     sees that machine alone (its host, process and devices).
@@ -613,6 +621,8 @@ type Machine struct {
 	h          *Harness
 	neverCrash bool
 	lost       bool
+	term       int               // the incarnation (+1) sent SIGTERM, until it goes down (terminating)
+	endTerm    func(how string)  // ends that termination: the process goes down (a kill)
 	labels     map[string]string // Labels
 	mounts     []string
 	disk       func(env device.Env) device.Disk            // WithDisk
