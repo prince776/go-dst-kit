@@ -71,14 +71,14 @@ func TestDiskStall(t *testing.T) {
 		// A kill keeps the stall; a power loss ends it.
 		disk.SimDisk(0).Stall(time.Second)
 		disk.Kill()
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 		fsys = disk.World.FS()
 		if d := took("read after a kill", ops["read"]); d < 900*time.Millisecond {
 			fail("a read after a kill mid-stall returned after %v: the kill ended the stall", d)
 		}
 		disk.SimDisk(0).Stall(time.Hour)
 		disk.Crash()
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 		fsys = disk.World.FS()
 		if d := took("read after a power loss", func() error { _, err := fsys.Stat("."); return err }); d != 0 {
 			fail("an operation after a power loss mid-stall took %v: the stall survived it", d)

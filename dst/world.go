@@ -41,6 +41,12 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [cond-wakes-within-step] In a simulation, a Cond's Signal and
+//     Broadcast wake its waiters from a goroutine, from a callback the
+//     scheduler runs between steps (a timer, a crash hook), and from a
+//     goroutine's deferred end; a goroutine in WaitAs shows its why in
+//     Machine.Waiting; WaitAsFor returns once d has passed by the
+//     caller's machine's clock, unwoken.
 //   - [notify-context] In a simulation, NotifyContext's context is
 //     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)
 //     when a fault sends its machine one of its signals, any if it named

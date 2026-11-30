@@ -153,7 +153,7 @@ func (h *Harness) nemesis(w *dst.World) {
 	// alone ([boot-faults-first]).
 	me := s.Current()
 	h.nemTask = me
-	h.bootInject = func(m *Machine) {
+	h.bootInject = func(m *Host) {
 		for _, t := range h.triggers {
 			if t.ev.Boot {
 				_, drop := number(t.f.name)
@@ -290,12 +290,12 @@ func (h *Harness) fireTriggers(marker string) {
 
 // noteHit records that fault name hit target's machine (Machine.Faulted).
 func (h *Harness) noteHit(name string, t fault.Target) {
-	var m *Machine
+	var m *Host
 	switch x := t.(type) {
 	case hostT:
 		m = x.m
 	case procT:
-		m = x.m
+		m = x.p.host
 	case devT:
 		m = x.m
 	default:

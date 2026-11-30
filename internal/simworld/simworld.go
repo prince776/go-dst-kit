@@ -44,6 +44,7 @@ package simworld
 
 import (
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -58,6 +59,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Epoch is what a simulated World's clock reads at the start of a run,
@@ -84,7 +86,7 @@ type Options struct {
 	Net simnet.Options
 	// NewNet, if set, makes the network instead of simnet.New(env, Net)
 	// (env.Defaults is Net, defaults applied).
-	NewNet func(env *devenv.NetEnv) device.Network
+	NewNet func(env *devenv.Env) device.Network
 	// Hooks are the runner's side of the devices' Envs (nil: none). Its
 	// Faults is set to the run's faults.
 	Hooks *devenv.Hooks
@@ -120,22 +122,41 @@ type Sim struct {
 	order    []*Machine
 }
 
-// Machine is one simulated process: its goroutines, its disks (which
-// outlive crashes) and its network address.
+// Machine is one simulated host and its main process: its disks (which
+// outlive power losses), its network address, and its processes, which
+// share its clock, disks and address.
 type Machine struct {
-	Name  string
+	Name string
+	// M and World are the main process's (Procs[0]).
 	M     *sched.Machine
 	World *dst.World
-	// Disks are the machine's disks, the root first, then those mounted
-	// at MachineOptions.Mounts' directories, in directory order (Dirs[i]
+	// Dev runs the host's devices (their goroutines and timers): it ends
+	// only when the host loses power. DevWorld is its World.
+	Dev      *sched.Machine
+	DevWorld *dst.World
+	// Disks are the root disk, then the mounted ones, at
+	// MachineOptions.Mounts' directories, in directory order (Dirs[i]
 	// is Disks[i]'s, "" for the root).
 	Disks []device.Disk
 	Dirs  []string
-	// Net is the machine's attachment to the network.
+	// Net is the host's network attachment, its processes' dst.Net.
 	Net dst.Net
-	// Start is the machine's main function, run on Restart.
+	// Start runs the main process (again after each restart).
 	Start func(w *dst.World)
+	Procs []*Process
+	fs    dst.FS
 	sim   *Sim
+	down  bool // powered off
+	boots int  // power-ons
+}
+
+// Process is one process on a host: its goroutines and its World.
+type Process struct {
+	Name  string // the host's for its main process, else "host/name"
+	M     *sched.Machine
+	World *dst.World
+	Start func(w *dst.World)
+	Host  *Machine
 }
 
 // MachineOptions configure a machine.
@@ -147,7 +168,7 @@ type MachineOptions struct {
 	// NewDisk, if set, makes each of the machine's disks (env.Mount() says
 	// which) instead of simdisk.New(env, its options); env.Defaults is
 	// those options.
-	NewDisk func(env *devenv.Env) device.Disk
+	NewDisk func(env *devenv.Env, mount string) device.Disk
 	// Clock is the machine's clock (default: true time). It persists
 	// across restarts.
 	Clock sched.Clock
@@ -179,7 +200,11 @@ func New(opts Options) *Sim {
 	}
 	s.Faults.Active = true
 	s.hooks.Faults = s.Faults
-	env := devenv.NewNetEnv(s.S, s.start, s.hooks)
+	s.hooks.PowerOff = func(host string) { s.machines[host].Crash() }
+	fabric := s.S.NewMachine("network")
+	fabric.Internal = true
+	fw := worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: fabric, Epoch: s.start, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	env := devenv.NewEnv(s.S, fabric, fw, "fabric", "", "network", "net/", s.hooks)
 	env.Defaults = opts.Net
 	if opts.NewNet != nil {
 		s.Net = opts.NewNet(env)
@@ -211,39 +236,75 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	if c := sm.Clock(); c != (sched.Clock{Rate: 1}) {
 		s.S.Logf("machine %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
 	}
-	m := &Machine{Name: name, M: sm, sim: s}
+	dev := s.S.NewProcess(sm.Host(), name+"/devices")
+	dev.Internal = true
+	m := &Machine{Name: name, M: sm, Dev: dev, sim: s}
+	m.DevWorld = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: dev, Epoch: s.start, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	newDisk := func(dir string, o simdisk.Options) device.Disk {
-		env := devenv.NewEnv(s.S, sm, dir, s.hooks)
+		label := "machine/" + name + "/disk"
+		comp := name + "/root"
+		if dir != "" {
+			dir = path.Clean(dir)
+			label += "@" + dir // a mounted disk: streams of its own
+			comp = name + "/" + dir
+		}
+		env := devenv.NewEnv(s.S, dev, m.DevWorld, comp, name, label, "config/"+label+"/", s.hooks)
+		o.Dir = dir
 		env.Defaults = o
 		if opts.NewDisk != nil {
-			return opts.NewDisk(env)
+			return opts.NewDisk(env, dir)
 		}
 		return simdisk.New(env, o)
 	}
 	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
-	var fsys dst.FS = m.Disks[0]
+	m.fs = m.Disks[0]
 	if len(opts.Mounts) > 0 {
 		dirs := slices.Sorted(maps.Keys(opts.Mounts))
 		for _, dir := range dirs {
 			m.Disks = append(m.Disks, newDisk(dir, opts.Mounts[dir]))
 		}
 		m.Dirs = append(m.Dirs, dirs...)
-		fsys = simdisk.NewMux(devenv.NewEnv(s.S, sm, "", s.hooks), m.Disks[0], dirs, m.Disks[1:])
+		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
+		m.fs = simdisk.NewMux(muxEnv, m.Disks[0], dirs, m.Disks[1:])
 	}
-	m.Net = s.Net.Attach(devenv.Machine{M: sm})
-	// A crash reaches the disks, in order, then the network.
-	sm.OnCrash(func() {
-		kind := devenv.Kind(sm)
-		for _, d := range m.Disks {
-			d.Crash(kind)
-		}
-		s.Net.Crash(name, kind)
-	})
-	m.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	m.Net = s.Net.Attach(hostView{m})
+	p := m.newProcess(sm, name)
+	m.World = p.World
 	s.machines[name] = m
 	s.order = append(s.order, m)
 	return m
 }
+
+// AddProcess adds a process to the host, named "host/name". The caller
+// sets its Start and boots it.
+func (m *Machine) AddProcess(name string) *Process {
+	return m.newProcess(m.sim.S.NewProcess(m.M.Host(), m.Name+"/"+name), m.Name+"/"+name)
+}
+
+func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
+	s := m.sim
+	p := &Process{Name: name, M: sm, Host: m}
+	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: m.fs, Net: m.Net, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	sm.OnCrash(func() {
+		if !sm.Killed() {
+			return // a power loss: the host's devices hear of it from Crash
+		}
+		for _, d := range m.Disks {
+			d.ProcessGone(name)
+		}
+		s.Net.ProcessGone(name)
+	})
+	m.Procs = append(m.Procs, p)
+	return p
+}
+
+// hostView is a host as the network sees it (sim.Host).
+type hostView struct{ m *Machine }
+
+func (h hostView) Name() string      { return h.m.Name }
+func (h hostView) World() *dst.World { return h.m.DevWorld }
+func (h hostView) Up() bool          { return !h.m.down }
+func (h hostView) Boots() int        { return h.m.boots }
 
 // Machines lists the machines in creation order.
 func (s *Sim) Machines() []*Machine { return s.order }
@@ -253,38 +314,131 @@ func (m *Machine) Boot() {
 	if m.Start == nil {
 		panic("simworld: machine " + m.Name + " has no Start function")
 	}
-	// A boot is no task's work: a machine restarted from a workload
-	// goroutine doesn't become part of that goroutine's work.
-	m.sim.S.SpawnRoot(m.M, m.Name+".main", func() { m.Start(m.World) })
+	m.Procs[0].Start = m.Start
+	m.Procs[0].Boot()
 }
 
-// Crash kills the machine: its goroutines stop for good and its disk loses
-// what a power failure may lose. If called from the machine itself, it
-// doesn't return.
-func (m *Machine) Crash() { m.sim.S.Crash(m.M) }
+// Boot starts the process's Start in its main goroutine.
+func (p *Process) Boot() {
+	p.Host.sim.S.SpawnRoot(p.M, p.Name+".main", func() { p.Start(p.World) })
+}
 
-// Kill kills the machine's process: its goroutines stop for good, but its
-// host stays up, so its disk keeps everything written (see simfs). If
-// called from the machine itself, it doesn't return.
-func (m *Machine) Kill() { m.sim.S.Kill(m.M) }
+// Crash cuts the host's power: its devices hear of it (Crash, HostDown)
+// before any of its goroutines could run again, then every process and
+// the devices' goroutines stop. A goroutine of the host calling it (a
+// device's CrashSelf) never returns.
+func (m *Machine) Crash() {
+	if m.down {
+		return
+	}
+	m.down = true
+	s := m.sim.S
+	for _, d := range m.Disks {
+		d.Crash()
+	}
+	m.sim.Net.HostDown(m.Name)
+	var self *sched.Machine
+	cur := s.Current()
+	for _, sm := range append([]*sched.Machine{m.Dev}, m.procMachines()...) {
+		if cur != nil && cur.Machine == sm && !cur.Done() {
+			self = sm
+			continue
+		}
+		s.Crash(sm)
+	}
+	if self != nil {
+		s.Crash(self)
+	}
+}
 
-// Restart brings a crashed machine back and boots it.
+func (m *Machine) procMachines() []*sched.Machine {
+	var ms []*sched.Machine
+	for _, p := range m.Procs {
+		ms = append(ms, p.M)
+	}
+	return ms
+}
+
+// Kill kills the main process alone: the host stays up.
+func (m *Machine) Kill() { m.Procs[0].Kill() }
+
+// Kill kills the process alone (kill -9): the host stays up, and its
+// devices release what it held (ProcessGone).
+func (p *Process) Kill() {
+	if !p.Host.down {
+		p.Host.sim.S.Kill(p.M)
+	}
+}
+
+// Restart brings the host back: after a power loss it powers on and
+// boots every process; otherwise it restarts the main process if it
+// died.
 func (m *Machine) Restart() {
-	m.sim.S.Restart(m.M)
-	m.Boot()
+	if !m.down {
+		m.Procs[0].Start = m.Start
+		m.Procs[0].Restart()
+		return
+	}
+	m.Procs[0].Start = m.Start
+	for _, p := range m.PowerOn() {
+		p.Boot()
+	}
 }
 
-// Pause stops the machine without crashing it; Resume lets it run again.
-func (m *Machine) Pause() { m.sim.S.Pause(m.M) }
+// PowerOn powers the host on if it is off, and brings back every dead
+// process without starting it (the caller boots those it returns).
+func (m *Machine) PowerOn() []*Process {
+	s := m.sim.S
+	if m.down {
+		m.down = false
+		m.boots++
+		s.Restart(m.Dev)
+		for _, d := range m.Disks {
+			if r, ok := d.(sim.Restarter); ok {
+				r.Restart()
+			}
+		}
+	}
+	var back []*Process
+	for _, p := range m.Procs {
+		if p.M.Dead() {
+			s.Restart(p.M)
+			back = append(back, p)
+		}
+	}
+	return back
+}
 
-// Resume lets a paused machine run again.
-func (m *Machine) Resume() { m.sim.S.Resume(m.M) }
+// Restart starts a dead process again on its host, which must be up.
+func (p *Process) Restart() {
+	if p.Host.down || !p.M.Dead() {
+		return
+	}
+	p.Host.sim.S.Restart(p.M)
+	p.Boot()
+}
 
-// Paused reports whether the machine is paused.
+// Pause freezes every process of the host (a VM stall); Resume thaws
+// them. The devices carry on.
+func (m *Machine) Pause() {
+	for _, p := range m.Procs {
+		m.sim.S.Pause(p.M)
+	}
+}
+func (m *Machine) Resume() {
+	for _, p := range m.Procs {
+		m.sim.S.Resume(p.M)
+	}
+}
+
+// Paused reports whether the main process is paused.
 func (m *Machine) Paused() bool { return m.M.Paused() }
 
-// Dead reports whether the machine is crashed.
+// Dead reports whether the main process is down (a kill or a power loss).
 func (m *Machine) Dead() bool { return m.M.Dead() }
+
+// Down reports whether the host has no power.
+func (m *Machine) Down() bool { return m.down }
 
 // Result is the outcome of a run.
 type Result struct {

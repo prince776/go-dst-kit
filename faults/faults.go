@@ -103,6 +103,18 @@ var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 
 		return inj.For(h.Thaw)
 	}, fault.Lasting(10*time.Millisecond, pauseMax))
 
+// ProcessPause freezes one process alone (SIGSTOP, a long GC pause in it)
+// and thaws it; the other processes of its host carry on (not in
+// dsttest.AllFaults).
+var ProcessPause = fault.Scheduled("process.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.AnyProcess(),
+	func(p fault.Process, inj *fault.Injection) fault.Undo {
+		if !p.Pause() {
+			return fault.Undo{}
+		}
+		return inj.For(p.Resume)
+	}, fault.Lasting(10*time.Millisecond, pauseMax))
+
 // HostLose loses a host for good, with its disk: only one the test's
 // OnLoss accepts at that moment.
 var HostLose = fault.Scheduled("host.lose", fault.Every(time.Second, 6*time.Second),
@@ -322,7 +334,7 @@ func All() []fault.Fault {
 		DiskDirsUnordered, DiskSlow,
 		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
 		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency, ClockStep, ClockBootStep, HostCrash,
+		PointsLatency, ClockStep, ClockBootStep, HostCrash, ProcessPause,
 	}
 }
 

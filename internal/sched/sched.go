@@ -263,16 +263,16 @@ type Machine struct {
 	World any
 	// Incarnation counts restarts.
 	Incarnation int
+	// Internal marks a machine of the simulation's own (a host's devices,
+	// the network fabric), not a process of the test's.
+	Internal    bool
 	dead        bool
 	s           *Scheduler
 	onCrash     []func()
-	clock       Clock
+	host        *Host
 	paused      bool
 	killed      bool // the last crash was a kill: the process died, the host didn't
 	down, pause []Span
-	// eras are the clock's wall eras (TagEras), each with the steps taken
-	// before it and its Location; nil: untagged, no steps.
-	eras []Era
 	// sigs are the incarnation's signal registrations (Notify); onDrain
 	// runs when its last live task returns (OnDrain). A crash clears both.
 	sigs    []*sigReg
@@ -342,8 +342,8 @@ type Era struct {
 // where a fault may step clocks), from era 0 on: before it, its times are
 // in time.UTC and its clock can't be stepped.
 func (m *Machine) TagEras() {
-	if m.eras == nil {
-		m.eras = []Era{{0, time.FixedZone("UTC", 0)}}
+	if m.host.eras == nil {
+		m.host.eras = []Era{{0, time.FixedZone("UTC", 0)}}
 	}
 }
 
@@ -351,19 +351,19 @@ func (m *Machine) TagEras() {
 // restore), opening a new era; its local clock, which timers and
 // deadlines follow, doesn't move. False if the eras aren't tagged.
 func (m *Machine) Step(d time.Duration) bool {
-	if m.eras == nil {
+	if m.host.eras == nil {
 		return false
 	}
-	m.eras = append(m.eras, Era{m.eras[len(m.eras)-1].Steps + d, time.FixedZone("UTC", 0)})
+	m.host.eras = append(m.host.eras, Era{m.host.eras[len(m.host.eras)-1].Steps + d, time.FixedZone("UTC", 0)})
 	return true
 }
 
 // Era is the clock's current era (the zero Era when untagged).
 func (m *Machine) Era() Era {
-	if m.eras == nil {
+	if m.host.eras == nil {
 		return Era{}
 	}
-	return m.eras[len(m.eras)-1]
+	return m.host.eras[len(m.host.eras)-1]
 }
 
 // StepsOf is the sum of the steps behind a wall reading of this clock in
@@ -371,9 +371,9 @@ func (m *Machine) Era() Era {
 // by UTC or In, parsed, or another machine's), the current era's, which
 // is wall arithmetic, as Go does for a time without a monotonic reading.
 func (m *Machine) StepsOf(loc *time.Location) time.Duration {
-	for i := len(m.eras) - 1; i >= 0; i-- {
-		if m.eras[i].Loc == loc {
-			return m.eras[i].Steps
+	for i := len(m.host.eras) - 1; i >= 0; i-- {
+		if m.host.eras[i].Loc == loc {
+			return m.host.eras[i].Steps
 		}
 	}
 	return m.Era().Steps
@@ -417,15 +417,15 @@ func (m *Machine) SetClock(c Clock) {
 	if c.Rate == 0 {
 		c.Rate = 1
 	}
-	m.clock = c
+	m.host.clock = c
 }
 
 // Clock returns the machine's clock.
 func (m *Machine) Clock() Clock {
-	if m.clock.Rate == 0 {
-		return Clock{Offset: m.clock.Offset, Rate: 1}
+	if m.host.clock.Rate == 0 {
+		return Clock{Offset: m.host.clock.Offset, Rate: 1}
 	}
-	return m.clock
+	return m.host.clock
 }
 
 // Local converts true time to the machine's local time.
@@ -754,9 +754,41 @@ func (s *Scheduler) Seed() uint64 { return s.opts.Seed }
 
 // NewMachine adds a machine.
 func (s *Scheduler) NewMachine(name string) *Machine {
-	m := &Machine{ID: len(s.machines), Name: name, s: s}
+	return s.NewProcess(&Host{Name: name}, name)
+}
+
+// A Host is a box that processes (Machines) run on: they share its clock
+// (offset, drift and eras). Power is the runner's: it crashes each of a
+// host's processes.
+type Host struct {
+	Name  string
+	clock Clock
+	// eras are the clock's wall eras (TagEras), each with the steps taken
+	// before it and its Location; nil: untagged, no steps.
+	eras  []Era
+	procs []*Machine
+}
+
+// Processes are the machines on the host, in the order they were made.
+func (h *Host) Processes() []*Machine { return h.procs }
+
+// NewProcess makes a machine (a process) on host h, sharing its clock.
+func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
+	m := &Machine{ID: len(s.machines), Name: name, s: s, host: h}
+	h.procs = append(h.procs, m)
 	s.machines = append(s.machines, m)
 	return m
+}
+
+// Host is the host the machine runs on.
+func (m *Machine) Host() *Host { return m.host }
+
+// Inside reports whether the caller runs within a step of the scheduler:
+// its own loop (a timer callback, a hook between steps) or the goroutine
+// holding the baton, a task finishing included (its deferred end).
+func (s *Scheduler) Inside() bool {
+	g := goid()
+	return (s.loopGoid != 0 && g == s.loopGoid) || (s.cur != nil && s.cur.goid == g)
 }
 
 // NextID returns a fresh identifier for diagnostics (channel numbers etc.).
@@ -845,6 +877,10 @@ func (s *Scheduler) spawn(m *Machine, name string, parent *Task, fn func()) *Tas
 	return t
 }
 
+// internal reports whether t is the simulation's own (a device's, the
+// fabric's), not the program's: its steps make no pairs.
+func (t *Task) internal() bool { return t.Machine != nil && t.Machine.Internal }
+
 func (t *Task) String() string {
 	if t.Machine != nil && len(t.s.machines) > 1 {
 		return fmt.Sprintf("%s/%s#%d", t.Machine.Name, t.Name, t.ID)
@@ -875,7 +911,7 @@ func (t *Task) main(fn func()) {
 			}
 		}
 		t.state = finished
-		if t.s.opts.Pairs {
+		if t.s.opts.Pairs && !t.internal() {
 			t.s.lastSite = siteFinished
 		}
 		if m := t.Machine; m != nil && m.onDrain != nil && !t.killed && !m.dead && len(m.Live()) == 0 {
@@ -1291,7 +1327,7 @@ func (s *Scheduler) Run(done func() bool) error {
 					t.site = startSite(t.Name)
 				}
 			}
-			if s.opts.Pairs {
+			if s.opts.Pairs && !t.internal() {
 				if p := pairKey(s.lastSite, t.site); s.pairs[p] == 0 {
 					s.pairs[p] = s.steps
 				}

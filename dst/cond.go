@@ -3,6 +3,7 @@ package dst
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -40,7 +41,13 @@ func NewCond(l sync.Locker) *Cond {
 // Broadcast wakes it, then locks c.L again before returning. As with
 // sync.Cond, the caller should wait in a loop that rechecks its
 // condition.
-func (c *Cond) Wait() {
+func (c *Cond) Wait() { c.WaitAs("Cond.Wait") }
+
+// WaitAs is Wait, with why shown for the waiting goroutine in a
+// simulation's reports (Machine.Waiting, deadlock and hang reports):
+// "read from db1:5432" says more than "Cond.Wait". In the real World it
+// is Wait. A device waits this way (package sim).
+func (c *Cond) WaitAs(why string) {
 	if t := sched.CurrentTask(); t != nil { // nil at once outside a simulation
 		// Unlock and park can't be separated: no other simulated goroutine
 		// runs until this one parks.
@@ -51,12 +58,38 @@ func (c *Cond) Wait() {
 		// the lock from the other simulation's goroutines.
 		checkShared(s, "dst.Cond", false, prev)
 		c.waiters.Add(1)
-		s.ParkOn(c, "Cond.Wait")
+		s.ParkOn(c, why)
 		c.waiters.Add(-1)
 		c.L.Lock()
 		return
 	}
 	c.realCond().Wait()
+}
+
+// WaitAsFor is WaitAs that also returns once d has passed, by the
+// caller's clock (as w.Sleep(d) would), woken or not: the caller rechecks
+// its condition and the time, as after any Wait. A component waits for a
+// deadline this way (package sim). In the real World a timer broadcasts
+// c after d, so other waiters may wake early too, as a Cond allows.
+func (c *Cond) WaitAsFor(why string, d time.Duration) {
+	if d >= 1<<62 { // never, as far as a run goes (and no overflow)
+		c.WaitAs(why)
+		return
+	}
+	if t := sched.CurrentTask(); t != nil {
+		s := t.Sched()
+		at := s.Now() + max(d, 0)
+		if m := t.Machine; m != nil {
+			at = m.TrueAfter(max(d, 0))
+		}
+		ev := s.At(at, func() { s.WakeAll(c) })
+		c.WaitAs(why)
+		ev.Stop()
+		return
+	}
+	tm := time.AfterFunc(d, c.Broadcast)
+	c.Wait()
+	tm.Stop()
 }
 
 // Signal wakes one goroutine waiting on c, if there is any.
@@ -75,20 +108,23 @@ func (c *Cond) Broadcast() {
 	c.realCond().Broadcast()
 }
 
-// simWake wakes c's simulated waiters (one, or all) if the caller is a
-// simulated goroutine and some wait, reporting whether it did.
+// simWake wakes c's simulated waiters (one, or all) if some wait and the
+// caller is a simulated goroutine or within a step of their scheduler (its
+// loop, a task's deferred end), reporting whether it did.
 func (c *Cond) simWake(all bool) bool {
 	if c.waiters.Load() == 0 {
 		return false
 	}
-	t := sched.CurrentTask()
-	if t == nil {
+	var s *sched.Scheduler
+	if t := sched.CurrentTask(); t != nil {
+		s = t.Sched()
+	} else if s = c.s.Load(); s == nil || !s.Inside() {
 		return false
-	}
+	} // else the waiters' scheduler, within its step: a callback, a task's end
 	if all {
-		t.Sched().WakeAll(c)
+		s.WakeAll(c)
 	} else {
-		t.Sched().WakeOne(c)
+		s.WakeOne(c)
 	}
 	return true
 }

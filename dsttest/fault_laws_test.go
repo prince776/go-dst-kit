@@ -12,6 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // freezer is a test's own fault: it freezes a host for an hour (the
@@ -256,7 +257,7 @@ func TestHappensGated(t *testing.T) {
 		}
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 3, Parallel: 1, Faults: m, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
-				var env device.Env
+				var env sim.Env
 				h.Machine("a", func(w *dst.World) {
 					for {
 						note(fmt.Sprintf("happens %v", env.Happens(call)), h.Phase())
@@ -264,7 +265,7 @@ func TestHappensGated(t *testing.T) {
 						note(fmt.Sprintf("has %v", has), h.Phase())
 						w.Sleep(time.Millisecond)
 					}
-				}, dsttest.WithDisk(func(e device.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+				}, dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)
@@ -283,7 +284,7 @@ func TestHappensGated(t *testing.T) {
 	spared := func(f fault.Fault) (yes, no int) { // the Mix's call, asked by its name
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 2, Parallel: 1, Faults: fault.Mix{}.With(f), FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
-				var env device.Env
+				var env sim.Env
 				h.Machine("a", func(w *dst.World) {
 					for {
 						if env.Happens(call) {
@@ -293,7 +294,7 @@ func TestHappensGated(t *testing.T) {
 						}
 						w.Sleep(time.Millisecond)
 					}
-				}, dsttest.NeverCrash, dsttest.WithDisk(func(e device.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+				}, dsttest.NeverCrash, dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)

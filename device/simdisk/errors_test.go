@@ -28,7 +28,7 @@ func onDisk(t *testing.T, seed uint64, opts testOpts, fn func(fsys dst.FS, disk 
 			failure = fmt.Errorf(format, args...)
 		}
 	}
-	powerLoss := func() { disk.Crash(); sim.S.Restart(disk.M) }
+	powerLoss := func() { disk.Crash(); disk.PowerOn() }
 	res := sim.Run(func(*dst.World) { fn(disk.World.FS(), disk, powerLoss, check) })
 	if res.Err != nil {
 		t.Fatal(res.Err)
@@ -236,14 +236,14 @@ func TestPowerLossNamesFiles(t *testing.T) {
 		other, _ := fsys.OpenFile("d/new", os.O_CREATE|os.O_RDWR, 0o644)
 		other.Write([]byte(strings.Repeat("y", 10)))
 		disk.Crash()
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 	})
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
 	var lost string
 	for _, l := range lines {
-		if strings.Contains(l, "disk of disk lost:") {
+		if strings.Contains(l, "disk disk/root lost:") {
 			lost = l
 		}
 	}
@@ -434,7 +434,7 @@ func TestCrashLostKinds(t *testing.T) {
 			f.Truncate(3)
 			fsys.Rename("g", "h")
 			disk.Crash()
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			fsys = disk.World.FS()
 			if fi, err := fsys.Stat("f"); err == nil {
 				truncKept = fi.Size() == 3
@@ -578,7 +578,7 @@ func TestOpenFiles(t *testing.T) {
 		_, _ = a1, c
 		disk.Kill()
 		check(len(disk.SimDisk(0).OpenFiles()) == 0, "after a kill: %v", disk.SimDisk(0).OpenFiles())
-		powerLoss() // the machine is down: this restarts it
+		disk.PowerOn() // the process is down: this restarts it
 		open("a", os.O_RDONLY)
 		check(slices.Equal(disk.SimDisk(0).OpenFiles(), []string{"a"}), "after the restart: %v", disk.SimDisk(0).OpenFiles())
 		powerLoss()

@@ -938,7 +938,7 @@ func playKill(t *testing.T, ops []fop, seed uint64, ordered, power bool) (live, 
 			check(fmt.Errorf("a handle opened before the crash: %v, want ESTALE", err))
 		}
 		afterKill = read(fsys, check)
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 		disk.Crash()
 		afterPower = read(fsys, check)
 	})
@@ -1018,7 +1018,7 @@ func TestLockDiesWithProcess(t *testing.T) {
 			} else {
 				disk.Crash()
 			}
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			newUnlock, err := dst.LockFile(fsys, "LOCK")
 			check(err == nil, "after the holder's machine died, lock: %v", err)
 			check(oldUnlock() == nil, "the dead holder's unlock failed")

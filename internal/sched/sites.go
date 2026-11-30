@@ -26,7 +26,9 @@ func (s *Scheduler) noteSite(t *Task) {
 		return
 	}
 	t.site = callerSite()
-	s.lastSite = t.site
+	if !t.internal() {
+		s.lastSite = t.site
+	}
 }
 
 // siteCache maps a program counter to its site (0: only library frames
@@ -48,6 +50,7 @@ var libraryPrefixes = []string{
 	"github.com/prince776/go-dst-kit/device.",
 	"github.com/prince776/go-dst-kit/device/simdisk.",
 	"github.com/prince776/go-dst-kit/device/simnet.",
+	"github.com/prince776/go-dst-kit/sim.",
 	"github.com/prince776/go-dst-kit/internal/points.",
 	"github.com/prince776/go-dst-kit/internal/worldhook.",
 	"github.com/prince776/go-dst-kit/realworld.",

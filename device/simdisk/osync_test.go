@@ -59,7 +59,7 @@ func syncWrites(t *testing.T, seed uint64, flag int, opts testOpts) (ready bool,
 		if inside = disk.Dead(); !inside {
 			disk.Crash()
 		}
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 		b, err := dst.ReadFile(disk.World.FS(), "log")
 		switch {
 		case errors.Is(err, fs.ErrNotExist):

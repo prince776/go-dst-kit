@@ -2,6 +2,7 @@ package dsttest_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +18,13 @@ import (
 // run, under losses, corruption and crashes.
 func TestNilHooks(t *testing.T) {
 	var bad []string
+	var mu sync.Mutex // seeds run in parallel
 	panicsNaming := func(api string, f func()) {
 		defer func() {
 			if s, _ := recover().(string); !strings.Contains(s, api) || !strings.Contains(s, "nil func") {
+				mu.Lock()
 				bad = append(bad, api+": "+s)
+				mu.Unlock()
 			}
 		}()
 		f()
@@ -28,7 +32,8 @@ func TestNilHooks(t *testing.T) {
 	opts := dsttest.Options{Seeds: 10, Faults: fault.Enable("host.power-loss", "host.lose", "disk.corrupt", "points.latency"),
 		FaultPhase: time.Second, RecoveryPhase: time.Second}
 	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
-		panicsNaming(`Harness.Machine("m")`, func() { h.Machine("m", nil) })
+		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
+		panicsNaming(`Harness.Host("m")`, func() { h.Machine("m", nil) })
 		panicsNaming("Harness.Go", func() { h.Go(nil) })
 		panicsNaming(`Harness.Always("a")`, func() { h.Always("a", nil) })
 		panicsNaming(`Harness.Final("f")`, func() { h.Final("f", nil) })
