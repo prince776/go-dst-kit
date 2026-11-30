@@ -12,11 +12,15 @@ import (
 const Points = "points"
 
 // Match reports whether pattern names name: name itself; a family ("a.b"
-// matches "a.b.x"); "a.*", every name under "a."; "*", every name.
+// matches "a.b.x"); "a.*", every name under "a."; "*", every name. Points
+// names the fault points alone, not a family: points.latency is a fault
+// of its own.
 func Match(pattern, name string) bool {
 	switch {
 	case pattern == "*" || pattern == name:
 		return true
+	case pattern == Points:
+		return false
 	case strings.HasSuffix(pattern, ".*"):
 		return strings.HasPrefix(name, pattern[:len(pattern)-1])
 	default:
@@ -114,7 +118,7 @@ func (m Mix) tightest(kind int) (int, bool) {
 func (m Mix) Enables(name string) bool {
 	on := false
 	for _, p := range m.patterns {
-		if p == Points || Match(p, name) {
+		if p == Points && !m.isOff(Points) || p != Points && Match(p, name) {
 			on = true
 		}
 	}
@@ -133,7 +137,8 @@ type Resolved struct {
 	// Unmatched are patterns no catalog fault matched (they may still
 	// name fault points).
 	Unmatched []string
-	// Problems are Sets, Offs and Caps that named no enabled fault.
+	// Problems are Sets and Caps that named no enabled fault, and Offs
+	// that named no fault (nor a fault point the Mix enables).
 	Problems []string
 }
 
@@ -168,7 +173,10 @@ func (m Mix) Resolve(catalog []Fault) Resolved {
 		}
 	}
 	for _, o := range m.offs {
-		if !slices.ContainsFunc(all, func(f Fault) bool { return Match(o, f.Name()) }) {
+		// An Off may name a fault point the Mix enables (by Points, or a
+		// pattern no fault matched): not a problem.
+		point := o == Points || slices.Contains(m.patterns, Points) || slices.ContainsFunc(res.Unmatched, func(p string) bool { return Match(p, o) })
+		if !point && !slices.ContainsFunc(all, func(f Fault) bool { return Match(o, f.Name()) }) {
 			res.Problems = append(res.Problems, "Off("+quote(o)+"): no fault by that name")
 		}
 	}

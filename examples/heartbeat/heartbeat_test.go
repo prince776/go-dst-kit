@@ -58,7 +58,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		// delay is suspected by a monitor running unpaused that long (a
 		// paused monitor reads stale heartbeats when it resumes).
 		downSince := map[string]time.Time{}
-		sw := h.Swarm()
+		sw := h.Settings()
 		// The worst delay includes the link's added latency when it is slow
 		// (Gray), which h.Link reports.
 		delay := func(worker string) time.Duration { // the worst delay of a heartbeat (latency is capped at 10x the mean)

@@ -1,0 +1,142 @@
+package dsttest
+
+import (
+	"fmt"
+	"hash/fnv"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/prince776/go-dst-kit/device/simdisk"
+	"github.com/prince776/go-dst-kit/device/simnet"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
+)
+
+// AllFaults enables every built-in fault but host.lose (only a system
+// that replaces lost machines can take it: see Harness.OnLoss),
+// host.mass-restart and disk.corrupt (opt-in, for systems that expect
+// them), and process.kill (a kill is today's Kill: opt-in). Gray failure
+// is in: a correct system's timeouts must outlast its slowest path, and
+// slow links and disks stay slow in the recovery phase. It is a Mix, so a
+// test extends it: AllFaults.Enable("host.lose").Off("link.slow").
+var AllFaults = fault.Enable(
+	"host.power-loss", "link.cut", "link.cut-one-way", "host.pause", fault.Points, "service.outage",
+	"disk.full", "disk.errors").
+	Enable(faults.Disk...).Enable(faults.Network...).Enable(faults.Gray...)
+
+// Settings are a run's settings that aren't faults: the scheduler, the
+// clocks' start, what the machines report, the network's and the disks'
+// constant behaviour. Each is drawn from a stream of its own ("run/NAME"
+// from the root seed), so turning a fault on or off moves none of them.
+type Settings struct {
+	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
+	PCTHorizon uint64 // steps PCT's priority drops are drawn from
+
+	// Start is what clocks read at the start of the run: in half the seeds
+	// a random instant in 2030, in the other half just before a midnight,
+	// a month or a new year, so the boundary falls inside the run.
+	Start time.Time
+
+	// GOMAXPROCS and NumCPU are what the machines' Worlds report
+	// (w.GOMAXPROCS, w.NumCPU): 1, 2, 4 or 8, and at least that.
+	GOMAXPROCS, NumCPU int
+
+	MinLatency  time.Duration // network latency floor
+	MeanLatency time.Duration // mean of the latency tail (with link.latency-spike's x20, when the network reports it)
+
+	DiskOrdered    bool          // disks write back in order (else per file, harsher)
+	SyncLatency    time.Duration // how long an fsync takes (disk.slow multiplies it)
+	EIOLatency     time.Duration // how long an injected EIO takes: 1ms to 1s, log-uniform
+	NoSpaceLatency time.Duration // an ENOSPC: 10µs
+
+	// RestartDelay is how long a process that died of a panic (OnPanic)
+	// stays down, and a host that lost power inside an I/O call when
+	// disk.power-loss-in-io's own downtime isn't known: 10ms to 2s.
+	RestartDelay time.Duration
+}
+
+func (s Settings) disk() simdisk.Options {
+	return simdisk.Options{Ordered: s.DiskOrdered, SyncLatency: s.SyncLatency, EIOLatency: s.EIOLatency, NoSpaceLatency: s.NoSpaceLatency}
+}
+
+func (s Settings) net() simnet.Options {
+	return simnet.Options{MinLatency: s.MinLatency, MeanLatency: s.MeanLatency}
+}
+
+func (s Settings) String() string {
+	sched := "uniform"
+	if s.PCTDepth > 0 {
+		sched = fmt.Sprintf("pct depth %d, horizon %d", s.PCTDepth, s.PCTHorizon)
+	}
+	return fmt.Sprintf("sched %s, start %s, GOMAXPROCS %d, NumCPU %d, net latency %v+%v, disk{ordered %v, fsync %v}",
+		sched, s.Start.Format(time.RFC3339Nano), s.GOMAXPROCS, s.NumCPU, s.MinLatency, s.MeanLatency, s.DiskOrdered, s.SyncLatency)
+}
+
+// runRand is the root seed's stream named label: what sched.ConfigRand
+// would give (the same formula), before the scheduler exists.
+func runRand(seed uint64, label string) *rand.Rand {
+	h := fnv.New64a()
+	h.Write([]byte(label))
+	k := h.Sum64()
+	return rand.New(rand.NewPCG(seed^k, seed*0x9e3779b97f4a7c15+k))
+}
+
+// drawSettings draws a run's settings.
+func drawSettings(seed uint64, runLen time.Duration) Settings {
+	s := Settings{MinLatency: 50 * time.Microsecond, NoSpaceLatency: 10 * time.Microsecond}
+	if r := runRand(seed, "run/sched"); r.IntN(2) == 0 {
+		// Half the seeds use PCT; its horizon is log-uniform over 100 to
+		// 100,000 steps, since a run's length isn't known in advance.
+		s.PCTDepth = 1 + r.IntN(3)
+		s.PCTHorizon = uint64(math.Pow(10, 2+float64(3*r.Float64())))
+	}
+	s.Start = drawStart(runRand(seed, "run/start"), runLen)
+	s.GOMAXPROCS, s.NumCPU = drawProcs(seed)
+	s.MeanLatency = time.Duration(100+runRand(seed, "run/net").IntN(2000)) * time.Microsecond
+	r := runRand(seed, "run/disk")
+	s.DiskOrdered = r.IntN(2) == 0
+	s.SyncLatency = time.Duration(r.IntN(2000)) * time.Microsecond
+	s.EIOLatency = time.Duration(math.Pow(1000, r.Float64()) * float64(time.Millisecond))
+	s.RestartDelay = time.Duration(10+runRand(seed, "run/restart").IntN(2000)) * time.Millisecond
+	return s
+}
+
+// FaultState is one enabled fault's state in a run: on or off (the
+// swarm), and its settings.
+type FaultState struct {
+	Name     string
+	On       bool
+	Settings string // its Summary, when on
+}
+
+// FaultsLine is the report's line of the run's faults: the ones on, with
+// their settings, then how many are off ("12 off").
+func (r Result) FaultsLine() string { return faultsLine(r.Faults) }
+
+// faultsLine is the report's line of a run's faults: the ones on, with
+// their settings, then how many are off ("12 off").
+func faultsLine(fs []FaultState) string {
+	var on []string
+	off := 0
+	for _, f := range fs {
+		if f.On {
+			on = append(on, f.Name+" ("+f.Settings+")")
+		} else {
+			off++
+		}
+	}
+	slices.Sort(on)
+	line := strings.Join(on, "; ")
+	switch {
+	case line == "" && off == 0:
+		return "none"
+	case line == "":
+		return fmt.Sprintf("all %d off", off)
+	case off > 0:
+		return fmt.Sprintf("%s; %d off", line, off)
+	}
+	return line
+}

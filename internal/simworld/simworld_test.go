@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -50,8 +51,8 @@ func TestCrashRestart(t *testing.T) {
 	for seed := uint64(1); seed <= 30; seed++ {
 		var acked []string
 		boots := 0
-		sim := simworld.New(simworld.Options{Seed: seed})
-		db := sim.AddMachine("db", simworld.MachineOptions{Disk: simdisk.Options{IOCrashProb: 0.02, TornWriteProb: 0.5}})
+		sim := simworld.New(simworld.Options{Seed: seed, Faults: faultrun.Exactly(faultrun.Exactly(fault.Mix{}, "disk.power-loss-in-io", 0.02), "disk.torn", 0.5)})
+		db := sim.AddMachine("db", simworld.MachineOptions{})
 		db.Start = logger(&acked, &boots)
 		var log []byte
 		res := sim.Run(func(w *dst.World) {

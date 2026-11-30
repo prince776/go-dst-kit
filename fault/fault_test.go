@@ -132,6 +132,8 @@ func TestMatch(t *testing.T) {
 		{"*", "anything.at.all", true},
 		{"link.cut", "link.cut-one-way", false},
 		{"", "x", false},
+		{fault.Points, "points.latency", false}, // the points, not a family
+		{"points.*", "points.latency", true},
 	} {
 		if got := fault.Match(c.pattern, c.name); got != c.want {
 			t.Errorf("Match(%q, %q) = %v, want %v", c.pattern, c.name, got, c.want)
@@ -204,6 +206,10 @@ func TestMixResolves(t *testing.T) {
 				inj.Inject(inj.Choose(sys, settings(seed)), settings(seed+1))
 			}
 		}
+	}
+	if fault.Enable(fault.Points).Off(fault.Points).Enables("objstore.put") || len(fault.Enable("host.pause").Off(fault.Points).Resolve(nil).Problems) != 0 ||
+		len(fault.Enable(fault.Points).Off("objstore.put").Resolve(nil).Problems) != 0 || len(fault.Enable("objstore.*").Off("objstore.put").Resolve(nil).Problems) != 0 {
+		t.Errorf("Off of a fault point: Off(Points) leaves points on, or an Off naming an enabled point is reported")
 	}
 	if !fault.Enable(fault.Points).Enables("objstore.put") || fault.Enable("objstore.*").Off("objstore.put").Enables("objstore.put") || fault.Enable("host.*").Enables("objstore.put") {
 		t.Errorf("Enables is wrong for fault points")

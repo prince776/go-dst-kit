@@ -9,6 +9,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/lease"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // Drift bounds the tests use: realistic, and exaggerated to reach the
@@ -96,7 +98,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 func optsFor(drift float64) dsttest.Options {
 	return dsttest.Options{
 		Seeds:         300,
-		Faults:        dsttest.Faults{Crash: true, Partition: true, Network: true, Pause: true},
+		Faults:        fault.Enable("host.power-loss", "link.cut", "link.cut-one-way", "host.pause", "points.latency").Enable(faults.Network...),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 		Clock:         dsttest.ClockOptions{MaxDrift: drift},
@@ -131,6 +133,9 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := optsFor(c.drift)
 			o.DeterminismChecks = -1
+			if name == "ClockFromReply" {
+				o.Seeds = 1000 // caught in about 1% of seeds: 300 miss it 5% of the time
+			}
 			rep := dsttest.Sweep(o, harness(c.bugs, c.drift))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)

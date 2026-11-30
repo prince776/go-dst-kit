@@ -42,7 +42,7 @@ var ErrInjected = errors.New("dst: injected fault")
 //
 // In the real World it always returns None and costs one comparison. In a
 // simulation the runner decides, per seed and only during the fault phase
-// (see dsttest.Faults.Points); a slow call's latency is slept here, before
+// (see fault.Points); a slow call's latency is slept here, before
 // Inject returns, without watching any context. A quiet Inject doesn't
 // change the schedule: adding one leaves every other decision of the seed
 // as it was.

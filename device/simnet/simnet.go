@@ -22,14 +22,15 @@
 //     a response in flight, as RFC 7230 §6.6 warns).
 //   - Dialing an address with no listener is refused; dialing across a
 //     partition waits for Heal or the deadline.
-//   - ResetProb resets connections at random, as middleboxes and kernels do.
-//   - Links (Options.Links) are each direction between two hosts, with
-//     their own behaviour drawn once per seed: a slow link adds latency to
+//   - link.reset resets connections at random, as middleboxes and kernels do.
+//   - Links are each direction between two hosts, with their own
+//     behaviour decided once per run (link.slow, link.lossy,
+//     link.udp-block): a slow link adds latency to
 //     every write; a lossy link loses segments, which TCP retransmits, so a
 //     loss delays the stream by a retransmission timeout (200ms, doubling
 //     while losses repeat, at most 3.2s) and nothing is lost or reordered.
-//   - HealResetProb: at Heal, a connection that crossed the partition is
-//     reset with this chance (a NAT, firewall or load balancer that forgot
+//   - link.heal-reset: at Heal, a connection that crossed the partition
+//     is reset at its rate (a NAT, firewall or load balancer that forgot
 //     the connection answers its next packet with a reset), else it
 //     carries on with what was held.
 //
@@ -44,12 +45,12 @@
 //     package's (the net contract suite passes against both).
 //   - [stream-is-exact] Bytes arrive in order, exactly once, unless the
 //     connection is reset.
-//   - [links-per-seed] A link's slowness and loss are drawn once per link
-//     and seed, whatever the traffic; with Links unset, the network draws
-//     nothing more than before.
+//   - [links-per-seed] A link's slowness and loss are decided once per
+//     link and run, whatever the traffic; a link property that holds for
+//     no link changes nothing.
 //   - [loss-delays] On a lossy link bytes still arrive in order, exactly
 //     once; losses only delay them.
-//   - [heal-may-reset] With HealResetProb, connections that crossed a
+//   - [heal-may-reset] With link.heal-reset, connections that crossed a
 //     partition may be reset at Heal (both ends fail); connections that
 //     didn't cross never are; with 0, none is.
 //   - [partition-stalls] Nothing crosses a partition; after Heal,
@@ -94,6 +95,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // Options configure the network.
@@ -101,34 +103,7 @@ type Options struct {
 	// MinLatency plus an exponential tail with mean MeanLatency (capped at
 	// 10x) is each write's delay.
 	MinLatency, MeanLatency time.Duration
-	// ResetProb is the chance that a connection is reset at each write.
-	ResetProb float64
-	// UDPLossProb and UDPDupProb are the chances that a datagram is lost,
-	// or delivered twice.
-	UDPLossProb, UDPDupProb float64
-	// Links gives links their own behaviour (zero: every link alike).
-	Links LinkOptions
-	// HealResetProb is the chance that a connection crossing a partition
-	// is reset when it heals.
-	HealResetProb float64
 }
-
-// LinkOptions draw each link's behaviour, once per link and seed: with
-// chance SlowShare a link is slow, adding a latency around SlowMean (half
-// to one and a half times it) to every write and datagram; with chance
-// LossyShare it is lossy, losing each segment (retransmitted: TCP waits)
-// or datagram (gone: UDP has no retransmission) with chance LossProb; with
-// chance UDPBlockShare it drops every datagram while TCP still flows (a
-// firewall or security group that blocks UDP).
-type LinkOptions struct {
-	SlowShare     float64
-	SlowMean      time.Duration
-	LossyShare    float64
-	LossProb      float64
-	UDPBlockShare float64
-}
-
-func (o LinkOptions) on() bool { return o.SlowShare > 0 || o.LossyShare > 0 || o.UDPBlockShare > 0 }
 
 // link is one direction between two hosts.
 type link struct {
@@ -137,25 +112,25 @@ type link struct {
 	udpBlocked bool          // drops every datagram (TCP flows)
 }
 
-// link returns the link from one host to another, drawn on first use from
-// a configuration stream named after it (so the draw doesn't depend on
-// traffic order, and stays put when a run is forked).
+// link returns the link from one host to another, decided on first use by
+// the link properties (faults.LinkSlow, LinkLossy, LinkUDPBlock), each
+// from a stream of its own and the link's (so the decision doesn't depend
+// on traffic order, and stays put when a run is forked).
 func (n *Network) link(from, to string) *link {
 	k := [2]string{from, to}
 	if l, ok := n.links[k]; ok {
 		return l
 	}
-	r := n.env.ConfigRand("link/" + from + ">" + to)
+	key := from + ">" + to
 	l := &link{}
-	lo := n.opts.Links
-	if r.Float64() < lo.SlowShare {
-		l.extra = time.Duration(float64(lo.SlowMean) * (0.5 + r.Float64()))
+	if inj, ok := n.env.Has(faults.LinkSlow, key); ok {
+		l.extra = inj.Size()
 		n.note("a link is slow")
 	}
-	if r.Float64() < lo.LossyShare {
-		l.loss = lo.LossProb
+	if inj, ok := n.env.Has(faults.LinkLossy, key); ok {
+		l.loss = inj.Level()
 	}
-	if r.Float64() < lo.UDPBlockShare { // drawn last: the draws above are as they were
+	if _, ok := n.env.Has(faults.LinkUDPBlock, key); ok {
 		l.udpBlocked = true
 		n.note("a link blocks UDP")
 	}
@@ -167,9 +142,6 @@ func (n *Network) link(from, to string) *link {
 // added latency, its chance of losing a segment, and whether it drops
 // datagrams (while the network isn't calm).
 func (n *Network) Link(from, to string) device.LinkInfo {
-	if !n.opts.Links.on() {
-		return device.LinkInfo{}
-	}
 	l := n.link(from, to)
 	return device.LinkInfo{Extra: l.extra, Loss: l.loss, UDPBlocked: l.udpBlocked}
 }
@@ -198,6 +170,9 @@ type Network struct {
 // for its own draws, "udp-links" for lossy links' datagrams, and
 // ConfigRand("link/A>B") for each link's behaviour.
 func New(env device.NetEnv, opts Options) *Network {
+	if _, ok := env.Has(faults.LinkLatencySpike, ""); ok {
+		opts.MeanLatency *= 20
+	}
 	return &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, cuts: map[[2]string][]device.Span{}}
 }
@@ -273,9 +248,9 @@ func (n *Network) Partition(a, b []string) {
 }
 
 // Heal removes every block; held traffic flows again, in order, except on
-// connections HealResetProb resets.
+// connections link.heal-reset resets.
 func (n *Network) Heal() {
-	if n.opts.HealResetProb > 0 {
+	{
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
 			if a.h.name >= b.h.name {
@@ -287,7 +262,7 @@ func (n *Network) Heal() {
 			if !n.blocked[[2]string{a.h.name, b.h.name}] && !n.blocked[[2]string{b.h.name, a.h.name}] {
 				continue
 			}
-			if n.rng.Float64() < n.opts.HealResetProb {
+			if n.env.Happens(faults.LinkHealReset) {
 				a.abort()
 				b.abort()
 				n.note("connection reset at heal")
@@ -309,11 +284,52 @@ func (n *Network) Heal() {
 	}
 }
 
+// Unblock lets traffic from one machine to another flow again (one
+// way), held traffic first; a connection between them that is then
+// blocked neither way may be reset (faults.LinkHealReset), as at Heal.
+func (n *Network) Unblock(from, to string) {
+	k := [2]string{from, to}
+	if !n.blocked[k] {
+		return
+	}
+	delete(n.blocked, k)
+	if c := n.cuts[k]; len(c) > 0 && c[len(c)-1].Open {
+		c[len(c)-1].To, c[len(c)-1].Open = n.env.Now(), false
+	}
+	if !n.blocked[[2]string{to, from}] {
+		for _, p := range n.pipes {
+			a, b := p.from, p.to
+			if a.h.name >= b.h.name || !(a.h.name == from && b.h.name == to || a.h.name == to && b.h.name == from) {
+				continue
+			}
+			if a.err != nil || b.err != nil || (a.closed && b.closed) {
+				continue
+			}
+			if n.env.Happens(faults.LinkHealReset) {
+				a.abort()
+				b.abort()
+				n.note("connection reset at heal")
+			}
+		}
+	}
+	n.env.Logf("network: unblock %s -> %s", from, to)
+	for _, p := range n.pipes {
+		p.pump()
+	}
+	for _, d := range n.dials {
+		d.retry()
+	}
+}
+
 // Cuts is when traffic from one host to another was blocked, each block
 // to the heal that ended it (Open while it lasts).
 func (n *Network) Cuts(from, to string) []device.Span {
 	return slices.Clone(n.cuts[[2]string{from, to}])
 }
+
+// Latency is the network's latency: the floor and the tail's mean
+// (link.latency-spike's included).
+func (n *Network) Latency() (min, mean time.Duration) { return n.opts.MinLatency, n.opts.MeanLatency }
 
 // Partitioned reports whether any path is blocked.
 func (n *Network) Partitioned() bool { return len(n.blocked) > 0 }
@@ -617,7 +633,7 @@ func newConn(n *Network, ha *Host, aa addr, hb *Host, ab addr) (*endpoint, *endp
 func (p *pipe) push(seg segment) {
 	n := p.n
 	d := n.latency()
-	if n.opts.Links.on() {
+	{
 		l := n.link(p.from.h.name, p.to.h.name)
 		if l.extra > 0 {
 			d += l.extra
@@ -768,7 +784,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if n.opts.ResetProb > 0 && n.rng.Float64() < n.opts.ResetProb {
+	if n.env.Happens(faults.LinkReset) {
 		n.env.Logf("network: reset %s -> %s", e.local, e.rem)
 		e.reset()
 		return 0, e.opErr("write", e.err)
@@ -825,6 +841,5 @@ func ErrTimeout(err error) bool { return errors.Is(err, os.ErrDeadlineExceeded) 
 // StopFaults turns off random connection resets (the runner's recovery
 // phase).
 func (n *Network) StopFaults() {
-	n.opts.ResetProb, n.opts.UDPLossProb, n.opts.UDPDupProb, n.opts.HealResetProb = 0, 0, 0, 0
 	n.calm = true // lossy links stop losing, UDP blocks lift; slow links stay slow (a property, not a fault)
 }

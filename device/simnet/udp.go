@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // UDP: datagrams between hosts. Each datagram is delivered whole or not at
-// all, after its own latency (so datagrams reorder). With network faults
-// on, datagrams are lost and duplicated at the rates in Options; with
-// Options.Links, a slow link delays them, a lossy link loses them, and a
+// all, after its own latency (so datagrams reorder). With link.udp-loss
+// and link.udp-dup, datagrams are lost and duplicated; a slow link
+// (link.slow) delays them, a lossy link (link.lossy) loses them, and a
 // link that blocks UDP drops them all until the network is calm. A
 // partition, a crashed host, or a port nobody listens on drops them (UDP
 // never holds traffic); a paused host's datagrams wait in its receive
@@ -164,7 +165,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		return 0, pc.opErr("write", &net.DNSError{Err: "no such host", Name: dst.host, IsNotFound: true})
 	}
 	var l *link
-	if n.opts.Links.on() {
+	{
 		l = n.link(pc.h.name, dst.host)
 		if l.udpBlocked && !n.calm {
 			n.env.Logf("network: link %s -> %s blocks UDP; dropped a datagram", pc.h.name, dst.host)
@@ -173,11 +174,11 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 	}
 	copies := 1
-	if n.opts.UDPDupProb > 0 && n.rng.Float64() < n.opts.UDPDupProb {
+	if n.env.Happens(faults.LinkUDPDup) {
 		copies = 2
 	}
 	for range copies {
-		if n.opts.UDPLossProb > 0 && n.rng.Float64() < n.opts.UDPLossProb {
+		if n.env.Happens(faults.LinkUDPLoss) {
 			n.env.Logf("network: lost a datagram %s -> %s", pc.a, dst)
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 // Verifies: [nil-func-panics] (the harness)
@@ -24,7 +25,7 @@ func TestNilHooks(t *testing.T) {
 		}()
 		f()
 	}
-	opts := dsttest.Options{Seeds: 10, Faults: dsttest.Faults{Crash: true, Loss: true, Corrupt: true},
+	opts := dsttest.Options{Seeds: 10, Faults: fault.Enable("host.power-loss", "host.lose", "disk.corrupt", "points.latency"),
 		FaultPhase: time.Second, RecoveryPhase: time.Second}
 	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
 		panicsNaming(`Harness.Machine("m")`, func() { h.Machine("m", nil) })

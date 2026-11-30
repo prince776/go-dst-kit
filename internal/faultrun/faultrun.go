@@ -1,0 +1,115 @@
+// Package faultrun is one run's faults: the Mix resolved against the
+// catalog, each fault configured for the run (ForRun, from its own
+// settings stream), and the per-call and property faults' run settings,
+// precomputed so that a device's Happens is a map lookup and one draw.
+//
+// Depends on: fault, internal/sched
+package faultrun
+
+import (
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/sched"
+)
+
+// Run is one run's faults.
+type Run struct {
+	// Active is whether faults may fire now (the fault phase).
+	Active bool
+	// Entries are every enabled fault, in catalog order, with its run's
+	// Injector (nil: the swarm turned it off).
+	Entries []Entry
+	// Resolved is the Mix's resolution (for its Unmatched and Problems).
+	Resolved fault.Resolved
+	// Fire is told of each per-call firing (coverage, the log). nil:
+	// nothing is told.
+	Fire func(c *Call)
+
+	calls map[string]*Call
+	props map[string]*Prop
+}
+
+// Entry is one enabled fault and its run.
+type Entry struct {
+	Fault fault.Fault
+	Inj   fault.Injector
+}
+
+// Call is a per-call fault's run: its rate.
+type Call struct {
+	Name   string
+	Marker string // "fault: NAME"
+	Rate   float64
+	Inj    fault.CallInjector
+}
+
+// Prop is a property's run: its share.
+type Prop struct {
+	Name  string
+	Share float64
+	Inj   fault.CallInjector
+}
+
+// New resolves mix against catalog and configures each fault for the
+// run, from the stream ConfigRand("fault/NAME").
+func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, run fault.Run) *Run {
+	r := &Run{Resolved: mix.Resolve(catalog), calls: map[string]*Call{}, props: map[string]*Prop{}}
+	for _, f := range r.Resolved.On {
+		inj := f.ForRun(s.ConfigRand("fault/"+f.Name()), run)
+		r.Entries = append(r.Entries, Entry{Fault: f, Inj: inj})
+		ci, ok := inj.(fault.CallInjector)
+		if !ok {
+			continue
+		}
+		switch f.(type) {
+		case *fault.PropertyFault:
+			r.props[f.Name()] = &Prop{Name: f.Name(), Share: ci.Rate(), Inj: ci}
+		default:
+			r.calls[f.Name()] = &Call{Name: f.Name(), Marker: "fault: " + f.Name(), Rate: ci.Rate(), Inj: ci}
+		}
+	}
+	return r
+}
+
+// Call is the per-call fault's run, nil if it is off.
+func (r *Run) Call(name string) *Call {
+	if r == nil {
+		return nil
+	}
+	return r.calls[name]
+}
+
+// Prop is the property's run, nil if it is off.
+func (r *Run) Prop(name string) *Prop {
+	if r == nil {
+		return nil
+	}
+	return r.props[name]
+}
+
+// On is the enabled fault's run Injector (nil: off this run, or not
+// enabled).
+func (r *Run) On(name string) fault.Injector {
+	if r == nil {
+		return nil
+	}
+	for _, e := range r.Entries {
+		if e.Fault.Name() == name {
+			return e.Inj
+		}
+	}
+	return nil
+}
+
+// Fired tells Fire of a per-call firing.
+func (r *Run) Fired(c *Call) {
+	if r.Fire != nil {
+		r.Fire(c)
+	}
+}
+
+// Exactly is m with the fault name enabled at exactly chance in every
+// run (the swarm never turns it off), and p's settings: for a device's
+// own tests.
+func Exactly(m fault.Mix, name string, chance float64, p ...fault.Param) fault.Mix {
+	return m.Enable(name).Set(name, append([]fault.Param{fault.Chance(chance, chance), fault.OffShare(0)}, p...)...)
+}

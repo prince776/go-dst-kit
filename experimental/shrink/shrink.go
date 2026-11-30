@@ -7,7 +7,7 @@
 // (Path.Drop, the nemesis's fault-event numbering, Result.FaultEvents and
 // Result.FaultLog) are part of dsttest.
 //
-// What it does: switches fault classes off, drops forks, drops fault
+// What it does: switches faults off, drops forks, drops fault
 // events (Path.Drop: each dropped event keeps its turn and its draws, so
 // the rest of the schedule stays put) and cuts the fault phase, keeping
 // each change under which the run still fails with the same
@@ -43,12 +43,12 @@ package shrink
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 // defaultFaultPhase is dsttest's default Options.FaultPhase, which Run
@@ -58,10 +58,11 @@ const defaultFaultPhase = 10 * time.Second
 
 // Result is the smallest failing run Run found: replay it with
 // dsttest.RunPath(r.Path, o, setup, nil), where o is the options it
-// shrank with r.Faults and r.FaultPhase set.
+// shrank with r.Faults (the Mix, with what it switched off) and
+// r.FaultPhase set.
 type Result struct {
 	Path       dsttest.Path
-	Faults     dsttest.Faults
+	Faults     fault.Mix
 	FaultPhase time.Duration
 	Shrunk     dsttest.Result // the shrunk run's result: it fails as the original did
 	From       dsttest.Result // the original run's
@@ -77,14 +78,14 @@ func (r Result) String() string {
 		evs = append(evs, fmt.Sprintf("%d %s at %v", e.N, e.Class, e.At.Round(time.Millisecond)))
 	}
 	return fmt.Sprintf("path %v, faults %s, fault phase %v: %d fault events (from %d) [%s], %d steps (from %d), %d tries",
-		r.Path, faultNames(r.Faults), r.FaultPhase, r.Shrunk.FaultEvents, r.From.FaultEvents, strings.Join(evs, "; "), r.Shrunk.Steps, r.From.Steps, r.Tries)
+		r.Path, faultNames(r.Shrunk), r.FaultPhase, r.Shrunk.FaultEvents, r.From.FaultEvents, strings.Join(evs, "; "), r.Shrunk.Steps, r.From.Steps, r.Tries)
 }
 
 // Run looks for a smaller run that fails the way path p does (the same
 // Signature), keeping each change under which the run still fails the
 // same way, until budget runs are spent (default 100):
 //
-//  1. fault classes switched off one at a time, and forks dropped one at a
+//  1. faults switched off one at a time (Mix.Off), and forks dropped one at a
 //     time (the last first), until neither changes anything;
 //  2. the fault events of one class at a time dropped (Path.Drop), kept
 //     only if the run gets smaller (fewer fault events, or as many in
@@ -116,7 +117,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		budget = 100
 	}
 	s := Result{Path: p, Faults: opts.Faults, FaultPhase: opts.FaultPhase}
-	run := func(p dsttest.Path, f dsttest.Faults, phase time.Duration) dsttest.Result {
+	run := func(p dsttest.Path, f fault.Mix, phase time.Duration) dsttest.Result {
 		o := opts
 		o.Faults, o.FaultPhase = f, phase
 		s.Tries++
@@ -132,7 +133,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 	// with smaller, only if the run is also smaller: fewer fault events,
 	// or as many in fewer steps (dropping an event the failure needs
 	// often lets a later one do its work, later in a longer run).
-	try := func(p dsttest.Path, f dsttest.Faults, phase time.Duration, smaller bool) bool {
+	try := func(p dsttest.Path, f fault.Mix, phase time.Duration, smaller bool) bool {
 		if s.Tries >= budget {
 			return false
 		}
@@ -148,18 +149,11 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 	}
 	for changed := true; changed && s.Tries < budget; {
 		changed = false
-		// (Classes and forks first: both renumber the fault events.)
-		// Fault classes, in Faults' field order.
-		v := reflect.ValueOf(&s.Faults).Elem()
-		for i := 0; i < v.NumField(); i++ {
-			if v.Field(i).Kind() != reflect.Bool || !v.Field(i).Bool() {
-				continue
-			}
-			f := s.Faults
-			reflect.ValueOf(&f).Elem().Field(i).SetBool(false)
-			if try(s.Path, f, s.FaultPhase, false) {
+		// (Faults and forks first: both renumber the fault events.)
+		// Faults, those on in the shrunk run, in its order.
+		for _, st := range s.Shrunk.Faults {
+			if st.On && try(s.Path, s.Faults.Off(st.Name), s.FaultPhase, false) {
 				changed = true
-				v = reflect.ValueOf(&s.Faults).Elem()
 			}
 		}
 		// Forks, the last first.
@@ -238,13 +232,12 @@ func dropping(p dsttest.Path, ns []int) dsttest.Path {
 	return q
 }
 
-// faultNames lists the fault classes on, in Faults' field order.
-func faultNames(f dsttest.Faults) string {
-	v := reflect.ValueOf(f)
+// faultNames lists the faults on in a run.
+func faultNames(r dsttest.Result) string {
 	var on []string
-	for i := 0; i < v.NumField(); i++ {
-		if v.Field(i).Kind() == reflect.Bool && v.Field(i).Bool() {
-			on = append(on, v.Type().Field(i).Name)
+	for _, st := range r.Faults {
+		if st.On {
+			on = append(on, st.Name)
 		}
 	}
 	return "{" + strings.Join(on, ", ") + "}"

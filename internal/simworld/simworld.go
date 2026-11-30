@@ -51,7 +51,10 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -81,8 +84,17 @@ type Options struct {
 	// NewNet, if set, makes the network instead of simnet.New(env, Net)
 	// (env.Defaults is Net, defaults applied).
 	NewNet func(env *devenv.NetEnv) device.Network
-	// Hooks are the runner's side of the devices' Envs (nil: none).
+	// Hooks are the runner's side of the devices' Envs (nil: none). Its
+	// Faults is set to the run's faults.
 	Hooks *devenv.Hooks
+	// Faults are the faults the devices may inject (env.Happens, env.Has),
+	// resolved against package faults' catalog plus Catalog; FaultRun is
+	// what they may know of the run. The faults are active from the start
+	// (Sim.Faults.Active): the runner (dsttest) turns them off outside its
+	// fault phase.
+	Faults   fault.Mix
+	Catalog  []fault.Fault
+	FaultRun fault.Run
 	// AfterStep runs after every scheduling step (see sched.Options).
 	AfterStep func() error
 	// PCTDepth and PCTHorizon select PCT scheduling (see sched.Options).
@@ -95,10 +107,12 @@ type Options struct {
 
 // Sim is one simulated run.
 type Sim struct {
-	start    time.Time // what clocks read at the start of the run
-	procs    int       // Options.Procs and CPUs
-	cpus     int
-	S        *sched.Scheduler
+	start time.Time // what clocks read at the start of the run
+	procs int       // Options.Procs and CPUs
+	cpus  int
+	S     *sched.Scheduler
+	// Faults are the run's faults.
+	Faults   *faultrun.Run
 	Net      device.Network
 	hooks    *devenv.Hooks
 	machines map[string]*Machine
@@ -155,7 +169,13 @@ func New(opts Options) *Sim {
 		s.start = opts.Start
 	}
 	s.hooks = opts.Hooks
-	env := devenv.NewNetEnv(s.S, s.start, opts.Hooks)
+	if s.hooks == nil {
+		s.hooks = &devenv.Hooks{}
+	}
+	s.Faults = faultrun.New(s.S, opts.Faults, append(faults.All(), opts.Catalog...), opts.FaultRun)
+	s.Faults.Active = true
+	s.hooks.Faults = s.Faults
+	env := devenv.NewNetEnv(s.S, s.start, s.hooks)
 	env.Defaults = opts.Net
 	if opts.NewNet != nil {
 		s.Net = opts.NewNet(env)

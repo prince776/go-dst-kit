@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // Verifies: [timeline-is-faithful]
@@ -21,7 +22,7 @@ import (
 func TestTimelineIsFaithful(t *testing.T) {
 	names := []string{"a", "b", "c"}
 	hosts := append([]string{"test"}, names...)
-	opts := Options{Faults: Faults{Crash: true, Kill: true, Pause: true, Partition: true, Gray: true, Loss: true},
+	opts := Options{Faults: alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "link.cut-one-way", "host.lose").Enable(faults.Gray...),
 		FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
 	var downs, pauses, oneWay, lost int
 	for seed := uint64(1); seed <= 40; seed++ {
@@ -161,6 +162,8 @@ func fromLog(t *testing.T, log []string) (out struct{ down, pause, cut map[strin
 			closeAt(out.pause, f[1], at)
 		case len(f) == 5 && f[0] == "network:" && f[1] == "block":
 			openAt(out.cut, f[2]+">"+f[4], at)
+		case len(f) == 5 && f[0] == "network:" && f[1] == "unblock":
+			closeAt(out.cut, f[2]+">"+f[4], at)
 		case ev == "network: heal":
 			for k := range out.cut {
 				closeAt(out.cut, k, at)

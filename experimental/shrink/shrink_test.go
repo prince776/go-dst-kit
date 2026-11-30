@@ -9,6 +9,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/experimental/shrink"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // needs returns a setup that fails once a machine has crashed and, with
@@ -44,8 +46,8 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 }
 
 // Verifies: [shrink-keeps-failure]
-// A failure that needs only a crash shrinks to Crash alone (every other
-// class dropped), no forks, one fault event and a shorter fault phase;
+// A failure that needs only a crash shrinks to host.power-loss alone
+// (every other fault switched off), no forks, one fault event and a shorter fault phase;
 // one that needs a crash and a partition keeps both, two fault events.
 // Each shrunk run fails the same way on replay, with no more fault events
 // than the original.
@@ -53,14 +55,14 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 // the fault phase aren't shrunk, the shrunk run replays differently, or
 // nothing shrank (vacuous).
 func TestRun(t *testing.T) {
-	all := dsttest.Faults{Crash: true, Partition: true, Network: true, Pause: true, DiskErrors: true}
+	all := fault.Enable("host.power-loss", "link.cut", "host.pause", "disk.full", "disk.errors").Enable(faults.Network...)
 	o := dsttest.Options{Faults: all, FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	for _, tc := range []struct {
 		name         string
 		partitionToo bool
 		want         string
 		events       int
-	}{{"crash", false, "{Crash}", 1}, {"crash and partition", true, "{Crash, Partition}", 2}} {
+	}{{"crash", false, "{host.power-loss}", 1}, {"crash and partition", true, "{host.power-loss, link.cut}", 2}} {
 		setup := needs(tc.partitionToo)
 		// A failing path with forks, as exploration finds them.
 		var p dsttest.Path
@@ -126,7 +128,7 @@ func aNeverCrashes(h *dsttest.Harness) {
 // Fails if: fault events aren't dropped (it keeps the others), or the
 // shrunk run fails differently or not at all.
 func TestRunDropsEvents(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true, Partition: true, Pause: true}, FaultPhase: 6 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "host.pause"), FaultPhase: 6 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	setup := aNeverCrashes
 	var p dsttest.Path
 	var from dsttest.Result
@@ -159,7 +161,7 @@ func TestRunDropsEvents(t *testing.T) {
 // Fails if: Run's default fault phase differs from dsttest's (the
 // original replays as a different run), or a zero phase isn't shrunk.
 func TestDefaultFaultPhase(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss"), RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	setup := aNeverCrashes
 	var p dsttest.Path
 	var want dsttest.Result

@@ -55,9 +55,9 @@ func faultLines(log []string) []string {
 	return out
 }
 
-// Verifies: [fault-event-drop]
-// With crashes, kills, partitions and pauses on (crashes and partitions
-// share a stream), dropping fault event k (each class's first, in turn)
+// Verifies: [drop-keeps-draws]
+// With power losses, kills, cuts and pauses on, dropping fault event k
+// (each fault's first, in turn)
 // leaves every other fault event
 // where it was: the same numbers, times and classes, with k marked
 // dropped and not injected; the run is the same up to k and differs after
@@ -67,7 +67,7 @@ func faultLines(log []string) []string {
 // if a drop skips or moves another event's draws, injects the dropped one,
 // or changes a run it doesn't reach, or if FaultLog misreports an event.
 func TestDropLeavesOtherEvents(t *testing.T) {
-	o := Options{Faults: Faults{Crash: true, Kill: true, Partition: true, Pause: true}, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := Options{Faults: alwaysOn("host.power-loss", "process.kill", "link.cut", "host.pause"), FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *Harness) {
 		for _, n := range []string{"a", "b", "c"} {
 			h.Machine(n, func(w *dst.World) {
@@ -134,7 +134,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 			t.Errorf("seed %d: a drop of an event that never fires changed the run", seed)
 		}
 	}
-	for _, c := range []string{"crash", "partition", "pause"} {
+	for _, c := range []string{"host.power-loss", "process.kill", "link.cut", "host.pause"} {
 		if tried[c] == 0 {
 			t.Errorf("no seed injected a %s to drop", c)
 		}

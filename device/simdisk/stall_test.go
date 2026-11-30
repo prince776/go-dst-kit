@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
-	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -21,7 +20,7 @@ import (
 // stalled; or a kill ends the stall.
 func TestDiskStall(t *testing.T) {
 	sim := simworld.New(simworld.Options{Seed: 1})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: simdisk.Options{}})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{})
 	var failure string
 	fail := func(format string, args ...any) {
 		if failure == "" {

@@ -27,12 +27,14 @@
 // Verified:
 //   - [match-patterns] Match: a name matches itself; "a.b" matches its
 //     family "a.b.x"; "a.*" matches every name under "a."; "*" matches
-//     everything; nothing else matches.
+//     everything; Points names the fault points alone (not
+//     points.latency); nothing else matches.
 //   - [mix-resolves] A Mix resolves to the catalog's faults its patterns
 //     enable, plus those With adds (replacing a catalog fault of the same
 //     name), minus those Off names; Set and Cap apply to the faults they
-//     name, and a Set, Off or Cap that names no fault, or a pattern that
-//     matches none, is reported.
+//     name, and a Set, Off or Cap that names no fault (an Off may name a
+//     fault point the Mix enables), or a pattern that matches none, is
+//     reported; Off(Points) turns every point off.
 //   - [swarm-off-share] A declared fault is off (ForRun returns nil) on
 //     about OffShare of the settings streams (default a third), on for
 //     the rest, and its settings are a function of the stream.

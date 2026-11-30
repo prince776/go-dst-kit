@@ -1,10 +1,12 @@
 // Package blobfs is a simulated filesystem kept in an object store, the
 // kind a FUSE mount of a bucket gives (each file one object, each
 // directory a marker object, a page cache in front): a device of a test's
-// own, built on package device alone, to show a third-party device gets
-// everything the built-in disk gets: the seed's randomness, the test's
-// fault classes, crashes and kills, the end of the fault phase, markers
-// that steer guided exploration, and a line in the failure report.
+// own, built on packages device and fault alone, to show a third-party
+// device gets everything the built-in disk gets: the seed's randomness,
+// faults of its own declared as the built-in ones are (Faults: the swarm
+// turns each off on some seeds, draws its rate per seed, keeps it to the
+// fault phase and reports it), crashes and kills, markers that steer
+// guided exploration, and a line in the failure report.
 //
 // Its rules differ from simdisk's, as an object store's do from a disk's:
 //
@@ -15,15 +17,15 @@
 //   - A file's data is durable at its Sync, which uploads the whole file.
 //     Until then a power loss loses it: the file holds what its last
 //     upload did. A kill keeps it (the page cache is the host's).
-//   - An upload can fail (Faults.DiskErrors) with EIO, and then the data
+//   - An upload can fail (UploadErrors) with EIO, and then the data
 //     stays as it was, dirty: the next Sync uploads it again. (Linux
 //     forgets unsynced pages after a writeback error; a bucket keeps the
 //     old object and the client keeps its buffer.)
-//   - Power can fail during an upload (Faults.Disk), losing it.
-//   - Uploads can be slow (Faults.Gray), a property of the seed that
+//   - Power can fail during an upload (UploadPowerLoss), losing it.
+//   - Uploads can be slow (SlowUploads), a property of the seed that
 //     outlasts the fault phase.
 //
-// With no fault class enabled it injects nothing and draws nothing.
+// With none of its faults enabled it injects nothing and draws nothing.
 //
 // Bugs plants classic mistakes of such a filesystem; the tests catch each
 // with the check made for it (see blobfs_test.go).
@@ -32,12 +34,12 @@
 //   - [behaves-like-os] Live operations match the os package's semantics
 //     (devicetest's FS suite passes).
 //   - [synced-survives] Data a Sync reported durable survives every crash.
-//   - [honours-faults] With no fault class enabled nothing is injected:
-//     no failed or lost upload, no power loss, no slow upload.
+//   - [honours-faults] With none of its faults enabled nothing is
+//     injected: no failed or lost upload, no power loss, no slow upload.
 //   - [marks-steer] An upload's failure is marked, and guided exploration
 //     forks from it to the crash that exposes SwallowUploadError.
 //
-// Depends on: device, dst
+// Depends on: device, dst, fault
 package blobfs
 
 import (
@@ -57,7 +59,22 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
 )
+
+// blobfs's faults, declared as package faults declares the built-in ones.
+var (
+	// UploadErrors fails an upload with EIO: 0.1% to 0.5% of them.
+	UploadErrors = fault.PerCall("blobfs.upload-error", fault.Chance(0.001, 0.005))
+	// UploadPowerLoss fails the power during an upload: 0.2% of them.
+	UploadPowerLoss = fault.PerCall("blobfs.upload-power-loss", fault.Chance(0.002, 0.002))
+	// SlowUploads makes a bucket slow, for the whole run (in 30% of the
+	// runs it is on): each upload takes 2.5ms to 7.5ms.
+	SlowUploads = fault.Property("blobfs.slow-uploads", fault.Chance(1, 1), fault.OffShare(0.7), fault.Size(2500*time.Microsecond, 7500*time.Microsecond))
+)
+
+// Faults are blobfs's faults, for a test's Mix: Options.Faults.With(blobfs.Faults...).
+var Faults = []fault.Fault{UploadErrors, UploadPowerLoss, SlowUploads}
 
 // Bugs are planted mistakes, off by default.
 type Bugs struct {
@@ -100,12 +117,14 @@ type FS struct {
 	locks  map[string]bool
 	temps  int
 
-	// Faults, drawn on first use from the configuration stream.
-	drawn             bool
-	errProb, lossProb float64
-	latency           time.Duration // per upload
-	calm              bool          // StopFaults
-	r                 *rand.Rand    // the uploads' faults
+	// The run's slowness, decided on first use (SlowUploads); with
+	// IgnoreFaults, its own error rate and stream.
+	drawn   bool
+	slow    bool
+	latency time.Duration // per upload
+	errProb float64       // IgnoreFaults' rate
+	calm    bool          // StopFaults
+	r       *rand.Rand    // IgnoreFaults' draws
 
 	// Injected counts the faults blobfs injected (for tests).
 	Injected int
@@ -117,39 +136,34 @@ func New(env device.Env, bugs Bugs) *FS {
 	return &FS{env: env, bugs: bugs, live: map[string]*inode{".": root}, bucket: map[string]*inode{".": root}, locks: map[string]bool{}}
 }
 
-// faults draws the seed's fault rates, once, for the classes on.
+// faults decides the run's slowness, once (and IgnoreFaults' rate).
 func (f *FS) faults() {
 	if f.drawn {
 		return
 	}
 	f.drawn = true
-	on := f.env.Faults()
 	f.latency = 200 * time.Microsecond
-	if !on.Has("DiskErrors") && !on.Has("Disk") && !on.Has("Gray") && !f.bugs.IgnoreFaults {
-		return // nothing to draw: no stream is touched
-	}
-	c := f.env.ConfigRand("rates")
-	if on.Has("DiskErrors") || f.bugs.IgnoreFaults {
-		f.errProb = 0.001 + 0.004*c.Float64()
-	}
-	if on.Has("Disk") {
-		f.lossProb = 0.002
-	}
-	if on.Has("Gray") && c.Float64() < 0.3 {
-		f.latency = time.Duration(float64(5*time.Millisecond) * (0.5 + c.Float64()))
+	if inj, ok := f.env.Has(SlowUploads, ""); ok {
+		f.slow, f.latency = true, inj.Size()
 		f.env.Mark(MarkSlow)
 		f.Injected++
 	}
-	f.r = f.env.Rand("uploads")
+	if f.bugs.IgnoreFaults {
+		f.errProb = 0.001 + 0.004*f.env.ConfigRand("rates").Float64()
+		f.r = f.env.Rand("uploads")
+	}
 }
 
-// Describe is the seed's draws, for the failure report.
+// Describe is the run's draws, for the failure report.
 func (f *FS) Describe() string {
 	f.faults()
-	if f.errProb == 0 && f.lossProb == 0 && f.latency == 200*time.Microsecond {
-		return "no faults"
+	switch {
+	case f.bugs.IgnoreFaults:
+		return fmt.Sprintf("upload errors %.2f%% whatever the test enabled, upload latency %v", 100*f.errProb, f.latency)
+	case f.slow:
+		return fmt.Sprintf("slow uploads, %v each", f.latency)
 	}
-	return fmt.Sprintf("upload errors %.2f%%, power loss in uploads %.1f%%, upload latency %v", 100*f.errProb, 100*f.lossProb, f.latency)
+	return "no faults"
 }
 
 // Crash is the machine going down: handles go stale, locks go, and a
@@ -181,17 +195,13 @@ func (f *FS) StopFaults() { f.calm = true }
 func (f *FS) upload(ino *inode, name string) error {
 	f.faults()
 	f.env.Sleep(f.latency)
-	if f.r == nil || f.calm {
-		ino.durable = slices.Clone(ino.data)
-		return nil
-	}
-	if f.lossProb > 0 && f.r.Float64() < f.lossProb {
+	if f.env.Happens(UploadPowerLoss) {
 		f.Injected++
 		f.env.Logf("blobfs on %s: power failed during the upload of %s", f.env.Self().Name(), name)
 		f.env.Mark(MarkLostUpload)
 		f.env.PowerLoss()
 	}
-	if f.errProb > 0 && f.r.Float64() < f.errProb {
+	if f.env.Happens(UploadErrors) || f.r != nil && !f.calm && f.r.Float64() < f.errProb {
 		f.Injected++
 		f.env.Logf("blobfs on %s: the upload of %s failed", f.env.Self().Name(), name)
 		f.env.Mark(MarkUploadFailed)

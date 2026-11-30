@@ -24,10 +24,10 @@ import (
 // setup completed, how many Writes returned, whether the power loss
 // landed inside a call, and what the file holds after the restart ("-"
 // if it doesn't exist).
-func syncWrites(t *testing.T, seed uint64, flag int, opts simdisk.Options) (ready bool, returned int, inside bool, got string) {
+func syncWrites(t *testing.T, seed uint64, flag int, opts testOpts) (ready bool, returned int, inside bool, got string) {
 	t.Helper()
-	sim := simworld.New(simworld.Options{Seed: seed})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts})
+	sim := newSim(seed, opts)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 	res := sim.Run(func(w *dst.World) {
 		disk.World.Go(func() {
 			fsys := disk.World.FS()
@@ -85,7 +85,7 @@ func syncWrites(t *testing.T, seed uint64, flag int, opts simdisk.Options) (read
 // O_DSYNC write fails with EIO, its bytes are in the file and the
 // offset moved past them, and a power loss drops them.
 func TestOSync(t *testing.T) {
-	opts := simdisk.Options{IOCrashProb: 0.05}
+	opts := testOpts{IOCrashProb: 0.05}
 	for _, flag := range []int{os.O_SYNC, syscall.O_DSYNC} {
 		inside, kept, dropped := 0, 0, 0
 		for seed := range uint64(300) {
@@ -123,7 +123,7 @@ func TestOSync(t *testing.T) {
 	// Negative case: without the flag a returned write can be lost.
 	lost := 0
 	for seed := range uint64(50) {
-		_, n, _, got := syncWrites(t, seed, 0, simdisk.Options{})
+		_, n, _, got := syncWrites(t, seed, 0, testOpts{})
 		if n > 0 && !strings.Contains(got, fmt.Sprintf("[%d]", n-1)) {
 			lost++
 		}
@@ -133,7 +133,7 @@ func TestOSync(t *testing.T) {
 	}
 
 	// A Sync that fails fails the write.
-	onDisk(t, 1, simdisk.Options{SyncErrProb: 1}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+	onDisk(t, 1, testOpts{SyncErrProb: 1}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 		f, err := fsys.OpenFile("log", os.O_CREATE|os.O_RDWR|syscall.O_DSYNC, 0o644)
 		check(err == nil, "open: %v", err)
 		check(dst.SyncDir(fsys, ".") == nil, "directory sync")
@@ -154,7 +154,7 @@ func TestOSync(t *testing.T) {
 // creates the file; or, the negative case, a modelled flag (or O_CLOEXEC)
 // is rejected.
 func TestFlagsRejected(t *testing.T) {
-	onDisk(t, 1, simdisk.Options{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+	onDisk(t, 1, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
 		for _, bad := range unmodelledFlags {
 			_, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR|bad.bit, 0o644)
 			check(errors.Is(err, simdisk.ErrUnsupportedFlag) && strings.Contains(err.Error(), bad.name),

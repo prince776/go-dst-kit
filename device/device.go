@@ -57,8 +57,8 @@
 //
 // Verified:
 //   - [public-face] Package device, simdisk and simnet import nothing of
-//     go-dst-kit but dst and device: a test's own device can do whatever
-//     ours do.
+//     go-dst-kit but dst, device, fault and faults (the faults they ask
+//     about): a test's own device can do whatever ours do.
 //   - [streams-namespaced] Two devices drawing from the same label (two
 //     machines' disks, a root disk and a mount, a disk and the network)
 //     get streams of their own, none the runner's; the built-ins' streams
@@ -71,6 +71,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 // CrashKind is how a machine went down.
@@ -200,12 +201,21 @@ type Reporting interface {
 	Mark(marker string)
 }
 
-// FaultSet is the fault classes a test enabled (dsttest.Faults' fields
-// that are true, by name: "Disk", "DiskErrors", "Gray", "Corrupt",
-// "Network", "Partition", ...). A device injects a fault of its own only
-// when its class is on: a test with no faults gets none.
-type FaultSet interface {
-	Has(class string) bool
+// Faults is how a device asks about the faults it honours (package
+// faults' disk and link ones, or its own): it never does its own fault
+// arithmetic, so the runner can turn each fault off per seed, keep it to
+// the fault phase, number, count and drop its firings, and override it.
+type Faults interface {
+	// Happens reports whether the per-call fault f happens in this call:
+	// false when the test didn't enable it, the swarm turned it off this
+	// run, or the fault phase isn't on; else true at the run's rate (one
+	// draw from a stream of this device's own).
+	Happens(f *fault.CallFault) bool
+	// Has reports whether the property f holds for key (a link "a>b", a
+	// disk ""; for the whole run, recovery included), and if so its
+	// Injection, for its strength (Size, Level, Rand), from a stream of
+	// f's and key's own.
+	Has(f *fault.PropertyFault, key string) (*fault.Injection, bool)
 }
 
 // Env is what the simulation gives one machine's disk.
@@ -213,8 +223,7 @@ type Env interface {
 	Clock
 	Randomness
 	Reporting
-	// Faults is the classes this test enabled.
-	Faults() FaultSet
+	Faults
 	// Self is the machine the disk belongs to.
 	Self() Machine
 	// PowerLoss crashes the machine from inside one of the disk's own
@@ -234,8 +243,7 @@ type NetEnv interface {
 	Clock
 	Randomness
 	Reporting
-	// Faults is the classes this test enabled.
-	Faults() FaultSet
+	Faults
 	// Epoch is what machines' clocks read at true time zero: a deadline
 	// (a time.Time) on a machine is at local time deadline.Sub(Epoch).
 	Epoch() time.Time
@@ -318,6 +326,11 @@ type Network interface {
 	// resets or losses. Properties of links (a slow one stays slow) stay.
 	StopFaults()
 }
+
+// Unblocker is a network that can lift one block (Block's) alone: a cut
+// link heals while others stay cut. Without it, the runner lifts one by
+// Heal and blocking the rest again.
+type Unblocker interface{ Unblock(from, to string) }
 
 // What the runner reports about a network, from the network itself when
 // it has these (h.Cut, h.Link); see each for what the runner reports

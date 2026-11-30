@@ -18,7 +18,7 @@
 //     own data only. With Ordered, everything is one queue in issue order
 //     and any Sync commits everything before it, like a journal commit on
 //     ext4's default data=ordered.
-//   - With UnorderedDirs (not in Ordered mode), directory changes are
+//   - With disk.dirs-unordered (not in Ordered mode), directory changes are
 //     not one journal: at a crash each unsynced change survives on its
 //     own, but per name the surviving changes are a prefix of that name's
 //     changes (once one is dropped, every later change to the name is
@@ -29,8 +29,9 @@
 //     data, even if its data was synced. (XFS's delayed logging and ext4
 //     without a journal commit between changes behave this way under
 //     load.)
-//   - The first lost write of a file may survive in part (torn).
-//   - With HoleProb, in either mode, a file's unsynced writes may instead
+//   - The first lost write of a file may survive in part (torn:
+//     disk.torn).
+//   - With disk.holes, in either mode, a file's unsynced writes may instead
 //     reach the disk out of order, page by page: after a crash each page
 //     they touched holds either its last written content or what was
 //     durable, independently of the other pages, and the file's size is
@@ -43,7 +44,8 @@
 //     unsynced writes', as ext4's data=ordered allows (it orders data
 //     before the journal commit that names it, not one file's pages
 //     among themselves).
-//   - Power can fail inside a Write, Sync or directory operation.
+//   - Power can fail inside a Write, Sync or directory operation
+//     (disk.power-loss-in-io).
 //   - Stall makes the disk stop answering for a while: every operation
 //     that reaches it (an open, a read, a write, a Sync, a directory
 //     operation) blocks until the stall ends, then goes on as usual. A
@@ -108,18 +110,18 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
-//   - [holes-ordered] With Ordered and HoleProb, a crash may leave holes
+//   - [holes-ordered] With Ordered and disk.holes, a crash may leave holes
 //     in a file's unsynced pages, but none before the last Sync's point
 //     (what any Sync made durable stays, in every file) and none in
 //     another file's data or in a directory change.
-//   - [dirs-unordered] With UnorderedDirs, a crash may keep a later
+//   - [dirs-unordered] With disk.dirs-unordered, a crash may keep a later
 //     directory change and drop an earlier one, but the surviving changes
 //     are, per name, a prefix of its changes; renames are atomic; and a
 //     directory Sync is a barrier for its own directory only. Without
-//     UnorderedDirs, in either mode, the survivors are a prefix of all
+//     it, in either mode, the survivors are a prefix of all
 //     the changes.
-//   - [holes-own-stream] Hole decisions draw only from a stream of their
-//     own: a disk whose hole draws all come out "no" crashes exactly as a
+//   - [holes-own-stream] Hole decisions (disk.holes) draw only from
+//     streams of their own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
 //     it was.
 //   - [disk-stall] During a Stall, every operation that reaches the disk
@@ -198,54 +200,31 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // Options configure a disk's fault behaviour.
 type Options struct {
 	// Ordered makes the disk write back in issue order (see package doc).
 	Ordered bool
-	// TornWriteProb is the chance, per crash and file, that the first lost
-	// write survives in part.
-	TornWriteProb float64
-	// IOCrashProb is the chance that power fails inside each Write, Sync or
-	// directory operation, crashing the machine.
-	IOCrashProb float64
 	// SyncLatency is the mean time a Sync takes (exponential, capped at 10x).
 	// Zero means syncs are instantaneous (but still scheduling points).
 	SyncLatency time.Duration
 	// NoDurability makes every operation durable at once: crashes lose
 	// nothing. For tests that aren't about the disk.
 	NoDurability bool
-	// SyncErrProb, WriteErrProb and ReadErrProb are the chances that a
-	// Sync of a file with unsynced writes, a Write, or a Read fails with
-	// EIO (see the package doc).
-	SyncErrProb, WriteErrProb, ReadErrProb float64
-	// MetaErrProb is the chance that a create (file or directory), Link,
-	// Rename, Remove, Stat or ReadDir fails with EIO; MetaNoSpaceProb that
-	// a create or Link fails with ENOSPC while space is free;
-	// DirSyncErrProb that a directory Sync with changes to make durable
-	// fails with EIO; CloseErrProb that a Close fails with EIO (closing
-	// the handle anyway). See the package doc.
-	MetaErrProb, MetaNoSpaceProb, DirSyncErrProb, CloseErrProb float64
 	// EIOLatency is how long an operation takes to fail with an injected
 	// EIO (a disk retrying, then giving up: milliseconds to a second);
 	// NoSpaceLatency how long one takes to fail with ENOSPC (a full disk
 	// answers at once, in microseconds). Zero: they fail at once.
 	EIOLatency, NoSpaceLatency time.Duration
-	// HoleProb is the chance, per crash and file with unsynced writes (in
-	// either mode), that the file is written back out of order, page by
-	// page (see the package doc).
-	HoleProb float64
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
 	// Dir, if set, is the directory of the machine's tree this disk holds
 	// (a mount point, see Mux): its names are that directory's, and its
 	// root is it. Empty: the disk holds the whole tree.
 	Dir string
-	// UnorderedDirs makes each unsynced directory change survive a crash
-	// on its own, per name in order (see the package doc). It has no
-	// effect in Ordered mode, whose journal orders everything.
-	UnorderedDirs bool
 }
 
 // ErrStale is returned by a file handle opened before a crash.
@@ -253,21 +232,24 @@ var ErrStale = syscall.ESTALE
 
 // FS is one machine's disk.
 type FS struct {
-	opts    Options
-	env     device.Env
-	name    string // the machine's
-	rng     *rand.Rand
-	holes   *rand.Rand // hole decisions only ([holes-own-stream])
-	dirs    *rand.Rand // unordered directory changes' decisions only
-	meta    *rand.Rand // directory operation, directory Sync and Close errors only
-	corrupt *rand.Rand // Corrupt's choices only
-	root    *inode
-	gen     int // incremented by each crash; older handles are stale
-	nextIno int
-	seq     uint64
-	pending []*op          // unsynced operations in issue order
-	locks   map[*inode]int // advisory locks (LockFile) held, by holder
-	lockN   int
+	opts  Options
+	env   device.Env
+	name  string // the machine's
+	rng   *rand.Rand
+	holes *rand.Rand // hole page choices only ([holes-own-stream])
+	// unordered: directory changes survive a crash per name
+	// (faults.DiskDirsUnordered, on an unordered disk).
+	unordered bool
+	dirs      *rand.Rand // unordered directory changes' decisions only
+	meta      *rand.Rand // directory operation, directory Sync and Close errors only
+	corrupt   *rand.Rand // Corrupt's choices only
+	root      *inode
+	gen       int // incremented by each crash; older handles are stale
+	nextIno   int
+	seq       uint64
+	pending   []*op          // unsynced operations in issue order
+	locks     map[*inode]int // advisory locks (LockFile) held, by holder
+	lockN     int
 	// OnCrashLoss, if set, is told after each crash how many unsynced
 	// operations were lost and whether a write was torn (for coverage).
 	OnCrashLoss func(lost int, torn bool)
@@ -281,7 +263,7 @@ type FS struct {
 	// OnCorrupt, if set, is told of each Corrupt.
 	OnCorrupt func(Corruption)
 	// OnDirsUnordered, if set, is told after a crash that kept a directory
-	// change and dropped an earlier one (UnorderedDirs; for coverage).
+	// change and dropped an earlier one (disk.dirs-unordered; for coverage).
 	OnDirsUnordered func()
 	// OnError, if set, is told of each injected error: "full" (an ENOSPC
 	// from a full disk), "sync", "write" or "read" (an EIO), "meta" (an
@@ -465,6 +447,13 @@ func New(env device.Env, opts Options) *FS {
 	f := &FS{opts: opts, env: env, name: env.Self().Name(), rng: env.Rand(""), holes: env.Rand("holes"),
 		dirs: env.Rand("dirs"), meta: env.Rand("meta"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
+	if _, ok := env.Has(faults.DiskDirsUnordered, ""); ok && !opts.Ordered {
+		f.unordered = true
+	}
+	if inj, ok := env.Has(faults.DiskSlow, ""); ok {
+		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
+		env.Mark("a machine has a slow disk")
+	}
 	return f
 }
 
@@ -498,16 +487,16 @@ func (f *FS) issue(o *op) {
 
 // powerLoss may crash the machine (never returning) inside an I/O call.
 func (f *FS) powerLoss() {
-	if f.opts.IOCrashProb > 0 && f.rng.Float64() < f.opts.IOCrashProb {
+	if f.env.Happens(faults.DiskPowerLossInIO) {
 		f.env.Logf("power loss on %s inside an I/O call", f.name)
 		f.env.PowerLoss()
 	}
 }
 
-// ioError decides an injected EIO with probability prob (drawing nothing
-// when prob is 0, so seeds without errors keep their schedule).
-func (f *FS) ioError(prob float64, kind string) bool {
-	if prob <= 0 || f.rng.Float64() >= prob {
+// ioError decides an injected EIO, the per-call fault fa
+// (env.Happens).
+func (f *FS) ioError(fa *fault.CallFault, kind string) bool {
+	if !f.env.Happens(fa) {
 		return false
 	}
 	f.env.Logf("disk of %s: %s failed with EIO", f.name, kind)
@@ -517,11 +506,10 @@ func (f *FS) ioError(prob float64, kind string) bool {
 }
 
 // metaError decides an injected error in a directory operation, a
-// directory Sync or a Close, with probability prob, from the meta stream
-// (drawing nothing when prob is 0). kind is "meta", "dirsync", "close"
-// or "nospace", for the log and OnError.
-func (f *FS) metaError(prob float64, kind, opName string) bool {
-	if prob <= 0 || f.meta.Float64() >= prob {
+// directory Sync or a Close: the per-call fault fa (env.Happens). kind is
+// "meta", "dirsync", "close" or "nospace", for the log and OnError.
+func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
+	if !f.env.Happens(fa) {
 		return false
 	}
 	f.env.Logf("disk of %s: %s failed with %s (%s)", f.name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
@@ -536,10 +524,10 @@ func (f *FS) metaError(prob float64, kind, opName string) bool {
 
 // createErr is the injected error, if any, of a create or Link.
 func (f *FS) createErr(opName string) error {
-	if f.metaError(f.opts.MetaErrProb, "meta", opName) {
+	if f.metaError(faults.DiskErrorsMeta, "meta", opName) {
 		return syscall.EIO
 	}
-	if f.metaError(f.opts.MetaNoSpaceProb, "nospace", opName) {
+	if f.metaError(faults.DiskErrorsNoSpace, "nospace", opName) {
 		return syscall.ENOSPC
 	}
 	return nil
@@ -551,6 +539,9 @@ func (f *FS) Fill() {
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk of %s is full (%d bytes)", f.name, f.capacity)
 }
+
+// Full reports whether the disk is full (Fill, until StopFaults).
+func (f *FS) Full() bool { return f.full }
 
 // room is how many more bytes the disk takes (-1: unlimited).
 func (f *FS) room() int64 {
@@ -846,7 +837,7 @@ func (f *FS) Remove(name string) error {
 	if err != nil {
 		return pathErr("remove", name, err)
 	}
-	if f.metaError(f.opts.MetaErrProb, "meta", "remove") {
+	if f.metaError(faults.DiskErrorsMeta, "meta", "remove") {
 		return pathErr("remove", name, syscall.EIO)
 	}
 	delete(d.liveDents, base)
@@ -919,7 +910,7 @@ func (f *FS) Rename(oldpath, newpath string) error {
 	if ino.dir && strings.HasPrefix(op2+"/", op1+"/") {
 		return linkErr(syscall.EINVAL)
 	}
-	if f.metaError(f.opts.MetaErrProb, "meta", "rename") {
+	if f.metaError(faults.DiskErrorsMeta, "meta", "rename") {
 		return linkErr(syscall.EIO)
 	}
 	delete(d1.liveDents, b1)
@@ -1124,7 +1115,7 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	if err != nil {
 		return nil, pathErr("stat", name, err)
 	}
-	if f.metaError(f.opts.MetaErrProb, "meta", "stat") {
+	if f.metaError(faults.DiskErrorsMeta, "meta", "stat") {
 		return nil, pathErr("stat", name, syscall.EIO)
 	}
 	return info{name: path.Base(path.Clean(name)), ino: ino}, nil
@@ -1144,7 +1135,7 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if !ino.dir {
 		return nil, pathErr("readdirent", name, syscall.ENOTDIR)
 	}
-	if f.metaError(f.opts.MetaErrProb, "meta", "readdir") {
+	if f.metaError(faults.DiskErrorsMeta, "meta", "readdir") {
 		return nil, pathErr("readdirent", name, syscall.EIO)
 	}
 	return dirEntries(ino), nil
@@ -1185,15 +1176,15 @@ func (f *FS) sync(x *inode) error {
 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
 		f.env.Sleep(d)
 	}
-	if !x.dir && f.opts.SyncErrProb > 0 && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
-		f.ioError(f.opts.SyncErrProb, "sync") {
+	if !x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
+		f.ioError(faults.DiskErrorsFsync, "sync") {
 		// A writeback error: the file's unsynced writes are dropped from
 		// the page cache's dirty set, never to be durable.
 		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x })
 		return syscall.EIO
 	}
-	if x.dir && f.opts.DirSyncErrProb > 0 && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
-		f.metaError(f.opts.DirSyncErrProb, "dirsync", "directory sync") {
+	if x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
+		f.metaError(faults.DiskErrorsDirFsync, "dirsync", "directory sync") {
 		return syscall.EIO // nothing made durable; the changes stay pending
 	}
 	last := -1
@@ -1202,7 +1193,7 @@ func (f *FS) sync(x *inode) error {
 			last = i
 		}
 	}
-	unordered := x.dir && !f.opts.Ordered && f.opts.UnorderedDirs
+	unordered := x.dir && f.unordered
 	var covered map[int]bool
 	if unordered {
 		covered = f.dirSyncCovers(x, last)
@@ -1231,7 +1222,7 @@ func (f *FS) sync(x *inode) error {
 }
 
 // dirSyncCovers is what a Sync of directory x makes durable with
-// UnorderedDirs, by index in f.pending: its changes up to its last one,
+// disk.dirs-unordered, by index in f.pending: its changes up to its last one,
 // and every earlier change to a name any covered change touches (so each
 // name's durable changes stay a prefix of its changes).
 func (f *FS) dirSyncCovers(x *inode, last int) map[int]bool {
@@ -1388,7 +1379,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 	var lostOps []*op // for the log: what was lost
 	var tornOp *op
 	tear := func(o *op) {
-		if o.kind == opWrite && len(o.data) > 1 && f.rng.Float64() < f.opts.TornWriteProb {
+		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn) {
 			n := 1 + f.rng.IntN(len(o.data)-1)
 			o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
 			torn, tornOp = true, o
@@ -1399,7 +1390,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 		// for holes ([holes-ordered]).
 		var holeFiles []*inode
 		base := map[*inode][]byte{}
-		if f.opts.HoleProb > 0 {
+		{ // whether a file gets holes is decided below (faults.DiskHoles)
 			for _, o := range f.pending {
 				if o.isData() && base[o.ino] == nil {
 					base[o.ino] = slices.Clone(o.ino.durable)
@@ -1431,7 +1422,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 					ops = append(ops, o)
 				}
 			}
-			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || f.holes.Float64() >= f.opts.HoleProb {
+			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles) {
 				continue
 			}
 			full := slices.Clone(base[ino])
@@ -1457,7 +1448,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 			}
 		}
 		k := f.rng.IntN(len(meta) + 1)
-		if f.opts.UnorderedDirs {
+		if f.unordered {
 			// Each change on its own, drawn from the dirs stream (the
 			// prefix above is still drawn, so every other draw is what it
 			// would be): per name a prefix, a rename on both names or
@@ -1492,9 +1483,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 		for _, ino := range files {
 			ops := data[ino]
 			var base []byte // the durable content before this crash, for holes
-			if f.opts.HoleProb > 0 {
-				base = slices.Clone(ino.durable)
-			}
+			base = slices.Clone(ino.durable)
 			k := f.rng.IntN(len(ops) + 1)
 			for _, o := range ops[:k] {
 				survive(o)
@@ -1502,8 +1491,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 			if k < len(ops) {
 				tear(ops[k])
 			}
-			if f.opts.HoleProb > 0 && !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) &&
-				f.holes.Float64() < f.opts.HoleProb {
+			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && f.env.Happens(faults.DiskHoles) {
 				// The content the pending writes would leave: not the live
 				// content, which also holds writes a failed fsync dropped
 				// ([fsync-error-forgets]).
@@ -1527,7 +1515,7 @@ func (f *FS) Crash(kind device.CrashKind) {
 	f.pending = nil
 	f.resetLive(f.root, map[*inode]bool{})
 	var dirsNote string
-	if f.opts.UnorderedDirs && !f.opts.Ordered {
+	if f.unordered {
 		dirsNote = fmt.Sprintf(", directory changes out of order=%v", reordered)
 	}
 	f.env.Logf("disk of %s crashed: %d unsynced operations lost, torn=%v, files with holes=%d%s", f.name, lost, torn, holed, dirsNote)
@@ -1663,7 +1651,7 @@ func (h *file) Read(p []byte) (int, error) {
 	if h.flag&(os.O_WRONLY) != 0 {
 		return 0, pathErr("read", h.name, syscall.EBADF)
 	}
-	if len(p) > 0 && h.fs.ioError(h.fs.opts.ReadErrProb, "read") {
+	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead, "read") {
 		return 0, pathErr("read", h.name, syscall.EIO)
 	}
 	if h.off >= int64(len(h.ino.live)) {
@@ -1685,7 +1673,7 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, pathErr("readat", h.name, errors.New("negative offset"))
 	}
-	if len(p) > 0 && h.fs.ioError(h.fs.opts.ReadErrProb, "read") {
+	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead, "read") {
 		return 0, pathErr("read", h.name, syscall.EIO)
 	}
 	if off >= int64(len(h.ino.live)) {
@@ -1732,7 +1720,7 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	if len(p) == 0 {
 		return 0, 0, nil
 	}
-	if h.fs.ioError(h.fs.opts.WriteErrProb, "write") {
+	if h.fs.ioError(faults.DiskErrorsWrite, "write") {
 		return 0, 0, pathErr(opName, h.name, syscall.EIO)
 	}
 	n := len(p)
@@ -1836,7 +1824,7 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 	if !h.ino.dir {
 		return nil, pathErr("readdirent", h.name, syscall.ENOTDIR)
 	}
-	if h.fs.metaError(h.fs.opts.MetaErrProb, "meta", "readdir") {
+	if h.fs.metaError(faults.DiskErrorsMeta, "meta", "readdir") {
 		return nil, pathErr("readdirent", h.name, syscall.EIO)
 	}
 	if h.dirOrder == nil {
@@ -1867,18 +1855,17 @@ func (h *file) Close() error {
 	}
 	h.closed = true
 	delete(h.fs.open, h)
-	if h.fs.metaError(h.fs.opts.CloseErrProb, "close", "close") {
+	if h.fs.metaError(faults.DiskErrorsClose, "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}
 	return nil
 }
 
-// StopFaults turns off power loss inside I/O calls and injected errors,
-// and lifts a full disk's cap (the runner's recovery phase). Crashes the
-// runner still causes keep their usual effect.
+// StopFaults lifts a full disk's cap (the runner's recovery phase; the
+// runner itself stops the per-call faults, power loss inside I/O calls
+// and injected errors, as the fault phase ends). Crashes the runner still
+// causes keep their usual effect.
 func (f *FS) StopFaults() {
-	f.opts.IOCrashProb, f.opts.SyncErrProb, f.opts.WriteErrProb, f.opts.ReadErrProb = 0, 0, 0, 0
-	f.opts.MetaErrProb, f.opts.MetaNoSpaceProb, f.opts.DirSyncErrProb, f.opts.CloseErrProb = 0, 0, 0, 0
 	f.full = false
 }
 

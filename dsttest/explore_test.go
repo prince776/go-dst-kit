@@ -12,6 +12,8 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // twoRare fails only when a rare event A (1 in 100 runs) happens and,
@@ -457,7 +459,7 @@ func crashInA(h *dsttest.Harness) {
 // failure's last fork doesn't strike, if its path (strike included)
 // doesn't replay, or if a path's text loses the strike.
 func TestExploreForkStrike(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 600, 600, true, "markers"
 	sw := dsttest.Sweep(o, crashInA)
 	o.ExploreStrike = -1
@@ -576,7 +578,7 @@ func TestExploreDeterministic(t *testing.T) {
 // loss comes much later. Fails
 // if strikes lose no server early, or the unstruck path does too.
 func TestStrikeLosesAServer(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Loss: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.lose"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(first *time.Duration) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
 			*first = -1
@@ -612,11 +614,11 @@ func TestStrikeLosesAServer(t *testing.T) {
 	}
 }
 
-// Verifies: [faults-marked]
-// Each fault class the nemesis injects marks its marker: a sweep with
-// crashes, losses, pauses and partitions on covers all four, and one with
-// only crashes covers only the crash marker. Fails if a class's marker is
-// missing, or present when the class is off.
+// Verifies: [faults-numbered] (the built-ins' markers)
+// Each built-in fault the nemesis injects marks "fault: NAME": a sweep
+// with power losses, losses, pauses and cuts on covers all four, and one
+// with only power losses covers only its marker. Fails if a fault's
+// marker is missing, or present when the fault is off.
 func TestFaultsMarked(t *testing.T) {
 	setup := func(h *dsttest.Harness) {
 		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
@@ -628,16 +630,16 @@ func TestFaultsMarked(t *testing.T) {
 			})
 		}
 	}
-	marks := []string{"fault: a machine crashed", "fault: a machine was lost for good", "fault: a machine paused", "fault: the network partitioned"}
+	marks := []string{"fault: host.power-loss", "fault: host.lose", "fault: host.pause", "fault: link.cut"}
 	o := dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
-		Faults: dsttest.Faults{Crash: true, Loss: true, Pause: true, Partition: true}}
+		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "link.cut-one-way", "points.latency")}
 	all := dsttest.Sweep(o, setup)
 	for _, m := range marks {
 		if all.Coverage[m] == 0 {
 			t.Errorf("no seed with every class on marked %q (coverage %v)", m, all.Coverage)
 		}
 	}
-	o.Faults = dsttest.Faults{Crash: true}
+	o.Faults = fault.Enable("host.power-loss", "points.latency")
 	crashes := dsttest.Sweep(o, setup)
 	for i, m := range marks {
 		if (crashes.Coverage[m] > 0) != (i == 0) {
@@ -655,7 +657,7 @@ func TestFaultsMarked(t *testing.T) {
 // workload's last step, due near the end of the recovery phase, never
 // ran).
 func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true}, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		late, done := false, false
 		h.Machine("a", func(w *dst.World) {})
@@ -695,7 +697,7 @@ func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
 // does change what follows in some. Fails on any difference before the
 // fork, or if no strike changed anything (vacuous).
 func TestForkStrikeKeepsPrefix(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Crash: true, Partition: true, Pause: true}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "link.cut-one-way", "host.pause", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		for _, n := range []string{"a", "b", "c"} {
 			h.Machine(n, func(w *dst.World) {
@@ -747,10 +749,10 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 // Verifies: [machine-disk-stalls]
 // Machine.DiskStalls reports the stalls the swarm injects: across 40
 // Gray seeds, a machine's list is non-empty exactly when the run marked
-// "a disk stalled" for it, and every stall it lists starts in the fault
+// "fault: disk.stall" for it, and every stall it lists starts in the fault
 // phase. Fails otherwise, or if no seed stalled a disk (vacuous).
 func TestMachineDiskStalls(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.Faults{Gray: true}, FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable(faults.Gray...), FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	stalledSeeds := 0
 	for seed := uint64(1); seed <= 40; seed++ {
 		var stalls []dsttest.Interval
@@ -771,7 +773,7 @@ func TestMachineDiskStalls(t *testing.T) {
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", seed, r.Err)
 		}
-		marked := r.Coverage["a disk stalled"] > 0
+		marked := r.Coverage["fault: disk.stall"] > 0
 		if marked != (len(stalls) > 0) {
 			t.Errorf("seed %d: marked a stall %v, DiskStalls %v", seed, marked, stalls)
 		}

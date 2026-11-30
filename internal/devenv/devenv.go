@@ -13,9 +13,12 @@ import (
 	"context"
 	"math/rand/v2"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -24,24 +27,34 @@ import (
 type Hooks struct {
 	// Mark counts a marker (dsttest's Sometimes).
 	Mark func(marker string)
-	// Faults is the classes the test enabled (nil: none).
-	Faults device.FaultSet
+	// Faults is the run's faults (nil: none).
+	Faults *faultrun.Run
+	// Spared reports whether a machine's disks inject no errors and no
+	// power loss (dsttest's NeverCrash), by the machine's name.
+	Spared func(machine string) bool
 	// PowerLoss is told when a disk loses power inside an I/O call, just
 	// before the machine crashes (for the runner's restart).
 	PowerLoss func(m *sched.Machine)
 }
-
-// Classes is a FaultSet of named classes.
-type Classes map[string]bool
-
-// Has reports whether class is on.
-func (c Classes) Has(class string) bool { return c[class] }
 
 type base struct {
 	s      *sched.Scheduler
 	h      *Hooks
 	prefix string // Rand's stream names
 	config string // ConfigRand's stream names, before the label
+	spared bool   // a disk of a spared machine: no injected errors (sparedSkips)
+	calls  map[*fault.CallFault]*envCall
+	props  map[string]*envProp
+}
+
+type envCall struct {
+	c *faultrun.Call // nil: off
+	r *rand.Rand
+}
+
+type envProp struct {
+	inj *fault.Injection
+	ok  bool
 }
 
 func (b *base) Now() time.Duration    { return b.s.Now() }
@@ -74,11 +87,67 @@ func (b *base) Mark(marker string) {
 	}
 }
 
-func (b *base) Faults() device.FaultSet {
-	if b.h == nil || b.h.Faults == nil {
-		return Classes(nil)
+func (b *base) run() *faultrun.Run {
+	if b.h == nil {
+		return nil
 	}
 	return b.h.Faults
+}
+
+// Happens is device.Faults' Happens: a map lookup and, when the fault is
+// on and the phase active, one draw.
+func (b *base) Happens(f *fault.CallFault) bool {
+	c := b.calls[f]
+	if c == nil {
+		if b.calls == nil {
+			b.calls = map[*fault.CallFault]*envCall{}
+		}
+		c = &envCall{c: b.run().Call(f.Name())}
+		if b.spared && sparedSkips(f.Name()) {
+			c.c = nil
+		}
+		b.calls[f] = c
+	}
+	if c.c == nil || c.c.Rate <= 0 || !b.h.Faults.Active {
+		return false
+	}
+	if c.r == nil {
+		c.r = b.Rand("fault/" + f.Name())
+	}
+	if c.r.Float64() >= c.c.Rate {
+		return false
+	}
+	b.h.Faults.Fired(c.c)
+	return true
+}
+
+// sparedSkips is whether a spared machine's (dsttest.NeverCrash) disk
+// never has the per-call fault: the errors and power losses it would
+// inject in its own calls. What a crash does (a torn write, holes) it
+// still has, for the crashes the test makes itself.
+func sparedSkips(name string) bool {
+	return strings.HasPrefix(name, "disk.errors.") || name == "disk.power-loss-in-io"
+}
+
+// Has is device.Faults' Has: decided once per key, from
+// ConfigRand("fault/NAME/KEY").
+func (b *base) Has(f *fault.PropertyFault, key string) (*fault.Injection, bool) {
+	k := f.Name() + "\x00" + key
+	if p := b.props[k]; p != nil {
+		return p.inj, p.ok
+	}
+	if b.props == nil {
+		b.props = map[string]*envProp{}
+	}
+	p := &envProp{}
+	if pr := b.run().Prop(f.Name()); pr != nil && pr.Share > 0 {
+		r := b.ConfigRand("fault/" + f.Name() + "/" + key)
+		if r.Float64() < pr.Share {
+			p.inj, p.ok = pr.Inj.Injection(r), true
+		}
+	}
+	b.props[k] = p
+	return p.inj, p.ok
 }
 
 // Env is a disk's Env.
@@ -100,7 +169,9 @@ func NewEnv(s *sched.Scheduler, m *sched.Machine, mount string, h *Hooks) *Env {
 		mount = path.Clean(mount)
 		label += "@" + mount // a mounted disk: streams of its own
 	}
-	return &Env{base: base{s: s, h: h, prefix: label, config: "config/" + label + "/"}, m: m, mount: mount}
+	e := &Env{base: base{s: s, h: h, prefix: label, config: "config/" + label + "/"}, m: m, mount: mount}
+	e.spared = h != nil && h.Spared != nil && h.Spared(m.Name)
+	return e
 }
 
 func (e *Env) Self() device.Machine { return Machine{e.m} }
