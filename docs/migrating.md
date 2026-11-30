@@ -54,8 +54,12 @@ type Config struct {
 func (c *Config) world() *dst.World { return dst.Or(c.World) }
 ```
 
-`dst.Or(nil)` is `dst.Current()`: in production `realworld.Default()`,
-one real World for the whole process, made at start. Inside a
+`dst.Or(nil)` is `dst.Current()`: in production the real World (the
+os filesystem and network, plain goroutines and time), one for the
+whole process, made at start, the same one `realworld.Default()`
+returns. A library using the pattern doesn't need its users to import
+realworld: in a program that never links it, the fallback's files and
+sockets are still the operating system's. Inside a
 simulation it is the calling machine's World, and since a nil World
 there is most likely a field never set (or wiped by a later struct
 assignment), the run records where it happened and the sweep reports

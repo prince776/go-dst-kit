@@ -79,8 +79,9 @@
 // -world-param names functions given the World as a new first
 // parameter, w, every call passing the World at hand; -world-field names
 // config types (Config.World) whose functions take the World from that
-// field through dst.Or (the World the code runs on when nil). A literal of a -world type that leaves
-// its World field unset gets the World at hand.
+// field through dst.Or (the World the code runs on when nil). A literal
+// of a -world type that leaves its World field unset gets the World at
+// hand.
 //
 // Usage: dstmigrate [-world MAP] [-world-param FUNCS] [-world-field
 // TYPE.FIELD] [-map MAP] [-tests] [-test-world EXPR] [-real-fs PATTERNS]

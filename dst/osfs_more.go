@@ -1,4 +1,4 @@
-package realworld
+package dst
 
 import (
 	"io/fs"
@@ -7,12 +7,10 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/prince776/go-dst-kit/dst"
 )
 
-// The rest of os's filesystem API (dst.Chmoder, Chtimeser, Truncater,
-// TempMaker, and the methods dst.WalkDir, Walk, Glob and DirFS look
+// The rest of os's filesystem API (Chmoder, Chtimeser, Truncater,
+// TempMaker, and the methods WalkDir, Walk, Glob and DirFS look
 // for): os's and filepath's own functions, on the names as given when
 // unrooted; under the root, as the other operations, when rooted.
 
@@ -74,7 +72,7 @@ func (f *osFS) MkdirTemp(dir, pattern string) (string, error) {
 
 // CreateTemp is os.CreateTemp. Rooted, the file's Name is its name under
 // the root.
-func (f *osFS) CreateTemp(dir, pattern string) (dst.File, error) {
+func (f *osFS) CreateTemp(dir, pattern string) (File, error) {
 	d, err := f.tempDir("createtemp", dir)
 	if err != nil {
 		return nil, err
@@ -190,8 +188,8 @@ type errFS struct{ err error }
 func (e errFS) Open(string) (fs.File, error) { return nil, e.err }
 
 var (
-	_ dst.Chmoder   = (*osFS)(nil)
-	_ dst.Chtimeser = (*osFS)(nil)
-	_ dst.Truncater = (*osFS)(nil)
-	_ dst.TempMaker = (*osFS)(nil)
+	_ Chmoder   = (*osFS)(nil)
+	_ Chtimeser = (*osFS)(nil)
+	_ Truncater = (*osFS)(nil)
+	_ TempMaker = (*osFS)(nil)
 )

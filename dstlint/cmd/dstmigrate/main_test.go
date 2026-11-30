@@ -565,10 +565,11 @@ func TestMigrateGosched(t *testing.T) {
 // is positional. The result builds (go vet).
 // Fails if any of these is missing or lands where it shouldn't: a
 // fallback in a function that needs no World, a World field filled in a
-// self-setting type, a parameter list on its own lines joined onto one.
+// self-setting type, a parameter list on its own lines joined onto one, an
+// added field broken by the doc comment of the type after the struct.
 func TestMigrateWorldThreading(t *testing.T) {
 	got, stderr := migrateSample(t, "worldthread", "Server=$.w,metric=$.w,pending=$.w",
-		"-world-param", "jitter,newMetric,startMonitor,logEvery,nowhere", "-world-field", "Config.World,Options.World,Missing.World")
+		"-world-param", "jitter,newMetric,startMonitor,logEvery,nowhere", "-world-field", "Config.World,Options.World,Missing.World,Settings.World")
 	for _, want := range []string{
 		"func jitter(w *dst.World, d time.Duration) time.Duration {",
 		"func newMetric(w *dst.World, name string) *metric {",
@@ -586,13 +587,15 @@ func TestMigrateWorldThreading(t *testing.T) {
 		"p := &pending{}",
 		"_ = metric{s.w, time.Time{}, \"positional\"}",
 		"func Describe(conf *Config) string { return conf.Timeout.String() }",
+		"type Settings struct {\n\tRetries int\n\n\t// World is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the World the code\n\t// runs on (dst.Or): the real World in production.\n\tWorld *dst.World\n}\n\n// State is a breaker's state.\ntype State int",
+		"\tw := dst.Or(s.World)\n\n\tw.Sleep(",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "dst.Or(") != 2 || strings.Contains(got, "realworld") {
-		t.Errorf("want dst.Or fallbacks in NewServer and Open only, and no realworld import:\n%s", got)
+	if strings.Count(got, "dst.Or(") != 3 || strings.Contains(got, "realworld") {
+		t.Errorf("want dst.Or fallbacks in NewServer, Open and Probe only, and no realworld import:\n%s", got)
 	}
 	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing"} {
 		if !strings.Contains(stderr, want) {

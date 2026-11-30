@@ -92,3 +92,18 @@ func logEvery(d time.Duration) { time.Sleep(d) }
 
 // run starts a -world-param function: the World argument isn't copied.
 func (s *Server) run() { go logEvery(s.timeout) }
+
+// Settings is followed by a commented type: the World field added to it
+// must stay inside it, with the comment after it.
+type Settings struct {
+	Retries int
+}
+
+// State is a breaker's state.
+type State int
+
+// Probe waits, so it needs the Settings' World.
+func Probe(s *Settings) State {
+	time.Sleep(time.Duration(s.Retries) * time.Millisecond)
+	return State(s.Retries)
+}

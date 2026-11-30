@@ -246,8 +246,12 @@ func (m *migrator) addWorldFields(f *ast.File) {
 				continue
 			}
 			// A marker spliceWorld writes out with its doc comment, after a
-			// blank line.
-			st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{{Name: fieldMarker + fld, NamePos: st.Fields.Closing - 1}}, Type: &ast.StarExpr{Star: st.Fields.Closing - 1, X: sel(ast.NewIdent("dst"), "World")}})
+			// blank line. Every node of it is at the closing brace: one
+			// without a position lets the printer put the comments that
+			// follow the struct (the next type's doc) inside the field.
+			at := st.Fields.Closing - 1
+			typ := &ast.StarExpr{Star: at, X: &ast.SelectorExpr{X: &ast.Ident{Name: "dst", NamePos: at}, Sel: &ast.Ident{Name: "World", NamePos: at}}}
+			st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{{Name: fieldMarker + fld, NamePos: at}}, Type: typ})
 			m.changes++
 		}
 	}

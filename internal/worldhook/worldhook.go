@@ -34,10 +34,19 @@ var OSNet func(w any) bool
 // NewWorld returns a *dst.World (as any, to avoid an import cycle).
 var NewWorld func(Spec) any
 
-// SetCurrentReal makes w (a *dst.World) the real World dst.Current
-// returns. realworld's init calls it with realworld.Default(), so the
-// two are one World, with the os filesystem and network.
-var SetCurrentReal func(w any)
+// RealDefault returns dst's default real World (a *dst.World): the one
+// dst.Current returns outside a simulation, with the os filesystem and
+// network, whatever the program links; realworld.Default returns it.
+// dst sets it in its init function.
+var RealDefault func() any
+
+// OSFS returns dst's os filesystem (a dst.FS), rooted at dir ("" for no
+// root), and OSNetwork its os network (a dst.Net): realworld.New's. dst
+// sets them in its init function.
+var (
+	OSFS      func(dir string) any
+	OSNetwork func() any
+)
 
 // AfterDoneSync is dst's AfterDone with f run synchronously by whoever
 // ends a simulated context (the library's own network and HTTP plumbing,

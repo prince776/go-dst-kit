@@ -1,4 +1,4 @@
-package realworld
+package dst
 
 import (
 	"context"
@@ -9,8 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-
-	"github.com/prince776/go-dst-kit/dst"
 )
 
 // osFS is the operating system's filesystem, through the os package.
@@ -22,7 +20,7 @@ type osFS struct {
 	dir string // "" for unrooted; else absolute
 }
 
-func newFS(dir string) *osFS {
+func newOSFS(dir string) *osFS {
 	if dir == "" {
 		return &osFS{}
 	}
@@ -53,7 +51,7 @@ func (f *osFS) path(op, name string) (string, error) {
 	return filepath.Join(f.dir, filepath.FromSlash(c)), nil
 }
 
-func (f *osFS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+func (f *osFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
 	p, err := f.path("open", name)
 	if err != nil {
 		return nil, err
@@ -121,7 +119,7 @@ func (f *osFS) Rename(oldname, newname string) error {
 	return os.Rename(o, n)
 }
 
-// Link is os.Link (dst.Linker).
+// Link is os.Link (Linker).
 func (f *osFS) Link(oldname, newname string) error {
 	o, err := f.path("link", oldname)
 	if err != nil {
@@ -150,26 +148,26 @@ func (f *osFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return os.ReadDir(p)
 }
 
-type osNet struct{}
+type osNetwork struct{}
 
-func (osNet) Listen(network, address string) (net.Listener, error) {
+func (osNetwork) Listen(network, address string) (net.Listener, error) {
 	return net.Listen(network, address)
 }
 
-func (osNet) Dial(network, address string) (net.Conn, error) {
+func (osNetwork) Dial(network, address string) (net.Conn, error) {
 	return net.Dial(network, address)
 }
 
-func (osNet) ListenPacket(network, address string) (net.PacketConn, error) {
+func (osNetwork) ListenPacket(network, address string) (net.PacketConn, error) {
 	return net.ListenPacket(network, address)
 }
 
-func (osNet) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+func (osNetwork) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, network, address)
 }
 
 var (
-	_ dst.FS  = (*osFS)(nil)
-	_ dst.Net = osNet{}
+	_ FS  = (*osFS)(nil)
+	_ Net = osNetwork{}
 )

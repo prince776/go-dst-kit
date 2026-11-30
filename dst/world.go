@@ -112,27 +112,32 @@ type World struct {
 }
 
 func init() {
-	worldhook.SetCurrentReal = func(w any) { currentReal = w.(*World) }
+	worldhook.RealDefault = func() any { return currentReal }
+	worldhook.OSFS = func(dir string) any { return newOSFS(dir) }
+	worldhook.OSNetwork = func() any { return osNetwork{} }
 	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
-	worldhook.NewWorld = func(sp worldhook.Spec) any {
-		w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
-		w.cpus = max(sp.CPUs, w.procs)
-		if w.s != nil {
-			w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
-		} else {
-			w.rnd = realRand{}
-		}
-		if sp.FS != nil {
-			w.fs = sp.FS.(FS)
-		}
-		if sp.Net != nil {
-			w.net = sp.Net.(Net)
-		}
-		if sp.Machine != nil {
-			sp.Machine.World = w
-		}
-		return w
+	worldhook.NewWorld = func(sp worldhook.Spec) any { return newWorld(sp) }
+}
+
+// newWorld is the World sp describes.
+func newWorld(sp worldhook.Spec) *World {
+	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
+	w.cpus = max(sp.CPUs, w.procs)
+	if w.s != nil {
+		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
+	} else {
+		w.rnd = realRand{}
 	}
+	if sp.FS != nil {
+		w.fs = sp.FS.(FS)
+	}
+	if sp.Net != nil {
+		w.net = sp.Net.(Net)
+	}
+	if sp.Machine != nil {
+		sp.Machine.World = w
+	}
+	return w
 }
 
 // Current returns the World of the calling goroutine, for code that no
@@ -148,15 +153,18 @@ func init() {
 // clock, and nothing reports it. The determinism check is the backstop:
 // a seed whose runs differ because of it is reported as
 // nondeterministic. Outside a simulation the World Current returns is
-// realworld.Default(), with the os filesystem and network, when the
-// program links the realworld package; without it, a real World with no
-// filesystem or network.
+// the real World, with the os filesystem and network, whether or not the
+// program links the realworld package (realworld.Default() is this
+// World).
 //
 // Verified:
 //   - [current-is-the-callers] A goroutine a simulated World started gets
 //     its own machine's World (even with other machines and other
 //     simulations running at once); a goroutine no World started gets the
 //     real World.
+//   - [real-without-realworld] In a program that never links realworld,
+//     Current() and Or(nil) outside a simulation are the real World all
+//     the same: its filesystem and network are the os and net packages'.
 func Current() *World {
 	if t := sched.CurrentTask(); t != nil {
 		if w, ok := t.Machine.World.(*World); ok {
@@ -199,10 +207,10 @@ func Or(w *World) *World {
 	return currentReal
 }
 
-// currentReal is Current's real World: realworld.Default() once the
-// realworld package is linked in (its init sets it, before any goroutine
-// runs), else a real World with no filesystem or network.
-var currentReal = &World{rnd: realRand{}}
+// currentReal is Current's real World, and realworld.Default(): the os
+// filesystem (no root) and network, whatever the program links, made
+// when dst is initialized (before any package that imports it).
+var currentReal = newWorld(worldhook.Spec{FS: newOSFS(""), Net: osNetwork{}, OSNet: true})
 
 // Simulated reports whether w is a simulated World.
 func (w *World) Simulated() bool { return w.s != nil }
