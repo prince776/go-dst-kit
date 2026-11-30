@@ -1,12 +1,57 @@
 baseline	raft.TestDSTPhase3Sweep	1000	0			
-guided	raft.fix-off:removed-voter-campaigns	1000			1:-	ran=1000
+guided	raft.commit-previous-term	1000			1:-	ran=1000
+guided	raft.commit-previous-term	1000			5001:-	ran=1000
+guided	raft.commit-previous-term	1000			9001:-	ran=1000
+guided	raft.config-change-before-noop	1000			1:-	ran=1000
+guided	raft.config-change-before-noop	1000			5001:-	ran=1000
+guided	raft.config-change-before-noop	1000			9001:-	ran=1000
+guided	raft.fix-off:bootstrap-log-first	1000			1:632	ran=635 path=324 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			5001:95	ran=96 path=5059 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			9001:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			1:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			5001:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			9001:-	ran=1000
+guided	raft.fix-off:config-only-if-stored	1000			1:272	ran=273 path=147 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			5001:147	ran=150 path=5088 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			9001:161	ran=166 path=9076/@3012:4550081464699974933! kind=the members agree on the configuration
 guided	raft.fix-off:removed-voter-campaigns	1000			13001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			1:-	ran=1000
 guided	raft.fix-off:removed-voter-campaigns	1000			5001:-	ran=1000
 guided	raft.fix-off:removed-voter-campaigns	1000			9001:-	ran=1000
-guided	raft.fix-off:snapshot-read-error-fails	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-boundary-fix	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-boundary-fix	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-boundary-fix	1000			9001:151	ran=160 path=9004/@1619:889746802725318678!/@14362:4731923393968425371!/@22164:7439635262841110371! kind=every member catches up
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			1:768	ran=768 path=233/@27893:4020318363957075793! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			5001:601	ran=608 path=5199/@56297:2339763224066110090! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			9001:-	ran=1000
 guided	raft.fix-off:snapshot-read-error-fails	1000			13001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			1:-	ran=1000
 guided	raft.fix-off:snapshot-read-error-fails	1000			5001:-	ran=1000
 guided	raft.fix-off:snapshot-read-error-fails	1000			9001:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			1:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			5001:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			9001:401	ran=405 path=9069/@1827:8772566196769082809 kind=the cluster recovers
+guided	raft.fix-off:truncate-sets-last-log	1000			1:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:803	ran=816 path=9419 kind=every member catches up
+guided	raft.lease-counts-nonvoters	1000			1:-	ran=1000
+guided	raft.lease-counts-nonvoters	1000			5001:-	ran=1000
+guided	raft.lease-counts-nonvoters	1000			9001:-	ran=1000
+guided	raft.nonvoter-can-lead	1000			1:263	ran=264 path=124/@95:9047628016600374949! kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			5001:161	ran=167 path=5093 kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			9001:-	ran=1000
+guided	raft.skip-prev-log-term	1000			1:121	ran=125 path=74 kind=logs match
+guided	raft.skip-prev-log-term	1000			5001:127	ran=128 path=5077 kind=logs match
+guided	raft.skip-prev-log-term	1000			9001:4	ran=6 path=9004 kind=logs match
+guided	raft.two-changes-in-flight	1000			1:-	ran=1000
+guided	raft.two-changes-in-flight	1000			5001:331	ran=333 path=5175 kind=the members agree on the configuration
+guided	raft.two-changes-in-flight	1000			9001:-	ran=1000
 plant	raft.accept-stale-leader@TestDSTPhase3Sweep	1000	105			first=7
 plant	raft.apply-entry-twice@TestDSTPhase3Sweep	1000	365			first=1
 plant	raft.commit-previous-term@TestDSTPhase3Sweep	1000	0			first=0

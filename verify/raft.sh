@@ -55,19 +55,7 @@ if want guided; then
 				go test -tags dstbugs -count=1 -timeout 30m -run '^TestDSTPhase4$' -v . >"$log_" 2>&1 || true)
 			# "first <kind>: run N" lines; the cell's own bug is the first failure
 			# not inconclusive (phase 4 counts those apart).
-			python3 -I - "$cell" "${BUDGET:-1000}" "$root" "$log_" >>"$rows" <<-'EOF'
-				import re, sys
-				cell, budget, root, path = sys.argv[1:]
-				found, ran = "-", ""
-				for line in open(path):
-				    m = re.search(r'first "(.*)": run (\d+)', line)
-				    if m and found == "-":
-				        found, kind = m.group(2), m.group(1)
-				    m = re.search(r"guided \(by .*\): (\d+) runs", line)
-				    if m:
-				        ran = m.group(1)
-				print("\t".join(["guided", "raft." + cell, budget, "", "", f"{root}:{found}", f"ran={ran}" + (f" kind={kind[:80]}" if found != "-" else "")]))
-			EOF
+			python3 -I "$VERIFY/raft_guided_rows.py" "$cell" "${BUDGET:-1000}" "$root" "$log_" >>"$rows"
 		done
 	done
 fi

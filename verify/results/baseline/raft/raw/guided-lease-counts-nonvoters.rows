@@ -1,0 +1,3 @@
+guided	raft.lease-counts-nonvoters	1000			1:-	ran=1000
+guided	raft.lease-counts-nonvoters	1000			5001:-	ran=1000
+guided	raft.lease-counts-nonvoters	1000			9001:-	ran=1000

@@ -1,0 +1,3 @@
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			1:768	ran=768 path=233/@27893:4020318363957075793! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			5001:601	ran=608 path=5199/@56297:2339763224066110090! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			9001:-	ran=1000

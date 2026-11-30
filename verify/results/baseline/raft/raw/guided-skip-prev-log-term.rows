@@ -1,0 +1,3 @@
+guided	raft.skip-prev-log-term	1000			1:121	ran=125 path=74 kind=logs match
+guided	raft.skip-prev-log-term	1000			5001:127	ran=128 path=5077 kind=logs match
+guided	raft.skip-prev-log-term	1000			9001:4	ran=6 path=9004 kind=logs match

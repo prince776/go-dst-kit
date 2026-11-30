@@ -33,7 +33,10 @@ writes them) and flags, per row id:
               other side doesn't cover: the noise floor's).
               A regression row whose run failed on such a seed is read the
               same way: <dir>/<adopter>/noise.tsv (row id, note naming the
-              seed and its error) turns its change into a noise note.
+              seed and its error) turns its change into a noise note. A
+              guided find whose path starts at such a seed (path= in the
+              row's note) isn't the cell's bug: it counts as not found, at
+              the budget (the exploration stopped there).
 
 Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
 for the noise floor, a few cells against the full baseline); a row only in the new run
@@ -41,6 +44,7 @@ is listed. Exit status 1 if anything is flagged.
 """
 
 import math
+import re
 import os
 import sys
 from collections import defaultdict
@@ -213,6 +217,12 @@ def main():
             else:
                 ok += 1
         elif kind == "guided":
+            for side in (b, n):
+                for f in side:
+                    m = re.search(r"path=(\d+)", f[6])
+                    if m and int(m.group(1)) in excluded.get(a, []):
+                        notes.append(f"excluded    {name}: root {f[5]} found only excluded seed {m.group(1)}: not found")
+                        f[5] = f[5].split(":")[0] + ":-"
             bm, bf, bc = guided_mean(b)
             nm, nf, nc = guided_mean(n)
             desc = (f"mean runs {bm:.0f} ({bf}/{bc} roots found: {' '.join(f[5] for f in b)}) -> "

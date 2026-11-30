@@ -1,0 +1,3 @@
+guided	raft.fix-off:truncate-sets-last-log	1000			1:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:803	ran=816 path=9419 kind=every member catches up
