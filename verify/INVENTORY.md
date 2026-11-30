@@ -181,9 +181,10 @@ TestScriptedMergeInstallOrdered). Findings 8-11 have no dedicated test
 ## memberlist (`memberlist.sh`; ~/projects/memberlist, branch dst)
 
 `~/projects/memberlist-harness` is a worktree of the same repository on
-branch dst-harness, at the same commit (3aaa75e): nothing more to measure.
-The adoption calls `dsttest.Shrink`, which main has since moved to
-`experimental/shrink`; `overlay/memberlist` ports that one call.
+branch dst-harness, at 3aaa75e: nothing more to measure. Pinned at
+243971a (TestDSTShrink ported to `experimental/shrink`, where main moved
+`dsttest.Shrink`). Measured in the dstbugs build only, as DST.md runs it
+(the untagged test build is broken since 71efdd9).
 
 Cells (DST.md 19-20), memberlist's own runner `TestDSTCombined` with
 `DST_COMBINED_NOSTOP=1` (the whole budget, not the 5th failure):
@@ -267,8 +268,11 @@ batch-iter-drops-rangedels, external-drops-prefix, external-drops-suffix,
 wal-ignore-sync-offset, background-no-backoff. Baselines: TestDSTW1,
 TestDSTW1Corrupt (both have known base failures: nondeterministic seeds
 53, 113, 150, 365, 430, 703, 956, C1 seed 2130, the corrupt test's ~1.7%;
-DST.md summary and 31). Any failure counts, as for every adopter; the
-plant's interval is read against its baseline's.
+DST.md summary and 31). Those seeds are left out of every pebble rate
+cell, plant and baseline alike (`NOISY` in pebble.sh: 53, 113, 150, 365,
+430, 703, 956, 2130, 1834, 724, 4152, 4508, 7291, 8589, 3025, 8874), so
+pebble's cells run through `lib.sh`'s `sweep` (go test -dst.json, the
+count without them) instead of dstbench, which can't skip seeds.
 
 ```sh
 VERIFY_FIXES=known DSTBUG=wal-sync-noop go test -tags dstbugs -overlay=<overlay.json> -run '^TestDSTW1$' . -dst.seeds=300 -dst.keepgoing -dst.json=f
@@ -329,6 +333,26 @@ reuse-file-after-read-error; LLM-Tor's hash-covers-abuse-tokens,
 moderation-chunks-cut) are kept out of exploration tuning. This
 verification tunes nothing, and equivalence has to cover them, so they
 are measured (`-held-out`).
+
+## Left out, and why
+
+| What | Why |
+|---|---|
+| memberlist TestDSTChecksCatchBugs (dsttest.Plants, 32 plants x 20 seeds) | about 35 minutes; the 35 combined-sweep cells measure the same plants, and "caught by the right check" is shown by raft's and pebble's TestDSTPlants and the scripted tests |
+| memberlist TestMembersRace (S6) | a data race on the real World under -race: no simulation, nothing the redesign can move |
+| raft TestPipelineStall (6.16 on real TCP) | real time and a real network, about a minute; 6.16's simulated cell (`fix-off:pipeline-close-on-abort`) is measured |
+| raft's fixed sweeps (TestDSTMembershipFixed, ...GrayFixed, ...DiskErrorsFixed, TestDSTSnapshotBoundary) | every fix on, must pass: the combined sweep's no-bug cell is that check |
+| rosedb findings 8-11 | no dedicated test: they rest on seeds (DST.md 12) |
+| pebble F1, F2, F3, F7, F9, F13; F28 | no test of their own (plants or W1 seeds only); F28 has no fix |
+| recorded failing paths (raft 6.21, 6.22; memberlist's; pebble's) | seeds shift with the redesign (6.21's already stopped replaying at 52ee6cb): guided runs-to-find from 3-4 first seeds is the measure |
+
+## The noise floor (`noise.sh`)
+
+Two baselines of one commit differ by chance. `noise.sh` measures three
+representative cells (raft vote-ignores-log, memberlist
+confirm-stops-timer, pebble checkpoint-no-dir-sync) again from seed 100001,
+a range disjoint from the baseline's, into `results/<label>-alt`;
+`compare.py --common` against the baseline shows the spread.
 
 ## Perf (`perf.sh`)
 

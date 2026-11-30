@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # hashicorp/memberlist (fork, branch dst; dst-harness is the same commit),
 # at its pinned commit, against the go-dst-kit commit under test. All in
-# the dstbugs build. overlay/memberlist ports dst_combined_test.go's one
-# call of dsttest.Shrink to experimental/shrink (main moved it there after
-# the adoption); nothing else differs.
+# the dstbugs build (the untagged test build is broken since 71efdd9 and
+# isn't used: DST.md runs everything tagged).
 #
 #   verify/memberlist.sh COMMIT LABEL [plants] [guided] [regress]
 #
@@ -11,7 +10,7 @@
 #          (TestDSTCombined, DST_COMBINED_NOSTOP: the whole budget): each of
 #          the 26 plants with every fix on, each of the 9 real bugs with its
 #          fix off and its check strict, and the no-bug cell "none" (the
-#          hunt's mix). $SEEDS seeds (150); CHUNK=i/n runs a share of cells.
+#          hunt's mix). $SEEDS seeds (200) from $FIRST (1); CHUNK=i/n runs a share of cells.
 # guided   the two guided-only finds (DST.md 21): #312's mechanism (the
 #          counted marker, in guided exploration of the hunt's mix with every
 #          fix on), and N6 on the creation path (the join flood's guided arm
@@ -29,11 +28,6 @@ A=$(worktree "$HOME/projects/memberlist" "${REF_MEMBERLIST:-$PIN_MEMBERLIST}" me
 OUT=$(run_dir "$LABEL" memberlist)
 export GOWORK=$OUT/raw/go.work
 gowork "$GOWORK" "$A" "$KIT"
-ov=$OUT/raw/overlay.json
-if [ -z "${REF_MEMBERLIST:-}" ]; then
-	printf '{"Replace":{"%s/dst_combined_test.go":"%s/overlay/memberlist/dst_combined_test.go.in"}}' "$A" "$VERIFY" >"$ov"
-	export GOFLAGS="-overlay=$ov"
-fi
 meta "$OUT" kit "$(git -C "$KIT" rev-parse HEAD)"
 meta "$OUT" adopter "$(git -C "$A" rev-parse HEAD)"
 
@@ -53,8 +47,8 @@ if want plants; then
 	tsv=$OUT/raw/plants-${i%/*}.tsv
 	rm -f "$tsv" "$tsv.coverage"
 	throttle
-	log "memberlist cells ($i): $pick, ${SEEDS:-150} seeds each"
-	(cd "$A" && DST_COMBINED=1 DST_COMBINED_NOSTOP=1 DST_COMBINED_CELLS=$pick DST_COMBINED_SEEDS=${SEEDS:-150} DST_COMBINED_OUT=$tsv \
+	log "memberlist cells ($i): $pick, ${SEEDS:-200} seeds each"
+	(cd "$A" && DST_COMBINED=1 DST_COMBINED_NOSTOP=1 DST_COMBINED_CELLS=$pick DST_COMBINED_SEEDS=${SEEDS:-200} DST_COMBINED_FIRST=${FIRST:-1} DST_COMBINED_OUT=$tsv \
 		go test -tags dstbugs -count=1 -timeout 60m -run '^TestDSTCombined$' -v . >"${tsv%.tsv}.txt" 2>&1 || true)
 	awk -F'\t' 'NR > 1 { kind = ($1 == "none") ? "baseline" : "plant"; printf "%s\tmemberlist.%s\t%s\t%s\t\t\tfirst=%s\n", kind, $1, $2, $3, $4 }' "$tsv" >"$OUT/raw/plants-${i%/*}.rows"
 fi

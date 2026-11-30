@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare a stage's verification run against the baseline.
 
-    python3 verify/compare.py verify/results/<baseline> verify/results/<stage> [adopter...]
+    python3 verify/compare.py [--common] verify/results/<baseline> verify/results/<stage> [adopter...]
 
 Reads every <adopter>/summary.tsv under both directories (rows as rows.py
 writes them) and flags, per row id:
@@ -17,7 +17,8 @@ writes them) and flags, per row id:
   perf        a value over 1.25 times the baseline's (reported for review:
               timing is noisy)
 
-A row only in the baseline is flagged as missing; a row only in the new run
+A row only in the baseline is flagged as missing (with --common, skipped:
+for the noise floor, a few cells against the full baseline); a row only in the new run
 is listed. Exit status 1 if anything is flagged.
 """
 
@@ -76,13 +77,17 @@ def pct(x):
 
 
 def main():
-    base_dir, new_dir, adopters = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+    args = [a for a in sys.argv[1:] if a != "--common"]
+    common = "--common" in sys.argv
+    base_dir, new_dir, adopters = args[0], args[1], set(args[2:])
     base, new = load(base_dir, adopters), load(new_dir, adopters)
     flags, notes, ok = [], [], 0
     for key in sorted(base):
         a, kind, ident = key
         b = base[key]
         if key not in new:
+            if common:
+                continue
             flags.append(f"MISSING     {a} {kind} {ident}")
             continue
         n = new[key]

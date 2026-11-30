@@ -29,7 +29,7 @@ PIN_ROSEDB=6c0c006d982e8514cb1e8749cbd6c07e7979bdfb          # ~/projects/rosedb
 PIN_ROSEDB_GUIDED=af0210d82dc95b1c37d9e90b7aab99cab6d69893   # ~/projects/rosedb guided
 PIN_WAL=19636112b26ccaf3dc3e3611cbac25bb70a74a9c             # ~/projects/wal dst
 PIN_WAL_GUIDED=1ae601773f4ce916e78caa2140bb2e871475de21      # ~/projects/wal guided
-PIN_MEMBERLIST=3aaa75e1d6b14c296657a35cda48e72e88a16b7c      # ~/projects/memberlist dst (= dst-harness)
+PIN_MEMBERLIST=243971ae36b32b4b6ada7c52e15b05c36de869b5      # ~/projects/memberlist dst (TestDSTShrink ported to experimental/shrink)
 PIN_PEBBLE=74eafdae017e85d48914d254bc448b6a0f4cf195          # ~/projects/pebble dst
 PIN_DISKQUEUE=406ebccf4270493030678f12f59e275a2de33ec6       # ~/projects/go-diskqueue master
 PIN_LLMTOR=89f509d3099e52868b00a2cb9697b833e61f6bd8          # ~/projects/LLM-Tor dst (never main)
@@ -120,7 +120,7 @@ bench() {
 	if [ -n "${CHUNK:-}" ]; then out=$out-${CHUNK%/*}; fi
 	throttle
 	log "dstbench $(basename "$cfg") -seeds $seeds $*"
-	"$(dstbench_bin)" -config "$dir/.verify.dstbench.json" -seeds "$seeds" -held-out -out "$out.json" "$@" >"$out.txt" 2>&1 || {
+	"$(dstbench_bin)" -config "$dir/.verify.dstbench.json" -seeds "$seeds" -first "${FIRST:-1}" -held-out -out "$out.json" "$@" >"$out.txt" 2>&1 || {
 		log "dstbench failed: $(tail -3 "$out.txt")"
 		return 1
 	}
@@ -151,6 +151,22 @@ explore() {
 		*) python3 -I "$VERIFY/rows.py" explore "$f" "$budget" "$root" "$j" >>"$out.rows" ;;
 		esac
 	done
+}
+
+# sweep DIR PKG TAGS TEST SEEDS OUT KIND ID [EXCLUDE]: a plain sweep of
+# SEEDS seeds from $FIRST (1) with every seed recorded (-dst.json), a row of
+# KIND (plant or baseline) to OUT.rows, the seeds EXCLUDE left out of the
+# count. For a suite with known noisy seeds, where dstbench can't skip them.
+# The caller sets the switch environment.
+sweep() {
+	local dir=$1 pkg=$2 tags=$3 test=$4 seeds=$5 out=$6 kind=$7 id=$8 ex=${9:-}
+	local j=$out.jsonl
+	rm -f "$j"
+	throttle
+	log "sweep $id: $test, $seeds seeds from ${FIRST:-1}"
+	(cd "$dir" && go test -count=1 -timeout 60m ${tags:+-tags $tags} -run "^$test\$" "$pkg" \
+		-dst.seeds="$seeds" -dst.first="${FIRST:-1}" -dst.keepgoing -dst.json="$j" -dst.corpus=false -dst.xprocess=false >"$out.txt" 2>&1 || true)
+	python3 -I "$VERIFY/rows.py" sweep "$kind" "$id" "$j" "$ex" >"$out.rows"
 }
 
 # finish OUT: summary.tsv from every part's rows.

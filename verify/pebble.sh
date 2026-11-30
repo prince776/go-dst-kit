@@ -4,10 +4,12 @@
 #
 #   verify/pebble.sh COMMIT LABEL [plants] [guided] [regress]
 #
-# plants   cells/pebble.dstbench.json: W1's sweep (TestDSTW1; the corrupt
-#          plant TestDSTW1Corrupt) per plant, every known fix on
+# plants   the plants of cells/pebble.dstbench.json: W1's sweep (TestDSTW1;
+#          the corrupt plant TestDSTW1Corrupt) per plant, every known fix on
 #          (VERIFY_FIXES=known: overlay/pebble sets DSTFIX=knownFixes, as
-#          TestDSTPlants does). $SEEDS seeds (300); CHUNK=i/n.
+#          TestDSTPlants does), and both sweeps with no plant. $SEEDS seeds
+#          (300) from $FIRST (1), the known noisy seeds ($NOISY) left out;
+#          CHUNK=i/n, ONLY=a,b.
 # guided   the guided-only finds F34, F37, F38 (DST.md 31): guided W1 with
 #          their three fixes off and every other on, from the four first
 #          seeds of §31's cells, $BUDGET runs (1000), the first run of each
@@ -30,8 +32,29 @@ printf '{"Replace":{"%s/zz_verify_test.go":"%s/overlay/pebble/zz_verify_test.go.
 meta "$OUT" kit "$(git -C "$KIT" rev-parse HEAD)"
 meta "$OUT" adopter "$(git -C "$A" rev-parse HEAD)"
 
+# Seeds known to fail or vary with no plant (DST.md summary, 30, 31): left
+# out of every rate cell, plant and baseline alike. Nondeterministic: 53,
+# 113, 150, 365, 430, 703, 956; C1 open: 2130; parked: 1834; C6 strict base
+# failures: 724, 4152, 4508, 7291, 8589; C13 [db] (F34, fixed now): 3025, 8874.
+NOISY=53,113,150,365,430,703,956,2130,1834,724,4152,4508,7291,8589,3025,8874
+
 if want plants; then
-	VERIFY_FIXES=known GOFLAGS="-overlay=$OUT/raw/overlay.json" bench "$A" "$VERIFY/cells/pebble.dstbench.json" "${SEEDS:-300}" "$OUT/raw/plants" "pebble."
+	export VERIFY_FIXES=known GOFLAGS="-overlay=$OUT/raw/overlay.json"
+	i=${CHUNK:-1/1}
+	if [ "${i%/*}" = 1 ] && [ -z "${ONLY:-}" ]; then
+		DSTBUG= sweep "$A" . dstbugs TestDSTW1 "${SEEDS:-300}" "$OUT/raw/base-w1" baseline pebble.TestDSTW1 $NOISY
+		DSTBUG= sweep "$A" . dstbugs TestDSTW1Corrupt "${SEEDS:-300}" "$OUT/raw/base-w1corrupt" baseline pebble.TestDSTW1Corrupt $NOISY
+	fi
+	k=0
+	for p in $(python3 -I -c 'import json,sys; [print(b["name"]) for b in json.load(open(sys.argv[1]))["bugs"]]' "$VERIFY/cells/pebble.dstbench.json"); do
+		k=$((k + 1))
+		[ $(((k - 1) % ${i#*/})) -eq $((${i%/*} - 1)) ] || continue
+		[ -n "${ONLY:-}" ] && [[ ",$ONLY," != *",$p,"* ]] && continue
+		t=TestDSTW1
+		[ "$p" = wal-ignore-sync-offset ] && t=TestDSTW1Corrupt
+		DSTBUG=$p sweep "$A" . dstbugs $t "${SEEDS:-300}" "$OUT/raw/plant-$p" plant "pebble.$p@$t" $NOISY
+	done
+	unset VERIFY_FIXES GOFLAGS
 fi
 
 if want guided; then

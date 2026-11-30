@@ -107,9 +107,9 @@ if want guided; then
 				p, root, budget, path = sys.argv[1:]
 				found, note = "-", "no RESULT line"
 				for line in open(path):
-				    m = re.search(r"RESULT .*first failure at run (\d+) \(via (\"[^\"]*\")\).*; (\d+) runs in", line)
+				    m = re.search(r"RESULT .*first failure at run (-?\d+) \(via (\"[^\"]*\")\).*; (\d+) runs in", line)
 				    if m:
-				        found = m.group(1) if m.group(1) != "0" else "-"
+				        found = m.group(1) if int(m.group(1)) > 0 else "-"
 				        note = f"ran={m.group(3)} via={m.group(2)}"
 				print(f"guided\trosedb-guided.{p}\t{budget}\t\t\t{root}:{found}\t{note}")
 			EOF

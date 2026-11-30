@@ -16,6 +16,8 @@ Subcommands print rows to stdout:
   dstbench OUT.json PREFIX          cells of a dstbench -out file
   explore ID BUDGET ROOT JSONL [RE] runs to the first failure (matching RE;
                                     "cov:MARKER": to the first run reaching it)
+  sweep KIND ID JSONL [EXCLUDE]     failures in a -dst.json sweep, leaving out the
+                                    comma-separated seeds EXCLUDE (known noise)
   gotest ID-PREFIX GOTEST.json      pass/fail per test of go test -json
   rate ID LOG RE                    a rate a test logs: RE has groups k, n
 """
@@ -61,6 +63,26 @@ def explore(ident, budget, root, path, pattern=None):
     row("guided", ident, budget, "", "", f"{root}:{found}", f"ran={n}")
 
 
+def sweep(kind, ident, path, exclude=""):
+    skip = {int(x) for x in exclude.split(",") if x}
+    n = k = 0
+    first = 0
+    try:
+        lines = open(path).readlines()
+    except OSError:
+        row(kind, ident, 0, 0, "error", "", "no records")
+        return
+    for line in lines:
+        r = json.loads(line)
+        if r["seed"] in skip:
+            continue
+        n += 1
+        if r.get("failed"):
+            k += 1
+            first = first or r["seed"]
+    row(kind, ident, n, k, "", "", f"first={first}" + (f" excluded={len(lines) - n}" if skip else ""))
+
+
 def gotest(prefix, path):
     status = {}
     for line in open(path):
@@ -87,4 +109,4 @@ def rate(ident, path, pattern):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    {"dstbench": dstbench, "explore": explore, "gotest": gotest, "rate": rate}[cmd](*args)
+    {"dstbench": dstbench, "explore": explore, "sweep": sweep, "gotest": gotest, "rate": rate}[cmd](*args)
