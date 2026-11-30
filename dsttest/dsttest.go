@@ -183,6 +183,10 @@
 //   - [rate-is-the-runs] Harness.Rate is the rate a device's Happens
 //     fires at in the run (a per-call fault's, set by the Mix or drawn),
 //     and a property's share; 0 for a fault off this run or scheduled.
+//   - [fault-settings-are-the-runs] Harness.FaultSettings is what the
+//     fault runs with: a built-in's Every and Lasting are the means its
+//     injections' gaps and lengths average (host.slow's stalls and gaps
+//     included), a per-call fault's Rate its chance; zero when it's off.
 //   - [quiet-is-complement] Harness.Quiet (Timeline.Quiet) is exactly
 //     the stretches no entry touching the hosts covers: on one of them or
 //     their disks, or on a link between two of them; an instant splits a
@@ -1004,6 +1008,17 @@ func (h *Harness) Rate(name string) float64 {
 		return p.Share
 	}
 	return 0
+}
+
+// FaultSettings is the fault's settings in this run as numbers (its mean
+// gap, mean length, Size, Level and rate), for a check that models it;
+// zero if it is off this run or doesn't report them
+// ([fault-settings-are-the-runs]).
+func (h *Harness) FaultSettings(name string) fault.RunSettings {
+	if sr, ok := h.faults.On(name).(fault.SettingsReporter); ok {
+		return sr.Settings()
+	}
+	return fault.RunSettings{}
 }
 
 // Summary is the fault's settings in this run ("every ~1.2s, for ~480ms"),

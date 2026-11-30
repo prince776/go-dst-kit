@@ -415,3 +415,87 @@ func TestRateIsTheRuns(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 }
+
+// Verifies: [fault-settings-are-the-runs]
+// Fails if: over runs with host.slow on (and nothing else pausing a
+// host), its stalls on a slow host don't average FaultSettings' Lasting,
+// and the waits from a stall's end to the next stall its Every (turns
+// that come mid-stall are refused; within 20%, over a 60s fault phase);
+// over runs with host.pause alone (600s), its gaps don't average its
+// Every; a
+// Set rate isn't the Rate, or a fault off this run doesn't read zero; or
+// (against vacuity) fewer than 3 slow hosts are measured, or no run has
+// enough pauses.
+func TestFaultSettingsAreTheRuns(t *testing.T) {
+	const phase = 60 * time.Second
+	slowMix := alwaysOn("disk.errors.fsync").Enable("host.slow", "disk.errors.read").
+		Set("disk.errors.fsync", fault.Chance(0.02, 0.02)).Set("disk.errors.read", fault.OffShare(1))
+	pauseMix := alwaysOn("host.pause", "disk.errors.fsync").Set("disk.errors.fsync", fault.Chance(0.02, 0.02))
+	slowSeeds, pauseSeeds := 0, 0
+	for seed := uint64(1); seed <= 26; seed++ {
+		mix, ph := slowMix, phase
+		if seed > 20 {
+			mix, ph = pauseMix, 10*phase // pauses are rarer: enough of them for a mean
+		}
+		var failure error
+		res := runSeed(seed, Options{Faults: mix, FaultPhase: ph, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+			for _, n := range []string{"a", "b"} {
+				h.Machine(n, func(w *dst.World) { w.Sleep(time.Hour) })
+			}
+			h.Final("settings", func(*dst.World) error {
+				near := func(what string, got, want time.Duration) error {
+					if want <= 0 || float64(got) < 0.8*float64(want) || float64(got) > 1.2*float64(want) {
+						return fmt.Errorf("%s: measured %v, FaultSettings %v", what, got, want)
+					}
+					return nil
+				}
+				tl := h.Timeline()
+				if s := h.FaultSettings("host.slow"); h.On("host.slow") {
+					for _, m := range h.Machines() {
+						st := tl.For(m.Name()).By("host.slow")
+						if len(st) < 100 {
+							continue // not one of the slow hosts (or few stalls)
+						}
+						slowSeeds++
+						var sum time.Duration
+						for _, e := range st {
+							sum += e.To.Sub(e.From)
+						}
+						var wait time.Duration
+						for i := 1; i < len(st); i++ {
+							wait += st[i].From.Sub(st[i-1].To)
+						}
+						if err := cmpOr(near("host.slow's stall", sum/time.Duration(len(st)), s.Lasting),
+							near("host.slow's wait after a stall", wait/time.Duration(len(st)-1), s.Every)); err != nil {
+							return err
+						}
+					}
+				} else if s != (fault.RunSettings{}) {
+					return fmt.Errorf("host.slow is off, but its settings read %+v", s)
+				}
+				if ps := tl.By("host.pause"); len(ps) > 100 {
+					pauseSeeds++
+					if err := near("host.pause's gap", ps[len(ps)-1].From.Sub(ps[0].From)/time.Duration(len(ps)-1), h.FaultSettings("host.pause").Every); err != nil {
+						return err
+					}
+				}
+				if r := h.FaultSettings("disk.errors.fsync").Rate; r != 0.02 {
+					return fmt.Errorf("disk.errors.fsync's Rate %v, want the Set 0.02", r)
+				}
+				if s := h.FaultSettings("disk.errors.read"); s != (fault.RunSettings{}) {
+					return fmt.Errorf("disk.errors.read is off, but its settings read %+v", s)
+				}
+				return nil
+			})
+		}, nil)
+		if res.Err != nil {
+			failure = res.Err
+		}
+		if failure != nil {
+			t.Fatalf("seed %d: %v", seed, failure)
+		}
+	}
+	if slowSeeds < 3 || pauseSeeds == 0 {
+		t.Fatalf("vacuous: %d seeds with a slow host, %d with enough pauses", slowSeeds, pauseSeeds)
+	}
+}

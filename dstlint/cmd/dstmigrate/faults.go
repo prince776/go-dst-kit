@@ -75,6 +75,17 @@ var (
 		"TornWriteProb": "disk.torn", "UDPBlockShare": "link.udp-block", "UDPDupProb": "link.udp-dup", "UDPLossProb": "link.udp-loss",
 		"WriteErrProb": "disk.errors.write",
 	}
+	// swarmNum are the fields Harness.FaultSettings has: the fault, and
+	// the setting.
+	swarmNum = map[string][2]string{
+		"CrashEvery": {"host.power-loss", "Every"}, "PartitionEvery": {"link.cut", "Every"}, "PartitionFor": {"link.cut", "Lasting"},
+		"PauseEvery": {"host.pause", "Every"}, "PauseFor": {"host.pause", "Lasting"}, "OutageEvery": {"service.outage", "Every"},
+		"OutageFor": {"service.outage", "Lasting"}, "LossEvery": {"host.lose", "Every"}, "FullEvery": {"disk.full", "Every"},
+		"CorruptEvery": {"disk.corrupt", "Every"}, "MassRestartEvery": {"host.mass-restart", "Every"},
+		"MassRestartDown": {"host.mass-restart", "Lasting"}, "DiskStallEvery": {"disk.stall", "Every"}, "DiskStallMax": {"disk.stall", "Lasting"},
+		"SlowStall": {"host.slow", "Lasting"}, "SlowStallEvery": {"host.slow", "Every"}, "SlowLinkMean": {"link.slow", "Size"},
+		"LinkLossProb": {"link.lossy", "Level"}, "SlowDiskFactor": {"disk.slow", "Level"},
+	}
 	swarmOn = map[string][]string{
 		"CrashEvery": {"host.power-loss", "process.kill"}, "KillShare": {"process.kill"},
 		"PartitionEvery": {"link.cut"}, "PartitionFor": {"link.cut"}, "PauseEvery": {"host.pause"}, "PauseFor": {"host.pause"},
@@ -99,6 +110,15 @@ var (
 		"fault: the network partitioned": "fault: link.cut", "mass restart": "fault: host.mass-restart", "service outage": "fault: service.outage",
 	}
 	expectMarkers = map[string]string{"network partitioned": "fault: link.cut", "machine paused": "fault: host.pause"}
+)
+
+// commentRef is a Faults field named in prose ("(Faults.Loss)"), and
+// faultsInProse what it is now.
+var (
+	commentRef    = regexp.MustCompile(`\b(?:dsttest\.)?Faults\.(Crash|Kill|Partition|Pause|Points|Services|DiskErrors|Loss|MassRestart|Corrupt|Disk|Network|Gray)\b`)
+	faultsInProse = map[string]string{"Crash": "host.power-loss", "Kill": "process.kill", "Partition": "link.cut", "Pause": "host.pause",
+		"Points": "fault.Points", "Services": "service.outage", "DiskErrors": "disk.full and disk.errors", "Loss": "host.lose",
+		"MassRestart": "host.mass-restart", "Corrupt": "disk.corrupt", "Disk": "faults.Disk", "Network": "faults.Network", "Gray": "faults.Gray"}
 )
 
 // faultRef and faultsRef find the packages' names in an expression.
@@ -241,9 +261,10 @@ func migrateFaultsDir(dir string, dryRun bool) []string {
 		}
 	}
 	// Pass 1: the names declared as Faults, package-wide (by package
-	// name: a directory's external tests are another package).
+	// name: a directory's external tests are another package), twice so
+	// that a copy declared before its source (in another file) is found.
 	vars := map[string]map[string]bool{}
-	for _, s := range files {
+	for _, s := range append(slices.Clone(files), files...) {
 		pk := s.f.Name.Name
 		if vars[pk] == nil {
 			vars[pk] = map[string]bool{}
@@ -314,6 +335,9 @@ func collectFaultsNames(f *ast.File, dt string, names map[string]bool) {
 			if fl, ok := x.Fun.(*ast.FuncLit); ok && fl.Type.Results != nil && len(fl.Type.Results.List) == 1 {
 				return isSel(fl.Type.Results.List[0].Type, dt, "Faults")
 			}
+		}
+		if id, ok := e.(*ast.Ident); ok {
+			return names[id.Name] // a copy of one
 		}
 		return isSel(e, dt, "AllFaults")
 	}
@@ -578,6 +602,17 @@ func (m *faultsMigrator) rewrite() {
 		}
 		return true
 	})
+	// Comments naming a Faults field name its faults now.
+	for _, cg := range m.file.Comments {
+		for _, c := range cg.List {
+			if t := commentRef.ReplaceAllStringFunc(c.Text, func(ref string) string {
+				return faultsInProse[commentRef.FindStringSubmatch(ref)[1]]
+			}); t != c.Text {
+				m.edits = append(m.edits, edit{c.Pos(), c.End(), t})
+				m.changed = true
+			}
+		}
+	}
 	// Drop the Swarm variables nothing reads any more; report the rest.
 	ast.Inspect(m.file, func(n ast.Node) bool {
 		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.DEFINE {
@@ -698,6 +733,12 @@ func (m *faultsMigrator) swarmField(c *astutil.Cursor, x *ast.SelectorExpr, h as
 		}
 		if f == "DiskUnorderedDirs" {
 			return on(false)
+		}
+		if n, ok := swarmNum[f]; ok {
+			if f == "CrashEvery" {
+				m.note(x, "Swarm.CrashEvery: host.power-loss's mean gap now (process.kill has its own: FaultSettings(\"process.kill\").Every)")
+			}
+			return m.expr(hs + ".FaultSettings(" + strconv.Quote(n[0]) + ")." + n[1])
 		}
 	}
 	m.note(x, "Swarm.%s has no equivalent: read Harness.Summary(name), Settings or Rate by hand", f)

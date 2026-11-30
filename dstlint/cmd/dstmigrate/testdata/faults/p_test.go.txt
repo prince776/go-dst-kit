@@ -29,9 +29,13 @@ var everything = func() dsttest.Faults {
 	return f
 }()
 
+// opts adds disk errors (Faults.DiskErrors) to f.
 func opts(f dsttest.Faults) dsttest.Options {
 	o := dsttest.Options{Seeds: 5, Faults: f, FaultPhase: time.Second, RecoveryPhase: time.Second}
 	o.Faults.DiskErrors = true
+	more := f
+	more.Pause = true
+	_ = more
 	return o
 }
 
@@ -41,6 +45,7 @@ func setup(h *dsttest.Harness, o dsttest.Options) {
 	gray := sw.SlowLinkShare > 0 || sw.SlowMachineShare > 0
 	rtt := 2 * (sw2.MinLatency + sw2.MeanLatency)
 	loss := sw.UDPLossProb
+	duty := float64(sw.SlowStall) / float64(sw.SlowStall+sw.SlowStallEvery)
 	if h.Swarm().ReadErrProb > 0 && h.Swarm().FullEvery == 0 && h2 != nil {
 		h.Logf("errors")
 	}
@@ -56,7 +61,7 @@ func setup(h *dsttest.Harness, o dsttest.Options) {
 		_ = h.Cut(a.Name(), b.Name())
 		_, _, _ = strings.Cut("x:y", ":")
 		_ = a.Slow()
-		_, _, _, _ = gray, rtt, loss, faults
+		_, _, _, _, _ = gray, rtt, loss, faults, duty
 		return nil
 	})
 	h.Expect("mass restart", "network partitioned", "a slow machine stalled", "fault: a machine crashed")

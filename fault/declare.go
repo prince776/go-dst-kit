@@ -352,6 +352,10 @@ func (s *scheduledRun) Inject(on []Target, r *rand.Rand) Undo {
 	return joinUndos(undos)
 }
 
+func (s *scheduledRun) Settings() RunSettings {
+	return RunSettings{Every: s.sched.mean, Lasting: s.rp.lastRun, Size: s.rp.sizeRun, Level: s.rp.level}
+}
+
 func (s *scheduledRun) Summary() string {
 	parts := append([]string{s.sched.describe()}, s.rp.describe()...)
 	return strings.Join(append(parts, s.where.describe()), ", ")
@@ -448,7 +452,10 @@ func (c *callRun) Choose(System, *rand.Rand) []Target    { return nil }
 func (c *callRun) Inject([]Target, *rand.Rand) Undo      { return Undo{} }
 func (c *callRun) AvoidsSpared() bool                    { return c.rp.avoidSpared }
 func (c *callRun) Rate() float64                         { return c.rp.chance }
-func (c *callRun) Injection(r *rand.Rand) *Injection     { return c.rp.injection(c.name, r, nil) }
+func (c *callRun) Settings() RunSettings {
+	return RunSettings{Size: c.rp.sizeRun, Level: c.rp.level, Rate: c.rp.chance}
+}
+func (c *callRun) Injection(r *rand.Rand) *Injection { return c.rp.injection(c.name, r, nil) }
 func (c *callRun) Summary() string {
 	return strings.Join(append([]string{"rate " + percent(c.rp.chance)}, c.rp.describe()...), ", ")
 }

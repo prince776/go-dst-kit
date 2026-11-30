@@ -740,8 +740,11 @@ func TestMigrateFaults(t *testing.T) {
 		`{"none", fault.Mix{}}`,
 		`f = f.Off(dstfaults.Gray...)`,
 		`o.Faults = o.Faults.Enable("disk.full", "disk.errors")`,
+		`more = more.Enable("host.pause")`, // a copy of a Faults is one too
+		`// opts adds disk errors (disk.full and disk.errors) to f.`,
 		`gray := h.Rate("link.slow") > 0 || h.On("host.slow")`,
 		`rtt := 2 * (h.Settings().MinLatency + h.Settings().MeanLatency)`,
+		`duty := float64(h.FaultSettings("host.slow").Lasting) / float64(h.FaultSettings("host.slow").Lasting+h.FaultSettings("host.slow").Every)`,
 		`if h.Rate("disk.errors.read") > 0 && !h.On("disk.full") && h2 != nil {`,
 		`if o.Faults.Enables("host.lose") {`,
 		`h.Timeline().For(a.Name() + ">" + b.Name()).Of(dsttest.Cut).Intervals()`,

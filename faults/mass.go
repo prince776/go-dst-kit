@@ -58,6 +58,11 @@ type massRun struct {
 	kill    bool
 }
 
+// Settings: the events' mean gap, a host's mean downtime, the kill share.
+func (m *massRun) Settings() fault.RunSettings {
+	return fault.RunSettings{Every: m.every, Lasting: m.down, Level: m.killShare}
+}
+
 func (m *massRun) Wait(r *rand.Rand) (time.Duration, bool) {
 	if len(m.gaps) > 0 {
 		d := m.gaps[0]

@@ -103,6 +103,23 @@ type Injector interface {
 	Summary() string
 }
 
+// RunSettings are a fault's settings in one run, as numbers, for a check
+// that models the fault (the chance a probe outlasts a slow host's
+// stall): zero where the fault has none.
+type RunSettings struct {
+	Every   time.Duration // the mean time between injections
+	Lasting time.Duration // the mean length of one
+	Size    time.Duration // the run's Size (a maximum, or what Around spreads)
+	Level   float64       // the run's Level
+	Rate    float64       // a per-call fault's chance per call, a property's share of targets
+}
+
+// SettingsReporter is an Injector that reports its run's settings as
+// numbers (dsttest's Harness.FaultSettings); the declared faults' do.
+type SettingsReporter interface {
+	Settings() RunSettings
+}
+
 // Triggered is an Injector fired by events rather than by Wait: the runner
 // calls Choose and Inject just after each Event in the fault phase.
 type Triggered interface {

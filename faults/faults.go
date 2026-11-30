@@ -87,7 +87,7 @@ var HostSlow fault.Fault = &rhythm[fault.Host]{
 	name: "host.slow", every: [2]time.Duration{10 * time.Millisecond, 100 * time.Millisecond},
 	where: fault.AnyHost().Some(fault.Chance(0, 0.4)),
 	act: func(h fault.Host, d time.Duration) fault.Undo {
-		if h.Paused() || !h.Freeze() {
+		if !h.Freeze() { // refused if it is paused already
 			return fault.Undo{}
 		}
 		return fault.Undo{After: d, Do: func() {
@@ -294,6 +294,13 @@ func (c *cutRun) Choose(sys fault.System, r *rand.Rand) []fault.Target {
 	return c.Injector.Choose(sys, r)
 }
 
+func (c *cutRun) Settings() fault.RunSettings {
+	if sr, ok := c.Injector.(fault.SettingsReporter); ok {
+		return sr.Settings()
+	}
+	return fault.RunSettings{}
+}
+
 func (c *cutRun) Summary() string {
 	if c.oneWay {
 		return c.Injector.Summary() + ", half of them one way"
@@ -466,6 +473,15 @@ func (r *rhythmRun[T]) Inject(on []fault.Target, rr *rand.Rand) fault.Undo {
 		return fault.Undo{}
 	}
 	return undos[0]
+}
+
+// Settings: a target's mean gap between injections, and a spell's mean
+// length (a stall's longest, for disk.stall).
+func (r *rhythmRun[T]) Settings() fault.RunSettings {
+	if r.f.stall {
+		return fault.RunSettings{Every: r.mean, Lasting: r.max}
+	}
+	return fault.RunSettings{Every: r.mean, Lasting: r.last}
 }
 
 func (r *rhythmRun[T]) Summary() string {
