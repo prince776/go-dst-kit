@@ -76,6 +76,11 @@
 // -test-world may name its package by import path
 // ('example.com/app/dstworld.Real()'): test files using it import it.
 //
+// A -world type whose template names a field it lacks ('Client=$.w',
+// Client with no w) gets the field, w *dst.World, and its keyed
+// literals where a World is at hand get w: w; a literal with none at
+// hand, or a positional one, is reported for a person to finish.
+//
 // -world-param names functions given the World as a new first
 // parameter, w, every call passing the World at hand; -world-field names
 // config types (Config.World) whose functions take the World from that
@@ -310,6 +315,7 @@ func main() {
 		}
 		tw, twPath := worldImport(*testWorld)
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading}
+		m.missing = missingWorldFields(pkg.Types, worlds)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -417,6 +423,10 @@ type migrator struct {
 	plans     []selectPlan // the file's selects, in source order, for the text pass
 	selN      int
 	mutated   map[types.Object]bool // the file's variables that change (mutatedIn)
+	// missing are the package's -world types whose template names a
+	// field they lack (Client=$.w, Client without w): the field is added,
+	// and their keyed literals get it (missingWorldFields).
+	missing map[string]string
 }
 
 // isChan reports whether e is a channel this migration converts: one of

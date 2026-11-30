@@ -1,0 +1,14 @@
+package p
+
+import (
+	"time"
+)
+
+// Client is a -world type (Client=$.w) without its World field.
+type Client struct {
+	addr string
+}
+
+func (c *Client) Ping() { time.Sleep(time.Millisecond) }
+
+func (c *Client) clone() *Client { return &Client{c.addr} }

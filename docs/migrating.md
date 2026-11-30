@@ -282,6 +282,11 @@ The other flags:
   ```
 
   and uses `w`. The field is added to the type if it hasn't one.
+- With `-world 'T=$.w'`, a `T` that has no field `w` gets one
+  (`w *dst.World`), and each keyed `T{...}` literal where a World is at
+  hand gets `w: w`. A literal with no World at hand, or a positional one
+  (which no longer builds once the field is added), is reported: set
+  those by hand.
 - With `-world 'T=$.w'`, a function without a receiver given a `T`
   (`newStream(session *Session)`) takes that parameter's World
   (`session.w`).
