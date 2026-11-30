@@ -336,15 +336,15 @@ func (n *Network) Unblock(from, to string) {
 	}
 }
 
-// Spells is when links misbehaved, for the runner's timeline: a slow link
+// Timeline is when links misbehaved, for the runner's timeline: a slow link
 // all run ("slow"), a lossy one ("lossy") and one blocking UDP
 // ("udp-blocked") until StopFaults, and, with a latency spike, every link
 // all run ("slow", Target ""). Every link between attached hosts is
 // listed, decided now if nothing used it yet (as Link does; the decision
 // is the link's own, whenever it is made). (Blocks are the runner's own:
 // it records them.)
-func (n *Network) Spells() []device.Spell {
-	var out []device.Spell
+func (n *Network) Timeline() []device.Period {
+	var out []device.Period
 	if n.linky {
 		for _, a := range slices.Sorted(maps.Keys(n.hosts)) {
 			for _, b := range slices.Sorted(maps.Keys(n.hosts)) {
@@ -355,7 +355,7 @@ func (n *Network) Spells() []device.Spell {
 		}
 	}
 	if n.spike {
-		out = append(out, device.Spell{What: "slow", Fault: faults.LinkLatencySpike.Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.LinkLatencySpike.Name(), Span: device.Span{Open: true}})
 	}
 	calm := device.Span{Open: true}
 	if n.calm {
@@ -364,13 +364,13 @@ func (n *Network) Spells() []device.Spell {
 	for _, k := range slices.SortedFunc(maps.Keys(n.links), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
 		l, key := n.links[k], k[0]+">"+k[1]
 		if l.extra > 0 {
-			out = append(out, device.Spell{What: "slow", Target: key, Fault: faults.LinkSlow.Name(), Span: device.Span{Open: true}})
+			out = append(out, device.Period{What: "slow", Target: key, Fault: faults.LinkSlow.Name(), Span: device.Span{Open: true}})
 		}
 		if l.loss > 0 {
-			out = append(out, device.Spell{What: "lossy", Target: key, Fault: faults.LinkLossy.Name(), Span: calm})
+			out = append(out, device.Period{What: "lossy", Target: key, Fault: faults.LinkLossy.Name(), Span: calm})
 		}
 		if l.udpBlocked {
-			out = append(out, device.Spell{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock.Name(), Span: calm})
+			out = append(out, device.Period{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock.Name(), Span: calm})
 		}
 	}
 	return out
@@ -879,9 +879,9 @@ var _ net.Conn = (*endpoint)(nil)
 
 // What the runner reads of a simnet.
 var (
-	_ device.Network       = (*Network)(nil)
-	_ device.LinkReporter  = (*Network)(nil)
-	_ device.SpellReporter = (*Network)(nil)
+	_ device.Network          = (*Network)(nil)
+	_ device.LinkReporter     = (*Network)(nil)
+	_ device.TimelineReporter = (*Network)(nil)
 )
 
 // ErrTimeout reports whether err is a deadline timeout.

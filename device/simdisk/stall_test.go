@@ -93,7 +93,7 @@ func TestDiskStall(t *testing.T) {
 }
 
 // Verifies: [disk-stall]
-// Spells reports each stall ("stalled"), overlapping ones merged: a 1s stall, a 2s
+// Timeline reports each stall ("stalled"), overlapping ones merged: a 1s stall, a 2s
 // stall 500ms in (one span, 0 to 2.5s), then a 300ms stall at 3s cut short
 // by a power loss 100ms in (3s to 3.1s), and an ongoing one Open. Fails on
 // any other list.
@@ -126,10 +126,10 @@ func TestDiskStallsReported(t *testing.T) {
 	}
 }
 
-// stalls is the disk's "stalled" spells' spans.
+// stalls is the disk's "stalled" periods' spans.
 func stalls(f *simdisk.FS) []device.Span {
 	var out []device.Span
-	for _, sp := range f.Spells() {
+	for _, sp := range f.Timeline() {
 		if sp.What == "stalled" {
 			out = append(out, sp.Span)
 		}

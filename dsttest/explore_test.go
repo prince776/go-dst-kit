@@ -753,7 +753,7 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
 }
 
-// Verifies: [timeline-spells]
+// Verifies: [timeline-periods]
 // The timeline has the stalls the swarm injects: across 40 Gray seeds, a
 // machine's Stalled entries exist exactly when the run marked "fault:
 // disk.stall", each named disk.stall with its event's number, each

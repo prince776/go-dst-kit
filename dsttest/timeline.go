@@ -12,7 +12,7 @@ import (
 
 // What a timeline Entry says went wrong. The runner records Down, Paused
 // and Cut itself, and Injected for an injection that left nothing else on
-// the timeline; the rest are what the devices report (device.Spell):
+// the timeline; the rest are what the devices report (device.Period):
 // simdisk's Stalled, Full and Slow, simnet's Slow, Lossy and UDPBlocked,
 // or a test's own device's words.
 const (
@@ -151,7 +151,7 @@ func (t Timeline) Quiet(from, until time.Time, hosts ...string) []Interval {
 
 // Timeline is the run's timeline so far: every power loss, kill, pause
 // and cut (the faults', and the test's own), each service outage, each
-// spell a device reports (a stall, a full disk, a slow or lossy link),
+// period a device reports (a stall, a full disk, a slow or lossy link),
 // and each injection that left none of these (an instant). Called in a
 // Final check it is the whole run's.
 func (h *Harness) Timeline() Timeline {
@@ -174,12 +174,12 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Paused, m.Name(), device.Span(sp))
 		}
 		for i, d := range m.m.Disks {
-			sr, ok := d.(device.SpellReporter)
+			sr, ok := d.(device.TimelineReporter)
 			if !ok {
 				continue
 			}
 			name := devT{m, i}.Name()
-			for _, sp := range sr.Spells() {
+			for _, sp := range sr.Timeline() {
 				target := name
 				if sp.Target != "" {
 					target += "/" + sp.Target
@@ -202,8 +202,8 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Cut, k[0]+">"+k[1], sp)
 		}
 	}
-	if sr, ok := h.sim.Net.(device.SpellReporter); ok {
-		for _, sp := range sr.Spells() {
+	if sr, ok := h.sim.Net.(device.TimelineReporter); ok {
+		for _, sp := range sr.Timeline() {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)
 			} else {

@@ -282,7 +282,7 @@ func TestCapHolds(t *testing.T) {
 	}
 }
 
-// Verifies: [timeline-spells]
+// Verifies: [timeline-periods]
 // Fails if: over 30 seeds with disk.full, disk.slow and the link
 // properties on, a full disk's Full entry isn't named disk.full with its
 // event's number, starting at that event and ending when the fault phase
@@ -291,7 +291,7 @@ func TestCapHolds(t *testing.T) {
 // (Slow all run, the other two ending with the fault phase), each named
 // by its property; a slow disk has no Slow entry (or one that isn't
 // disk.slow's); or (against vacuity) none of these is ever on it.
-func TestTimelineSpells(t *testing.T) {
+func TestTimelinePeriods(t *testing.T) {
 	mix := alwaysOn("disk.full", "disk.slow", "link.slow", "link.lossy", "link.udp-block").
 		Set("disk.slow", fault.Chance(0.5, 0.5)).Set("link.udp-block", fault.Chance(0.5, 0.5))
 	opts := Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 500 * time.Millisecond}
@@ -308,7 +308,7 @@ func TestTimelineSpells(t *testing.T) {
 					}
 				})
 			}
-			h.Final("spells", func(*dst.World) error {
+			h.Final("periods", func(*dst.World) error {
 				base := h.World().Now().Add(-h.sim.S.Now())
 				phaseEnd := base.Add(h.faultStart + opts.FaultPhase)
 				tl := h.Timeline()
@@ -327,7 +327,7 @@ func TestTimelineSpells(t *testing.T) {
 					slow := tl.For(m.Name() + "/disk").Of(Slow)
 					sd := m.m.SimDisk(0)
 					want := 0
-					for _, sp := range sd.Spells() {
+					for _, sp := range sd.Timeline() {
 						if sp.What == Slow {
 							want++
 						}

@@ -289,13 +289,13 @@ type Corruption = device.Corruption
 
 // The faults the runner drives on a simdisk.
 var (
-	_ device.Disk           = (*FS)(nil)
-	_ device.Filler         = (*FS)(nil)
-	_ device.Staller        = (*FS)(nil)
-	_ device.SpellReporter  = (*FS)(nil)
-	_ device.Corrupter      = (*FS)(nil)
-	_ device.OpenFileLister = (*FS)(nil)
-	_ device.Mounter        = (*FS)(nil)
+	_ device.Disk             = (*FS)(nil)
+	_ device.Filler           = (*FS)(nil)
+	_ device.Staller          = (*FS)(nil)
+	_ device.TimelineReporter = (*FS)(nil)
+	_ device.Corrupter        = (*FS)(nil)
+	_ device.OpenFileLister   = (*FS)(nil)
+	_ device.Mounter          = (*FS)(nil)
 )
 
 // Corrupt corrupts one regular file holding data, chosen from the disk's
@@ -629,23 +629,23 @@ func (f *FS) Stall(d time.Duration) {
 	f.env.Logf("disk of %s stalls for %v", f.name, d)
 }
 
-// Spells is when the disk misbehaved, for the runner's timeline: each
+// Timeline is when the disk misbehaved, for the runner's timeline: each
 // stall ("stalled", overlapping stalls merged, Open while it lasts), each
 // time it was full ("full": Fill to StopFaults), and, for a slow disk
 // (faults.DiskSlow), the whole run ("slow").
-func (f *FS) Spells() []device.Spell {
-	var out []device.Spell
+func (f *FS) Timeline() []device.Period {
+	var out []device.Period
 	if f.slow {
-		out = append(out, device.Spell{What: "slow", Fault: faults.DiskSlow.Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow.Name(), Span: device.Span{Open: true}})
 	}
 	for _, sp := range f.stalls {
 		if sp.To > f.env.Now() {
 			sp.To, sp.Open = 0, true
 		}
-		out = append(out, device.Spell{What: "stalled", Span: sp})
+		out = append(out, device.Period{What: "stalled", Span: sp})
 	}
 	for _, sp := range f.fulls {
-		out = append(out, device.Spell{What: "full", Span: sp})
+		out = append(out, device.Period{What: "full", Span: sp})
 	}
 	return out
 }

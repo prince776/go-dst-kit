@@ -112,7 +112,7 @@ func (h *Harness) nemesis(w *dst.World) {
 			in.targets = append(in.targets, t.Name())
 			if _, ok := t.(devT); ok {
 				h.cause = &c
-				h.tag(t.Name()) // what the device began now is this injection's (device.Spell)
+				h.tag(t.Name()) // what the device began now is this injection's (device.Period)
 				h.cause = nil
 			}
 		}

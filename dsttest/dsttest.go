@@ -137,7 +137,7 @@
 //     the marker "fault: NAME" (coverage, and an anchor for forks), is
 //     an entry of Result.FaultLog with its event line in the log, and the
 //     fault, with its run's settings, is on the report's faults line.
-//   - [timeline-spells] What a device reports of itself (device.Spell)
+//   - [timeline-periods] What a device reports of itself (device.Period)
 //     is on the timeline, on that device: each disk stall (a Stalled
 //     entry exactly in the runs disk.stall fired, inside the fault phase,
 //     named disk.stall with its event's number), a full disk, a slow or

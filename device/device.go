@@ -89,7 +89,7 @@ const (
 )
 
 // Span is an interval of true time since the run's start, To unset while
-// Open: a Spell's.
+// Open: a Period's.
 type Span struct {
 	From, To time.Duration
 	Open     bool
@@ -278,7 +278,7 @@ type (
 	Filler interface{ Fill() }
 	// Staller can stop answering: every call reaching it blocks for d
 	// from now (or until a later stall's end); a power loss ends it. It
-	// reports its stalls as Spells ("stalled"), for the timeline.
+	// reports its stalls on its Timeline ("stalled"), for the timeline.
 	Staller interface{ Stall(d time.Duration) }
 	// Corrupter can corrupt data at rest, silently: ok is false if it
 	// holds nothing it could corrupt.
@@ -333,24 +333,24 @@ type Network interface {
 // Heal and blocking the rest again.
 type Unblocker interface{ Unblock(from, to string) }
 
-// SpellReporter is a device (a disk, a network) that reports when it
+// TimelineReporter is a device (a disk, a network) that reports when it
 // misbehaved, for the runner's timeline (dsttest's Harness.Timeline and
 // Quiet): a stall, a full disk, a slow or lossy link. The runner records
 // what it does itself (power losses, kills, pauses, the blocks it makes,
 // and the time of every injection on a device); a device reports the
 // rest, from its own state, so a check can allow for it. A property that
 // only shapes what another fault leaves behind (a disk's directory order
-// at a power loss) is no spell.
-type SpellReporter interface{ Spells() []Spell }
+// at a power loss) reports none.
+type TimelineReporter interface{ Timeline() []Period }
 
-// A Spell is a stretch of time a device misbehaved: What it was
+// A Period is a stretch of time a device misbehaved: What it was
 // ("stalled", "full", "slow", "lossy", "udp-blocked", or a device's own
 // word), on what (Target: "" the device itself; for a network, the link
 // "a>b", or "" every link), because of which fault if the device knows
 // (Fault: a property it asked about; "" lets the runner name the
 // injection that started it at that moment), and when (Open while it
 // lasts).
-type Spell struct {
+type Period struct {
 	What, Target, Fault string
 	Span
 }
