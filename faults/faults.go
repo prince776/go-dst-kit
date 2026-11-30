@@ -150,19 +150,19 @@ var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 
 // ClockBootStep steps a host's wall clock as it boots in the fault phase
 // (NTP's first sync stepping a drifted clock, a VM restored from a
 // snapshot), before its code runs: in a share of boots fixed for the run
-// (Chance), each step up to a per-run maximum (Size), three in four
-// forward. Timers, deadlines and w.Since don't move; w.Now does, and so
-// does every wall time the host compares with one it persisted before
-// the crash (not in dsttest.AllFaults).
+// (Chance), each step uniform up to a per-run maximum (Size: 100ms to a
+// minute), nine in ten forward (Level). Timers, deadlines and w.Since
+// don't move; w.Now does, and so does every wall time the host compares
+// with one it persisted before the crash (not in dsttest.AllFaults).
 var ClockBootStep = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		d := inj.Size()
-		if inj.Rand().IntN(4) == 0 {
+		if inj.Rand().Float64() >= inj.Level() {
 			d = -d
 		}
 		h.Clock().Step(d)
 		return fault.Undo{} // a stepped clock stays stepped
-	}, fault.Chance(0.25, 1), fault.Size(10*time.Millisecond, 10*time.Second).PerEvent(fault.UpTo), fault.StepsClocks())
+	}, fault.Chance(0.25, 1), fault.Level(0.9, 0.9), fault.Size(100*time.Millisecond, time.Minute).PerEvent(fault.Around(0, 1)), fault.StepsClocks())
 
 // ---- links ----
 
