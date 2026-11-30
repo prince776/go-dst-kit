@@ -403,3 +403,24 @@ a range disjoint from the baseline's, into `results/<label>-alt`;
   `BenchmarkPingPong{Raw,Real}`. -count 6, medians.
 - Simulated steps per second, one seed at a time: raft's combined sweep
   (40 seeds), pebble's W1 (20), rosedb's guided baseline (100).
+
+## Stage 1 (go-dst-kit 9b7dbcd)
+
+Refs (each one `dstmigrate -faults` commit on its pin): raft f22d392,
+rosedb b3cc4fc, rosedb guided 4b36f22 (ported here, then pushed as the
+guided branch), memberlist 0ac015a, pebble 73eb1174, LLM-Tor 1580508,
+go-diskqueue fb71549. The baseline keeps the pins (rosedb guided af0210d).
+
+First pass, paused after raft's plant chunks 1-3 and the examples:
+apply-entry-twice 365 -> 262/1000 and transfer-flag-sticks 165 -> 117/1000
+flagged, raft's suite down at p=0.0079. Diagnosis (results/stage1-diag,
+raft phase 3, no plant, seeds 1-1000): P2 gave host.power-loss and
+process.kill a full-rate schedule each where Crash+Kill split one by
+KillShare, so machine-taking actions per seed doubled (mean 3.59 -> 6.94;
+seeds with both kills and power-offs 168 -> 426, with none 372 -> 123),
+and each gray fault went from on in ~53% of seeds to ~66%. Crash and Kill
+are enabled together in memberlist, pebble and rosedb as well, so those
+four re-run on the fix; the examples' results stand (no kill), as will
+go-diskqueue's and LLM-Tor's. Noted, within chance: examples
+wal.ChecksumDataOnly 101 -> 76/3000 (p=0.033; about 2.6 warns expected
+by chance over 51 cells).
