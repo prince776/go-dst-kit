@@ -58,10 +58,14 @@ state the run uses must be created inside it.
   workload makes as it goes).
 - What the faults did, for checks that depend on it ("X was up and
   reachable throughout", "this seed's links stayed fast"):
-  `m.Downtime()` and `m.Pauses()` (intervals of true time, `To` zero while
-  open), `m.Slow()`, `h.Cut(from, to)` (when a partition blocked that
-  direction) and `h.Link(from, to)` (the link's added latency, loss and
-  UDP block for this run). They record what happened, whoever caused it.
+  `h.Timeline()` (every power loss, kill, pause, cut, stall, full disk and
+  slow or lossy link, each with its target, the fault that began it, and
+  its true times, `To` zero while it lasts; filter it with `For`, `Of`,
+  `Without` and `By`), `h.Quiet(ms...)` (when nothing on the timeline
+  touched those machines or the links between them: what a bounded check
+  runs over), `m.Faulted("host.slow")` and `h.Link(from, to)` (the link's
+  added latency, loss and UDP block for this run). The timeline records
+  what happened, whoever caused it.
 
 ## Phases
 

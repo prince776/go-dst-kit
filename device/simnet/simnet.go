@@ -80,6 +80,7 @@
 package simnet
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -110,6 +111,7 @@ type link struct {
 	extra      time.Duration // a slow link's added latency (0: not slow)
 	loss       float64       // a lossy link's chance of losing a segment or datagram
 	udpBlocked bool          // drops every datagram (TCP flows)
+	noted      bool          // its markers are counted (its first use)
 }
 
 // link returns the link from one host to another, decided on first use by
@@ -117,10 +119,26 @@ type link struct {
 // from a stream of its own and the link's (so the decision doesn't depend
 // on traffic order, and stays put when a run is forked).
 func (n *Network) link(from, to string) *link {
-	k := [2]string{from, to}
 	if !n.linky {
 		return &plainLink
 	}
+	l := n.decide(from, to)
+	if !l.noted {
+		l.noted = true
+		if l.extra > 0 {
+			n.note("a link is slow")
+		}
+		if l.udpBlocked {
+			n.note("a link blocks UDP")
+		}
+	}
+	return l
+}
+
+// decide is the link from one host to another, decided on first use
+// (without its markers: link marks them at its first use).
+func (n *Network) decide(from, to string) *link {
+	k := [2]string{from, to}
 	if l, ok := n.links[k]; ok {
 		return l
 	}
@@ -128,14 +146,12 @@ func (n *Network) link(from, to string) *link {
 	l := &link{}
 	if inj, ok := n.env.Has(faults.LinkSlow, key); ok {
 		l.extra = inj.Size()
-		n.note("a link is slow")
 	}
 	if inj, ok := n.env.Has(faults.LinkLossy, key); ok {
 		l.loss = inj.Level()
 	}
 	if _, ok := n.env.Has(faults.LinkUDPBlock, key); ok {
 		l.udpBlocked = true
-		n.note("a link blocks UDP")
 	}
 	n.links[k] = l
 	return l
@@ -167,21 +183,23 @@ type Network struct {
 	pipes   []*pipe
 	dials   []*dial
 	links   map[[2]string]*link
-	calm    bool                        // StopFaults: links no longer lose segments or datagrams, nor block UDP
-	linky   bool                        // a link property is on: links may differ (else every link is plain)
-	udpRng  *rand.Rand                  // lossy links' datagram losses (its own stream: other draws stay put)
-	cuts    map[[2]string][]device.Span // when each directed pair was blocked
+	calm    bool          // StopFaults: links no longer lose segments or datagrams, nor block UDP
+	linky   bool          // a link property is on: links may differ (else every link is plain)
+	udpRng  *rand.Rand    // lossy links' datagram losses (its own stream: other draws stay put)
+	calmAt  time.Duration // when StopFaults made it calm
+	spike   bool          // link.latency-spike: the mean latency x20
 }
 
 // New returns a network with no machines. Its streams are env's: Rand("")
 // for its own draws, "udp-links" for lossy links' datagrams, and
 // ConfigRand("link/A>B") for each link's behaviour.
 func New(env device.NetEnv, opts Options) *Network {
-	if _, ok := env.Has(faults.LinkLatencySpike, ""); ok {
+	_, spike := env.Has(faults.LinkLatencySpike, "")
+	if spike {
 		opts.MeanLatency *= 20
 	}
 	n := &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
-		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, cuts: map[[2]string][]device.Span{}}
+		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, spike: spike}
 	n.linky = env.On(faults.LinkSlow) || env.On(faults.LinkLossy) || env.On(faults.LinkUDPBlock)
 	return n
 }
@@ -238,11 +256,7 @@ func (n *Network) Crash(machine string, kind device.CrashKind) {
 
 // Block stops traffic from one machine to another (one way).
 func (n *Network) Block(from, to string) {
-	k := [2]string{from, to}
-	if !n.blocked[k] {
-		n.cuts[k] = append(n.cuts[k], device.Span{From: n.env.Now(), Open: true})
-	}
-	n.blocked[k] = true
+	n.blocked[[2]string{from, to}] = true
 	n.env.Logf("network: block %s -> %s", from, to)
 }
 
@@ -278,11 +292,6 @@ func (n *Network) Heal() {
 			}
 		}
 	}
-	for k := range n.blocked { // closing each: order doesn't matter
-		if c := n.cuts[k]; len(c) > 0 && c[len(c)-1].Open {
-			c[len(c)-1].To, c[len(c)-1].Open = n.env.Now(), false
-		}
-	}
 	n.blocked = map[[2]string]bool{}
 	n.env.Logf("network: heal")
 	for _, p := range n.pipes {
@@ -302,9 +311,6 @@ func (n *Network) Unblock(from, to string) {
 		return
 	}
 	delete(n.blocked, k)
-	if c := n.cuts[k]; len(c) > 0 && c[len(c)-1].Open {
-		c[len(c)-1].To, c[len(c)-1].Open = n.env.Now(), false
-	}
 	if !n.blocked[[2]string{to, from}] {
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
@@ -330,10 +336,44 @@ func (n *Network) Unblock(from, to string) {
 	}
 }
 
-// Cuts is when traffic from one host to another was blocked, each block
-// to the heal that ended it (Open while it lasts).
-func (n *Network) Cuts(from, to string) []device.Span {
-	return slices.Clone(n.cuts[[2]string{from, to}])
+// Spells is when links misbehaved, for the runner's timeline: a slow link
+// all run ("slow"), a lossy one ("lossy") and one blocking UDP
+// ("udp-blocked") until StopFaults, and, with a latency spike, every link
+// all run ("slow", Target ""). Every link between attached hosts is
+// listed, decided now if nothing used it yet (as Link does; the decision
+// is the link's own, whenever it is made). (Blocks are the runner's own:
+// it records them.)
+func (n *Network) Spells() []device.Spell {
+	var out []device.Spell
+	if n.linky {
+		for _, a := range slices.Sorted(maps.Keys(n.hosts)) {
+			for _, b := range slices.Sorted(maps.Keys(n.hosts)) {
+				if a != b {
+					n.decide(a, b)
+				}
+			}
+		}
+	}
+	if n.spike {
+		out = append(out, device.Spell{What: "slow", Fault: faults.LinkLatencySpike.Name(), Span: device.Span{Open: true}})
+	}
+	calm := device.Span{Open: true}
+	if n.calm {
+		calm = device.Span{To: n.calmAt}
+	}
+	for _, k := range slices.SortedFunc(maps.Keys(n.links), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
+		l, key := n.links[k], k[0]+">"+k[1]
+		if l.extra > 0 {
+			out = append(out, device.Spell{What: "slow", Target: key, Fault: faults.LinkSlow.Name(), Span: device.Span{Open: true}})
+		}
+		if l.loss > 0 {
+			out = append(out, device.Spell{What: "lossy", Target: key, Fault: faults.LinkLossy.Name(), Span: calm})
+		}
+		if l.udpBlocked {
+			out = append(out, device.Spell{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock.Name(), Span: calm})
+		}
+	}
+	return out
 }
 
 // Latency is the network's latency: the floor and the tail's mean
@@ -839,9 +879,9 @@ var _ net.Conn = (*endpoint)(nil)
 
 // What the runner reads of a simnet.
 var (
-	_ device.Network      = (*Network)(nil)
-	_ device.CutReporter  = (*Network)(nil)
-	_ device.LinkReporter = (*Network)(nil)
+	_ device.Network       = (*Network)(nil)
+	_ device.LinkReporter  = (*Network)(nil)
+	_ device.SpellReporter = (*Network)(nil)
 )
 
 // ErrTimeout reports whether err is a deadline timeout.
@@ -850,5 +890,8 @@ func ErrTimeout(err error) bool { return errors.Is(err, os.ErrDeadlineExceeded) 
 // StopFaults turns off random connection resets (the runner's recovery
 // phase).
 func (n *Network) StopFaults() {
+	if !n.calm {
+		n.calmAt = n.env.Now()
+	}
 	n.calm = true // lossy links stop losing, UDP blocks lift; slow links stay slow (a property, not a fault)
 }

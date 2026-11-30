@@ -137,10 +137,11 @@
 //     the marker "fault: NAME" (coverage, and an anchor for forks), is
 //     an entry of Result.FaultLog with its event line in the log, and the
 //     fault, with its run's settings, is on the report's faults line.
-//   - [machine-disk-stalls] Machine.DiskStalls lists every stall of each
-//     of the machine's disks, overlapping ones merged and a power loss
-//     ending one, as Pauses lists pauses: what a bounded-time check
-//     allows for.
+//   - [timeline-spells] What a device reports of itself (device.Spell)
+//     is on the timeline, on that device: each disk stall (a Stalled
+//     entry exactly in the runs disk.stall fired, inside the fault phase,
+//     named disk.stall with its event's number), a full disk, a slow or
+//     lossy link.
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
 //     to the fork exactly, as any fork does: the nemesis learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.
@@ -172,11 +173,26 @@
 //     slow links, lossy links losing segments, connections reset at a
 //     heal, slow hosts stalling, and slow disks all occur; none of the
 //     stalls, losses or resets happen after the fault phase.
-//   - [timeline-is-faithful] A machine's Downtime and Pauses, and a pair's
-//     Cut, are exactly the crashes and kills to their restarts, the pauses
-//     to their resumes (or the crash that ended them), and the blocks to
-//     their heal, at the true times they happened; no machine runs inside
-//     one of its Down or Pause intervals.
+//   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries
+//     are exactly the crashes and kills to their restarts, the pauses to
+//     their resumes (or the crash that ended them), and the blocks to
+//     their heal, at the true times they happened, whoever caused them;
+//     no machine runs inside one of its Down or Paused entries; each
+//     entry a fault began names it and its event (Result.FaultLog's N),
+//     and one the test began names none.
+//   - [quiet-is-complement] Harness.Quiet (Timeline.Quiet) is exactly
+//     the stretches no entry touching the hosts covers: on one of them or
+//     their disks, or on a link between two of them; an instant splits a
+//     window.
+//   - [limits-hold] With fault.MaxDown(n), no fault ever has more than n
+//     machines down at once (crashed, killed, lost or frozen; the test's
+//     own actions aren't limited, but count), a power loss inside an I/O
+//     call included; with MaxCut(n), no fault leaves more than n links
+//     cut at once (one way each). A refused injection is logged as
+//     skipped, with the limit, and isn't a fault event of the FaultLog.
+//   - [cap-holds] With fault.Cap(name, max), every size the named fault
+//     draws (a property's included: a slow link's added latency) is at
+//     most max.
 //   - [corrupt-reported] With disk.corrupt, files are silently corrupted
 //     on crashable machines during the fault phase only, and
 //     Harness.OnCorrupt is told of each, the file reading otherwise than
@@ -513,19 +529,30 @@ type Harness struct {
 	faults     *faultrun.Run // the run's faults (the Mix resolved, each configured)
 	faultStart time.Duration // when the fault phase's faults started, in true time
 	// acted and refused: whether an injection's actions did something, or
-	// were refused (system.go).
+	// were refused (system.go), and refusedBy the limit that refused one
+	// ("MaxDown", "MaxCut"; "" none).
 	acted, refused bool
-	lossAsked      bool                       // a fault asked Losable with no OnLoss
-	svcDown        map[string]bool            // services in an outage
-	hit            map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
-	spared         map[string]bool            // NeverCrash machines, by name (for their disks)
-	triggers       []trigger                  // the Triggered faults that are on
-	fired          []trigger                  // their events, for the nemesis
-	nemTask        *sched.Task                // the nemesis, while it runs
-	phase          Phase
-	machines       []*Machine
-	cuts           map[[2]string][]device.Span // Block's, until Heal (for a network that doesn't report its own)
-	always         []named[func() error]
+	refusedBy      string
+	// maxDown and maxCut are the Mix's limits (-1: none).
+	maxDown, maxCut int
+	// The timeline's records (timeline.go): the cause of the fault action
+	// in progress (nil: none), what each began, every injection that did
+	// something, and the services' outages.
+	cause      *cause
+	tags       map[tagKey]cause
+	injections []injection
+	svcSpans   map[string][]svcSpan
+	lossAsked  bool                       // a fault asked Losable with no OnLoss
+	svcDown    map[string]bool            // services in an outage
+	hit        map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
+	spared     map[string]bool            // NeverCrash machines, by name (for their disks)
+	triggers   []trigger                  // the Triggered faults that are on
+	fired      []trigger                  // their events, for the nemesis
+	nemTask    *sched.Task                // the nemesis, while it runs
+	phase      Phase
+	machines   []*Machine
+	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
+	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
 	path Path // the run's path (its forks' strikes and its drops: nemesis)
@@ -847,36 +874,6 @@ func (m *Machine) Lose() {
 
 // Lost reports whether the machine was lost for good.
 func (m *Machine) Lost() bool { return m.lost }
-
-// Downtime is when the machine was down: each crash, kill, power loss in
-// an I/O call or loss, to its restart (To zero if it hasn't restarted).
-func (m *Machine) Downtime() []Interval { return m.h.intervals(spans(m.m.M.Downtime())) }
-
-// Pauses is when the machine was paused (by the runner, the test, or a
-// slow machine's stalls), each to its resume or the crash that ended it.
-func (m *Machine) Pauses() []Interval { return m.h.intervals(spans(m.m.M.Pauses())) }
-
-// spans are the scheduler's spans as device.Spans.
-func spans(ss []sched.Span) []device.Span {
-	out := make([]device.Span, len(ss))
-	for i, sp := range ss {
-		out[i] = device.Span(sp)
-	}
-	return out
-}
-
-// DiskStalls is when one of the machine's disks was stalled (disk.stall),
-// each disk's stalls in turn, in the order of Disks: a check that bounds
-// how long the machine takes must allow for them, as for Pauses.
-func (m *Machine) DiskStalls() []Interval {
-	var out []Interval
-	for _, d := range m.m.Disks {
-		if st, ok := d.(device.Staller); ok {
-			out = append(out, m.h.intervals(st.Stalls())...)
-		}
-	}
-	return out
-}
 
 // OpenFiles lists the files and directories the machine's process has
 // open, on all its disks, by the names it opened them with (once per
@@ -1208,16 +1205,6 @@ func (h *Harness) Heal() {
 // it. To is zero while it lasts.
 type Interval struct{ From, To time.Time }
 
-// Cut is when traffic from one machine to another (by name; "test" is the
-// test machine) was blocked by a partition, each to the heal that ended
-// it. A one-way partition shows in one direction only.
-func (h *Harness) Cut(from, to string) []Interval {
-	if cr, ok := h.sim.Net.(device.CutReporter); ok {
-		return h.intervals(cr.Cuts(from, to))
-	}
-	return h.intervals(slices.Clone(h.cuts[[2]string{from, to}]))
-}
-
 // LinkInfo is how a link (one direction between two machines) behaves in
 // this run, decided once per run (link.slow, link.lossy, link.udp-block).
 type LinkInfo struct {
@@ -1371,14 +1358,30 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	if !opts.Start.IsZero() {
 		settings.Start = opts.Start
 	}
-	h := &Harness{opts: opts, settings: settings, cover: map[string]int{}, seed: seed, path: path}
+	h := &Harness{opts: opts, settings: settings, cover: map[string]int{}, seed: seed, path: path, maxDown: -1, maxCut: -1}
+	if n, ok := opts.Faults.MaxDown(); ok {
+		h.maxDown = max(n, 0)
+	}
+	if n, ok := opts.Faults.MaxCut(); ok {
+		h.maxCut = max(n, 0)
+	}
 	hooks := &devenv.Hooks{
 		Mark:   func(marker string) { h.Sometimes(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
-		PowerLoss: func(sm *sched.Machine) {
-			if m := h.machineOf(sm); m != nil {
-				h.restartAfterPowerLoss(m)
+		PowerLoss: func(sm *sched.Machine, fault string) bool {
+			m := h.machineOf(sm)
+			if m == nil {
+				return true
 			}
+			if !h.mayGoDown(m) {
+				h.Logf("nemesis: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
+				return false
+			}
+			h.cause = &cause{fault: fault}
+			h.tag(m.Name())
+			h.cause = nil
+			h.restartAfterPowerLoss(m)
+			return true
 		},
 	}
 	var newNet func(env *devenv.NetEnv) device.Network

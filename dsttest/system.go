@@ -20,7 +20,11 @@ import (
 //
 // Every action that changes something sets h.acted, so the nemesis can
 // tell an injection that did nothing (every action refused: the host was
-// spared, already down) from one that did.
+// spared, already down, or a limit said no) from one that did. The limits
+// (fault.MaxDown, MaxCut) are enforced here, at the action, so no
+// injector, a test's own included, can break them; the test's own calls
+// (Machine.Crash, Partition) aren't limited, but count. Each action that
+// begins something tags it with the fault in progress, for the timeline.
 
 // system is the run's fault.System.
 type system struct{ h *Harness }
@@ -116,13 +120,14 @@ func (t hostT) Clock() fault.Clock { return clockT(t) }
 
 func (t hostT) PowerOff() bool {
 	m := t.m
-	if m.neverCrash || m.lost || m.Dead() {
+	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: power off %s", m.Name())
 	m.Crash()
+	m.h.tag(m.Name())
 	return true
 }
 
@@ -137,13 +142,14 @@ func (t hostT) PowerOn() {
 
 func (t hostT) Freeze() bool {
 	m := t.m
-	if m.Dead() || m.Paused() {
+	if m.Dead() || m.Paused() || !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: freeze %s", m.Name())
 	m.m.Pause()
+	m.h.tag(m.Name())
 	return true
 }
 
@@ -157,13 +163,14 @@ func (t hostT) Thaw() {
 
 func (t hostT) Lose() bool {
 	m := t.m
-	if m.lost || m.neverCrash || !t.Losable() {
+	if m.lost || m.neverCrash || !m.h.limitDown(m) || !t.Losable() {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: lose %s for good", m.Name())
 	m.Lose()
+	m.h.tag(m.Name())
 	if m.h.lost != nil {
 		m.h.lost(m)
 	}
@@ -183,13 +190,14 @@ func (p procT) Up() bool         { return !p.m.Dead() && !p.m.lost }
 
 func (p procT) Kill() bool {
 	m := p.m
-	if m.neverCrash || m.lost || m.Dead() {
+	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: kill %s", m.Name())
 	m.Kill()
+	m.h.tag(m.Name())
 	return true
 }
 
@@ -245,12 +253,13 @@ func (l linkT) From() string { return l.from }
 func (l linkT) To() string   { return l.to }
 
 func (l linkT) Cut() bool {
-	if l.h.blocked(l.from, l.to) {
+	if l.h.blocked(l.from, l.to) || !l.h.limitCut() {
 		l.h.refused = true
 		return false
 	}
 	l.h.acted = true
 	l.h.block(l.from, l.to)
+	l.h.tag(l.Name())
 	return true
 }
 
@@ -293,6 +302,14 @@ func (s svcT) PowerOff() bool {
 		s.h.svcDown = map[string]bool{}
 	}
 	s.h.svcDown[s.name] = true
+	if s.h.svcSpans == nil {
+		s.h.svcSpans = map[string][]svcSpan{}
+	}
+	var c cause
+	if s.h.cause != nil {
+		c = *s.h.cause
+	}
+	s.h.svcSpans[s.name] = append(s.h.svcSpans[s.name], svcSpan{device.Span{From: s.h.sim.S.Now(), Open: true}, c})
 	s.h.Logf("nemesis: outage of %s", s.name)
 	s.h.points.SetDown(s.name, true)
 	return true
@@ -301,6 +318,9 @@ func (s svcT) PowerOff() bool {
 func (s svcT) PowerOn() {
 	if s.h.svcDown[s.name] {
 		delete(s.h.svcDown, s.name)
+		if sp := s.h.svcSpans[s.name]; len(sp) > 0 && sp[len(sp)-1].Open {
+			sp[len(sp)-1].To, sp[len(sp)-1].Open = s.h.sim.S.Now(), false
+		}
 		s.h.Logf("nemesis: %s is back", s.name)
 		s.h.points.SetDown(s.name, false)
 	}
@@ -342,4 +362,51 @@ func (h *Harness) unblock(from, to string) {
 			h.sim.Net.Block(k2[0], k2[1])
 		}
 	}
+}
+
+// down reports whether a machine counts as down for MaxDown: crashed,
+// killed, lost or frozen.
+func (m *Machine) down() bool { return m.Dead() || m.lost || m.Paused() }
+
+// mayGoDown reports whether MaxDown lets m go down now: it is down
+// already, or fewer than MaxDown machines are.
+func (h *Harness) mayGoDown(m *Machine) bool {
+	if h.maxDown < 0 || m.down() {
+		return true
+	}
+	n := 0
+	for _, o := range h.machines {
+		if o.down() {
+			n++
+		}
+	}
+	return n < h.maxDown
+}
+
+// limitDown is mayGoDown for an action, noting a refusal's limit.
+func (h *Harness) limitDown(m *Machine) bool {
+	if h.mayGoDown(m) {
+		return true
+	}
+	h.refusedBy = "MaxDown"
+	return false
+}
+
+// limitCut reports whether MaxCut lets one more link be cut, noting a
+// refusal's limit.
+func (h *Harness) limitCut() bool {
+	if h.maxCut < 0 {
+		return true
+	}
+	n := 0
+	for k := range h.cuts {
+		if h.blocked(k[0], k[1]) {
+			n++
+		}
+	}
+	if n < h.maxCut {
+		return true
+	}
+	h.refusedBy = "MaxCut"
+	return false
 }

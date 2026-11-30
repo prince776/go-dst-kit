@@ -753,12 +753,13 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
 }
 
-// Verifies: [machine-disk-stalls]
-// Machine.DiskStalls reports the stalls the swarm injects: across 40
-// Gray seeds, a machine's list is non-empty exactly when the run marked
-// "fault: disk.stall" for it, and every stall it lists starts in the fault
-// phase. Fails otherwise, or if no seed stalled a disk (vacuous).
-func TestMachineDiskStalls(t *testing.T) {
+// Verifies: [timeline-spells]
+// The timeline has the stalls the swarm injects: across 40 Gray seeds, a
+// machine's Stalled entries exist exactly when the run marked "fault:
+// disk.stall", each named disk.stall with its event's number, each
+// starting in the fault phase. Fails otherwise, or if no seed stalled a
+// disk (vacuous).
+func TestTimelineDiskStalls(t *testing.T) {
 	o := dsttest.Options{Faults: fault.Enable(faults.Gray...), FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	stalledSeeds := 0
 	for seed := uint64(1); seed <= 40; seed++ {
@@ -774,7 +775,13 @@ func TestMachineDiskStalls(t *testing.T) {
 			})
 			h.Go(func(w *dst.World) {
 				w.Sleep(o.FaultPhase)
-				stalls = m.DiskStalls()
+				tl := h.Timeline().For(m.Name()).Of(dsttest.Stalled)
+				for _, e := range tl {
+					if e.Fault != "disk.stall" || e.N == 0 {
+						t.Errorf("seed %d: a stall named %q, event %d: want disk.stall's", seed, e.Fault, e.N)
+					}
+				}
+				stalls = tl.Intervals()
 			})
 		}, nil)
 		if r.Err != nil {
@@ -782,7 +789,7 @@ func TestMachineDiskStalls(t *testing.T) {
 		}
 		marked := r.Coverage["fault: disk.stall"] > 0
 		if marked != (len(stalls) > 0) {
-			t.Errorf("seed %d: marked a stall %v, DiskStalls %v", seed, marked, stalls)
+			t.Errorf("seed %d: marked a stall %v, the timeline's stalls %v", seed, marked, stalls)
 		}
 		for _, s := range stalls {
 			if s.From.Before(start) || s.From.After(start.Add(o.FaultPhase)) {

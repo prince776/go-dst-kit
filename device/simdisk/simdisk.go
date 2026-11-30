@@ -278,6 +278,8 @@ type FS struct {
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
 	stalls     []device.Span // each stall, merged with the ones it overlaps
+	fulls      []device.Span // each time it was full (Fill to StopFaults)
+	slow       bool          // faults.DiskSlow: fsync slower all run
 	// open: the handles opened and not closed, since the last crash.
 	open map[*file]struct{}
 }
@@ -290,6 +292,7 @@ var (
 	_ device.Disk           = (*FS)(nil)
 	_ device.Filler         = (*FS)(nil)
 	_ device.Staller        = (*FS)(nil)
+	_ device.SpellReporter  = (*FS)(nil)
 	_ device.Corrupter      = (*FS)(nil)
 	_ device.OpenFileLister = (*FS)(nil)
 	_ device.Mounter        = (*FS)(nil)
@@ -452,6 +455,7 @@ func New(env device.Env, opts Options) *FS {
 	}
 	if inj, ok := env.Has(faults.DiskSlow, ""); ok {
 		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
+		f.slow = true
 		env.Mark("a machine has a slow disk")
 	}
 	return f
@@ -536,6 +540,9 @@ func (f *FS) createErr(opName string) error {
 // Fill makes the disk full from now on: it holds no more bytes than it
 // does now, until StopFaults (see the package doc).
 func (f *FS) Fill() {
+	if !f.full {
+		f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
+	}
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk of %s is full (%d bytes)", f.name, f.capacity)
 }
@@ -622,12 +629,23 @@ func (f *FS) Stall(d time.Duration) {
 	f.env.Logf("disk of %s stalls for %v", f.name, d)
 }
 
-// Stalls is when the disk was stalled, overlapping stalls merged: each to
-// its end, Open while it lasts.
-func (f *FS) Stalls() []device.Span {
-	out := slices.Clone(f.stalls)
-	if n := len(out); n > 0 && out[n-1].To > f.env.Now() {
-		out[n-1].To, out[n-1].Open = 0, true
+// Spells is when the disk misbehaved, for the runner's timeline: each
+// stall ("stalled", overlapping stalls merged, Open while it lasts), each
+// time it was full ("full": Fill to StopFaults), and, for a slow disk
+// (faults.DiskSlow), the whole run ("slow").
+func (f *FS) Spells() []device.Spell {
+	var out []device.Spell
+	if f.slow {
+		out = append(out, device.Spell{What: "slow", Fault: faults.DiskSlow.Name(), Span: device.Span{Open: true}})
+	}
+	for _, sp := range f.stalls {
+		if sp.To > f.env.Now() {
+			sp.To, sp.Open = 0, true
+		}
+		out = append(out, device.Spell{What: "stalled", Span: sp})
+	}
+	for _, sp := range f.fulls {
+		out = append(out, device.Spell{What: "full", Span: sp})
 	}
 	return out
 }
@@ -1866,6 +1884,9 @@ func (h *file) Close() error {
 // and injected errors, as the fault phase ends). Crashes the runner still
 // causes keep their usual effect.
 func (f *FS) StopFaults() {
+	if n := len(f.fulls); n > 0 && f.fulls[n-1].Open {
+		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Now(), false
+	}
 	f.full = false
 }
 

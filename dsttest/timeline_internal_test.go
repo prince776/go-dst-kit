@@ -8,24 +8,43 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 )
 
 // Verifies: [timeline-is-faithful]
-// Fails if: a machine's Downtime or Pauses, or a pair's Cut, differs from
-// the crash/kill/restart, pause/resume and block/heal events in the run's
-// event log (read independently, in both directions: every logged span is
-// recorded and every recorded one was logged); a machine runs inside one
-// of its Down or Pause intervals; Dead or Paused disagrees with whether its
-// last interval is open; or (against vacuity) the sweep never records a
-// downtime, a pause, a loss or a one-way cut.
+// Fails if: the timeline's Down or Paused entries for a machine, or Cut
+// entries for a link, differ from the crash/kill/restart, pause/resume and
+// block/heal events in the run's event log (read independently, in both
+// directions: every logged span is recorded and every recorded one was
+// logged); a machine runs inside one of its Down or Paused entries; Dead
+// or Paused disagrees with whether its last entry is open; an entry the
+// test began (its own crash and partition) names a fault, or one a fault
+// began names none, or a fault and event that Result.FaultLog doesn't
+// have; or (against vacuity) the sweep never records a downtime, a pause,
+// a loss, a one-way cut, or an entry of each kind named by its fault.
 func TestTimelineIsFaithful(t *testing.T) {
 	names := []string{"a", "b", "c"}
 	hosts := append([]string{"test"}, names...)
-	opts := Options{Faults: alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "host.lose").Enable(faults.Gray...),
-		FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
-	var downs, pauses, oneWay, lost int
-	for seed := uint64(1); seed <= 40; seed++ {
+	// A fault of the test's own that acts in its Undo's Next, after its
+	// injection: what it begins is still its own.
+	later := fault.Scheduled("test.later-off", fault.Every(time.Second, time.Second), fault.AnyHost(),
+		func(h fault.Host, inj *fault.Injection) fault.Undo {
+			return fault.Undo{After: 20 * time.Millisecond, Next: func() fault.Undo {
+				if !h.PowerOff() {
+					return fault.Undo{}
+				}
+				return fault.Undo{After: 50 * time.Millisecond, Do: h.PowerOn}
+			}}
+		}, fault.OffShare(0))
+	plain := alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "host.lose").With(later)
+	opts := Options{Faults: plain.Enable(faults.Gray...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
+	var downs, pauses, oneWay, lost, own int
+	named := map[string]int{}
+	for seed := uint64(1); seed <= 60; seed++ {
+		if seed == 41 { // and without the gray faults, whose frequent turns hide less
+			opts.Faults = plain
+		}
 		type rec struct {
 			down, pause map[string][]span
 			cut         map[string][]span
@@ -33,6 +52,9 @@ func TestTimelineIsFaithful(t *testing.T) {
 		var got rec
 		ops := map[string]int{}
 		var log []string
+		var tl Timeline
+		var base time.Time         // true time zero
+		ownAt := map[tagKey]bool{} // the test's own crash and cuts: target, true time
 		res := runSeed(seed, opts, func(h *Harness) {
 			for _, n := range names {
 				h.Machine(n, func(w *dst.World) {
@@ -43,10 +65,26 @@ func TestTimelineIsFaithful(t *testing.T) {
 				})
 			}
 			h.OnLoss(func(*Machine) bool { return true }, func(*Machine) {})
+			h.Go(func(w *dst.World) { // the test's own: named by no fault
+				for range 8 {
+					w.Sleep(time.Duration(100+w.Rand().IntN(400)) * time.Millisecond)
+					if m := h.Machines()[w.Rand().IntN(len(names))]; !m.Dead() && !m.Lost() {
+						ownAt[tagKey{m.Name(), h.sim.S.Now()}] = true
+						m.Crash()
+						w.Sleep(20 * time.Millisecond)
+						m.Restart()
+					}
+				}
+				if !h.blocked("b", "c") && !h.blocked("c", "b") {
+					ownAt[tagKey{"b>c", h.sim.S.Now()}], ownAt[tagKey{"c>b", h.sim.S.Now()}] = true, true
+					h.Partition([]string{"b"}, []string{"c"})
+				}
+			})
 			frozen := map[string]int{} // ops when the machine's last interval opened
 			h.Always("no machine runs while down or paused", func() error {
+				tl := h.Timeline()
 				for _, m := range h.Machines() {
-					d, p := m.Downtime(), m.Pauses()
+					d, p := tl.For(m.Name()).Of(Down), tl.For(m.Name()).Of(Paused)
 					openD := len(d) > 0 && d[len(d)-1].To.IsZero()
 					openP := len(p) > 0 && p[len(p)-1].To.IsZero()
 					if openD != m.Dead() || openP != m.Paused() {
@@ -65,10 +103,11 @@ func TestTimelineIsFaithful(t *testing.T) {
 				return nil
 			})
 			h.Final("record the timeline", func(*dst.World) error {
-				base := h.World().Now().Add(-h.sim.S.Now())
-				conv := func(iv []Interval) []span {
+				base = h.World().Now().Add(-h.sim.S.Now())
+				tl = h.Timeline()
+				conv := func(t Timeline) []span {
 					var out []span
-					for _, i := range iv {
+					for _, i := range t.Intervals() {
 						s := span{from: i.From.Sub(base), open: i.To.IsZero()}
 						if !s.open {
 							s.to = i.To.Sub(base)
@@ -79,8 +118,8 @@ func TestTimelineIsFaithful(t *testing.T) {
 				}
 				got = rec{map[string][]span{}, map[string][]span{}, map[string][]span{}}
 				for _, m := range h.Machines() {
-					got.down[m.Name()] = conv(m.Downtime())
-					got.pause[m.Name()] = conv(m.Pauses())
+					got.down[m.Name()] = conv(tl.For(m.Name()).Of(Down))
+					got.pause[m.Name()] = conv(tl.For(m.Name()).Of(Paused))
 					if m.Lost() {
 						lost++
 					}
@@ -88,7 +127,7 @@ func TestTimelineIsFaithful(t *testing.T) {
 				for _, x := range hosts {
 					for _, y := range hosts {
 						if x != y {
-							got.cut[x+">"+y] = conv(h.Cut(x, y))
+							got.cut[x+">"+y] = conv(tl.For(x + ">" + y).Of(Cut))
 						}
 					}
 				}
@@ -99,6 +138,28 @@ func TestTimelineIsFaithful(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, res.Err)
 		}
 		want := fromLog(t, log)
+		events := map[int]string{}
+		for _, e := range res.FaultLog {
+			events[e.N] = e.Class
+		}
+		for _, e := range tl {
+			k := tagKey{e.Target, e.From.Sub(base)}
+			switch {
+			case ownAt[k]:
+				if e.Fault != "" || e.N != 0 {
+					t.Fatalf("seed %d: the test's own %s of %s is named %q, event %d", seed, e.What, e.Target, e.Fault, e.N)
+				}
+				own++
+			case e.N == 0 && isProperty(e.Fault):
+				named[e.What+" "+e.Fault]++ // a property's: all run, no event
+			case e.Fault == "" || e.N == 0:
+				t.Fatalf("seed %d: %s of %s at %v names no fault event (%q, %d)", seed, e.What, e.Target, k.at, e.Fault, e.N)
+			case events[e.N] != e.Fault && events[e.N] != "strike":
+				t.Fatalf("seed %d: %s of %s is named %q, event %d, but the FaultLog's event %d is %q", seed, e.What, e.Target, e.Fault, e.N, e.N, events[e.N])
+			default:
+				named[e.What+" "+e.Fault]++
+			}
+		}
 		for _, n := range names {
 			if !reflect.DeepEqual(got.down[n], want.down[n]) {
 				t.Fatalf("seed %d: %s's downtime %v, the log says %v", seed, n, got.down[n], want.down[n])
@@ -119,8 +180,13 @@ func TestTimelineIsFaithful(t *testing.T) {
 			}
 		}
 	}
-	if downs == 0 || pauses == 0 || oneWay == 0 || lost == 0 {
-		t.Fatalf("vacuous: %d downtimes, %d pauses, %d one-way cuts, %d losses recorded", downs, pauses, oneWay, lost)
+	if downs == 0 || pauses == 0 || oneWay == 0 || lost == 0 || own == 0 {
+		t.Fatalf("vacuous: %d downtimes, %d pauses, %d one-way cuts, %d losses, %d of the test's own recorded", downs, pauses, oneWay, lost, own)
+	}
+	for _, k := range []string{"down test.later-off", "down host.power-loss", "down process.kill", "down host.lose", "paused host.pause", "paused host.slow", "cut link.cut"} {
+		if named[k] == 0 {
+			t.Errorf("vacuous: no %s entry named by its fault (%v)", k, named)
+		}
 	}
 }
 
@@ -171,4 +237,14 @@ func fromLog(t *testing.T, log []string) (out struct{ down, pause, cut map[strin
 		}
 	}
 	return out
+}
+
+// isProperty reports whether the built-in named name is a property.
+func isProperty(name string) bool {
+	for _, f := range faults.All() {
+		if _, ok := f.(*fault.PropertyFault); ok && f.Name() == name {
+			return true
+		}
+	}
+	return false
 }

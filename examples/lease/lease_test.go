@@ -2,6 +2,7 @@ package lease_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,13 +25,15 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		var lastHolder string
 		var grantsInRecovery int
-		h.Machine("lock", func(w *dst.World) {
+		var grants []time.Duration // true times, since the run's start
+		lock := h.Machine("lock", func(w *dst.World) {
 			s := lease.NewServer(w, bugs)
 			s.OnGrant = func(client string) {
 				if client != lastHolder && lastHolder != "" {
 					h.Sometimes("lease handed over")
 				}
 				lastHolder = client
+				grants = append(grants, h.Elapsed())
 				if h.Phase() == dsttest.Recovery {
 					grantsInRecovery++
 				}
@@ -84,13 +87,33 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
+		// Bounded failover, during faults too: whenever the server and a
+		// client have been quiet together for FailoverBound, a grant came
+		// within FailoverBound of the quiet's start.
+		h.Final("a lease is granted when quiet", func(*dst.World) error {
+			start := h.World().Now().Add(-h.Elapsed())
+			for _, m := range machines {
+				for _, q := range h.Quiet(lock, m) {
+					from, to := q.From.Sub(start), q.To.Sub(start)
+					if to-from <= lease.FailoverBound {
+						continue
+					}
+					h.Sometimes("quiet window checked")
+					i, _ := slices.BinarySearch(grants, from)
+					if i == len(grants) || grants[i] > from+lease.FailoverBound {
+						return fmt.Errorf("lock and %s quiet from %v to %v, but no grant from %v to %v", m.Name(), from, to, from, from+lease.FailoverBound)
+					}
+				}
+			}
+			return nil
+		})
 		h.Final("the lease is granted once faults stop", func(*dst.World) error {
 			if grantsInRecovery == 0 {
 				return fmt.Errorf("no grant during the recovery phase")
 			}
 			return nil
 		})
-		h.Expect("lease handed over")
+		h.Expect("lease handed over", "quiet window checked")
 	}
 }
 
@@ -105,9 +128,11 @@ func optsFor(drift float64) dsttest.Options {
 	}
 }
 
-// Verifies: [one-holder], [lease-is-granted], [writes-are-fenced]
-// Fails if: two clients ever believe they hold the lease at once, or no
-// one gets it after faults stop.
+// Verifies: [one-holder], [lease-is-granted], [writes-are-fenced],
+// [lease-granted-when-quiet]
+// Fails if: two clients ever believe they hold the lease at once, no one
+// gets it after faults stop, or the server and a client are quiet for
+// FailoverBound with no grant (HolderGrace's plant shows it can fail).
 func TestLease(t *testing.T) {
 	for _, drift := range []float64{realistic, exaggerated} {
 		t.Run(fmt.Sprintf("drift=%g", drift), func(t *testing.T) {
@@ -129,6 +154,7 @@ func TestPlantedBugs(t *testing.T) {
 		"NoDriftMargin":  {lease.Bugs{NoDriftMargin: true}, exaggerated},
 		"AbsoluteExpiry": {lease.Bugs{AbsoluteExpiry: true}, realistic},
 		"NoFencing":      {lease.Bugs{NoFencing: true}, realistic},
+		"HolderGrace":    {lease.Bugs{HolderGrace: true}, realistic},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := optsFor(c.drift)
@@ -140,7 +166,7 @@ func TestPlantedBugs(t *testing.T) {
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}
-			if err := rep.Failed[0].Err.Error(); !strings.Contains(err, "all believe they hold it") && !strings.Contains(err, "stale holder's write") {
+			if err := rep.Failed[0].Err.Error(); !strings.Contains(err, "all believe they hold it") && !strings.Contains(err, "stale holder's write") && !strings.Contains(err, "no grant from") {
 				t.Fatalf("%s caught for the wrong reason: %v", name, err)
 			}
 			t.Logf("caught at seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)

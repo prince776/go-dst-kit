@@ -29,6 +29,11 @@
 //   - [writes-are-fenced] The store never accepts a token lower than one it
 //     already accepted, under pauses, crashes and partitions.
 //   - [lease-is-granted] Once faults stop, some client gets the lease.
+//   - [lease-granted-when-quiet] Whenever the server and a client have
+//     been quiet together (up, unpaused, the link between them neither
+//     cut nor slow: Harness.Quiet) for FailoverBound, the server granted
+//     the lease within FailoverBound of the quiet's start, during faults
+//     too.
 //
 // Depends on: dst
 //
@@ -52,6 +57,13 @@ import (
 
 // TTL is how long a lease lasts.
 const TTL = 200 * time.Millisecond
+
+// FailoverBound is how soon a client that can reach a working server gets
+// a lease granted (to it, or to a holder renewing): a lapsed lease runs
+// out (TTL), the client's retry comes (under TTL), and one request may
+// time out (TTL/4), plus a restarted server's wait (TTL) and room for a
+// lost connection or two.
+const FailoverBound = 5 * TTL
 
 // DefaultMaxDrift is the clock drift a Client tolerates unless told
 // otherwise: any machine's clock runs at a rate within 1% of true time.
@@ -81,6 +93,11 @@ type Bugs struct {
 	// a holder that paused (or whose write was delayed) past its lease
 	// overwrites the next holder's work.
 	NoFencing bool
+	// HolderGrace makes the server keep a lapsed lease for its last
+	// holder for ten more lease lengths, so a holder whose renewal was
+	// late can win it back: safe, but a holder that is gone (crashed, cut
+	// off) holds everyone else up for two seconds.
+	HolderGrace bool
 }
 
 // Server grants leases. Leases are in memory; the generation that makes
@@ -140,6 +157,9 @@ func (s *Server) handle(cmd, client string) string {
 		}
 		if s.holder != "" && s.holder != client && now.Before(s.until) {
 			return "denied"
+		}
+		if s.bugs.HolderGrace && s.holder != "" && s.holder != client && now.Before(s.until.Add(10*TTL)) {
+			return "denied" // kept for its last holder a while
 		}
 		s.holder, s.until = client, now.Add(TTL)
 		s.grants++

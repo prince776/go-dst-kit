@@ -29,12 +29,10 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 		h.Go(func(w *dst.World) {
 			for h.Phase() == dsttest.Faulty {
 				w.Sleep(5 * time.Millisecond)
-				crashed, cut := false, false
-				for _, m := range ms {
-					crashed = crashed || len(m.Downtime()) > 0
-					for _, o := range ms {
-						cut = cut || len(h.Cut(m.Name(), o.Name())) > 0
-					}
+				tl := h.Timeline()
+				crashed, cut := len(tl.Of(dsttest.Down)) > 0, false
+				for _, e := range tl.Of(dsttest.Cut) { // between the machines, not to the test's
+					cut = cut || !strings.HasPrefix(e.Target, "test>") && !strings.HasSuffix(e.Target, ">test")
 				}
 				if crashed && (!partitionToo || cut) {
 					h.Fail(errors.New("a machine crashed"))
@@ -115,7 +113,7 @@ func aNeverCrashes(h *dsttest.Harness) {
 		}
 	}
 	h.Final("a never crashed", func(w *dst.World) error {
-		if len(a.Downtime()) > 0 {
+		if len(h.Timeline().For(a.Name()).Of(dsttest.Down)) > 0 {
 			return errors.New("a crashed")
 		}
 		return nil

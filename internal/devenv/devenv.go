@@ -31,9 +31,11 @@ type Hooks struct {
 	// Spared reports whether a machine's disks inject no errors and no
 	// power loss (dsttest's NeverCrash), by the machine's name.
 	Spared func(machine string) bool
-	// PowerLoss is told when a disk loses power inside an I/O call, just
-	// before the machine crashes (for the runner's restart).
-	PowerLoss func(m *sched.Machine)
+	// PowerLoss is told when a disk would lose power inside an I/O call,
+	// with the per-call fault that last fired on that disk ("" none): false
+	// refuses it (a limit), else the machine crashes next (the runner
+	// restarts it).
+	PowerLoss func(m *sched.Machine, fault string) bool
 }
 
 type base struct {
@@ -44,6 +46,7 @@ type base struct {
 	spared bool   // a disk of a spared machine: no fault that AvoidsSpared
 	calls  map[*fault.CallFault]*envCall
 	props  map[string]*envProp
+	fired  string // the per-call fault that last fired (PowerLoss's cause)
 }
 
 type envCall struct {
@@ -117,6 +120,7 @@ func (b *base) Happens(f *fault.CallFault) bool {
 		return false
 	}
 	b.h.Faults.Fired(c.c)
+	b.fired = c.c.Name
 	return true
 }
 
@@ -172,10 +176,10 @@ func (e *Env) Self() device.Machine { return Machine{e.m} }
 func (e *Env) Mount() string        { return e.mount }
 
 // PowerLoss crashes the machine from the calling goroutine (which never
-// returns), after telling the runner.
+// returns), after telling the runner; it returns if the runner refuses.
 func (e *Env) PowerLoss() {
-	if e.h != nil && e.h.PowerLoss != nil {
-		e.h.PowerLoss(e.m)
+	if e.h != nil && e.h.PowerLoss != nil && !e.h.PowerLoss(e.m, e.fired) {
+		return
 	}
 	e.s.Crash(e.m)
 }

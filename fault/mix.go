@@ -87,10 +87,14 @@ type Limit struct {
 }
 
 // MaxDown keeps at most n hosts down at once: powered off, killed, lost
-// or frozen. An action that would take one more down is refused.
+// or frozen (machines; services aside in this version). An action that
+// would take one more down is refused (returns false), a power loss
+// inside a device's call included. The test's own actions aren't
+// limited, but count.
 func MaxDown(n int) Limit { return Limit{kind: 1, n: n} }
 
-// MaxCut keeps at most n links cut at once (each direction counts).
+// MaxCut keeps at most n links cut at once (each direction counts): a
+// Cut beyond it is refused, so a partition is then partial.
 func MaxCut(n int) Limit { return Limit{kind: 2, n: n} }
 
 // Cap bounds the named faults' Size (and a property's) by max.

@@ -43,7 +43,7 @@ func TestMassRestart(t *testing.T) {
 			h.Final("record downtime", func(*dst.World) error {
 				base := h.World().Now().Add(-h.sim.S.Now())
 				for _, m := range h.Machines() {
-					for _, i := range m.Downtime() {
+					for _, i := range h.Timeline().For(m.Name()).Of(Down).Intervals() {
 						s := span{from: i.From.Sub(base), open: i.To.IsZero()}
 						if !s.open {
 							s.to = i.To.Sub(base)

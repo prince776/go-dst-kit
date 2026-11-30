@@ -89,7 +89,7 @@ const (
 )
 
 // Span is an interval of true time since the run's start, To unset while
-// Open: when a disk was stalled, when a direction was cut.
+// Open: a Spell's.
 type Span struct {
 	From, To time.Duration
 	Open     bool
@@ -233,7 +233,9 @@ type Env interface {
 	// calls, on the calling goroutine, which never returns: power failing
 	// inside an I/O call. The runner restarts the machine later, as after
 	// any of its crashes. Every disk of the machine then gets
-	// Crash(PowerLoss), this one included.
+	// Crash(PowerLoss), this one included. A limit can refuse it
+	// (fault.MaxDown: another host is down): then it returns, and the call
+	// goes on as if the power had held.
 	PowerLoss()
 	// Mount is the directory of the machine's tree this disk holds ("" for
 	// the root disk): the names its FS methods get are under it.
@@ -275,13 +277,9 @@ type (
 	// until StopFaults.
 	Filler interface{ Fill() }
 	// Staller can stop answering: every call reaching it blocks for d
-	// from now (or until a later stall's end); a power loss ends it.
-	// Stalls is when it was stalled, overlapping stalls merged, the last
-	// Open while it lasts (Machine.DiskStalls reports them).
-	Staller interface {
-		Stall(d time.Duration)
-		Stalls() []Span
-	}
+	// from now (or until a later stall's end); a power loss ends it. It
+	// reports its stalls as Spells ("stalled"), for the timeline.
+	Staller interface{ Stall(d time.Duration) }
 	// Corrupter can corrupt data at rest, silently: ok is false if it
 	// holds nothing it could corrupt.
 	Corrupter interface {
@@ -335,14 +333,31 @@ type Network interface {
 // Heal and blocking the rest again.
 type Unblocker interface{ Unblock(from, to string) }
 
+// SpellReporter is a device (a disk, a network) that reports when it
+// misbehaved, for the runner's timeline (dsttest's Harness.Timeline and
+// Quiet): a stall, a full disk, a slow or lossy link. The runner records
+// what it does itself (power losses, kills, pauses, the blocks it makes,
+// and the time of every injection on a device); a device reports the
+// rest, from its own state, so a check can allow for it. A property that
+// only shapes what another fault leaves behind (a disk's directory order
+// at a power loss) is no spell.
+type SpellReporter interface{ Spells() []Spell }
+
+// A Spell is a stretch of time a device misbehaved: What it was
+// ("stalled", "full", "slow", "lossy", "udp-blocked", or a device's own
+// word), on what (Target: "" the device itself; for a network, the link
+// "a>b", or "" every link), because of which fault if the device knows
+// (Fault: a property it asked about; "" lets the runner name the
+// injection that started it at that moment), and when (Open while it
+// lasts).
+type Spell struct {
+	What, Target, Fault string
+	Span
+}
+
 // What the runner reports about a network, from the network itself when
-// it has these (h.Cut, h.Link); see each for what the runner reports
-// without.
+// it has these (h.Link); see each for what the runner reports without.
 type (
-	// CutReporter says when traffic from one machine to another was
-	// blocked, by Block or by the network's own doing. Without it, h.Cut
-	// reports the blocks the runner made (Block until Heal).
-	CutReporter interface{ Cuts(from, to string) []Span }
 	// LinkReporter describes the link from one machine to another, for
 	// checks with a bound on delay: its added latency (beyond the swarm's
 	// MinLatency and MeanLatency), its chance of losing a segment, whether

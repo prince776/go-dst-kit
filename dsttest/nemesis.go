@@ -66,19 +66,22 @@ func (h *Harness) nemesis(w *dst.World) {
 		h.Logf("nemesis: fault event %d at %v: %s", n, elapsed(), what)
 		return n, false
 	}
-	var undo func(name string, u fault.Undo)
-	undo = func(name string, u fault.Undo) {
+	// An Undo, and what it does next, act for the injection's cause.
+	var undo func(c cause, u fault.Undo)
+	undo = func(c cause, u fault.Undo) {
 		if u.Do == nil && u.Next == nil {
 			return
 		}
 		at := min(elapsed()+max(u.After, 0), phase)
 		plan(nemTurn{at: at, fn: func() {
+			h.cause = &c
+			defer func() { h.cause = nil }()
 			if u.Do != nil {
-				h.Logf("nemesis: %s ends", name)
+				h.Logf("nemesis: %s ends", c.fault)
 				u.Do()
 			}
 			if u.Next != nil {
-				undo(name, u.Next())
+				undo(c, u.Next())
 			}
 		}})
 	}
@@ -90,18 +93,32 @@ func (h *Harness) nemesis(w *dst.World) {
 		if drop || len(on) == 0 {
 			return false
 		}
-		h.acted, h.refused = false, false
+		c := cause{fault: f.name, n: h.faultsFired}
+		h.acted, h.refused, h.refusedBy, h.cause = false, false, "", &c
 		u := f.inj.Inject(on, r)
+		h.cause = nil
 		if h.refused && !h.acted {
-			h.Logf("nemesis: %s: nothing to do (skipped)", f.name)
+			if h.refusedBy != "" {
+				h.Logf("nemesis: %s: skipped (%s)", f.name, h.refusedBy)
+			} else {
+				h.Logf("nemesis: %s: nothing to do (skipped)", f.name)
+			}
 			return false
 		}
 		h.faultsDone = append(h.faultsDone, FaultEvent{N: h.faultsFired, Class: class, At: elapsed()})
+		in := injection{n: c.n, fault: f.name, at: s.Now()}
 		for _, t := range on {
 			h.noteHit(f.name, t)
+			in.targets = append(in.targets, t.Name())
+			if _, ok := t.(devT); ok {
+				h.cause = &c
+				h.tag(t.Name()) // what the device began now is this injection's (device.Spell)
+				h.cause = nil
+			}
 		}
+		h.injections = append(h.injections, in)
 		h.Sometimes(f.marker)
-		undo(f.name, u)
+		undo(c, u)
 		return true
 	}
 	stream := func(f *nemFault) *rand.Rand {
