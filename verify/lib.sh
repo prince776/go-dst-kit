@@ -108,7 +108,11 @@ bench() {
 	# CHUNK=i/n runs every n-th bug from the i-th (the baseline with chunk 1),
 	# so a long config splits into jobs under 15 minutes; ONLY=a,b runs those
 	# (into OUT-only-a), EXCEPT=a,b leaves those out.
-	python3 -I - "$cfg" "$dir/.verify.dstbench.json" "${CHUNK:-1/1}" "${ONLY:-}" "${EXCEPT:-}" <<-'PY'
+	# The trimmed config is named for this job's output: two jobs on one
+	# adopter at once must not share it.
+	local run_cfg
+	run_cfg=$dir/.verify-$(printf '%s' "$out${CHUNK:+-$CHUNK}${ONLY:+-$ONLY}" | cksum | cut -d' ' -f1).dstbench.json
+	python3 -I - "$cfg" "$run_cfg" "${CHUNK:-1/1}" "${ONLY:-}" "${EXCEPT:-}" <<-'PY'
 		import json, sys
 		cfg = json.load(open(sys.argv[1]))
 		i, n = map(int, sys.argv[3].split("/"))
@@ -123,7 +127,7 @@ bench() {
 	if [ -n "${ONLY:-}" ]; then out=$out-only-${ONLY%%,*}; fi
 	throttle
 	log "dstbench $(basename "$cfg") -seeds $seeds $*"
-	"$(dstbench_bin)" -config "$dir/.verify.dstbench.json" -seeds "$seeds" -first "${FIRST:-1}" -held-out -out "$out.json" "$@" >"$out.txt" 2>&1 || {
+	"$(dstbench_bin)" -config "$run_cfg" -seeds "$seeds" -first "${FIRST:-1}" -held-out -out "$out.json" "$@" >"$out.txt" 2>&1 || {
 		log "dstbench failed: $(tail -3 "$out.txt")"
 		return 1
 	}
