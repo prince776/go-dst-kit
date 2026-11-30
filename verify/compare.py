@@ -19,7 +19,8 @@ writes them) and flags, per row id:
   guided      runs to the find, averaged over the first seeds (a root not
               found counts as its budget), over twice the baseline's; or
               found from no root where the baseline found one
-  perf        a value over 1.25 times the baseline's (reported for review:
+  perf        a time over 1.25x the baseline's, a throughput under 1/1.25x,
+              or a production overhead (ns over std) 5ns higher (for review:
               timing is noisy)
 
 Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
@@ -166,7 +167,14 @@ def main():
             bv, nv = float(b[4]), float(n[4])
             r = nv / bv if bv else float("inf")
             line = f"{name}: {bv:g} -> {nv:g} {b[6]} ({r:.2f}x)"
-            if r > 1.25:
+            if ident.endswith(".overhead"):
+                # ns over std: near 0, so a ratio means nothing; flag 5ns more
+                bad = nv - bv > 5
+            elif "steps_per_s" in ident:
+                bad = nv < bv / 1.25  # throughput: lower is worse
+            else:
+                bad = r > 1.25
+            if bad:
                 flags.append(f"PERF        {line}")
             else:
                 notes.append(f"perf        {line}")

@@ -1,0 +1,9 @@
+baseline	wal.TestVerifyPlant	3000	0			
+plant	wal.NoFsync@TestVerifyPlant	3000	2929			first=1
+plant	wal.NoDirSync@TestVerifyPlant	3000	789			first=1
+plant	wal.NoTruncateTornTail@TestVerifyPlant	3000	201			first=12
+plant	wal.ChecksumDataOnly@TestVerifyPlant	3000	101			first=12
+plant	wal.NoRepairAfterError@TestVerifyPlant	3000	1510			first=2
+baseline	dedupe.TestVerifyPlant	3000	0			
+plant	dedupe.InMemorySeen@TestVerifyPlant	3000	188			first=20
+plant	dedupe.SeparateSeenFile@TestVerifyPlant	3000	952			first=2

@@ -1,0 +1,34 @@
+baseline	diskqueue.TestDSTConcurrentCrashes	300	0			
+baseline	diskqueue.TestDSTConcurrentNoFaults	300	0			
+baseline	diskqueue.TestDSTCrashes	300	0			
+baseline	diskqueue.TestDSTNoFaults	300	0			
+guided	diskqueue.reuse-file-after-read-error	1000			1:163	ran=163
+guided	diskqueue.reuse-file-after-read-error	1000			100001:99	ran=99
+guided	diskqueue.reuse-file-after-read-error	1000			200001:167	ran=167
+guided	diskqueue.reuse-file-without-metadata	1000			1:28	ran=28
+guided	diskqueue.reuse-file-without-metadata	1000			100001:113	ran=113
+guided	diskqueue.reuse-file-without-metadata	1000			200001:215	ran=215
+plant	diskqueue.close-without-fsync@TestDSTCrashes	300	43			first=32
+plant	diskqueue.read-past-rolled-file@TestDSTConcurrentNoFaults	300	152			first=4
+plant	diskqueue.read-past-rolled-file@TestDSTNoFaults	300	12			first=18
+plant	diskqueue.rename-without-dir-sync@TestDSTConcurrentCrashes	300	162			first=1
+plant	diskqueue.rename-without-dir-sync@TestDSTCrashes	300	143			first=1
+plant	diskqueue.reuse-file-after-read-error@TestDSTConcurrentCrashes	300	1			first=98
+plant	diskqueue.reuse-file-without-metadata@TestDSTCrashes	300	4			first=28
+regression	diskqueue.TestDiskQueue			pass		
+regression	diskqueue.TestDiskQueueCorruption			pass		
+regression	diskqueue.TestDiskQueueEmpty			pass		
+regression	diskqueue.TestDiskQueuePeek			pass		
+regression	diskqueue.TestDiskQueueResize			pass		
+regression	diskqueue.TestDiskQueueRoll			pass		
+regression	diskqueue.TestDiskQueueRollAsync			pass		
+regression	diskqueue.TestDiskQueueSyncAfterRead			pass		
+regression	diskqueue.TestDiskQueueTorture			pass		
+regression	diskqueue.TestDSTConcurrentCrashes			pass		
+regression	diskqueue.TestDSTConcurrentFixedPace			pass		
+regression	diskqueue.TestDSTConcurrentNoFaults			pass		
+regression	diskqueue.TestDSTCrashes			pass		
+regression	diskqueue.TestDSTNoFaults			pass		
+regression	diskqueue.TestDSTProducersPeekCrashes			pass		
+regression	diskqueue.TestDSTProducersPeekNoFaults			pass		
+regression	diskqueue.TestWriteRollReadEOF			pass		

@@ -2,7 +2,7 @@
 # cockroachdb/pebble (fork, branch dst), at its pinned commit, against the
 # go-dst-kit commit under test. All in the dstbugs build.
 #
-#   verify/pebble.sh COMMIT LABEL [plants] [guided] [regress]
+#   verify/pebble.sh COMMIT LABEL [plants] [guided] [rare] [regress]
 #
 # plants   the plants of cells/pebble.dstbench.json: W1's sweep (TestDSTW1;
 #          the corrupt plant TestDSTW1Corrupt) per plant, every known fix on
@@ -21,7 +21,7 @@
 source "$(dirname "$0")/lib.sh"
 COMMIT=$1 LABEL=$2
 shift 2
-PARTS=" ${*:-plants guided regress} "
+PARTS=" ${*:-plants guided rare regress} "
 want() { [[ $PARTS == *" $1 "* ]]; }
 
 KIT=$(kit_at "$COMMIT")
@@ -67,6 +67,19 @@ if want guided; then
 			'pebble.F34=^C13: \[?db' \
 			'pebble.F37=REMOTE-OBJ-CATALOG.*(does not exist|no such file)' \
 			'pebble.F38=^C13: \[?ckpt'
+	done
+fi
+
+# rare: the plants plain finds under 2% at the baseline, guided runs to the
+# first failure from §31's four first seeds, $BUDGET runs (1000).
+RARE=${RCELLS:-checkpoint-wal-unflushed,excise-ignores-efos}
+if want rare; then
+	for p in ${RARE//,/ }; do
+		rm -f "$OUT/raw/guided-rare-$p.rows"
+		for root in 801 4601 5601 7301; do
+			VERIFY_FIXES=known DSTBUG=$p GOFLAGS="-overlay=$OUT/raw/overlay.json" \
+				explore "$A" . dstbugs TestDSTW1 "${BUDGET:-1000}" $root "$OUT/raw/guided-rare-$p" "pebble.$p"
+		done
 	done
 fi
 

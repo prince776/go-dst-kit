@@ -1,0 +1,6 @@
+guided	memberlist.#312-mechanism	50			1:-	ran=50
+guided	memberlist.#312-mechanism	50			501:-	ran=50
+guided	memberlist.#312-mechanism	50			1001:-	ran=50
+guided	memberlist.N6-create(join flood)	20			1:-	runs=20
+guided	memberlist.N6-create(join flood)	20			1001:-	runs=20
+guided	memberlist.N6-create(join flood)	20			2001:7	runs=7

@@ -1,0 +1,66 @@
+[
+  {
+    "Bug": "compact-past-snapshot",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 25,
+    "Failures": 4,
+    "Rate": 0.16,
+    "Low": 0.06403347608577989,
+    "High": 0.34654013980238163,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.06180325,
+    "Reached": -1,
+    "FirstError": "invariant \"a leader commits only what a majority stores\" broken: n3 committed index 41 (term 3) stored by 2 of 5 voters of its configuration(s) since its last commit",
+    "Roots": 4,
+    "Signatures": 2,
+    "Wall": 5.588019417,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 3,
+        "On": 14,
+        "FailOff": 1,
+        "Off": 11
+      },
+      "servers forward to the leader": {
+        "FailOn": 4,
+        "On": 17,
+        "FailOff": 0,
+        "Off": 8
+      }
+    }
+  },
+  {
+    "Bug": "vote-twice",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 25,
+    "Failures": 13,
+    "Rate": 0.52,
+    "Low": 0.334982179531473,
+    "High": 0.6996899607103998,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.021552,
+    "Reached": -1,
+    "FirstError": "invariant \"one vote per term\" broken: n4 voted twice in term 2: for n4:7000 and for n1:7000",
+    "Roots": 13,
+    "Signatures": 1,
+    "Wall": 1.7838320410000001,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 7,
+        "On": 14,
+        "FailOff": 6,
+        "Off": 11
+      },
+      "servers forward to the leader": {
+        "FailOn": 9,
+        "On": 17,
+        "FailOff": 4,
+        "Off": 8
+      }
+    }
+  }
+]

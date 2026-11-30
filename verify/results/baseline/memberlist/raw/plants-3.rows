@@ -1,0 +1,9 @@
+plant	memberlist.suspect-self	200	154			first=1
+plant	memberlist.confirm-stops-timer	200	23			first=9
+plant	memberlist.meta-truncated	200	20			first=42
+plant	memberlist.join-on-suspect	200	142			first=1
+plant	memberlist.update-stale-inc	200	103			first=1
+plant	memberlist.merge-ignores-refusal	200	5			first=16
+plant	memberlist.keyring-keeps-removed	200	9			first=27
+plant	memberlist.fix-off:fix-fallback-deadline	200	150			first=1
+plant	memberlist.fix-off:fix-meta-fits-packet	200	0			first=0

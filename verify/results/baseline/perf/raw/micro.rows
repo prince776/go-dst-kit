@@ -1,0 +1,12 @@
+perf	micro.PingPong.real			298.15		ns/op
+perf	micro.PingPong.overhead			29.80		ns/op over std (268.35)
+perf	micro.VerifyChan.real			31.61		ns/op
+perf	micro.VerifyChan.overhead			0.59		ns/op over std (31.02)
+perf	micro.VerifyMutex.real			14.71		ns/op
+perf	micro.VerifyMutex.overhead			0.01		ns/op over std (16.11)
+perf	micro.VerifyNow.real			35.95		ns/op
+perf	micro.VerifyNow.overhead			0.01		ns/op over std (42.69)
+perf	micro.VerifyOpenFile.real			15740.00		ns/op
+perf	micro.VerifyOpenFile.overhead			0.01		ns/op over std (15856.50)
+perf	micro.VerifySleep.real			2.66		ns/op
+perf	micro.VerifySleep.overhead			0.57		ns/op over std (2.09)

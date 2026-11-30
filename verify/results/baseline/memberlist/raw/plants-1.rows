@@ -1,0 +1,11 @@
+baseline	memberlist.none	200	0			first=0
+plant	memberlist.pushpull-skips-new	200	86			first=1
+plant	memberlist.late-silent-suspicion	200	79			first=1
+plant	memberlist.suspicion-early	200	140			first=1
+plant	memberlist.pushpull-no-userstate	200	52			first=1
+plant	memberlist.ack-any-seq	200	74			first=3
+plant	memberlist.fallback-never	200	148			first=1
+plant	memberlist.fix-off:fix-node-state	200	174			first=1
+plant	memberlist.fix-off:fix-retry-self-inc	200	0			first=0
+plant	memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it	200	6			
+plant	memberlist.reach:C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	200	5			

@@ -1,0 +1,10 @@
+plant	raft.apply-entry-twice@TestDSTPhase3Sweep	300	104			first=1
+plant	raft.config-change-before-noop@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.lease-counts-nonvoters@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.readindex-without-barrier@TestDSTPhase3Sweep	300	17			first=7
+plant	raft.two-changes-in-flight@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:candidate-check-unless-ahead@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-fallback-needs-log@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:pipeline-close-on-abort@TestDSTPhase3Sweep	300	12			first=79
+plant	raft.fix-off:snapshot-dir-synced@TestDSTPhase3Sweep	300	16			first=1
+plant	raft.fix-off:snapshot-read-error-fails@TestDSTPhase3Sweep	300	0			first=0

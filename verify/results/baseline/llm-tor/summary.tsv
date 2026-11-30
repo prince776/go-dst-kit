@@ -1,0 +1,38 @@
+baseline	llmtor.TestDSTCrashesMidRequest	300	0			
+baseline	llmtor.TestDSTEverything	300	0			
+baseline	llmtor.TestDSTNoFaults	300	0			
+baseline	llmtor.TestDSTRedelivery	300	0			
+baseline	llmtor.TestDSTServiceFaults	300	0			
+guided	llmtor.moderation-chunks-cut	1000			1:-	ran=1000
+guided	llmtor.moderation-chunks-cut	1000			100001:85	ran=85
+guided	llmtor.moderation-chunks-cut	1000			200001:422	ran=422
+guided	llmtor.token-spent-after-answer	1000			1:79	ran=79
+guided	llmtor.token-spent-after-answer	1000			100001:19	ran=19
+guided	llmtor.token-spent-after-answer	1000			200001:97	ran=97
+plant	llmtor.hash-covers-abuse-tokens@TestDSTServiceFaults	300	34			first=22
+plant	llmtor.issuance-retry-charged@TestDSTEverything	300	91			first=2
+plant	llmtor.issuance-retry-charged@TestDSTServiceFaults	300	143			first=1
+plant	llmtor.lost-update@TestDSTCrashesMidRequest	300	237			first=1
+plant	llmtor.lost-update@TestDSTEverything	300	19			first=27
+plant	llmtor.moderation-chunks-cut@TestDSTNoFaults	300	0			first=0
+plant	llmtor.prompt-not-hashed@TestDSTEverything	300	107			first=2
+plant	llmtor.prompt-not-hashed@TestDSTNoFaults	300	143			first=2
+plant	llmtor.provider-error-saved@TestDSTEverything	300	69			first=6
+plant	llmtor.provider-error-saved@TestDSTServiceFaults	300	133			first=1
+plant	llmtor.rotation-blind-write@TestDSTCrashesMidRequest	300	43			first=1
+plant	llmtor.token-spent-after-answer@TestDSTServiceFaults	300	8			first=58
+plant	llmtor.webhook-not-idempotent@TestDSTEverything	300	197			first=1
+plant	llmtor.webhook-not-idempotent@TestDSTRedelivery	300	242			first=1
+regression	llmtor.TestDSTCrashes			pass		
+regression	llmtor.TestDSTCrashesMidRequest			pass		
+regression	llmtor.TestDSTEverything			pass		
+regression	llmtor.TestDSTFixedWorkload			pass		
+regression	llmtor.TestDSTNoFaults			pass		
+regression	llmtor.TestDSTRedelivery			pass		
+regression	llmtor.TestDSTServiceFaults			pass		
+regression	llmtor.TestIssuanceRetryAfterRestart			pass		
+regression	llmtor.TestLaw_IssuanceRecordNamesNoUser			pass		
+regression	llmtor.TestLaw_IssuanceSpendsOne			pass		
+regression	llmtor.TestLaw_IssuedTokenRedeemable			pass		
+regression	llmtor.TestLaw_RepeatNotChargedTwice			pass		
+regression	llmtor.TestLaw_RetryCacheIsPerUser			pass		

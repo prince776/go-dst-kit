@@ -1,0 +1,10 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+suspect-self	200	154	1	C2=154	0	12s	
+confirm-stops-timer	200	23	9	C5=11; C6=11; other: workload goroutines too slow (finished only after =1	0	1m13s	
+meta-truncated	200	20	42	C19=1; C5=19	0	1m27s	push-pull handlers at one node reached 16
+join-on-suspect	200	142	1	C9=142	0	26s	
+update-stale-inc	200	103	1	C13=103	0	1m25s	
+merge-ignores-refusal	200	5	16	C19=1; C5=4	0	2m17s	push-pull handlers at one node reached 16
+keyring-keeps-removed	200	9	27	C22=9	0	1m59s	push-pull handlers at one node reached 16
+fix-off:fix-fallback-deadline	200	150	1	C17=150	0	33s	
+fix-off:fix-meta-fits-packet	200	0	0		0	1m25s	push-pull handlers at one node reached 16

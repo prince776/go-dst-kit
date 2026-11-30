@@ -1,0 +1,31 @@
+baseline	rosedb-guided.TestDSTGuidedBaseline	100	0			
+baseline	rosedb.TestDSTContractFixed	20	0			
+baseline	rosedb.TestDSTCrashesFixed	20	2			
+baseline	rosedb.TestDSTKillsFixed	20	2			
+guided	rosedb-guided.torn-first-chunk-kept	200			1:-	no RESULT line
+guided	rosedb-guided.torn-first-chunk-kept	200			4001:32	ran=32 via=""
+guided	rosedb-guided.torn-first-chunk-kept	200			8001:-	no RESULT line
+plant	rosedb-guided.install-last-not-idempotent	100	0			
+plant	rosedb-guided.merge-hint-unsynced-multiseg	100	0			
+plant	rosedb-guided.merged-next-segment-skipped	100	0			
+plant	rosedb-guided.rotate-sync-deferred	100	1			
+plant	rosedb-guided.torn-first-chunk-kept	100	0			
+plant	rosedb-guided.unfix:merge-syncs-newer-writes	100	0			
+plant	rosedb.get-truncates	20	20			
+plant	rosedb.skip-commit-sync	20	10			
+regression	rosedb-guided.TestScriptedDataDirSynced			pass		
+regression	rosedb-guided.TestScriptedHintUnsynced			pass		
+regression	rosedb-guided.TestScriptedInstallInterrupted			pass		
+regression	rosedb-guided.TestScriptedMergeInstallOrdered			pass		
+regression	rosedb-guided.TestScriptedMergeSupersededUnsynced			pass		
+regression	rosedb-guided.TestScriptedNextSegment			pass		
+regression	rosedb-guided.TestScriptedRotateSyncDeferred			pass		
+regression	rosedb-guided.TestScriptedTornFirstChunk			pass		
+regression	rosedb.TestBytesPerSync			pass		
+regression	rosedb.TestCloseDuringMerge			pass		
+regression	rosedb.TestIteratorDuringMerge			pass		
+regression	rosedb.TestKeyBufferAliasing			pass		
+regression	rosedb.TestMergeOutputDurable			pass		
+regression	rosedb.TestNewSegmentDirSync			pass		
+regression	rosedb.TestTornTailOpens			fail		
+regression	rosedb.TestUnfinishedMergeHint			pass		

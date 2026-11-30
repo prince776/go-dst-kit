@@ -4,7 +4,7 @@
 # the dstbugs build (the untagged test build is broken since 71efdd9 and
 # isn't used: DST.md runs everything tagged).
 #
-#   verify/memberlist.sh COMMIT LABEL [plants] [guided] [regress]
+#   verify/memberlist.sh COMMIT LABEL [plants] [guided] [rare] [regress]
 #
 # plants   baseline v2's combined sweep through its own cell runner
 #          (TestDSTCombined, DST_COMBINED_NOSTOP: the whole budget): each of
@@ -20,7 +20,7 @@
 source "$(dirname "$0")/lib.sh"
 COMMIT=$1 LABEL=$2
 shift 2
-PARTS=" ${*:-plants guided regress} "
+PARTS=" ${*:-plants guided rare regress} "
 want() { [[ $PARTS == *" $1 "* ]]; }
 
 KIT=$(kit_at "$COMMIT")
@@ -77,6 +77,25 @@ if want guided; then
 			DST_JOINFLOOD_FIRST=$root DST_JOINFLOOD_EXTRA=upstream-meta-fits-packet \
 			go test -tags dstbugs -count=1 -timeout 60m -run '^TestDSTJoinFlood$' -v . >"$t" 2>&1 || true)
 		awk -v root=$root -v b=${BUDGET_N6:-200} '/ run [0-9]+(\/|:)/ && !found { n++ } /FAILED / && !found { found = n } END { printf "guided\tmemberlist.N6-create(join flood)\t%s\t\t\t%s:%s\truns=%d\n", b, root, found ? found : "-", n }' "$t" >"$OUT/raw/guided-n6-$root.rows"
+	done
+fi
+
+# rare: the cells plain finds under 2% at the baseline, guided runs to the
+# first find with memberlist's own runner (TestDSTGuided, guided arm), from
+# 3 first seeds, $BUDGET runs (1000). RCELLS=a,b runs those.
+RARE=${RCELLS:-fix-off:fix-meta-fits-packet,fix-off:fix-random-seq,fix-off:fix-retry-self-inc,fix-off:fix-user-msg-target,merge-ignores-dead-self}
+if want rare; then
+	for cell in ${RARE//,/ }; do
+		rows=$OUT/raw/guided-rare-${cell//:/_}.rows
+		rm -f "$rows"
+		for root in 1 1001 2001; do
+			t=$OUT/raw/guided-rare-${cell//:/_}-$root.txt
+			throttle
+			log "memberlist guided $cell from $root, up to ${BUDGET:-1000} runs"
+			(cd "$A" && DST_GUIDED_CELLS=$cell DST_GUIDED_FIRSTS=$root DST_GUIDED_ARMS=guided DST_GUIDED_RUNS=${BUDGET:-1000} \
+				go test -tags dstbugs -count=1 -v -timeout 30m -run '^TestDSTGuided$' . >"$t" 2>&1 || true)
+			awk -v c="$cell" -v root=$root -v b=${BUDGET:-1000} '/find at run [0-9]+/ && !f { match($0, /find at run [0-9]+/); f = substr($0, RSTART + 12, RLENGTH - 12) } / runs \([0-9]+ forks/ { match($0, /: [0-9]+ runs/); n = substr($0, RSTART + 2, RLENGTH - 7) } END { printf "guided\tmemberlist.%s\t%s\t\t\t%s:%s\tran=%s\n", c, b, root, f ? f : "-", n }' "$t" >>"$rows"
+		done
 	done
 fi
 

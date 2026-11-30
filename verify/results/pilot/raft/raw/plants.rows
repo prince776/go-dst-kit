@@ -1,0 +1,2 @@
+plant	raft.compact-past-snapshot@TestDSTPhase3Sweep	25	4			first=1
+plant	raft.vote-twice@TestDSTPhase3Sweep	25	13			first=1

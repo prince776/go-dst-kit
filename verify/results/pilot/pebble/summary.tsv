@@ -1,0 +1,50 @@
+guided	pebble.F34	50			4601:-	ran=50
+guided	pebble.F34	50			5601:-	ran=50
+guided	pebble.F34	50			7301:-	ran=50
+guided	pebble.F34	50			801:-	ran=50
+guided	pebble.F37	50			4601:-	ran=50
+guided	pebble.F37	50			5601:-	ran=50
+guided	pebble.F37	50			7301:-	ran=50
+guided	pebble.F37	50			801:-	ran=50
+guided	pebble.F38	50			4601:-	ran=50
+guided	pebble.F38	50			5601:-	ran=50
+guided	pebble.F38	50			7301:-	ran=50
+guided	pebble.F38	50			801:-	ran=50
+plant	pebble.checkpoint-wal-unflushed@TestDSTW1	25	0			first=0 excluded=0
+plant	pebble.wal-sync-noop@TestDSTW1	25	18			first=1 excluded=0
+regression	pebble.TestBlobRewriteOfCorruptFileIsReported			on=fail off=fail		
+regression	pebble.TestCatalogCheckpointMarkerErrorLeaksNoFile			on=pass off=fail		
+regression	pebble.TestCatalogMarkerErrorKeepsTheDBOpenable			on=pass off=fail		
+regression	pebble.TestCatalogWriteErrorWritesNoDuplicate			on=pass off=pass		
+regression	pebble.TestCheckpointAfterFailedOpen			on=pass off=fail		
+regression	pebble.TestCheckpointCatalogSurvivesReopens			on=pass off=fail		
+regression	pebble.TestCheckpointOfWALDirOpens			on=pass off=fail		
+regression	pebble.TestCheckpointUnderWALFailoverHoldsAPrefix			on=pass off=fail		
+regression	pebble.TestCloseWithFailedManifestCloseLeaksNoFile			on=pass off=fail		
+regression	pebble.TestCompactionElidingSingleDeleteReturnsReadError			on=pass off=fail		
+regression	pebble.TestCompactionKeepsDataOnReadError			on=pass off=fail		
+regression	pebble.TestEFOSGetReportsValueError			on=pass off=fail		
+regression	pebble.TestEFOSWaitHonorsContext			on=pass off=fail		
+regression	pebble.TestExciseKeepsDataOnReadError			on=pass off=fail		
+regression	pebble.TestExciseKeepsReferencedValueSizeBelowValueSize			on=pass off=fail		
+regression	pebble.TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize			on=fail off=fail		
+regression	pebble.TestFailedCatalogLoadLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedCheckpointLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedCheckpointMarkerLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedFailoverOpenLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedFlushLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedOpenClosesFailoverWAL			on=pass off=fail		
+regression	pebble.TestFailoverRecoversAfterBothDirsFail			on=pass off=fail		
+regression	pebble.TestIngestAndExciseIsAtomicToReaders			on=pass off=fail		
+regression	pebble.TestManifestCorruptionIsReported			on=pass off=fail		
+regression	pebble.TestManifestTornTailStillOpens			on=pass off=pass		
+regression	pebble.TestMarkerMoveKeepsAMarker			on=pass off=fail		
+regression	pebble.TestMarkerRemoveObsoleteKeepsAMarker			on=pass off=fail		
+regression	pebble.TestOpenAfterFailedManifestSyncLosesNothing			on=pass off=fail		
+regression	pebble.TestOpenDoesNotBuildOnAnUnsyncedManifest			on=pass off=fail		
+regression	pebble.TestOpenErrorWaitsForCompactions			on=pass off=fail		
+regression	pebble.TestRecordQueuePushKeepsItsEntry			on=pass off=fail		
+regression	pebble.TestTableStatsFinishWithCorruptBlobFile			on=pass off=fail		
+regression	pebble.TestWALCorruptionInLastBlockIsReported			on=pass off=fail		
+regression	pebble.TestWALTornTailStillOpens			on=pass off=pass		
+regression	pebble.TestZombieMemtablesNeverNegative			on=pass off=fail		

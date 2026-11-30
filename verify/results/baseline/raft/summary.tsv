@@ -1,0 +1,58 @@
+baseline	raft.TestDSTPhase3Sweep	300	0			
+guided	raft.fix-off:removed-voter-campaigns	1000			1:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			13001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			5001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			13001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			9001:-	ran=1000
+plant	raft.accept-stale-leader@TestDSTPhase3Sweep	300	27			first=7
+plant	raft.apply-entry-twice@TestDSTPhase3Sweep	300	104			first=1
+plant	raft.commit-previous-term@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.compact-past-snapshot@TestDSTPhase3Sweep	300	33			first=1
+plant	raft.config-change-before-noop@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:bootstrap-log-first@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:candidate-check-unless-ahead@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:config-only-if-stored@TestDSTPhase3Sweep	300	1			first=147
+plant	raft.fix-off:heartbeat-on-main-thread@TestDSTPhase3Sweep	300	10			first=37
+plant	raft.fix-off:pipeline-close-on-abort@TestDSTPhase3Sweep	300	12			first=79
+plant	raft.fix-off:removed-voter-campaigns@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-boundary-fix@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-dir-synced@TestDSTPhase3Sweep	300	16			first=1
+plant	raft.fix-off:snapshot-fallback-needs-log@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-index-only-advances@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-install-rule7@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:snapshot-read-error-fails@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:transfer-send-stoppable@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:truncate-sets-last-log@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.follower-ignores-commit@TestDSTPhase3Sweep	300	270			first=1
+plant	raft.forget-term-on-restart@TestDSTPhase3Sweep	300	232			first=1
+plant	raft.lease-counts-nonvoters@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.nonvoter-can-lead@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.quorum-off-by-one@TestDSTPhase3Sweep	300	111			first=7
+plant	raft.readindex-without-barrier@TestDSTPhase3Sweep	300	17			first=7
+plant	raft.skip-prev-log-term@TestDSTPhase3Sweep	300	2			first=74
+plant	raft.transfer-flag-sticks@TestDSTPhase3Sweep	300	51			first=8
+plant	raft.two-changes-in-flight@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.vote-ignores-log@TestDSTPhase3Sweep	300	29			first=28
+plant	raft.vote-twice@TestDSTPhase3Sweep	300	105			first=1
+regression	raft.TestBootstrapCrash			pass		
+regression	raft.TestDSTCatchesEntryAppliedTwice			pass		
+regression	raft.TestDSTCatchesNaiveReadIndex			pass		
+regression	raft.TestDSTCatchesUnsyncedStore			pass		
+regression	raft.TestDSTChecksCatchBugs			pass		
+regression	raft.TestDSTLogStoreContract			pass		
+regression	raft.TestDSTManualRecovery			pass		
+regression	raft.TestDSTPlants			pass		
+regression	raft.TestDSTQuorumOffByOneScripted			pass		
+regression	raft.TestDSTSnapshotStoreContract			fail		
+regression	raft.TestDSTStaleConfigStall			pass		
+regression	raft.TestFailedConfigWrite			pass		
+regression	raft.TestFileSS_UnreadableMetaIsNotMissing			pass		
+regression	raft.TestRaft_FailedAppendAfterTruncationKeepsLastLogStored			pass		
+regression	raft.TestRaft_LocalSnapshotDoesNotRewindInstalledOne			pass		
+regression	raft.TestRaft_RemovedVoterWithNewestLogLetsClusterElect			pass		
+regression	raft.TestRemovedServerCampaigns			pass		
+regression	raft.TestSnapshotBoundaryScripted			pass		
+regression	raft.TestSnapshotFallbackGap			pass		

@@ -1,0 +1,4 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+none	25	0	0		0	9s	push-pull handlers at one node reached 16; scenario: large
+alive-equal-inc	25	24	1	C1=24	0	4s	
+merge-ignores-dead-self	25	0	0		0	13s	push-pull handlers at one node reached 16

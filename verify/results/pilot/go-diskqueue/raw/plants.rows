@@ -1,0 +1,11 @@
+baseline	diskqueue.TestDSTNoFaults	30	0			
+baseline	diskqueue.TestDSTCrashes	30	0			
+baseline	diskqueue.TestDSTConcurrentNoFaults	30	0			
+baseline	diskqueue.TestDSTConcurrentCrashes	30	0			
+plant	diskqueue.rename-without-dir-sync@TestDSTCrashes	30	11			first=1
+plant	diskqueue.rename-without-dir-sync@TestDSTConcurrentCrashes	30	14			first=1
+plant	diskqueue.close-without-fsync@TestDSTCrashes	30	0			first=0
+plant	diskqueue.reuse-file-without-metadata@TestDSTCrashes	30	1			first=28
+plant	diskqueue.read-past-rolled-file@TestDSTNoFaults	30	1			first=18
+plant	diskqueue.read-past-rolled-file@TestDSTConcurrentNoFaults	30	15			first=4
+plant	diskqueue.reuse-file-after-read-error@TestDSTConcurrentCrashes	30	0			first=0

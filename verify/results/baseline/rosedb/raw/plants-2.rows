@@ -1,0 +1,6 @@
+plant	rosedb.index-without-batch-end	100	18			
+plant	rosedb.buffer-until-sync	100	28			
+plant	rosedb.stale-index-update	100	97			
+plant	rosedb.scan-skips-first	100	36			
+plant	rosedb.reopen-skips-active-segment	100	88			
+plant	rosedb.without-truncate-torn-tail	100	49			

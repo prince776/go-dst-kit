@@ -1,0 +1,6 @@
+plant	rosedb-guided.install-last-not-idempotent	100	0			
+plant	rosedb-guided.rotate-sync-deferred	100	1			
+plant	rosedb-guided.merged-next-segment-skipped	100	0			
+plant	rosedb-guided.torn-first-chunk-kept	100	0			
+plant	rosedb-guided.merge-hint-unsynced-multiseg	100	0			
+plant	rosedb-guided.unfix:merge-syncs-newer-writes	100	0			

@@ -1,0 +1,37 @@
+baseline	blobfs.TestVerifyPlant	50	0			
+baseline	dedupe.TestVerifyPlant	50	0			
+baseline	gcounter.TestVerifyPlant	50	0			
+baseline	heartbeat.TestVerifyPlant	50	0			
+baseline	lease.TestVerifyPlant	50	0			
+baseline	objstore.TestVerifyPlant	50	0			
+baseline	twophase.TestVerifyPlant	50	0			
+baseline	wal.TestVerifyPlant	50	0			
+baseline	workerpool.TestVerifyPlant	50	0			
+plant	blobfs.SwallowUploadError@TestVerifyPlant	50	0			first=0
+plant	dedupe.InMemorySeen@TestVerifyPlant	50	4			first=20
+plant	dedupe.SeparateSeenFile@TestVerifyPlant	50	15			first=2
+plant	gcounter.MergeSum@TestVerifyPlant	50	50			first=1
+plant	gcounter.NoFsyncBeforeRename@TestVerifyPlant	50	8			first=1
+plant	heartbeat.LearnsMembers@TestVerifyPlant	50	5			first=1
+plant	heartbeat.NoIncarnation@TestVerifyPlant	50	12			first=5
+plant	heartbeat.NoSeq@TestVerifyPlant	50	1			first=4
+plant	lease.AbsoluteExpiry@TestVerifyPlant	50	1			first=26
+plant	lease.ClockFromReply@TestVerifyPlant	50	0			first=0
+plant	lease.NoDriftMargin@TestVerifyPlant	50	0			first=0
+plant	lease.NoFencing@TestVerifyPlant	50	1			first=14
+plant	lease.NoStepDown@TestVerifyPlant	50	20			first=1
+plant	lease.ServerForgets@TestVerifyPlant	50	2			first=27
+plant	objstore.BlindRetry@TestVerifyPlant	50	29			first=1
+plant	objstore.NoConditional@TestVerifyPlant	50	50			first=1
+plant	objstore.TimeoutAsFailure@TestVerifyPlant	50	28			first=1
+plant	twophase.DecideAlone@TestVerifyPlant	50	3			first=20
+plant	twophase.NoPrepareLog@TestVerifyPlant	50	7			first=1
+plant	twophase.SendBeforeLog@TestVerifyPlant	50	1			first=33
+plant	wal.ChecksumDataOnly@TestVerifyPlant	50	2			first=12
+plant	wal.NoDirSync@TestVerifyPlant	50	12			first=1
+plant	wal.NoFsync@TestVerifyPlant	50	47			first=1
+plant	wal.NoRepairAfterError@TestVerifyPlant	50	30			first=2
+plant	wal.NoTruncateTornTail@TestVerifyPlant	50	5			first=12
+plant	workerpool.AddInWorker@TestVerifyPlant	50	33			first=1
+plant	workerpool.CloseEarly@TestVerifyPlant	50	50			first=1
+plant	workerpool.ReturnOnError@TestVerifyPlant	50	46			first=1

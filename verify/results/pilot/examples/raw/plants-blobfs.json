@@ -1,0 +1,40 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestVerifyPlant",
+    "Seeds": 50,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 0,
+    "High": 0.07135003417431873,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 1.083656875,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "SwallowUploadError",
+    "Test": "TestVerifyPlant",
+    "Seeds": 50,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 0,
+    "High": 0.07135003417431873,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 2.234966833,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  }
+]

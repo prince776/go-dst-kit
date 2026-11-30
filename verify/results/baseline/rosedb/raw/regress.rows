@@ -1,0 +1,8 @@
+regression	rosedb.TestBytesPerSync			pass		
+regression	rosedb.TestCloseDuringMerge			pass		
+regression	rosedb.TestIteratorDuringMerge			pass		
+regression	rosedb.TestKeyBufferAliasing			pass		
+regression	rosedb.TestMergeOutputDurable			pass		
+regression	rosedb.TestNewSegmentDirSync			pass		
+regression	rosedb.TestTornTailOpens			fail		
+regression	rosedb.TestUnfinishedMergeHint			pass		

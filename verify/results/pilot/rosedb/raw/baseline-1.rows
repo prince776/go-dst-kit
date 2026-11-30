@@ -1,0 +1,3 @@
+baseline	rosedb.TestDSTContractFixed	20	0			
+baseline	rosedb.TestDSTCrashesFixed	20	2			
+baseline	rosedb.TestDSTKillsFixed	20	2			

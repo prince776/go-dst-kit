@@ -1,0 +1,6 @@
+perf	sim.raft.steps_per_s	40		354943		simulated steps per second of wall, one seed at a time
+perf	sim.raft.ms_per_seed	40		106.3		ms of wall per seed
+perf	sim.pebble.steps_per_s	20		225395		simulated steps per second of wall, one seed at a time
+perf	sim.pebble.ms_per_seed	20		71.4		ms of wall per seed
+perf	sim.rosedb-guided.steps_per_s	100		458204		simulated steps per second of wall, one seed at a time
+perf	sim.rosedb-guided.ms_per_seed	100		93.3		ms of wall per seed

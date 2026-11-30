@@ -1,0 +1,322 @@
+[
+  {
+    "Bug": "apply-entry-twice",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 104,
+    "Rate": 0.3466666666666667,
+    "Low": 0.29505763866563084,
+    "High": 0.40215301320034147,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.057606875,
+    "Reached": -1,
+    "FirstError": "the FSM was given log index 50 after 50: an entry applied twice or out of order",
+    "Roots": 104,
+    "Signatures": 1,
+    "Wall": 6.479065,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 48,
+        "On": 133,
+        "FailOff": 56,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 56,
+        "On": 157,
+        "FailOff": 48,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "config-change-before-noop",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.28062825,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "lease-counts-nonvoters",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.325394792,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "readindex-without-barrier",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 17,
+    "Rate": 0.056666666666666664,
+    "Low": 0.03567717591318777,
+    "High": 0.08886666535147117,
+    "FirstFailure": 7,
+    "CPUToFirst": 0.716695584,
+    "Reached": -1,
+    "FirstError": "final check \"the clients' history is linearizable\" failed: not linearizable (partition \"a\"):",
+    "Roots": 17,
+    "Signatures": 1,
+    "Wall": 11.123311708,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 12,
+        "On": 133,
+        "FailOff": 5,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 9,
+        "On": 157,
+        "FailOff": 8,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "two-changes-in-flight",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.415635625,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:candidate-check-unless-ahead",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.321223542,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-fallback-needs-log",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.245300834,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:pipeline-close-on-abort",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 12,
+    "Rate": 0.04,
+    "Low": 0.02302709213793877,
+    "High": 0.06860486345997804,
+    "FirstFailure": 79,
+    "CPUToFirst": 7.453357251,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 15.24s after the faults ended, [n3] haven't applied the leader's commit index 422:",
+    "Roots": 12,
+    "Signatures": 3,
+    "Wall": 29.925768542,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 4,
+        "On": 133,
+        "FailOff": 8,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 8,
+        "On": 157,
+        "FailOff": 4,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-dir-synced",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 16,
+    "Rate": 0.05333333333333334,
+    "Low": 0.03309162538404202,
+    "High": 0.08486983874726851,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.076335625,
+    "Reached": -1,
+    "FirstError": "start raft: the log starts at 69, past the restored snapshot's index 0: a later snapshot couldn't be read",
+    "Roots": 16,
+    "Signatures": 6,
+    "Wall": 10.43580425,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 10,
+        "On": 133,
+        "FailOff": 6,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 5,
+        "On": 157,
+        "FailOff": 11,
+        "Off": 143
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-read-error-fails",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 9.05717875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 133,
+        "FailOff": 0,
+        "Off": 167
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 157,
+        "FailOff": 0,
+        "Off": 143
+      }
+    }
+  }
+]

@@ -1,0 +1,11 @@
+baseline	raft.TestDSTPhase3Sweep	300	0			
+plant	raft.accept-stale-leader@TestDSTPhase3Sweep	300	27			first=7
+plant	raft.compact-past-snapshot@TestDSTPhase3Sweep	300	33			first=1
+plant	raft.forget-term-on-restart@TestDSTPhase3Sweep	300	232			first=1
+plant	raft.quorum-off-by-one@TestDSTPhase3Sweep	300	111			first=7
+plant	raft.transfer-flag-sticks@TestDSTPhase3Sweep	300	51			first=8
+plant	raft.vote-twice@TestDSTPhase3Sweep	300	105			first=1
+plant	raft.fix-off:snapshot-boundary-fix@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:transfer-send-stoppable@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.fix-off:config-only-if-stored@TestDSTPhase3Sweep	300	1			first=147
+plant	raft.fix-off:removed-voter-campaigns@TestDSTPhase3Sweep	300	0			first=0
