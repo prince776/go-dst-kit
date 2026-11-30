@@ -2,10 +2,12 @@
 # The lean check for a stage (about an hour of machine time): plant rates
 # only, no guided runs unless a rate cell flags.
 #
-#   REF_RAFT=... REF_MEMBERLIST=... verify/lean.sh KIT LABEL
+#   REF_RAFT=... REF_MEMBERLIST=... REF_PEBBLE=... verify/lean.sh KIT LABEL
 #
 # Two streams: examples then memberlist's chunks; the fault-count diagnostic
-# then raft's chunks. Then raft's no-bug failing seeds (with 369) measured on
+# then raft's chunks, then pebble's corrupt-mode cell (the one that guards
+# disk.corrupt: wal-ignore-sync-offset@TestDSTW1Corrupt at 1500 seeds, into
+# LABEL-pebble, against the baseline's own 1500-seed run). Then raft's no-bug failing seeds (with 369) measured on
 # both sides for the exclusion, and the compare against the baseline.
 source "$(dirname "$0")/lib.sh"
 KITC=$1 LABEL=$2
@@ -23,6 +25,7 @@ mkdir -p "$V/results/$LABEL"
 		VERIFY_DIAG_OUT=$V/results/$LABEL/diag "$V/diag/run-new.sh" "$KIT" "$RAFT" "raft-phase3"
 		python3 "$V/diag/analyze.py" "$V/results/stage1-diag/raft-phase3-ae764e5.tsv" "$V/results/$LABEL/diag/raft-phase3.tsv" >"$V/results/$LABEL/diag/summary.txt"
 		$V/all.sh "$KITC" "$LABEL" raft-1 raft-2 raft-3 raft-4 raft-compact
+		ONLY=wal-ignore-sync-offset SEEDS=1500 "$V/pebble.sh" "$KITC" "$LABEL-pebble" plants
 	) >"$V/results/$LABEL/stream-a.log" 2>&1 &
 	wait
 	new=$(python3 -I - "$V/results/$LABEL/raft/raw" <<-'PY'
@@ -45,5 +48,7 @@ mkdir -p "$V/results/$LABEL"
 		"$V/exclude.sh" "$KITC" "$LABEL" raft "$s"
 	done
 	python3 "$V/compare.py" --common "$V/results/baseline" "$V/results/$LABEL" examples raft memberlist >"$V/results/$LABEL/compare.txt"
+	echo "--- pebble's corrupt-mode cell, 1500 seeds, against the baseline's (results/recheck-pebble-base)" >>"$V/results/$LABEL/compare.txt"
+	python3 "$V/compare.py" --common "$V/results/recheck-pebble-base" "$V/results/$LABEL-pebble" pebble >>"$V/results/$LABEL/compare.txt"
 	echo "LEAN-DONE $(date +%T)"
 } >>"$L" 2>&1
