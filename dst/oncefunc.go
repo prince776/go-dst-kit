@@ -7,6 +7,7 @@ package dst
 // algorithm over a dst.Once, so a function made outside a simulation
 // (a package-level variable) works inside one.
 func OnceFunc(f func()) func() {
+	nilFunc(f == nil, "OnceFunc")
 	d := struct {
 		f     func()
 		once  Once
@@ -33,6 +34,7 @@ func OnceFunc(f func()) func() {
 
 // OnceValue is sync.OnceValue for code that runs in a World; see OnceFunc.
 func OnceValue[T any](f func() T) func() T {
+	nilFunc(f == nil, "OnceValue")
 	d := struct {
 		f      func() T
 		once   Once
@@ -62,6 +64,7 @@ func OnceValue[T any](f func() T) func() T {
 // OnceValues is sync.OnceValues for code that runs in a World; see
 // OnceFunc.
 func OnceValues[T1, T2 any](f func() (T1, T2)) func() (T1, T2) {
+	nilFunc(f == nil, "OnceValues")
 	d := struct {
 		f     func() (T1, T2)
 		once  Once

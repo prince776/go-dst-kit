@@ -31,14 +31,18 @@ type Op[T any] struct {
 	sent func()        // a send's function (may be nil)
 }
 
-// OnRecv is `case v, ok := <-c: fn(v, ok)`.
+// OnRecv is `case v, ok := <-c: fn(v, ok)`. A nil fn is an empty body
+// (`case <-c:`), as for every case ([nil-case-is-empty]).
 func OnRecv[T any](c Chan[T], fn func(v T, ok bool)) Op[T] { return Op[T]{c: c, recv: fn} }
 
 // OnSend is `case c <- v: fn()`. fn may be nil.
 func OnSend[T any](c Chan[T], v T, fn func()) Op[T] { return Op[T]{c: c, send: true, v: v, sent: fn} }
 
-// OnDone is `case <-ctx.Done(): fn()`.
+// OnDone is `case <-ctx.Done(): fn()`. fn may be nil.
 func OnDone(ctx context.Context, fn func()) Op[struct{}] {
+	if fn == nil {
+		return OnRecv[struct{}](Done(ctx), nil)
+	}
 	return OnRecv(Done(ctx), func(struct{}, bool) { fn() })
 }
 
@@ -110,7 +114,9 @@ func (o Op[T]) fire(v T, ok bool) {
 		}
 		return
 	}
-	o.recv(v, ok)
+	if o.recv != nil {
+		o.recv(v, ok)
+	}
 }
 
 func (o Op[T]) isNil() bool     { return o.c.sim == nil }

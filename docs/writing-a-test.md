@@ -673,10 +673,14 @@ that matters. Each of these made a real sweep pass while bugs were there.
   that rejection-samples from `dst.CryptoReader` takes a key-dependent
   number of bytes from the World's stream, shifting every later draw. Load
   fixed test keys from testdata.
-- **Dates.** Every simulation starts at 2030-01-01 00:00 UTC, with machine
-  clocks up to `Clock.MaxOffset` apart, so code that buckets by day, month
-  or year straddles a boundary at the start of every seed. That finds
-  boundary bugs; it also means nothing in your sweep starts mid-month.
+- **Dates.** Each seed draws when its clocks start (`Swarm.Start`): in
+  half the seeds a random instant in 2030; in the other half just before a
+  midnight, the first of a month or the new year 2031, close enough that
+  the boundary falls inside the run. Machine clocks are up to
+  `Clock.MaxOffset` apart. So a sweep covers both ordinary days and the
+  boundaries code that buckets by day, month or year gets wrong.
+  `Options.Start` pins one start for every seed (a test of a date-specific
+  behaviour, say).
 
 ## Reading many failures
 

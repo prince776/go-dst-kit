@@ -45,6 +45,15 @@
 //     ones. A ready case is chosen at random among the ready ones; with
 //     none ready it runs Default if there is one, else waits for the first
 //     to become ready.
+//   - [nil-case-is-empty] A Select case with a nil body (OnRecv, OnSend,
+//     OnDone, Default) is an empty one, as `case <-c:` is: it receives
+//     (or sends), runs nothing, and the select returns, in both Worlds
+//     and through Select, Select2 and Select3.
+//   - [nil-func-panics] In a simulation, a nil function given to Go,
+//     GoNamed, AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call, naming the API, rather than
+//     later in a goroutine of its own; Once.Do, OnceFunc, OnceValue and
+//     OnceValues do in both Worlds. (dsttest's Machine, Go, Always and
+//     Final do too; its optional hooks take nil as none.)
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
 //   - [raw-is-the-channel] In the real World, Chan.Raw is the native
@@ -221,6 +230,7 @@ func (w *World) Go(fn func()) {
 		go fn()
 		return
 	}
+	nilFunc(fn == nil, "World.Go")
 	w.GoNamed(funcName(fn), fn)
 }
 
@@ -231,9 +241,21 @@ func (w *World) GoNamed(name string, fn func()) {
 		go fn()
 		return
 	}
+	nilFunc(fn == nil, "World.GoNamed")
 	w.s.Current()
 	w.s.Spawn(w.m, name, fn)
 	w.s.Yield()
+}
+
+// nilFunc panics, in the caller, for a nil function given to api: where
+// the real World would fail (a `go` of nil panics at once; a nil
+// time.AfterFunc or WaitGroup.Go only when it runs, in another
+// goroutine), a simulation fails at the call that registered it
+// ([nil-func-panics]).
+func nilFunc(isNil bool, api string) {
+	if isNil {
+		panic("dst: " + api + " with a nil func")
+	}
 }
 
 // Yield lets other goroutines run, as runtime.Gosched does in a spin. Use

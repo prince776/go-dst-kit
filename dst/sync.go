@@ -309,6 +309,7 @@ func (g *WaitGroup) Go(w *World, fn func()) {
 		g.wg.Go(fn)
 		return
 	}
+	nilFunc(fn == nil, "WaitGroup.Go")
 	g.Add(1)
 	w.GoNamed(funcName(fn), func() {
 		defer g.Done()
@@ -351,6 +352,7 @@ type Once struct {
 // Do is (*sync.Once).Do: sync.Once's algorithm, its fast path inlined
 // as sync.Once's is.
 func (o *Once) Do(f func()) {
+	nilFunc(f == nil, "Once.Do")
 	if !o.done.Load() {
 		o.doSlow(f)
 	}

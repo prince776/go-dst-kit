@@ -3,6 +3,7 @@ package dsttest_test
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -828,4 +829,48 @@ func TestMachineWaiting(t *testing.T) {
 		t.Errorf("want 3 live goroutines, one blocked on a receive and two asleep; got:\n%s", all)
 	}
 	t.Logf("%s", all)
+}
+
+// Verifies: [via-readable]
+// Fails if: a forked run's Via holds a NUL (the internal separator of
+// an order's two markers, or a progress level's name and level), or
+// isn't one of the documented forms; or, non-vacuous, exploring by order
+// and progress never forks for an order or a level.
+func TestViaReadable(t *testing.T) {
+	o := exploreOpts
+	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 200, 200, true, "order,progress"
+	rep := dsttest.Explore(o, func(h *dsttest.Harness) {
+		gates(h)
+		h.Go(func(w *dst.World) {
+			a, b := "first one", "second one"
+			if w.Rand().IntN(2) == 0 {
+				a, b = b, a
+			}
+			w.Sleep(time.Millisecond)
+			h.Sometimes(a)
+			w.Sleep(time.Millisecond)
+			h.Sometimes(b)
+		})
+	})
+	form := regexp.MustCompile(`^(m:.+|o:.+ then .+|p:[0-9a-f]+|s:[0-9a-f]+|g:.+ at level [0-9]+)$`)
+	seen := map[byte]int{}
+	for _, r := range rep.Results {
+		if r.Via == "" {
+			continue
+		}
+		if strings.ContainsRune(r.Via, 0) || !form.MatchString(r.Via) {
+			t.Fatalf("run %v: Via %q", r.Path, r.Via)
+		}
+		seen[r.Via[0]]++
+	}
+	if seen['o'] == 0 || seen['g'] == 0 {
+		t.Fatalf("vacuous: forks by kind %v", seen)
+	}
+	for _, r := range rep.Results {
+		for l := range r.FirstProgress {
+			if got, want := l.String(), fmt.Sprintf("%s at level %d", l.Name, l.Level); got != want || l.Name != "level" {
+				t.Fatalf("a progress level reads %q, want %q", got, want)
+			}
+		}
+	}
 }

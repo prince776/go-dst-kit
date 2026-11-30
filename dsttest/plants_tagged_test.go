@@ -96,3 +96,39 @@ func TestPlantsTaggedBrokenBaseline(t *testing.T) {
 	}
 	dsttest.Plants(t, dsttest.Options{Seeds: 3}, broken, nil)
 }
+
+// gatedPlant fails only past six gates of 1 in 4 each, with the plant on:
+// a sweep of 600 seeds expects 0.15 failures, exploring by progress finds
+// several.
+func gatedPlant(h *dsttest.Harness) {
+	level, doomed := int64(0), false
+	h.Progress("level", func() int64 { return level })
+	h.Go(func(w *dst.World) {
+		for round := range 80 {
+			if round%10 == 9 && !doomed {
+				if w.Rand().IntN(4) != 0 {
+					doomed = true
+				} else {
+					level++
+				}
+			}
+			w.Sleep(time.Millisecond)
+		}
+	})
+	h.Final("gates hold", func(*dst.World) error {
+		if dstbugs.Bug("past-gates") && level >= 6 {
+			return errors.New("past the sixth gate")
+		}
+		return nil
+	})
+}
+
+// Runs from TestPlantsTaggedBuild. Fails if Plants ignores
+// Options.Explore: a sweep never catches this plant, exploration does.
+func TestPlantsTaggedExplore(t *testing.T) {
+	o := dsttest.Options{Seeds: 600, Explore: 600, ExploreBy: "progress", KeepGoing: true,
+		FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+	dsttest.Plants(t, o, gatedPlant, []dsttest.Plant{
+		{Bug: "past-gates", Checks: []string{"gates hold"}, Why: "a bug behind six gates"},
+	})
+}

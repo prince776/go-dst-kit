@@ -234,6 +234,7 @@ func (c *simCtx) cancel(err, cause error) {
 // stopped f from being run. If ctx is already done, f starts at once.
 func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	if c := simCtxOf(ctx); c != nil {
+		nilFunc(f == nil, "AfterDone")
 		m, inc := c.w.m, c.w.m.Incarnation
 		return c.AfterFunc(func() {
 			if m.Alive(inc) { // a dead machine's goroutines don't start

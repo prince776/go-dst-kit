@@ -26,9 +26,10 @@
 // the network is whole: a correct system must recover. Then the Final
 // checks run. A failing seed prints:
 //
-//	go test -run '^TestStore$' -dst.seed=2891 -dst.v
+//	go test -run '^TestStore$' -v example.com/store -dst.seed=2891 -dst.v
 //
-// which reruns exactly that seed with an event log.
+// (with -tags when the test binary was built with them), which reruns
+// exactly that seed with an event log.
 //
 // Flags: -dst.seed=N (one seed), -dst.seeds=N, -dst.first=N|random (where
 // the sweep starts; nightly runs use random), -dst.v (event log),
@@ -97,6 +98,20 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [replay-command] A failing seed's replay line, and a failing corpus
+//     entry's, is a command that replays it: the test binary's build tags,
+//     -run for the top-level test, -v, the package, the seed or path, and
+//     -dst.v.
+//   - [plants-explore] With Options.Explore (or -dst.explore), Plants
+//     explores each sweep, as Run does, so a plant only guided
+//     exploration reaches is caught.
+//   - [run-prints-progress] Run's summary says how many distinct states
+//     the sweep reached (Harness.State) and each progress quantity's
+//     highest value (Harness.Progress), when the setup registers them.
+//   - [via-readable] A forked run's Result.Via names the feature it was
+//     forked for in words, never with a NUL: "o:A then B", "g:NAME at
+//     level N" (and "m:", "p:", "s:" as before); FirstProgress is keyed
+//     by ProgressLevel, whose String reads the same way.
 //   - [carriers-earliest] A feature's carriers are the runs that reached
 //     it earliest (a later one replaces none), so its forks get the most of
 //     the run.
@@ -594,7 +609,7 @@ type Harness struct {
 	// first reached at.
 	progress      []named[func() int64]
 	progressTop   []int
-	firstProgress map[string]uint64
+	firstProgress map[ProgressLevel]uint64
 	progressMax   map[string]int64
 	final         []named[func(w *dst.World) error]
 	cover         map[string]int
@@ -688,6 +703,7 @@ func DefaultNetwork(env device.NetEnv) device.Network {
 // Machine adds a machine running start (again after each restart), and
 // boots it. Its network address is its name ("db1:8080").
 func (h *Harness) Machine(name string, start func(w *dst.World), opts ...MachineOption) *Machine {
+	nilFunc(start == nil, "Harness.Machine("+strconv.Quote(name)+")")
 	m := &Machine{h: h}
 	for _, o := range opts {
 		o(m)
@@ -963,6 +979,8 @@ func (m *Machine) Slow() bool { return m.slow }
 // survivable (a raft cluster: only while a majority of voters would
 // remain). With Faults.Loss and no OnLoss, the seed fails: nothing says
 // which machines a loss may take.
+//
+// A nil canLose is no OnLoss; a nil lost tells the system nothing.
 func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
 	h.canLose, h.lost = canLose, lost
 }
@@ -970,7 +988,7 @@ func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
 // OnCorrupt is told of each silent corruption (Faults.Corrupt), on the
 // runner's goroutine, right after it is made: a test's checks use it to
 // tell a lost write the system reported (an error, a fail-stop) from one
-// it let pass.
+// it let pass. A nil fn is none.
 func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = fn }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
@@ -980,7 +998,8 @@ func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = f
 // kills a Go process; its disk keeps the page cache) and restarts it after
 // a downtime, as a supervisor would. Any other panic, and any panic on a
 // NeverCrash machine, fails the run as before: keep isFailStop narrow, so
-// a real bug (a nil dereference) still fails.
+// a real bug (a nil dereference) still fails. A nil isFailStop is none:
+// every panic fails the run.
 func (h *Harness) OnPanic(isFailStop func(v any) bool) { h.onPanic = isFailStop }
 
 // panicked is the scheduler's OnPanic: whether t's panic kills its process.
@@ -1029,6 +1048,7 @@ func (h *Harness) World() *dst.World { return h.test.World }
 //		op(w)
 //	}
 func (h *Harness) Go(fn func(w *dst.World)) {
+	nilFunc(fn == nil, "Harness.Go")
 	w := h.test.World
 	s := h.sim.S
 	h.workload = append(h.workload, s.Spawn(h.test.M, fmt.Sprintf("workload%d", len(h.workload)+1), func() { fn(w) }))
@@ -1058,11 +1078,15 @@ func (h *Harness) Swarm() Swarm { return h.swarm }
 // rarely reached states ("states" in ExploreBy), forking just after the
 // step a run first reached one. Choose a state small enough to recur and
 // fine enough to tell situations apart: a hash of every byte never
-// recurs, a single bit tells nothing.
+// recurs, a single bit tells nothing. A nil fn is none.
 //
 // Several State functions are kept apart: equal values from two of them
 // are two states.
-func (h *Harness) State(fn func() uint64) { h.states = append(h.states, fn) }
+func (h *Harness) State(fn func() uint64) {
+	if fn != nil { // nil: none
+		h.states = append(h.states, fn)
+	}
+}
 
 // Progress registers a quantity a run can push toward trouble, which
 // exploration climbs: fn returns it now (for a cluster, say, how long it
@@ -1076,14 +1100,55 @@ func (h *Harness) State(fn func() uint64) { h.states = append(h.states, fn) }
 // after a run sets a level, preferring progress to state novelty and both
 // to markers and interleavings (see Explore). Choose quantities a bug is
 // more likely after: a high-water mark that doesn't make failure likelier
-// steers exploration away from it.
+// steers exploration away from it. A nil fn is none.
 func (h *Harness) Progress(name string, fn func() int64) {
+	if fn == nil {
+		return // none
+	}
 	h.progress = append(h.progress, named[func() int64]{name, fn})
 }
 
 // Elapsed is the simulated time since the run started. Unlike the World's
 // clock it may be read between steps (in Always, State and Progress).
 func (h *Harness) Elapsed() time.Duration { return h.sim.S.Now() }
+
+// ProgressLevel is one level of a progress quantity (Harness.Progress).
+type ProgressLevel struct {
+	Name  string
+	Level int
+}
+
+func (p ProgressLevel) String() string { return fmt.Sprintf("%s at level %d", p.Name, p.Level) }
+
+// key is the level's feature key: the order exploration visits levels in.
+func (p ProgressLevel) key() string { return p.Name + "\x00" + strconv.Itoa(p.Level) }
+
+// statesLine is Run's summary of the sweep's states (Harness.State) and
+// progress quantities (Harness.Progress): "states: N distinct; progress
+// (highest reached): name V, ..." with the names sorted, or "" with
+// neither ([run-prints-progress]).
+func statesLine(rep Report) string {
+	var parts []string
+	if rep.States > 0 {
+		parts = append(parts, fmt.Sprintf("states: %d distinct", rep.States))
+	}
+	if len(rep.Progress) > 0 {
+		var ps []string
+		for _, name := range slices.Sorted(maps.Keys(rep.Progress)) {
+			ps = append(ps, fmt.Sprintf("%s %d", name, rep.Progress[name]))
+		}
+		parts = append(parts, "progress (highest reached): "+strings.Join(ps, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// nilFunc panics, in the caller, for a nil function given to api
+// ([nil-func-panics]).
+func nilFunc(isNil bool, api string) {
+	if isNil {
+		panic("dsttest: " + api + " with a nil func")
+	}
+}
 
 // progressLevel buckets a high-water mark: the value itself up to 8, then
 // four levels per doubling, so a quantity measured in milliseconds or in
@@ -1100,6 +1165,7 @@ func progressLevel(v int64) int {
 // runs on the scheduler, between steps: it may read the system's state but
 // must not use the World. Keep it cheap.
 func (h *Harness) Always(name string, fn func() error) {
+	nilFunc(fn == nil, "Harness.Always("+strconv.Quote(name)+")")
 	h.always = append(h.always, named[func() error]{name, fn})
 }
 
@@ -1107,6 +1173,7 @@ func (h *Harness) Always(name string, fn func() error) {
 // goroutine of the test machine (it may use the World: talk to the
 // system, wait with deadlines).
 func (h *Harness) Final(name string, fn func(w *dst.World) error) {
+	nilFunc(fn == nil, "Harness.Final("+strconv.Quote(name)+")")
 	h.final = append(h.final, named[func(w *dst.World) error]{name, fn})
 }
 
@@ -1774,12 +1841,13 @@ type Result struct {
 	// was first reached in the run, keyed by the state's hash.
 	FirstStates map[uint64]uint64
 	// FirstProgress is the step at which each progress quantity's
-	// high-water mark (Harness.Progress) first reached each level, keyed by
-	// name, NUL, level; ProgressMax is each quantity's highest value.
-	FirstProgress map[string]uint64
+	// high-water mark (Harness.Progress) first reached each level;
+	// ProgressMax is each quantity's highest value.
+	FirstProgress map[ProgressLevel]uint64
 	// Via is, for a run Explore forked, the feature it was forked to go on
-	// from ("m:" a marker, "o:" an order, "p:" a pair, "s:" a state, "g:" a
-	// progress level); empty for a fresh seed or a sweep's run.
+	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
+	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
+	// for a fresh seed or a sweep's run.
 	Via         string
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the nemesis injected (a fault
@@ -1879,9 +1947,9 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 				for lv > h.progressTop[i] {
 					h.progressTop[i]++
 					if h.firstProgress == nil {
-						h.firstProgress = map[string]uint64{}
+						h.firstProgress = map[ProgressLevel]uint64{}
 					}
-					h.firstProgress[p.name+"\x00"+strconv.Itoa(h.progressTop[i])] = h.sim.S.Steps()
+					h.firstProgress[ProgressLevel{p.name, h.progressTop[i]}] = h.sim.S.Steps()
 				}
 				if v > h.progressMax[p.name] {
 					if h.progressMax == nil {
@@ -2162,7 +2230,9 @@ func (h *Harness) nemesis(w *dst.World) {
 			done(class)
 			h.Logf("nemesis: lose %s for good", m.Name())
 			m.Lose()
-			h.lost(m)
+			if h.lost != nil {
+				h.lost(m)
+			}
 			h.Sometimes("fault: a machine was lost for good")
 		}
 	}
@@ -2997,11 +3067,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		replayCorpus(t, t.Name(), opts, setup, *flagSave)
 	}
 	var rep Report
-	if opts.Explore > 0 || *flagExplore > 0 {
-		rep = Explore(opts, setup)
-	} else {
-		rep = Sweep(opts, setup)
-	}
+	rep = sweepOrExplore(opts, setup)
 	if *flagSave {
 		saveFailures(t, t.Name(), opts, rep)
 	}
@@ -3025,19 +3091,18 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
+	if line := statesLine(rep); line != "" {
+		t.Logf("%s", line)
+	}
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
-	}
-	name := t.Name()
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
 	}
 	for i, r := range rep.Failed {
 		if i == 3 && !opts.KeepGoing {
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
 			break
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %v%s%s\ntrace: %016x\nreplay: go test -run '^%s$' %s -dst.v", r.Seed, r.Err, r.Swarm, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, name, r.Path.flag())
+		t.Errorf("seed %d failed: %v\nfaults: %v%s%s\ntrace: %016x\nreplay: %s", r.Seed, r.Err, r.Swarm, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path))
 	}
 	for _, d := range rep.Nondeterministic {
 		t.Error(d)

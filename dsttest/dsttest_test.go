@@ -303,7 +303,7 @@ func TestRunReportsReplay(t *testing.T) {
 		t.Fatal("no failure reported")
 	}
 	msg := rec.errs[0]
-	for _, want := range []string{"failed: final check", "faults: crash every", "replay: go test -run '^TestStore$' -dst.seed="} {
+	for _, want := range []string{"failed: final check", "faults: crash every", "replay: go test ", "-run '^TestStore$' -v github.com/prince776/go-dst-kit/dsttest -dst.seed="} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("report lacks %q:\n%s", want, msg)
 		}
@@ -1969,4 +1969,33 @@ func TestIOPowerLossRestarts(t *testing.T) {
 		t.Fatal("vacuous: no seed lost power inside an I/O call")
 	}
 	t.Logf("%d of 40 seeds lost power inside I/O; every one came back within the fault phase", losses)
+}
+
+// Verifies: [run-prints-progress]
+// Fails if: Run's summary leaves out how many distinct states the sweep
+// reached or a progress quantity's highest value; or, the negative case,
+// prints the line for a setup with neither.
+func TestRunPrintsProgress(t *testing.T) {
+	setup := func(h *dsttest.Harness) {
+		n := int64(0)
+		h.State(func() uint64 { return uint64(n % 3) })
+		h.Progress("rounds", func() int64 { return n })
+		h.Go(func(w *dst.World) {
+			for range 5 {
+				n++
+				w.Sleep(time.Millisecond)
+			}
+		})
+	}
+	rec := &recorder{TB: t}
+	dsttest.Run(rec, dsttest.Options{Seeds: 3, DeterminismChecks: -1}, setup)
+	logs := strings.Join(rec.logs, "\n")
+	if !strings.Contains(logs, "states: 3 distinct; progress (highest reached): rounds 5") {
+		t.Fatalf("Run's logs lack the states and progress line:\n%s", logs)
+	}
+	rec = &recorder{TB: t}
+	dsttest.Run(rec, dsttest.Options{Seeds: 3, DeterminismChecks: -1}, func(h *dsttest.Harness) {})
+	if logs := strings.Join(rec.logs, "\n"); strings.Contains(logs, "states:") || strings.Contains(logs, "progress (") {
+		t.Fatalf("a setup with no states or progress printed a line for them:\n%s", logs)
+	}
 }

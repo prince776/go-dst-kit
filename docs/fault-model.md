@@ -130,8 +130,10 @@ journaling filesystems allow, chosen by the seed:
   survives on both names or neither, and a directory `Sync` makes only
   that directory's changes durable (with the earlier changes to the
   names they touch). A file whose name is dropped is gone with its data,
-  even if the data was synced. XFS's delayed logging and ext4 without a
-  journal commit between changes behave this way under load.
+  even if the data was synced. This is harsher than a filesystem with a
+  metadata journal, which commits directory changes in order; it is what
+  one without a journal (ext2, ext4 with its journal off) may leave, and
+  code that is safe here doesn't depend on the journal's ordering.
 - Per seed, one of two modes:
   - **harsh** (like ext4 `data=writeback`, XFS): each file's unsynced writes
     survive independently of other files', and a file's `Sync` covers only
@@ -193,8 +195,13 @@ Disk errors (`Faults.DiskErrors`), as Linux reports them:
   durable (they stay readable until a crash, which loses them), and the
   next `Sync` succeeds: Linux marks the pages clean after a writeback
   error and reports it once (PostgreSQL's "fsyncgate", 2018). Retrying the
-  fsync is the bug this catches; the safe responses are to rewrite the
-  data or to crash.
+  fsync is the bug this catches. The safe responses are to write the data
+  again from a copy you still hold, or, for data a log can rebuild, to
+  crash and replay the log (PostgreSQL's fix). Crashing doesn't save the
+  log itself: after a process restart the page cache still holds the
+  failed pages, so the restarted process reads records that may never
+  reach the disk (a kill keeps them readable here too), and a power loss
+  later drops them.
 - **Writes and reads may fail with EIO**, doing nothing (no bytes, the
   offset unmoved).
 - **Directory operations fail too, doing nothing.** A create (file or

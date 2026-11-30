@@ -171,7 +171,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 			if r.Seed == 0 {
 				continue
 			}
-			r.Via = via[i]
+			r.Via = viaString(via[i])
 			results, divs = append(results, r), append(divs, ds[i])
 			if r.Err != nil {
 				stop = !opts.KeepGoing
@@ -253,6 +253,20 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 // Feature classes, in priority order, and their draw weights.
 var classWeight = [3]float64{4, 2, 1}
 
+// viaString is a feature's name as Result.Via shows it: the internal
+// NUL separators become words.
+func viaString(name string) string {
+	switch {
+	case strings.HasPrefix(name, "o:"):
+		return strings.Replace(name, "\x00", " then ", 1)
+	case strings.HasPrefix(name, "g:"):
+		if i := strings.LastIndexByte(name, 0); i >= 0 {
+			return name[:i] + " at level " + name[i+1:]
+		}
+	}
+	return name
+}
+
 // featureClass is a feature's class: 0 progress, 1 states, 2 the rest.
 func featureClass(name string) int {
 	switch {
@@ -296,9 +310,10 @@ func runFeatures(r Result, by map[string]bool) []runFeature {
 		}
 	}
 	if by["progress"] {
-		for _, k := range slices.Sorted(maps.Keys(r.FirstProgress)) {
+		levels := slices.SortedFunc(maps.Keys(r.FirstProgress), func(a, b ProgressLevel) int { return cmp.Compare(a.key(), b.key()) })
+		for _, k := range levels {
 			at := r.FirstProgress[k]
-			out = append(out, runFeature{"g:" + k, at, Fork{Step: at}})
+			out = append(out, runFeature{"g:" + k.key(), at, Fork{Step: at}})
 		}
 	}
 	if by["pairs"] {
