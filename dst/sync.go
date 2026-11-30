@@ -333,7 +333,8 @@ func (g *WaitGroup) Wait() {
 }
 
 // park waits for a wake-up, counted as a waiter until it returns or the
-// goroutine is killed (a crash unwinds it through its defers).
+// goroutine is killed (a crash parks it for good; the end-of-run Goexit
+// runs its defers).
 func (g *WaitGroup) park(s *sched.Scheduler) {
 	g.waiters.Add(1)
 	defer g.waiters.Add(-1)

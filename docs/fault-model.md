@@ -60,6 +60,13 @@ a law in the package that implements it, with a test.
   Deferred functions don't run (as with `kill -9` or power loss). Its
   timers and tickers never fire again, and its open connections go
   silent.
+- **At the end of the run** every goroutine still alive, a crashed
+  machine's included, is ended with `runtime.Goexit`, so none outlives
+  the simulation. Its deferred functions run then, after the checks;
+  a World operation one of them makes ends it the same way, and
+  `recover` can't stop it (a retry loop that recovers ends too). A
+  deferred function that blocks outside the World is abandoned after
+  the watchdog, and the run fails naming it, with its stack.
 - **Kill** (`Faults.Kill`, `Machine.Kill`) is a crash of the process
   alone (kill -9, a panic, the OOM killer): its goroutines stop the same
   way, but the host stays up, so the disk keeps everything written,

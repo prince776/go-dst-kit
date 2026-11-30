@@ -186,7 +186,8 @@ picks the next runnable goroutine using the seed. Virtual time advances
 only when every goroutine is blocked, straight to the next timer. Machines
 group goroutines with a disk and a network host; crashing one kills its
 goroutines without running defers and drops what its disk hadn't made
-durable. [docs/fault-model.md](docs/fault-model.md) says exactly what
+durable. At the end of the run every goroutine still alive ends with
+`runtime.Goexit`: its defers run then, and `recover` can't stop it. [docs/fault-model.md](docs/fault-model.md) says exactly what
 can and can't happen.
 
 Because the code under test is ordinary Go, the same package runs in

@@ -279,6 +279,9 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 	t := s.S.Spawn(m.M, "main", func() { main(m.World) })
 	err := s.S.Run(t.Done)
 	s.S.Shutdown()
+	if err == nil {
+		err = s.S.ShutdownErr()
+	}
 	return Result{
 		Seed:        s.S.Seed(),
 		Err:         err,
