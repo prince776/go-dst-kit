@@ -537,3 +537,10 @@ the corrupt mode, not noise: seeds where the silent-corruption fault fired
 "a WAL corrupted" 449 -> 167, "a silent corruption" 1175 -> 619. Pebble's
 port is a straight Faults.Corrupt -> Enable("disk.corrupt"), so the change
 is in the kit's disk.corrupt draw (on in fewer seeds, or at a lower rate).
+
+Fix 591ca81 (fix/corrupt-at-rest on 240dfa2: disk.corrupt picks devices at
+rest, down hosts included, via fault.DevicesAtRest), pebble 63b54ed3 builds
+unchanged: wal-ignore-sync-offset@TestDSTW1Corrupt 23/1492 (baseline 25/1492,
+one-sided p=0.44); corruption markers back on the baseline's (fault fired
+1182 vs 1110, bit flip 1086 vs 1110, misdirected 254 vs 253, a WAL corrupted
+418 vs 449, a silent corruption 1151 vs 1175, of 1500).
