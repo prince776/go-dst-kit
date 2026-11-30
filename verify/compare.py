@@ -31,6 +31,9 @@ writes them) and flags, per row id:
               directories <dir>-x<seed> (verify/exclude.sh), on both sides;
               a seed measured on one side only is not excluded (a range the
               other side doesn't cover: the noise floor's).
+              A regression row whose run failed on such a seed is read the
+              same way: <dir>/<adopter>/noise.tsv (row id, note naming the
+              seed and its error) turns its change into a noise note.
 
 Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
 for the noise floor, a few cells against the full baseline); a row only in the new run
@@ -105,6 +108,19 @@ def exclusions(root, adopters):
     return out
 
 
+def noise(root, adopters):
+    """{(adopter, row id): note} from <root>/<adopter>/noise.tsv."""
+    out = {}
+    for a in sorted(os.listdir(root)):
+        p = os.path.join(root, a, "noise.tsv")
+        if os.path.isfile(p) and (not adopters or a in adopters):
+            for line in open(p):
+                ident, _, note = line.rstrip("\n").partition("\t")
+                if ident:
+                    out[(a, ident)] = note
+    return out
+
+
 def guided_mean(fs):
     total, found, n = 0.0, 0, 0
     for f in fs:
@@ -129,6 +145,7 @@ def main():
     base_dir, new_dir, adopters = args[0], args[1], set(args[2:])
     base, new = load(base_dir, adopters), load(new_dir, adopters)
     xb, xn = exclusions(base_dir, adopters), exclusions(new_dir, adopters)
+    quiet = {**noise(base_dir, adopters), **noise(new_dir, adopters)}
     flags, warns, notes, ok, cells = [], [], [], 0, 0
     excluded = {}
     for a in sorted(set(xb) | set(xn)):
@@ -188,7 +205,10 @@ def main():
                 if pu < 0.01:
                     notes.append(f"rate up     {name}: p={pu:.4f}: {desc}")
         elif kind == "regression":
-            if b[4] != n[4]:
+            if b[4] != n[4] and (a, ident) in quiet:
+                notes.append(f"noise       {name}: {b[4]} -> {n[4]}: noise (excluded seed): {quiet[(a, ident)]}")
+                ok += 1
+            elif b[4] != n[4]:
                 flags.append(f"REGRESSION  {name}: {b[4]} -> {n[4]}")
             else:
                 ok += 1

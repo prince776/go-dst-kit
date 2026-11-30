@@ -441,3 +441,21 @@ Follower alive (log 111), its latest config making it a Nonvoter, its
 committed one a Voter. So n2 is not fail-stopped: n1 needs n5's vote and
 n5 (longer log) refuses, while n5 never campaigns. Pre-vote off, two
 membership changes at once, host.crash x6 (power-offs), host.lose x1.
+
+go-diskqueue (adopter finding, triage pending): its own default `go test`
+(TestDSTCrashes, TestDSTConcurrentCrashes) now fails on its dst branch at
+c464a03 / fb71549: seed 84 ("lost 665: acked and synced, never delivered")
+and seed 71 ("never delivered 1 acked"). Not a kit regression: the seed
+shift moved a rare, pre-existing no-bug failure (1 and 5 in 3000 at the
+baseline, 2 and 9 now) into the default seed range. A real go-diskqueue
+issue that was already there. In the compare the two regression rows read
+"noise (excluded seed)" (results/stage1b/go-diskqueue/noise.tsv), and the
+seeds failing either no-bug sweep on either side (verify/nobug-seeds.sh)
+leave every go-diskqueue rate cell on both sides. Guided
+reuse-file-after-read-error 143 -> 298 mean runs (roots 111, 142, 641
+against 163, 99, 167): noise at 3 roots.
+
+Excluded seeds: compare.py takes a seed that fails an adopter's no-bug cell
+(either side) out of every rate cell on both sides, from the per-seed runs
+in <label>-x<seed> (verify/exclude.sh; nobug-seeds.sh lists a cell's seeds
+when it fails more than one). raft: 369.
