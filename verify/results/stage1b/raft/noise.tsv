@@ -1,0 +1,1 @@
+raft.TestDSTManualRecovery	correct raft fails 1 of 50 (seed 19 in a 500-seed probe: "workload goroutines stuck (deadlock, leak or lost liveness)"); the no-bug sweep fails 4/500 at the baseline (211 272 325 424) and 6/500 now (19 58 212 368 382 449): the seed shift moved one into the default 50

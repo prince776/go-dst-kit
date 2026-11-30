@@ -1,0 +1,20 @@
+package raft
+
+import (
+	"testing"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+
+)
+
+func TestVerifyManualRecovery(t *testing.T) {
+	defer setSwitches("")
+	o := dstOpts(dsttest.Faults{Crash: true, Network: true})
+	o.Seeds, o.KeepGoing, o.DeterminismChecks = 500, true, -1
+	setSwitches("")
+	rep := dsttest.Sweep(o, manualRecoveryScript(false))
+	t.Logf("MR %d of %d failed", len(rep.Failed), rep.Runs)
+	for _, r := range rep.Failed {
+		t.Logf("MR seed %d: %.200v", r.Seed, r.Err)
+	}
+}

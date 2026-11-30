@@ -459,3 +459,15 @@ Excluded seeds: compare.py takes a seed that fails an adopter's no-bug cell
 (either side) out of every rate cell on both sides, from the per-seed runs
 in <label>-x<seed> (verify/exclude.sh; nobug-seeds.sh lists a cell's seeds
 when it fails more than one). raft: 369.
+
+raft TestDSTManualRecovery (adopter finding, triage pending): correct raft
+now fails 1 of the test's 50 seeds ("workload goroutines stuck: workload1:
+select"). Pre-existing: a 500-seed probe of its no-bug sweep fails 4/500 at
+the baseline (seeds 211 272 325 424) and 6/500 at c464a03 (19 58 212 368
+382 449, p not significant); the seed shift moved seed 19 into the default
+50 (results/stage1-diag/manual-recovery-500.txt). Read as "noise (excluded
+seed)" in the compare (results/stage1b/raft/noise.tsv).
+
+raft guided 6.21/6.22 at c464a03: both "found" at root 1 run 721, which is
+path 369, the excluded no-bug seed ("the cluster recovers"), not the
+plants: still 0 found in 4 roots (root 1 stopped at run 721).

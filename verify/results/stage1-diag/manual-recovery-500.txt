@@ -1,0 +1,18 @@
+== baseline (raft b571aa0, kit ae764e5)
+MR 4 of 500 failed
+MR seed 211: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 272: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 325: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 424: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+ok  	github.com/hashicorp/raft	56.456s
+== fix (raft b8b0453, kit c464a03)
+MR 6 of 500 failed
+MR seed 19: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 58: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 212: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 368: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 382: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+MR seed 449: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
+ok  	github.com/hashicorp/raft	52.815s
+
+[exited with code 0]
