@@ -7,6 +7,7 @@ exploration made, with the command that measures each. The scripts in this
 directory run them; `compare.py` checks a stage against the baseline.
 
 ```sh
+verify/all.sh <go-dst-kit commit> <label> [job...]        # every job below, each under ~15 minutes
 verify/<adopter>.sh <go-dst-kit commit> <label> [parts]   # results/<label>/<adopter>/summary.tsv
 python3 verify/compare.py verify/results/baseline verify/results/<label>
 ```
@@ -124,7 +125,8 @@ Guided-only finds (DST.md 10c): 6.21 (`fix-off:removed-voter-campaigns`,
 an abstract-state fork from first seed 9001) and 6.22
 (`fix-off:snapshot-read-error-fails`, a chain of strike forks with strike
 share 0.9, from 9001). Both measured with phase 4's runner, guided arm,
-stopping at the first failure, from first seeds 1, 5001, 9001:
+stopping at the first failure, from first seeds 1, 5001, 9001, 13001
+(the cells plain finds under 2% at the baseline get the same):
 
 ```sh
 DST_PHASE4=1 DST_PHASE4_CELLS=fix-off:removed-voter-campaigns DST_PHASE4_GUIDED_ONLY=1 DST_PHASE4_STOP=1 \
@@ -241,10 +243,11 @@ Guided-only finds (DST.md 21):
 - N6 on the creation path: the join flood's guided arm (markers and
   progress) found it once in 200 runs (run 88, first seed 1). Measured with
   fix-meta-fits-packet off (`upstream-meta-fits-packet`), from first seeds
-  1, 1001, 2001, budget 400:
+  1, 1001, 2001, budget 200 (a join-flood run costs about 4s: one job per
+  root):
 
   ```sh
-  DST_JOINFLOOD_REPORT=1 DST_JOINFLOOD_GUIDED=1 DST_JOINFLOOD_EACH=1 DST_JOINFLOOD_SEEDS=400 DST_JOINFLOOD_FIRST=1 \
+  DST_JOINFLOOD_REPORT=1 DST_JOINFLOOD_GUIDED=1 DST_JOINFLOOD_EACH=1 DST_JOINFLOOD_SEEDS=200 DST_JOINFLOOD_FIRST=1 \
     DST_JOINFLOOD_EXTRA=upstream-meta-fits-packet go test -tags dstbugs -run '^TestDSTJoinFlood$' -v .
   ```
 
@@ -279,8 +282,10 @@ VERIFY_FIXES=known DSTBUG=wal-sync-noop go test -tags dstbugs -overlay=<overlay.
 ```
 
 Regressions (`cells/pebble-regress.tsv`, 36 tests; the test binary run
-twice, `DSTFIX=<its fix>` and `DSTFIX=`; each finding's test fails off and
-passes on, the torn-tail controls pass both): F4, F5, F6, F8 (2 tests),
+twice, `DSTFIX=knownFixes` and knownFixes without the test's own fix (F33
+needs the others on; F24's test builds with `-tags dstbugs,invariants`);
+each finding's test fails off and passes on, the torn-tail controls pass
+both, and F8's second test fails both: it has no fix): F4, F5, F6, F8 (2 tests),
 F10, F11, F16, F12, F14, F15, F17 (2), F18 to F26, F27 and F29 (each with
 its torn-tail control), F30 to F38, and #6229's
 TestRecordQueuePushKeepsItsEntry (./wal). F1, F2, F3, F7, F9, F13 have
@@ -345,6 +350,30 @@ are measured (`-held-out`).
 | rosedb findings 8-11 | no dedicated test: they rest on seeds (DST.md 12) |
 | pebble F1, F2, F3, F7, F9, F13; F28 | no test of their own (plants or W1 seeds only); F28 has no fix |
 | recorded failing paths (raft 6.21, 6.22; memberlist's; pebble's) | seeds shift with the redesign (6.21's already stopped replaying at 52ee6cb): guided runs-to-find from 3-4 first seeds is the measure |
+
+## Statuses that fail at the baseline (recorded as they are)
+
+Pre-existing against main's fault model (seen on e4b71c6 too, before the
+last stage-0 changes); compare.py flags only a change of status:
+
+- rosedb dst: TestDSTCrashesFixed and TestDSTKillsFixed (every fix on)
+  fail a few seeds, all with unordered directory changes on, and
+  TestTornTailOpens fails with its fix on. Pre-existing on main, passes on
+  rosedb's kit 8c1fe23, suspected findings 13/14 (fixes on the guided
+  branch). To be triaged after the baseline.
+- raft: TestDSTSnapshotStoreContract, in the default build. Expected:
+  6.19's fix is off in the default build.
+- memberlist: TestC19DetectionAtLostIncarnation,
+  TestC19ChainedRevivalOneCycle, TestN2MetaMasks, TestN6CreatePath replay
+  recorded paths or seeds that no longer reach their situation (stale
+  after kit changes). Measured by their situations instead, where those
+  have markers: the "reach" rows (seeds of the no-bug cell reaching each
+  N2 marker of C5 and each #312 marker) for TestN2MetaMasks and
+  TestC19ChainedRevivalOneCycle, the guided #312 and N6 cells for the
+  revival and the creation path. TestC19DetectionAtLostIncarnation's
+  situation has no marker: it stays a recorded fail.
+- pebble: TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize
+  fails with and without the fix (it has none, by design).
 
 ## The noise floor (`noise.sh`)
 
