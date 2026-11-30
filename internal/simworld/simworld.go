@@ -46,6 +46,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,10 +145,20 @@ type Machine struct {
 	// Start runs the main process (again after each restart).
 	Start func(w *dst.World)
 	Procs []*Process
-	fs    dst.FS
-	sim   *Sim
-	down  bool // powered off
-	boots int  // power-ons
+	// Comps are the host's named devices that aren't mounted disks, in
+	// the order made.
+	Comps   []Comp
+	devices map[string]any // every named device (dst.Device)
+	fs      dst.FS
+	sim     *Sim
+	down    bool // powered off
+	boots   int  // power-ons
+}
+
+// Comp is a named device of a host.
+type Comp struct {
+	Name  string
+	Value any
 }
 
 // Process is one process on a host: its goroutines and its World.
@@ -172,6 +183,18 @@ type MachineOptions struct {
 	// Clock is the machine's clock (default: true time). It persists
 	// across restarts.
 	Clock sched.Clock
+	// Devices are the host's named devices (dst.Device), made in order
+	// on its devices machine.
+	Devices []DeviceSpec
+}
+
+// DeviceSpec is a named device: Make builds it, once, with an Env named
+// "HOST/Name". With Mount, it is a disk (a device.Disk) mounted at that
+// directory of the host's tree, as MachineOptions.Mounts' are.
+type DeviceSpec struct {
+	Name  string
+	Make  func(env *devenv.Env) any
+	Mount string
 }
 
 // New starts a simulation.
@@ -258,10 +281,41 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	}
 	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
 	m.fs = m.Disks[0]
-	if len(opts.Mounts) > 0 {
-		dirs := slices.Sorted(maps.Keys(opts.Mounts))
-		for _, dir := range dirs {
-			m.Disks = append(m.Disks, newDisk(dir, opts.Mounts[dir]))
+	m.devices = map[string]any{}
+	mounted := map[string]device.Disk{}
+	for _, d := range opts.Devices {
+		if _, dup := m.devices[d.Name]; dup || d.Name == "" || strings.Contains(d.Name, "/") {
+			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is empty, has a slash, or is taken")
+		}
+		env := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/"+d.Name, name, "machine/"+name+"/device/"+d.Name, "config/machine/"+name+"/device/"+d.Name+"/", s.hooks)
+		o := opts.Disk // a disk device may be our default disk (dsttest.DefaultDisk)
+		if d.Mount != "" {
+			o.Dir = path.Clean(d.Mount)
+		}
+		env.Defaults = o
+		v := d.Make(env)
+		m.devices[d.Name] = v
+		if d.Mount == "" {
+			m.Comps = append(m.Comps, Comp{Name: d.Name, Value: v})
+			continue
+		}
+		disk, ok := v.(device.Disk)
+		if !ok {
+			panic("simworld: host " + name + ": device " + d.Name + " is mounted, but isn't a device.Disk")
+		}
+		mounted[path.Clean(d.Mount)] = disk
+	}
+	if len(opts.Mounts) > 0 || len(mounted) > 0 {
+		var dirs []string
+		for _, dir := range slices.Sorted(maps.Keys(opts.Mounts)) {
+			if mounted[path.Clean(dir)] != nil {
+				panic("simworld: host " + name + ": two disks mounted at " + dir)
+			}
+			mounted[path.Clean(dir)] = newDisk(dir, opts.Mounts[dir])
+		}
+		for _, dir := range slices.Sorted(maps.Keys(mounted)) {
+			m.Disks = append(m.Disks, mounted[dir])
+			dirs = append(dirs, dir)
 		}
 		m.Dirs = append(m.Dirs, dirs...)
 		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
@@ -284,13 +338,18 @@ func (m *Machine) AddProcess(name string) *Process {
 func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
 	s := m.sim
 	p := &Process{Name: name, M: sm, Host: m}
-	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: m.fs, Net: m.Net, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: m.fs, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	sm.OnCrash(func() {
 		if !sm.Killed() {
 			return // a power loss: the host's devices hear of it from Crash
 		}
 		for _, d := range m.Disks {
 			d.ProcessGone(name)
+		}
+		for _, c := range m.Comps {
+			if w, ok := dst.As[sim.ProcessWatcher](c.Value); ok {
+				w.ProcessGone(name)
+			}
 		}
 		s.Net.ProcessGone(name)
 	})
@@ -335,6 +394,11 @@ func (m *Machine) Crash() {
 	s := m.sim.S
 	for _, d := range m.Disks {
 		d.Crash()
+	}
+	for _, c := range m.Comps {
+		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
+			cr.Crash()
+		}
 	}
 	m.sim.Net.HostDown(m.Name)
 	var self *sched.Machine
@@ -395,6 +459,11 @@ func (m *Machine) PowerOn() []*Process {
 		s.Restart(m.Dev)
 		for _, d := range m.Disks {
 			if r, ok := dst.As[sim.Restarter](d); ok {
+				r.Restart()
+			}
+		}
+		for _, c := range m.Comps {
+			if r, ok := dst.As[sim.Restarter](c.Value); ok {
 				r.Restart()
 			}
 		}

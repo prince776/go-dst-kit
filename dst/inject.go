@@ -3,6 +3,7 @@ package dst
 import (
 	"context"
 	"errors"
+	"github.com/prince776/go-dst-kit/internal/points"
 	"time"
 )
 
@@ -118,12 +119,27 @@ func (e Errors) after() error {
 // shouldn't give up because ctx is done. A ctx already done when Call
 // starts means the request is never sent: op doesn't run.
 //
+// When the service (name's part before the first ".": "azuretable" for
+// "azuretable.put") is a host of the simulation (dsttest's
+// Harness.Service), the call also crosses the network to it and back: a
+// request arriving at a service host that is off (service.outage) or
+// whose process is dead is refused (errs.Before(), op not run); a cut
+// link or a paused service
+// holds the request (op not yet run) or the reply (op ran) until it can
+// cross, or ctx is done (ctx.Err()); a slow link slows each way
+// ([call-crosses-to-services]).
+//
 // In the real World Call just returns op().
 func Call[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
 	var zero T
 	if w.s != nil && w.s.Points != nil {
 		if err := ctx.Err(); err != nil {
 			return zero, err
+		}
+		if g := w.s.Points.Gate; g != nil {
+			if gate := g(w.m.Host().Name, points.Service(name)); gate != nil {
+				return callService(ctx, w, name, errs, op, gate)
+			}
 		}
 	}
 	f, lat := decide(w, name)
@@ -142,6 +158,53 @@ func Call[T any](ctx context.Context, w *World, name string, errs Errors, op fun
 	}
 	return op()
 }
+
+// callService is Call to a service host (Harness.Service): the request
+// crosses the path to it and the reply comes back over the path from it,
+// each held while it can't cross (a cut, a paused service) and slowed by
+// a slow link; a request arriving at a service that is off or dead is
+// refused. The fault
+// point's own decision applies too, as Call's does.
+func callService[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error), gate points.Gate) (T, error) {
+	var zero T
+	cross := func(back bool) bool { // false: ctx was done first
+		if d := gate.Delay(back); d > 0 && !waitOrDone(ctx, w, d) {
+			return false
+		}
+		for gate.Held(back) {
+			if !waitOrDone(ctx, w, serviceRetry) {
+				return false
+			}
+		}
+		return true
+	}
+	if !cross(false) {
+		return zero, ctx.Err() // the request never arrived: nothing happened
+	}
+	if gate.Refused() { // it arrived at a service that is off, or dead
+		w.Gosched()
+		return zero, errs.before()
+	}
+	f, lat := decide(w, name)
+	if lat > 0 {
+		w.Sleep(lat) // the service working: it finishes even if the caller gives up
+	}
+	if f == Fail {
+		return zero, errs.before()
+	}
+	res, err := op()
+	if f == FailAfter {
+		return zero, errs.after()
+	}
+	if !cross(true) {
+		return zero, ctx.Err() // it happened; the reply is lost
+	}
+	return res, err
+}
+
+// serviceRetry is how often a request held on a path to a service host
+// looks again.
+const serviceRetry = 5 * time.Millisecond
 
 // waitOrDone waits d, reporting false if ctx was done first.
 func waitOrDone(ctx context.Context, w *World, d time.Duration) bool {

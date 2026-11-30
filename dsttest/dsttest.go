@@ -52,6 +52,15 @@
 //     device.Disk's methods and an Unwrap keeps what the disk can do: the
 //     dst helpers (LockFile) and the faults that need a capability
 //     (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
+//   - [call-crosses-to-services] A dst.Call to a service host
+//     (Harness.Service) crosses the network to it and back: refused when
+//     its request arrives while the host is off or its process dead (op
+//     not run); its
+//     request held by a cut from the caller's host (op not yet run), its
+//     reply by a cut back (op ran), and both by a paused service, until
+//     the path clears or ctx ends; another host's calls cross on their
+//     own paths. Host and process faults don't choose service hosts;
+//     service.outage does.
 //   - [terminate-exits] Under process.terminate, a process whose
 //     dst.NotifyContext takes SIGTERM goes down (as after a kill) when its
 //     last goroutine returns, or when the grace period has passed on its
@@ -649,7 +658,9 @@ type Host struct {
 	h          *Harness
 	neverCrash bool
 	lost       bool
-	procs      []*Process        // its main process first
+	service    bool       // Harness.Service
+	procs      []*Process // its main process first
+	devices    []simworld.DeviceSpec
 	labels     map[string]string // Labels
 	mounts     []string
 	disk       func(env sim.Env) device.Disk            // WithDisk
@@ -675,6 +686,35 @@ func Labels(kv map[string]string) HostOption {
 		}
 		maps.Copy(m.labels, kv)
 	}
+}
+
+// Device gives the host a named device: mk makes it, once, before the
+// host boots, with an Env named "HOST/name" (its streams, markers and
+// faults its own), on the host's devices machine (sim.Env). The host's
+// processes reach it with dst.Device[T](w, name) (dst.Devices, dst.Get);
+// in production, realworld.Options.Devices gives the real one under the
+// same name. It hears of the host's power losses (sim.Crasher), its
+// processes' deaths (sim.ProcessWatcher) and its power-ons
+// (sim.Restarter), and fault.Devices[T](name) targets it. With MountAt,
+// it is a disk (a device.Disk) mounted at that directory of the host's
+// tree.
+func Device[T any](name string, mk func(env sim.Env) T, opts ...DeviceOption) HostOption {
+	return func(m *Host) {
+		d := simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }}
+		for _, o := range opts {
+			o(&d)
+		}
+		m.devices = append(m.devices, d)
+	}
+}
+
+// DeviceOption configures a named device (Device).
+type DeviceOption func(*simworld.DeviceSpec)
+
+// MountAt mounts a disk device at dir of its host's tree: every name at
+// or under dir is on it, as with Mount.
+func MountAt(dir string) DeviceOption {
+	return func(d *simworld.DeviceSpec) { d.Mount = dir }
 }
 
 // Mount gives the machine a second disk (or a third, ...) at dir of its
@@ -738,6 +778,22 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...HostOpt
 	return h.Host(name, start, opts...)
 }
 
+// Service adds a service host: a host whose process is a fake of a
+// service the system calls (Azure Table, S3, a payments API), named as
+// the service its dst.Call points name ("azuretable" for
+// "azuretable.put"). Each dst.Call to it then crosses the network to it
+// and back ([call-crosses-to-services]): service.outage powers it off
+// (calls are refused), a cut link holds a request or its reply, and a
+// slow link slows them. Host and process faults (host.power-loss,
+// process.kill, host.pause, ...) leave it alone; link faults don't.
+// Its fake keeps what must survive an outage outside start, or on its
+// disk.
+func (h *Harness) Service(name string, start func(w *dst.World), opts ...HostOption) *Host {
+	m := h.Host(name, start, opts...)
+	m.service = true
+	return m
+}
+
 // Host adds a host whose main process runs start (again after each
 // restart), and boots it. Its network address is its name ("db1:8080");
 // the main process is named as the host.
@@ -754,7 +810,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 		}
 		h.spared[name] = true // its disks inject no errors, no power loss
 	}
-	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)}
+	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name), Devices: m.devices}
 	if len(m.mounts) > 0 {
 		mo.Mounts = map[string]simdisk.Options{}
 		for _, dir := range m.mounts {
@@ -1578,6 +1634,12 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	h.points = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	h.points.Gate = func(caller, svc string) points.Gate {
+		if m := h.machineNamed(svc); m != nil && m.service {
+			return gate{h, caller, svc, m}
+		}
+		return nil
+	}
 	h.points.NewRand = h.sim.S.Rand // per-call decisions fork with the run
 	h.sim.S.Points = h.points
 	h.sim.S.OnPanic = h.panicked
@@ -1662,6 +1724,11 @@ func (h *Harness) describe() []string {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[device.Describer](disk); ok {
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+			}
+		}
+		for _, c := range m.m.Comps {
+			if d, ok := dst.As[device.Describer](c.Value); ok {
+				out = append(out, m.Name()+"/"+c.Name+": "+d.Describe())
 			}
 		}
 	}

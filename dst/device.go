@@ -1,0 +1,53 @@
+package dst
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// Device returns the World's device named name as a T (it, or what it
+// wraps: As): a hardware security module, a second disk, a GPU, a
+// sensor. In a simulation a test gives a host its devices
+// (dsttest.Device), and a fault can target one alone; in production,
+// realworld.Options.Devices. It panics if the World has no device named
+// name, or it isn't a T.
+//
+// Verified:
+//   - [devices-by-name] Device finds a World's device by name, as a T or
+//     through its Unwrap chain; Devices lists every T in name order; Get
+//     returns the only one; each panics, naming what it wanted, when
+//     there is none (or, Get, more than one) or it isn't a T. A host's
+//     processes see the same devices.
+func Device[T any](w *World, name string) T {
+	v, ok := w.devices[name]
+	if !ok {
+		panic(fmt.Sprintf("dst: no device %q (devices: %v)", name, slices.Sorted(maps.Keys(w.devices))))
+	}
+	t, ok := As[T](v)
+	if !ok {
+		panic(fmt.Sprintf("dst: device %q is a %T, not a %T", name, v, *new(T)))
+	}
+	return t
+}
+
+// Devices returns every device of the World that is a T, in name order.
+func Devices[T any](w *World) []T {
+	var out []T
+	for _, name := range slices.Sorted(maps.Keys(w.devices)) {
+		if t, ok := As[T](w.devices[name]); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// Get returns the World's only device that is a T. It panics if there is
+// none, or more than one.
+func Get[T any](w *World) T {
+	all := Devices[T](w)
+	if len(all) != 1 {
+		panic(fmt.Sprintf("dst: Get wants exactly one device that is a %T; the World has %d", *new(T), len(all)))
+	}
+	return all[0]
+}

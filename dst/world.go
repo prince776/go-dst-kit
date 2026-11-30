@@ -134,6 +134,8 @@ type World struct {
 	math  *simMathRand // MathRand's, made on first use (simulated Worlds)
 	fs    FS
 	net   Net
+	// devices are the named devices (Device), by name.
+	devices map[string]any
 	// procs and cpus are a simulated World's GOMAXPROCS and NumCPU.
 	procs, cpus int
 	// osNet: net is the operating system's network (worldhook.Spec.OSNet).
@@ -163,6 +165,7 @@ func newWorld(sp worldhook.Spec) *World {
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
 	}
+	w.devices = sp.Devices
 	if sp.Machine != nil {
 		sp.Machine.World = w
 	}

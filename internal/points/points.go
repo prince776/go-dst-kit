@@ -63,7 +63,24 @@ type Config struct {
 }
 
 // Registry holds one simulation's fault points.
+// Gate is the path from a caller's host to a service host (dsttest's
+// Harness.Service), which dst.Call crosses: nil from Registry.Gate when
+// no service host has that name.
+type Gate interface {
+	// Refused: the service host is off (an outage) or its process is
+	// dead: the request is refused at once.
+	Refused() bool
+	// Held: the request (back false) or the reply (back true) can't
+	// cross now: a cut link, or a paused service. It waits.
+	Held(back bool) bool
+	// Delay is a slow link's added latency, one way.
+	Delay(back bool) time.Duration
+}
+
 type Registry struct {
+	// Gate, if set, is the path from host caller to service host svc, or
+	// nil (no service host svc).
+	Gate      func(caller, svc string) Gate
 	seed      uint64
 	active    bool
 	overrides map[string]Config

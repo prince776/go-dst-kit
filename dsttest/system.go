@@ -46,7 +46,9 @@ func (s system) machines() []*Host {
 func (s system) Hosts() []fault.Host {
 	var out []fault.Host
 	for _, m := range s.machines() {
-		out = append(out, hostT{m})
+		if !m.service {
+			out = append(out, hostT{m})
+		}
 	}
 	return out
 }
@@ -54,7 +56,9 @@ func (s system) Hosts() []fault.Host {
 func (s system) Processes() []fault.Process {
 	var out []fault.Process
 	for _, m := range s.machines() {
-		out = append(out, hostT{m}.Processes()...)
+		if !m.service {
+			out = append(out, hostT{m}.Processes()...)
+		}
 	}
 	return out
 }
@@ -78,19 +82,54 @@ func (s system) Links() []fault.Link {
 func (s system) Devices() []fault.Device {
 	var out []fault.Device
 	for _, m := range s.machines() {
-		for i := range m.m.Disks {
-			out = append(out, devT{m, i})
+		out = append(out, hostT{m}.Devices()...)
+	}
+	return out
+}
+
+// Services are the service hosts (Harness.Service), then the services
+// only fault points name ("azuretable" of "azuretable.put") that no
+// service host stands for.
+func (s system) Services() []fault.Host {
+	var out []fault.Host
+	hosts := map[string]bool{}
+	for _, m := range s.h.machines {
+		if m.service {
+			out = append(out, hostT{m})
+			hosts[m.Name()] = true
+		}
+	}
+	for _, name := range s.h.points.Services() {
+		if !hosts[name] {
+			out = append(out, svcT{s.h, name})
 		}
 	}
 	return out
 }
 
-func (s system) Services() []fault.Host {
-	var out []fault.Host
-	for _, name := range s.h.points.Services() {
-		out = append(out, svcT{s.h, name})
+// gate is the path from a caller's host to a service host (points.Gate).
+type gate struct {
+	h           *Harness
+	caller, svc string
+	m           *Host
+}
+
+func (g gate) Refused() bool { return g.m.Dead() || g.m.lost }
+
+func (g gate) Held(back bool) bool {
+	from, to := g.caller, g.svc
+	if back {
+		from, to = to, from
 	}
-	return out
+	return g.h.blocked(from, to) || g.m.Paused()
+}
+
+func (g gate) Delay(back bool) time.Duration {
+	from, to := g.caller, g.svc
+	if back {
+		from, to = to, from
+	}
+	return g.h.Link(from, to).Extra
 }
 
 func (s system) Elapsed() time.Duration { return s.h.sim.S.Now() - s.h.faultStart }
@@ -127,12 +166,27 @@ func (t hostT) Processes() []fault.Process {
 }
 
 func (t hostT) Devices() []fault.Device {
-	out := make([]fault.Device, len(t.m.m.Disks))
-	for i := range out {
-		out[i] = devT{t.m, i}
+	var out []fault.Device
+	for i := range t.m.m.Disks {
+		out = append(out, devT{t.m, i})
+	}
+	for i := range t.m.m.Comps {
+		out = append(out, compT{t.m, i})
 	}
 	return out
 }
+
+// compT is a host's named device (dsttest.Device) as a fault.Device:
+// "HOST/NAME", so fault.Devices[T]("NAME") targets it alone.
+type compT struct {
+	m *Host
+	i int
+}
+
+func (c compT) Name() string              { return c.m.Name() + "/" + c.m.m.Comps[c.i].Name }
+func (c compT) Host() fault.Host          { return hostT{c.m} }
+func (c compT) Value() any                { return c.m.m.Comps[c.i].Value }
+func (c compT) Report(name string, v any) { c.m.h.report(c.m, name, v) }
 
 func (t hostT) Clock() fault.Clock { return clockT(t) }
 

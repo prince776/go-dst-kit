@@ -298,6 +298,8 @@ func (h *Harness) noteHit(name string, t fault.Target) {
 		m = x.p.host
 	case devT:
 		m = x.m
+	case compT:
+		m = x.m
 	default:
 		return
 	}
