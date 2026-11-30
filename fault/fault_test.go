@@ -1,0 +1,488 @@
+package fault_test
+
+import (
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/fault"
+)
+
+// ---- a fake system ----
+
+type host struct {
+	name           string
+	labels         map[string]string
+	up, lost, slow bool
+	off            int
+	reports        []any
+}
+
+func (h *host) Name() string               { return h.name }
+func (h *host) Labels() map[string]string  { return h.labels }
+func (h *host) Up() bool                   { return h.up }
+func (h *host) Paused() bool               { return false }
+func (h *host) Lost() bool                 { return h.lost }
+func (h *host) Spared() bool               { return false }
+func (h *host) Losable() bool              { return true }
+func (h *host) Processes() []fault.Process { return nil }
+func (h *host) Devices() []fault.Device    { return nil }
+func (h *host) Clock() fault.Clock         { return nil }
+func (h *host) PowerOff() bool             { h.off++; h.up = false; return true }
+func (h *host) PowerOn()                   { h.up = true }
+func (h *host) Freeze() bool               { return true }
+func (h *host) Thaw()                      {}
+func (h *host) Lose() bool                 { h.lost = true; return true }
+func (h *host) Report(fault string, v any) { h.reports = append(h.reports, v) }
+
+type link struct {
+	from, to string
+	cut      bool
+}
+
+func (l *link) Name() string            { return l.from + ">" + l.to }
+func (l *link) From() string            { return l.from }
+func (l *link) To() string              { return l.to }
+func (l *link) Cut() bool               { l.cut = true; return true }
+func (l *link) Heal()                   { l.cut = false }
+func (l *link) Slow(time.Duration) bool { return true }
+func (l *link) Lossy(float64) bool      { return true }
+func (l *link) Reset()                  {}
+
+type system struct {
+	hosts, services []*host
+	links           []*link
+}
+
+func newSystem(names ...string) *system {
+	s := &system{}
+	for _, n := range names {
+		s.hosts = append(s.hosts, &host{name: n, up: true, labels: map[string]string{}})
+	}
+	nodes := append([]string{"test"}, names...)
+	for _, a := range nodes {
+		for _, b := range nodes {
+			if a != b {
+				s.links = append(s.links, &link{from: a, to: b})
+			}
+		}
+	}
+	return s
+}
+
+func (s *system) Hosts() []fault.Host {
+	out := make([]fault.Host, len(s.hosts))
+	for i, h := range s.hosts {
+		out[i] = h
+	}
+	return out
+}
+func (s *system) Processes() []fault.Process { return nil }
+func (s *system) Links() []fault.Link {
+	out := make([]fault.Link, len(s.links))
+	for i, l := range s.links {
+		out[i] = l
+	}
+	return out
+}
+func (s *system) Devices() []fault.Device { return nil }
+func (s *system) Services() []fault.Host {
+	out := make([]fault.Host, len(s.services))
+	for i, h := range s.services {
+		out[i] = h
+	}
+	return out
+}
+func (s *system) Elapsed() time.Duration { return 0 }
+
+func names(ts []fault.Target) []string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Name())
+	}
+	return out
+}
+
+func settings(seed uint64) *rand.Rand { return rand.New(rand.NewPCG(seed, 7)) }
+
+var powerLoss = fault.Scheduled("host.power-loss", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.AnyHost(),
+	func(h fault.Host, inj *fault.Injection) fault.Undo {
+		h.PowerOff()
+		return inj.For(h.PowerOn)
+	}, fault.Lasting(10*time.Millisecond, 2*time.Second))
+
+// Verifies: [match-patterns]
+// Fails if: a name doesn't match itself, its family or a wildcard, or
+// matches anything else.
+func TestMatch(t *testing.T) {
+	for _, c := range []struct {
+		pattern, name string
+		want          bool
+	}{
+		{"host.power-loss", "host.power-loss", true},
+		{"host.*", "host.power-loss", true},
+		{"host.*", "host", false},
+		{"host.*", "hostess.x", false},
+		{"disk.errors", "disk.errors.fsync", true},
+		{"disk.errors", "disk.errorsx", false},
+		{"disk.errors.fsync", "disk.errors", false},
+		{"*", "anything.at.all", true},
+		{"link.cut", "link.cut-one-way", false},
+		{"", "x", false},
+	} {
+		if got := fault.Match(c.pattern, c.name); got != c.want {
+			t.Errorf("Match(%q, %q) = %v, want %v", c.pattern, c.name, got, c.want)
+		}
+	}
+}
+
+// Verifies: [mix-resolves]
+// Fails if: Resolve enables a fault no pattern names, misses one a
+// pattern names, keeps an Off one, doesn't let With replace a catalog
+// fault, doesn't apply Set or Cap, doesn't report what matched nothing,
+// or a Mix's methods change the Mix they're called on.
+func TestMixResolves(t *testing.T) {
+	cut := fault.Scheduled("link.cut", fault.Every(time.Second, time.Second), fault.Split(), func(l fault.Link, inj *fault.Injection) fault.Undo { l.Cut(); return inj.For(l.Heal) })
+	torn := fault.PerCall("disk.torn", fault.Chance(0, 1))
+	errs := fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05))
+	catalog := []fault.Fault{powerLoss, cut, torn, errs}
+	mine := fault.Scheduled("host.power-loss", fault.Periodic(time.Second), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo { return fault.Undo{} })
+	own := fault.PerCall("app.flaky", fault.Chance(0.5, 0.5))
+	base := fault.Enable("host.*", "disk")
+	m := base.With(mine, own).Off("disk.torn").Set("disk.errors.fsync", fault.Chance(1, 1)).Enable("nothing.matches").Set("no.such").Off("no.such.either")
+	if len(base.Resolve(catalog).On) != 3 {
+		t.Fatalf("chaining changed the base Mix")
+	}
+	res := m.Resolve(catalog)
+	var on []string
+	for _, f := range res.On {
+		on = append(on, f.Name())
+	}
+	if want := []string{"host.power-loss", "disk.errors.fsync", "app.flaky"}; !slices.Equal(on, want) {
+		t.Fatalf("on %v, want %v", on, want)
+	}
+	if res.On[0] != fault.Fault(mine) {
+		t.Errorf("With didn't replace the catalog's host.power-loss")
+	}
+	// Set made fsync errors certain: on, rate 1, whenever the swarm keeps it.
+	rated := 0
+	for seed := range uint64(30) {
+		if inj := res.On[1].ForRun(settings(seed), fault.Run{}); inj != nil {
+			if inj.(fault.CallInjector).Rate() != 1 {
+				t.Fatalf("Set didn't apply: rate %v", inj.(fault.CallInjector).Rate())
+			}
+			rated++
+		}
+	}
+	if rated == 0 {
+		t.Fatal("vacuous: the fault was never on")
+	}
+	if !slices.Equal(res.Unmatched, []string{"nothing.matches"}) {
+		t.Errorf("unmatched %v", res.Unmatched)
+	}
+	if len(res.Problems) != 2 || !strings.Contains(strings.Join(res.Problems, "\n"), `Set("no.such")`) || !strings.Contains(strings.Join(res.Problems, "\n"), `Off("no.such.either")`) {
+		t.Errorf("problems %q", res.Problems)
+	}
+	// Cap bounds a Size.
+	step := fault.Scheduled("clock.step", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+		if inj.Size() > 50*time.Millisecond {
+			t.Fatalf("a capped size %v", inj.Size())
+		}
+		return fault.Undo{}
+	}, fault.Size(time.Millisecond, 10*time.Second))
+	capped := fault.Enable("clock.step").Limit(fault.Cap("clock.step", 50*time.Millisecond), fault.MaxDown(2), fault.MaxDown(1)).Resolve([]fault.Fault{step})
+	if n, ok := fault.Enable().Limit(fault.MaxDown(2), fault.MaxDown(1)).MaxDown(); !ok || n != 1 {
+		t.Errorf("MaxDown = %d %v, want the tightest, 1", n, ok)
+	}
+	sys := newSystem("a")
+	for seed := range uint64(50) {
+		if inj := capped.On[0].ForRun(settings(seed), fault.Run{}); inj != nil {
+			for range 20 {
+				inj.Inject(inj.Choose(sys, settings(seed)), settings(seed+1))
+			}
+		}
+	}
+	if !fault.Enable(fault.Points).Enables("objstore.put") || fault.Enable("objstore.*").Off("objstore.put").Enables("objstore.put") || fault.Enable("host.*").Enables("objstore.put") {
+		t.Errorf("Enables is wrong for fault points")
+	}
+}
+
+// Verifies: [swarm-off-share]
+// Fails if: a declared fault's off share isn't about a third (or its
+// OffShare), or its settings aren't a function of the settings stream.
+func TestSwarmOffShare(t *testing.T) {
+	for _, c := range []struct {
+		f    fault.Fault
+		want float64
+	}{
+		{powerLoss, 1.0 / 3},
+		{powerLoss.With(fault.OffShare(0)), 0},
+		{fault.PerCall("x", fault.Chance(0, 1), fault.OffShare(0.8)), 0.8},
+		{fault.Property("y", fault.Chance(0, 1)), 1.0 / 3},
+	} {
+		off := 0
+		const n = 3000
+		for seed := range uint64(n) {
+			inj := c.f.ForRun(settings(seed), fault.Run{})
+			if inj == nil {
+				off++
+				continue
+			}
+			if again := c.f.ForRun(settings(seed), fault.Run{}); again.Summary() != inj.Summary() {
+				t.Fatalf("%s: seed %d's settings differ: %q, %q", c.f.Name(), seed, inj.Summary(), again.Summary())
+			}
+		}
+		if got := float64(off) / n; math.Abs(got-c.want) > 0.03 {
+			t.Errorf("%s: off on %.3f of runs, want %.3f", c.f.Name(), got, c.want)
+		}
+	}
+}
+
+// Verifies: [schedules]
+// Fails if: Every's gaps don't average its per-run mean, Periodic's
+// aren't exact, Once fires other than once in its window, a Burst isn't n
+// injections within its window, or AtBoot and After aren't Triggered.
+func TestSchedules(t *testing.T) {
+	act := func(h fault.Host, inj *fault.Injection) fault.Undo { return fault.Undo{} }
+	on := func(s fault.Schedule) fault.Injector {
+		f := fault.Scheduled("s", s, fault.AnyHost(), act, fault.OffShare(0))
+		return f.ForRun(settings(1), fault.Run{})
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	inj := on(fault.Every(time.Second, time.Second))
+	var sum time.Duration
+	for range 20000 {
+		d, ok := inj.Wait(r)
+		if !ok {
+			t.Fatal("Every stopped")
+		}
+		sum += d
+	}
+	if mean := sum / 20000; mean < 950*time.Millisecond || mean > 1050*time.Millisecond {
+		t.Errorf("Every(1s, 1s) gaps average %v", mean)
+	}
+	inj = on(fault.Periodic(3 * time.Second))
+	for range 5 {
+		if d, _ := inj.Wait(r); d != 3*time.Second {
+			t.Errorf("Periodic gap %v", d)
+		}
+	}
+	for seed := range uint64(50) {
+		inj = on(fault.Once(2*time.Second, 4*time.Second))
+		rr := rand.New(rand.NewPCG(seed, 9))
+		d, ok := inj.Wait(rr)
+		if !ok || d < 2*time.Second || d >= 4*time.Second {
+			t.Fatalf("Once: %v %v", d, ok)
+		}
+		if _, ok := inj.Wait(rr); ok {
+			t.Fatal("Once fired twice")
+		}
+	}
+	inj = on(fault.Periodic(10*time.Second).Burst(4, time.Second))
+	for turn := range 3 {
+		d, _ := inj.Wait(r)
+		if d != 10*time.Second {
+			t.Fatalf("burst turn %d starts after %v", turn, d)
+		}
+		var in time.Duration
+		for range 3 {
+			g, _ := inj.Wait(r)
+			in += g
+		}
+		if in < 0 || in > time.Second {
+			t.Fatalf("a burst's 4 injections spread over %v", in)
+		}
+	}
+	for _, s := range []fault.Schedule{fault.AtBoot(), fault.After("leader elected")} {
+		tr, ok := on(s).(fault.Triggered)
+		if !ok {
+			t.Fatalf("%v isn't Triggered", s)
+		}
+		if _, more := tr.Wait(r); more {
+			t.Error("a Triggered injector waits")
+		}
+		if ev := tr.Trigger(); ev.Boot == (ev.Marker != "") {
+			t.Errorf("event %+v", ev)
+		}
+	}
+}
+
+// Verifies: [choosers]
+// Fails if: a chooser picks a host that is down, lost or a service;
+// Hosts, Labeled, Where or All pick wrongly; Some isn't fixed for a run or
+// varies across runs with nothing in or out; Split doesn't cut every link
+// across one split, both ways, or SplitOneWay isn't one way.
+func TestChoosers(t *testing.T) {
+	sys := newSystem("a", "b", "c", "d")
+	sys.hosts[1].up = false
+	sys.hosts[2].lost = true
+	sys.hosts[3].labels["zone"] = "z"
+	sys.services = []*host{{name: "svc", up: true}}
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 50 {
+		got := names(fault.AnyHost().Choose(sys, r))
+		if len(got) != 1 || got[0] != "a" && got[0] != "d" {
+			t.Fatalf("AnyHost picked %v", got)
+		}
+	}
+	if got := names(fault.AnyHost().All().Choose(sys, r)); !slices.Equal(got, []string{"a", "d"}) {
+		t.Errorf("All: %v", got)
+	}
+	if got := names(fault.Hosts("b", "d").Choose(sys, r)); !slices.Equal(got, []string{"d"}) {
+		t.Errorf("Hosts: %v", got)
+	}
+	if got := names(fault.Labeled("zone", "z").Choose(sys, r)); !slices.Equal(got, []string{"d"}) {
+		t.Errorf("Labeled: %v", got)
+	}
+	if got := names(fault.AnyHost().Where(func(h fault.Host) bool { return h.Name() == "a" }).Choose(sys, r)); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("Where: %v", got)
+	}
+	if got := names(fault.AnyService().Choose(sys, r)); !slices.Equal(got, []string{"svc"}) {
+		t.Errorf("AnyService: %v", got)
+	}
+	// Some: fixed within a run, different across runs.
+	many := newSystem("h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9")
+	sets := map[string]bool{}
+	for seed := range uint64(20) {
+		c := fault.AnyHost().All().Some(fault.Chance(0.5, 0.5)).ForRun(settings(seed))
+		first := strings.Join(names(c.Choose(many, r)), ",")
+		for range 5 {
+			if again := strings.Join(names(c.Choose(many, r)), ","); again != first {
+				t.Fatalf("Some changed within a run: %q, %q", first, again)
+			}
+		}
+		sets[first] = true
+	}
+	if len(sets) < 5 {
+		t.Errorf("Some gave %d subsets in 20 runs", len(sets))
+	}
+	// Split: every link across one split, both ways; one way, one way.
+	for _, oneWay := range []bool{false, true} {
+		c := fault.Split()
+		if oneWay {
+			c = fault.SplitOneWay()
+		}
+		for range 50 {
+			ls := c.Choose(many, r)
+			if len(ls) == 0 {
+				t.Fatal("an empty split")
+			}
+			x := ls[0].(fault.Link).From()
+			b := map[string]bool{}
+			for _, l := range ls {
+				if l.(fault.Link).From() == x {
+					b[l.(fault.Link).To()] = true
+				}
+			}
+			for _, l := range many.links {
+				_, in := find(ls, l.Name())
+				want := !b[l.from] && b[l.to] || !oneWay && b[l.from] && !b[l.to]
+				if in != want {
+					t.Fatalf("oneWay %v: link %s cut %v, want %v", oneWay, l.Name(), in, want)
+				}
+			}
+		}
+	}
+}
+
+func find(ts []fault.Target, name string) (fault.Target, bool) {
+	for _, t := range ts {
+		if t.Name() == name {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+// Verifies: [injection-ranges]
+// Fails if: a Size leaves its range or its run's maximum, Level or the
+// Lasting mean change within a run, two targets of one injection get
+// different lengths, or Report doesn't reach a Reporter target.
+func TestInjectionRanges(t *testing.T) {
+	sys := newSystem("a", "b", "c")
+	var lengths []time.Duration
+	var levels []float64
+	f := fault.Scheduled("x", fault.Every(time.Second, time.Second), fault.AnyHost().All(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+		if s := inj.Size(); s < time.Millisecond || s > time.Second {
+			t.Fatalf("size %v", s)
+		}
+		levels = append(levels, inj.Level())
+		inj.Report("seen")
+		u := inj.For(func() {})
+		lengths = append(lengths, u.After)
+		return u
+	}, fault.Size(time.Millisecond, time.Second), fault.Level(0.1, 0.9), fault.Lasting(time.Millisecond, time.Second), fault.OffShare(0))
+	r := rand.New(rand.NewPCG(5, 6))
+	for seed := range uint64(30) {
+		inj := f.ForRun(settings(seed), fault.Run{})
+		levels = levels[:0]
+		for range 4 {
+			lengths = lengths[:0]
+			u := inj.Inject(inj.Choose(sys, r), r)
+			if len(lengths) != 3 || lengths[0] != lengths[1] || lengths[1] != lengths[2] || u.After != lengths[0] {
+				t.Fatalf("one injection's lengths %v, its Undo after %v", lengths, u.After)
+			}
+		}
+		for _, l := range levels {
+			if l != levels[0] || l < 0.1 || l > 0.9 {
+				t.Fatalf("levels %v", levels)
+			}
+		}
+	}
+	if len(sys.hosts[0].reports) == 0 {
+		t.Error("Report never reached the target")
+	}
+}
+
+// Verifies: [compose]
+// Fails if: Together doesn't inject every part at a turn or doesn't end
+// them together; Then doesn't inject its second part on the first's
+// targets after the delay, or doesn't end with it.
+func TestCompose(t *testing.T) {
+	sys := newSystem("a", "b")
+	var log []string
+	mk := func(name string, l time.Duration) fault.Fault {
+		return fault.Scheduled(name, fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+			log = append(log, name+" "+h.Name())
+			return fault.Undo{After: l, Do: func() { log = append(log, "end "+name) }}
+		}, fault.OffShare(0))
+	}
+	r := rand.New(rand.NewPCG(1, 1))
+	tog := fault.Together("both", fault.Periodic(time.Second), mk("p", time.Second), mk("q", 3*time.Second)).(fault.Settable).With(fault.OffShare(0))
+	inj := tog.ForRun(settings(1), fault.Run{})
+	u := inj.Inject(inj.Choose(sys, r), r)
+	if len(log) != 2 || !strings.HasPrefix(log[0], "p ") || !strings.HasPrefix(log[1], "q ") || u.After != 3*time.Second {
+		t.Fatalf("Together: %v, undo after %v", log, u.After)
+	}
+	u.Do()
+	if !slices.Equal(log[2:], []string{"end p", "end q"}) {
+		t.Fatalf("Together's end: %v", log)
+	}
+	// Then: second part after 2s on the same host; first ends at 1s on its own.
+	log = nil
+	th := fault.Then("t", mk("first", time.Second), 2*time.Second, mk("second", 5*time.Second))
+	inj = th.ForRun(settings(1), fault.Run{})
+	on := inj.Choose(sys, r)
+	u = inj.Inject(on, r)
+	at := u.After
+	for u.Do != nil || u.Next != nil {
+		if u.Do != nil {
+			u.Do()
+		}
+		if u.Next == nil {
+			break
+		}
+		u = u.Next()
+		at += u.After
+		if len(log) > 10 {
+			t.Fatal("Then never ends")
+		}
+	}
+	want := []string{"first " + on[0].Name(), "end first", "second " + on[0].Name(), "end second"}
+	if !slices.Equal(log, want) || at != 1*time.Second+1*time.Second+5*time.Second {
+		t.Fatalf("Then: %v ending at %v, want %v ending at 7s", log, at, want)
+	}
+}
