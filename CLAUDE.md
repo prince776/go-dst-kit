@@ -20,12 +20,15 @@ waits or is nondeterministic. The design and its approved decisions:
 | `internal/simworld/` | wires devices into simulated Worlds and machines |
 | `internal/worldtest/` | the contract suite run against both Worlds |
 | `internal/points/` | fault-point registry behind `dst.Inject` and `w.Buggify` |
-| `dsttest/` | the runner: seeds, swarm faults, phases, invariants, replay |
+| `fault/` | the fault API: `Fault`/`Injector`, `Scheduled`/`PerCall`/`Property`, params (`Every`, `Lasting`, `Size`, `Level`, `Chance`), `Mix` (`Enable`/`With`/`Set`/`Off`/`Limit`), `Either`/`Together`/`Then`, `Group`, targets and choosers |
+| `faults/` | the built-in faults (`host.*`, `process.*`, `link.*`, `disk.*`, `clock.*`, `service.outage`), declared on `fault`'s public API only |
+| `internal/faultrun/` | runs a `Mix` in one simulation: per-fault streams, groups, limits, per-call and property faults |
+| `dsttest/` | the runner: seeds, the nemesis (scheduled faults), phases, invariants, the timeline, replay |
 | `check/` | linearizability checker, KV model, World-timed History |
 | `dsthttp/` | net/http over the World |
 | `dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
 | `dstlint/` | analyzer for `//dst:simulated` packages (own module: x/tools) |
-| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, quickstart, blobfs (a third-party device) |
+| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, consumer, quickstart, blobfs (a third-party device) |
 
 The library module (`go.mod`, Go 1.25) has **no dependencies**; keep it
 that way. Public APIs must not expose `internal/` types.
