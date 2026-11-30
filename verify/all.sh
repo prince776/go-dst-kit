@@ -41,8 +41,8 @@ pebble-guided:$V/pebble.sh @ guided
 rosedb-1:env CHUNK=1/2 $V/rosedb.sh @ plants
 rosedb-2:env CHUNK=2/2 $V/rosedb.sh @ plants
 rosedb-rest:$V/rosedb.sh @ rates regress
-rosedb-guided-1:env GPLANTS="install-last-not-idempotent rotate-sync-deferred merged-next-segment-skipped" $V/rosedb.sh @ guided
-rosedb-guided-2:env GPLANTS="torn-first-chunk-kept merge-hint-unsynced-multiseg unfix:merge-syncs-newer-writes" $V/rosedb.sh @ guided
+rosedb-guided-1:env GPLANTS='install-last-not-idempotent rotate-sync-deferred merged-next-segment-skipped' $V/rosedb.sh @ guided
+rosedb-guided-2:env GPLANTS='torn-first-chunk-kept merge-hint-unsynced-multiseg unfix:merge-syncs-newer-writes' $V/rosedb.sh @ guided
 perf:$V/perf.sh @
 noise:$V/noise.sh @
 "
