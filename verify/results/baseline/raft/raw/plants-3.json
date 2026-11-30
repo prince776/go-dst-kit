@@ -2,320 +2,224 @@
   {
     "Bug": "commit-previous-term",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
+    "Seeds": 1000,
     "Failures": 0,
     "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
     "FirstFailure": 0,
     "CPUToFirst": 0,
     "Reached": -1,
     "FirstError": "",
     "Roots": 0,
     "Signatures": 0,
-    "Wall": 9.500285083,
+    "Wall": 44.848959375,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
         "FailOn": 0,
-        "On": 133,
+        "On": 454,
         "FailOff": 0,
-        "Off": 167
+        "Off": 546
       },
       "servers forward to the leader": {
         "FailOn": 0,
-        "On": 157,
+        "On": 488,
         "FailOff": 0,
-        "Off": 143
+        "Off": 512
       }
     }
   },
   {
-    "Bug": "follower-ignores-commit",
+    "Bug": "forget-term-on-restart",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 270,
-    "Rate": 0.9,
-    "Low": 0.8608327216490343,
-    "High": 0.9290525343527771,
+    "Seeds": 1000,
+    "Failures": 774,
+    "Rate": 0.774,
+    "Low": 0.7470571078650102,
+    "High": 0.7988457517096478,
     "FirstFailure": 1,
-    "CPUToFirst": 0.30066975,
+    "CPUToFirst": 0.012105875,
     "Reached": -1,
-    "FirstError": "final check \"every member catches up\" failed: 20.24s after the faults ended, [n0 n1 n3 n4] haven't applied the leader's commit index 178:",
-    "Roots": 270,
-    "Signatures": 9,
-    "Wall": 32.755750666,
-    "HeldOut": false,
-    "ExpectedFailures": true,
-    "Features": {
-      "leadership transfers": {
-        "FailOn": 120,
-        "On": 133,
-        "FailOff": 150,
-        "Off": 167
-      },
-      "servers forward to the leader": {
-        "FailOn": 142,
-        "On": 157,
-        "FailOff": 128,
-        "Off": 143
-      }
-    }
-  },
-  {
-    "Bug": "nonvoter-can-lead",
-    "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 0,
-    "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
-    "FirstFailure": 0,
-    "CPUToFirst": 0,
-    "Reached": -1,
-    "FirstError": "",
-    "Roots": 0,
-    "Signatures": 0,
-    "Wall": 9.268297,
-    "HeldOut": false,
-    "ExpectedFailures": true,
-    "Features": {
-      "leadership transfers": {
-        "FailOn": 0,
-        "On": 133,
-        "FailOff": 0,
-        "Off": 167
-      },
-      "servers forward to the leader": {
-        "FailOn": 0,
-        "On": 157,
-        "FailOff": 0,
-        "Off": 143
-      }
-    }
-  },
-  {
-    "Bug": "skip-prev-log-term",
-    "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 2,
-    "Rate": 0.006666666666666667,
-    "Low": 0.00183011003297108,
-    "High": 0.023978074231461442,
-    "FirstFailure": 74,
-    "CPUToFirst": 6.258863584,
-    "Reached": -1,
-    "FirstError": "invariant \"logs match\" broken: n3 stored entry 32 (term 6) after an entry of term 4; n4 has it after term 5",
-    "Roots": 2,
+    "FirstError": "invariant \"terms never go back\" broken: n4's term went back from 1 to 0",
+    "Roots": 774,
     "Signatures": 1,
-    "Wall": 9.45779775,
+    "Wall": 34.082207042,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
-        "FailOn": 1,
-        "On": 133,
-        "FailOff": 1,
-        "Off": 167
+        "FailOn": 356,
+        "On": 454,
+        "FailOff": 418,
+        "Off": 546
       },
       "servers forward to the leader": {
-        "FailOn": 0,
-        "On": 157,
-        "FailOff": 2,
-        "Off": 143
+        "FailOn": 370,
+        "On": 488,
+        "FailOff": 404,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "readindex-without-barrier",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 55,
+    "Rate": 0.055,
+    "Low": 0.04249722594783333,
+    "High": 0.07090871379405425,
+    "FirstFailure": 7,
+    "CPUToFirst": 1.212530917,
+    "Reached": -1,
+    "FirstError": "final check \"the clients' history is linearizable\" failed: not linearizable (partition \"a\"):",
+    "Roots": 55,
+    "Signatures": 1,
+    "Wall": 43.88705075,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 36,
+        "On": 454,
+        "FailOff": 19,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 31,
+        "On": 488,
+        "FailOff": 24,
+        "Off": 512
       }
     }
   },
   {
     "Bug": "vote-ignores-log",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 29,
-    "Rate": 0.09666666666666666,
-    "Low": 0.06814985592393716,
-    "High": 0.13538251094090295,
+    "Seeds": 1000,
+    "Failures": 132,
+    "Rate": 0.132,
+    "Low": 0.11242130181016353,
+    "High": 0.15439529554941994,
     "FirstFailure": 28,
-    "CPUToFirst": 2.651801500000001,
+    "CPUToFirst": 3.543436336000001,
     "Reached": -1,
     "FirstError": "invariant \"leaders hold every committed entry\" broken: n3 leads term 4 without 3 committed entries, the first 3 (term 3)",
-    "Roots": 29,
+    "Roots": 132,
     "Signatures": 1,
-    "Wall": 9.670476,
+    "Wall": 37.146361292,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
-        "FailOn": 12,
-        "On": 133,
-        "FailOff": 17,
-        "Off": 167
+        "FailOn": 52,
+        "On": 454,
+        "FailOff": 80,
+        "Off": 546
       },
       "servers forward to the leader": {
-        "FailOn": 14,
-        "On": 157,
-        "FailOff": 15,
-        "Off": 143
+        "FailOn": 61,
+        "On": 488,
+        "FailOff": 71,
+        "Off": 512
       }
     }
   },
   {
-    "Bug": "fix-off:bootstrap-log-first",
+    "Bug": "fix-off:snapshot-boundary-fix",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
+    "Seeds": 1000,
     "Failures": 0,
     "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
     "FirstFailure": 0,
     "CPUToFirst": 0,
     "Reached": -1,
     "FirstError": "",
     "Roots": 0,
     "Signatures": 0,
-    "Wall": 9.292323625,
+    "Wall": 37.853843542,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
         "FailOn": 0,
-        "On": 133,
+        "On": 454,
         "FailOff": 0,
-        "Off": 167
+        "Off": 546
       },
       "servers forward to the leader": {
         "FailOn": 0,
-        "On": 157,
+        "On": 488,
         "FailOff": 0,
-        "Off": 143
+        "Off": 512
       }
     }
   },
   {
-    "Bug": "fix-off:heartbeat-on-main-thread",
+    "Bug": "fix-off:pipeline-close-on-abort",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 10,
-    "Rate": 0.03333333333333333,
-    "Low": 0.018204749873650852,
-    "High": 0.0602624514575691,
-    "FirstFailure": 37,
-    "CPUToFirst": 3.4155484999999994,
+    "Seeds": 1000,
+    "Failures": 37,
+    "Rate": 0.037,
+    "Low": 0.02696102468045289,
+    "High": 0.05058268341054474,
+    "FirstFailure": 79,
+    "CPUToFirst": 9.381763667,
     "Reached": -1,
-    "FirstError": "invariant \"terms never go back\" broken: n0's term went back from 3 to 2",
-    "Roots": 10,
-    "Signatures": 1,
-    "Wall": 9.498886375,
+    "FirstError": "final check \"every member catches up\" failed: 15.24s after the faults ended, [n3] haven't applied the leader's commit index 422:",
+    "Roots": 37,
+    "Signatures": 11,
+    "Wall": 166.9730505,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
         "FailOn": 7,
-        "On": 133,
-        "FailOff": 3,
-        "Off": 167
+        "On": 454,
+        "FailOff": 30,
+        "Off": 546
       },
       "servers forward to the leader": {
-        "FailOn": 4,
-        "On": 157,
-        "FailOff": 6,
-        "Off": 143
-      }
-    }
-  },
-  {
-    "Bug": "fix-off:snapshot-install-rule7",
-    "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 0,
-    "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
-    "FirstFailure": 0,
-    "CPUToFirst": 0,
-    "Reached": -1,
-    "FirstError": "",
-    "Roots": 0,
-    "Signatures": 0,
-    "Wall": 9.914626917,
-    "HeldOut": false,
-    "ExpectedFailures": true,
-    "Features": {
-      "leadership transfers": {
-        "FailOn": 0,
-        "On": 133,
-        "FailOff": 0,
-        "Off": 167
-      },
-      "servers forward to the leader": {
-        "FailOn": 0,
-        "On": 157,
-        "FailOff": 0,
-        "Off": 143
+        "FailOn": 21,
+        "On": 488,
+        "FailOff": 16,
+        "Off": 512
       }
     }
   },
   {
     "Bug": "fix-off:truncate-sets-last-log",
     "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
+    "Seeds": 1000,
     "Failures": 0,
     "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
     "FirstFailure": 0,
     "CPUToFirst": 0,
     "Reached": -1,
     "FirstError": "",
     "Roots": 0,
     "Signatures": 0,
-    "Wall": 10.884042125,
+    "Wall": 30.8672065,
     "HeldOut": false,
     "ExpectedFailures": true,
     "Features": {
       "leadership transfers": {
         "FailOn": 0,
-        "On": 133,
+        "On": 454,
         "FailOff": 0,
-        "Off": 167
+        "Off": 546
       },
       "servers forward to the leader": {
         "FailOn": 0,
-        "On": 157,
+        "On": 488,
         "FailOff": 0,
-        "Off": 143
-      }
-    }
-  },
-  {
-    "Bug": "fix-off:snapshot-index-only-advances",
-    "Test": "TestDSTPhase3Sweep",
-    "Seeds": 300,
-    "Failures": 0,
-    "Rate": 0,
-    "Low": 8.673617379884035e-19,
-    "High": 0.012643429997735663,
-    "FirstFailure": 0,
-    "CPUToFirst": 0,
-    "Reached": -1,
-    "FirstError": "",
-    "Roots": 0,
-    "Signatures": 0,
-    "Wall": 11.033776542,
-    "HeldOut": false,
-    "ExpectedFailures": true,
-    "Features": {
-      "leadership transfers": {
-        "FailOn": 0,
-        "On": 133,
-        "FailOff": 0,
-        "Off": 167
-      },
-      "servers forward to the leader": {
-        "FailOn": 0,
-        "On": 157,
-        "FailOff": 0,
-        "Off": 143
+        "Off": 512
       }
     }
   }

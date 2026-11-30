@@ -1,20 +1,20 @@
-baseline	diskqueue.TestDSTConcurrentCrashes	300	0			
-baseline	diskqueue.TestDSTConcurrentNoFaults	300	0			
-baseline	diskqueue.TestDSTCrashes	300	0			
-baseline	diskqueue.TestDSTNoFaults	300	0			
+baseline	diskqueue.TestDSTConcurrentCrashes	3000	5			
+baseline	diskqueue.TestDSTConcurrentNoFaults	3000	0			
+baseline	diskqueue.TestDSTCrashes	3000	1			
+baseline	diskqueue.TestDSTNoFaults	3000	0			
 guided	diskqueue.reuse-file-after-read-error	1000			1:163	ran=163
 guided	diskqueue.reuse-file-after-read-error	1000			100001:99	ran=99
 guided	diskqueue.reuse-file-after-read-error	1000			200001:167	ran=167
 guided	diskqueue.reuse-file-without-metadata	1000			1:28	ran=28
 guided	diskqueue.reuse-file-without-metadata	1000			100001:113	ran=113
 guided	diskqueue.reuse-file-without-metadata	1000			200001:215	ran=215
-plant	diskqueue.close-without-fsync@TestDSTCrashes	300	43			first=32
-plant	diskqueue.read-past-rolled-file@TestDSTConcurrentNoFaults	300	152			first=4
-plant	diskqueue.read-past-rolled-file@TestDSTNoFaults	300	12			first=18
-plant	diskqueue.rename-without-dir-sync@TestDSTConcurrentCrashes	300	162			first=1
-plant	diskqueue.rename-without-dir-sync@TestDSTCrashes	300	143			first=1
-plant	diskqueue.reuse-file-after-read-error@TestDSTConcurrentCrashes	300	1			first=98
-plant	diskqueue.reuse-file-without-metadata@TestDSTCrashes	300	4			first=28
+plant	diskqueue.close-without-fsync@TestDSTCrashes	3000	387			first=32
+plant	diskqueue.read-past-rolled-file@TestDSTConcurrentNoFaults	3000	1494			first=4
+plant	diskqueue.read-past-rolled-file@TestDSTNoFaults	3000	101			first=18
+plant	diskqueue.rename-without-dir-sync@TestDSTConcurrentCrashes	3000	1517			first=1
+plant	diskqueue.rename-without-dir-sync@TestDSTCrashes	3000	1585			first=1
+plant	diskqueue.reuse-file-after-read-error@TestDSTConcurrentCrashes	3000	10			first=98
+plant	diskqueue.reuse-file-without-metadata@TestDSTCrashes	3000	25			first=28
 regression	diskqueue.TestDiskQueue			pass		
 regression	diskqueue.TestDiskQueueCorruption			pass		
 regression	diskqueue.TestDiskQueueEmpty			pass		

@@ -1,10 +1,7 @@
-plant	raft.commit-previous-term@TestDSTPhase3Sweep	300	0			first=0
-plant	raft.follower-ignores-commit@TestDSTPhase3Sweep	300	270			first=1
-plant	raft.nonvoter-can-lead@TestDSTPhase3Sweep	300	0			first=0
-plant	raft.skip-prev-log-term@TestDSTPhase3Sweep	300	2			first=74
-plant	raft.vote-ignores-log@TestDSTPhase3Sweep	300	29			first=28
-plant	raft.fix-off:bootstrap-log-first@TestDSTPhase3Sweep	300	0			first=0
-plant	raft.fix-off:heartbeat-on-main-thread@TestDSTPhase3Sweep	300	10			first=37
-plant	raft.fix-off:snapshot-install-rule7@TestDSTPhase3Sweep	300	0			first=0
-plant	raft.fix-off:truncate-sets-last-log@TestDSTPhase3Sweep	300	0			first=0
-plant	raft.fix-off:snapshot-index-only-advances@TestDSTPhase3Sweep	300	0			first=0
+plant	raft.commit-previous-term@TestDSTPhase3Sweep	1000	0			first=0
+plant	raft.forget-term-on-restart@TestDSTPhase3Sweep	1000	774			first=1
+plant	raft.readindex-without-barrier@TestDSTPhase3Sweep	1000	55			first=7
+plant	raft.vote-ignores-log@TestDSTPhase3Sweep	1000	132			first=28
+plant	raft.fix-off:snapshot-boundary-fix@TestDSTPhase3Sweep	1000	0			first=0
+plant	raft.fix-off:pipeline-close-on-abort@TestDSTPhase3Sweep	1000	37			first=79
+plant	raft.fix-off:truncate-sets-last-log@TestDSTPhase3Sweep	1000	0			first=0

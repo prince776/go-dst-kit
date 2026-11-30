@@ -136,6 +136,17 @@ DST_PHASE4=1 DST_PHASE4_CELLS=fix-off:removed-voter-campaigns DST_PHASE4_GUIDED_
 The recorded paths no longer reproduce (6.21's passes from go-dst-kit
 52ee6cb on, DST.md 6.21): runs-to-find is the measure.
 
+At the baseline (ae764e5) neither is found: 0 in 4 roots x 1000 each, and
+6.21 also 0 in 4000 runs from root 1, with and without 53ebebf's restart
+rule. Historically 6.21 was found once (run 742, root 1, in about 4000 runs
+over four roots), 6.22 once (run 147, root 9001, strike 0.9). The era's
+pair (raft 6b449d5, go-dst-kit abface0; hist-621.sh) doesn't find 6.21 at
+root 1 in 1000 runs either, by any signal set, so it doesn't reproduce the
+original run exactly. Recorded as "1 find in ~4000 runs historically, 0 in
+8000 now: not significant"; both rest on their regression tests
+(TestRaft_RemovedVoterWithNewestLogLetsClusterElect,
+TestFileSS_UnreadableMetaIsNotMissing), which pass.
+
 ## rosedb and wal (`rosedb.sh`; ~/projects/rosedb and ~/projects/wal, branches dst and guided)
 
 wal has no DST tests of its own: its switches (`segment-dir-sync`,
