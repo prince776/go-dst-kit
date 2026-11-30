@@ -729,7 +729,7 @@ func TestMigrateFaults(t *testing.T) {
 	notes := run(bin, "-faults", ".")
 	run("go", "vet", ".")
 	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
-	for _, bad := range []string{`dsttest\.Faults`, `Swarm`, `\.Downtime\(\)`, `\.Pauses\(\)`, `\.DiskStalls\(\)`, `\.Slow\(\)`, `h\.Cut\(`, `"mass restart"`, `Kill: true`} {
+	for _, bad := range []string{`if f\.Enables\("host\.power-loss"\)`, `dsttest\.Faults`, `Swarm`, `\.Downtime\(\)`, `\.Pauses\(\)`, `\.DiskStalls\(\)`, `\.Slow\(\)`, `h\.Cut\(`, `"mass restart"`, `Kill: true`} {
 		if regexp.MustCompile(bad).Match(got) {
 			t.Errorf("%s survived:\n%s", bad, got)
 		}
@@ -751,11 +751,16 @@ func TestMigrateFaults(t *testing.T) {
 		`a.Timeline().Of(dsttest.Paused).Intervals(), a.Timeline().Of(dsttest.Stalled).Intervals()...`,
 		`strings.Cut("x:y", ":")`,
 		`a.Faulted("host.slow")`,
-		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.power-loss")`,
+		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.crash")`,
 		`h.Sometimes("network partitioned")`, // not an Expect: the test's own
 		`dstfaults "github.com/prince776/go-dst-kit/faults"`,
 		"\t\tif !h.On(\"disk.dirs-unordered\") || h.Rate(\"disk.power-loss-in-io\") > 0 {", // the if's init dropped
 		"\t\tif h.On(\"disk.dirs-unordered\") {",
+		`{"both", fault.Enable("host.crash", "link.cut", "points.latency")}`,  // Crash with Kill: one schedule
+		`f = f.Off("host.power-loss").Enable("host.crash", "points.latency")`, // Kill on a copy of AllFaults
+		"if o.Faults.Enables(\"host.power-loss\") {\n\t\to.Faults = o.Faults.Off(\"host.power-loss\").Enable(\"host.crash\", \"points.latency\")\n\t} else {\n\t\to.Faults = o.Faults.Enable(\"process.kill\", \"points.latency\")\n\t}",
+		"if more.Enables(\"host.crash\") {\n\t\tmore = more.Enable(\"process.kill\")\n\t}\n\tmore = more.Off(\"host.power-loss\", \"host.crash\")",
+		`if o.Faults.Enables("process.kill") || o.Faults.Enables("host.crash") {`,
 	} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("want %s in:\n%s", want, got)

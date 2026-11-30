@@ -45,6 +45,7 @@ package simworld
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -172,7 +173,10 @@ func New(opts Options) *Sim {
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
 	}
-	s.Faults = faultrun.New(s.S, opts.Faults, append(faults.All(), opts.Catalog...), opts.FaultRun)
+	s.Faults = faultrun.New(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
+	for _, g := range s.Faults.GroupOff {
+		s.S.Logf("group %s: %s off this run", g.Group, strings.Join(g.Off, ", "))
+	}
 	s.Faults.Active = true
 	s.hooks.Faults = s.Faults
 	env := devenv.NewNetEnv(s.S, s.start, s.hooks)

@@ -9,6 +9,7 @@ package faultrun
 import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/sched"
+	"slices"
 )
 
 // Run is one run's faults.
@@ -20,6 +21,8 @@ type Run struct {
 	Entries []Entry
 	// Resolved is the Mix's resolution (for its Unmatched and Problems).
 	Resolved fault.Resolved
+	// GroupOff is what each group turned off this run.
+	GroupOff []GroupOff
 	// Fire is told of each per-call firing (coverage, the log). nil:
 	// nothing is told.
 	Fire func(c *Call)
@@ -52,12 +55,28 @@ type Prop struct {
 }
 
 // New resolves mix against catalog and configures each fault for the
-// run, from the stream ConfigRand("fault/NAME").
-func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, run fault.Run) *Run {
+// run, from the stream ConfigRand("fault/NAME"); then the groups (the
+// catalog's, and the Mix's own) turn members off, each from the stream
+// ConfigRand("group/NAME").
+func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, groups []fault.FaultGroup, run fault.Run) *Run {
 	r := &Run{Resolved: mix.Resolve(catalog), calls: map[string]*Call{}, props: map[string]*Prop{}}
 	for _, f := range r.Resolved.On {
 		inj := f.ForRun(s.ConfigRand("fault/"+f.Name()), run)
 		r.Entries = append(r.Entries, Entry{Fault: f, Inj: inj})
+	}
+	for _, g := range append(slices.Clone(groups), mix.Groups()...) {
+		off := g.Off(s.ConfigRand("group/"+g.Name()), func(name string) bool { return r.On(name) != nil })
+		for i := range r.Entries {
+			if slices.Contains(off, r.Entries[i].Fault.Name()) {
+				r.Entries[i].Inj = nil
+			}
+		}
+		if len(off) > 0 {
+			r.GroupOff = append(r.GroupOff, GroupOff{Group: g.Name(), Off: off})
+		}
+	}
+	for _, e := range r.Entries {
+		f, inj := e.Fault, e.Inj
 		ci, ok := inj.(fault.CallInjector)
 		if !ok {
 			continue
@@ -70,6 +89,12 @@ func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, run fault.Run
 		}
 	}
 	return r
+}
+
+// GroupOff is the members a group turned off in the run.
+type GroupOff struct {
+	Group string
+	Off   []string
 }
 
 // Call is the per-call fault's run, nil if it is off.

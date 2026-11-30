@@ -453,7 +453,12 @@ func (m *faultsMigrator) mixExpr(lit *ast.CompositeLit) string {
 	}
 	var names, fams []string
 	for _, k := range []string{"Crash", "Kill", "Partition", "Pause", "Points", "Services", "DiskErrors", "Loss", "MassRestart", "Corrupt"} {
-		if on[k] {
+		switch {
+		case (k == "Crash" || k == "Kill") && on["Crash"] && on["Kill"]:
+			if k == "Crash" { // both: one schedule, mixed per run, as before
+				names = append(names, `"host.crash"`)
+			}
+		case on[k]:
 			names = append(names, faultFields[k]...)
 		}
 	}
@@ -575,7 +580,11 @@ func (m *faultsMigrator) rewrite() {
 			// handled at the statement).
 			if _, isField := faultFields[x.Sel.Name]; isField && m.isFaultsValue(x.X) && !isAssignLHS(c) {
 				if name := faultFieldName[x.Sel.Name]; name != "" {
-					m.replace(x, m.expr(m.src(x.X)+".Enables("+strconv.Quote(name)+")"))
+					read := m.src(x.X) + ".Enables(" + strconv.Quote(name) + ")"
+					if x.Sel.Name == "Crash" || x.Sel.Name == "Kill" { // or both, as host.crash
+						read = "(" + read + " || " + m.src(x.X) + `.Enables("host.crash"))`
+					}
+					m.replace(x, m.expr(read))
 				} else {
 					m.note(x, "a read of Faults.%s (a family): ask Mix.Enables of the fault you mean", x.Sel.Name)
 				}
@@ -795,6 +804,10 @@ func (m *faultsMigrator) faultsAssign(as *ast.AssignStmt) []string {
 			m.note(as, "Faults.%s set to something other than true or false: rewrite it by hand", sel.Sel.Name)
 			return nil
 		}
+		if f := sel.Sel.Name; f == "Crash" || f == "Kill" {
+			out = append(out, m.crashKillAssign(as, sel.X, f, v.Name == "true"))
+			continue
+		}
 		names := slices.Clone(faultFields[sel.Sel.Name])
 		method := "Off"
 		if v.Name == "true" {
@@ -808,6 +821,54 @@ func (m *faultsMigrator) faultsAssign(as *ast.AssignStmt) []string {
 		out = append(out, x+" = "+m.src(e))
 	}
 	return out
+}
+
+// crashKillAssign rewrites x.Crash or x.Kill = on. Both on is
+// host.crash (one schedule, kills mixed per run), so turning one on
+// where the other is on makes it host.crash: statically when x is a copy
+// of AllFaults (power loss on, kills off), else by asking the Mix at run
+// time. Turning one off where host.crash is on leaves the other kind.
+func (m *faultsMigrator) crashKillAssign(as *ast.AssignStmt, xe ast.Expr, field string, on bool) string {
+	x := m.src(xe)
+	self, other := `"host.power-loss"`, `"process.kill"`
+	if field == "Kill" {
+		self, other = other, self
+	}
+	if !on {
+		return "if " + x + `.Enables("host.crash") {` + "\n" + x + " = " + x + ".Enable(" + other + ")\n}\n" +
+			x + " = " + x + ".Off(" + self + `, "host.crash")`
+	}
+	both := x + " = " + x + ".Off(" + other + `).Enable("host.crash", "points.latency")`
+	alone := x + " = " + x + ".Enable(" + self + `, "points.latency")`
+	if field == "Kill" && m.copyOfAllFaults(xe, as.Pos()) {
+		return both
+	}
+	return "if " + x + ".Enables(" + other + ") {\n" + both + "\n} else {\n" + alone + "\n}"
+}
+
+// copyOfAllFaults reports whether x (an identifier) was last set, before
+// pos in its function, from AllFaults itself.
+func (m *faultsMigrator) copyOfAllFaults(xe ast.Expr, pos token.Pos) bool {
+	id, ok := xe.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	from := false
+	var last token.Pos
+	ast.Inspect(m.file, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || as.Pos() >= pos || as.Pos() < last || len(as.Lhs) != len(as.Rhs) {
+			return true
+		}
+		for i, l := range as.Lhs {
+			if lid, ok := l.(*ast.Ident); ok && lid.Name == id.Name {
+				last = as.Pos()
+				from = m.src(as.Rhs[i]) == m.dt+".AllFaults"
+			}
+		}
+		return true
+	})
+	return from
 }
 
 // intervalCall rewrites the interval methods and Slow: m.Downtime() to
@@ -839,6 +900,9 @@ func (m *faultsMigrator) marker(c *astutil.Cursor, lit *ast.BasicLit) ast.Expr {
 		return nil
 	}
 	nv, ok := oldMarkers[v]
+	if v == "fault: a machine crashed" { // a crash or a kill: the fault the file's tests take machines down by
+		nv = m.crashMarker()
+	}
 	if !ok && strings.HasPrefix(v, "fault: silent corruption (") {
 		nv, ok = strings.TrimPrefix(v, "fault: "), true
 	}
@@ -857,6 +921,47 @@ func (m *faultsMigrator) marker(c *astutil.Cursor, lit *ast.BasicLit) ast.Expr {
 	}
 	m.note(lit, "marker %q is now %q", v, nv)
 	return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(nv)}
+}
+
+// crashMarker is the marker of the fault the file takes machines down
+// by: host.crash where it turns Crash and Kill on (anywhere), process.kill
+// where only Kill, else host.power-loss (AllFaults' Crash).
+func (m *faultsMigrator) crashMarker() string {
+	crash, kill := false, false
+	ast.Inspect(m.file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.KeyValueExpr:
+			k, kok := x.Key.(*ast.Ident)
+			v, vok := x.Value.(*ast.Ident)
+			if kok && vok && v.Name == "true" {
+				crash = crash || k.Name == "Crash"
+				kill = kill || k.Name == "Kill"
+			}
+		case *ast.AssignStmt:
+			for i, l := range x.Lhs {
+				sel, sok := l.(*ast.SelectorExpr)
+				if i >= len(x.Rhs) || !sok {
+					continue
+				}
+				if v, vok := x.Rhs[i].(*ast.Ident); vok && v.Name == "true" {
+					crash = crash || sel.Sel.Name == "Crash"
+					kill = kill || sel.Sel.Name == "Kill"
+				}
+			}
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && id.Name == m.dt && x.Sel.Name == "AllFaults" {
+				crash = true
+			}
+		}
+		return true
+	})
+	switch {
+	case crash && kill:
+		return "fault: host.crash"
+	case kill:
+		return "fault: process.kill"
+	}
+	return "fault: host.power-loss"
 }
 
 // addImports adds the imports the edits use to src.

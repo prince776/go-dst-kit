@@ -162,3 +162,118 @@ func (t *thenRun) Summary() string {
 	}
 	return s
 }
+
+// Either is a fault with one schedule, each turn of which is one of two
+// kinds: a in the run's share of turns (share, a Level: Level(0,
+// 1).Ends(0.25) has a quarter of runs only a, a quarter only b), else b;
+// the part picked chooses its targets and injects. A process killed or a
+// host powered off, mixed per run: host.crash. The parts' own schedules
+// and on/off draws are unused (a part that isn't Settable keeps its
+// on/off draw); a Lasting or Size among shared is drawn once for the run
+// and given to both parts, so the two kinds' downtimes match.
+func Either(name string, when Schedule, share Param, a, b Fault, shared ...Param) Fault {
+	p := params{sched: &when}.with(append([]Param{share}, shared...))
+	return &either{name: name, p: p, parts: [2]Fault{a, b}}
+}
+
+type either struct {
+	name  string
+	p     params
+	parts [2]Fault
+}
+
+func (e *either) Name() string { return e.name }
+
+func (e *either) With(p ...Param) Fault {
+	g := *e
+	g.p = e.p.with(p)
+	return &g
+}
+
+func (e *either) ForRun(settings *rand.Rand, run Run) Injector {
+	if e.p.offRun(settings) {
+		return nil
+	}
+	in := &eitherRun{sched: e.p.sched.forRun(settings, run), rp: e.p.forRun(settings)}
+	for i, f := range e.parts {
+		if s, ok := f.(Settable); ok {
+			ps := []Param{OffShare(0)}
+			if in.rp.hasLast {
+				r := e.p.lasting
+				r.lo, r.hi = in.rp.lastRun, in.rp.lastRun
+				ps = append(ps, r)
+			}
+			if in.rp.hasSize {
+				r := e.p.size
+				r.lo, r.hi = in.rp.sizeRun, in.rp.sizeRun
+				ps = append(ps, r)
+			}
+			f = s.With(ps...)
+		}
+		in.parts[i] = f.ForRun(rand.New(rand.NewPCG(settings.Uint64(), uint64(i))), run)
+		in.names[i] = f.Name()
+	}
+	if in.parts[0] == nil && in.parts[1] == nil {
+		return nil
+	}
+	if in.sched.kind == schedAtBoot || in.sched.kind == schedAfter {
+		return &eitherTriggered{in}
+	}
+	return in
+}
+
+type eitherRun struct {
+	sched *Schedule
+	rp    runParams
+	parts [2]Injector
+	names [2]string
+	pick  int // the part the last Choose picked
+}
+
+func (e *eitherRun) Wait(r *rand.Rand) (time.Duration, bool) { return e.sched.next(r) }
+
+func (e *eitherRun) Choose(sys System, r *rand.Rand) []Target {
+	e.pick = 1
+	if r.Float64() < e.rp.level {
+		e.pick = 0
+	}
+	if e.parts[e.pick] == nil {
+		return nil // that part is off this run (not Settable)
+	}
+	return e.parts[e.pick].Choose(sys, r)
+}
+
+func (e *eitherRun) Inject(on []Target, r *rand.Rand) Undo {
+	return e.parts[e.pick].Inject(on, r)
+}
+
+// Settings: the turns' mean gap, the shared Lasting and Size, and the
+// share of turns that are the first part (Level).
+func (e *eitherRun) Settings() RunSettings {
+	return RunSettings{Every: e.sched.mean, Lasting: e.rp.lastRun, Size: e.rp.sizeRun, Level: e.rp.level}
+}
+
+func (e *eitherRun) StepsClocks() bool {
+	for _, p := range e.parts {
+		if cs, ok := p.(ClockStepper); ok && cs.StepsClocks() {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *eitherRun) Summary() string {
+	parts := []string{e.sched.describe()}
+	for _, d := range e.rp.describe() {
+		if !strings.HasPrefix(d, "level ") {
+			parts = append(parts, d)
+		}
+	}
+	return strings.Join(append(parts, percent(e.rp.level)+" of turns "+e.names[0]+", the rest "+e.names[1]), ", ")
+}
+
+type eitherTriggered struct{ *eitherRun }
+
+func (t *eitherTriggered) Trigger() Event {
+	return Event{Boot: t.sched.kind == schedAtBoot, Marker: t.sched.marker}
+}

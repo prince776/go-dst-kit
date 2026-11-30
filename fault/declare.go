@@ -16,6 +16,7 @@ type params struct {
 	lasting, size    Range
 	hasLast, hasSize bool
 	level, chance    [2]float64
+	levelEnds        float64 // the share of runs at each end of level (LevelRange.Ends)
 	hasLevel, hasCh  bool
 	off              float64
 	hasOff           bool
@@ -132,9 +133,38 @@ func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exp
 func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo, size: true} }
 
 // Level is a ratio fixed for the run (Injection.Level), drawn uniformly in
-// [lo, hi]: a lossy link's loss, a slow disk's factor.
-func Level(lo, hi float64) Param {
-	return paramFunc(func(p *params) { p.level, p.hasLevel = [2]float64{lo, hi}, true })
+// [lo, hi]: a lossy link's loss, a slow disk's factor. Ends makes a share
+// of runs take either end exactly.
+func Level(lo, hi float64) LevelRange { return LevelRange{lo: lo, hi: hi} }
+
+// A LevelRange is Level's draw: uniform in [lo, hi], or, with Ends, at
+// either end in a share of runs. It is a Param.
+type LevelRange struct {
+	lo, hi, ends float64
+}
+
+// Ends makes share of the runs take lo exactly and share of them hi, the
+// rest uniform in between: Level(0, 1).Ends(0.25), a mix of two kinds
+// where a quarter of runs have only the one, a quarter only the other
+// (Either's share).
+func (l LevelRange) Ends(share float64) LevelRange { l.ends = share; return l }
+
+func (l LevelRange) apply(p *params) {
+	p.level, p.levelEnds, p.hasLevel = [2]float64{l.lo, l.hi}, l.ends, true
+}
+
+// draw is a run's level: only an Ends draws the extra value, so a plain
+// Level's settings stream is what it was.
+func (l LevelRange) draw(settings *rand.Rand) float64 {
+	if l.ends > 0 {
+		switch x := settings.Float64(); {
+		case x < l.ends:
+			return l.hi
+		case x < 2*l.ends:
+			return l.lo
+		}
+	}
+	return uniform(settings, l.lo, l.hi)
 }
 
 // Chance is a per-call fault's rate, or a property's (or Some's) share of
@@ -208,7 +238,7 @@ func (p params) forRun(settings *rand.Rand) runParams {
 		}
 	}
 	if p.hasLevel {
-		rp.level = uniform(settings, p.level[0], p.level[1])
+		rp.level = LevelRange{p.level[0], p.level[1], p.levelEnds}.draw(settings)
 	}
 	if p.hasCh {
 		rp.chance = uniform(settings, p.chance[0], p.chance[1])

@@ -1,6 +1,7 @@
 package fault
 
 import (
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -37,11 +38,83 @@ type Mix struct {
 	limits   []Limit
 	sets     []override
 	offs     []string
+	groups   []FaultGroup
 }
 
 type override struct {
 	name string
 	p    []Param
+}
+
+// Group adds swarm rules over sets of faults (fault.Group), applied in
+// each run after every fault has drawn its own on/off, as the catalog's
+// own (faults.Groups) are.
+func (m Mix) Group(g ...FaultGroup) Mix {
+	m.groups = append(slices.Clone(m.groups), g...)
+	return m
+}
+
+// Groups are the Mix's own group rules.
+func (m Mix) Groups() []FaultGroup { return slices.Clone(m.groups) }
+
+// A FaultGroup is a swarm rule over a set of faults, which correlates
+// their per-run on/off draws: Subset keeps only a few of the members
+// that are on in a share of runs, so a run with one or two kinds of gray
+// failure, survivable, is common (swarm testing over subsets). Make one
+// with Group.
+type FaultGroup struct {
+	name    string
+	members []string
+	share   float64
+	lo, hi  int
+}
+
+// Group is a rule over the named faults (exact names), doing nothing
+// until Subset.
+func Group(name string, members ...string) FaultGroup {
+	return FaultGroup{name: name, members: slices.Clone(members)}
+}
+
+// Subset makes the group keep, in share of the runs, only k of its
+// members that are on this run (k uniform in [lo, hi], the k picked at
+// random), turning the rest off for the run ([group-subset]).
+func (g FaultGroup) Subset(share float64, lo, hi int) FaultGroup {
+	g.share, g.lo, g.hi = share, lo, hi
+	return g
+}
+
+// Name is the group's name: its settings stream is "group/NAME".
+func (g FaultGroup) Name() string { return g.name }
+
+// Members are the group's faults.
+func (g FaultGroup) Members() []string { return slices.Clone(g.members) }
+
+// Off is the members the group turns off this run, given which are on
+// (by their own draws), drawing from the group's settings stream: the
+// same draws whatever is on, so a seed's other draws stay put.
+func (g FaultGroup) Off(settings *rand.Rand, on func(name string) bool) []string {
+	if g.share <= 0 || len(g.members) == 0 {
+		return nil
+	}
+	sub := settings.Float64() < g.share
+	keep := g.lo + settings.IntN(max(1, g.hi-g.lo+1))
+	order := settings.Perm(len(g.members))
+	if !sub {
+		return nil
+	}
+	var off []string
+	for _, i := range order {
+		n := g.members[i]
+		if !on(n) {
+			continue
+		}
+		if keep > 0 {
+			keep--
+			continue
+		}
+		off = append(off, n)
+	}
+	return off
 }
 
 // Enable is a Mix of the catalog's faults the patterns match (see Match).

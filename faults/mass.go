@@ -17,7 +17,7 @@ import (
 // fault.Level overrides it: Level(0, 0) for power loss alone).
 type massRestart struct{ kills *fault.CallFault }
 
-var massKills = fault.PerCall("host.mass-restart", fault.Chance(1, 1), fault.Level(0, 1), fault.OffShare(0))
+var massKills = fault.PerCall("host.mass-restart", fault.Chance(1, 1), fault.Level(0, 1).Ends(0.25), fault.OffShare(0))
 
 func (massRestart) Name() string { return "host.mass-restart" }
 

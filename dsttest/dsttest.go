@@ -38,6 +38,16 @@
 // -dst.parallel=N.
 //
 // Verified:
+//   - [crash-mix] host.crash is the old swarm's Crash with Kill: off in a
+//     third of runs; of the rest, a quarter kill at every turn, a quarter
+//     never, and the rest kill in a uniform share of turns, all on one
+//     schedule; host.mass-restart's events are kills in a share drawn the
+//     same way.
+//   - [gray-mild] In a third of runs, of the gray kinds on in the run
+//     (link.slow, link.lossy, link.heal-reset, host.slow, disk.slow,
+//     link.udp-block), only one or two stay on, and the rest are off
+//     (faults.GrayMild); disk.stall is drawn on its own, and every other
+//     fault's draws are what the seed draws without it.
 //   - [failures-replay] A failing seed fails again, identically, when
 //     replayed.
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the

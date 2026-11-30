@@ -5,6 +5,7 @@
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
 //	process.kill
+//	host.crash (process.kill or host.power-loss, mixed per run: one schedule)
 //	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
 //	link.slow link.lossy link.udp-block link.latency-spike    (properties)
@@ -23,8 +24,9 @@
 // Verified:
 //   - [no-special-access] This package imports only fault, device and the
 //     standard library, and the runner names it only to build its catalog
-//     (All): a copy of a built-in declared in a test, under the same name,
-//     runs exactly as the built-in does.
+//     (All, and its group rules, Groups, which a Mix adds its own to with
+//     Mix.Group): a copy of a built-in declared in a test, under the same
+//     name, runs exactly as the built-in does.
 package faults
 
 import (
@@ -62,6 +64,17 @@ var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Milliseco
 		}
 		return inj.For(p.Restart)
 	}, fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
+
+// HostCrash takes a machine down, by a process kill or a power loss, mixed
+// per run: one schedule, each turn a kill in the run's share of turns
+// (a quarter of runs all kills, a quarter all power losses, the rest a
+// uniform share), else a power loss; both kinds' downtime is the run's
+// one Lasting. It is the union of process.kill and host.power-loss, for
+// a test that wants both kinds: enabling those two instead runs two
+// schedules, twice the machine-taking.
+var HostCrash = fault.Either("host.crash", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.Level(0, 1).Ends(0.25), ProcessKill, HostPowerLoss,
+	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // HostPause freezes a host (a VM stall, a long GC pause) and thaws it.
 var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
@@ -103,7 +116,9 @@ var HostSlow fault.Fault = &rhythm[fault.Host]{
 // HostMassRestart takes most hosts down at once now and then, each back
 // after its own downtime: a power event (all within an instant), or a
 // fast rolling deploy or cluster-wide restart (spread over up to 10s).
-// Each event is power loss or kills, half and half; one that wouldn't
+// Each event is power loss or kills, kills in a share of events drawn per
+// run as host.crash's (a quarter of runs all kills, a quarter none, the
+// rest uniform); one that wouldn't
 // finish within the fault phase is skipped.
 var HostMassRestart fault.Fault = massRestart{massKills}
 
@@ -261,13 +276,24 @@ func All() []fault.Fault {
 		DiskDirsUnordered, DiskSlow,
 		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
 		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency, ClockStep,
+		PointsLatency, ClockStep, HostCrash,
 	}
 }
 
+// Groups are the catalog's swarm rules over its faults, which the runner
+// applies in every run (a Mix adds its own with Mix.Group).
+func Groups() []fault.FaultGroup { return []fault.FaultGroup{GrayMild} }
+
+// GrayMild keeps gray failure survivable in a third of runs: of the gray
+// kinds on in the run (all of Gray but disk.stall), only one or two stay
+// on ([gray-mild]).
+var GrayMild = fault.Group("gray", "link.slow", "link.lossy", "link.heal-reset", "host.slow", "disk.slow", "link.udp-block").
+	Subset(1.0/3, 1, 2)
+
 // Families, by name, for a Mix (fault.Enable(faults.Gray...)).
 var (
-	// Gray is gray failure: slow or flaky rather than down.
+	// Gray is gray failure: slow or flaky rather than down. In a third of
+	// runs only one or two of its kinds are on (GrayMild).
 	Gray = []string{"link.slow", "link.lossy", "link.heal-reset", "link.udp-block", "host.slow", "disk.slow", "disk.stall"}
 	// Disk is what a power loss does to a disk: torn writes, power lost
 	// inside an I/O call, pages and directory changes written back out of

@@ -16,7 +16,8 @@ import (
 // Verifies: [no-special-access] (the runner's half)
 // The runner names no built-in fault in its logic: in dsttest and the
 // internal packages it drives faults through (simworld, faultrun, devenv),
-// package faults is named only by faults.All() (the catalog) and inside
+// package faults is named only by faults.All() and faults.Groups() (the
+// catalog: its faults and its group rules) and inside
 // the default Mix (settings.go's AllFaults), and no string literal names
 // a built-in or its family, but for one site allowed by exception E1 (the
 // fault points' points.latency, newRegistry, until stage 2). Fails on any
@@ -37,7 +38,7 @@ func TestRunnerNamesNoBuiltin(t *testing.T) {
 	}
 	allowed := func(file, fn, decl, what string) bool {
 		switch {
-		case what == "faults.All":
+		case what == "faults.All" || what == "faults.Groups":
 			return true
 		case filepath.Base(file) == "settings.go" && decl == "AllFaults":
 			return true

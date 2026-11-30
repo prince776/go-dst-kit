@@ -573,3 +573,128 @@ func TestCompose(t *testing.T) {
 		t.Fatalf("Then: %v ending at %v, want %v ending at 7s", log, at, want)
 	}
 }
+
+// Verifies: [either-picks]
+// Fails if: Either's turns aren't part a in about the run's share (its
+// Level) and b in the rest; its parts' own on/off draws apply (each is
+// off in 99% of runs here); a shared Lasting isn't the one length both
+// parts' injections last; Level(0, 1).Ends(0.25) doesn't put a quarter
+// of runs at 1, a quarter at 0 and the rest strictly between; or Either
+// isn't off in about a third of runs by default.
+func TestEitherPicks(t *testing.T) {
+	sys := newSystem("a", "b", "c")
+	part := func(name string, last time.Duration) fault.Fault {
+		return fault.Scheduled(name, fault.Every(time.Hour, time.Hour), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+			return inj.For(func() {})
+		}, fault.Lasting(last, last).PerEvent(fault.Fixed), fault.OffShare(0.99))
+	}
+	e := fault.Either("e", fault.Every(time.Second, time.Second), fault.Level(0.3, 0.3), part("pa", time.Second), part("pb", time.Minute),
+		fault.Lasting(100*time.Millisecond, 100*time.Millisecond).PerEvent(fault.Fixed)).(fault.Settable).With(fault.OffShare(0))
+	inj := e.ForRun(settings(1), fault.Run{})
+	if inj == nil {
+		t.Fatal("Either off with OffShare(0), or its parts' own off draws applied")
+	}
+	r := rand.New(rand.NewPCG(2, 2))
+	for range 200 {
+		on := inj.Choose(sys, r)
+		if len(on) != 1 {
+			t.Fatalf("a turn chose %v", names(on))
+		}
+		if u := inj.Inject(on, r); u.After != 100*time.Millisecond {
+			t.Fatalf("an injection lasts %v, not the shared 100ms", u.After)
+		}
+	}
+	if s := inj.(fault.SettingsReporter).Settings(); s.Level != 0.3 || s.Lasting != 100*time.Millisecond {
+		t.Fatalf("settings %+v, want Level 0.3 and Lasting 100ms", s)
+	}
+	// The pick itself, by a part that records it.
+	var got [2]int
+	rec := func(i int) fault.Fault {
+		return fault.Scheduled([]string{"ra", "rb"}[i], fault.Every(time.Hour, time.Hour), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+			got[i]++
+			return fault.Undo{}
+		})
+	}
+	inj = fault.Either("e2", fault.Every(time.Second, time.Second), fault.Level(0.3, 0.3), rec(0), rec(1)).(fault.Settable).With(fault.OffShare(0)).ForRun(settings(3), fault.Run{})
+	for range 4000 {
+		inj.Inject(inj.Choose(sys, r), r)
+	}
+	if share := float64(got[0]) / 4000; math.Abs(share-0.3) > 0.03 {
+		t.Fatalf("part a took %.3f of turns (%v), want about 0.3", share, got)
+	}
+	// Ends, and the default off share.
+	var ends [3]int
+	off := 0
+	ef := fault.Either("e3", fault.Every(time.Second, time.Second), fault.Level(0, 1).Ends(0.25), rec(0), rec(1))
+	for seed := range uint64(6000) {
+		in := ef.ForRun(settings(seed), fault.Run{})
+		if in == nil {
+			off++
+			continue
+		}
+		switch l := in.(fault.SettingsReporter).Settings().Level; {
+		case l == 1:
+			ends[0]++
+		case l == 0:
+			ends[1]++
+		default:
+			ends[2]++
+		}
+	}
+	on := float64(6000 - off)
+	if f := float64(off) / 6000; math.Abs(f-1.0/3) > 0.03 {
+		t.Fatalf("Either off in %.3f of runs, want about a third", f)
+	}
+	if math.Abs(float64(ends[0])/on-0.25) > 0.03 || math.Abs(float64(ends[1])/on-0.25) > 0.03 || math.Abs(float64(ends[2])/on-0.5) > 0.03 {
+		t.Fatalf("Ends(0.25): at 1, at 0, between: %v of %v runs, want a quarter, a quarter, a half", ends, on)
+	}
+}
+
+// Verifies: [group-subset]
+// Fails if: a group with Subset(1/3, 1, 2) turns members off in other
+// than about a third of runs; leaves other than one or two (about half
+// each) of the members that are on; turns off a member that isn't on,
+// or the last one on; draws differently by what is on (the stream after
+// Off isn't the same); or a group without Subset turns anything off.
+func TestGroupSubset(t *testing.T) {
+	members := []string{"m1", "m2", "m3", "m4", "m5", "m6"}
+	g := fault.Group("g", members...).Subset(1.0/3, 1, 2)
+	all := func(string) bool { return true }
+	some := func(n string) bool { return n == "m2" || n == "m5" || n == "m6" }
+	one := func(n string) bool { return n == "m4" }
+	subsets, kept := 0, [3]int{}
+	for seed := range uint64(6000) {
+		off := g.Off(settings(seed), all)
+		if len(off) > 0 {
+			subsets++
+			if left := len(members) - len(off); left < 1 || left > 2 {
+				t.Fatalf("seed %d: %d left on", seed, left)
+			} else {
+				kept[left]++
+			}
+		}
+		for _, n := range g.Off(settings(seed), some) {
+			if !some(n) {
+				t.Fatalf("seed %d: turned off %s, which wasn't on", seed, n)
+			}
+		}
+		if off := g.Off(settings(seed), one); len(off) > 0 {
+			t.Fatalf("seed %d: turned off the only member on: %v", seed, off)
+		}
+		a, b := settings(seed), settings(seed)
+		g.Off(a, all)
+		g.Off(b, one)
+		if a.Uint64() != b.Uint64() {
+			t.Fatalf("seed %d: Off draws differently by what is on", seed)
+		}
+		if off := fault.Group("plain", members...).Off(settings(seed), all); off != nil {
+			t.Fatalf("a group without Subset turned off %v", off)
+		}
+	}
+	if f := float64(subsets) / 6000; math.Abs(f-1.0/3) > 0.03 {
+		t.Fatalf("a subset in %.3f of runs, want about a third", f)
+	}
+	if f := float64(kept[1]) / float64(subsets); math.Abs(f-0.5) > 0.05 {
+		t.Fatalf("one member kept in %.3f of subsets (%v), want about half", f, kept)
+	}
+}

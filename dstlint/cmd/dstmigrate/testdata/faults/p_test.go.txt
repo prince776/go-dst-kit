@@ -20,6 +20,7 @@ var rows = []row{
 	{"gray", dsttest.Faults{Gray: true, Network: true}},
 	{"mass", dsttest.Faults{MassRestart: true, Kill: true}},
 	{"points", dsttest.Faults{Crash: true, Points: true, Services: true, Partition: false}},
+	{"both", dsttest.Faults{Crash: true, Kill: true, Partition: true}},
 }
 
 var everything = func() dsttest.Faults {
@@ -33,9 +34,14 @@ var everything = func() dsttest.Faults {
 func opts(f dsttest.Faults) dsttest.Options {
 	o := dsttest.Options{Seeds: 5, Faults: f, FaultPhase: time.Second, RecoveryPhase: time.Second}
 	o.Faults.DiskErrors = true
+	o.Faults.Kill = true
 	more := f
 	more.Pause = true
+	more.Crash = false
 	_ = more
+	if o.Faults.Kill {
+		o.Seeds++
+	}
 	return o
 }
 

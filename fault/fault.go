@@ -64,6 +64,15 @@
 //   - [compose] Together injects every part at each turn and ends them
 //     together; Then injects its second part on the first's targets after
 //     its delay, and ends with it.
+//   - [either-picks] Either's one schedule's turns are its first part in
+//     the run's share of them (its Level) and its second in the rest, the
+//     parts' own on/off draws unused; a shared Lasting is the one length
+//     both parts' injections last; Level(lo, hi).Ends(s) is hi in s of
+//     runs, lo in s, and uniform between in the rest.
+//   - [group-subset] A group with Subset(share, lo, hi), in about share of
+//     runs, keeps k (uniform in [lo, hi]) of its members that are on and
+//     turns the rest off, never a member that isn't on; it draws the same
+//     whatever is on; a group without Subset turns nothing off.
 package fault
 
 import (
