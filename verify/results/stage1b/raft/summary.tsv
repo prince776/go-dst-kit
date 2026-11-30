@@ -1,0 +1,83 @@
+baseline	raft.TestDSTPhase3Sweep	1000	1			
+guided	raft.commit-previous-term	1000			1:721	ran=723 path=369 kind=the cluster recovers
+guided	raft.commit-previous-term	1000			5001:-	ran=1000
+guided	raft.commit-previous-term	1000			9001:-	ran=1000
+guided	raft.config-change-before-noop	1000			1:-	ran=
+guided	raft.config-change-before-noop	1000			1:721	ran=725 kind=the cluster recovers
+guided	raft.config-change-before-noop	1000			5001:-	ran=1000
+guided	raft.config-change-before-noop	1000			9001:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			1:721	ran=725 kind=the cluster recovers
+guided	raft.fix-off:candidate-check-unless-ahead	1000			5001:304	ran=304 kind=the cluster recovers
+guided	raft.fix-off:candidate-check-unless-ahead	1000			9001:-	ran=1000
+guided	raft.fix-off:config-only-if-stored	1000			1:24	ran=32 path=24 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			5001:27	ran=32 path=5027 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			9001:126	ran=128 path=9079 kind=the members agree on the configuration
+guided	raft.fix-off:removed-voter-campaigns	1000			1:721	ran=722 path=369 kind=the cluster recovers
+guided	raft.fix-off:removed-voter-campaigns	1000			13001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			5001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			1:721	ran=723 path=369 kind=the cluster recovers
+guided	raft.fix-off:snapshot-install-rule7	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			1:721	ran=728 path=369 kind=the cluster recovers
+guided	raft.fix-off:snapshot-read-error-fails	1000			13001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-read-error-fails	1000			9001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			1:721	ran=722 kind=the cluster recovers
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:963	ran=967 kind=other: goroutine nN/raft.(*raftState).goFunc.funcN#N panicked: log not found
+guided	raft.nonvoter-can-lead	1000			1:324	ran=324 path=22/@10312:8306518652331363021!/@11186:8550266881703871956 kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			5001:771	ran=775 path=5387 kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			9001:869	ran=869 path=9270/@6929:3834269995419868191! kind=only voters are elected
+guided	raft.skip-prev-log-term	1000			1:225	ran=234 kind=logs match
+guided	raft.skip-prev-log-term	1000			5001:109	ran=111 kind=logs match
+guided	raft.skip-prev-log-term	1000			9001:27	ran=30 kind=logs match
+plant	raft.accept-stale-leader@TestDSTPhase3Sweep	1000	109			first=8
+plant	raft.apply-entry-twice@TestDSTPhase3Sweep	1000	364			first=3
+plant	raft.commit-previous-term@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.compact-past-snapshot@TestDSTPhase3Sweep	500	70			first=4
+plant	raft.config-change-before-noop@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:bootstrap-log-first@TestDSTPhase3Sweep	1000	4			first=263
+plant	raft.fix-off:candidate-check-unless-ahead@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:config-only-if-stored@TestDSTPhase3Sweep	1000	9			first=24
+plant	raft.fix-off:heartbeat-on-main-thread@TestDSTPhase3Sweep	1000	38			first=42
+plant	raft.fix-off:pipeline-close-on-abort@TestDSTPhase3Sweep	1000	43			first=44
+plant	raft.fix-off:removed-voter-campaigns@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:snapshot-boundary-fix@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:snapshot-dir-synced@TestDSTPhase3Sweep	1000	39			first=9
+plant	raft.fix-off:snapshot-fallback-needs-log@TestDSTPhase3Sweep	1000	0			first=0
+plant	raft.fix-off:snapshot-index-only-advances@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:snapshot-install-rule7@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:snapshot-read-error-fails@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:transfer-send-stoppable@TestDSTPhase3Sweep	1000	2			first=117
+plant	raft.fix-off:truncate-sets-last-log@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.follower-ignores-commit@TestDSTPhase3Sweep	1000	931			first=1
+plant	raft.forget-term-on-restart@TestDSTPhase3Sweep	1000	779			first=1
+plant	raft.lease-counts-nonvoters@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.nonvoter-can-lead@TestDSTPhase3Sweep	1000	4			first=279
+plant	raft.quorum-off-by-one@TestDSTPhase3Sweep	1000	415			first=4
+plant	raft.readindex-without-barrier@TestDSTPhase3Sweep	1000	54			first=9
+plant	raft.skip-prev-log-term@TestDSTPhase3Sweep	1000	5			first=190
+plant	raft.transfer-flag-sticks@TestDSTPhase3Sweep	1000	164			first=8
+plant	raft.two-changes-in-flight@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.vote-ignores-log@TestDSTPhase3Sweep	1000	140			first=7
+plant	raft.vote-twice@TestDSTPhase3Sweep	1000	322			first=2
+regression	raft.TestBootstrapCrash			pass		
+regression	raft.TestDSTCatchesEntryAppliedTwice			pass		
+regression	raft.TestDSTCatchesNaiveReadIndex			pass		
+regression	raft.TestDSTCatchesUnsyncedStore			pass		
+regression	raft.TestDSTChecksCatchBugs			pass		
+regression	raft.TestDSTLogStoreContract			pass		
+regression	raft.TestDSTManualRecovery			fail		
+regression	raft.TestDSTPlants			pass		
+regression	raft.TestDSTQuorumOffByOneScripted			pass		
+regression	raft.TestDSTSnapshotStoreContract			fail		
+regression	raft.TestDSTStaleConfigStall			pass		
+regression	raft.TestFailedConfigWrite			pass		
+regression	raft.TestFileSS_UnreadableMetaIsNotMissing			pass		
+regression	raft.TestRaft_FailedAppendAfterTruncationKeepsLastLogStored			pass		
+regression	raft.TestRaft_LocalSnapshotDoesNotRewindInstalledOne			pass		
+regression	raft.TestRaft_RemovedVoterWithNewestLogLetsClusterElect			pass		
+regression	raft.TestRemovedServerCampaigns			pass		
+regression	raft.TestSnapshotBoundaryScripted			pass		
+regression	raft.TestSnapshotFallbackGap			pass		

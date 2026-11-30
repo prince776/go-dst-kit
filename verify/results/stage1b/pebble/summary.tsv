@@ -1,0 +1,75 @@
+baseline	pebble.TestDSTW1	297	0			first=0 excluded=3
+baseline	pebble.TestDSTW1Corrupt	297	0			first=0 excluded=3
+plant	pebble.background-no-backoff@TestDSTW1	297	5			first=51 excluded=3
+plant	pebble.batch-iter-drops-rangedels@TestDSTW1	297	154			first=1 excluded=3
+plant	pebble.batch-refresh-skipped@TestDSTW1	297	162			first=1 excluded=3
+plant	pebble.blob-liveness-size@TestDSTW1	297	153			first=1 excluded=3
+plant	pebble.blob-metrics-double-count@TestDSTW1	297	152			first=1 excluded=3
+plant	pebble.bloom-false-negative@TestDSTW1	297	73			first=1 excluded=3
+plant	pebble.checkpoint-leaks-options-file@TestDSTW1	297	16			first=16 excluded=3
+plant	pebble.checkpoint-no-dir-sync@TestDSTW1	297	30			first=4 excluded=3
+plant	pebble.checkpoint-wal-unflushed@TestDSTW1	297	2			first=107 excluded=3
+plant	pebble.clone-drops-bounds@TestDSTW1	297	172			first=1 excluded=3
+plant	pebble.close-leaks-delete-pacer@TestDSTW1	297	297			first=1 excluded=3
+plant	pebble.crdb-schema-drops-logical@TestDSTW1	297	55			first=4 excluded=3
+plant	pebble.excise-ignores-efos@TestDSTW1	297	7			first=24 excluded=3
+plant	pebble.external-drops-prefix@TestDSTW1	297	36			first=5 excluded=3
+plant	pebble.external-drops-suffix@TestDSTW1	297	2			first=5 excluded=3
+plant	pebble.fatalf-on-read-eio@TestDSTW1	297	12			first=5 excluded=3
+plant	pebble.flush-stops-retrying@TestDSTW1	297	21			first=24 excluded=3
+plant	pebble.ingest-ignores-memtable-overlap@TestDSTW1	297	98			first=1 excluded=3
+plant	pebble.iter-skips-memtable-tombstone@TestDSTW1	297	182			first=1 excluded=3
+plant	pebble.masking-ignores-threshold@TestDSTW1	297	20			first=5 excluded=3
+plant	pebble.merge-older-wins@TestDSTW1	297	106			first=1 excluded=3
+plant	pebble.rangekey-delete-elided-early@TestDSTW1	297	119			first=2 excluded=3
+plant	pebble.rangekey-set-older-wins@TestDSTW1	297	124			first=2 excluded=3
+plant	pebble.rangekey-unset-ignored@TestDSTW1	297	118			first=2 excluded=3
+plant	pebble.ratchet-skips-marker@TestDSTW1	297	115			first=4 excluded=3
+plant	pebble.recovery-skips-wal-secondary@TestDSTW1	297	22			first=46 excluded=3
+plant	pebble.replay-partial-batch@TestDSTW1	297	163			first=2 excluded=3
+plant	pebble.replay-past-corruption@TestDSTW1	297	15			first=19 excluded=3
+plant	pebble.seekge-skips-equal@TestDSTW1	297	179			first=1 excluded=3
+plant	pebble.setoptions-keeps-key-types@TestDSTW1	297	173			first=1 excluded=3
+plant	pebble.singledel-keeps-set@TestDSTW1	297	124			first=2 excluded=3
+plant	pebble.snapshot-off-by-one@TestDSTW1	297	40			first=7 excluded=3
+plant	pebble.strict-tail@TestDSTW1	297	168			first=1 excluded=3
+plant	pebble.wal-drop-record@TestDSTW1	297	235			first=2 excluded=3
+plant	pebble.wal-ignore-sync-offset@TestDSTW1Corrupt	297	0			first=0 excluded=3
+plant	pebble.wal-sync-noop@TestDSTW1	297	221			first=1 excluded=3
+regression	pebble.TestBlobRewriteOfCorruptFileIsReported			on=pass off=fail		
+regression	pebble.TestCatalogCheckpointMarkerErrorLeaksNoFile			on=pass off=fail		
+regression	pebble.TestCatalogMarkerErrorKeepsTheDBOpenable			on=pass off=fail		
+regression	pebble.TestCatalogWriteErrorWritesNoDuplicate			on=pass off=fail		
+regression	pebble.TestCheckpointAfterFailedOpen			on=pass off=pass		
+regression	pebble.TestCheckpointAfterFailedOpen(off=empty)			on=pass off=fail		
+regression	pebble.TestCheckpointCatalogSurvivesReopens			on=pass off=fail		
+regression	pebble.TestCheckpointOfWALDirOpens			on=pass off=fail		
+regression	pebble.TestCheckpointUnderWALFailoverHoldsAPrefix			on=pass off=fail		
+regression	pebble.TestCloseWithFailedManifestCloseLeaksNoFile			on=pass off=fail		
+regression	pebble.TestCompactionElidingSingleDeleteReturnsReadError			on=pass off=fail		
+regression	pebble.TestCompactionKeepsDataOnReadError			on=pass off=fail		
+regression	pebble.TestEFOSGetReportsValueError			on=pass off=fail		
+regression	pebble.TestEFOSWaitHonorsContext			on=pass off=fail		
+regression	pebble.TestExciseKeepsDataOnReadError			on=pass off=fail		
+regression	pebble.TestExciseKeepsReferencedValueSizeBelowValueSize			on=pass off=fail		
+regression	pebble.TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize			on=fail off=fail		
+regression	pebble.TestFailedCatalogLoadLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedCheckpointLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedCheckpointMarkerLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedFailoverOpenLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedFlushLeaksNoFile			on=pass off=fail		
+regression	pebble.TestFailedOpenClosesFailoverWAL			on=pass off=fail		
+regression	pebble.TestFailoverRecoversAfterBothDirsFail			on=pass off=fail		
+regression	pebble.TestIngestAndExciseIsAtomicToReaders			on=pass off=fail		
+regression	pebble.TestManifestCorruptionIsReported			on=pass off=fail		
+regression	pebble.TestManifestTornTailStillOpens			on=pass off=pass		
+regression	pebble.TestMarkerMoveKeepsAMarker			on=pass off=fail		
+regression	pebble.TestMarkerRemoveObsoleteKeepsAMarker			on=pass off=fail		
+regression	pebble.TestOpenAfterFailedManifestSyncLosesNothing			on=pass off=fail		
+regression	pebble.TestOpenDoesNotBuildOnAnUnsyncedManifest			on=pass off=fail		
+regression	pebble.TestOpenErrorWaitsForCompactions			on=pass off=fail		
+regression	pebble.TestRecordQueuePushKeepsItsEntry			on=pass off=fail		
+regression	pebble.TestTableStatsFinishWithCorruptBlobFile			on=pass off=fail		
+regression	pebble.TestWALCorruptionInLastBlockIsReported			on=pass off=fail		
+regression	pebble.TestWALTornTailStillOpens			on=pass off=pass		
+regression	pebble.TestZombieMemtablesNeverNegative			on=pass off=fail		

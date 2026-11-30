@@ -1,0 +1,6 @@
+plant	rosedb.skip-commit-sync	100	70			
+plant	rosedb.no-sync-on-rotate	100	31			
+plant	rosedb.db-sync-noop	100	47			
+plant	rosedb.get-truncates	100	100			
+plant	rosedb.merge-copies-stale	100	99			
+plant	rosedb.no-dir-lock	100	80			

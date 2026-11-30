@@ -1,0 +1,57 @@
+baseline	memberlist.none	200	0			first=0
+plant	memberlist.ack-any-seq	200	65			first=4
+plant	memberlist.alive-delegate-ignored	200	31			first=11
+plant	memberlist.alive-equal-inc	200	161			first=1
+plant	memberlist.confirm-stops-timer	200	24			first=17
+plant	memberlist.dead-as-left	200	30			first=17
+plant	memberlist.fallback-never	200	145			first=1
+plant	memberlist.false-deaths	200	44			first=5
+plant	memberlist.fix-off:fix-fallback-deadline	200	149			first=1
+plant	memberlist.fix-off:fix-join-after-leave	200	80			first=1
+plant	memberlist.fix-off:fix-join-in-flight	200	48			first=1
+plant	memberlist.fix-off:fix-merge-refusal	200	22			first=14
+plant	memberlist.fix-off:fix-meta-fits-packet	200	1			first=26
+plant	memberlist.fix-off:fix-node-state	200	175			first=1
+plant	memberlist.fix-off:fix-random-seq	200	0			first=0
+plant	memberlist.fix-off:fix-retry-self-inc	200	0			first=0
+plant	memberlist.fix-off:fix-user-msg-target	200	2			first=63
+plant	memberlist.join-counts-failures	200	23			first=14
+plant	memberlist.join-on-suspect	200	130			first=1
+plant	memberlist.keyring-keeps-removed	200	9			first=84
+plant	memberlist.late-silent-suspicion	200	71			first=5
+plant	memberlist.leave-stale-inc	200	86			first=1
+plant	memberlist.merge-bumps-inc	200	64			first=1
+plant	memberlist.merge-ignores-dead-self	200	2			first=137
+plant	memberlist.merge-ignores-refusal	200	4			first=14
+plant	memberlist.meta-truncated	200	22			first=41
+plant	memberlist.pushpull-handler-leaks	200	28			first=4
+plant	memberlist.pushpull-no-userstate	200	51			first=2
+plant	memberlist.pushpull-revives-dead	200	23			first=17
+plant	memberlist.pushpull-skips-new	200	84			first=8
+plant	memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it	200	4			
+plant	memberlist.reach:C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	200	2			
+plant	memberlist.reclaim-ignores-state	200	4			first=63
+plant	memberlist.refute-no-bump	200	168			first=1
+plant	memberlist.reliable-acks-undelivered	200	98			first=6
+plant	memberlist.suspect-self	200	137			first=1
+plant	memberlist.suspicion-early	200	137			first=1
+plant	memberlist.update-stale-inc	200	104			first=1
+regression	memberlist.TestC19ChainedRevivalOneCycle			fail		
+regression	memberlist.TestC19DetectionAtLostIncarnation			fail		
+regression	memberlist.TestC19EndMutualSplit			fail		
+regression	memberlist.TestC8LinksOfMovedNode			fail		
+regression	memberlist.TestCreateAgainAfterMetaRefused			pass		
+regression	memberlist.TestEventAfterShutdownWedgesNodeLock			fail		
+regression	memberlist.TestFallbackAfterLongProbeTimeout			pass		
+regression	memberlist.TestFallbackDialWithoutTimeout			pass		
+regression	memberlist.TestJoinInFlightAfterShutdown			pass		
+regression	memberlist.TestLogTemplate			pass		
+regression	memberlist.TestN2MetaMasks			fail		
+regression	memberlist.TestN6CreatePath			pass		
+regression	memberlist.TestNodeStateInEvents			pass		
+regression	memberlist.TestPushPullRefusedOnlyWhenFull			pass		
+regression	memberlist.TestRefutationRacesUpdateAndLeave			pass		
+regression	memberlist.TestReliableLostAfterStall			pass		
+regression	memberlist.TestStaleAckAfterRestart			pass		
+regression	memberlist.TestUpdateNodeMetaTooLargeForPacket			pass		
+regression	memberlist.TestUserMessageToReusedAddress			pass		

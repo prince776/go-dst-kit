@@ -1,0 +1,34 @@
+--- FAIL: TestDSTCrashes (24.65s)
+    dst_test.go:274: 3000 seeds from 1: 8h19m50.047s simulated in 24.628s (1218x), 34369441 steps
+    dst_test.go:274: coverage (seeds that reached it, and times summed over seeds):
+          a crash lost an unsynced create                    700 seeds ( 23.3%)      884 times
+          a crash lost an unsynced remove                     72 seeds (  2.4%)       74 times
+          a crash lost an unsynced rename                    416 seeds ( 13.9%)      469 times
+          a crash lost an unsynced write                    1867 seeds ( 62.2%)     3298 times
+          bad file set aside                                 742 seeds ( 24.7%)      953 times
+          clean close and reopen                            2989 seeds ( 99.6%)    80392 times
+          disk kept a directory change without an earlier one    29 seeds (  1.0%)       31 times
+          disk lost unsynced writes                         2064 seeds ( 68.8%)     4096 times
+          disk tore a write                                  672 seeds ( 22.4%)      952 times
+          disk wrote a file back out of order (holes)        904 seeds ( 30.1%)     1465 times
+          fault: disk.holes                                  904 seeds ( 30.1%)     1589 times
+          fault: disk.power-loss-in-io                      1507 seeds ( 50.2%)     3066 times
+          fault: disk.torn                                   672 seeds ( 22.4%)      952 times
+          fault: host.power-loss                            1607 seeds ( 53.6%)     3146 times
+          machine crashed                                   1607 seeds ( 53.6%)     3146 times
+          recovery skipped to a new write file              2019 seeds ( 67.3%)     3859 times
+          restarted after a crash                           2440 seeds ( 81.3%)     6212 times
+          write file opened                                 3000 seeds (100.0%)   158276 times
+    dst_test.go:274: seed 84 failed: lost 665: acked and synced, never delivered (delivered 681 next)
+        faults: disk.dirs-unordered (100% of targets); disk.holes (rate 99.3%); disk.power-loss-in-io (rate 0.122%); points.latency (rate 100%); 2 off
+        settings: sched uniform, start 2030-09-21T05:14:38.135897094Z, GOMAXPROCS 4, NumCPU 8, net latency 50µs+1.981ms, disk{ordered false, fsync 171µs}
+        trace: 0b50b83be6fb574c
+        replay: go test -tags dstbugs -run '^TestDSTCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=84 -dst.v
+    dst_test.go:274: seed 2647 failed: lost 559: acked and synced, never delivered (delivered 582 next)
+        faults: disk.dirs-unordered (100% of targets); disk.power-loss-in-io (rate 0.0238%); host.power-loss (every ~4.28s, for ~1.04s, any host); 3 off
+        settings: sched uniform, start 2030-04-14T23:59:59.630042701Z, GOMAXPROCS 2, NumCPU 2, net latency 50µs+1.669ms, disk{ordered false, fsync 645µs}
+        trace: 7ed1b10e5c368b29
+        replay: go test -tags dstbugs -run '^TestDSTCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=2647 -dst.v
+FAIL
+FAIL	github.com/nsqio/go-diskqueue	25.115s
+FAIL

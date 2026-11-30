@@ -1,0 +1,3 @@
+guided	raft.fix-off:config-only-if-stored	1000			1:24	ran=32 path=24 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			5001:27	ran=32 path=5027 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			9001:126	ran=128 path=9079 kind=the members agree on the configuration

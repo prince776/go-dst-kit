@@ -1,0 +1,4 @@
+regression	raft.TestDSTCatchesNaiveReadIndex			pass		
+regression	raft.TestDSTCatchesUnsyncedStore			pass		
+regression	raft.TestDSTLogStoreContract			pass		
+regression	raft.TestDSTSnapshotStoreContract			fail		

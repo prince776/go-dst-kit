@@ -1,0 +1,13 @@
+regression	llmtor.TestDSTCrashes			pass		
+regression	llmtor.TestDSTCrashesMidRequest			pass		
+regression	llmtor.TestDSTEverything			pass		
+regression	llmtor.TestDSTFixedWorkload			pass		
+regression	llmtor.TestDSTNoFaults			pass		
+regression	llmtor.TestDSTRedelivery			pass		
+regression	llmtor.TestDSTServiceFaults			pass		
+regression	llmtor.TestIssuanceRetryAfterRestart			pass		
+regression	llmtor.TestLaw_IssuanceRecordNamesNoUser			pass		
+regression	llmtor.TestLaw_IssuanceSpendsOne			pass		
+regression	llmtor.TestLaw_IssuedTokenRedeemable			pass		
+regression	llmtor.TestLaw_RepeatNotChargedTwice			pass		
+regression	llmtor.TestLaw_RetryCacheIsPerUser			pass		

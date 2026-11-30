@@ -1,0 +1,9 @@
+baseline	raft.TestDSTPhase3Sweep	1000	1			
+plant	raft.accept-stale-leader@TestDSTPhase3Sweep	1000	109			first=8
+plant	raft.config-change-before-noop@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.nonvoter-can-lead@TestDSTPhase3Sweep	1000	4			first=279
+plant	raft.transfer-flag-sticks@TestDSTPhase3Sweep	1000	164			first=8
+plant	raft.fix-off:candidate-check-unless-ahead@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:heartbeat-on-main-thread@TestDSTPhase3Sweep	1000	38			first=42
+plant	raft.fix-off:config-only-if-stored@TestDSTPhase3Sweep	1000	9			first=24
+plant	raft.fix-off:snapshot-read-error-fails@TestDSTPhase3Sweep	1000	1			first=369

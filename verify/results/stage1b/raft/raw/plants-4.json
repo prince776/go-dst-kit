@@ -1,0 +1,194 @@
+[
+  {
+    "Bug": "lease-counts-nonvoters",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 369,
+    "CPUToFirst": 82.85876099499998,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: no leader 10s after the faults ended:",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 55.271320292,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "skip-prev-log-term",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 5,
+    "Rate": 0.005,
+    "Low": 0.0021375039957652513,
+    "High": 0.011651125604761368,
+    "FirstFailure": 190,
+    "CPUToFirst": 34.773554368000006,
+    "Reached": -1,
+    "FirstError": "invariant \"logs match\" broken: n1 stored entry 11 (term 3) after an entry of term 2; n2 has it after term 3",
+    "Roots": 5,
+    "Signatures": 2,
+    "Wall": 42.662345833,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 2,
+        "On": 454,
+        "FailOff": 3,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 1,
+        "On": 488,
+        "FailOff": 4,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "vote-twice",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 322,
+    "Rate": 0.322,
+    "Low": 0.2937686092185678,
+    "High": 0.35159376667818737,
+    "FirstFailure": 2,
+    "CPUToFirst": 0.226677626,
+    "Reached": -1,
+    "FirstError": "invariant \"one vote per term\" broken: n0 voted twice in term 8: for n2:7000 and for n1:7000",
+    "Roots": 322,
+    "Signatures": 1,
+    "Wall": 34.199783958,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 148,
+        "On": 454,
+        "FailOff": 174,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 170,
+        "On": 488,
+        "FailOff": 152,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-fallback-needs-log",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 38.144571875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-install-rule7",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 369,
+    "CPUToFirst": 49.90466959299996,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: no leader 10s after the faults ended:",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 38.3528155,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:removed-voter-campaigns",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 369,
+    "CPUToFirst": 51.09443048700001,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: no leader 10s after the faults ended:",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 39.815743583,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  }
+]

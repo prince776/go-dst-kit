@@ -1,0 +1,4 @@
+guided	raft.config-change-before-noop	1000			1:-	ran=
+guided	raft.config-change-before-noop	1000			1:721	ran=725 kind=the cluster recovers
+guided	raft.config-change-before-noop	1000			5001:-	ran=1000
+guided	raft.config-change-before-noop	1000			9001:-	ran=1000

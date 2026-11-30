@@ -1,0 +1,42 @@
+--- FAIL: TestDSTConcurrentCrashes (34.94s)
+    dst_concurrent_test.go:314: 3000 seeds from 1: 8h20m0s simulated in 34.921s (859x), 53021657 steps
+    dst_concurrent_test.go:314: coverage (seeds that reached it, and times summed over seeds):
+          Depth() wrong once drained after a crash             2 seeds (  0.1%)        2 times
+          a crash lost an unsynced create                    769 seeds ( 25.6%)      978 times
+          a crash lost an unsynced remove                     79 seeds (  2.6%)       84 times
+          a crash lost an unsynced rename                    495 seeds ( 16.5%)      579 times
+          a crash lost an unsynced write                    1981 seeds ( 66.0%)     3671 times
+          bad file set aside                                 834 seeds ( 27.8%)     1115 times
+          clean close and reopen                            2911 seeds ( 97.0%)    48721 times
+          disk kept a directory change without an earlier one    39 seeds (  1.3%)       43 times
+          disk lost unsynced writes                         2149 seeds ( 71.6%)     4576 times
+          disk tore a write                                  739 seeds ( 24.6%)     1078 times
+          disk wrote a file back out of order (holes)        950 seeds ( 31.7%)     1625 times
+          fault: disk.holes                                  950 seeds ( 31.7%)     1746 times
+          fault: disk.power-loss-in-io                      1633 seeds ( 54.4%)     3914 times
+          fault: disk.torn                                   739 seeds ( 24.6%)     1078 times
+          fault: host.power-loss                            1559 seeds ( 52.0%)     3016 times
+          machine crashed                                   1559 seeds ( 52.0%)     3016 times
+          restarted after a crash                           2495 seeds ( 83.2%)     6930 times
+    dst_concurrent_test.go:314: seed 71 failed: final check "every surviving message was delivered" failed: never delivered 1 acked, surviving messages (first 0/23)
+        faults: disk.power-loss-in-io (rate 0.116%); disk.torn (rate 40.7%); points.latency (rate 100%); 3 off
+        settings: sched pct depth 1, horizon 33384, start 2030-07-21T19:59:34.749637478Z, GOMAXPROCS 4, NumCPU 4, net latency 50µs+2.062ms, disk{ordered true, fsync 625µs}
+        features: bursty-producers on, frequent-reopens off, lagging-consumers off
+        trace: db6f319abfbde521
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=71 -dst.v
+    dst_concurrent_test.go:314: seed 143 failed: final check "every surviving message was delivered" failed: never delivered 18 acked, surviving messages (first 0/20)
+        faults: disk.dirs-unordered (100% of targets); disk.holes (rate 73.6%); disk.power-loss-in-io (rate 0.096%); disk.torn (rate 55%); points.latency (rate 100%); 1 off
+        settings: sched pct depth 3, horizon 1189, start 2030-07-31T23:59:52.351221091Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.611ms, disk{ordered false, fsync 712µs}
+        features: bursty-producers on, frequent-reopens on, lagging-consumers on
+        trace: eeb86a1da871a494
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=143 -dst.v
+    dst_concurrent_test.go:314: seed 649 failed: final check "every surviving message was delivered" failed: never delivered 17 acked, surviving messages (first 0/230)
+        faults: disk.dirs-unordered (100% of targets); disk.holes (rate 27.1%); disk.power-loss-in-io (rate 0.108%); disk.torn (rate 41.8%); host.power-loss (every ~3.87s, for ~1.26s, any host); points.latency (rate 100%)
+        settings: sched pct depth 2, horizon 259, start 2030-12-27T23:13:41.862636849Z, GOMAXPROCS 2, NumCPU 2, net latency 50µs+1.478ms, disk{ordered false, fsync 1.539ms}
+        features: bursty-producers off, frequent-reopens on, lagging-consumers off
+        trace: 61f04de5d82e4570
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=649 -dst.v
+    dst_concurrent_test.go:314: ... and more failing seeds (use KeepGoing to list them all)
+FAIL
+FAIL	github.com/nsqio/go-diskqueue	35.323s
+FAIL

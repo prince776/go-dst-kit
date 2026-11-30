@@ -1,0 +1,306 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 3000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 0,
+    "High": 0.0012788956648046956,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 34.282932834,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTCrashes",
+    "Seeds": 3000,
+    "Failures": 2,
+    "Rate": 0.0006666666666666666,
+    "Low": 0.0001828392603776389,
+    "High": 0.0024276845435406507,
+    "FirstFailure": 84,
+    "CPUToFirst": 2.8082292090000007,
+    "Reached": -1,
+    "FirstError": "lost 665: acked and synced, never delivered (delivered 681 next)",
+    "Roots": 2,
+    "Signatures": 1,
+    "Wall": 24.068302,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 3000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 0,
+    "High": 0.0012788956648046956,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 48.774592375,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 1512,
+        "FailOff": 0,
+        "Off": 1488
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 1472,
+        "FailOff": 0,
+        "Off": 1528
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 1506,
+        "FailOff": 0,
+        "Off": 1494
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 3000,
+    "Failures": 9,
+    "Rate": 0.003,
+    "Low": 0.0015791144978060884,
+    "High": 0.00569210779300978,
+    "FirstFailure": 71,
+    "CPUToFirst": 3.306375042,
+    "Reached": -1,
+    "FirstError": "final check \"every surviving message was delivered\" failed: never delivered 1 acked, surviving messages (first 0/23)",
+    "Roots": 9,
+    "Signatures": 1,
+    "Wall": 35.902441667,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 6,
+        "On": 1512,
+        "FailOff": 3,
+        "Off": 1488
+      },
+      "frequent-reopens": {
+        "FailOn": 5,
+        "On": 1472,
+        "FailOff": 4,
+        "Off": 1528
+      },
+      "lagging-consumers": {
+        "FailOn": 3,
+        "On": 1506,
+        "FailOff": 6,
+        "Off": 1494
+      }
+    }
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 3000,
+    "Failures": 1557,
+    "Rate": 0.519,
+    "Low": 0.5011077737016673,
+    "High": 0.5368436282630703,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.026582542,
+    "Reached": -1,
+    "FirstError": "lost 321: acked and synced, never delivered (delivered 661 next)",
+    "Roots": 1557,
+    "Signatures": 4,
+    "Wall": 25.127888459,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 3000,
+    "Failures": 1524,
+    "Rate": 0.508,
+    "Low": 0.49011122942131313,
+    "High": 0.5258683082480501,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.042247667,
+    "Reached": -1,
+    "FirstError": "final check \"every surviving message was delivered\" failed: never delivered 611 acked, surviving messages (first 0/103)",
+    "Roots": 1524,
+    "Signatures": 2,
+    "Wall": 40.932045791,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 760,
+        "On": 1512,
+        "FailOff": 764,
+        "Off": 1488
+      },
+      "frequent-reopens": {
+        "FailOn": 781,
+        "On": 1472,
+        "FailOff": 743,
+        "Off": 1528
+      },
+      "lagging-consumers": {
+        "FailOn": 794,
+        "On": 1506,
+        "FailOff": 730,
+        "Off": 1494
+      }
+    }
+  },
+  {
+    "Bug": "close-without-fsync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 3000,
+    "Failures": 384,
+    "Rate": 0.128,
+    "Low": 0.11651867781459806,
+    "High": 0.14043282056001669,
+    "FirstFailure": 2,
+    "CPUToFirst": 0.062521417,
+    "Reached": -1,
+    "FirstError": "lost 326: acked and synced, never delivered (delivered 329 next)",
+    "Roots": 384,
+    "Signatures": 4,
+    "Wall": 26.120341,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "reuse-file-without-metadata",
+    "Test": "TestDSTCrashes",
+    "Seeds": 3000,
+    "Failures": 23,
+    "Rate": 0.007666666666666666,
+    "Low": 0.0051141489854345384,
+    "High": 0.011478470279176485,
+    "FirstFailure": 97,
+    "CPUToFirst": 3.319684664999999,
+    "Reached": -1,
+    "FirstError": "lost 212: acked and synced, never delivered (delivered 228 next)",
+    "Roots": 23,
+    "Signatures": 2,
+    "Wall": 24.629209667,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 3000,
+    "Failures": 97,
+    "Rate": 0.03233333333333333,
+    "Low": 0.026577560099438548,
+    "High": 0.03928530031237545,
+    "FirstFailure": 10,
+    "CPUToFirst": 0.245288916,
+    "Reached": -1,
+    "FirstError": "a file was set aside as bad with no disk faults: DISKQUEUE(q) jump to next file and saving bad file as q.diskqueue.000000.dat.bad",
+    "Roots": 97,
+    "Signatures": 1,
+    "Wall": 33.1542225,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 3000,
+    "Failures": 1494,
+    "Rate": 0.498,
+    "Low": 0.4801218752774878,
+    "High": 0.5158832403051715,
+    "FirstFailure": 4,
+    "CPUToFirst": 0.220043626,
+    "Reached": -1,
+    "FirstError": "a file was set aside as bad with no disk faults: DISKQUEUE(q) jump to next file and saving bad file as q.diskqueue.000000.dat.bad",
+    "Roots": 1494,
+    "Signatures": 1,
+    "Wall": 30.375164167,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 742,
+        "On": 1512,
+        "FailOff": 752,
+        "Off": 1488
+      },
+      "frequent-reopens": {
+        "FailOn": 743,
+        "On": 1472,
+        "FailOff": 751,
+        "Off": 1528
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 1506,
+        "FailOff": 1494,
+        "Off": 1494
+      }
+    }
+  },
+  {
+    "Bug": "reuse-file-after-read-error",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 3000,
+    "Failures": 10,
+    "Rate": 0.0033333333333333335,
+    "Low": 0.001811614059185705,
+    "High": 0.006125422301186961,
+    "FirstFailure": 71,
+    "CPUToFirst": 3.4535263759999997,
+    "Reached": -1,
+    "FirstError": "final check \"every surviving message was delivered\" failed: never delivered 1 acked, surviving messages (first 0/23)",
+    "Roots": 10,
+    "Signatures": 1,
+    "Wall": 36.478234,
+    "HeldOut": true,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 6,
+        "On": 1512,
+        "FailOff": 4,
+        "Off": 1488
+      },
+      "frequent-reopens": {
+        "FailOn": 5,
+        "On": 1472,
+        "FailOff": 5,
+        "Off": 1528
+      },
+      "lagging-consumers": {
+        "FailOn": 3,
+        "On": 1506,
+        "FailOff": 7,
+        "Off": 1494
+      }
+    }
+  }
+]

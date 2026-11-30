@@ -1,0 +1,7 @@
+plant	raft.commit-previous-term@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.forget-term-on-restart@TestDSTPhase3Sweep	1000	779			first=1
+plant	raft.readindex-without-barrier@TestDSTPhase3Sweep	1000	54			first=9
+plant	raft.vote-ignores-log@TestDSTPhase3Sweep	1000	140			first=7
+plant	raft.fix-off:snapshot-boundary-fix@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:pipeline-close-on-abort@TestDSTPhase3Sweep	1000	43			first=44
+plant	raft.fix-off:truncate-sets-last-log@TestDSTPhase3Sweep	1000	1			first=369

@@ -1,0 +1,10 @@
+baseline	llmtor.TestDSTNoFaults	300	0			
+baseline	llmtor.TestDSTRedelivery	300	0			
+baseline	llmtor.TestDSTServiceFaults	300	0			
+baseline	llmtor.TestDSTCrashesMidRequest	300	0			
+baseline	llmtor.TestDSTEverything	300	0			
+plant	llmtor.webhook-not-idempotent@TestDSTRedelivery	300	241			first=1
+plant	llmtor.webhook-not-idempotent@TestDSTEverything	300	195			first=1
+plant	llmtor.prompt-not-hashed@TestDSTNoFaults	300	142			first=2
+plant	llmtor.prompt-not-hashed@TestDSTEverything	300	84			first=5
+plant	llmtor.moderation-chunks-cut@TestDSTNoFaults	300	0			first=0

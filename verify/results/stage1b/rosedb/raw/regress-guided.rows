@@ -1,0 +1,8 @@
+regression	rosedb-guided.TestScriptedDataDirSynced			pass		
+regression	rosedb-guided.TestScriptedHintUnsynced			pass		
+regression	rosedb-guided.TestScriptedInstallInterrupted			pass		
+regression	rosedb-guided.TestScriptedMergeInstallOrdered			pass		
+regression	rosedb-guided.TestScriptedMergeSupersededUnsynced			pass		
+regression	rosedb-guided.TestScriptedNextSegment			pass		
+regression	rosedb-guided.TestScriptedRotateSyncDeferred			pass		
+regression	rosedb-guided.TestScriptedTornFirstChunk			pass		

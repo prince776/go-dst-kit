@@ -1,0 +1,3 @@
+guided	raft.commit-previous-term	1000			1:721	ran=723 path=369 kind=the cluster recovers
+guided	raft.commit-previous-term	1000			5001:-	ran=1000
+guided	raft.commit-previous-term	1000			9001:-	ran=1000

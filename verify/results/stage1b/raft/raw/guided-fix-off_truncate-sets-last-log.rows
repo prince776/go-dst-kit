@@ -1,0 +1,3 @@
+guided	raft.fix-off:truncate-sets-last-log	1000			1:721	ran=722 kind=the cluster recovers
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:963	ran=967 kind=other: goroutine nN/raft.(*raftState).goFunc.funcN#N panicked: log not found

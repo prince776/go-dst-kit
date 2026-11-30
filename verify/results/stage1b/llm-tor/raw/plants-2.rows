@@ -1,0 +1,3 @@
+plant	llmtor.lost-update@TestDSTCrashesMidRequest	300	237			first=1
+plant	llmtor.lost-update@TestDSTEverything	300	16			first=5
+plant	llmtor.hash-covers-abuse-tokens@TestDSTServiceFaults	300	42			first=5

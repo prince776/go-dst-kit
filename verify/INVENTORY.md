@@ -498,3 +498,33 @@ at c464a03; results/stage1-diag/close-during-merge-*.tsv); the shift moved
 it into the 40. Read as noise in the compare. Note: even with no faults,
 no seed's step count matches across the two kits (0 of 200), so runs are
 not seed-for-seed identical between ae764e5 and c464a03 for this test.
+
+## Stage 1 result (go-dst-kit c464a03, label stage1b; results/stage1b/compare.txt)
+
+| adopter | rate cells | flags | warns | all plants summed, baseline -> stage 1 | other rows |
+|---|---|---|---|---|---|
+| examples | 28 | 0 | 1 | 27501 -> 27476 / 84000, p=0.45 | guided ok; 2 new P4 tests |
+| go-diskqueue | 7 | 0 | 0 | 5119 -> 5089 / 21000, p=0.37 | 2 regress rows noise (seeds 84, 71); guided slow at 1 root (noise) |
+| llm-tor | 14 | 0 | 1 | 1466 -> 1436 / 4200, p=0.25 | guided, regress ok |
+| raft | 30 | 0 | 0 | 3459 -> 3478 / 29470, p=0.60 | no-bug seed 369 (excluded); ManualRecovery noise; root 1 censored at 721 |
+| memberlist | 37 | 0 | 1 | 2279 -> 2228 / 7400, p=0.19 | C19, C8 recorded paths stale; S10 forced wedge 9/10; N6CreatePath passes again |
+| pebble | 36 | 0 | 1 | 3528 -> 3571 / 10692, p=0.74 | regress unchanged |
+| rosedb | 18 | 0 | 0 | 740 -> 753 / 7200, p=0.65 | CloseDuringMerge noise; Crashes/KillsFixed 14 -> 16/100 (findings 13/14) |
+
+170 rate cells: 0 flagged, 4 warned (about 8.5 flags or warns expected by
+chance). Warns: examples wal.ChecksumDataOnly 101 -> 76/3000 (p=0.033),
+llm-tor prompt-not-hashed@TestDSTEverything 107 -> 84/300 (p=0.027),
+memberlist suspect-self 154 -> 137/200 (p=0.036), pebble
+wal-ignore-sync-offset@TestDSTW1Corrupt 6 -> 0/297 (p=0.015).
+
+memberlist (adopter triage pending): TestC19EndMutualSplit ("the seed no
+longer reaches the split") and TestC8LinksOfMovedNode ("the path no longer
+reaches the situation") replay recorded seeds/paths that the seed shift made
+stale, as the baseline's four were; TestN6CreatePath, one of those four,
+passes again. TestEventAfterShutdownWedgesNodeLock: with the event forced,
+9 of 10 seeds wedge (want 10/10), with no fix and with fix-s10-check; the
+fixes still wedge none. Probably one seed no longer reaching the forced
+path; not checked.
+
+Not measured at stage 1: perf; raft-rare-3/4 guided; the wave-2 guided
+cells and the noise floor; go-diskqueue's exclusion (incomplete).

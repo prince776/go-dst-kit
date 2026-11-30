@@ -1,0 +1,3 @@
+guided	raft.nonvoter-can-lead	1000			1:324	ran=324 path=22/@10312:8306518652331363021!/@11186:8550266881703871956 kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			5001:771	ran=775 path=5387 kind=only voters are elected
+guided	raft.nonvoter-can-lead	1000			9001:869	ran=869 path=9270/@6929:3834269995419868191! kind=only voters are elected

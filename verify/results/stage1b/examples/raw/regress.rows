@@ -1,0 +1,24 @@
+regression	examples.TestAmbiguityBugsNeedFaultPoints			pass		
+regression	examples.TestClockBugsNeedSkew			pass		
+regression	examples.TestExactlyOnce			pass		
+regression	examples.TestFSContract			pass		
+regression	examples.TestGCounter			pass		
+regression	examples.TestHeartbeat			pass		
+regression	examples.TestHonoursFaults			pass		
+regression	examples.TestLease			pass		
+regression	examples.TestLeaseClockSteps			pass		
+regression	examples.TestMap			pass		
+regression	examples.TestMarksSteer			pass		
+regression	examples.TestObjstore			pass		
+regression	examples.TestPlantedBugs			pass		
+regression	examples.TestReal			pass		
+regression	examples.TestRealFilesystem			pass		
+regression	examples.TestSyncedSurvives			pass		
+regression	examples.TestTwoPhase			pass		
+regression	examples.TestWAL			pass		
+regression	examples.TestWALDiskErrors			pass		
+regression	examples.TestWallClockLeaseNeedsSteps			pass		
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1:23	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1001:18	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			2001:41	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			3001:150	

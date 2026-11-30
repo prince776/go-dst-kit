@@ -1,0 +1,17 @@
+regression	diskqueue.TestDSTConcurrentCrashes			fail		
+regression	diskqueue.TestDSTConcurrentFixedPace			pass		
+regression	diskqueue.TestDSTConcurrentNoFaults			pass		
+regression	diskqueue.TestDSTCrashes			fail		
+regression	diskqueue.TestDSTNoFaults			pass		
+regression	diskqueue.TestDSTProducersPeekCrashes			pass		
+regression	diskqueue.TestDSTProducersPeekNoFaults			pass		
+regression	diskqueue.TestDiskQueue			pass		
+regression	diskqueue.TestDiskQueueCorruption			pass		
+regression	diskqueue.TestDiskQueueEmpty			pass		
+regression	diskqueue.TestDiskQueuePeek			pass		
+regression	diskqueue.TestDiskQueueResize			pass		
+regression	diskqueue.TestDiskQueueRoll			pass		
+regression	diskqueue.TestDiskQueueRollAsync			pass		
+regression	diskqueue.TestDiskQueueSyncAfterRead			pass		
+regression	diskqueue.TestDiskQueueTorture			pass		
+regression	diskqueue.TestWriteRollReadEOF			pass		

@@ -1,0 +1,4 @@
+guided	raft.fix-off:removed-voter-campaigns	1000			1:721	ran=722 path=369 kind=the cluster recovers
+guided	raft.fix-off:removed-voter-campaigns	1000			5001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			9001:-	ran=1000
+guided	raft.fix-off:removed-voter-campaigns	1000			13001:-	ran=1000
