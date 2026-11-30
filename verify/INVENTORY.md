@@ -478,3 +478,15 @@ failure, and from root 1 every cell meets fresh seed 369 (excluded) at run
 on both sides: a find after it counts as not found too (symmetric, as the
 rate-cell exclusion). Root 1 is therefore measured over 721 runs, not 1000,
 for raft's guided cells at stage 1.
+
+## Lean scope (from 14:26, the coordinator's call)
+
+Stage 1 finishes with plant rates only; cancelled: the remaining guided
+reruns (raft-rare-3/4 at stage 1b; memberlist rare, #312/N6, pebble guided
+and rare at the baseline), perf at stage 1b, and the rest of wave 2 with the
+noise floor. go-diskqueue's exclusion stopped as-is: its no-bug seed lists
+weren't complete and no excluded seed was measured on both sides, so its
+compare has no exclusion (its plant cells flag nothing without it). Stages 2
+and 3: verify/lean.sh (examples at 3000, raft's and memberlist's plant
+chunks, the fault-count diagnostic in verify/diag; raft's excluded seeds
+measured both sides; compare.txt). No guided runs unless a rate cell flags.
