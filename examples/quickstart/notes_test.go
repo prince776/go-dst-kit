@@ -8,6 +8,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/quickstart"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
 )
 
 // notesTest is the quickstart's test: a machine adds notes until it
@@ -48,7 +50,7 @@ func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: dsttest.Faults{Crash: true, Disk: true}}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...)}
 
 // Verifies: [acked-survive]
 // Fails if: the correct store loses an acknowledged note, or either
