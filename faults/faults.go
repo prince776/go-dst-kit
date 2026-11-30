@@ -168,9 +168,13 @@ var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 
 // (NTP's first sync stepping a drifted clock, a VM restored from a
 // snapshot), before its code runs: in a share of boots fixed for the run
 // (Chance), each step uniform up to a per-run maximum (Size: 100ms to a
-// minute), nine in ten forward (Level). Timers, deadlines and w.Since
-// don't move; w.Now does, and so does every wall time the host compares
-// with one it persisted before the crash (not in dsttest.AllFaults).
+// minute), nine in ten forward (Level). The sizes are those of real boot
+// steps: seconds of drift in a real-time clock that ran unsynced while
+// the host was down, minutes after a VM restored from a snapshot; and
+// mostly forward, since a stopped or restored clock lags. Timers,
+// deadlines and w.Since don't move; w.Now does, and so does every wall
+// time the host compares with one it persisted before the crash (not in
+// dsttest.AllFaults).
 var ClockBootStep = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		d := inj.Size()

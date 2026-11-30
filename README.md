@@ -187,8 +187,17 @@ only when every goroutine is blocked, straight to the next timer. Machines
 group goroutines with a disk and a network host; crashing one kills its
 goroutines without running defers and drops what its disk hadn't made
 durable. At the end of the run every goroutine still alive ends with
-`runtime.Goexit`: its defers run then, and `recover` can't stop it. [docs/fault-model.md](docs/fault-model.md) says exactly what
-can and can't happen.
+`runtime.Goexit`: its defers run then, and `recover` can't stop it.
+
+Faults are named and declared with package `fault`'s public API:
+scheduled ones (`host.crash`, `link.cut`, `process.terminate`,
+`clock.step`), per-call ones a device asks about (`disk.errors.fsync`,
+`link.udp-loss`) and properties (`link.slow`, `disk.slow`). A test
+enables them in a `fault.Mix`, overrides their settings with `Set`,
+bounds them with `Limit(fault.MaxDown(1))`, and declares its own with
+the same API, which gets the same swarm draws, markers, timeline entries
+and report lines. [docs/fault-model.md](docs/fault-model.md) says
+exactly what can and can't happen.
 
 Because the code under test is ordinary Go, the same package runs in
 production on the real World, and the same contract suite runs against
@@ -205,7 +214,8 @@ both Worlds to keep them honest.
   the determinism check reports the seed; sort the keys.
 - **Exploration is random**, not exhaustive: rare interleavings need many
   seeds. Run a long sweep nightly (`-dst.seeds=20000`).
-- **Not modelled yet:** wall-clock jumps, bit rot.
+- **Not modelled yet:** several processes on one host, named devices
+  beyond disks, and the fabric reaching service fakes (stage 2).
 - **Overhead in production** is std plus one branch: each primitive is
   its std counterpart behind one inlined flag check, allocating what std
   does (uncontended Mutex, RWMutex, WaitGroup and Once within noise of

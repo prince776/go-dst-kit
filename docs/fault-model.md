@@ -118,13 +118,15 @@ a law in the package that implements it, with a test.
   `recover` can't stop it (a retry loop that recovers ends too). A
   deferred function that blocks outside the World is abandoned after
   the watchdog, and the run fails naming it, with its stack.
-- **Kill** (`Faults.Kill`, `Machine.Kill`) is a crash of the process
+- **Kill** (`process.kill`, `Machine.Kill`) is a crash of the process
   alone (kill -9, a panic, the OOM killer): its goroutines stop the same
   way, but the host stays up, so the disk keeps everything written,
   synced or not, and a later power loss may still lose what wasn't
-  synced. With `Faults.Crash` too, each crash is a kill or a power loss,
-  by a share drawn per seed (a quarter of seeds all kills, a quarter
-  none); turning kills on doesn't move any crash. On the network the host
+  synced. `host.crash` is the two mixed on one schedule: each turn a kill
+  or a power loss, by a share drawn per run (a quarter of runs all kills,
+  a quarter none). Enable it rather than both `process.kill` and
+  `host.power-loss`, which run two schedules and take machines down
+  twice as often. On the network the host
   stays up and its kernel closes the process's sockets: peers read what
   it had sent, then EOF, at once; their next write is reset; dials to its
   ports are refused until it listens again. (A power loss stays silent.)
@@ -145,22 +147,21 @@ a law in the package that implements it, with a test.
   and is caught by `process.terminate`.
 - **Restart** runs the machine's start function again on what its disk
   kept. It's a new incarnation: nothing in memory survives.
-- **Mass restarts** (`Faults.MassRestart`) take most machines down at
+- **Mass restarts** (`host.mass-restart`) take most machines down at
   once, now and then: in two thirds of the seeds, every 2 to 8s on
   average, each taking half to all of the machines that may crash (a
   quarter of those seeds all of them), within a window from an instant (a
   power event: a quarter of the seeds) up to 10s (a fast rolling deploy),
   each machine back after its own downtime (10ms to 3s on average). An
-  event is all kills with `Faults.Kill`, all power losses with
-  `Faults.Crash`, and with both, kills by the seed's kill share. Ordinary
+  event is kills or power loss, kills in a share of events drawn per run
+  as `host.crash`'s (`Set` a `fault.Level` to fix it). Ordinary
   crashes pick as though the machines a mass restart took were up, so
   turning mass restarts on moves no ordinary crash; the draws come from
   streams of their own. That covers when crashes and partitions happen
   and which machine a crash takes, not the other classes' picks: pauses
   (and slow machines' stalls) pick among the machines that are up, so a
   mass restart changes which machine a pause takes, as ordinary crashes
-  already do. It isn't in `AllFaults`, so existing sweeps keep
-  their seeds. A machine already down when its turn comes counts as taken.
+  already do. It isn't in `AllFaults`. A machine already down when its turn comes counts as taken.
 - A machine can also lose power inside an I/O call (below). During the
   fault phase it is restarted after a downtime drawn like a crash's, as
   a supervisor would; it used to stay down until the phase ended.
@@ -190,7 +191,7 @@ journaling filesystems allow, chosen by the seed:
   A hard link (`dst.Link`) is a second name for the same data, made
   durable like a create.
 - On a harsh disk, in half the seeds with disk faults
-  (`Swarm.DiskUnorderedDirs`, from a stream of its own), directory
+  (`disk.dirs-unordered`, on unordered disks only), directory
   changes are not one journal: a crash keeps each unsynced change on its
   own, but per name the survivors are a prefix of its changes, a rename
   survives on both names or neither, and a directory `Sync` makes only
@@ -215,8 +216,7 @@ journaling filesystems allow, chosen by the seed:
   didn't reach it shows the file's older content (in a reused or
   recycled file, the old records). Files with an unsynced truncate keep
   the prefix rule. Two thirds of the seeds with disk faults draw a chance
-  per crash and file (`Swarm.DiskHoleProb`), from a stream of its own:
-  every other draw of a seed is as it was without holes.
+  per crash and file (`disk.holes`).
 - Power can fail inside a `Write`, `Sync` or directory operation.
 - A machine can have **several disks** (`dsttest.Mount("wal")`), like a
   server with its WAL on a disk of its own: every name at or under the
@@ -225,7 +225,7 @@ journaling filesystems allow, chosen by the seed:
   own. A crash or kill reaches every disk. A rename or link between disks
   fails with EXDEV, and removing or renaming a mount point with EBUSY, as
   on Linux.
-- With gray failure on (`Faults.Gray`), half the seeds have **stalling
+- With gray failure on (`faults.Gray`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
   seeds) has a disk that now and then stops answering, every quarter to
   whole fault phase on average, for up to the fault phase (at most 30s;
@@ -245,7 +245,7 @@ journaling filesystems allow, chosen by the seed:
 - `ReadDir` on an open directory returns entries in a seeded order, like
   real filesystems; `FS.ReadDir` sorts, like `os.ReadDir`.
 
-Disk errors (`Faults.DiskErrors`), as Linux reports them:
+Disk errors (`disk.full` and the `disk.errors` family), as Linux reports them:
 
 - **A full disk stays full.** At a time drawn per seed a machine's disk
   fills: from then until the faults stop it holds no more bytes than it
@@ -296,7 +296,7 @@ process, but acknowledged data must stay durable and nothing
 unacknowledged may appear half-written. Startup steps that hit the disk
 should retry: the errors pass.
 
-**Silent corruption** (`Faults.Corrupt`, not in `AllFaults`): now and
+**Silent corruption** (`disk.corrupt`, not in `AllFaults`): now and
 then during the fault phase (every quarter to whole fault phase on
 average, per seed), a crashable machine's disk corrupts one file with
 no error. Either a byte flips (bit rot) or one page takes another page's
@@ -338,18 +338,19 @@ connected socket that sends to and receives from one peer):
 - Each datagram arrives whole or not at all, after its own latency, so
   datagrams reorder. With network faults on, a seed loses up to 20% of
   them and duplicates up to 5%.
-- With gray failure on (`Faults.Gray`), datagrams take their link's
+- With gray failure on (`faults.Gray`), datagrams take their link's
   behaviour: a slow link delays them, a lossy link loses them (UDP has no
   retransmission, so a loss is a loss), and in a quarter of the seeds up
   to 30% of links **block UDP** while TCP on them still flows (a firewall
   or security group). Losses and blocks stop in the recovery phase; slow
   links stay slow.
-- About a third of the Gray seeds are **mild** (`Swarm.MildGray`): of the
-  gray kinds that would be on (slow links, lossy links, resets at heal,
-  slow machines, slow disks, UDP blocks), only one or two stay on. That
-  makes seeds with survivable gray failure common, for checks that hold
-  only inside an envelope of it. The choice comes from a stream of its
-  own, so every other field of every seed is what it was before.
+- About a third of the runs are **mild** (`faults.GrayMild`, a
+  `fault.Group` with `Subset`): of the gray kinds on in the run (slow
+  links, lossy links, resets at heal, slow hosts, slow disks, UDP
+  blocks), only one or two stay on. That makes runs with survivable gray
+  failure common, for checks that hold only inside an envelope of it. The
+  group draws from a stream of its own. A test can group its own faults
+  the same way (`Mix.Group`).
 - A partition, a crashed host, or a port nobody listens on **drops**
   datagrams: UDP never holds them. A paused host's socket keeps up to 256
   for when it resumes, and drops the rest.
@@ -397,11 +398,51 @@ call starts means the request is never sent.
   a quarter of seeds, then a quarter of calls), so the code takes a legal
   but rare path.
 
+## Faults (`fault`, `faults`)
+
+- A test enables faults by name in a `fault.Mix` (`Options.Faults`):
+  `fault.Enable("host.crash", "link.cut").Enable(faults.Gray...)`. A name
+  enables its family ("disk.errors" is every `disk.errors.*`).
+  `dsttest.AllFaults` is the default Mix. Its opt-ins are
+  `process.kill`, `process.terminate`, `host.crash`,
+  `host.mass-restart`, `host.lose`, `disk.corrupt`, `clock.step` and
+  `clock.boot-step`.
+- `Set(name, params...)` overrides a fault's settings (`fault.Every`,
+  `Lasting`, `Size`, `Level`, `Chance`, `OffShare`), `Off(names...)`
+  turns faults off, and `Limit(fault.MaxDown(n), fault.MaxCut(n),
+  fault.Cap(name, d))` bounds how bad things get at once. A refused
+  injection is logged as skipped.
+- **Kinds.** Scheduled faults are injected from outside at times the
+  runner draws (power loss, kills, cuts, pauses, clock steps). Per-call
+  faults are asked by a device inside its own calls (an fsync error, a
+  lost datagram). Properties are fixed per run and target (a slow link,
+  a slow disk). Every built-in is declared with package `fault`'s public
+  API alone, so a test's own fault gets the same machinery:
+  `fault.Scheduled(name, when, where, act, params...)`, `fault.PerCall`,
+  `fault.Property`.
+- **Composition:** `Together` (parts at once), `Then` (a part, a delay,
+  another on the same targets) and `Either` (one schedule, each turn one
+  of two parts by a per-run share, as `host.crash` does).
+  `fault.Group(...).Subset` correlates on/off draws across faults, as
+  `faults.GrayMild` does.
+- **The swarm.** Each enabled fault is off in a share of runs (a third
+  by default, `OffShare`). Its settings are drawn per run from its own
+  stream ("fault/NAME"), so enabling one more fault moves no other
+  fault's draws.
+- **Heals are per injection.** Each injection's Undo runs on its own
+  timer (a cut heals after its own length), and every Undo still pending
+  runs at the fault phase's end. Before stage 1, a class's faults healed
+  together.
+- `h.Timeline()` lists every down, paused, cut, stalled, full, slow and
+  lossy period with the fault that began it, and `h.Quiet(...)` the
+  stretches where none touched the given hosts. Settings are readable
+  with `h.On`, `h.Rate`, `h.Settings` and `h.FaultSettings`.
+
 ## The runner (`dsttest`)
 
-- Fault rates are drawn per seed (swarm testing): some seeds turn whole
-  fault classes off, so bugs that need a quiet system, or one fault class
-  alone, are reached too.
+- Fault rates are drawn per run (swarm testing): some runs turn whole
+  faults off, so bugs that need a quiet system, or one fault alone, are
+  reached too.
 - During the recovery phase every machine is up, the network is whole,
   and no faults happen. A system that can't recover then fails the seed.
 - A run is decided by its seed alone. The runner checks this by running

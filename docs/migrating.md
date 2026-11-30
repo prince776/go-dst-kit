@@ -113,6 +113,7 @@ and why no World reaches it.
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, the new name is durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `signal.NotifyContext(ctx, sigs...)`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | `signal.NotifyContext` in the real World; in a simulation `process.terminate` sends SIGTERM, and a process with no registration dies at once |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own calls in the real World (no default credentials); interceptor options as `dstgrpc.UnaryInterceptorOption` and kin, which dstmigrate writes; generated stubs are unchanged |
@@ -315,6 +316,33 @@ find them again with a sweep.
   goroutine (see the table above). A name that matches no function is
   reported.
 - `-n` prints the rewritten files instead of writing them.
+
+## Tests written for the old fault API
+
+`dstmigrate -faults [-n] dirs...` moves tests from dsttest's `Faults`
+struct and `Swarm` to package fault (it works on syntax, so the code
+needn't compile), and reports each marker it renames and everything it
+can't rewrite:
+
+| Old | New |
+|---|---|
+| `dsttest.Faults{Crash: true, Partition: true, ...}` | `fault.Enable("host.power-loss", "link.cut", ...)` |
+| `Faults{Crash: true, Kill: true}` | `fault.Enable("host.crash")` (one schedule, kills or power loss by a per-run share) |
+| `Kill`, `Pause`, `Loss`, `MassRestart`, `Services`, `Corrupt` | `process.kill`, `host.pause`, `host.lose`, `host.mass-restart`, `service.outage`, `disk.corrupt` |
+| `DiskErrors`, `Disk`, `Network`, `Gray`, `Points` | `disk.full` and `disk.errors`, `faults.Disk`, `faults.Network`, `faults.Gray` (with `faults.GrayMild`), `points` |
+| `dsttest.AllFaults` (a struct) | `dsttest.AllFaults` (a `fault.Mix`) |
+| `f.Kill = true` / `false` | `f = f.Enable("process.kill")` / `f.Off(...)` |
+| `h.Swarm().CrashEvery`, `PartitionFor`, ... | `h.FaultSettings("host.power-loss").Every`, `("link.cut").Lasting` |
+| `h.Swarm().SyncErrProb`, `SlowLinkShare`, ... | `h.Rate("disk.errors.fsync")`, `h.Rate("link.slow")` |
+| `h.Swarm().X != 0` (is it on?) | `h.On("fault.name")` |
+| `h.Swarm().MinLatency`, `DiskOrdered`, `Start`, ... | `h.Settings().MinLatency`, ... |
+| `m.Downtime()`, `Pauses()`, `DiskStalls()` | `m.Timeline().Of(dsttest.Down).Intervals()`, with `Paused`, `Stalled` |
+| `h.Cut(a, b)` | `h.Timeline().For(a + ">" + b)` |
+| markers "fault: a machine crashed", "mass restart", ... | "fault: host.power-loss", "fault: host.mass-restart", ... |
+
+Heals are per injection now (each cut heals after its own length), so
+expect seeds to replay differently after the move; find recorded
+failures again with a sweep.
 
 ## 4. Do it a package at a time
 
