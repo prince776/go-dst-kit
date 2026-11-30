@@ -98,7 +98,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 func optsFor(drift float64) dsttest.Options {
 	return dsttest.Options{
 		Seeds:         300,
-		Faults:        fault.Enable("host.power-loss", "link.cut", "link.cut-one-way", "host.pause", "points.latency").Enable(faults.Network...),
+		Faults:        fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency").Enable(faults.Network...),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 		Clock:         dsttest.ClockOptions{MaxDrift: drift},

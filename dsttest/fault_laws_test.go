@@ -145,7 +145,8 @@ func TestFaultsNumbered(t *testing.T) {
 
 // Verifies: [swarm-turns-off]
 // Over 60 seeds of AllFaults and the opt-in faults, every enabled fault is
-// on in some seeds and off in others; the report line names exactly the
+// on in some seeds and off in others (disk.corrupt, declared OffShare 0,
+// in every one); the report line names exactly the
 // faults on, each with its settings, then how many are off. Fails if a
 // fault is always on or always off, or the line misreports a run.
 func TestSwarmTurnsEachOff(t *testing.T) {
@@ -190,6 +191,12 @@ func TestSwarmTurnsEachOff(t *testing.T) {
 		names[k] = true
 	}
 	for n := range names {
+		if n == "disk.corrupt" { // declared OffShare(0): on whenever enabled, as before
+			if off[n] > 0 {
+				t.Errorf("disk.corrupt off in %d seeds", off[n])
+			}
+			continue
+		}
 		if on[n] == 0 || off[n] == 0 {
 			t.Errorf("%s: on in %d seeds, off in %d", n, on[n], off[n])
 		}
@@ -313,7 +320,7 @@ func TestStrikeFiresAnyScheduledFault(t *testing.T) {
 
 // Verifies: [no-special-access]
 // A built-in fault has nothing a test's own lacks: host.pause and
-// link.cut declared again here, with package fault's API alone and the
+// link.cut-one-way declared again here, with package fault's API alone and the
 // same names, replacing the built-ins (Mix.With), run exactly as the
 // built-ins do (the same fingerprint and steps, 10 seeds). Fails if the
 // runner treats a built-in differently from its copy.
@@ -325,18 +332,18 @@ func TestBuiltinCopyRunsTheSame(t *testing.T) {
 				return fault.Undo{}
 			}
 			return inj.For(h.Thaw)
-		}, fault.Lasting(10*time.Millisecond, 2*time.Second))
-	cut := fault.Scheduled("link.cut", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.Split(),
+		}, fault.Lasting(10*time.Millisecond, 1995262*time.Microsecond))
+	cut := fault.Scheduled("link.cut-one-way", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.SplitOneWay(),
 		func(l fault.Link, inj *fault.Injection) fault.Undo {
 			if !l.Cut() {
 				return fault.Undo{}
 			}
 			return inj.For(l.Heal)
-		}, fault.Lasting(10*time.Millisecond, 3*time.Second))
+		}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 	o := dsttest.Options{FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	differ := 0
 	for seed := uint64(1); seed <= 10; seed++ {
-		o.Faults = fault.Enable("host.pause", "link.cut")
+		o.Faults = fault.Enable("host.pause", "link.cut-one-way")
 		a := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) { idle(h, "a", "b", "c") }, nil)
 		o.Faults = fault.Mix{}.With(pause, cut)
 		b := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) { idle(h, "a", "b", "c") }, nil)

@@ -118,6 +118,9 @@ type link struct {
 // on traffic order, and stays put when a run is forked).
 func (n *Network) link(from, to string) *link {
 	k := [2]string{from, to}
+	if !n.linky {
+		return &plainLink
+	}
 	if l, ok := n.links[k]; ok {
 		return l
 	}
@@ -137,6 +140,9 @@ func (n *Network) link(from, to string) *link {
 	n.links[k] = l
 	return l
 }
+
+// plainLink is every link, when no link property is on.
+var plainLink link
 
 // Link reports the behaviour of the link from one host to another: its
 // added latency, its chance of losing a segment, and whether it drops
@@ -162,6 +168,7 @@ type Network struct {
 	dials   []*dial
 	links   map[[2]string]*link
 	calm    bool                        // StopFaults: links no longer lose segments or datagrams, nor block UDP
+	linky   bool                        // a link property is on: links may differ (else every link is plain)
 	udpRng  *rand.Rand                  // lossy links' datagram losses (its own stream: other draws stay put)
 	cuts    map[[2]string][]device.Span // when each directed pair was blocked
 }
@@ -173,8 +180,10 @@ func New(env device.NetEnv, opts Options) *Network {
 	if _, ok := env.Has(faults.LinkLatencySpike, ""); ok {
 		opts.MeanLatency *= 20
 	}
-	return &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
+	n := &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, cuts: map[[2]string][]device.Span{}}
+	n.linky = env.On(faults.LinkSlow) || env.On(faults.LinkLossy) || env.On(faults.LinkUDPBlock)
+	return n
 }
 
 // Host is one machine's attachment to the network; it implements dst.Net.

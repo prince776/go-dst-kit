@@ -8,12 +8,12 @@ import (
 )
 
 // A Param is one of a declaration's settings, or an override of it (Set):
-// a Schedule, Lasting, Size, Level, Chance or OffShare.
+// a Schedule, a Range (Lasting, Size), Level, Chance or OffShare.
 type Param interface{ apply(p *params) }
 
 type params struct {
 	sched            *Schedule
-	lasting, size    [2]time.Duration
+	lasting, size    Range
 	hasLast, hasSize bool
 	level, chance    [2]float64
 	hasLevel, hasCh  bool
@@ -26,19 +26,108 @@ type paramFunc func(p *params)
 
 func (f paramFunc) apply(p *params) { f(p) }
 
-// Lasting is how long an injection lasts (Injection.For): its mean is drawn
-// per run, log-uniformly in [lo, hi]; each injection's length is
-// exponential around it.
-func Lasting(lo, hi time.Duration) Param {
-	return paramFunc(func(p *params) { p.lasting, p.hasLast = [2]time.Duration{lo, hi}, true })
+// A Range is a duration a declaration draws in two steps, both visible
+// where it is declared: a value per run in [lo, hi] (LogUniform by
+// default, or Uniform), then each injection's around it (PerEvent). It is
+// a Param: Lasting and Size make one.
+type Range struct {
+	lo, hi  time.Duration
+	uniform bool
+	per     Spread
+	size    bool // Size's (else Lasting's)
 }
 
-// Size is how strong an injection is (Injection.Size): a per-run maximum
-// drawn log-uniformly in [lo, hi], each injection's size log-uniform in
-// [lo, that maximum]; Cap bounds it.
-func Size(lo, hi time.Duration) Param {
-	return paramFunc(func(p *params) { p.size, p.hasSize = [2]time.Duration{lo, hi}, true })
+// Uniform draws the run's value uniformly in [lo, hi].
+func (r Range) Uniform() Range { r.uniform = true; return r }
+
+// LogUniform draws the run's value log-uniformly in [lo, hi] (the
+// default): short values as likely as long ones, decade by decade.
+func (r Range) LogUniform() Range { r.uniform = false; return r }
+
+// PerEvent is how each injection's value is drawn from the run's.
+func (r Range) PerEvent(s Spread) Range { r.per = s; return r }
+
+func (r Range) apply(p *params) {
+	if r.size {
+		p.size, p.hasSize = r, true
+	} else {
+		p.lasting, p.hasLast = r, true
+	}
 }
+
+// run draws the run's value.
+func (r Range) run(settings *rand.Rand) time.Duration {
+	if r.uniform {
+		return time.Duration(uniform(settings, float64(r.lo), float64(r.hi)))
+	}
+	return logUniform(settings, r.lo, r.hi)
+}
+
+// event draws one injection's value from the run's (v), under max (0:
+// none).
+func (r Range) event(rng *rand.Rand, v, max time.Duration) time.Duration {
+	var d time.Duration
+	switch r.per.kind {
+	case spreadExp:
+		d = exp(rng, v)
+	case spreadFixed:
+		d = v
+	case spreadAround:
+		d = time.Duration(float64(v) * uniform(rng, r.per.a, r.per.b))
+	case spreadUpTo:
+		d = logUniform(rng, r.lo, v)
+	}
+	if max > 0 {
+		d = min(d, max)
+	}
+	return d
+}
+
+func (r Range) describe(v time.Duration) string {
+	how := map[spreadKind]string{spreadExp: "~", spreadFixed: "", spreadAround: "~", spreadUpTo: "up to "}[r.per.kind]
+	return how + short(v)
+}
+
+// A Spread is how an injection's value is drawn from its run's.
+type Spread struct {
+	kind spreadKind
+	a, b float64
+}
+
+type spreadKind int
+
+const (
+	spreadExp spreadKind = iota
+	spreadFixed
+	spreadAround
+	spreadUpTo
+)
+
+var (
+	// Exponential: exponential around the run's value, its mean (Lasting's
+	// default).
+	Exponential = Spread{kind: spreadExp}
+	// Fixed: the run's value itself, every time.
+	Fixed = Spread{kind: spreadFixed}
+	// UpTo: log-uniform from the range's lo up to the run's value, its
+	// maximum (Size's default).
+	UpTo = Spread{kind: spreadUpTo}
+)
+
+// Around is the run's value times a factor drawn uniformly in [a, b]
+// (Around(0.5, 1.5): half to one and a half times it).
+func Around(a, b float64) Spread { return Spread{kind: spreadAround, a: a, b: b} }
+
+// Lasting is how long an injection lasts (Injection.For): a mean drawn per
+// run in [lo, hi] (log-uniformly unless .Uniform()), each injection's
+// length exponential around it (unless .PerEvent).
+func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential} }
+
+// Size is how strong an injection is (Injection.Size): a per-run maximum
+// drawn in [lo, hi] (log-uniformly unless .Uniform()), each injection's
+// size log-uniform in [lo, that maximum] (unless .PerEvent); Cap bounds
+// it.
+func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo, size: true} }
 
 // Level is a ratio fixed for the run (Injection.Level), drawn uniformly in
 // [lo, hi]: a lossy link's loss, a slow disk's factor.
@@ -88,22 +177,20 @@ func (p params) offRun(settings *rand.Rand) bool {
 
 // runParams are a declaration's settings for one run.
 type runParams struct {
-	lastMean       time.Duration
-	sizeLo, sizeHi time.Duration
-	level, chance  float64
+	lastRun, sizeRun time.Duration // the run's values of Lasting and Size
+	level, chance    float64
 	params
 }
 
 func (p params) forRun(settings *rand.Rand) runParams {
 	rp := runParams{params: p}
 	if p.hasLast {
-		rp.lastMean = logUniform(settings, p.lasting[0], p.lasting[1])
+		rp.lastRun = p.lasting.run(settings)
 	}
 	if p.hasSize {
-		rp.sizeLo, rp.sizeHi = p.size[0], logUniform(settings, p.size[0], p.size[1])
+		rp.sizeRun = p.size.run(settings)
 		if p.capMax > 0 {
-			rp.sizeHi = min(rp.sizeHi, p.capMax)
-			rp.sizeLo = min(rp.sizeLo, rp.sizeHi)
+			rp.sizeRun = min(rp.sizeRun, p.capMax)
 		}
 	}
 	if p.hasLevel {
@@ -118,10 +205,10 @@ func (p params) forRun(settings *rand.Rand) runParams {
 func (rp runParams) describe() []string {
 	var out []string
 	if rp.hasLast {
-		out = append(out, "for ~"+short(rp.lastMean))
+		out = append(out, "for "+rp.lasting.describe(rp.lastRun))
 	}
 	if rp.hasSize {
-		out = append(out, "size "+short(rp.sizeLo)+" to "+short(rp.sizeHi))
+		out = append(out, "size "+rp.size.describe(rp.sizeRun))
 	}
 	if rp.hasLevel {
 		out = append(out, fmt.Sprintf("level %.3g", rp.level))
@@ -153,7 +240,7 @@ func (inj *Injection) Size() time.Duration {
 	if !inj.rp.hasSize {
 		return 0
 	}
-	return logUniform(inj.r, inj.rp.sizeLo, inj.rp.sizeHi)
+	return inj.rp.size.event(inj.r, inj.rp.sizeRun, inj.rp.capMax)
 }
 
 // Level is the declaration's Level for this run (0 without one).
@@ -164,7 +251,7 @@ func (inj *Injection) Level() float64 { return inj.rp.level }
 // one injection gets the same length).
 func (inj *Injection) For(do func()) Undo {
 	if !inj.hasLen {
-		inj.length, inj.hasLen = exp(inj.r, inj.rp.lastMean), true
+		inj.length, inj.hasLen = inj.rp.lasting.event(inj.r, inj.rp.lastRun, 0), true
 	}
 	return Undo{After: inj.length, Do: do}
 }

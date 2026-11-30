@@ -51,6 +51,13 @@
 //     range and under a Cap; Level and the Lasting mean are fixed for the
 //     run; For draws one length per injection, so a Split's links heal
 //     together.
+//   - [range-shapes] A Range draws its run's value in [lo, hi],
+//     log-uniformly by default (its median near the geometric mean) or
+//     uniformly with Uniform (near the arithmetic mean); each injection's
+//     value is, by PerEvent, exponential around it (mean the run's
+//     value), the run's value itself (Fixed), the run's value times a
+//     factor in [a, b] (Around), or log-uniform in [lo, the run's value]
+//     (UpTo).
 //   - [std-only] Package fault imports only the standard library: the
 //     built-in faults (package faults) and a test's own are declared
 //     with nothing the runner doesn't also give everyone.

@@ -147,7 +147,7 @@ func (h *Harness) nemesis(w *dst.World) {
 	strike := func() {
 		_, drop := number("strike")
 		if rs == nil {
-			rs = s.Rand("nemesis/strike")
+			rs = s.Rand("strike")
 		}
 		order := rs.Perm(len(scheduled))
 		r := rand.New(rand.NewPCG(rs.Uint64(), 0))
@@ -187,7 +187,7 @@ func (h *Harness) nemesis(w *dst.World) {
 		if woke {
 			woke = false
 			if rs == nil {
-				rs = s.Rand("nemesis/strike")
+				rs = s.Rand("strike")
 			}
 			for n := s.ForksApplied(); struck < n; struck++ {
 				if h.path.Forks[struck].Strike {

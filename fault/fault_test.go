@@ -443,6 +443,87 @@ func TestInjectionRanges(t *testing.T) {
 	}
 }
 
+// Verifies: [range-shapes]
+// Fails if: over 2000 runs, a Range's run value leaves [lo, hi], its
+// median isn't near the geometric mean (LogUniform, the default) or the
+// arithmetic one (Uniform); or an injection's value isn't, by PerEvent,
+// exponential around the run's (its mean within 10%), the run's own
+// (Fixed), within Around's factors, or within [lo, the run's] (UpTo,
+// Size's default). The negative: Uniform's and LogUniform's medians
+// differ.
+func TestRangeShapes(t *testing.T) {
+	const lo, hi = 10 * time.Millisecond, 2 * time.Second
+	median := func(r fault.Range) time.Duration {
+		var vs []time.Duration
+		for seed := range uint64(2000) {
+			var v time.Duration
+			sys := newSystem("a")
+			fn := fault.Scheduled("y", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, i *fault.Injection) fault.Undo {
+				v = i.For(nil).After
+				return fault.Undo{}
+			}, r.PerEvent(fault.Fixed), fault.OffShare(0)).ForRun(settings(seed), fault.Run{})
+			fn.Inject(fn.Choose(sys, settings(seed)), settings(seed))
+			if v < lo || v > hi {
+				t.Fatalf("run value %v outside [%v, %v]", v, lo, hi)
+			}
+			vs = append(vs, v)
+		}
+		slices.Sort(vs)
+		return vs[len(vs)/2]
+	}
+	geo, arith := median(fault.Lasting(lo, hi)), median(fault.Lasting(lo, hi).Uniform())
+	if geo < 100*time.Millisecond || geo > 180*time.Millisecond || arith < 900*time.Millisecond || arith > 1100*time.Millisecond {
+		t.Fatalf("medians: log-uniform %v (want ~141ms), uniform %v (want ~1s)", geo, arith)
+	}
+	// Per event, around one run's value.
+	events := func(r fault.Range, size bool) (run time.Duration, vs []time.Duration) {
+		sys := newSystem("a")
+		f := fault.Scheduled("z", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, i *fault.Injection) fault.Undo {
+			if size {
+				vs = append(vs, i.Size())
+			} else {
+				vs = append(vs, i.For(nil).After)
+			}
+			return fault.Undo{}
+		}, r, fault.OffShare(0))
+		fixed := fault.Scheduled("z", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, i *fault.Injection) fault.Undo {
+			if size {
+				run = i.Size()
+			} else {
+				run = i.For(nil).After
+			}
+			return fault.Undo{}
+		}, r.PerEvent(fault.Fixed), fault.OffShare(0))
+		in, fin := f.ForRun(settings(3), fault.Run{}), fixed.ForRun(settings(3), fault.Run{})
+		fin.Inject(fin.Choose(sys, settings(1)), settings(1))
+		rr := rand.New(rand.NewPCG(1, 2))
+		for range 4000 {
+			in.Inject(in.Choose(sys, rr), rr)
+		}
+		return run, vs
+	}
+	run, vs := events(fault.Lasting(lo, hi), false)
+	var sum time.Duration
+	for _, v := range vs {
+		sum += v
+	}
+	if m := sum / time.Duration(len(vs)); m < run*9/10 || m > run*11/10 {
+		t.Errorf("Exponential: mean %v, the run's value %v", m, run)
+	}
+	run, vs = events(fault.Size(lo, hi).PerEvent(fault.Around(0.5, 1.5)), true)
+	for _, v := range vs {
+		if v < run/2 || v > run*3/2 {
+			t.Fatalf("Around(0.5, 1.5): %v for a run value of %v", v, run)
+		}
+	}
+	run, vs = events(fault.Size(lo, hi), true)
+	for _, v := range vs {
+		if v < lo || v > run {
+			t.Fatalf("UpTo: %v outside [%v, %v]", v, lo, run)
+		}
+	}
+}
+
 // Verifies: [compose]
 // Fails if: Together doesn't inject every part at a turn or doesn't end
 // them together; Then doesn't inject its second part on the first's

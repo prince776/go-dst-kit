@@ -86,7 +86,9 @@ func TestRun(t *testing.T) {
 		if s.Shrunk.FaultEvents != tc.events || s.Shrunk.FaultEvents > s.From.FaultEvents {
 			t.Errorf("%s: %d fault events (from %d), want %d", tc.name, s.Shrunk.FaultEvents, s.From.FaultEvents, tc.events)
 		}
-		if s.Shrunk.FaultEvents == s.From.FaultEvents && s.Shrunk.Steps > s.From.Steps {
+		// (A run with forks and faults dropped may take a few more steps:
+		// only an event drop must make it smaller.)
+		if s.Shrunk.FaultEvents == s.From.FaultEvents && s.Shrunk.Steps > s.From.Steps && len(s.Path.Drop) > 0 {
 			t.Errorf("%s: as many fault events in more steps (%d, from %d): not smaller", tc.name, s.Shrunk.Steps, s.From.Steps)
 		}
 		r := o

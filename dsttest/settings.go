@@ -18,12 +18,14 @@ import (
 // AllFaults enables every built-in fault but host.lose (only a system
 // that replaces lost machines can take it: see Harness.OnLoss),
 // host.mass-restart and disk.corrupt (opt-in, for systems that expect
-// them), and process.kill (a kill is today's Kill: opt-in). Gray failure
+// them), process.kill (opt-in), link.cut-one-way (link.cut's own cuts
+// are one way in half the runs) and points.latency (for a Mix without
+// fault points). Gray failure
 // is in: a correct system's timeouts must outlast its slowest path, and
 // slow links and disks stay slow in the recovery phase. It is a Mix, so a
 // test extends it: AllFaults.Enable("host.lose").Off("link.slow").
 var AllFaults = fault.Enable(
-	"host.power-loss", "link.cut", "link.cut-one-way", "host.pause", fault.Points, "service.outage",
+	"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",
 	"disk.full", "disk.errors").
 	Enable(faults.Disk...).Enable(faults.Network...).Enable(faults.Gray...)
 

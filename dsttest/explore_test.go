@@ -321,48 +321,55 @@ func gates(h *dsttest.Harness) {
 
 // Verifies: [progress-explored]
 // Exploring by progress climbs a high-water mark: past six gates of 1 in 4
-// each, it fails many times in 600 runs where a sweep expects 0.15, alone
-// and alongside states (whose noise would spread the forks), and more
-// often than by states alone. Fails if it doesn't, if the first failure
-// isn't a fork at a step, if its path doesn't replay, or if the sweep's
-// report doesn't carry the highest level reached.
+// each, over five roots of 600 runs (where a sweep expects 0.15 failures
+// per root), it fails at least 20 times in all, alone and alongside states
+// (whose noise would spread the forks), and at least four times as often
+// as by states alone and as a sweep (main and this version: about 46 and
+// 52 failures against 3 by states and 1 by sweeps). Fails if it doesn't,
+// if a failure isn't a fork at a step for a level, if its path doesn't
+// replay, or if the sweep's report doesn't carry the highest level
+// reached.
 func TestExploreByProgress(t *testing.T) {
-	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing = 600, 600, true
-	sw := dsttest.Sweep(o, gates)
-	if top := sw.Progress["level"]; top < 3 || top > 6 {
-		t.Errorf("the sweep's highest level is %d, want 3 to 6", top)
-	}
-	o.ExploreBy = "states"
-	byStates := dsttest.Explore(o, gates)
-	o.ExploreBy = "progress"
-	byProgress := dsttest.Explore(o, gates)
-	o.ExploreBy = "states,progress"
-	both := dsttest.Explore(o, gates)
-	t.Logf("failing runs: by progress %d, by states and progress %d, by states %d, sweep %d",
-		len(byProgress.Failed), len(both.Failed), len(byStates.Failed), len(sw.Failed))
-	for _, c := range []struct {
-		name string
-		rep  dsttest.Report
-	}{{"progress", byProgress}, {"states and progress", both}} {
-		if n := len(c.rep.Failed); n < 5 || n < 3*len(sw.Failed) || n <= len(byStates.Failed) {
-			t.Fatalf("by %s %d failing runs, by states %d, sweep %d: want several times the sweep's, and more than by states",
-				c.name, n, len(byStates.Failed), len(sw.Failed))
+	n := map[string]int{}
+	var first dsttest.Result
+	var fo dsttest.Options
+	for _, root := range []uint64{1, 1001, 2001, 3001, 4001} {
+		o := exploreOpts
+		o.Seeds, o.Explore, o.KeepGoing, o.FirstSeed = 600, 600, true, root
+		sw := dsttest.Sweep(o, gates)
+		if top := sw.Progress["level"]; top < 3 || top > 6 {
+			t.Errorf("root %d: the sweep's highest level is %d, want 3 to 6", root, top)
+		}
+		for _, r := range sw.Results {
+			if r.Via != "" {
+				t.Fatalf("a sweep's run %v has Via %q", r.Path, r.Via)
+			}
+		}
+		n["sweep"] += len(sw.Failed)
+		for _, by := range []string{"states", "progress", "states,progress"} {
+			o.ExploreBy = by
+			rep := dsttest.Explore(o, gates)
+			n[by] += len(rep.Failed)
+			if by == "progress" && first.Err == nil && len(rep.Failed) > 0 {
+				first, fo = rep.Failed[0], o
+			}
 		}
 	}
-	f := byProgress.Failed[0]
+	t.Logf("failing runs over 5 roots: by progress %d, by states and progress %d, by states %d, sweep %d",
+		n["progress"], n["states,progress"], n["states"], n["sweep"])
+	for _, by := range []string{"progress", "states,progress"} {
+		if n[by] < 20 || n[by] < 4*n["states"] || n[by] < 4*n["sweep"] {
+			t.Fatalf("by %s %d failing runs, by states %d, sweep %d: want at least 20, and four times the others'", by, n[by], n["states"], n["sweep"])
+		}
+	}
+	f := first
 	if len(f.Path.Forks) == 0 || f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
 		t.Errorf("the failure %v isn't a fork at a step", f.Path)
 	}
 	if !strings.HasPrefix(f.Via, "g:level") {
 		t.Errorf("the failure %v was forked for %q, want a level of \"level\"", f.Path, f.Via)
 	}
-	for _, r := range sw.Results {
-		if r.Via != "" {
-			t.Fatalf("a sweep's run %v has Via %q", r.Path, r.Via)
-		}
-	}
-	if r := dsttest.RunPath(f.Path, o, gates, nil); r.Err == nil {
+	if r := dsttest.RunPath(f.Path, fo, gates, nil); r.Err == nil {
 		t.Errorf("path %v passed on replay", f.Path)
 	}
 }
@@ -632,7 +639,7 @@ func TestFaultsMarked(t *testing.T) {
 	}
 	marks := []string{"fault: host.power-loss", "fault: host.lose", "fault: host.pause", "fault: link.cut"}
 	o := dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
-		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "link.cut-one-way", "points.latency")}
+		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "points.latency")}
 	all := dsttest.Sweep(o, setup)
 	for _, m := range marks {
 		if all.Coverage[m] == 0 {
@@ -697,7 +704,7 @@ func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
 // does change what follows in some. Fails on any difference before the
 // fork, or if no strike changed anything (vacuous).
 func TestForkStrikeKeepsPrefix(t *testing.T) {
-	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "link.cut-one-way", "host.pause", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		for _, n := range []string{"a", "b", "c"} {
 			h.Machine(n, func(w *dst.World) {

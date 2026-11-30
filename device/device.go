@@ -216,6 +216,9 @@ type Faults interface {
 	// Injection, for its strength (Size, Level, Rand), from a stream of
 	// f's and key's own.
 	Has(f *fault.PropertyFault, key string) (*fault.Injection, bool)
+	// On reports whether f is on this run (enabled, and not turned off by
+	// the swarm): a device skips the work of a fault that can't happen.
+	On(f fault.Fault) bool
 }
 
 // Env is what the simulation gives one machine's disk.

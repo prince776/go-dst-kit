@@ -5,7 +5,7 @@
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
 //	process.kill
-//	link.cut link.cut-one-way
+//	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
 //	link.slow link.lossy link.udp-block link.latency-spike    (properties)
 //	disk.full disk.corrupt disk.stall
@@ -48,7 +48,7 @@ var HostPowerLoss = fault.Scheduled("host.power-loss", fault.Every(500*time.Mill
 			return fault.Undo{}
 		}
 		return inj.For(h.PowerOn)
-	}, fault.Lasting(10*time.Millisecond, 2*time.Second))
+	}, fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // ProcessKill kills a process (kill -9, a panic, the OOM killer): the
 // host stays up, so its disk keeps everything written; it restarts after
@@ -60,7 +60,7 @@ var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Milliseco
 			return fault.Undo{}
 		}
 		return inj.For(p.Restart)
-	}, fault.Lasting(10*time.Millisecond, 2*time.Second))
+	}, fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // HostPause freezes a host (a VM stall, a long GC pause) and thaws it.
 var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
@@ -70,7 +70,7 @@ var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 
 			return fault.Undo{}
 		}
 		return inj.For(h.Thaw)
-	}, fault.Lasting(10*time.Millisecond, 2*time.Second))
+	}, fault.Lasting(10*time.Millisecond, pauseMax))
 
 // HostLose loses a host for good, with its disk: only one the test's
 // OnLoss accepts at that moment.
@@ -108,24 +108,37 @@ var HostMassRestart fault.Fault = massRestart{massKills}
 
 // ---- links ----
 
+// The longest mean pause and outage: today's 10^3.3 and 10^3.5 ms.
+const (
+	pauseMax  = 1995262 * time.Microsecond
+	outageMax = 3162278 * time.Microsecond
+)
+
 // LinkCut partitions the nodes: every link across a random split, both
+// ways, until it heals; in half the runs half the cuts are one way
+// (traffic flows from one side only).
+var LinkCut fault.Fault = cutFault{linkCutBoth}
+
+// linkCutBoth is LinkCut's schedule, lengths and action; cutFault adds
+// the one-way cuts.
 // ways, until it heals.
-var LinkCut = fault.Scheduled("link.cut", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.Split(),
+var linkCutBoth = fault.Scheduled("link.cut", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.Split(),
 	func(l fault.Link, inj *fault.Injection) fault.Undo {
 		if !l.Cut() {
 			return fault.Undo{}
 		}
 		return inj.For(l.Heal)
-	}, fault.Lasting(10*time.Millisecond, 3*time.Second))
+	}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 
-// LinkCutOneWay is LinkCut one way: traffic flows from one side only.
+// LinkCutOneWay cuts one way only, every time, on a schedule of its own
+// (not in dsttest.AllFaults: LinkCut's one-way cuts are).
 var LinkCutOneWay = fault.Scheduled("link.cut-one-way", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.SplitOneWay(),
 	func(l fault.Link, inj *fault.Injection) fault.Undo {
 		if !l.Cut() {
 			return fault.Undo{}
 		}
 		return inj.For(l.Heal)
-	}, fault.Lasting(10*time.Millisecond, 3*time.Second))
+	}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 
 // Per-call faults a network asks about.
 var (
@@ -137,10 +150,10 @@ var (
 
 // Properties a network asks about, per link ("a>b") or once ("").
 var (
-	LinkSlow         = fault.Property("link.slow", fault.Chance(0, 0.5), fault.Size(5*time.Millisecond, 300*time.Millisecond)) // added latency
-	LinkLossy        = fault.Property("link.lossy", fault.Chance(0, 0.5), fault.Level(0.01, 0.2))                              // segment loss
-	LinkUDPBlock     = fault.Property("link.udp-block", fault.Chance(0, 0.3), fault.OffShare(0.75))                            // every datagram dropped, TCP flows
-	LinkLatencySpike = fault.Property("link.latency-spike", fault.Chance(1, 1), fault.OffShare(0.75))                          // the network's mean latency x20
+	LinkSlow         = fault.Property("link.slow", fault.Chance(0, 0.5), fault.Size(5*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Around(0.5, 1.5))) // added latency
+	LinkLossy        = fault.Property("link.lossy", fault.Chance(0, 0.5), fault.Level(0.01, 0.2))                                                               // segment loss
+	LinkUDPBlock     = fault.Property("link.udp-block", fault.Chance(0, 0.3), fault.OffShare(0.75))                                                             // every datagram dropped, TCP flows
+	LinkLatencySpike = fault.Property("link.latency-spike", fault.Chance(1, 1), fault.OffShare(0.75))                                                           // the network's mean latency x20
 )
 
 // ---- disks ----
@@ -167,7 +180,7 @@ var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.
 			inj.Report(c)
 		}
 		return fault.Undo{}
-	}), 0.25, 1}
+	}, fault.OffShare(0)), 0.25, 1}
 
 // DiskStall makes some disks stop answering now and then, each on its own
 // rhythm: every 1/4 to 1x of the fault phase on average, each stall up to
@@ -185,9 +198,9 @@ var DiskStall fault.Fault = &rhythm[fault.Device]{
 
 // Per-call faults a disk asks about.
 var (
-	DiskPowerLossInIO = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.Lasting(10*time.Millisecond, 2*time.Second)) // the downtime after
-	DiskTorn          = fault.PerCall("disk.torn", fault.Chance(0, 1))                                                                    // the first lost write survives in part, per crash and file
-	DiskHoles         = fault.PerCall("disk.holes", fault.Chance(0, 1))                                                                   // a file written back out of order, per crash and file
+	DiskPowerLossInIO = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform()) // the downtime after
+	DiskTorn          = fault.PerCall("disk.torn", fault.Chance(0, 1))                                                                                      // the first lost write survives in part, per crash and file
+	DiskHoles         = fault.PerCall("disk.holes", fault.Chance(0, 1))                                                                                     // a file written back out of order, per crash and file
 
 	DiskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05))
 	DiskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005))
@@ -214,7 +227,7 @@ var ServiceOutage = fault.Scheduled("service.outage", fault.Every(500*time.Milli
 			return fault.Undo{}
 		}
 		return inj.For(h.PowerOn)
-	}, fault.Lasting(10*time.Millisecond, 3*time.Second))
+	}, fault.Lasting(10*time.Millisecond, outageMax))
 
 // PointsLatency slows fault points without ever failing them, for points
 // the test doesn't enable: so crashes land between a request's steps.
@@ -248,6 +261,45 @@ var (
 )
 
 // ---- helpers, on the public API ----
+
+// cutFault is LinkCut: in half the runs (decided after the declaration's
+// own settings), each cut is one way with chance 1/2.
+type cutFault struct{ f *fault.ScheduledFault }
+
+func (c cutFault) Name() string { return c.f.Name() }
+
+func (c cutFault) With(ps ...fault.Param) fault.Fault {
+	return cutFault{c.f.With(ps...).(*fault.ScheduledFault)}
+}
+
+func (c cutFault) ForRun(settings *rand.Rand, run fault.Run) fault.Injector {
+	in := c.f.ForRun(settings, run)
+	if in == nil {
+		return nil
+	}
+	return &cutRun{Injector: in, oneWay: settings.IntN(2) == 0}
+}
+
+type cutRun struct {
+	fault.Injector
+	oneWay bool
+}
+
+var oneWay = fault.SplitOneWay()
+
+func (c *cutRun) Choose(sys fault.System, r *rand.Rand) []fault.Target {
+	if c.oneWay && r.IntN(2) == 0 {
+		return oneWay.Choose(sys, r)
+	}
+	return c.Injector.Choose(sys, r)
+}
+
+func (c *cutRun) Summary() string {
+	if c.oneWay {
+		return c.Injector.Summary() + ", half of them one way"
+	}
+	return c.Injector.Summary()
+}
 
 // phaseScaled is f with its Every range a share of the fault phase (unless
 // a Set gives it a Schedule of its own).

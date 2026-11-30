@@ -22,7 +22,7 @@ import (
 func TestTimelineIsFaithful(t *testing.T) {
 	names := []string{"a", "b", "c"}
 	hosts := append([]string{"test"}, names...)
-	opts := Options{Faults: alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "link.cut-one-way", "host.lose").Enable(faults.Gray...),
+	opts := Options{Faults: alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "host.lose").Enable(faults.Gray...),
 		FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
 	var downs, pauses, oneWay, lost int
 	for seed := uint64(1); seed <= 40; seed++ {

@@ -93,7 +93,7 @@
 //     ended then, before the recovery phase.
 //   - [swarm-turns-off] Across seeds every enabled fault is on in some
 //     runs and off in others (each its own draw, OffShare of the runs
-//     off, a third by default); the report's faults line names exactly
+//     off, a third by default; one declared OffShare 0 is on in all); the report's faults line names exactly
 //     the faults on, each with its settings, then how many are off.
 //   - [set-off-override] In a run, a Mix's Set overrides a fault's
 //     declared settings (OffShare 0 keeps it on in every run), Off removes

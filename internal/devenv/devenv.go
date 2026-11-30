@@ -121,6 +121,9 @@ func (b *base) Happens(f *fault.CallFault) bool {
 	return true
 }
 
+// On is device.Faults' On.
+func (b *base) On(f fault.Fault) bool { return b.run().On(f.Name()) != nil }
+
 // sparedSkips is whether a spared machine's (dsttest.NeverCrash) disk
 // never has the per-call fault: the errors and power losses it would
 // inject in its own calls. What a crash does (a torn write, holes) it

@@ -1202,7 +1202,7 @@ func TestRestartFromWorkload(t *testing.T) {
 func TestGrayExplores(t *testing.T) {
 	var mu sync.Mutex
 	late, pausedSeen := 0, 0
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: fault.Enable("link.cut", "link.cut-one-way").Enable(faults.Gray...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, Faults: fault.Enable("link.cut").Enable(faults.Gray...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
 		names := []string{"a", "b", "c", "d"}
 		for _, n := range names {
 			h.Machine(n, func(w *dst.World) {
