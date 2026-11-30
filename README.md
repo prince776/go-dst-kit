@@ -214,8 +214,8 @@ both Worlds to keep them honest.
   the determinism check reports the seed; sort the keys.
 - **Exploration is random**, not exhaustive: rare interleavings need many
   seeds. Run a long sweep nightly (`-dst.seeds=20000`).
-- **Not modelled yet:** several processes on one host, named devices
-  beyond disks, and the fabric reaching service fakes (stage 2).
+- **Not modelled yet:** bandwidth limits; a failed fsync's pages being
+  evicted.
 - **Overhead in production** is std plus one branch: each primitive is
   its std counterpart behind one inlined flag check, allocating what std
   does (uncontended Mutex, RWMutex, WaitGroup and Once within noise of

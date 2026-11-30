@@ -104,9 +104,28 @@ a law in the package that implements it, with a test.
   seed's swarm line). Only what code computes from them is explored
   (shard counts, pool sizes); goroutines still run one at a time.
 
-## Machines (`internal/simworld`)
+## Hosts and processes (`internal/simworld`)
 
-- A machine is a process: its goroutines, timers, disk and network host.
+- A host (`h.Host`; `h.Machine` is its old name) has a clock, disks,
+  named devices and a network address, and runs processes: its main one
+  and any added with `h.Process(host, name, start)` ("db1/sidecar").
+  They share the clock, disks and address, and talk over loopback, which
+  no link fault cuts. They fail apart: a kill or a termination ends one
+  process (its disks release its files and locks, its sockets close as
+  the kernel closes them), `process.pause` freezes one, while a power
+  loss ends them all and `host.pause` freezes them all. For `MaxDown`
+  a host is down when its main process isn't running, or the host is
+  frozen or lost.
+- Named devices (`dsttest.Device(name, mk)`, reached with
+  `dst.Device[T](w, name)`, in production `realworld.Options.Devices`)
+  are a host's: an HSM, a second disk (`MountAt`), a sensor. Each hears
+  of power losses, process deaths and power-ons (package `sim`), and a
+  fault can target one by name (`fault.Devices[T]("hsm-a")`).
+- A wrapper of a disk or device that has an `Unwrap` keeps what it wraps
+  can do: `dst.As` finds a capability through it, for the dst helpers
+  (`LockFile`, `Fdatasync`, `Preallocate`, `FreeSpace`, `MmapRead`) and
+  the faults (`disk.full`, `disk.stall`, `disk.corrupt`).
+- Below, "machine" means a host with its main process.
 - **Crash** stops every goroutine on the machine at once, wherever it is.
   Deferred functions don't run (as with `kill -9` or power loss). Its
   timers and tickers never fire again, and its open connections go
@@ -366,6 +385,16 @@ connected socket that sends to and receives from one peer):
 Not modelled yet: bandwidth limits.
 
 ## Fault points (`dst.Inject`, `dst.Call`, `w.Buggify`, `internal/points`)
+
+A service the test runs as a fake on a host of its own (`h.Service`,
+named as its points' service: "bank" for "bank.transfer") is reached
+over the network: each `dst.Call` to it crosses to it and back. A cut
+holds the request (nothing happened yet) or the reply (it happened)
+until the path clears or the caller's context ends; a request arriving
+while the service is off (`service.outage` powers it off) or its process
+is dead is refused (`Errors.Before`); a slow link slows both ways. Host
+and process faults leave service hosts alone. The point's own decision,
+below, applies too.
 
 A fault point stands for one call to a service the simulation doesn't run
 (cloud storage, a managed database, a third-party API), placed in its fake
