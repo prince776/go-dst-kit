@@ -207,9 +207,12 @@ dst.Select2(w,
 
   dstlint reports a pool whose New makes a value holding one.
 
-  A `dst.Pool` in a simulation keeps nothing (Get calls New, Put drops
-  the value), so there the problem is only that New can't know the
-  caller's World. For a pooled value that is itself World-bound (a
+  A `dst.Pool` in a simulation pools per machine (each is a process of
+  its own), emptied when it crashes, so what Get returns was Put in the
+  same World; there the problem is only that New can't know the caller's
+  World. Get reuses what was Put on some seeds and calls New on others,
+  each choice drawn from the seed, so a use after Put fails a run that
+  replays. For a pooled value that is itself World-bound (a
   `*dst.Timer`), branch where the World is known, which keeps the real
   World's pooling exactly:
 

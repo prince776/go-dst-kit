@@ -197,6 +197,7 @@ type Scheduler struct {
 	shutdownErr  *ShutdownError // the task Shutdown abandoned
 	abandoned    chan struct{}  // closed when Shutdown abandons a task
 	streams      []*stream
+	locals       map[any]any       // Local's values
 	curSeed      uint64            // the seed streams are drawn from now (the last fork's)
 	forked       int               // forks applied
 	forkAt       []uint64          // the step each was applied at
@@ -553,6 +554,21 @@ func (s *Scheduler) Rand(label string) *rand.Rand {
 	st := &stream{key: k, pcg: rand.NewPCG(s.curSeed^k, s.curSeed*0x9e3779b97f4a7c15+k)}
 	s.streams = append(s.streams, st)
 	return rand.New(st.pcg)
+}
+
+// Local is the run's value for key, made by mk on first use: state a
+// package-level object (a dst.Pool) keeps per simulation, so parallel
+// simulations never share it. Only the task holding the baton may call it.
+func (s *Scheduler) Local(key any, mk func() any) any {
+	if v, ok := s.locals[key]; ok {
+		return v
+	}
+	if s.locals == nil {
+		s.locals = map[any]any{}
+	}
+	v := mk()
+	s.locals[key] = v
+	return v
 }
 
 // ConfigRand is a stream for the run's configuration (a machine's clock,

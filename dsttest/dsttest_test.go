@@ -1677,9 +1677,10 @@ type poolMark struct{ seed int }
 // Verifies: [pools-dont-cross-seeds]
 // Fails if: an object Put in one simulation, by a live goroutine or by a
 // killed one's deferred Put at the end-of-run unwind, is returned by Get
-// in that simulation, the next one in the same process, or real code
-// after them; one real code Put is returned in a simulation; or a
-// simulated Get doesn't call New (or doesn't return nil without one).
+// in the next simulation in the same process, or real code after them;
+// one real code Put is returned in a simulation; or a simulated Get of an
+// empty pool doesn't call New (or doesn't return nil without one).
+// (Reuse within a simulation is [pools-reuse].)
 func TestPoolsDontCrossSeeds(t *testing.T) {
 	pool := &dst.Pool{New: func() any { return &poolMark{seed: 0} }}
 	var bare dst.Pool
@@ -1731,8 +1732,8 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 	}
 	for _, seed := range []int{1, 2} {
 		for _, from := range gets[seed] {
-			if from != 0 {
-				t.Fatalf("seed %d got an object Put by %d (gets %v; -1 is real code): Get must call New", seed, from, gets[seed])
+			if from != 0 && from != seed {
+				t.Fatalf("seed %d got an object Put by %d (gets %v; -1 is real code)", seed, from, gets[seed])
 			}
 		}
 	}
