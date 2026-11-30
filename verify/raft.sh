@@ -12,7 +12,7 @@
 #          seeds (300); CHUNK=i/n runs a share of the cells.
 # guided   phase 4's runner (TestDSTPhase4, guided arm only, stopping at
 #          the first failure): the guided-only finds 6.21 and 6.22 and the
-#          plants plain finds under 2%, runs to the first find from 3 first
+#          plants plain finds under 2%, runs to the first find from 4 first
 #          seeds, $BUDGET runs (1000). GCELLS=a,b runs those cells only.
 # regress  the scripted and negative tests (dst-check.sh's scripted list,
 #          TestDSTPlants, the upstream reproductions of 6.20-6.23, the store
@@ -41,11 +41,12 @@ fi
 # 10c), and the cells plain finds under 2% of seeds at the baseline.
 GUIDED_CELLS=${GCELLS:-fix-off:removed-voter-campaigns,fix-off:snapshot-read-error-fails}
 if want guided; then
-	rm -f "$OUT"/raw/guided*.rows
 	for cell in ${GUIDED_CELLS//,/ }; do
+		rows=$OUT/raw/guided-${cell//:/_}.rows
+		rm -f "$rows"
 		strike=0.5
 		[ "$cell" = fix-off:snapshot-read-error-fails ] && strike=0.9 # as 6.22 was found (DST.md 6.22)
-		for root in 1 5001 9001; do
+		for root in 1 5001 9001 13001; do
 			throttle
 			log "raft guided $cell from $root, up to ${BUDGET:-1000} runs (strike $strike)"
 			log_=$OUT/raw/guided-${cell//:/_}-$root.txt
@@ -54,7 +55,7 @@ if want guided; then
 				go test -tags dstbugs -count=1 -timeout 30m -run '^TestDSTPhase4$' -v . >"$log_" 2>&1 || true)
 			# "first <kind>: run N" lines; the cell's own bug is the first failure
 			# not inconclusive (phase 4 counts those apart).
-			python3 -I - "$cell" "${BUDGET:-1000}" "$root" "$log_" >>"$OUT/raw/guided.rows" <<-'EOF'
+			python3 -I - "$cell" "${BUDGET:-1000}" "$root" "$log_" >>"$rows" <<-'EOF'
 				import re, sys
 				cell, budget, root, path = sys.argv[1:]
 				found, ran = "-", ""
@@ -72,10 +73,16 @@ if want guided; then
 fi
 
 if want regress; then
-	tests='TestDSTChecksCatchBugs|TestDSTStaleConfigStall|TestDSTQuorumOffByOneScripted|TestBootstrapCrash|TestSnapshotBoundaryScripted|TestSnapshotFallbackGap|TestRemovedServerCampaigns|TestDSTManualRecovery|TestDSTCatchesEntryAppliedTwice|TestFailedConfigWrite|TestDSTPlants|TestRaft_FailedAppendAfterTruncationKeepsLastLogStored|TestRaft_RemovedVoterWithNewestLogLetsClusterElect|TestRaft_LocalSnapshotDoesNotRewindInstalledOne|TestFileSS_UnreadableMetaIsNotMissing|TestDSTLogStoreContract|TestDSTSnapshotStoreContract|TestDSTCatchesUnsyncedStore|TestDSTCatchesNaiveReadIndex'
+	tests='TestDSTChecksCatchBugs|TestDSTStaleConfigStall|TestDSTQuorumOffByOneScripted|TestBootstrapCrash|TestSnapshotBoundaryScripted|TestSnapshotFallbackGap|TestRemovedServerCampaigns|TestDSTManualRecovery|TestDSTCatchesEntryAppliedTwice|TestFailedConfigWrite|TestDSTPlants|TestRaft_FailedAppendAfterTruncationKeepsLastLogStored|TestRaft_RemovedVoterWithNewestLogLetsClusterElect|TestRaft_LocalSnapshotDoesNotRewindInstalledOne|TestFileSS_UnreadableMetaIsNotMissing'
 	throttle
 	log "raft: scripted and negative tests"
 	(cd "$A" && go test -tags dstbugs -count=1 -json -timeout 15m -run "^($tests)\$" . >"$OUT/raw/regress.json" 2>&1 || true)
 	python3 -I "$VERIFY/rows.py" gotest "raft." "$OUT/raw/regress.json" | grep -v '/' >"$OUT/raw/regress.rows" || true
+	# The store contracts and their negative cases, as dst-check.sh quick
+	# runs them: the default build, 50 seeds.
+	throttle
+	log "raft: store contracts (default build)"
+	(cd "$A" && go test -count=1 -json -timeout 15m -run '^TestDST(LogStoreContract|SnapshotStoreContract|CatchesUnsyncedStore|CatchesNaiveReadIndex)$' . -dst.seeds=50 >"$OUT/raw/regress-default.json" 2>&1 || true)
+	python3 -I "$VERIFY/rows.py" gotest "raft." "$OUT/raw/regress-default.json" | grep -v '/' >"$OUT/raw/regress-default.rows" || true
 fi
 finish "$OUT"

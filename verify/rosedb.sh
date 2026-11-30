@@ -94,15 +94,16 @@ fi
 
 if want guided; then
 	export GOWORK=$OUT/raw/guided.work
-	rm -f "$OUT"/raw/guided*.rows
 	for p in ${GPLANTS:-$GUIDED_PLANTS}; do
+		rows=$OUT/raw/guided-${p//:/_}.rows
+		rm -f "$rows"
 		for root in 1 4001 8001; do
 			t=$OUT/raw/guided-${p//:/_}-$root.txt
 			throttle
 			log "rosedb guided $p from $root, up to ${BUDGET:-2000} runs"
 			(cd "$G" && GUIDED_ARM=guided GUIDED_PLANT=$p GUIDED_FIRST=$root GUIDED_BUDGET=${BUDGET:-2000} \
 				go test -tags dstbugs -count=1 -v -timeout 30m -run '^TestDSTGuidedCompare$' . >"$t" 2>&1 || true)
-			python3 -I - "$p" "$root" "${BUDGET:-2000}" "$t" >>"$OUT/raw/guided.rows" <<-'EOF'
+			python3 -I - "$p" "$root" "${BUDGET:-2000}" "$t" >>"$rows" <<-'EOF'
 				import re, sys
 				p, root, budget, path = sys.argv[1:]
 				found, note = "-", "no RESULT line"

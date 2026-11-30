@@ -14,7 +14,7 @@
 # guided   the two guided-only finds (DST.md 21): #312's mechanism (the
 #          counted marker, in guided exploration of the hunt's mix with every
 #          fix on), and N6 on the creation path (the join flood's guided arm
-#          with fix-meta-fits-packet off).
+#          with fix-meta-fits-packet off). ROOTS312, ROOTSN6 pick first seeds.
 # regress  the scripted reproductions of S1-S10, N4-N7 and the model checks
 #          (each checks both directions itself), pass/fail.
 source "$(dirname "$0")/lib.sh"
@@ -54,23 +54,23 @@ if want plants; then
 fi
 
 if want guided; then
-	rm -f "$OUT"/raw/guided*.rows
 	# #312's mechanism: TestDSTCombinedSweep is the hunt's mix with every fix
 	# on (TestDSTGuided's control); the find is a run reaching the marker.
 	m="#312's mechanism: a process not holding a detected loss learned it alive from a third party (one cycle, counted)"
-	for root in 1 501 1001; do
-		explore "$A" . dstbugs TestDSTCombinedSweep "${BUDGET:-1000}" $root "$OUT/raw/guided" "memberlist.#312-mechanism=cov:$m"
+	for root in ${ROOTS312-1 501 1001}; do
+		rm -f "$OUT/raw/guided-312-$root.rows"
+		explore "$A" . dstbugs TestDSTCombinedSweep "${BUDGET:-1000}" $root "$OUT/raw/guided-312-$root" "memberlist.#312-mechanism=cov:$m"
 	done
 	# N6 on the creation path: the join flood's guided arm (markers and
 	# progress), with fix-meta-fits-packet off (upstream-meta-fits-packet).
-	for root in 1 1001 2001; do
+	for root in ${ROOTSN6-1 1001 2001}; do
 		throttle
-		log "memberlist N6: join flood, guided, from $root, up to ${BUDGET_N6:-400} runs"
+		log "memberlist N6: join flood, guided, from $root, up to ${BUDGET_N6:-200} runs"
 		t=$OUT/raw/guided-n6-$root.txt
-		(cd "$A" && DST_JOINFLOOD_REPORT=1 DST_JOINFLOOD_GUIDED=1 DST_JOINFLOOD_EACH=1 DST_JOINFLOOD_SEEDS=${BUDGET_N6:-400} \
+		(cd "$A" && DST_JOINFLOOD_REPORT=1 DST_JOINFLOOD_GUIDED=1 DST_JOINFLOOD_EACH=1 DST_JOINFLOOD_SEEDS=${BUDGET_N6:-200} \
 			DST_JOINFLOOD_FIRST=$root DST_JOINFLOOD_EXTRA=upstream-meta-fits-packet \
 			go test -tags dstbugs -count=1 -timeout 60m -run '^TestDSTJoinFlood$' -v . >"$t" 2>&1 || true)
-		awk -v root=$root -v b=${BUDGET_N6:-400} '/ run [0-9]+(\/|:)/ && !found { n++ } /FAILED / && !found { found = n } END { printf "guided\tmemberlist.N6-create(join flood)\t%s\t\t\t%s:%s\truns=%d\n", b, root, found ? found : "-", n }' "$t" >>"$OUT/raw/guided.rows"
+		awk -v root=$root -v b=${BUDGET_N6:-200} '/ run [0-9]+(\/|:)/ && !found { n++ } /FAILED / && !found { found = n } END { printf "guided\tmemberlist.N6-create(join flood)\t%s\t\t\t%s:%s\truns=%d\n", b, root, found ? found : "-", n }' "$t" >"$OUT/raw/guided-n6-$root.rows"
 	done
 fi
 

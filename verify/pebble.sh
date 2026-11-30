@@ -14,9 +14,10 @@
 #          their three fixes off and every other on, from the four first
 #          seeds of §31's cells, $BUDGET runs (1000), the first run of each
 #          finding's failure.
-# regress  cells/pebble-regress.tsv: each finding's test with its fix on
-#          and off (DSTFIX), on=pass off=fail expected (a few pass both ways
-#          by design: the torn-tail controls).
+# regress  cells/pebble-regress.tsv: each finding's test with every known
+#          fix on (DSTFIX=knownFixes) and with its own off; on=pass off=fail
+#          expected (the torn-tail controls pass both ways by design, and F8's
+#          second test fails both: it has no fix).
 source "$(dirname "$0")/lib.sh"
 COMMIT=$1 LABEL=$2
 shift 2
@@ -70,20 +71,24 @@ if want guided; then
 fi
 
 if want regress; then
-	throttle
-	log "pebble: building the test binaries"
-	(cd "$A" && go test -tags dstbugs -c -o "$OUT/raw/pebble.test" . && go test -tags dstbugs -c -o "$OUT/raw/wal.test" ./wal)
+	known=$(sed -n 's/^const knownFixes = "\(.*\)"$/\1/p' "$A/dst_plants_test.go")
+	[ -n "$known" ] || { log "pebble: no knownFixes in dst_plants_test.go"; exit 1; }
 	: >"$OUT/raw/regress.rows"
-	while IFS=$'\t' read -r test pkg on off; do
+	while IFS=$'\t' read -r test pkg tags fixes; do
 		case $test in '#'* | '') continue ;; esac
-		bin=$OUT/raw/pebble.test
-		[ "$pkg" = ./wal ] && bin=$OUT/raw/wal.test
+		bin=$OUT/raw/$(echo "${pkg#./}-$tags" | tr ',./' '___').test
+		if [ ! -x "$bin" ]; then
+			throttle
+			log "pebble: building $pkg with -tags $tags"
+			(cd "$A" && go test -tags "$tags" -c -o "$bin" "$pkg")
+		fi
+		off=$(python3 -I -c 'import sys; k, x = sys.argv[1].split(","), sys.argv[2].split(","); print(",".join(f for f in k if f not in x))' "$known" "$fixes")
 		res=""
 		for mode in on off; do
-			fix=$on
+			fix=$known
 			[ $mode = off ] && fix=$off
 			throttle
-			if (cd "$A/$pkg" && DSTFIX=$fix "$bin" -test.run "^$test\$" -test.count=1 -test.timeout 10m >"$OUT/raw/regress-$test-$mode.txt" 2>&1); then
+			if (cd "$A/$pkg" && DSTFIX=$fix "$bin" -test.run "^$test\$" -test.count=1 -test.timeout 10m >"$OUT/raw/regress-$test-$mode.txt" 2>&1 </dev/null); then
 				r=pass
 			else
 				r=fail
@@ -94,6 +99,6 @@ if want regress; then
 		log "pebble $test:$res"
 		printf 'regression\tpebble.%s\t\t\t%s\t\t\n' "$test" "${res# }" >>"$OUT/raw/regress.rows"
 	done <"$VERIFY/cells/pebble-regress.tsv"
-	rm -f "$OUT/raw/pebble.test" "$OUT/raw/wal.test"
+	rm -f "$OUT"/raw/*.test
 fi
 finish "$OUT"
