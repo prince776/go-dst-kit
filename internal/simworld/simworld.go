@@ -79,9 +79,12 @@ type Options struct {
 	Start    time.Time
 	Seed     uint64
 	Watchdog time.Duration
-	Logf     func(format string, args ...any)
-	MaxTime  time.Duration
-	MaxSteps uint64
+	// StallWarn, BusyAfter and StrictEscapes are sched.Options'.
+	StallWarn, BusyAfter time.Duration
+	StrictEscapes        bool
+	Logf                 func(format string, args ...any)
+	MaxTime              time.Duration
+	MaxSteps             uint64
 	// Net configures the network. Zero latencies get defaults (50µs + a
 	// 1ms mean tail).
 	Net simnet.Options
@@ -207,7 +210,7 @@ func New(opts Options) *Sim {
 		opts.Net.MinLatency, opts.Net.MeanLatency = 50*time.Microsecond, time.Millisecond
 	}
 	s := &Sim{
-		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, Logf: opts.Logf,
+		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, StallWarn: opts.StallWarn, BusyAfter: opts.BusyAfter, StrictEscapes: opts.StrictEscapes, Logf: opts.Logf,
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
 			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps}),
 		machines: map[string]*Machine{},
@@ -520,6 +523,7 @@ type Result struct {
 	Checkpoints []uint64
 	Steps       uint64
 	SimTime     time.Duration
+	Warnings    []sched.Warning // possible escapes the run went on past
 }
 
 // Run runs main as the first goroutine of machine "main" until it returns
@@ -542,6 +546,7 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 		Checkpoints: s.S.Checkpoints(),
 		Steps:       s.S.Steps(),
 		SimTime:     s.S.Now(),
+		Warnings:    s.S.Warnings(),
 	}
 }
 

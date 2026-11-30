@@ -10,9 +10,14 @@ import (
 	"sync/atomic"
 )
 
-// The registry maps goroutine identities (goid) to tasks, so zero-value
-// primitives (dst.Mutex, dst.WaitGroup) can find their scheduler without
-// being handed a World.
+// The registry is the one record of which goroutines are a simulation's:
+// it maps goroutine identities (goid) to tasks, so zero-value primitives
+// (dst.Mutex, dst.WaitGroup) can find their scheduler without being
+// handed a World, and holds each running scheduler's loop goroutine. The
+// escape detectors read it, and keep no record of their own: Foreign (a
+// goroutine started outside the World touching a simulated context), the
+// stall watcher (the goroutine holding the baton, found in a stack dump
+// by its goid), and Current's misuse check.
 //
 // A goid is a g pointer, and the runtime reuses a finished goroutine's g
 // for a new one, so a task's entry must be gone before its goroutine can
@@ -22,10 +27,29 @@ import (
 //   - [registry-forgets-finished] Once a task's goroutine has exited, no
 //     other goroutine (raw, or a new task) is identified as that task,
 //     even one running on the same g.
+//   - [one-registry] Foreign is false for a task's goroutine and a
+//     running scheduler's loop, true for any other goroutine while a
+//     simulation runs (a raw go statement's, the test's own).
 var (
 	registry sync.Map // goid() -> *Task
+	loops    sync.Map // goid() -> *Scheduler, while its Run runs
 	active   atomic.Int64
 )
+
+// Foreign reports whether the calling goroutine is none of a running
+// simulation's: not a task's, not a scheduler loop's. Safe from any
+// goroutine; cheap (no load) when no simulation runs.
+func Foreign() bool {
+	if active.Load() == 0 {
+		return false // no task anywhere: nothing it could be foreign to
+	}
+	g := goid()
+	if _, ok := registry.Load(g); ok {
+		return false
+	}
+	_, ok := loops.Load(g)
+	return !ok
+}
 
 func register(t *Task) {
 	active.Add(1)

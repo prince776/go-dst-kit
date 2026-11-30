@@ -485,6 +485,8 @@ type listener struct {
 	h      *Host
 	w      *dst.Cond // Accept's
 	owner  string    // the process listening
+	inc    int       // the host's boot that owns it
+	born   int       // its owner's deaths when it was made
 	a      addr
 	queue  []*endpoint
 	closed bool
@@ -514,14 +516,20 @@ func (h *Host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a, w: newCond(), owner: h.owner()}
+	l := &listener{h: h, a: a, w: newCond(), owner: h.owner(), inc: h.m.Boots()}
+	l.born = h.n.deaths[l.owner]
 	h.listeners[a.port] = l
 	return l, nil
 }
 
 func (l *listener) Addr() net.Addr { return l.a.tcp() }
 
+func (l *listener) live(op string) {
+	l.h.n.misused(op+" on "+l.a.String(), l.h, l.owner, l.inc, l.born)
+}
+
 func (l *listener) Accept() (net.Conn, error) {
+	l.live("accept")
 	l.h.n.w.Gosched()
 	for {
 		if l.closed {
@@ -537,6 +545,7 @@ func (l *listener) Accept() (net.Conn, error) {
 }
 
 func (l *listener) Close() error {
+	l.live("close")
 	l.h.n.w.Gosched()
 	if l.closed {
 		return &net.OpError{Op: "close", Net: "tcp", Addr: l.a, Err: net.ErrClosed}
@@ -698,6 +707,7 @@ type endpoint struct {
 	w           *dst.Cond // Read's and Write's
 	inc         int       // the host's boot that owns this end
 	owner       string    // the process that owns it
+	born        int       // its owner's deaths when it was made
 	local, rem  addr
 	peer        *endpoint
 	out         *pipe
@@ -712,6 +722,7 @@ type endpoint struct {
 func newConn(n *Network, ha *Host, aa addr, oa string, hb *Host, ab addr, ob string) (*endpoint, *endpoint) {
 	a := &endpoint{n: n, h: ha, w: newCond(), inc: ha.m.Boots(), owner: oa, local: aa, rem: ab}
 	b := &endpoint{n: n, h: hb, w: newCond(), inc: hb.m.Boots(), owner: ob, local: ab, rem: aa}
+	a.born, b.born = n.deaths[oa], n.deaths[ob]
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
@@ -828,7 +839,22 @@ func (e *endpoint) wait(deadline time.Time, why string) bool {
 	return false
 }
 
+// misused fails the run if the socket's process is dead
+// ([after-kill-fails]): only a goroutine outliving it, through Go memory
+// the real process couldn't share (a package variable kept across a
+// restart, a socket passed to another process), could use it.
+func (n *Network) misused(what string, h *Host, owner string, inc, born int) {
+	if h.m.Boots() != inc || n.deaths[owner] != born {
+		n.env.Misuse(fmt.Sprintf("%s, a socket of %s, used after that process died (kept in memory across it?)", what, owner))
+	}
+}
+
+func (e *endpoint) live(op string) {
+	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
+}
+
 func (e *endpoint) Read(p []byte) (int, error) {
+	e.live("read")
 	e.n.w.Gosched()
 	for {
 		switch {
@@ -852,6 +878,7 @@ func (e *endpoint) Read(p []byte) (int, error) {
 }
 
 func (e *endpoint) Write(p []byte) (int, error) {
+	e.live("write")
 	n := e.n
 	n.w.Gosched()
 	switch {
@@ -875,6 +902,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 }
 
 func (e *endpoint) Close() error {
+	e.live("close")
 	e.n.w.Gosched()
 	if e.closed {
 		return e.opErr("close", net.ErrClosed)

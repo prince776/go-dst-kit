@@ -178,11 +178,30 @@ dst.Select2(w,
   (`dst.Inject`) so the runner can make the service fail. A receive-only channel a library hands you can be used in
   the real World with `dst.RecvOnly`, not in a simulated one.
 - **Raw blocking** (a plain channel, `sync.Mutex` held while someone waits
-  for it, `time.Sleep`, real I/O) stalls the simulator's single baton. It
-  reports this after 10s of wall time (the watchdog) with the goroutine's
-  stack, rather than hanging.
+  for it, `time.Sleep`, a real timer, real I/O) stalls the simulator's
+  single baton. After `StallWarn` (250ms of wall time) the run warns,
+  naming what the goroutine waits in and the frame of yours it waits
+  from ("blocked outside the World ... in select at
+  rate.(*Limiter).wait"); with `StrictEscapes` (`-dst.strict`) that
+  fails the run. A goroutine computing that long is told apart: after
+  `BusyAfter` (2s) it gets a "busy" warning, a slow step and not an
+  escape, which never fails a run. After 10s (the watchdog) either fails
+  the run, saying which. A real wait shorter than `StallWarn` (a 10ms
+  `time.Sleep`) slips under the watcher: `dstlint` flags those in your
+  code. Library code it doesn't see is what the watcher is for:
+  `golang.org/x/time/rate`'s `Wait`, an SDK's retry backoff.
 - **A leftover `go` statement** whose goroutine uses the World is reported
-  as a misuse, with that goroutine's stack.
+  as a misuse, with that goroutine's stack. One that only waits on a
+  simulated context (a `database/sql` or `pgx` cancel watcher:
+  `go func() { <-ctx.Done(); conn.Cancel() }()`) fails the run too, at
+  its `Done`, `Err` or `Deadline`: it would wake at a real moment, beside
+  the simulation. Use `dst.AfterDone`. (One that receives from a Done
+  channel captured before the `go` isn't seen.)
+- **A dead process's handles.** A file, socket or listener a process
+  opened dies with it, as the kernel closes them. Using one afterwards
+  (kept in a package variable across a restart, or shared with another
+  process through Go memory) fails the run: the real program couldn't.
+  A killed process's own deferred `Close`, at the end of the run, doesn't.
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`)
   run on the runtime's own goroutine, outside any World, when the
   collector decides: they can't be simulated. Keep them out of anything

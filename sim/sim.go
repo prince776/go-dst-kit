@@ -113,6 +113,13 @@ type Env interface {
 	// guided exploration forks from it); Logf writes to the event log.
 	Mark(marker string)
 	Logf(format string, args ...any)
+	// Misuse fails the run (a hard failure, with the caller's stack)
+	// when the caller did what the real system can't, such as use a
+	// handle, socket or session of a process that is dead
+	// ([after-kill-fails]): the goroutine never returns. Once the run is
+	// over (a killed goroutine's deferred functions at the end) it
+	// returns, and the component answers as the real one would.
+	Misuse(msg string)
 	// Verbose reports whether the event log is read (-dst.v), for lines
 	// costly to build.
 	Verbose() bool

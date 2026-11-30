@@ -1672,6 +1672,16 @@ func (h *file) check(opName string) error {
 		return pathErr(opName, h.name, fs.ErrClosed)
 	}
 	if h.gen != h.fs.gen || h.gone {
+		// Only a goroutine outliving its process could hold it: the
+		// process's own never run again. Shared Go memory (a package
+		// variable kept across a restart, a handle passed to another
+		// process) is a simulation artifact: the real handle died with
+		// the process ([after-kill-fails]).
+		how := "power loss"
+		if h.gone {
+			how = "death"
+		}
+		h.fs.env.Misuse(fmt.Sprintf("%s on %s, a handle of %s, used after that process's %s (kept in memory across it?)", opName, h.name, h.owner, how))
 		return pathErr(opName, h.name, ErrStale)
 	}
 	return nil

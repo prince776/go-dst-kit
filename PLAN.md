@@ -914,6 +914,15 @@ triggered) and Klees et al., CCS 2018 (repeated trials, distributions).
 
 ## Todo (Prince, 2026-11-26; propose each design before building)
 
+- **dstlint: `go` statements that capture a context** (stage 3,
+  2026-12-01; out of scope there). The foreign-context detector catches a
+  goroutine started outside the World only when it calls Done, Err or
+  Deadline on a simulated context itself; one that receives from a Done
+  channel captured before the `go` (`done := ctx.Done(); go func() {
+  <-done }()`) is invisible without instrumentation. A dstlint rule:
+  flag a `go` statement in simulated code whose function captures a
+  `context.Context` or a `<-chan struct{}` from one.
+
 - **Wall-clock jumps** (Prince, 2026-11-28, from raft's step 5b): an NTP
   step or a VM resumed from a snapshot moves the wall clock while Go's
   monotonic clock (timers, `time.Since`, deadlines) goes on. Go's

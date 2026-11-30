@@ -59,6 +59,7 @@ type packetConn struct {
 	w           *dst.Cond // ReadFrom's
 	inc         int       // the host's boot that owns it
 	owner       string    // the process that owns it
+	born        int       // its owner's deaths when it was made
 	a           udpAddr
 	buf         []datagram
 	closed      bool
@@ -95,6 +96,7 @@ func (h *Host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
 	pc := &packetConn{n: h.n, h: h, w: newCond(), inc: h.m.Boots(), owner: h.owner(), a: udpAddr{addr{h.name, port}}}
+	pc.born = h.n.deaths[pc.owner]
 	h.packets[port] = pc
 	return pc, nil
 }
@@ -104,7 +106,12 @@ func (pc *packetConn) opErr(op string, err error) error {
 }
 
 // ReadFrom is net.PacketConn.ReadFrom: one datagram, truncated to len(p).
+func (pc *packetConn) live(op string) {
+	pc.n.misused(op+" on "+pc.a.String(), pc.h, pc.owner, pc.inc, pc.born)
+}
+
 func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	pc.live("read")
 	pc.n.w.Gosched()
 	for {
 		switch {
@@ -137,6 +144,7 @@ func (pc *packetConn) wait(deadline time.Time, why string) bool {
 // WriteTo is net.PacketConn.WriteTo. It never blocks: the datagram is
 // handed to the network, which may lose, duplicate or delay it.
 func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
+	pc.live("write")
 	n := pc.n
 	n.w.Gosched()
 	switch {
@@ -219,6 +227,7 @@ func (n *Network) deliverUDP(from udpAddr, to addr, data []byte) {
 }
 
 func (pc *packetConn) Close() error {
+	pc.live("close")
 	pc.n.w.Gosched()
 	pc.close()
 	return nil

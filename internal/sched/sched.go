@@ -64,6 +64,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,15 @@ type Options struct {
 	// Watchdog is how long a task may keep the baton (in wall time) before
 	// the run fails as blocked outside the World. Default 10s.
 	Watchdog time.Duration
+	// StallWarn is how long a task may keep the baton (in wall time)
+	// before the stall watcher looks at it: blocked outside the World,
+	// it warns (an escape); BusyAfter, still computing, it warns "busy"
+	// (a slow step, not an escape). Defaults 250ms and 2s; negative turns
+	// the watcher off. A slow CI machine may raise them.
+	StallWarn, BusyAfter time.Duration
+	// StrictEscapes fails the run at a blocked warning. Never at a busy
+	// one: that depends on the machine's speed.
+	StrictEscapes bool
 	// CheckpointEvery records the fingerprint every this many steps, to
 	// locate where two runs of a seed diverge. Default 1000.
 	CheckpointEvery uint64
@@ -195,6 +205,7 @@ type Scheduler struct {
 	rng  *rand.Rand
 	// shuttingDown: Shutdown is killing tasks one at a time.
 	shuttingDown bool
+	st           stalls         // the stall watcher's
 	shutdownErr  *ShutdownError // the task Shutdown abandoned
 	abandoned    chan struct{}  // closed when Shutdown abandons a task
 	streams      []*stream
@@ -564,6 +575,12 @@ func New(opts Options) *Scheduler {
 	if opts.CheckpointEvery == 0 {
 		opts.CheckpointEvery = 1000
 	}
+	if opts.StallWarn == 0 {
+		opts.StallWarn = 250 * time.Millisecond
+	}
+	if opts.BusyAfter == 0 {
+		opts.BusyAfter = 2 * time.Second
+	}
 	s := &Scheduler{
 		opts:      opts,
 		handoff:   make(chan struct{}),
@@ -576,6 +593,7 @@ func New(opts Options) *Scheduler {
 		firstAt:   map[string]uint64{},
 		pairs:     map[uint64]uint64{},
 	}
+	s.initStalls()
 	s.rng = s.Rand("sched")
 	if opts.PCTDepth > 0 {
 		s.pctRng = s.Rand("pct")
@@ -889,6 +907,7 @@ func (t *Task) String() string {
 }
 
 func (t *Task) main(fn func()) {
+	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
 	<-t.wake
 	t.goid = goid()
 	t.goidShared.Store(t.goid)
@@ -1042,6 +1061,29 @@ func (s *Scheduler) Live() bool { return s.live.Load() > 0 && !s.ended.Load() }
 // running task, which it ends (it doesn't return).
 func (s *Scheduler) Misuse(msg string) {
 	s.Fail(&MisuseError{msg: msg, Stack: callerStack()})
+	s.abortOnce.Do(func() { close(s.abort) })
+	runtime.Goexit() // recover can't catch it
+}
+
+// EscapeError reports code that did what the real system can't: a
+// goroutine started outside the World waiting on a simulated context, or
+// a dead process's handle used (sim.Env.Misuse). A hard failure.
+type EscapeError struct {
+	msg   string
+	Stack string
+}
+
+func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
+
+// Escape fails the run with an EscapeError and ends the calling
+// goroutine (a task, or a foreign one), unless the run is over (Run
+// returned: a killed task's deferred functions at Shutdown, the test
+// after the run), where it returns. Any goroutine may call it.
+func (s *Scheduler) Escape(msg string) {
+	if !s.Live() {
+		return
+	}
+	s.Fail(&EscapeError{msg: msg, Stack: callerStack()})
 	s.abortOnce.Do(func() { close(s.abort) })
 	runtime.Goexit() // recover can't catch it
 }
@@ -1308,6 +1350,8 @@ func (s *Scheduler) Run(done func() bool) error {
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
 	go s.watch(stopWatch)
 	s.loopGoid = goid()
+	loops.Store(s.loopGoid, s)
+	defer loops.Delete(s.loopGoid)
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -1395,10 +1439,16 @@ func (s *Scheduler) Run(done func() bool) error {
 // World, or loops without a World operation). It samples every quarter of
 // the limit, so it notices within 1.25 times it.
 func (s *Scheduler) watch(stop <-chan struct{}) {
-	tick := time.NewTicker(s.opts.Watchdog / 4)
+	every := s.opts.Watchdog / 4
+	if s.opts.StallWarn > 0 {
+		every = min(every, max(s.opts.StallWarn/5, 10*time.Millisecond))
+	}
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var gen uint64
 	var since time.Time
+	var first sample      // at StallWarn
+	var looked, busy bool // looked at StallWarn; looked at BusyAfter
 	for {
 		select {
 		case <-stop:
@@ -1406,11 +1456,41 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 		case now := <-tick.C:
 			t, g := s.running.Load(), s.stepGen.Load()
 			if t == nil || g != gen {
-				gen, since = g, now
+				gen, since, first, looked, busy = g, now, sample{}, false, false
 				continue
 			}
-			if now.Sub(since) >= s.opts.Watchdog {
-				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: it is probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever", t, s.opts.Watchdog))
+			held := now.Sub(since)
+			if s.opts.StallWarn > 0 && (!looked && held >= s.opts.StallWarn || looked && !busy && first.found && !first.blocked && held >= s.opts.BusyAfter) {
+				sm := s.sampleHolder()
+				if !looked {
+					looked, first = true, sm
+				} else {
+					busy = true
+				}
+				w := Warning{Kind: "blocked", What: sm.what, Task: t.String(), Site: sm.site, Held: held, Stack: sm.stack}
+				switch {
+				case !sm.found:
+				case sm.blocked:
+					busy = true // nothing more to learn this step
+					s.warn(w)
+					if s.opts.StrictEscapes {
+						s.Fail(&StallError{Warning: w})
+						s.abortOnce.Do(func() { close(s.abort) })
+						return
+					}
+				case busy: // computing in both samples
+					w.Kind, w.What = "busy", ""
+					s.warn(w)
+				}
+			}
+			if held >= s.opts.Watchdog {
+				how := "probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever"
+				if sm := s.sampleHolder(); sm.found && sm.blocked {
+					how = fmt.Sprintf("blocked outside the World, in %s at %s", sm.what, sm.site)
+				} else if sm.found {
+					how = fmt.Sprintf("busy computing, in %s (looping forever?)", sm.site)
+				}
+				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: %s", t, s.opts.Watchdog, how))
 				s.abortOnce.Do(func() { close(s.abort) })
 				return
 			}
