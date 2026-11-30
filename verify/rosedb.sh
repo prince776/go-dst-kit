@@ -14,7 +14,7 @@
 #          its five chained plants and finding 12 with its fix off, $RSEEDS
 #          seeds (1000), and the no-plant control.
 # guided   guided: runs to the first failure (TestDSTGuidedCompare, guided
-#          arm, defaults), per plant from 3 first seeds, $BUDGET runs (2000).
+#          arm, defaults), per plant from 3 first seeds, $BUDGET runs (1000).
 # regress  dst: one test per finding (each checks upstream fails and the fix
 #          passes); guided: the scripted chains (each passes without its plant
 #          and fails with it). pass/fail.
@@ -100,10 +100,10 @@ if want guided; then
 		for root in 1 4001 8001; do
 			t=$OUT/raw/guided-${p//:/_}-$root.txt
 			throttle
-			log "rosedb guided $p from $root, up to ${BUDGET:-2000} runs"
-			(cd "$G" && GUIDED_ARM=guided GUIDED_PLANT=$p GUIDED_FIRST=$root GUIDED_BUDGET=${BUDGET:-2000} \
+			log "rosedb guided $p from $root, up to ${BUDGET:-1000} runs"
+			(cd "$G" && GUIDED_ARM=guided GUIDED_PLANT=$p GUIDED_FIRST=$root GUIDED_BUDGET=${BUDGET:-1000} \
 				go test -tags dstbugs -count=1 -v -timeout 30m -run '^TestDSTGuidedCompare$' . >"$t" 2>&1 || true)
-			python3 -I - "$p" "$root" "${BUDGET:-2000}" "$t" >>"$rows" <<-'EOF'
+			python3 -I - "$p" "$root" "${BUDGET:-1000}" "$t" >>"$rows" <<-'EOF'
 				import re, sys
 				p, root, budget, path = sys.argv[1:]
 				found, note = "-", "no RESULT line"

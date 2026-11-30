@@ -1,0 +1,3 @@
+guided	examples.lease.NoDriftMargin	1000			1:125	ran=125
+guided	examples.lease.NoDriftMargin	1000			1001:182	ran=182
+guided	examples.lease.NoDriftMargin	1000			2001:5	ran=5

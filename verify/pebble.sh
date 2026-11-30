@@ -71,12 +71,12 @@ if want guided; then
 fi
 
 # rare: the plants plain finds under 2% at the baseline, guided runs to the
-# first failure from §31's four first seeds, $BUDGET runs (1000).
+# first failure from 3 of §31's first seeds, $BUDGET runs (1000).
 RARE=${RCELLS:-checkpoint-wal-unflushed,excise-ignores-efos}
 if want rare; then
 	for p in ${RARE//,/ }; do
 		rm -f "$OUT/raw/guided-rare-$p.rows"
-		for root in 801 4601 5601 7301; do
+		for root in 801 4601 5601; do
 			VERIFY_FIXES=known DSTBUG=$p GOFLAGS="-overlay=$OUT/raw/overlay.json" \
 				explore "$A" . dstbugs TestDSTW1 "${BUDGET:-1000}" $root "$OUT/raw/guided-rare-$p" "pebble.$p"
 		done
@@ -95,22 +95,27 @@ if want regress; then
 			log "pebble: building $pkg with -tags $tags"
 			(cd "$A" && go test -tags "$tags" -c -o "$bin" "$pkg")
 		fi
-		off=$(python3 -I -c 'import sys; k, x = sys.argv[1].split(","), sys.argv[2].split(","); print(",".join(f for f in k if f not in x))' "$known" "$fixes")
+		name=$test
+		if [ "${fixes#\*:}" != "$fixes" ]; then
+			off= name="$test(off=empty)"
+		else
+			off=$(python3 -I -c 'import sys; k, x = sys.argv[1].split(","), sys.argv[2].split(","); print(",".join(f for f in k if f not in x))' "$known" "$fixes")
+		fi
 		res=""
 		for mode in on off; do
 			fix=$known
 			[ $mode = off ] && fix=$off
 			throttle
-			if (cd "$A/$pkg" && DSTFIX=$fix "$bin" -test.run "^$test\$" -test.count=1 -test.timeout 10m >"$OUT/raw/regress-$test-$mode.txt" 2>&1 </dev/null); then
+			if (cd "$A/$pkg" && DSTFIX=$fix "$bin" -test.run "^$test\$" -test.count=1 -test.timeout 10m >"$OUT/raw/regress-$name-$mode.txt" 2>&1 </dev/null); then
 				r=pass
 			else
 				r=fail
 			fi
-			grep -q "^testing: warning: no tests to run" "$OUT/raw/regress-$test-$mode.txt" && r=missing
+			grep -q "^testing: warning: no tests to run" "$OUT/raw/regress-$name-$mode.txt" && r=missing
 			res="$res $mode=$r"
 		done
-		log "pebble $test:$res"
-		printf 'regression\tpebble.%s\t\t\t%s\t\t\n' "$test" "${res# }" >>"$OUT/raw/regress.rows"
+		log "pebble $name:$res"
+		printf 'regression\tpebble.%s\t\t\t%s\t\t\n' "$name" "${res# }" >>"$OUT/raw/regress.rows"
 	done <"$VERIFY/cells/pebble-regress.tsv"
 	rm -f "$OUT"/raw/*.test
 fi

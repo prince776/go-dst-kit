@@ -7,3 +7,4 @@ results/*/*/raw/*.json
 results/*/*/raw/*.work
 results/*/*/raw/*.work.sum
 results/*/*/raw/*.test
+__pycache__/

@@ -1,0 +1,3 @@
+guided	examples.twophase.SendBeforeLog	1000			1:37	ran=37
+guided	examples.twophase.SendBeforeLog	1000			1001:183	ran=183
+guided	examples.twophase.SendBeforeLog	1000			2001:21	ran=21

@@ -1,0 +1,68 @@
+baseline	blobfs.TestVerifyPlant	3000	0			
+baseline	dedupe.TestVerifyPlant	3000	0			
+baseline	gcounter.TestVerifyPlant	3000	0			
+baseline	heartbeat.TestVerifyPlant	3000	0			
+baseline	lease.TestVerifyPlant	3000	0			
+baseline	objstore.TestVerifyPlant	3000	0			
+baseline	twophase.TestVerifyPlant	3000	0			
+baseline	wal.TestVerifyPlant	3000	0			
+baseline	workerpool.TestVerifyPlant	3000	0			
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1:21	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1001:19	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			2001:44	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			3001:107	
+guided	examples.lease.ClockFromReply	1000			1:66	ran=66
+guided	examples.lease.ClockFromReply	1000			1001:1	ran=1
+guided	examples.lease.ClockFromReply	1000			2001:46	ran=46
+guided	examples.lease.NoDriftMargin	1000			1:125	ran=125
+guided	examples.lease.NoDriftMargin	1000			1001:182	ran=182
+guided	examples.lease.NoDriftMargin	1000			2001:5	ran=5
+guided	examples.twophase.SendBeforeLog	1000			1:59	ran=59
+guided	examples.twophase.SendBeforeLog	1000			1001:101	ran=101
+guided	examples.twophase.SendBeforeLog	1000			2001:147	ran=147
+plant	blobfs.SwallowUploadError@TestVerifyPlant	3000	6			first=17
+plant	dedupe.InMemorySeen@TestVerifyPlant	3000	233			first=1
+plant	dedupe.SeparateSeenFile@TestVerifyPlant	3000	952			first=2
+plant	gcounter.MergeSum@TestVerifyPlant	3000	3000			first=1
+plant	gcounter.NoFsyncBeforeRename@TestVerifyPlant	3000	442			first=2
+plant	heartbeat.LearnsMembers@TestVerifyPlant	3000	269			first=7
+plant	heartbeat.NoIncarnation@TestVerifyPlant	3000	701			first=1
+plant	heartbeat.NoSeq@TestVerifyPlant	3000	67			first=36
+plant	lease.AbsoluteExpiry@TestVerifyPlant	3000	59			first=90
+plant	lease.ClockFromReply@TestVerifyPlant	3000	32			first=48
+plant	lease.NoDriftMargin@TestVerifyPlant	3000	31			first=151
+plant	lease.NoFencing@TestVerifyPlant	3000	145			first=5
+plant	lease.NoStepDown@TestVerifyPlant	3000	1379			first=1
+plant	lease.ServerForgets@TestVerifyPlant	3000	95			first=8
+plant	objstore.BlindRetry@TestVerifyPlant	3000	1541			first=1
+plant	objstore.NoConditional@TestVerifyPlant	3000	3000			first=1
+plant	objstore.TimeoutAsFailure@TestVerifyPlant	3000	1552			first=1
+plant	twophase.DecideAlone@TestVerifyPlant	3000	245			first=10
+plant	twophase.NoPrepareLog@TestVerifyPlant	3000	331			first=15
+plant	twophase.SendBeforeLog@TestVerifyPlant	3000	56			first=53
+plant	wal.ChecksumDataOnly@TestVerifyPlant	3000	87			first=22
+plant	wal.NoDirSync@TestVerifyPlant	3000	758			first=1
+plant	wal.NoFsync@TestVerifyPlant	3000	2998			first=1
+plant	wal.NoRepairAfterError@TestVerifyPlant	3000	1502			first=1
+plant	wal.NoTruncateTornTail@TestVerifyPlant	3000	203			first=22
+plant	workerpool.AddInWorker@TestVerifyPlant	3000	1938			first=2
+plant	workerpool.CloseEarly@TestVerifyPlant	3000	3000			first=1
+plant	workerpool.ReturnOnError@TestVerifyPlant	3000	2919			first=1
+regression	examples.TestAmbiguityBugsNeedFaultPoints			pass		
+regression	examples.TestClockBugsNeedSkew			pass		
+regression	examples.TestExactlyOnce			pass		
+regression	examples.TestFSContract			pass		
+regression	examples.TestGCounter			pass		
+regression	examples.TestHeartbeat			pass		
+regression	examples.TestHonoursFaults			pass		
+regression	examples.TestLease			pass		
+regression	examples.TestMap			pass		
+regression	examples.TestMarksSteer			pass		
+regression	examples.TestObjstore			pass		
+regression	examples.TestPlantedBugs			pass		
+regression	examples.TestReal			pass		
+regression	examples.TestRealFilesystem			pass		
+regression	examples.TestSyncedSurvives			pass		
+regression	examples.TestTwoPhase			pass		
+regression	examples.TestWAL			pass		
+regression	examples.TestWALDiskErrors			pass		

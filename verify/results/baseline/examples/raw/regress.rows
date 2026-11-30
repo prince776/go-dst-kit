@@ -19,4 +19,4 @@ regression	examples.TestWALDiskErrors			pass
 guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1:44	
 guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1001:100	
 guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			2001:76	
-guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			3001:57	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			3001:60	

@@ -1,7 +1,9 @@
-# test	package	build tags	the fixes it is about: run with DSTFIX=knownFixes (on) and knownFixes without these (off)
+# test	package	build tags	the fixes it is about: run with DSTFIX=knownFixes (on) and knownFixes without these (off);
+# "*:<fix>" runs off with DSTFIX empty instead (for a test another known fix masks), its row named test(off=empty)
 TestOpenAfterFailedManifestSyncLosesNothing	.	dstbugs	open-trusts-unsynced-manifest
 TestIngestAndExciseIsAtomicToReaders	.	dstbugs	excise-wait-for-publish
 TestCheckpointAfterFailedOpen	.	dstbugs	checkpoint-empty-manifest
+TestCheckpointAfterFailedOpen	.	dstbugs	*:checkpoint-empty-manifest
 TestExciseKeepsReferencedValueSizeBelowValueSize	.	dstbugs	excise-blob-refs-within-original
 TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize	.	dstbugs	excise-blob-refs-within-original
 TestFailedFlushLeaksNoFile	.	dstbugs	syncing-close-always-closes

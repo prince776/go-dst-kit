@@ -1,0 +1,3 @@
+guided	examples.lease.ClockFromReply	1000			1:287	ran=287
+guided	examples.lease.ClockFromReply	1000			1001:327	ran=327
+guided	examples.lease.ClockFromReply	1000			2001:273	ran=273

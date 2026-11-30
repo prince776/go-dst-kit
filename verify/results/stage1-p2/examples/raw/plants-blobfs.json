@@ -1,0 +1,40 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestVerifyPlant",
+    "Seeds": 3000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 0,
+    "High": 0.0012788956648046956,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 2.157368,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "SwallowUploadError",
+    "Test": "TestVerifyPlant",
+    "Seeds": 3000,
+    "Failures": 6,
+    "Rate": 0.002,
+    "Low": 0.0009169177531076662,
+    "High": 0.004356862329037811,
+    "FirstFailure": 17,
+    "CPUToFirst": 0.030898665999999998,
+    "Reached": -1,
+    "FirstError": "after a restart: the log holds 117 records, but 118 were acknowledged",
+    "Roots": 6,
+    "Signatures": 1,
+    "Wall": 1.814943167,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  }
+]
