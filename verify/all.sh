@@ -67,10 +67,18 @@ while IFS= read -r line; do
 	[ -n "$line" ] || continue
 	name=${line%%:*} cmd=${line#*:}
 	[ "$want" = "  " ] || [[ $want == *" $name "* ]] || continue
+	# SKIP_DONE=1: leave out jobs that already finished well for LABEL
+	# (status "ok"; an older row without one counts if it ran over 5s)
+	if [ -n "${SKIP_DONE:-}" ] && awk -F'\t' -v n="$name" '$1 == n && ($3 == "ok" || ($3 == "" && $2 > 5)) { f = 1 } END { exit !f }' \
+		"$VERIFY/results/$LABEL/jobs.tsv" 2>/dev/null; then
+		log "job $name: done already, skipped"
+		continue
+	fi
 	cmd=${cmd/@/$COMMIT $LABEL} # "@" stands for "COMMIT LABEL"
 	start=$(date +%s)
 	log "job $name: $cmd"
-	eval "$cmd" </dev/null || log "job $name exited $?"
-	printf '%s\t%s\n' "$name" "$(($(date +%s) - start))" >>"$VERIFY/results/$LABEL/jobs.tsv"
+	status=ok
+	eval "$cmd" </dev/null || { status="exit $?"; log "job $name exited ${status#exit }"; }
+	printf '%s\t%s\t%s\n' "$name" "$(($(date +%s) - start))" "$status" >>"$VERIFY/results/$LABEL/jobs.tsv"
 	log "job $name took $(($(date +%s) - start))s"
 done <<<"$JOBS"

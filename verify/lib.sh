@@ -42,9 +42,13 @@ worktree() {
 	local repo=$1 ref=$2 name=$3 sha dir
 	sha=$(git -C "$repo" rev-parse "$ref^{commit}")
 	dir=$WT/$name-${sha:0:12}
+	# one creator at a time: two streams asking for the same worktree at
+	# once saw a half-checked-out tree
+	until mkdir "$dir.lock" 2>/dev/null; do sleep 1; done
 	if [ ! -d "$dir" ]; then
 		git -C "$repo" worktree add --detach "$dir" "$sha" >/dev/null 2>&1
 	fi
+	rmdir "$dir.lock"
 	echo "$dir"
 }
 

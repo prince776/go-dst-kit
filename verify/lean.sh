@@ -4,12 +4,16 @@
 #
 #   REF_RAFT=... REF_MEMBERLIST=... REF_PEBBLE=... verify/lean.sh KIT LABEL
 #
+# Rerunning resumes: jobs that finished, the diagnostic and the pebble cell
+# are kept (SKIP_DONE).
+#
 # Two streams: examples then memberlist's chunks; the fault-count diagnostic
 # then raft's chunks, then pebble's corrupt-mode cell (the one that guards
 # disk.corrupt: wal-ignore-sync-offset@TestDSTW1Corrupt at 1500 seeds, into
 # LABEL-pebble, against the baseline's own 1500-seed run). Then raft's no-bug failing seeds (with 369) measured on
 # both sides for the exclusion, and the compare against the baseline.
 source "$(dirname "$0")/lib.sh"
+export SKIP_DONE=1
 KITC=$1 LABEL=$2
 V=$VERIFY
 L=$V/results/$LABEL.log
@@ -21,11 +25,13 @@ mkdir -p "$V/results/$LABEL"
 		KIT=$(kit_at "$KITC")
 		RAFT=$(worktree "$HOME/projects/raft" "${REF_RAFT:-$PIN_RAFT}" raft)
 		mkdir -p "$V/results/$LABEL/diag"
+		[ -s "$V/results/$LABEL/diag/summary.txt" ] || {
 		throttle
 		VERIFY_DIAG_OUT=$V/results/$LABEL/diag "$V/diag/run-new.sh" "$KIT" "$RAFT" "raft-phase3"
 		python3 "$V/diag/analyze.py" "$V/results/stage1-diag/raft-phase3-ae764e5.tsv" "$V/results/$LABEL/diag/raft-phase3.tsv" >"$V/results/$LABEL/diag/summary.txt"
+		}
 		$V/all.sh "$KITC" "$LABEL" raft-1 raft-2 raft-3 raft-4 raft-compact
-		ONLY=wal-ignore-sync-offset SEEDS=1500 "$V/pebble.sh" "$KITC" "$LABEL-pebble" plants
+		[ -s "$V/results/$LABEL-pebble/pebble/summary.tsv" ] || ONLY=wal-ignore-sync-offset SEEDS=1500 "$V/pebble.sh" "$KITC" "$LABEL-pebble" plants
 	) >"$V/results/$LABEL/stream-a.log" 2>&1 &
 	wait
 	new=$(python3 -I - "$V/results/$LABEL/raft/raw" <<-'PY'
