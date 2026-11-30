@@ -44,7 +44,7 @@ func panics(fn func()) (msg string) {
 // Fails if: dst.Device misses a host's named device or returns another
 // host's or another name's; Devices isn't every T in name order; Get
 // doesn't panic with two, or doesn't find the one; a missing name or a
-// wrong type doesn't panic naming it; a second process sees other
+// wrong type doesn't panic naming it (or LookupDevice reports one); a second process sees other
 // devices; a device isn't told of a power loss, a process's death (by
 // name) or a power-on; a MountAt disk doesn't hold its directory's
 // files; a fault aimed at one device by name reaches the other; or
@@ -84,6 +84,12 @@ func TestDevicesByName(t *testing.T) {
 			check(strings.Contains(panics(func() { dst.Get[*fakeHSM](dw) }), "exactly one"), "Get with two didn't panic")
 			check(strings.Contains(panics(func() { dst.Device[*fakeHSM](dw, "hsm-c") }), `"hsm-c"`), "a missing device didn't panic naming it")
 			check(strings.Contains(panics(func() { dst.Device[dst.FS](dw, "hsm-a") }), "not a"), "a device of another type didn't panic")
+			if v, ok := dst.LookupDevice[*fakeHSM](dw, "hsm-w"); !ok || v != c {
+				check(false, "LookupDevice hsm-w: %v, %v", v, ok)
+			}
+			_, ok1 := dst.LookupDevice[*fakeHSM](dw, "hsm-c")
+			_, ok2 := dst.LookupDevice[dst.FS](dw, "hsm-a")
+			check(!ok1 && !ok2, "LookupDevice of a missing device (%v) or one of another type (%v) reported it", ok1, ok2)
 			wal := dst.Get[device.Disk](dw)
 			dst.WriteFile(dw.FS(), "wal/x", []byte("on the wal disk"), 0o644)
 			data, err := dst.ReadFile(wal, "wal/x")

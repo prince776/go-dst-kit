@@ -17,8 +17,9 @@ import (
 //   - [devices-by-name] Device finds a World's device by name, as a T or
 //     through its Unwrap chain; Devices lists every T in name order; Get
 //     returns the only one; each panics, naming what it wanted, when
-//     there is none (or, Get, more than one) or it isn't a T. A host's
-//     processes see the same devices.
+//     there is none (or, Get, more than one) or it isn't a T, where
+//     LookupDevice reports false. A host's processes see the same
+//     devices.
 func Device[T any](w *World, name string) T {
 	v, ok := w.devices[name]
 	if !ok {
@@ -29,6 +30,17 @@ func Device[T any](w *World, name string) T {
 		panic(fmt.Sprintf("dst: device %q is a %T, not a %T", name, v, *new(T)))
 	}
 	return t
+}
+
+// LookupDevice is Device without the panic: ok is false if the World has
+// no device named name, or it isn't a T. Production code that may run
+// without a device (a realworld.Named that lacks it) asks this way.
+func LookupDevice[T any](w *World, name string) (t T, ok bool) {
+	v, found := w.devices[name]
+	if !found {
+		return t, false
+	}
+	return As[T](v)
 }
 
 // Devices returns every device of the World that is a T, in name order.

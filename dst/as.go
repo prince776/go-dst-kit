@@ -14,8 +14,11 @@ type Unwrapper interface{ Unwrap() any }
 //
 // Verified:
 //   - [as-unwraps] As finds a T in v itself first, else along v's Unwrap
-//     chain through each kind of Unwrap; the dst helpers using an optional
-//     interface find it behind a wrapper.
+//     chain through each kind of Unwrap, and stops at the first (the
+//     outermost) T, as errors.As does: a wrapper that implements an
+//     optional interface (a Crasher, a Staller, a Locker) is responsible
+//     for delegating inward. The dst helpers using an optional interface,
+//     and the runner's calls to a component's, find it this way.
 func As[T any](v any) (T, bool) {
 	for range 64 { // a cycle can't hang it
 		if t, ok := v.(T); ok {

@@ -149,10 +149,14 @@ type Machine struct {
 	// the order made.
 	Comps   []Comp
 	devices map[string]any // every named device (dst.Device)
-	fs      dst.FS
-	sim     *Sim
-	down    bool // powered off
-	boots   int  // power-ons
+	// parts are every component of the host, disks included ("root",
+	// a mount's directory or device name, a device's name), in name
+	// order: the order the simulation calls them in.
+	parts []Comp
+	fs    dst.FS
+	sim   *Sim
+	down  bool // powered off
+	boots int  // power-ons
 }
 
 // Comp is a named device of a host.
@@ -283,6 +287,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	m.fs = m.Disks[0]
 	m.devices = map[string]any{}
 	mounted := map[string]device.Disk{}
+	partName := map[string]string{} // a mounted disk's component name, by directory
 	for _, d := range opts.Devices {
 		if _, dup := m.devices[d.Name]; dup || d.Name == "" || strings.Contains(d.Name, "/") {
 			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is empty, has a slash, or is taken")
@@ -304,6 +309,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			panic("simworld: host " + name + ": device " + d.Name + " is mounted, but isn't a device.Disk")
 		}
 		mounted[path.Clean(d.Mount)] = disk
+		partName[path.Clean(d.Mount)] = d.Name
 	}
 	if len(opts.Mounts) > 0 || len(mounted) > 0 {
 		var dirs []string
@@ -312,6 +318,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 				panic("simworld: host " + name + ": two disks mounted at " + dir)
 			}
 			mounted[path.Clean(dir)] = newDisk(dir, opts.Mounts[dir])
+			partName[path.Clean(dir)] = path.Clean(dir)
 		}
 		for _, dir := range slices.Sorted(maps.Keys(mounted)) {
 			m.Disks = append(m.Disks, mounted[dir])
@@ -321,6 +328,12 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
 		m.fs = simdisk.NewMux(muxEnv, m.Disks[0], dirs, m.Disks[1:])
 	}
+	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
+	for i, dir := range m.Dirs[1:] {
+		m.parts = append(m.parts, Comp{Name: partName[dir], Value: m.Disks[1+i]})
+	}
+	m.parts = append(m.parts, m.Comps...)
+	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
 	m.Net = s.Net.Attach(hostView{m})
 	p := m.newProcess(sm, name)
 	m.World = p.World
@@ -343,10 +356,7 @@ func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
 		if !sm.Killed() {
 			return // a power loss: the host's devices hear of it from Crash
 		}
-		for _, d := range m.Disks {
-			d.ProcessGone(name)
-		}
-		for _, c := range m.Comps {
+		for _, c := range m.parts {
 			if w, ok := dst.As[sim.ProcessWatcher](c.Value); ok {
 				w.ProcessGone(name)
 			}
@@ -382,25 +392,17 @@ func (p *Process) Boot() {
 	p.Host.sim.S.SpawnRoot(p.M, p.Name+".main", func() { p.Start(p.World) })
 }
 
-// Crash cuts the host's power: its devices hear of it (Crash, HostDown)
-// before any of its goroutines could run again, then every process and
-// the devices' goroutines stop. A goroutine of the host calling it (a
-// device's CrashSelf) never returns.
+// Crash cuts the host's power, in sim's lifecycle order: every process
+// and the devices' goroutines stop (none runs again), then each
+// component hears Crash, in name order, then the fabric HostDown; no
+// ProcessGone. A goroutine of the host calling it (a component's
+// CrashSelf) never returns: it stops last, being the one running.
 func (m *Machine) Crash() {
 	if m.down {
 		return
 	}
 	m.down = true
 	s := m.sim.S
-	for _, d := range m.Disks {
-		d.Crash()
-	}
-	for _, c := range m.Comps {
-		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
-			cr.Crash()
-		}
-	}
-	m.sim.Net.HostDown(m.Name)
 	var self *sched.Machine
 	cur := s.Current()
 	for _, sm := range append([]*sched.Machine{m.Dev}, m.procMachines()...) {
@@ -410,6 +412,12 @@ func (m *Machine) Crash() {
 		}
 		s.Crash(sm)
 	}
+	for _, c := range m.parts {
+		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
+			cr.Crash()
+		}
+	}
+	m.sim.Net.HostDown(m.Name)
 	if self != nil {
 		s.Crash(self)
 	}
@@ -457,12 +465,7 @@ func (m *Machine) PowerOn() []*Process {
 		m.down = false
 		m.boots++
 		s.Restart(m.Dev)
-		for _, d := range m.Disks {
-			if r, ok := dst.As[sim.Restarter](d); ok {
-				r.Restart()
-			}
-		}
-		for _, c := range m.Comps {
+		for _, c := range m.parts {
 			if r, ok := dst.As[sim.Restarter](c.Value); ok {
 				r.Restart()
 			}

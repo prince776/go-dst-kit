@@ -1,36 +1,42 @@
-// Package hsm is a signing service in front of a hardware security
-// module: it logs in to the HSM (a session), and signs requests with it.
-// The HSM is a device of the host; in a test it is a fake (Fake, a
-// dsttest.Device), in production the real module's client
-// (realworld.Options.Devices), both reached with dst.Device. Ordinary Go
-// written against a dst.World.
+// Package hsm is a signing service, the vertical slice of a simulation
+// with every kind of component a test may add: on host db1, a process db
+// signs requests with a hardware security module (a named device, hsm-a)
+// and records each in a write-ahead log on a disk of its own (wal) and in
+// Azure Table (a service, reached by dst.Call); a second process, a
+// sidecar, checks the module's health in a session of its own. In a test
+// the module, its fault and the table are fakes of the test's own
+// (fake_test.go, fault_test.go, table_test.go); in production the real
+// module's client (realworld.Options.Devices) and the real table client.
+// Ordinary Go written against a dst.World.
 //
-// A real HSM ends a process's sessions when the process dies, and every
-// session when it loses power. Bugs plants the mistake of keeping a
-// session ID across restarts; the test shows a kill catches it, through
-// the fake's ProcessGone.
+// Bugs plants the mistake of keeping a session ID across restarts; the
+// test shows a kill or a termination catches it, through the fake's
+// ProcessGone.
 //
 // Verified:
-//   - [every-request-signed] Every request a client makes is signed by
-//     the end of the recovery phase, under process kills and power
-//     losses.
+//   - [every-request-signed] Every request a client makes is signed,
+//     logged and stored by the end of the recovery phase, and each stored
+//     signature is the request's, under terminations, power losses, cut
+//     links, clock steps and a busy HSM.
 //
-// Depends on: dst, sim
+// Depends on: dst
 //
 //dst:simulated
 package hsm
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Module is what the service needs of an HSM.
@@ -39,49 +45,15 @@ type Module interface {
 	Sign(session int, msg string) (string, error)
 }
 
-// ErrSession is a session the HSM doesn't know (any more).
-var ErrSession = errors.New("hsm: no such session")
+// What a module reports.
+var (
+	ErrSession    = errors.New("hsm: no such session")
+	ErrNoSessions = errors.New("hsm: no session free")
+	ErrBusy       = errors.New("hsm: busy")
+)
 
-// Fake is a simulated HSM: sessions belong to the process that opened
-// them, and end when it dies (ProcessGone) or the host loses power
-// (Crash), as a real module's do.
-type Fake struct {
-	env      sim.Env
-	next     int
-	sessions map[int]string // session -> the process that opened it
-}
-
-// NewFake returns an HSM with no sessions.
-func NewFake(env sim.Env) *Fake { return &Fake{env: env, sessions: map[int]string{}} }
-
-// Open logs in: a new session, the caller's.
-func (f *Fake) Open() (int, error) {
-	f.env.World().Gosched()
-	f.next++
-	f.sessions[f.next] = f.env.Caller()
-	return f.next, nil
-}
-
-// Sign signs msg in session.
-func (f *Fake) Sign(session int, msg string) (string, error) {
-	f.env.World().Gosched()
-	if _, ok := f.sessions[session]; !ok {
-		return "", ErrSession
-	}
-	return "sig(" + msg + ")", nil
-}
-
-// ProcessGone ends the dead process's sessions.
-func (f *Fake) ProcessGone(p string) {
-	for id, owner := range f.sessions {
-		if owner == p {
-			delete(f.sessions, id)
-		}
-	}
-}
-
-// Crash ends every session.
-func (f *Fake) Crash() { clear(f.sessions) }
+// Store is where signed records go (Azure Table, in production).
+type Store interface{ Put(key, val string) }
 
 // Bugs are planted mistakes.
 type Bugs struct {
@@ -94,25 +66,34 @@ type Bugs struct {
 type Service struct {
 	w       *dst.World
 	m       Module
+	store   Store
 	bugs    Bugs
 	session int
+	wal     dst.File
 }
 
-// NewService logs in (or, ReuseSession, reuses the stored session).
-func NewService(w *dst.World, m Module, bugs Bugs) (*Service, error) {
-	s := &Service{w: w, m: m, bugs: bugs}
-	if bugs.ReuseSession {
-		if data, err := dst.ReadFile(w.FS(), "session"); err == nil {
-			if id, err := strconv.Atoi(string(data)); err == nil {
-				s.session = id
-				return s, nil
-			}
-		}
-	}
-	if err := s.login(); err != nil {
+// NewService logs in (or, ReuseSession, reuses the stored session) and
+// opens the log under its lock.
+func NewService(w *dst.World, m Module, store Store, bugs Bugs) (*Service, error) {
+	s := &Service{w: w, m: m, store: store, bugs: bugs}
+	if _, err := dst.LockFile(w.FS(), "wal/LOCK"); err != nil {
 		return nil, err
 	}
-	return s, nil
+	wal, err := w.FS().OpenFile("wal/log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	s.wal = wal
+	if err := dst.SyncDir(w.FS(), "wal"); err != nil { // the log's own entry survives a power loss
+		return nil, err
+	}
+	if data, err := dst.ReadFile(w.FS(), "session"); err == nil && bugs.ReuseSession {
+		if id, err := strconv.Atoi(string(data)); err == nil {
+			s.session = id
+			return s, nil
+		}
+	}
+	return s, s.login()
 }
 
 func (s *Service) login() error {
@@ -128,58 +109,108 @@ func (s *Service) login() error {
 	return nil
 }
 
-// sign signs msg, logging in again if the session is gone (unless the
-// bug says it can't be).
+// sign signs msg, waiting out a busy module and logging in again if the
+// session is gone (unless the bug says it can't be).
 func (s *Service) sign(msg string) (string, error) {
-	sig, err := s.m.Sign(s.session, msg)
-	if errors.Is(err, ErrSession) && !s.bugs.ReuseSession {
-		if err := s.login(); err != nil {
-			return "", err
+	for {
+		sig, err := s.m.Sign(s.session, msg)
+		switch {
+		case errors.Is(err, ErrBusy):
+			s.w.Sleep(20 * time.Millisecond)
+		case errors.Is(err, ErrSession) && !s.bugs.ReuseSession:
+			if err := s.login(); err != nil {
+				return "", err
+			}
+		default:
+			return sig, err
 		}
-		return s.m.Sign(s.session, msg)
 	}
-	return sig, err
 }
 
-// Serve answers one request per connection.
+// handle signs msg, logs it durably and stores it.
+func (s *Service) handle(msg string) error {
+	sig, err := s.sign(msg)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(s.wal, "%s %s\n", msg, sig); err != nil {
+		return err
+	}
+	if err := dst.Fdatasync(s.wal); err != nil {
+		return err
+	}
+	for {
+		ctx, cancel := dst.WithTimeout(s.w, context.Background(), 200*time.Millisecond)
+		_, err := dst.Call(ctx, s.w, "azuretable.put", dst.Errors{}, func() (struct{}, error) {
+			s.store.Put(msg, sig)
+			return struct{}{}, nil
+		})
+		cancel()
+		if err == nil {
+			return nil
+		}
+		s.w.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Serve answers one request per connection until SIGTERM, then finishes
+// the requests in hand and returns.
 func (s *Service) Serve(ln net.Listener) {
+	ctx, stop := dst.NotifyContext(s.w, context.Background(), syscall.SIGTERM)
+	defer stop()
+	dst.AfterDone(ctx, func() { ln.Close() })
+	var wg dst.WaitGroup
 	for {
 		c, err := ln.Accept()
 		if err != nil {
+			wg.Wait()
 			return
 		}
-		s.w.Go(func() {
+		wg.Go(s.w, func() {
 			defer c.Close()
 			line, err := bufio.NewReader(c).ReadString('\n')
 			if err != nil {
 				return
 			}
-			sig, err := s.sign(strings.TrimPrefix(strings.TrimSpace(line), "SIGN "))
-			if err != nil {
+			msg := strings.TrimPrefix(strings.TrimSpace(line), "SIGN ")
+			if err := s.handle(msg); err != nil {
 				fmt.Fprintf(c, "ERR %v\n", err)
 				return
 			}
-			fmt.Fprintf(c, "%s\n", sig)
+			fmt.Fprintf(c, "OK\n")
 		})
 	}
 }
 
+// Health checks the module every period in a session of the caller's
+// own (the sidecar), logging in again as needed.
+func Health(w *dst.World, m Module, period time.Duration) {
+	session := 0
+	for {
+		if _, err := m.Sign(session, "ping"); errors.Is(err, ErrSession) {
+			if id, err := m.Open(); err == nil {
+				session = id
+			}
+		}
+		w.Sleep(period)
+	}
+}
+
 // Sign asks the service at addr to sign msg, once.
-func Sign(w *dst.World, addr, msg string) (string, error) {
+func Sign(w *dst.World, addr, msg string) error {
 	c, err := w.Net().Dial("tcp", addr)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer c.Close()
-	c.SetDeadline(w.Now().Add(200 * time.Millisecond))
+	c.SetDeadline(w.Now().Add(time.Second))
 	fmt.Fprintf(c, "SIGN %s\n", msg)
 	line, err := bufio.NewReader(c).ReadString('\n')
 	if err != nil {
-		return "", err
+		return err
 	}
-	line = strings.TrimSpace(line)
-	if strings.HasPrefix(line, "ERR ") {
-		return "", errors.New(line)
+	if line = strings.TrimSpace(line); line != "OK" {
+		return errors.New(line)
 	}
-	return line, nil
+	return nil
 }

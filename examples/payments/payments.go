@@ -70,7 +70,9 @@ type Payer struct {
 }
 
 // NewPayer returns a payer using bank.
-func NewPayer(w *dst.World, bank *Bank, bugs Bugs) *Payer { return &Payer{w: w, bank: bank, bugs: bugs} }
+func NewPayer(w *dst.World, bank *Bank, bugs Bugs) *Payer {
+	return &Payer{w: w, bank: bank, bugs: bugs}
+}
 
 // Pay pays order, retrying until the bank confirms it.
 func (p *Payer) Pay(order string) {

@@ -20,7 +20,32 @@
 // The simulation calls Crasher, ProcessWatcher, Restarter and Describer
 // on a component that has them.
 //
+// # The lifecycle
+//
+// A host's components are called in name order ("hsm-a" before "root"
+// before "wal"), each through As (so a wrapper that implements an
+// interface gets the call, and passes it inward itself):
+//
+//	event           what happens, in order
+//	power loss      every process and the components' goroutines stop
+//	                (none runs again); Crash on each component; the
+//	                fabric's HostDown. No ProcessGone: Crash covers it.
+//	(downtime)
+//	power on        Restart on each component; then the processes boot
+//	kill            the process stops; ProcessGone(p) on each component,
+//	(or the end of  then the fabric's; no Crash
+//	a termination)
+//
+// Each callback is called once per event, never twice for one; it runs
+// within the simulation's step, so it must not block (no waiting on the
+// World: it changes the component's state and may wake its waiters).
+//
 // Verified:
+//   - [lifecycle-order] A power loss stops every process of the host
+//     before any component hears Crash; components hear Crash, Restart
+//     and ProcessGone in name order, each once per event; a power loss
+//     sends no ProcessGone, a kill no Crash; the processes boot after
+//     every Restart.
 //   - [public-face] simdisk and simnet import nothing of go-dst-kit but
 //     dst, device, sim, fault and faults (tested in device).
 //

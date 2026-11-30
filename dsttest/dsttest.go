@@ -61,6 +61,12 @@
 //     the path clears or ctx ends; another host's calls cross on their
 //     own paths. Host and process faults don't choose service hosts;
 //     service.outage does.
+//   - [overlap-refused] Two injections on one target never undo each
+//     other: an action on a target already in its state refuses (a link
+//     already cut, by link.cut or link.cut-one-way or the test; a host
+//     already frozen or off; a process already paused, killed or
+//     terminating), and a refused injection has no Undo. So the first
+//     one's Undo ends only its own effect, and the second never starts.
 //   - [terminate-exits] Under process.terminate, a process whose
 //     dst.NotifyContext takes SIGTERM goes down (as after a kill) when its
 //     last goroutine returns, or when the grace period has passed on its
