@@ -23,6 +23,15 @@ writes them) and flags, per row id:
               or a production overhead (ns over std) 5ns higher (for review:
               timing is noisy)
 
+  excluded    a seed that fails an adopter's no-bug cell on either side is
+              taken out of every rate cell of that adopter on both sides
+              (n - 1, and k - 1 where that side's cell failed it), as
+              pebble's noisy seeds are; the no-bug cell stays a row of its
+              own. A seed's outcome per cell comes from the sibling
+              directories <dir>-x<seed> (verify/exclude.sh), on both sides;
+              a seed measured on one side only is not excluded (a range the
+              other side doesn't cover: the noise floor's).
+
 Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
 for the noise floor, a few cells against the full baseline); a row only in the new run
 is listed. Exit status 1 if anything is flagged.
@@ -82,6 +91,20 @@ def load(root, adopters):
     return rows
 
 
+def exclusions(root, adopters):
+    """{adopter: {seed: {row id: failed}}} from root's siblings root-x<seed>."""
+    out = defaultdict(dict)
+    parent, base = os.path.split(os.path.normpath(root))
+    for d in sorted(os.listdir(parent or ".")):
+        if not d.startswith(base + "-x") or not d[len(base) + 2:].isdigit():
+            continue
+        seed = int(d[len(base) + 2:])
+        for (a, kind, ident), f in load(os.path.join(parent, d), adopters).items():
+            if kind == "plant":
+                out[a].setdefault(seed, {})[ident] = int(f[3] or 0) > 0
+    return out
+
+
 def guided_mean(fs):
     total, found, n = 0.0, 0, 0
     for f in fs:
@@ -105,7 +128,16 @@ def main():
     common = "--common" in sys.argv
     base_dir, new_dir, adopters = args[0], args[1], set(args[2:])
     base, new = load(base_dir, adopters), load(new_dir, adopters)
+    xb, xn = exclusions(base_dir, adopters), exclusions(new_dir, adopters)
     flags, warns, notes, ok, cells = [], [], [], 0, 0
+    excluded = {}
+    for a in sorted(set(xb) | set(xn)):
+        both = sorted(set(xb.get(a, {})) & set(xn.get(a, {})))
+        one = sorted(set(xb.get(a, {})) ^ set(xn.get(a, {})))
+        if both:
+            excluded[a] = both
+        if one:
+            notes.append(f"excluded?   {a}: seeds {' '.join(map(str, one))} measured on one side only: not excluded")
     agg = defaultdict(lambda: [0, 0, 0, 0])
     for key in sorted(base):
         a, kind, ident = key
@@ -119,6 +151,16 @@ def main():
         name = f"{a} {ident}"
         if kind in ("plant", "baseline"):
             bn, bk, nn, nk = int(b[2] or 0), int(b[3] or 0), int(n[2] or 0), int(n[3] or 0)
+            if kind == "plant":
+                for seed in excluded.get(a, []):
+                    fb, fn = xb[a][seed].get(ident), xn[a][seed].get(ident)
+                    if fb is None or fn is None:
+                        flags.append(f"EXCLUSION   {name}: seed {seed}'s outcome not measured on both sides")
+                        continue
+                    if seed <= bn:
+                        bn, bk = bn - 1, bk - fb
+                    if seed <= nn:
+                        nn, nk = nn - 1, nk - fn
             blo, bhi = wilson(bk, bn)
             nlo, nhi = wilson(nk, nn)
             desc = f"{bk}/{bn} [{pct(blo)}, {pct(bhi)}] -> {nk}/{nn} [{pct(nlo)}, {pct(nhi)}]"
@@ -193,6 +235,9 @@ def main():
             warns.append(f"suite down? {a}: every plant's catches summed: {desc}")
         else:
             notes.append(f"suite       {a}: every plant's catches summed: {desc}")
+    for a in sorted(excluded):
+        notes.insert(0, f"excluded    {a}: seeds {' '.join(map(str, excluded[a]))} (they fail the no-bug cell) "
+                        f"taken out of every rate cell, both sides")
     for f in flags:
         print(f)
     if warns:

@@ -68,7 +68,9 @@ gowork() {
 # throttle: wait while two heavy test processes run on the machine (any
 # agent's), then let the caller start one.
 throttle() {
-	while [ "$(pgrep -lf '[.]test ' | grep -vc 'zsh -c' || true)" -ge 2 ]; do sleep 20; done
+	# test binaries by executable name (pgrep -lf printed a multi-line
+	# command a line per line, so a queued script's text counted as a job)
+	while [ "$(ps -axo comm= | grep -c '[.]test$' || true)" -ge 2 ]; do sleep 20; done
 	local avail
 	avail=$(df -g / | awk 'NR==2 {print $4}')
 	if [ "$avail" -lt 3 ]; then
