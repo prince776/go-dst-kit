@@ -82,7 +82,9 @@ throttle() {
 # dstbench_bin: dstbench built from this verification branch (the same
 # tool for every stage, whatever the commit under test).
 dstbench_bin() {
-	local bin=$WT/bin/dstbench-$(git -C "$VERIFY" rev-parse --short=12 HEAD)
+	# keyed by dstbench's own tree (and go.mod), not HEAD: a commit of
+	# results doesn't rebuild it under jobs running at once
+	local bin=$WT/bin/dstbench-$(git -C "$VERIFY" rev-parse --short=12 HEAD:cmd/dstbench)-$(git -C "$VERIFY" rev-parse --short=8 HEAD:go.mod)
 	if [ ! -x "$bin" ]; then
 		mkdir -p "$WT/bin"
 		(cd "$VERIFY/.." && GOWORK=off GOFLAGS= go build -o "$bin" ./cmd/dstbench)
