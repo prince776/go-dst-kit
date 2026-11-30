@@ -471,3 +471,10 @@ seed)" in the compare (results/stage1b/raft/noise.tsv).
 raft guided 6.21/6.22 at c464a03: both "found" at root 1 run 721, which is
 path 369, the excluded no-bug seed ("the cluster recovers"), not the
 plants: still 0 found in 4 roots (root 1 stopped at run 721).
+
+Guided censoring (raft, c464a03): the phase 4 runner stops at the first
+failure, and from root 1 every cell meets fresh seed 369 (excluded) at run
+721. compare.py counts that find as not found and censors root 1 at run 721
+on both sides: a find after it counts as not found too (symmetric, as the
+rate-cell exclusion). Root 1 is therefore measured over 721 runs, not 1000,
+for raft's guided cells at stage 1.

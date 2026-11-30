@@ -36,7 +36,10 @@ writes them) and flags, per row id:
               seed and its error) turns its change into a noise note. A
               guided find whose path starts at such a seed (path= in the
               row's note) isn't the cell's bug: it counts as not found, at
-              the budget (the exploration stopped there).
+              the budget (the exploration stopped there), and that root is
+              censored at that run on both sides: a find after it counts
+              as not found too, so neither side explores further than the
+              other could.
 
 Wilson intervals are shown beside each rate. A row only in the baseline is flagged as missing (with --common, skipped:
 for the noise floor, a few cells against the full baseline); a row only in the new run
@@ -217,12 +220,22 @@ def main():
             else:
                 ok += 1
         elif kind == "guided":
+            cut = {}  # root -> the run at which either side met an excluded seed
             for side in (b, n):
                 for f in side:
                     m = re.search(r"path=(\d+)", f[6])
+                    root, _, run = f[5].partition(":")
                     if m and int(m.group(1)) in excluded.get(a, []):
-                        notes.append(f"excluded    {name}: root {f[5]} found only excluded seed {m.group(1)}: not found")
-                        f[5] = f[5].split(":")[0] + ":-"
+                        notes.append(f"excluded    {name}: root {f[5]} found only excluded seed {m.group(1)}: "
+                                     f"not found; root {root} censored at run {run}, both sides")
+                        cut[root] = min(int(run), cut.get(root, int(run)))
+                        f[5] = root + ":-"
+            for side in (b, n):
+                for f in side:
+                    root, _, run = f[5].partition(":")
+                    if root in cut and run not in ("", "-") and int(run) > cut[root]:
+                        notes.append(f"censored    {name}: root {f[5]} is past run {cut[root]}: not found")
+                        f[5] = root + ":-"
             bm, bf, bc = guided_mean(b)
             nm, nf, nc = guided_mean(n)
             desc = (f"mean runs {bm:.0f} ({bf}/{bc} roots found: {' '.join(f[5] for f in b)}) -> "
