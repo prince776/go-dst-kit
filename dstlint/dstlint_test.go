@@ -49,10 +49,14 @@ func TestPooledWorldValue(t *testing.T) {
 // Verifies: [flags-now-sub], [respects-ok]
 // Fails if: Sub, Before, After, Compare or Equal goes unreported with a
 // World's Now as either operand (the call, a variable only set from it,
-// Now().Add, in parentheses), or one is reported on Since and Until,
-// times with no World's Now in them, a variable set from something else
-// too, a method that compares nothing (Round, Unix), or a line excused
-// with //dst:ok.
+// Now().Add, in parentheses) and the other another Now or of unknown
+// origin (a parameter, a local also set otherwise or through its
+// address); or one is reported against a time with no monotonic reading
+// (time.Unix, UnixMilli, Date, Parse's first result, the zero Time, UTC,
+// In, Round, Truncate, such a time plus a duration, a local only set
+// from one: rosedb's batchid shape), on Since and Until, times with no
+// World's Now in them, a variable set from something else too, a method
+// that compares nothing (Round, Unix), or a line excused with //dst:ok.
 func TestNowSub(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "nowsub")
 }
