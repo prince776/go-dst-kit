@@ -111,7 +111,12 @@ Live operations behave exactly like `os` (the same contract suite runs
 against both). What survives a crash is anything POSIX and real
 journaling filesystems allow, chosen by the seed:
 
-- File data is durable only after the file's `Sync`.
+- File data is durable only after the file's `Sync`. A file opened with
+  `O_SYNC` or `O_DSYNC` syncs after every write: once the write returns
+  it is durable, and a power loss can land inside it. If that sync fails,
+  the write fails with EIO, though its bytes are in the file and the
+  offset moved past them (as on Linux), and they are lost for good as
+  below.
 - Directory changes (create, mkdir, link, rename, remove) form one ordered
   journal: a crash keeps a prefix of the unsynced ones, and `Sync` on a
   directory (`dst.SyncDir`) makes it durable up to that directory's last
@@ -229,7 +234,12 @@ error, a fail-stop) from one it let pass as good data. Turn it on only
 for systems that checksum their data.
 
 Not modelled yet: a failed fsync's pages being evicted (reads returning
-the old data).
+the old data). `OpenFile` fails with an error wrapping
+`simdisk.ErrUnsupportedFlag`, naming the bits, for any flag the disk
+doesn't model (`O_DIRECT`, `O_NOFOLLOW`, `O_DIRECTORY`, `O_NONBLOCK`,
+`O_NOATIME`, ...) rather than ignoring it. It models the access mode,
+`O_APPEND`, `O_CREATE`, `O_EXCL`, `O_TRUNC`, `O_SYNC` and `O_DSYNC`, and
+accepts `O_CLOEXEC` (and `O_LARGEFILE` on Linux), which `os` sets itself.
 
 ## Network (`device/simnet`)
 

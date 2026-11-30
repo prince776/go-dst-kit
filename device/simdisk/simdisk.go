@@ -156,8 +156,22 @@
 //     file's unsynced writes non-durable for good (still readable until a
 //     crash, gone after it, though a later Sync succeeds); other files'
 //     writes are unaffected.
-//   - [io-error-does-nothing] A Write or Read that fails with EIO
-//     transfers no bytes and moves no offset.
+//   - [io-error-does-nothing] A Write or Read that fails with an injected
+//     EIO transfers no bytes and moves no offset (an O_SYNC write whose
+//     Sync fails is [o-sync]'s).
+//   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is
+//     a write and then a Sync of the file: once it returns, what it
+//     wrote survives every crash; a power loss can land inside it, after
+//     the write and before it is durable, and then may keep or drop it;
+//     a Sync that fails fails the write with EIO, the bytes written and
+//     the offset moved (as on Linux), non-durable as
+//     [fsync-error-forgets] says.
+//   - [flags-rejected] OpenFile with a flag bit the disk doesn't model
+//     (O_DIRECT, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, ...) fails, changing
+//     nothing, with an error wrapping ErrUnsupportedFlag that names the
+//     bits. It models the access mode, O_APPEND, O_CREATE, O_EXCL,
+//     O_TRUNC, O_SYNC and O_DSYNC, and accepts O_CLOEXEC (and
+//     O_LARGEFILE on Linux), which os sets itself.
 //   - [meta-error-does-nothing] A create, Link, Rename, Remove or
 //     directory Sync that fails changes nothing: the live tree, and what
 //     a crash may leave, are what they were before the call; a failed
@@ -714,6 +728,9 @@ func pathErr(op, name string, err error) error { return &fs.PathError{Op: op, Pa
 // OpenFile is os.OpenFile.
 func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	f.enter()
+	if err := flagErr(flag); err != nil {
+		return nil, pathErr("open", name, err)
+	}
 	p, err := f.clean(name)
 	if err != nil {
 		return nil, pathErr("open", name, err)
@@ -1686,8 +1703,8 @@ func (h *file) Write(p []byte) (int, error) {
 	if h.flag&os.O_APPEND != 0 {
 		off = int64(len(h.ino.live))
 	}
-	n, err := h.writeAt(p, off, "write")
-	h.off = off + int64(n) // a short write moves the offset by what it wrote, as os does
+	n, wrote, err := h.writeAt(p, off, "write")
+	h.off = off + int64(wrote) // a short write moves the offset by what it wrote, as os does
 	return n, err
 }
 
@@ -1695,22 +1712,28 @@ func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	if h.flag&os.O_APPEND != 0 {
 		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
 	}
-	return h.writeAt(p, off, "write")
+	n, _, err := h.writeAt(p, off, "write")
+	return n, err
 }
 
-func (h *file) writeAt(p []byte, off int64, opName string) (int, error) {
+// writeAt writes p at off. It returns what the call returns, and how many
+// bytes it wrote (which move a Write's offset): they differ only when an
+// O_SYNC or O_DSYNC write's Sync fails, which fails the call (0 and EIO)
+// though the bytes were written and the offset moved, as on Linux (the
+// write, then generic_write_sync).
+func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	h.fs.enter()
 	if err := h.check(opName); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 {
-		return 0, pathErr(opName, h.name, syscall.EBADF)
+		return 0, 0, pathErr(opName, h.name, syscall.EBADF)
 	}
 	if len(p) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	if h.fs.ioError(h.fs.opts.WriteErrProb, "write") {
-		return 0, pathErr(opName, h.name, syscall.EIO)
+		return 0, 0, pathErr(opName, h.name, syscall.EIO)
 	}
 	n := len(p)
 	if room := h.fs.room(); room >= 0 {
@@ -1725,12 +1748,19 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, error) {
 		h.ino.modTime = h.fs.now()
 		h.fs.issue(&op{kind: opWrite, ino: h.ino, off: off, data: data})
 		h.fs.powerLoss()
+		if h.flag&syncFlags != 0 {
+			// O_SYNC, O_DSYNC: the write is durable when it returns. A
+			// power loss can land inside, before (sync's own point).
+			if err := h.fs.sync(h.ino); err != nil {
+				return 0, n, pathErr(opName, h.name, err)
+			}
+		}
 	}
 	if n < len(p) {
 		h.fs.noSpace()
-		return n, pathErr(opName, h.name, syscall.ENOSPC)
+		return n, n, pathErr(opName, h.name, syscall.ENOSPC)
 	}
-	return n, nil
+	return n, n, nil
 }
 
 func (h *file) Seek(offset int64, whence int) (int64, error) {
