@@ -96,6 +96,10 @@ for range 100 {
 }
 ```
 
+Phase is Faulty from the moment setup starts (the faults themselves
+start when it returns), so a goroutine setup starts never finds another
+phase first, however soon it runs.
+
 ## Turning an end-to-end test into a simulation test
 
 An existing scenario (ingest data, run GC, check the result) makes a good

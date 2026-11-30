@@ -17,7 +17,9 @@
 // The setup function runs once per seed, possibly in parallel with other
 // seeds: keep every piece of state the run uses inside it.
 //
-// Each seed runs in phases. During the fault phase the runner crashes and
+// Each seed runs in phases. The setup function runs at the start of the
+// fault phase (Phase reports Faulty), before any fault: a workload it
+// starts never finds another phase first. During the fault phase the runner crashes and
 // restarts machines, pauses them, partitions the network and lets disks
 // lose unsynced data, at rates chosen per seed (swarm testing: some seeds turn whole
 // fault classes off). During the recovery phase every machine is back and
@@ -47,6 +49,10 @@
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every machine is running and
 //     the network is whole until the run ends.
+//   - [workload-never-sees-setup] A goroutine setup starts (h.Go, a
+//     machine), whenever it first runs, reads Faulty until the fault phase
+//     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
+//     work.
 //   - [io-power-loss-restarts] A machine that loses power inside an I/O
 //     call during the fault phase is restarted after a downtime drawn like
 //     a crash's (Swarm.Downtime, from a stream of its own), unless it is
@@ -548,8 +554,8 @@ func firstSeedFlag() uint64 {
 type Phase int
 
 const (
-	Setup    Phase = iota // the setup function is running
-	Faulty                // faults are being injected
+	Setup    Phase = iota // before the run: no code of the test's ever reads it
+	Faulty                // setup, then faults are being injected
 	Recovery              // faults stopped; the system must recover
 	Checking              // Final checks are running
 )
@@ -1031,7 +1037,8 @@ func (h *Harness) Go(fn func(w *dst.World)) {
 	}
 }
 
-// Phase reports the current phase.
+// Phase reports the current phase: Faulty from the start of setup (the
+// faults start when setup returns), then Recovery, then Checking.
 func (h *Harness) Phase() Phase { return h.phase }
 
 // Seed is the run's seed.
@@ -1911,8 +1918,12 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	h.sim.S.OnPanic = h.panicked
 	h.test = h.sim.Machine("test")
 	r := h.sim.RunOn(h.test, func(w *dst.World) {
-		setup(h)
+		// Faulty before setup runs: a goroutine setup starts (h.Go, a
+		// machine's) may run before setup returns, and must find the
+		// phase its loop waits for ([workload-never-sees-setup]). The
+		// faults themselves start when setup returns.
 		h.phase = Faulty
+		setup(h)
 		h.points.SetActive(true)
 		h.nemesis(w)
 		h.points.SetActive(false) // and every outage with it
