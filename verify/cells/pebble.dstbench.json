@@ -1,0 +1,227 @@
+{
+ "package": ".",
+ "tags": "dstbugs",
+ "env": "DSTBUG",
+ "baseline": [
+  "TestDSTW1",
+  "TestDSTW1Corrupt"
+ ],
+ "bugs": [
+  {
+   "name": "wal-sync-noop",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "wal-drop-record",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "replay-past-corruption",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "replay-partial-batch",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "strict-tail",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "snapshot-off-by-one",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "iter-skips-memtable-tombstone",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "seekge-skips-equal",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "checkpoint-no-dir-sync",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "ingest-ignores-memtable-overlap",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "flush-stops-retrying",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "close-leaks-delete-pacer",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "blob-liveness-size",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "fatalf-on-read-eio",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "checkpoint-wal-unflushed",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "checkpoint-leaks-options-file",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "blob-metrics-double-count",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "excise-ignores-efos",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "recovery-skips-wal-secondary",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "ratchet-skips-marker",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "crdb-schema-drops-logical",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "clone-drops-bounds",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "bloom-false-negative",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "merge-older-wins",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "singledel-keeps-set",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "rangekey-set-older-wins",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "rangekey-unset-ignored",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "rangekey-delete-elided-early",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "masking-ignores-threshold",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "setoptions-keeps-key-types",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "batch-refresh-skipped",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "batch-iter-drops-rangedels",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "external-drops-prefix",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "external-drops-suffix",
+   "tests": [
+    "TestDSTW1"
+   ]
+  },
+  {
+   "name": "wal-ignore-sync-offset",
+   "tests": [
+    "TestDSTW1Corrupt"
+   ]
+  },
+  {
+   "name": "background-no-backoff",
+   "tests": [
+    "TestDSTW1"
+   ]
+  }
+ ]
+}

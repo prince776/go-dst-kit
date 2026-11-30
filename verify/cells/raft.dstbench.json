@@ -1,0 +1,190 @@
+{
+ "package": ".",
+ "tags": "dstbugs",
+ "env": "VERIFY_CELL",
+ "baseline": [
+  "TestDSTPhase3Sweep"
+ ],
+ "bugs": [
+  {
+   "name": "accept-stale-leader",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "apply-entry-twice",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "commit-previous-term",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "compact-past-snapshot",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "config-change-before-noop",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "follower-ignores-commit",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "forget-term-on-restart",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "lease-counts-nonvoters",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "nonvoter-can-lead",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "quorum-off-by-one",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "readindex-without-barrier",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "skip-prev-log-term",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "transfer-flag-sticks",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "two-changes-in-flight",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "vote-ignores-log",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "vote-twice",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:candidate-check-unless-ahead",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:bootstrap-log-first",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-boundary-fix",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-fallback-needs-log",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:heartbeat-on-main-thread",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:transfer-send-stoppable",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:pipeline-close-on-abort",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-install-rule7",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:config-only-if-stored",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-dir-synced",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:truncate-sets-last-log",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:removed-voter-campaigns",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-read-error-fails",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  },
+  {
+   "name": "fix-off:snapshot-index-only-advances",
+   "tests": [
+    "TestDSTPhase3Sweep"
+   ]
+  }
+ ]
+}

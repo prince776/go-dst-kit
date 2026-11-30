@@ -1,0 +1,26 @@
+//go:build dstbugs
+
+package pebble
+
+// Added by go-dst-kit's verify/ scripts through go test -overlay (never
+// committed to pebble): VERIFY_FIXES=known turns every known fix on
+// (knownFixes) for sweeps that, unlike TestDSTPlants, don't set DSTFIX
+// themselves; VERIFY_FIXES=known-minus:a,b leaves fixes a and b off.
+
+import (
+	"os"
+	"slices"
+	"strings"
+)
+
+func init() {
+	v := os.Getenv("VERIFY_FIXES")
+	switch {
+	case v == "known":
+		os.Setenv("DSTFIX", knownFixes)
+	case strings.HasPrefix(v, "known-minus:"):
+		off := strings.Split(strings.TrimPrefix(v, "known-minus:"), ",")
+		fixes := slices.DeleteFunc(strings.Split(knownFixes, ","), func(f string) bool { return slices.Contains(off, f) })
+		os.Setenv("DSTFIX", strings.Join(fixes, ","))
+	}
+}

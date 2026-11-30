@@ -1,0 +1,13 @@
+{
+  "package": ".",
+  "tags": "dstbugs",
+  "env": "DSTBUG",
+  "baseline": ["TestDSTNoFaults", "TestDSTCrashes", "TestDSTConcurrentNoFaults", "TestDSTConcurrentCrashes"],
+  "bugs": [
+    {"name": "rename-without-dir-sync", "tests": ["TestDSTCrashes", "TestDSTConcurrentCrashes"], "note": "bug 1"},
+    {"name": "close-without-fsync", "tests": ["TestDSTCrashes"], "note": "bug 2"},
+    {"name": "reuse-file-without-metadata", "tests": ["TestDSTCrashes"], "note": "bug 3 (0.3%: guided too)"},
+    {"name": "read-past-rolled-file", "tests": ["TestDSTNoFaults", "TestDSTConcurrentNoFaults"], "note": "bug 4 (upstream #38)"},
+    {"name": "reuse-file-after-read-error", "tests": ["TestDSTConcurrentCrashes"], "held_out": true, "note": "bug 5 (rare: guided too)"}
+  ]
+}

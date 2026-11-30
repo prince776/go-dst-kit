@@ -1,0 +1,341 @@
+# Redesign verification: what each adopter can show
+
+The components-and-faults redesign shifts every recorded seed once, so its
+equivalence is statistical. This lists, per adopter, every planted bug, every
+regression test whose fix can be switched off, and every find only guided
+exploration made, with the command that measures each. The scripts in this
+directory run them; `compare.py` checks a stage against the baseline.
+
+```sh
+verify/<adopter>.sh <go-dst-kit commit> <label> [parts]   # results/<label>/<adopter>/summary.tsv
+python3 verify/compare.py verify/results/baseline verify/results/<label>
+```
+
+Every script builds the adopter at a pinned commit (`lib.sh`, or
+`REF_<ADOPTER>=` for a stage that had to update a harness) in a worktree of
+its own, and points it at a worktree of the go-dst-kit commit with a
+`go.work` that lives in the results directory (`GOWORK=`). Nothing is
+written into an adopter's checkout. Where a harness needs a hook to be
+driven, a file is added through `go test -overlay` (`overlay/`), never
+committed to the adopter.
+
+## The tools used
+
+- `cmd/dstbench` (go-dst-kit): one sweep per (bug, test) with
+  `-dst.keepgoing -dst.json`, the failure rate and its Wilson interval. Built
+  once from this branch, so every stage uses the same tool.
+- `dsttest.Plants` (go-dst-kit): adopters' `TestDSTPlants` (raft, pebble),
+  run as pass/fail regressions.
+- The adopters' own cell runners where they have one: raft's phase-3
+  sweep and phase-4 guided runner, memberlist's `TestDSTCombined`, rosedb's
+  `TestDSTChecksCatchBugs`, `TestDSTGuidedRates` and `TestDSTGuidedCompare`.
+- Guided runs-to-find elsewhere: the sweep test with `-dst.explore=N
+  -dst.first=R -dst.json`, the first failing record's index (`lib.sh`
+  `explore`).
+
+## What a measurement is
+
+| Kind | Measured | Flagged by compare.py when |
+|---|---|---|
+| plant | failures in a fixed seed range (seeds 1..N), any failure counted; its no-bug baseline cell beside it | the new Wilson 95% interval is entirely below the baseline's |
+| baseline | the same sweep with no bug | it failed no seed before and fails some now |
+| regression | pass/fail; for pebble, the test with its fix on and off | the status changes |
+| guided | runs to the first find, per first seed, within a budget | the mean (a miss counts as the budget) exceeds 2x the baseline's, or no root finds it where one did |
+| perf | ns/op, steps/s | over 1.25x (for review: timing is noisy) |
+
+## go-dst-kit examples/ (`examples.sh`)
+
+Each example's `Bugs` struct (no dstbugs tag). `overlay/examples` adds
+`TestVerifyPlant` to each package: the example's own options and harness
+with the field named by `VERIFY_BUG` on, as `dsttest.Run`, so dstbench
+gets every seed. 300 seeds each.
+
+| Package | Plants (Bugs fields) | Options |
+|---|---|---|
+| wal | NoFsync, NoDirSync, NoTruncateTornTail, ChecksumDataOnly; NoRepairAfterError | `opts`; NoRepairAfterError under `diskErrors` (as TestWALDiskErrors) |
+| dedupe | InMemorySeen, SeparateSeenFile | `opts` |
+| gcounter | MergeSum, NoFsyncBeforeRename | `opts` |
+| twophase | DecideAlone, SendBeforeLog, NoPrepareLog | `opts` |
+| heartbeat | NoSeq, NoIncarnation, LearnsMembers | `opts()` |
+| objstore | BlindRetry, TimeoutAsFailure, NoConditional | `opts()` |
+| lease | ClockFromReply, NoStepDown, ServerForgets, NoDriftMargin, AbsoluteExpiry, NoFencing | `optsFor(realistic)`; NoDriftMargin `optsFor(exaggerated)` (as TestPlantedBugs) |
+| workerpool | AddInWorker, ReturnOnError, CloseEarly | `opts` |
+| blobfs | SwallowUploadError | `crashes`, 3s phases (as TestMarksSteer) |
+
+```sh
+VERIFY_BUG=NoFsync go test -overlay=<overlay.json> -run '^TestVerifyPlant$' ./wal -dst.seeds=300 -dst.keepgoing -dst.json=f   # what dstbench runs
+```
+
+Regressions (pass/fail, `go test -json ./...` in examples/): every test of
+the module, among them TestPlantedBugs per example, TestWALDiskErrors
+(NoRepairAfterError caught), TestAmbiguityBugsNeedFaultPoints (objstore),
+TestClockBugsNeedSkew (lease), TestFSContract (blobfs NoDelimiter fails the
+contract), TestHonoursFaults (IgnoreFaults caught).
+
+Guided: blobfs TestMarksSteer asserts guided exploration (markers) finds
+SwallowUploadError from 4 first seeds in fewer runs than sweeps; its
+pass/fail is a regression row and its runs per first seed a guided row.
+
+## raft (`raft.sh`; ~/projects/raft, branch dst)
+
+Plants (16), switched by `DSTBUG` (raft's `setSwitches`), in the dstbugs
+build: accept-stale-leader, apply-entry-twice, commit-previous-term,
+compact-past-snapshot, config-change-before-noop, follower-ignores-commit,
+forget-term-on-restart, lease-counts-nonvoters, nonvoter-can-lead,
+quorum-off-by-one, readindex-without-barrier, skip-prev-log-term,
+transfer-flag-sticks, two-changes-in-flight, vote-ignores-log, vote-twice.
+
+Real bugs whose fix can be switched off (14, `DSTFIX`; DST.md section 6):
+6.1 candidate-check-unless-ahead, 6.2 bootstrap-log-first, 6.11
+snapshot-boundary-fix, 6.12 snapshot-fallback-needs-log, 6.13
+heartbeat-on-main-thread, 6.14 transfer-send-stoppable, 6.16
+pipeline-close-on-abort, 6.17 snapshot-install-rule7, 6.18
+config-only-if-stored, 6.19 snapshot-dir-synced, 6.20
+truncate-sets-last-log, 6.21 removed-voter-campaigns, 6.22
+snapshot-read-error-fails, 6.23 snapshot-index-only-advances. (6.3 has no
+fix: a question for upstream.)
+
+Rates: all 30 through phase 3's combined sweep, `TestDSTPhase3Sweep`
+(every fault class, the cluster's shape drawn per seed), as phase 3's
+cells: a plant with every fix on; `fix-off:F` with every fix but F and
+`strict-checks`. `overlay/raft` maps `VERIFY_CELL` to raft's own
+`phase3Switches`. The baseline cell is every fix on.
+
+```sh
+VERIFY_CELL=vote-twice go test -tags dstbugs -overlay=<overlay.json> -run '^TestDSTPhase3Sweep$' . -dst.seeds=300 -dst.keepgoing -dst.json=f
+```
+
+Regressions (pass/fail; each test checks both directions itself, the bug
+with its fix off and none with it on): TestDSTChecksCatchBugs,
+TestDSTStaleConfigStall (6.1), TestDSTQuorumOffByOneScripted,
+TestBootstrapCrash (6.2), TestSnapshotBoundaryScripted (6.11),
+TestSnapshotFallbackGap (6.12), TestRemovedServerCampaigns (#524),
+TestDSTManualRecovery, TestDSTCatchesEntryAppliedTwice,
+TestFailedConfigWrite, TestDSTPlants (dsttest.Plants, 7 plants),
+TestRaft_FailedAppendAfterTruncationKeepsLastLogStored (6.20),
+TestRaft_RemovedVoterWithNewestLogLetsClusterElect (6.21),
+TestRaft_LocalSnapshotDoesNotRewindInstalledOne (6.23),
+TestFileSS_UnreadableMetaIsNotMissing (6.22), TestDSTLogStoreContract,
+TestDSTSnapshotStoreContract, TestDSTCatchesUnsyncedStore,
+TestDSTCatchesNaiveReadIndex. Left out: TestPipelineStall (6.16 on real
+TCP in real time, about a minute; no simulation).
+
+Guided-only finds (DST.md 10c): 6.21 (`fix-off:removed-voter-campaigns`,
+an abstract-state fork from first seed 9001) and 6.22
+(`fix-off:snapshot-read-error-fails`, a chain of strike forks with strike
+share 0.9, from 9001). Both measured with phase 4's runner, guided arm,
+stopping at the first failure, from first seeds 1, 5001, 9001:
+
+```sh
+DST_PHASE4=1 DST_PHASE4_CELLS=fix-off:removed-voter-campaigns DST_PHASE4_GUIDED_ONLY=1 DST_PHASE4_STOP=1 \
+  DST_PHASE4_RUNS=1000 DST_PHASE4_SEED=9001 go test -tags dstbugs -run '^TestDSTPhase4$' -v .
+```
+
+The recorded paths no longer reproduce (6.21's passes from go-dst-kit
+52ee6cb on, DST.md 6.21): runs-to-find is the measure.
+
+## rosedb and wal (`rosedb.sh`; ~/projects/rosedb and ~/projects/wal, branches dst and guided)
+
+wal has no DST tests of its own: its switches (`segment-dir-sync`,
+`truncate-torn-tail` fixes; `no-sync-on-rotate`, `buffer-until-sync`
+plants; guided: `rotate-sync-deferred`) are exercised through rosedb.
+
+Plants on dst (12), `TestDSTChecksCatchBugs/<plant>` (DST.md 15), each on
+its own sweep, every other fix on, 100 seeds: skip-commit-sync,
+index-without-batch-end, no-sync-on-rotate, buffer-until-sync,
+db-sync-noop, stale-index-update, get-truncates, scan-skips-first,
+merge-copies-stale, reopen-skips-active-segment, no-dir-lock, and
+upstream's recovery with `truncate-torn-tail` off (`without-truncate-torn-tail`).
+Baselines: TestDSTContractFixed, TestDSTCrashesFixed, TestDSTKillsFixed.
+
+```sh
+go test -tags dstbugs -v -run '^TestDSTChecksCatchBugs$/^(skip-commit-sync)$/' . -dst.seeds=100   # "caught on K of N seeds"
+```
+
+Guided testbed (branch guided, GUIDED.md): five chained plants
+(install-last-not-idempotent, rotate-sync-deferred,
+merged-next-segment-skipped, torn-first-chunk-kept,
+merge-hint-unsynced-multiseg) and finding 12 with its fix off
+(`unfix:merge-syncs-newer-writes`). All are under 2% plain (0-6 per 1000),
+so each gets both a plain rate over 1000 seeds (TestDSTGuidedRates) and
+guided runs-to-find from first seeds 1, 4001, 8001, budget 2000:
+
+```sh
+GUIDED_RATES=1 GUIDED_SEEDS=1000 GUIDED_PLANT=<plant> go test -tags dstbugs -run '^TestDSTGuidedRates$' -v .
+GUIDED_ARM=guided GUIDED_PLANT=<plant> GUIDED_FIRST=1 GUIDED_BUDGET=2000 go test -tags dstbugs -run '^TestDSTGuidedCompare$' -v .
+```
+
+Regressions: dst, one test per finding (each fails upstream and passes with
+its fix, checked inside): TestNewSegmentDirSync (12.1),
+TestMergeOutputDurable (12.2), TestTornTailOpens (12.3),
+TestIteratorDuringMerge (12.4), TestCloseDuringMerge (12.5),
+TestBytesPerSync (12.6), TestUnfinishedMergeHint (12.7), and
+TestKeyBufferAliasing (13.1). guided: the scripted chains, each passing
+without its plant and failing with it: TestScriptedInstallInterrupted,
+TestScriptedRotateSyncDeferred, TestScriptedNextSegment,
+TestScriptedTornFirstChunk, TestScriptedHintUnsynced, and findings 12-14
+(TestScriptedMergeSupersededUnsynced, TestScriptedDataDirSynced,
+TestScriptedMergeInstallOrdered). Findings 8-11 have no dedicated test
+(they rest on seeds, DST.md 12).
+
+## memberlist (`memberlist.sh`; ~/projects/memberlist, branch dst)
+
+`~/projects/memberlist-harness` is a worktree of the same repository on
+branch dst-harness, at the same commit (3aaa75e): nothing more to measure.
+The adoption calls `dsttest.Shrink`, which main has since moved to
+`experimental/shrink`; `overlay/memberlist` ports that one call.
+
+Cells (DST.md 19-20), memberlist's own runner `TestDSTCombined` with
+`DST_COMBINED_NOSTOP=1` (the whole budget, not the 5th failure):
+
+- 26 plants, every fix on: alive-equal-inc, suspect-self, refute-no-bump,
+  pushpull-skips-new, dead-as-left, confirm-stops-timer,
+  pushpull-revives-dead, late-silent-suspicion, merge-ignores-dead-self,
+  meta-truncated, reclaim-ignores-state, suspicion-early, false-deaths,
+  join-on-suspect, merge-bumps-inc, pushpull-no-userstate, leave-stale-inc,
+  update-stale-inc, reliable-acks-undelivered, ack-any-seq,
+  join-counts-failures, merge-ignores-refusal, pushpull-handler-leaks,
+  fallback-never, alive-delegate-ignored, keyring-keeps-removed;
+- 9 real bugs with the fix off (`fix-off:F`: every fix plus `upstream-F`,
+  the check strict): fix-random-seq (S4), fix-node-state (S1),
+  fix-merge-refusal (#132), fix-fallback-deadline (N5, #149),
+  fix-join-after-leave (#217), fix-retry-self-inc (S2/S3),
+  fix-user-msg-target (N4), fix-meta-fits-packet (N6), fix-join-in-flight (N7);
+- the no-bug cell `none` (the hunt's mix: one seed in 20 a large cluster).
+
+```sh
+DST_COMBINED=1 DST_COMBINED_NOSTOP=1 DST_COMBINED_CELLS=alive-equal-inc DST_COMBINED_SEEDS=200 DST_COMBINED_OUT=f.tsv \
+  go test -tags dstbugs -run '^TestDSTCombined$' -v .
+```
+
+Not run: TestDSTChecksCatchBugs (the dsttest.Plants table of 32 plants,
+20 seeds each, about 35 minutes; the cells cover the same plants), S6
+(TestMembersRace: a data race on the real World, under -race; not a
+simulation).
+
+Regressions (each checks both directions itself): TestNodeStateInEvents
+(S1), TestRefutationRacesUpdateAndLeave (S2/S3), TestStaleAckAfterRestart
+(S4), TestReliableLostAfterStall (S7), TestEventAfterShutdownWedgesNodeLock
+(S10), TestUserMessageToReusedAddress (N4), TestFallbackDialWithoutTimeout
+(N5), TestFallbackAfterLongProbeTimeout (#149), TestUpdateNodeMetaTooLargeForPacket,
+TestCreateAgainAfterMetaRefused, TestN6CreatePath (N6),
+TestJoinInFlightAfterShutdown (N7), the model checks
+TestC19DetectionAtLostIncarnation, TestC8LinksOfMovedNode,
+TestC19ChainedRevivalOneCycle (#312's mechanism), TestC19EndMutualSplit,
+TestN2MetaMasks, and TestPushPullRefusedOnlyWhenFull, TestLogTemplate.
+
+Guided-only finds (DST.md 21):
+
+- #312's mechanism: a guided control with every fix on, the hunt's mix,
+  reached it at run 392 from first seed 1 (now counted by C19 and marked,
+  not failed: "#312's mechanism: a process not holding a detected loss
+  learned it alive from a third party (one cycle, counted)"). Measured as
+  the first guided run reaching that marker, from first seeds 1, 501,
+  1001, budget 1000:
+
+  ```sh
+  go test -tags dstbugs -run '^TestDSTCombinedSweep$' . -dst.explore=1000 -dst.first=1 -dst.keepgoing -dst.json=f
+  ```
+
+- N6 on the creation path: the join flood's guided arm (markers and
+  progress) found it once in 200 runs (run 88, first seed 1). Measured with
+  fix-meta-fits-packet off (`upstream-meta-fits-packet`), from first seeds
+  1, 1001, 2001, budget 400:
+
+  ```sh
+  DST_JOINFLOOD_REPORT=1 DST_JOINFLOOD_GUIDED=1 DST_JOINFLOOD_EACH=1 DST_JOINFLOOD_SEEDS=400 DST_JOINFLOOD_FIRST=1 \
+    DST_JOINFLOOD_EXTRA=upstream-meta-fits-packet go test -tags dstbugs -run '^TestDSTJoinFlood$' -v .
+  ```
+
+## pebble (`pebble.sh`; ~/projects/pebble, branch dst)
+
+Plants (36, `dsttest.Plants` list `w1Plants`, `DSTBUG`), through W1's sweep
+`TestDSTW1` with every known fix on (`overlay/pebble`: `VERIFY_FIXES=known`
+sets `DSTFIX=knownFixes`, as TestDSTPlants does), 300 seeds;
+wal-ignore-sync-offset through `TestDSTW1Corrupt`: wal-sync-noop,
+wal-drop-record, replay-past-corruption, replay-partial-batch, strict-tail,
+snapshot-off-by-one, iter-skips-memtable-tombstone, seekge-skips-equal,
+checkpoint-no-dir-sync, ingest-ignores-memtable-overlap,
+flush-stops-retrying, close-leaks-delete-pacer, blob-liveness-size,
+fatalf-on-read-eio, checkpoint-wal-unflushed, checkpoint-leaks-options-file,
+blob-metrics-double-count, excise-ignores-efos, recovery-skips-wal-secondary,
+ratchet-skips-marker, crdb-schema-drops-logical, clone-drops-bounds,
+bloom-false-negative, merge-older-wins, singledel-keeps-set,
+rangekey-set-older-wins, rangekey-unset-ignored, rangekey-delete-elided-early,
+masking-ignores-threshold, setoptions-keeps-key-types, batch-refresh-skipped,
+batch-iter-drops-rangedels, external-drops-prefix, external-drops-suffix,
+wal-ignore-sync-offset, background-no-backoff. Baselines: TestDSTW1,
+TestDSTW1Corrupt (both have known base failures: nondeterministic seeds
+53, 113, 150, 365, 430, 703, 956, C1 seed 2130, the corrupt test's ~1.7%;
+DST.md summary and 31). Any failure counts, as for every adopter; the
+plant's interval is read against its baseline's.
+
+```sh
+VERIFY_FIXES=known DSTBUG=wal-sync-noop go test -tags dstbugs -overlay=<overlay.json> -run '^TestDSTW1$' . -dst.seeds=300 -dst.keepgoing -dst.json=f
+```
+
+Regressions (`cells/pebble-regress.tsv`, 36 tests; the test binary run
+twice, `DSTFIX=<its fix>` and `DSTFIX=`; each finding's test fails off and
+passes on, the torn-tail controls pass both): F4, F5, F6, F8 (2 tests),
+F10, F11, F16, F12, F14, F15, F17 (2), F18 to F26, F27 and F29 (each with
+its torn-tail control), F30 to F38, and #6229's
+TestRecordQueuePushKeepsItsEntry (./wal). F1, F2, F3, F7, F9, F13 have
+plants or W1 seeds but no test, and F28 has no fix (DST.md).
+
+Guided-only finds (DST.md 31): F34 (C13 [db] after a failed catalog
+load), F37 (C3: the catalog file a failed marker Move removed) and F38
+(C13 [ckpt-N]: the catalog checkpoint's marker leaked). One guided
+exploration of W1 with those three fixes off and every other on, from
+first seeds 801, 4601, 5601, 7301 (section 31's windows; F37 at run 761
+and F38 at run 398 from 4601), budget 1000, keep going; per finding, the
+first run whose error matches it:
+
+```sh
+VERIFY_FIXES=known-minus:catalog-open-closes-on-error,catalog-keeps-file-on-marker-error,catalog-checkpoint-closes-marker \
+  go test -tags dstbugs -overlay=<overlay.json> -run '^TestDSTW1$' . -dst.explore=1000 -dst.first=4601 -dst.keepgoing -dst.json=f
+```
+
+## go-diskqueue (`go-diskqueue.sh`; ~/projects/go-diskqueue, branch master)
+
+Plants (5, dstbugs tag, `DSTBUG`; README "Benchmark"), each on the sweeps
+its own benchmark found it on best: rename-without-dir-sync (TestDSTCrashes,
+TestDSTConcurrentCrashes), close-without-fsync (TestDSTCrashes),
+reuse-file-without-metadata (TestDSTCrashes, 0.3%), read-past-rolled-file
+(TestDSTNoFaults, TestDSTConcurrentNoFaults), reuse-file-after-read-error
+(held out; TestDSTConcurrentCrashes, very rare). 300 seeds. The fixes are
+the code itself (no fix switches): the plants are the regressions.
+Guided: the two rare ones, from first seeds 1, 100001, 200001, budget 1000.
+Regressions: the default build's suite (upstream's tests, TestWriteRollReadEOF
+for #38, the DST sweeps).
+
+## LLM-Tor (`llm-tor.sh`; ~/projects/LLM-Tor, branch dst; never main or master)
+
+Plants (9, dstbugs tag, `DSTBUG`; DST.md "Benchmark"), each on its own
+sweep and on TestDSTEverything where that catches it: webhook-not-idempotent
+(Redelivery), lost-update (CrashesMidRequest), issuance-retry-charged
+(ServiceFaults), token-spent-after-answer (ServiceFaults, 1.7%),
+prompt-not-hashed (NoFaults), hash-covers-abuse-tokens (held out;
+ServiceFaults), rotation-blind-write (CrashesMidRequest),
+provider-error-saved (ServiceFaults), moderation-chunks-cut (held out;
+NoFaults, 4 in 2000). 300 seeds. Guided: token-spent-after-answer and
+moderation-chunks-cut, from first seeds 1, 100001, 200001, budget 1000.
+Regressions: src/svc's default-build suite.
+
+## Held-out bugs
+
+dstbench's `held_out` bugs (raft's commit-previous-term,
+compact-past-snapshot, config-change-before-noop; go-diskqueue's
+reuse-file-after-read-error; LLM-Tor's hash-covers-abuse-tokens,
+moderation-chunks-cut) are kept out of exploration tuning. This
+verification tunes nothing, and equivalence has to cover them, so they
+are measured (`-held-out`).
+
+## Perf (`perf.sh`)
+
+- Production overhead per World call, against plain std
+  (`overlay/perf`, added to `dst/` by -overlay, public APIs only):
+  `w.Now`, `w.Sleep(0)`, `w.FS().OpenFile` (open+close), a buffered
+  `Chan` send+recv, `Mutex` Lock+Unlock; plus the library's own
+  `BenchmarkPingPong{Raw,Real}`. -count 6, medians.
+- Simulated steps per second, one seed at a time: raft's combined sweep
+  (40 seeds), pebble's W1 (20), rosedb's guided baseline (100).

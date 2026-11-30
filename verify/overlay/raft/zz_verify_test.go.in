@@ -1,0 +1,16 @@
+//go:build dstbugs
+
+package raft
+
+// Added by go-dst-kit's verify/ scripts through go test -overlay (never
+// committed to raft): VERIFY_CELL names a phase-3 cell ("vote-twice",
+// "fix-off:truncate-sets-last-log", "none") and becomes the switch list
+// TestDSTPhase3Sweep reads, via raft's own phase3Switches.
+
+import "os"
+
+func init() {
+	if c := os.Getenv("VERIFY_CELL"); c != "" {
+		os.Setenv("DSTSWITCHES", phase3Switches(c))
+	}
+}

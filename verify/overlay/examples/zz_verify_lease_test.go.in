@@ -1,0 +1,31 @@
+package lease_test
+
+// Added by go-dst-kit's verify/ scripts through go test -overlay (never
+// committed): TestVerifyPlant sweeps the example with the Bugs field named
+// by VERIFY_BUG on (none when empty), as dsttest.Run, so -dst.json records
+// every seed for dstbench. The options and harness are the example's own,
+// as its TestPlantedBugs uses them.
+
+import (
+	"os"
+	"reflect"
+	"testing"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/examples/lease"
+)
+
+func TestVerifyPlant(t *testing.T) {
+	var bugs lease.Bugs
+	name := os.Getenv("VERIFY_BUG")
+	if name != "" {
+		reflect.ValueOf(&bugs).Elem().FieldByName(name).SetBool(true) // panics on an unknown name
+	}
+	drift := realistic
+	if name == "NoDriftMargin" {
+		drift = exaggerated
+	}
+	o := optsFor(drift)
+	o.DeterminismChecks = -1
+	dsttest.Run(t, o, harness(bugs, drift))
+}

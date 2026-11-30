@@ -1,0 +1,17 @@
+{
+  "package": "./src/svc",
+  "tags": "dstbugs",
+  "env": "DSTBUG",
+  "baseline": ["TestDSTNoFaults", "TestDSTRedelivery", "TestDSTServiceFaults", "TestDSTCrashesMidRequest", "TestDSTEverything"],
+  "bugs": [
+    {"name": "webhook-not-idempotent", "tests": ["TestDSTRedelivery", "TestDSTEverything"], "note": "finding 1"},
+    {"name": "lost-update", "tests": ["TestDSTCrashesMidRequest", "TestDSTEverything"], "note": "finding 2"},
+    {"name": "issuance-retry-charged", "tests": ["TestDSTServiceFaults", "TestDSTEverything"], "note": "finding 3"},
+    {"name": "token-spent-after-answer", "tests": ["TestDSTServiceFaults"], "note": "finding 4 (1.7%: guided too)"},
+    {"name": "prompt-not-hashed", "tests": ["TestDSTNoFaults", "TestDSTEverything"], "note": "finding 5"},
+    {"name": "hash-covers-abuse-tokens", "tests": ["TestDSTServiceFaults"], "held_out": true, "note": "finding 6"},
+    {"name": "rotation-blind-write", "tests": ["TestDSTCrashesMidRequest"], "note": "finding 2, the abuse rotation alone"},
+    {"name": "provider-error-saved", "tests": ["TestDSTServiceFaults", "TestDSTEverything"], "note": "finding 9"},
+    {"name": "moderation-chunks-cut", "tests": ["TestDSTNoFaults"], "held_out": true, "note": "finding 10 (rare: guided too)"}
+  ]
+}

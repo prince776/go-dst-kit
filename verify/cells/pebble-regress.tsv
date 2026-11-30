@@ -1,0 +1,37 @@
+# test	package	DSTFIX with the fix on	DSTFIX with it off (a finding's test fails off, passes on; DST.md summary)
+TestOpenAfterFailedManifestSyncLosesNothing	.	open-trusts-unsynced-manifest	
+TestIngestAndExciseIsAtomicToReaders	.	excise-wait-for-publish	
+TestCheckpointAfterFailedOpen	.	checkpoint-empty-manifest	
+TestExciseKeepsReferencedValueSizeBelowValueSize	.	excise-blob-refs-within-original	
+TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize	.	excise-blob-refs-within-original	
+TestFailedFlushLeaksNoFile	.	syncing-close-always-closes	
+TestFailedCheckpointLeaksNoFile	.	checkpoint-options-close-on-error	
+TestFailedCheckpointMarkerLeaksNoFile	.	checkpoint-close-markers-on-error	
+TestZombieMemtablesNeverNegative	.	zombie-memtables-count-memtables	
+TestOpenErrorWaitsForCompactions	.	open-error-waits-for-background-work	
+TestExciseKeepsDataOnReadError	.	excise-bounds-check-iter-error	
+TestMarkerMoveKeepsAMarker	.	marker-durable-before-removing-old	
+TestMarkerRemoveObsoleteKeepsAMarker	.	marker-durable-before-removing-old	
+TestEFOSWaitHonorsContext	.	efos-wait-honors-context	
+TestCheckpointOfWALDirOpens	.	checkpoint-drops-wal-dir	
+TestFailedFailoverOpenLeaksNoFile	.	failover-init-closes-on-error	
+TestFailoverRecoversAfterBothDirsFail	.	failover-fail-stops-when-stuck	
+TestEFOSGetReportsValueError	.	efos-get-value-error	
+TestCompactionKeepsDataOnReadError	.	compaction-first-checks-error	
+TestCatalogWriteErrorWritesNoDuplicate	.	catalog-rotates-after-write-error	
+TestOpenDoesNotBuildOnAnUnsyncedManifest	.	open-writes-new-manifest	
+TestCheckpointCatalogSurvivesReopens	.	catalog-checkpoint-keeps-numbering	
+TestWALCorruptionInLastBlockIsReported	.	wal-corruption-scans-own-block	
+TestWALTornTailStillOpens	.	wal-corruption-scans-own-block	
+TestManifestCorruptionIsReported	.	manifest-corruption-checks-later-records	
+TestManifestTornTailStillOpens	.	manifest-corruption-checks-later-records	
+TestCompactionElidingSingleDeleteReturnsReadError	.	compaction-elision-returns-read-error	
+TestFailedOpenClosesFailoverWAL	.	open-error-closes-wal-writer	
+TestTableStatsFinishWithCorruptBlobFile	.	table-stats-skips-corrupt-blob	
+TestBlobRewriteOfCorruptFileIsReported	.	blob-rewrite-reports-failure	
+TestFailedCatalogLoadLeaksNoFile	.	catalog-open-closes-on-error	
+TestCheckpointUnderWALFailoverHoldsAPrefix	.	checkpoint-flush-wal-after-capture,checkpoint-lists-wal-after-sync	checkpoint-flush-wal-after-capture
+TestCloseWithFailedManifestCloseLeaksNoFile	.	version-set-close-closes-marker	
+TestCatalogMarkerErrorKeepsTheDBOpenable	.	catalog-keeps-file-on-marker-error	
+TestCatalogCheckpointMarkerErrorLeaksNoFile	.	catalog-checkpoint-closes-marker	
+TestRecordQueuePushKeepsItsEntry	./wal	record-queue-push-clears-first	

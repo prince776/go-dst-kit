@@ -1,0 +1,9 @@
+# Raw logs and per-seed records stay in the scratch results; summaries,
+# dstbench cells and metadata are committed.
+results/*/*/raw/*.txt
+results/*/*/raw/*.jsonl
+results/*/*/raw/*.json
+!results/*/*/raw/plants*.json
+results/*/*/raw/*.work
+results/*/*/raw/*.work.sum
+results/*/*/raw/*.test

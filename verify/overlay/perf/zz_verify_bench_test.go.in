@@ -1,0 +1,111 @@
+package dst_test
+
+// Added to go-dst-kit's dst package by verify/perf.sh through go test
+// -overlay (only on the verify/redesign branch, never in the library): the
+// production cost of World calls against plain std, through public APIs
+// only, so the same file builds at every stage of the redesign. Each pair
+// is Raw (std) and Real (realworld.New's World).
+
+import (
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var verifySink time.Time
+
+func BenchmarkVerifyNowRaw(b *testing.B) {
+	for range b.N {
+		verifySink = time.Now()
+	}
+}
+
+func BenchmarkVerifyNowReal(b *testing.B) {
+	w := realworld.New(realworld.Options{})
+	b.ResetTimer()
+	for range b.N {
+		verifySink = w.Now()
+	}
+}
+
+func BenchmarkVerifySleepRaw(b *testing.B) {
+	for range b.N {
+		time.Sleep(0)
+	}
+}
+
+func BenchmarkVerifySleepReal(b *testing.B) {
+	w := realworld.New(realworld.Options{})
+	b.ResetTimer()
+	for range b.N {
+		w.Sleep(0)
+	}
+}
+
+func BenchmarkVerifyOpenFileRaw(b *testing.B) {
+	dir := b.TempDir()
+	p := filepath.Join(dir, "f")
+	os.WriteFile(p, []byte("x"), 0o644)
+	b.ResetTimer()
+	for range b.N {
+		f, err := os.OpenFile(p, os.O_RDONLY, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		f.Close()
+	}
+}
+
+func BenchmarkVerifyOpenFileReal(b *testing.B) {
+	dir := b.TempDir()
+	os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
+	w := realworld.New(realworld.Options{Dir: dir})
+	fsys := w.FS()
+	b.ResetTimer()
+	for range b.N {
+		f, err := fsys.OpenFile("f", os.O_RDONLY, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		f.Close()
+	}
+}
+
+func BenchmarkVerifyChanRaw(b *testing.B) {
+	c := make(chan int, 1)
+	for i := range b.N {
+		c <- i
+		<-c
+	}
+}
+
+func BenchmarkVerifyChanReal(b *testing.B) {
+	w := realworld.New(realworld.Options{})
+	c := dst.MakeChan[int](w, 1)
+	b.ResetTimer()
+	for i := range b.N {
+		c.Send(i)
+		c.Recv()
+	}
+}
+
+func BenchmarkVerifyMutexRaw(b *testing.B) {
+	var m sync.Mutex
+	for range b.N {
+		m.Lock()
+		m.Unlock()
+	}
+}
+
+func BenchmarkVerifyMutexReal(b *testing.B) {
+	var m dst.Mutex
+	for range b.N {
+		m.Lock()
+		m.Unlock()
+	}
+}
