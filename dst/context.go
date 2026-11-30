@@ -73,7 +73,7 @@ func WithDeadlineCause(w *World, parent context.Context, deadline time.Time, cau
 func withDeadline(w *World, parent context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
 	c := newSimCtx(w, parent)
 	cancel := func() { c.cancel(context.Canceled, nil) }
-	if pd, ok := parent.Deadline(); ok && !pd.After(deadline) {
+	if pd, ok := parent.Deadline(); ok && w.local(pd) <= w.local(deadline) {
 		return c, cancel // the parent's earlier deadline cancels us
 	}
 	c.deadline, c.hasDeadline = deadline, true
@@ -81,7 +81,7 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 		c.cancel(context.DeadlineExceeded, cause)
 	} else if c.err == nil {
 		// The deadline is in this machine's local time.
-		c.timer = w.s.At(w.m.TrueAt(deadline.Sub(w.epoch)), func() { c.cancel(context.DeadlineExceeded, cause) })
+		c.timer = w.s.At(w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
 	}
 	return c, cancel
 }

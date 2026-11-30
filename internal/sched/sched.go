@@ -269,6 +269,71 @@ type Machine struct {
 	paused      bool
 	killed      bool // the last crash was a kill: the process died, the host didn't
 	down, pause []Span
+	// eras are the clock's wall eras (TagEras), each with the steps taken
+	// before it and its Location; nil: untagged, no steps.
+	eras []Era
+}
+
+// SatSub is a - b, saturating at the Durations' bounds as time.Time.Sub
+// does.
+func SatSub(a, b time.Duration) time.Duration {
+	d := a - b
+	switch {
+	case b > 0 && d > a:
+		return math.MinInt64
+	case b < 0 && d < a:
+		return math.MaxInt64
+	}
+	return d
+}
+
+// An Era is a stretch of a machine's wall clock between two steps: the
+// sum of the steps before it, and the Location its times carry (each
+// era's own pointer, named "UTC" at offset 0).
+type Era struct {
+	Steps time.Duration
+	Loc   *time.Location
+}
+
+// TagEras makes the machine's wall readings carry their era (in a run
+// where a fault may step clocks), from era 0 on: before it, its times are
+// in time.UTC and its clock can't be stepped.
+func (m *Machine) TagEras() {
+	if m.eras == nil {
+		m.eras = []Era{{0, time.FixedZone("UTC", 0)}}
+	}
+}
+
+// Step moves the machine's wall clock by d (an NTP step, a snapshot
+// restore), opening a new era; its local clock, which timers and
+// deadlines follow, doesn't move. False if the eras aren't tagged.
+func (m *Machine) Step(d time.Duration) bool {
+	if m.eras == nil {
+		return false
+	}
+	m.eras = append(m.eras, Era{m.eras[len(m.eras)-1].Steps + d, time.FixedZone("UTC", 0)})
+	return true
+}
+
+// Era is the clock's current era (the zero Era when untagged).
+func (m *Machine) Era() Era {
+	if m.eras == nil {
+		return Era{}
+	}
+	return m.eras[len(m.eras)-1]
+}
+
+// StepsOf is the sum of the steps behind a wall reading of this clock in
+// loc: its era's, or, for a Location of none of its eras (a time stripped
+// by UTC or In, parsed, or another machine's), the current era's, which
+// is wall arithmetic, as Go does for a time without a monotonic reading.
+func (m *Machine) StepsOf(loc *time.Location) time.Duration {
+	for i := len(m.eras) - 1; i >= 0; i-- {
+		if m.eras[i].Loc == loc {
+			return m.eras[i].Steps
+		}
+	}
+	return m.Era().Steps
 }
 
 // Span is a stretch of true time; Open while it lasts (To is then 0).

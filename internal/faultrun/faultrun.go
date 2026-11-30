@@ -102,6 +102,17 @@ func (r *Run) On(name string) fault.Injector {
 	return nil
 }
 
+// StepsClocks reports whether a fault on this run may step clocks
+// (fault.ClockStepper).
+func (r *Run) StepsClocks() bool {
+	for _, e := range r.Entries {
+		if cs, ok := e.Inj.(fault.ClockStepper); ok && cs.StepsClocks() {
+			return true
+		}
+	}
+	return false
+}
+
 // Fired tells Fire of a per-call firing.
 func (r *Run) Fired(c *Call) {
 	if r.Fire != nil {

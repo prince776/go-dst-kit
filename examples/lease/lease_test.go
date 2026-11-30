@@ -145,20 +145,25 @@ func TestLease(t *testing.T) {
 // stale holder's write getting into the store.
 func TestPlantedBugs(t *testing.T) {
 	for name, c := range map[string]struct {
-		bugs  lease.Bugs
-		drift float64 // the bound that exposes it
+		bugs   lease.Bugs
+		drift  float64  // the bound that exposes it
+		faults []string // beyond optsFor's
 	}{
-		"ClockFromReply": {lease.Bugs{ClockFromReply: true}, realistic},
-		"NoStepDown":     {lease.Bugs{NoStepDown: true}, realistic},
-		"ServerForgets":  {lease.Bugs{ServerForgets: true}, realistic},
-		"NoDriftMargin":  {lease.Bugs{NoDriftMargin: true}, exaggerated},
-		"AbsoluteExpiry": {lease.Bugs{AbsoluteExpiry: true}, realistic},
-		"NoFencing":      {lease.Bugs{NoFencing: true}, realistic},
-		"HolderGrace":    {lease.Bugs{HolderGrace: true}, realistic},
+		"ClockFromReply": {lease.Bugs{ClockFromReply: true}, realistic, nil},
+		"NoStepDown":     {lease.Bugs{NoStepDown: true}, realistic, nil},
+		"ServerForgets":  {lease.Bugs{ServerForgets: true}, realistic, nil},
+		"NoDriftMargin":  {lease.Bugs{NoDriftMargin: true}, exaggerated, nil},
+		"AbsoluteExpiry": {lease.Bugs{AbsoluteExpiry: true}, realistic, nil},
+		"NoFencing":      {lease.Bugs{NoFencing: true}, realistic, nil},
+		"HolderGrace":    {lease.Bugs{HolderGrace: true}, realistic, nil},
+		// clock.step: the server's wall clock steps forward while a lease
+		// runs, mid-run.
+		"WallClockLease": {lease.Bugs{WallClockLease: true}, realistic, []string{"clock.step"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := optsFor(c.drift)
 			o.DeterminismChecks = -1
+			o.Faults = o.Faults.Enable(c.faults...)
 			if name == "ClockFromReply" {
 				o.Seeds = 1000 // caught in about 1% of seeds: 300 miss it 5% of the time
 			}
@@ -171,6 +176,24 @@ func TestPlantedBugs(t *testing.T) {
 			}
 			t.Logf("caught at seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 		})
+	}
+}
+
+// Correct clients and server under clock steps too: they measure with
+// w.Since and w.Until, which a step doesn't move.
+func TestLeaseClockSteps(t *testing.T) {
+	o := optsFor(realistic)
+	o.Faults = o.Faults.Enable("clock.step")
+	dsttest.Run(t, o, harness(lease.Bugs{}, realistic))
+}
+
+// A wall-clock lease table is right until the clock steps: without
+// clock.step the plant passes.
+func TestWallClockLeaseNeedsSteps(t *testing.T) {
+	o := optsFor(realistic)
+	o.DeterminismChecks = -1
+	if rep := dsttest.Sweep(o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
+		t.Fatalf("WallClockLease failed without clock steps: %v", rep.Failed[0].Err)
 	}
 }
 

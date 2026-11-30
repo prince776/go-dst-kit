@@ -13,6 +13,7 @@
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
+//	clock.step                                                (not in dsttest.AllFaults)
 //	points.latency                                            (fault points' latency alone)
 //
 // A device honours the per-call and property faults it asks about
@@ -105,6 +106,23 @@ var HostSlow fault.Fault = &rhythm[fault.Host]{
 // Each event is power loss or kills, half and half; one that wouldn't
 // finish within the fault phase is skipped.
 var HostMassRestart fault.Fault = massRestart{massKills}
+
+// ---- clocks ----
+
+// ClockStep steps a host's wall clock, forward or back (an NTP step, a VM
+// restored from a snapshot): w.Now jumps, while timers, deadlines and
+// w.Since and w.Until, on the local clock, don't (not in
+// dsttest.AllFaults).
+var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),
+	fault.AnyHost(),
+	func(h fault.Host, inj *fault.Injection) fault.Undo {
+		d := inj.Size()
+		if inj.Rand().IntN(2) == 0 {
+			d = -d
+		}
+		h.Clock().Step(d)
+		return fault.Undo{} // a stepped clock stays stepped
+	}, fault.Size(100*time.Millisecond, 10*time.Second), fault.StepsClocks())
 
 // ---- links ----
 
@@ -243,7 +261,7 @@ func All() []fault.Fault {
 		DiskDirsUnordered, DiskSlow,
 		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
 		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency,
+		PointsLatency, ClockStep,
 	}
 }
 

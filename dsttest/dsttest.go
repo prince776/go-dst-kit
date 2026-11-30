@@ -550,6 +550,7 @@ type Harness struct {
 	injections []injection
 	svcSpans   map[string][]svcSpan
 	lossAsked  bool                       // a fault asked Losable with no OnLoss
+	stepAsked  bool                       // a fault stepped a clock with none declaring StepsClocks
 	svcDown    map[string]bool            // services in an outage
 	hit        map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
 	spared     map[string]bool            // NeverCrash machines, by name (for their disks)

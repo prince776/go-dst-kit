@@ -113,6 +113,11 @@ type Machine interface {
 	// reads local. Deadlines set by code on the machine are in its clock.
 	LocalNow() time.Duration
 	TrueAt(local time.Duration) time.Duration
+	// StepsOf is the sum of the clock steps behind a wall time of the
+	// machine's clock, by its Location: what to take off a deadline the
+	// machine's code set (from its World's Now) for its local clock. For a
+	// Location of none of its eras (a parsed time), the current era's.
+	StepsOf(loc *time.Location) time.Duration
 }
 
 // Waiter is a wait queue the scheduler knows: a goroutine parked on it

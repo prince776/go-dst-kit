@@ -210,6 +210,7 @@ func (m Machine) Killed() bool                             { return m.M.Killed()
 func (m Machine) Incarnation() int                         { return m.M.Incarnation }
 func (m Machine) LocalNow() time.Duration                  { return m.M.LocalNow() }
 func (m Machine) TrueAt(local time.Duration) time.Duration { return m.M.TrueAt(local) }
+func (m Machine) StepsOf(loc *time.Location) time.Duration { return m.M.StepsOf(loc) }
 
 // Kind is how m went down, for a crash hook.
 func Kind(m *sched.Machine) device.CrashKind {

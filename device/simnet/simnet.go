@@ -86,6 +86,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -214,12 +215,26 @@ type Host struct {
 	nextPort  int
 }
 
-// now is the host machine's local time: deadlines set by code on it are
-// in that clock.
-func (h *Host) now() time.Time { return h.n.epoch.Add(h.m.LocalNow()) }
+// local is the host's local clock reading a deadline its code set (a wall
+// time of its clock) stands for: deadlines follow the local clock, which
+// a step of the wall clock doesn't move.
+func (h *Host) local(deadline time.Time) time.Duration {
+	d, s := deadline.Sub(h.n.epoch), h.m.StepsOf(deadline.Location())
+	r := d - s
+	switch { // saturating, as Sub does
+	case s > 0 && r > d:
+		return math.MinInt64
+	case s < 0 && r < d:
+		return math.MaxInt64
+	}
+	return r
+}
+
+// passed reports whether the host's clock has reached deadline.
+func (h *Host) passed(deadline time.Time) bool { return h.m.LocalNow() >= h.local(deadline) }
 
 // trueAt is the true time at which the host's clock reaches deadline.
-func (h *Host) trueAt(deadline time.Time) time.Duration { return h.m.TrueAt(deadline.Sub(h.n.epoch)) }
+func (h *Host) trueAt(deadline time.Time) time.Duration { return h.m.TrueAt(h.local(deadline)) }
 
 // Attach connects machine m to the network under its name; the dst.Net
 // it returns is a *Host.
@@ -779,7 +794,7 @@ func (e *endpoint) opErr(op string, err error) error {
 func (e *endpoint) wait(deadline time.Time, why string) bool {
 	s := e.n.env
 	if !deadline.IsZero() {
-		if !e.h.now().Before(deadline) {
+		if e.h.passed(deadline) {
 			return true
 		}
 		gen := e.deadlineGen
@@ -790,7 +805,7 @@ func (e *endpoint) wait(deadline time.Time, why string) bool {
 		})
 		e.w.Park(why)
 		t.Stop()
-		return !e.h.now().Before(deadline)
+		return e.h.passed(deadline)
 	}
 	e.w.Park(why)
 	return false
@@ -827,7 +842,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		return 0, e.opErr("write", net.ErrClosed)
 	case e.err != nil:
 		return 0, e.opErr("write", e.err)
-	case !e.wdl.IsZero() && !e.h.now().Before(e.wdl):
+	case !e.wdl.IsZero() && e.h.passed(e.wdl):
 		return 0, e.opErr("write", os.ErrDeadlineExceeded)
 	}
 	if len(p) == 0 {

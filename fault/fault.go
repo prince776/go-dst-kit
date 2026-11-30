@@ -120,6 +120,14 @@ type SettingsReporter interface {
 	Settings() RunSettings
 }
 
+// ClockStepper is an Injector that may step hosts' clocks (Clock.Step):
+// in a run it is on, the runner tags every machine's times by era, which
+// a step needs (a Step in a run with none on fails the run). A
+// declaration says so with StepsClocks.
+type ClockStepper interface {
+	StepsClocks() bool
+}
+
 // Triggered is an Injector fired by events rather than by Wait: the runner
 // calls Choose and Inject just after each Event in the fault phase.
 type Triggered interface {

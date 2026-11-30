@@ -1,7 +1,13 @@
 // Package dst is a stub of the real one, for the analyzer's tests.
 package dst
 
+import "time"
+
 type World struct{}
+
+func (w *World) Now() time.Time                  { return time.Time{} }
+func (w *World) Since(t time.Time) time.Duration { return 0 }
+func (w *World) Until(t time.Time) time.Duration { return 0 }
 
 func Current() *World { return nil }
 

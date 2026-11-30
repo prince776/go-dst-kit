@@ -21,6 +21,7 @@ type params struct {
 	hasOff           bool
 	capMax           time.Duration // 0: no cap
 	avoidSpared      bool
+	stepsClocks      bool
 }
 
 type paramFunc func(p *params)
@@ -153,6 +154,12 @@ func OffShare(share float64) Param {
 // would inject in its own calls. A fault without it (a torn write at a
 // crash) still applies there.
 func AvoidsSpared() Param { return paramFunc(func(p *params) { p.avoidSpared = true }) }
+
+// StepsClocks says a scheduled fault may step hosts' clocks (Clock.Step):
+// in a run it is on, every machine's times carry their era, so that Since,
+// Until and deadlines stay on the local clock across a step
+// (ClockStepper).
+func StepsClocks() Param { return paramFunc(func(p *params) { p.stepsClocks = true }) }
 
 func capParam(max time.Duration) Param {
 	return paramFunc(func(p *params) {
@@ -351,6 +358,8 @@ func (s *scheduledRun) Inject(on []Target, r *rand.Rand) Undo {
 	}
 	return joinUndos(undos)
 }
+
+func (s *scheduledRun) StepsClocks() bool { return s.rp.stepsClocks }
 
 func (s *scheduledRun) Settings() RunSettings {
 	return RunSettings{Every: s.sched.mean, Lasting: s.rp.lastRun, Size: s.rp.sizeRun, Level: s.rp.level}

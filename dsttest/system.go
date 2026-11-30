@@ -216,12 +216,26 @@ func (p procT) Restart() {
 	}
 }
 
-// clockT is a machine's clock as a fault.Clock. Stepping it is
-// clock.step's (a later version): a no-op for now.
+// clockT is a machine's clock as a fault.Clock.
 type clockT struct{ m *Machine }
 
-func (c clockT) Step(d time.Duration)  {}
-func (c clockT) Steps() time.Duration  { return 0 }
+// Step moves the machine's wall clock (w.Now) by d, its local clock
+// staying put; a run whose faults don't declare fault.StepsClocks fails,
+// once: its times carry no era, so Since couldn't stay monotonic.
+func (c clockT) Step(d time.Duration) {
+	m := c.m
+	if !m.m.M.Step(d) {
+		if !m.h.stepAsked {
+			m.h.stepAsked = true
+			m.h.Fail(errors.New("dsttest: a fault stepped a clock, but no fault on in this run declares fault.StepsClocks"))
+		}
+		return
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: step the clock of %s by %v", m.Name(), d)
+}
+
+func (c clockT) Steps() time.Duration  { return c.m.m.M.Era().Steps }
 func (c clockT) Offset() time.Duration { o, _ := c.m.Clock(); return o }
 func (c clockT) Rate() float64         { _, r := c.m.Clock(); return r }
 

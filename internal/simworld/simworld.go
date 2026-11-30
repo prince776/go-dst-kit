@@ -201,6 +201,9 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	}
 	sm := s.S.NewMachine(name)
 	sm.SetClock(opts.Clock)
+	if s.Faults.StepsClocks() {
+		sm.TagEras() // a fault may step its clock
+	}
 	if c := sm.Clock(); c != (sched.Clock{Rate: 1}) {
 		s.S.Logf("machine %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
 	}

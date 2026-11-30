@@ -45,3 +45,14 @@ func TestSharedPrimitive(t *testing.T) {
 func TestPooledWorldValue(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "pooled")
 }
+
+// Verifies: [flags-now-sub], [respects-ok]
+// Fails if: Sub, Before, After, Compare or Equal goes unreported with a
+// World's Now as either operand (the call, a variable only set from it,
+// Now().Add, in parentheses), or one is reported on Since and Until,
+// times with no World's Now in them, a variable set from something else
+// too, a method that compares nothing (Round, Unix), or a line excused
+// with //dst:ok.
+func TestNowSub(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "nowsub")
+}

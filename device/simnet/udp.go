@@ -127,7 +127,7 @@ func (pc *packetConn) wait(deadline time.Time, why string) bool {
 		pc.w.Park(why)
 		return false
 	}
-	if !pc.h.now().Before(deadline) {
+	if pc.h.passed(deadline) {
 		return true
 	}
 	gen := pc.deadlineGen
@@ -138,7 +138,7 @@ func (pc *packetConn) wait(deadline time.Time, why string) bool {
 	})
 	pc.w.Park(why)
 	t.Stop()
-	return !pc.h.now().Before(deadline)
+	return pc.h.passed(deadline)
 }
 
 // WriteTo is net.PacketConn.WriteTo. It never blocks: the datagram is
@@ -149,7 +149,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 	switch {
 	case pc.closed:
 		return 0, pc.opErr("write", net.ErrClosed)
-	case !pc.wdl.IsZero() && !pc.h.now().Before(pc.wdl):
+	case !pc.wdl.IsZero() && pc.h.passed(pc.wdl):
 		return 0, pc.opErr("write", os.ErrDeadlineExceeded)
 	case len(p) > maxUDP:
 		return 0, pc.opErr("write", syscall.EMSGSIZE)
