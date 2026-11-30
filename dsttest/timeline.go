@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"cmp"
+	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"slices"
 	"strings"
@@ -174,7 +175,7 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Paused, m.Name(), device.Span(sp))
 		}
 		for i, d := range m.m.Disks {
-			sr, ok := d.(device.TimelineReporter)
+			sr, ok := dst.As[device.TimelineReporter](d)
 			if !ok {
 				continue
 			}
@@ -202,7 +203,7 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Cut, k[0]+">"+k[1], sp)
 		}
 	}
-	if sr, ok := h.sim.Net.(device.TimelineReporter); ok {
+	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
 		for _, sp := range sr.Timeline() {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)

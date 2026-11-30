@@ -253,11 +253,13 @@ var (
 // faults stop.
 var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Second),
 	fault.Devices[device.Filler]("").Where(func(d fault.Device) bool {
-		f, ok := d.Value().(interface{ Full() bool })
+		f, ok := fault.As[interface{ Full() bool }](d.Value())
 		return !d.Host().Spared() && !(ok && f.Full())
 	}),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		d.Value().(device.Filler).Fill()
+		if f, ok := fault.As[device.Filler](d.Value()); ok {
+			f.Fill()
+		}
 		return fault.Undo{}
 	})
 
@@ -269,7 +271,8 @@ var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Seco
 var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.Every(time.Second, time.Second),
 	fault.DevicesAtRest[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		if c, ok := d.Value().(device.Corrupter).Corrupt(); ok {
+		cr, _ := fault.As[device.Corrupter](d.Value()) // the chooser's: one it found
+		if c, ok := cr.Corrupt(); ok {
 			inj.Report(c)
 		}
 		return fault.Undo{}
@@ -283,7 +286,9 @@ var DiskStall fault.Fault = &rhythm[fault.Device]{
 	name: "disk.stall", phaseEvery: [2]float64{0.25, 1}, off: 0.5, allShare: 1.0 / 3,
 	where: fault.Devices[device.Staller]("").Some(fault.Chance(0, 1)),
 	act: func(d fault.Device, l time.Duration) fault.Undo {
-		d.Value().(device.Staller).Stall(l)
+		if s, ok := fault.As[device.Staller](d.Value()); ok {
+			s.Stall(l)
+		}
 		return fault.Undo{}
 	},
 	stall: true,

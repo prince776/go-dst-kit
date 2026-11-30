@@ -161,6 +161,11 @@
 //   - [io-error-does-nothing] A Write or Read that fails with an injected
 //     EIO transfers no bytes and moves no offset (an O_SYNC write whose
 //     Sync fails is [o-sync]'s).
+//   - [capabilities] dst.Fdatasync is Sync (its faults included);
+//     Preallocate past what a full disk holds fails with ENOSPC and
+//     otherwise changes nothing; FreeSpace is what a full disk still
+//     takes (else a terabyte less what it holds); MmapRead gives the
+//     contents when called, later writes not showing.
 //   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is
 //     a write and then a Sync of the file: once it returns, what it
 //     wrote survives every crash; a power loss can land inside it, after

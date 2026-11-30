@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"errors"
+	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"path"
 	"slices"
@@ -455,7 +456,7 @@ func (h *Harness) unblock(from, to string) {
 		return
 	}
 	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
-	if u, ok := h.sim.Net.(device.Unblocker); ok {
+	if u, ok := dst.As[device.Unblocker](h.sim.Net); ok {
 		u.Unblock(from, to)
 		return
 	}
@@ -471,17 +472,11 @@ func (h *Harness) unblock(from, to string) {
 // killed, lost or frozen.
 func (m *Host) down() bool { return m.Dead() || m.lost || m.Paused() || m.terminating() }
 
-// terminating reports whether a process of the host has been sent
-// SIGTERM and hasn't exited yet, or (a sidecar) is down or paused: MaxDown
-// counts the host as down.
-func (m *Host) terminating() bool {
-	for _, p := range m.procs {
-		if p.terminating() || p.Dead() || p.Paused() {
-			return true
-		}
-	}
-	return false
-}
+// terminating reports whether the host's main process has been sent
+// SIGTERM and hasn't exited yet (it goes down at its exit or grace:
+// MaxDown counts the host as down). Another process's state never
+// counts: a killed sidecar leaves its host up.
+func (m *Host) terminating() bool { return m.procs[0].terminating() }
 
 // mayGoDown reports whether MaxDown lets m go down now: it is down
 // already, or fewer than MaxDown machines are.

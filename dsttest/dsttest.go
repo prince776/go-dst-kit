@@ -45,7 +45,13 @@
 //     kernel closes them, while the others carry on; a restart runs it
 //     again; pausing one pauses it alone; a power loss ends them all and
 //     the host's restart boots them all. Its processes reach each other
-//     over loopback, which no link fault cuts.
+//     over loopback, which no link fault cuts. For MaxDown a host is down
+//     when its main process isn't running (dead or terminating), or it is
+//     frozen or lost; another process's death or pause doesn't count.
+//   - [wrapper-keeps-capabilities] A disk wrapped by a type that has only
+//     device.Disk's methods and an Unwrap keeps what the disk can do: the
+//     dst helpers (LockFile) and the faults that need a capability
+//     (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
 //   - [terminate-exits] Under process.terminate, a process whose
 //     dst.NotifyContext takes SIGTERM goes down (as after a kill) when its
 //     last goroutine returns, or when the grace period has passed on its
@@ -956,7 +962,7 @@ func (m *Host) Lost() bool { return m.lost }
 func (m *Host) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
-		if ol, ok := d.(device.OpenFileLister); ok {
+		if ol, ok := dst.As[device.OpenFileLister](d); ok {
 			names = append(names, ol.OpenFiles()...)
 		}
 	}
@@ -1320,7 +1326,7 @@ type LinkInfo struct {
 // Link reports how the link from one machine to another behaves.
 // A network without a device.LinkReporter has links that add nothing.
 func (h *Harness) Link(from, to string) LinkInfo {
-	lr, ok := h.sim.Net.(device.LinkReporter)
+	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
 	if !ok {
 		return LinkInfo{}
 	}
@@ -1649,12 +1655,12 @@ func nilWorldWarnings(rep Report) []string {
 // (device.Describer).
 func (h *Harness) describe() []string {
 	var out []string
-	if d, ok := h.sim.Net.(device.Describer); ok {
+	if d, ok := dst.As[device.Describer](h.sim.Net); ok {
 		out = append(out, "network: "+d.Describe())
 	}
 	for _, m := range h.machines {
 		for i, disk := range m.m.Disks {
-			if d, ok := disk.(device.Describer); ok {
+			if d, ok := dst.As[device.Describer](disk); ok {
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
 			}
 		}

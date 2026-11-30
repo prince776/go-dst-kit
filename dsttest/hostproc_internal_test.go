@@ -156,3 +156,43 @@ func TestHostAndProcess(t *testing.T) {
 		t.Fatalf("reached the end: %v\n%s", reached, strings.Join(fails, "\n"))
 	}
 }
+
+// Verifies: [host-and-process]
+// Fails if: under MaxDown(1), a host whose sidecar alone is dead (or
+// paused) counts as down, refusing a power loss of another host; or (the
+// negative) one whose main process is dead doesn't.
+func TestSidecarDoesntCountDown(t *testing.T) {
+	var got []string
+	reached := false
+	res := runSeed(1, Options{Faults: fault.Mix{}.Limit(fault.MaxDown(1)), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+		idle := func(w *dst.World) { w.Sleep(time.Hour) }
+		a, b := h.Host("a", idle), h.Host("b", idle)
+		side := h.Process(a, "side", idle)
+		h.Go(func(w *dst.World) {
+			w.Sleep(10 * time.Millisecond)
+			side.Kill()
+			if !(hostT{b}).PowerOff() {
+				got = append(got, "a killed sidecar on a refused powering off b")
+			}
+			(hostT{b}).PowerOn()
+			side.Restart()
+			side.Pause()
+			if !(hostT{b}).PowerOff() {
+				got = append(got, "a paused sidecar on a refused powering off b")
+			}
+			(hostT{b}).PowerOn()
+			side.Resume()
+			a.Kill()
+			if (hostT{b}).PowerOff() {
+				got = append(got, "a's main process dead, b's power loss was allowed under MaxDown(1)")
+			}
+			reached = true
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if len(got) > 0 || !reached {
+		t.Fatalf("reached the end: %v\n%s", reached, strings.Join(got, "\n"))
+	}
+}

@@ -48,7 +48,7 @@ type TempMaker interface {
 // Chmod is os.Chmod on fsys. A filesystem that isn't a Chmoder returns
 // errors.ErrUnsupported.
 func Chmod(fsys FS, name string, mode fs.FileMode) error {
-	if c, ok := fsys.(Chmoder); ok {
+	if c, ok := As[Chmoder](fsys); ok {
 		return c.Chmod(name, mode)
 	}
 	return &fs.PathError{Op: "chmod", Path: name, Err: errors.ErrUnsupported}
@@ -57,7 +57,7 @@ func Chmod(fsys FS, name string, mode fs.FileMode) error {
 // Chtimes is os.Chtimes on fsys. A filesystem that isn't a Chtimeser
 // returns errors.ErrUnsupported.
 func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
-	if c, ok := fsys.(Chtimeser); ok {
+	if c, ok := As[Chtimeser](fsys); ok {
 		return c.Chtimes(name, atime, mtime)
 	}
 	return &fs.PathError{Op: "chtimes", Path: name, Err: errors.ErrUnsupported}
@@ -66,7 +66,7 @@ func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
 // Truncate is os.Truncate on fsys. A filesystem that isn't a Truncater
 // returns errors.ErrUnsupported.
 func Truncate(fsys FS, name string, size int64) error {
-	if t, ok := fsys.(Truncater); ok {
+	if t, ok := As[Truncater](fsys); ok {
 		return t.Truncate(name, size)
 	}
 	return &fs.PathError{Op: "truncate", Path: name, Err: errors.ErrUnsupported}
@@ -75,7 +75,7 @@ func Truncate(fsys FS, name string, size int64) error {
 // MkdirTemp is os.MkdirTemp on fsys. A filesystem that isn't a TempMaker
 // returns errors.ErrUnsupported.
 func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
-	if t, ok := fsys.(TempMaker); ok {
+	if t, ok := As[TempMaker](fsys); ok {
 		return t.MkdirTemp(dir, pattern)
 	}
 	return "", &fs.PathError{Op: "mkdirtemp", Path: pattern, Err: errors.ErrUnsupported}
@@ -84,7 +84,7 @@ func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
 // CreateTemp is os.CreateTemp on fsys. A filesystem that isn't a
 // TempMaker returns errors.ErrUnsupported.
 func CreateTemp(fsys FS, dir, pattern string) (File, error) {
-	if t, ok := fsys.(TempMaker); ok {
+	if t, ok := As[TempMaker](fsys); ok {
 		return t.CreateTemp(dir, pattern)
 	}
 	return nil, &fs.PathError{Op: "createtemp", Path: pattern, Err: errors.ErrUnsupported}
@@ -93,7 +93,7 @@ func CreateTemp(fsys FS, dir, pattern string) (File, error) {
 // FileChmod is (*os.File).Chmod on f. A File without a Chmod method
 // returns errors.ErrUnsupported.
 func FileChmod(f File, mode fs.FileMode) error {
-	if c, ok := f.(interface{ Chmod(fs.FileMode) error }); ok {
+	if c, ok := As[interface{ Chmod(fs.FileMode) error }](f); ok {
 		return c.Chmod(mode)
 	}
 	return &fs.PathError{Op: "chmod", Path: f.Name(), Err: errors.ErrUnsupported}
@@ -102,7 +102,7 @@ func FileChmod(f File, mode fs.FileMode) error {
 // Readdirnames is (*os.File).Readdirnames on f: f's own when it has one,
 // else the names of f.ReadDir(n).
 func Readdirnames(f File, n int) ([]string, error) {
-	if r, ok := f.(interface{ Readdirnames(int) ([]string, error) }); ok {
+	if r, ok := As[interface{ Readdirnames(int) ([]string, error) }](f); ok {
 		return r.Readdirnames(n)
 	}
 	ents, err := f.ReadDir(n)
@@ -117,9 +117,9 @@ func Readdirnames(f File, n int) ([]string, error) {
 // FileInfos of f.ReadDir(n) (an entry removed in between is skipped, as
 // os does).
 func Readdir(f File, n int) ([]fs.FileInfo, error) {
-	if r, ok := f.(interface {
+	if r, ok := As[interface {
 		Readdir(int) ([]fs.FileInfo, error)
-	}); ok {
+	}](f); ok {
 		return r.Readdir(n)
 	}
 	ents, err := f.ReadDir(n)
@@ -143,9 +143,9 @@ func Readdir(f File, n int) ([]fs.FileInfo, error) {
 // with a WalkDir method (the real World's), else its algorithm over
 // fsys's Stat and ReadDir.
 func WalkDir(fsys FS, root string, fn fs.WalkDirFunc) error {
-	if w, ok := fsys.(interface {
+	if w, ok := As[interface {
 		WalkDir(string, fs.WalkDirFunc) error
-	}); ok {
+	}](fsys); ok {
 		return w.WalkDir(root, fn)
 	}
 	info, err := fsys.Stat(root)
@@ -192,9 +192,9 @@ func walkDir(fsys FS, path string, d fs.DirEntry, fn fs.WalkDirFunc) error {
 // Walk method (the real World's), else its algorithm over fsys's Stat
 // and ReadDir.
 func Walk(fsys FS, root string, fn filepath.WalkFunc) error {
-	if w, ok := fsys.(interface {
+	if w, ok := As[interface {
 		Walk(string, filepath.WalkFunc) error
-	}); ok {
+	}](fsys); ok {
 		return w.Walk(root, fn)
 	}
 	info, err := fsys.Stat(root)
@@ -242,9 +242,9 @@ func walk(fsys FS, path string, info fs.FileInfo, fn filepath.WalkFunc) error {
 // Glob method (the real World's), else its algorithm over fsys's Stat
 // and ReadDir.
 func Glob(fsys FS, pattern string) ([]string, error) {
-	if g, ok := fsys.(interface {
+	if g, ok := As[interface {
 		Glob(string) ([]string, error)
-	}); ok {
+	}](fsys); ok {
 		return g.Glob(pattern)
 	}
 	return globWithLimit(fsys, pattern, 0)
@@ -325,7 +325,7 @@ func hasMeta(path string) bool {
 // itself in production; otherwise names are checked as os.DirFS checks
 // them (fs.ValidPath) and opened under dir.
 func DirFS(fsys FS, dir string) fs.FS {
-	if d, ok := fsys.(interface{ DirFS(string) fs.FS }); ok {
+	if d, ok := As[interface{ DirFS(string) fs.FS }](fsys); ok {
 		return d.DirFS(dir)
 	}
 	return dirFS{fsys, dir}

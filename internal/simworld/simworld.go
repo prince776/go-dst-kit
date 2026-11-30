@@ -394,7 +394,7 @@ func (m *Machine) PowerOn() []*Process {
 		m.boots++
 		s.Restart(m.Dev)
 		for _, d := range m.Disks {
-			if r, ok := d.(sim.Restarter); ok {
+			if r, ok := dst.As[sim.Restarter](d); ok {
 				r.Restart()
 			}
 		}

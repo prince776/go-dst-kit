@@ -297,7 +297,26 @@ func AnyService() Chooser[Host] {
 	}}
 }
 
-// Devices is the devices whose Value is a T, on hosts that are up and not
+// As reports whether v, or what it wraps, is a T, and returns the first
+// T along v's Unwrap() any chain: a wrapper of a device keeps what the
+// device can do. It is dst.As for components (which also follows
+// Unwrap() dst.FS and dst.File), in a package that imports only std.
+func As[T any](v any) (T, bool) {
+	for range 64 { // a cycle can't hang it
+		if t, ok := v.(T); ok {
+			return t, true
+		}
+		u, ok := v.(interface{ Unwrap() any })
+		if !ok {
+			break
+		}
+		v = u.Unwrap()
+	}
+	var zero T
+	return zero, false
+}
+
+// Devices is the devices whose Value (or what it wraps: As) is a T, on hosts that are up and not
 // lost, named name ("" any; a device's name is the part after its host's,
 // "disk" or "disk@/wal"). A fault on data at rest, which a powered-off
 // host's disk suffers too, chooses with DevicesAtRest.
@@ -317,7 +336,7 @@ func devices[T any](name string, down bool) Chooser[Device] {
 	return Chooser[Device]{label: label, from: func(sys System) []Device {
 		var out []Device
 		for _, d := range sys.Devices() {
-			if _, ok := d.Value().(T); !ok || (!down && !d.Host().Up()) || d.Host().Lost() {
+			if _, ok := As[T](d.Value()); !ok || (!down && !d.Host().Up()) || d.Host().Lost() {
 				continue
 			}
 			if name != "" && strings.TrimPrefix(d.Name(), d.Host().Name()+"/") != name {
