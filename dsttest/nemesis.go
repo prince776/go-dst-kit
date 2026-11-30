@@ -42,7 +42,7 @@ func (h *Harness) nemesis(w *dst.World) {
 	h.faultStart = s.Now()
 	phase := h.opts.FaultPhase
 	elapsed := func() time.Duration { return s.Now() - h.faultStart }
-	sys := system{h}
+	sys := system{h: h}
 	var turns []nemTurn
 	ord := 0
 	plan := func(t nemTurn) {
@@ -88,15 +88,16 @@ func (h *Harness) nemesis(w *dst.World) {
 	// inject does one injection of f, from stream r, on what Choose picks;
 	// a dropped one still chooses (its draws are made) but injects
 	// nothing. It reports whether anything was injected.
-	inject := func(f *nemFault, r *rand.Rand, drop bool, class string) bool {
+	injectIn := func(sys system, f *nemFault, r *rand.Rand, drop bool, class string) bool {
 		on := f.inj.Choose(sys, r)
 		if drop || len(on) == 0 {
 			return false
 		}
 		c := cause{fault: f.name, n: h.faultsFired}
+		prevCause := h.cause // a boot inside an Undo: its cause resumes after
 		h.acted, h.refused, h.refusedBy, h.cause = false, false, "", &c
 		u := f.inj.Inject(on, r)
-		h.cause = nil
+		h.cause = prevCause
 		if h.refused && !h.acted {
 			if h.refusedBy != "" {
 				h.Logf("nemesis: %s: skipped (%s)", f.name, h.refusedBy)
@@ -121,6 +122,9 @@ func (h *Harness) nemesis(w *dst.World) {
 		undo(c, u)
 		return true
 	}
+	inject := func(f *nemFault, r *rand.Rand, drop bool, class string) bool {
+		return injectIn(sys, f, r, drop, class)
+	}
 	stream := func(f *nemFault) *rand.Rand {
 		f.turns++
 		return rand.New(rand.NewPCG(f.loop.Uint64(), f.turns))
@@ -143,11 +147,21 @@ func (h *Harness) nemesis(w *dst.World) {
 			plan(nemTurn{at: d, sf: f})
 		}
 	}
-	// A triggered fault's event (a boot, a marker) wakes the nemesis,
-	// which injects it at once.
+	// A triggered fault's event (a marker) wakes the nemesis, which
+	// injects it at once. A boot injects its AtBoot faults then and there,
+	// in the restart, before the machine's own code runs, on that machine
+	// alone ([boot-faults-first]).
 	me := s.Current()
 	h.nemTask = me
-	defer func() { h.nemTask = nil }()
+	h.bootInject = func(m *Machine) {
+		for _, t := range h.triggers {
+			if t.ev.Boot {
+				_, drop := number(t.f.name)
+				injectIn(system{h: h, only: m}, t.f, stream(t.f), drop, t.f.name)
+			}
+		}
+	}
+	defer func() { h.nemTask, h.bootInject = nil, nil }()
 	// A strike (Fork.Strike): one injection of a scheduled fault that is
 	// on, just after the fork, from the strike stream. A fork that strikes
 	// wakes the nemesis (Interrupt); until then it does exactly what it
@@ -236,7 +250,7 @@ func (h *Harness) nemesis(w *dst.World) {
 	}
 	// The fault phase is over: every injection still lasting ends now, in
 	// the order planned, each Next too ([faults-in-phase]).
-	h.triggers = nil
+	h.triggers, h.bootInject = nil, nil
 	for len(turns) > 0 {
 		slices.SortStableFunc(turns, func(a, b nemTurn) int {
 			if a.at != b.at {
@@ -258,14 +272,14 @@ type trigger struct {
 	ev fault.Event
 }
 
-// fireTriggers queues the triggered faults the event matches and wakes the
-// nemesis (in the fault phase only).
-func (h *Harness) fireTriggers(boot bool, marker string) {
+// fireTriggers queues the triggered faults the marker matches and wakes
+// the nemesis (in the fault phase only).
+func (h *Harness) fireTriggers(marker string) {
 	if h.nemTask == nil || len(h.triggers) == 0 {
 		return
 	}
 	for _, t := range h.triggers {
-		if boot && t.ev.Boot || marker != "" && t.ev.Marker == marker {
+		if marker != "" && t.ev.Marker == marker {
 			h.fired = append(h.fired, t)
 		}
 	}

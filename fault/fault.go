@@ -64,6 +64,9 @@
 //   - [compose] Together injects every part at each turn and ends them
 //     together; Then injects its second part on the first's targets after
 //     its delay, and ends with it.
+//   - [scheduled-chance] A scheduled fault with Chance injects on about
+//     that share of its turns (of a host's boots, for AtBoot), the rest
+//     choosing nothing; one without Chance injects on every turn.
 //   - [either-picks] Either's one schedule's turns are its first part in
 //     the run's share of them (its Level) and its second in the rest, the
 //     parts' own on/off draws unused; a shared Lasting is the one length

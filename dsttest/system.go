@@ -26,21 +26,33 @@ import (
 // (Machine.Crash, Partition) aren't limited, but count. Each action that
 // begins something tags it with the fault in progress, for the timeline.
 
-// system is the run's fault.System.
-type system struct{ h *Harness }
+// system is the run's fault.System; with only, the system an AtBoot
+// fault sees as that machine boots: its host, process and devices alone.
+type system struct {
+	h    *Harness
+	only *Machine
+}
+
+// machines are the machines the system has.
+func (s system) machines() []*Machine {
+	if s.only != nil {
+		return []*Machine{s.only}
+	}
+	return s.h.machines
+}
 
 func (s system) Hosts() []fault.Host {
-	out := make([]fault.Host, len(s.h.machines))
-	for i, m := range s.h.machines {
-		out[i] = hostT{m}
+	var out []fault.Host
+	for _, m := range s.machines() {
+		out = append(out, hostT{m})
 	}
 	return out
 }
 
 func (s system) Processes() []fault.Process {
-	out := make([]fault.Process, len(s.h.machines))
-	for i, m := range s.h.machines {
-		out[i] = procT{m}
+	var out []fault.Process
+	for _, m := range s.machines() {
+		out = append(out, procT{m})
 	}
 	return out
 }
@@ -63,7 +75,7 @@ func (s system) Links() []fault.Link {
 
 func (s system) Devices() []fault.Device {
 	var out []fault.Device
-	for _, m := range s.h.machines {
+	for _, m := range s.machines() {
 		for i := range m.m.Disks {
 			out = append(out, devT{m, i})
 		}

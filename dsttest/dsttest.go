@@ -38,6 +38,9 @@
 // -dst.parallel=N.
 //
 // Verified:
+//   - [boot-faults-first] An AtBoot fault injects as a machine restarts in
+//     the fault phase, before the machine's own code runs, and its chooser
+//     sees that machine alone (its host, process and devices).
 //   - [crash-mix] host.crash is the old swarm's Crash with Kill: off in a
 //     third of runs; of the rest, a quarter kill at every turn, a quarter
 //     never, and the rest kill in a uniform share of turns, all on one
@@ -567,6 +570,7 @@ type Harness struct {
 	triggers   []trigger                  // the Triggered faults that are on
 	fired      []trigger                  // their events, for the nemesis
 	nemTask    *sched.Task                // the nemesis, while it runs
+	bootInject func(m *Machine)           // injects the AtBoot faults as m boots (the fault phase only)
 	phase      Phase
 	machines   []*Machine
 	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
@@ -874,7 +878,9 @@ func (m *Machine) Paused() bool { return m.m.Paused() }
 func (m *Machine) Restart() {
 	if m.m.Dead() && !m.lost {
 		m.m.Restart()
-		m.h.fireTriggers(true, "")
+		if m.h.bootInject != nil {
+			m.h.bootInject(m)
+		}
 	}
 }
 
@@ -1187,7 +1193,7 @@ func (h *Harness) Sometimes(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
 	if h.triggers != nil {
-		h.fireTriggers(false, name)
+		h.fireTriggers(name)
 	}
 }
 

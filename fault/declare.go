@@ -168,7 +168,8 @@ func (l LevelRange) draw(settings *rand.Rand) float64 {
 }
 
 // Chance is a per-call fault's rate, or a property's (or Some's) share of
-// targets, drawn per run uniformly in [lo, hi].
+// targets, or a scheduled fault's share of its turns that inject (a share
+// of boots, for AtBoot), drawn per run uniformly in [lo, hi].
 func Chance(lo, hi float64) Param {
 	return paramFunc(func(p *params) { p.chance, p.hasCh = [2]float64{lo, hi}, true })
 }
@@ -375,6 +376,9 @@ type scheduledRun struct {
 
 func (s *scheduledRun) Wait(r *rand.Rand) (time.Duration, bool) { return s.sched.next(r) }
 func (s *scheduledRun) Choose(sys System, r *rand.Rand) []Target {
+	if s.rp.hasCh && r.Float64() >= s.rp.chance {
+		return nil // this turn passes (Chance: the share of turns that inject)
+	}
 	return s.where.Choose(sys, r)
 }
 

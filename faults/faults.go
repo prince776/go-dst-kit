@@ -14,7 +14,7 @@
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
-//	clock.step                                                (not in dsttest.AllFaults)
+//	clock.step clock.boot-step                                (not in dsttest.AllFaults)
 //	points.latency                                            (fault points' latency alone)
 //
 // A device honours the per-call and property faults it asks about
@@ -124,10 +124,18 @@ var HostMassRestart fault.Fault = massRestart{massKills}
 
 // ---- clocks ----
 
-// ClockStep steps a host's wall clock, forward or back (an NTP step, a VM
-// restored from a snapshot): w.Now jumps, while timers, deadlines and
-// w.Since and w.Until, on the local clock, don't (not in
-// dsttest.AllFaults).
+// ClockStep steps a running host's wall clock, forward or back (an NTP
+// step): w.Now jumps, while timers, deadlines and w.Since and w.Until, on
+// the local clock, don't (not in dsttest.AllFaults). A bug that needs a
+// step between a write and a reboot (an expiry persisted as a wall time)
+// is ClockBootStep's.
+//
+// Code that keeps w.Now() values (in locals, its own fields or types) and
+// compares them with Sub, Before, After, Compare or Equal fails under it
+// where production's monotonic readings wouldn't (a false positive):
+// measure with w.Since and w.Until. dstlint reports the comparisons it can
+// see, but not one made through an interface: give an app-level clock an
+// adapter whose monotonic half comes from w.Since (docs/fault-model.md).
 var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),
 	fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
@@ -138,6 +146,23 @@ var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 
 		h.Clock().Step(d)
 		return fault.Undo{} // a stepped clock stays stepped
 	}, fault.Size(100*time.Millisecond, 10*time.Second), fault.StepsClocks())
+
+// ClockBootStep steps a host's wall clock as it boots in the fault phase
+// (NTP's first sync stepping a drifted clock, a VM restored from a
+// snapshot), before its code runs: in a share of boots fixed for the run
+// (Chance), each step up to a per-run maximum (Size), three in four
+// forward. Timers, deadlines and w.Since don't move; w.Now does, and so
+// does every wall time the host compares with one it persisted before
+// the crash (not in dsttest.AllFaults).
+var ClockBootStep = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
+	func(h fault.Host, inj *fault.Injection) fault.Undo {
+		d := inj.Size()
+		if inj.Rand().IntN(4) == 0 {
+			d = -d
+		}
+		h.Clock().Step(d)
+		return fault.Undo{} // a stepped clock stays stepped
+	}, fault.Chance(0.25, 1), fault.Size(10*time.Millisecond, 10*time.Second).PerEvent(fault.UpTo), fault.StepsClocks())
 
 // ---- links ----
 
@@ -276,7 +301,7 @@ func All() []fault.Fault {
 		DiskDirsUnordered, DiskSlow,
 		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
 		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency, ClockStep, HostCrash,
+		PointsLatency, ClockStep, ClockBootStep, HostCrash,
 	}
 }
 

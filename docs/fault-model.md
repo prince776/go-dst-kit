@@ -37,8 +37,59 @@ a law in the package that implements it, with a test.
   at the bounds), kept across restarts. Its `Now`, sleeps, timers,
   context deadlines and connection deadlines all follow that clock;
   network latency and disk speed are in true time. Invariants, and the
-  test machine, use true time. Wall-clock jumps (NTP steps) aren't
-  modelled: Go's monotonic clock hides them from durations anyway.
+  test machine, use true time.
+- Wall-clock steps are opt-in faults (neither is in `AllFaults`):
+  `clock.step` steps a running host's wall clock, forward or back (an
+  NTP step), and `clock.boot-step` steps it as the host boots, mostly
+  forward, before its code runs (NTP's first sync, a VM restored from a
+  snapshot). A step moves `w.Now` only. Timers, sleeps, context and
+  connection deadlines, `w.Since` and `w.Until` stay on the machine's
+  local clock, as Go's monotonic reading does. So does a deadline built
+  as `w.Now().Add(d)`: each `w.Now` time carries its era, in its
+  Location (named "UTC", offset 0). A time without its era is measured
+  on the wall clock, as Go does for a time without a monotonic reading:
+  one from `t.UTC()` or `t.In`, a parsed or stored time, or another
+  machine's.
+
+  Which fault reaches which bug depends on the bug's precondition. A
+  restarted node that trusts a wall-clock expiry it persisted before
+  the crash needs the step between that write and its boot, so only
+  `clock.boot-step` reaches it: in the coordination example's plant,
+  `clock.step` caught 0 of 1000 seeds. A server that compares the wall
+  clock with an expiry while it runs is reached by `clock.step`.
+
+  **The false positive.** Two `w.Now()` values compared with `Sub`,
+  `Before`, `After`, `Compare` or `Equal` see a step, where production's
+  monotonic readings wouldn't. Such code passes in production and fails
+  under clock steps. The same holds for `w.Now()` values kept in your
+  own fields or types and compared later, as in `until :=
+  w.Now().Add(lease)`, then `w.Now().Before(until)`. Measure elapsed
+  and remaining time with `w.Since` and `w.Until`, which stay
+  monotonic. `dstlint` reports such a comparison when one operand is a
+  World's `Now` (the call, `Now().Add(d)`, or a local only ever set from
+  one) and the other may carry a monotonic reading.
+
+  It can't see a comparison made through an interface, or one between
+  two stored values. An app-level clock such as `type Clock interface{ Mono()
+  time.Time; Wall() time.Time }`, implemented in production by `w.Now()`
+  for both, is the common case. In a test, give that clock an adapter
+  that takes Mono through `w.Since` and Wall from `w.Now()`:
+
+  ```go
+  type testClock struct {
+  	w    *dst.World
+  	base time.Time // w.Now() at boot
+  }
+
+  func (c testClock) Mono() time.Time { return c.base.Add(c.w.Since(c.base)) }
+  func (c testClock) Wall() time.Time { return c.w.Now() }
+  ```
+
+  Mono then follows the local clock across steps, as in production.
+  Wall steps, so the faults reach exactly the code that reads it. With
+  production's clock (both from `w.Now()`), the correct coordination
+  example failed 2 of 300 seeds under `clock.step`.
+
 - Reported as failures: every goroutine blocked (deadlock); workload
   goroutines, or goroutines they started, never finishing (deadlock, leak,
   or lost liveness); a panic in any goroutine (with your stack); a

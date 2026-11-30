@@ -143,3 +143,54 @@ func TestStepNeedsDeclaring(t *testing.T) {
 		t.Fatalf("a declared step every 100ms moved Now by %v in 500ms, want hours", jump)
 	}
 }
+
+// Verifies: [boot-faults-first]
+// Fails if: an AtBoot fault's injection on a restart comes after the
+// restarted machine's code first reads the clock (the step it makes
+// isn't seen by the boot's first w.Now), or lands on another machine
+// than the one booting.
+func TestBootFaultsFirst(t *testing.T) {
+	var log []string
+	stepper := fault.Scheduled("test.boot", fault.AtBoot(), fault.AnyHost(),
+		func(h fault.Host, inj *fault.Injection) fault.Undo {
+			log = append(log, "step "+h.Name())
+			h.Clock().Step(time.Hour)
+			return fault.Undo{}
+		}, fault.OffShare(0), fault.StepsClocks())
+	crash := fault.Scheduled("test.crash", fault.Every(300*time.Millisecond, 300*time.Millisecond), fault.Hosts("a"),
+		func(h fault.Host, inj *fault.Injection) fault.Undo {
+			h.PowerOff()
+			return inj.For(h.PowerOn)
+		}, fault.OffShare(0), fault.Lasting(50*time.Millisecond, 50*time.Millisecond).PerEvent(fault.Fixed))
+	boots := 0
+	res := runSeed(1, Options{Faults: fault.Mix{}.With(stepper, crash), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+		var a *Machine
+		a = h.Machine("a", func(w *dst.World) {
+			boots++
+			era := a.m.M.Era()
+			log = append(log, fmt.Sprintf("boot a, %d steps of an hour", era.Steps/time.Hour))
+			if loc := w.Now().Location(); loc != era.Loc {
+				h.Failf("boot of a: its first Now is in %p, not the current era's %p", loc, era.Loc)
+			}
+		})
+		h.Machine("b", func(w *dst.World) {})
+	}, nil)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	steps, ordered := 0, true
+	for i, l := range log {
+		if strings.HasPrefix(l, "step ") {
+			steps++
+			if l != "step a" {
+				t.Fatalf("an AtBoot fault stepped %q, not the booting a: %v", l, log)
+			}
+			if i+1 >= len(log) || !strings.HasPrefix(log[i+1], "boot a, ") {
+				ordered = false
+			}
+		}
+	}
+	if steps == 0 || boots < 2 || !ordered {
+		t.Fatalf("restarts %d, steps %d, each step before its boot's code: %v; log %v", boots-1, steps, ordered, log)
+	}
+}
