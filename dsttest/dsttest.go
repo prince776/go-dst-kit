@@ -230,7 +230,8 @@
 //     draws (a property's included: a slow link's added latency) is at
 //     most max.
 //   - [corrupt-reported] With disk.corrupt, files are silently corrupted
-//     on crashable machines during the fault phase only, and
+//     on crashable machines, running or down (data at rest), during the
+//     fault phase only, and
 //     Harness.OnCorrupt is told of each, the file reading otherwise than
 //     written; without it nothing is corrupted.
 //   - [gray-udp] With the gray faults, across seeds, lossy links lose

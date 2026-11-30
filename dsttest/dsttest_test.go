@@ -1872,6 +1872,46 @@ func TestCorruptClass(t *testing.T) {
 	t.Logf("with Corrupt: %v", kinds)
 }
 
+// Verifies: [corrupt-reported]
+// Fails if: with disk.corrupt and host.power-loss over 40 seeds, no
+// corruption ever strikes the disk of a machine that is down (data at
+// rest is corrupted whether or not its host runs); against vacuity, none
+// strikes a running one either.
+func TestCorruptStrikesDownHosts(t *testing.T) {
+	var mu sync.Mutex
+	down, up := 0, 0
+	rep := dsttest.Sweep(dsttest.Options{Seeds: 40, Faults: fault.Enable("disk.corrupt", "host.power-loss"), FaultPhase: 4 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		var a *dsttest.Machine
+		h.OnCorrupt(func(m *dsttest.Machine, c dsttest.Corruption) {
+			mu.Lock()
+			defer mu.Unlock()
+			if m.Dead() {
+				down++
+			} else {
+				up++
+			}
+		})
+		a = h.Machine("a", func(w *dst.World) {
+			if _, err := w.FS().Stat("data"); err == nil {
+				return
+			}
+			f, _ := w.FS().OpenFile("data", os.O_CREATE|os.O_WRONLY, 0o644)
+			f.Write(bytes.Repeat([]byte("x"), 16384))
+			f.Sync()
+			f.Close()
+			dst.SyncDir(w.FS(), ".")
+		})
+		_ = a
+	})
+	if len(rep.Failed) > 0 {
+		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	if down == 0 || up == 0 {
+		t.Fatalf("corruptions on a down machine %d, on a running one %d: want both", down, up)
+	}
+	t.Logf("corruptions: %d on a down machine, %d on a running one", down, up)
+}
+
 // Verifies: [io-power-loss-restarts]
 // Fails if: a machine that loses power inside an I/O call during the
 // fault phase stays down for the rest of it (only the runner's restart at

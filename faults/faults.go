@@ -263,9 +263,11 @@ var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Seco
 
 // DiskCorrupt corrupts a file at rest, silently (a flipped bit, a
 // misdirected write), telling the test (Harness.OnCorrupt): every 1/4 to
-// 1x of the fault phase on average.
+// 1x of the fault phase on average, on a disk of a host that is up or
+// down (data at rest: a crashed host's disk too, before its recovery
+// reads it).
 var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.Every(time.Second, time.Second),
-	fault.Devices[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
+	fault.DevicesAtRest[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
 		if c, ok := d.Value().(device.Corrupter).Corrupt(); ok {
 			inj.Report(c)

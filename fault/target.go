@@ -299,8 +299,17 @@ func AnyService() Chooser[Host] {
 
 // Devices is the devices whose Value is a T, on hosts that are up and not
 // lost, named name ("" any; a device's name is the part after its host's,
-// "disk" or "disk@/wal").
-func Devices[T any](name string) Chooser[Device] {
+// "disk" or "disk@/wal"). A fault on data at rest, which a powered-off
+// host's disk suffers too, chooses with DevicesAtRest.
+func Devices[T any](name string) Chooser[Device] { return devices[T](name, false) }
+
+// DevicesAtRest is Devices, with the devices of hosts that are down (not
+// lost) too: for a fault on what a device holds at rest (silent
+// corruption), which strikes a disk whether or not its host is running,
+// most tellingly between a crash and the recovery that reads it back.
+func DevicesAtRest[T any](name string) Chooser[Device] { return devices[T](name, true) }
+
+func devices[T any](name string, down bool) Chooser[Device] {
 	label := "devices"
 	if name != "" {
 		label = "devices " + name
@@ -308,7 +317,7 @@ func Devices[T any](name string) Chooser[Device] {
 	return Chooser[Device]{label: label, from: func(sys System) []Device {
 		var out []Device
 		for _, d := range sys.Devices() {
-			if _, ok := d.Value().(T); !ok || !d.Host().Up() || d.Host().Lost() {
+			if _, ok := d.Value().(T); !ok || (!down && !d.Host().Up()) || d.Host().Lost() {
 				continue
 			}
 			if name != "" && strings.TrimPrefix(d.Name(), d.Host().Name()+"/") != name {
