@@ -1,4 +1,7 @@
-// Package injector runs a run's scheduled and triggered faults: in the
+// Package injector is a run's faults: the Mix resolved into a run
+// (Faults: each fault's Injector, the per-call rates and properties the
+// devices ask), and the loop (Loop) that runs the scheduled and triggered
+// faults: in the
 // fault phase it gives each fault its turns, numbers each fault event (as
 // Path.Drop counts them), makes a fork's strikes, fires the triggered
 // faults on their events, and ends every lasting injection by the phase's
@@ -9,7 +12,7 @@
 // every injection that acted (Env); the targets report into the current
 // injection (Acted, Refused).
 //
-// Depends on: fault, internal/faultrun, internal/sched
+// Depends on: fault, internal/sched
 package injector
 
 import (
@@ -18,7 +21,6 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -98,7 +100,7 @@ type Loop struct {
 	s       *sched.Scheduler
 	env     Env
 	cfg     Config
-	entries []faultrun.Entry
+	entries []Entry
 
 	start    time.Duration // the fault phase's, true time
 	task     *sched.Task   // the loop's, while it runs
@@ -113,8 +115,8 @@ type Loop struct {
 	running  bool
 }
 
-// New is a run's injector over its faults' entries.
-func New(s *sched.Scheduler, env Env, cfg Config, entries []faultrun.Entry) *Loop {
+// NewLoop is a run's injector over its faults' entries.
+func NewLoop(s *sched.Scheduler, env Env, cfg Config, entries []Entry) *Loop {
 	l := &Loop{s: s, env: env, cfg: cfg, entries: entries, drops: map[int]bool{}, out: &outcome{}}
 	for _, n := range cfg.Drop {
 		l.drops[n] = true

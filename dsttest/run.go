@@ -20,7 +20,6 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/devenv"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -275,13 +274,13 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	for i, f := range h.path.Forks {
 		strikes[i] = f.Strike
 	}
-	h.inject = injector.New(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
+	h.inject = injector.NewLoop(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
 	if l, ok := h.sim.Net.(interface {
 		Latency() (time.Duration, time.Duration)
 	}); ok {
 		h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
 	}
-	h.faults.Fire = func(c *faultrun.Call) { h.cover[c.Marker]++ }
+	h.faults.Fire = func(c *injector.Call) { h.cover[c.Marker]++ }
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}

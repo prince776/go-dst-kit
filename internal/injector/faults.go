@@ -1,10 +1,9 @@
-// Package faultrun is one run's faults: the Mix resolved against the
-// catalog, each fault configured for the run (ForRun, from its own
-// settings stream), and the per-call and property faults' run settings,
-// precomputed so that a device's Happens is a map lookup and one draw.
-//
-// Depends on: fault, internal/sched
-package faultrun
+package injector
+
+// Faults are one run's faults: the Mix resolved against the catalog, each
+// fault configured for the run (ForRun, from its own settings stream),
+// and the per-call and property faults' run settings, precomputed so that
+// a device's Happens is a map lookup and one draw.
 
 import (
 	"github.com/prince776/go-dst-kit/fault"
@@ -12,8 +11,8 @@ import (
 	"slices"
 )
 
-// Run is one run's faults.
-type Run struct {
+// Faults is one run's faults.
+type Faults struct {
 	// Active is whether faults may fire now (the fault phase).
 	Active bool
 	// Entries are every enabled fault, in catalog order, with its run's
@@ -58,8 +57,8 @@ type Prop struct {
 // run, from the stream ConfigRand("fault/NAME"); then the groups (the
 // catalog's, and the Mix's own) turn members off, each from the stream
 // ConfigRand("group/NAME").
-func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, groups []fault.FaultGroup, run fault.Run) *Run {
-	r := &Run{Resolved: mix.Resolve(catalog), calls: map[string]*Call{}, props: map[string]*Prop{}}
+func NewFaults(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, groups []fault.FaultGroup, run fault.Run) *Faults {
+	r := &Faults{Resolved: mix.Resolve(catalog), calls: map[string]*Call{}, props: map[string]*Prop{}}
 	for _, f := range r.Resolved.On {
 		inj := f.ForRun(s.ConfigRand("fault/"+f.Name()), run)
 		r.Entries = append(r.Entries, Entry{Fault: f, Inj: inj})
@@ -97,7 +96,7 @@ type GroupOff struct {
 }
 
 // Call is the per-call fault's run, nil if it is off.
-func (r *Run) Call(name string) *Call {
+func (r *Faults) Call(name string) *Call {
 	if r == nil {
 		return nil
 	}
@@ -105,7 +104,7 @@ func (r *Run) Call(name string) *Call {
 }
 
 // Prop is the property's run, nil if it is off.
-func (r *Run) Prop(name string) *Prop {
+func (r *Faults) Prop(name string) *Prop {
 	if r == nil {
 		return nil
 	}
@@ -114,7 +113,7 @@ func (r *Run) Prop(name string) *Prop {
 
 // On is the enabled fault's run Injector (nil: off this run, or not
 // enabled).
-func (r *Run) On(name string) fault.Injector {
+func (r *Faults) On(name string) fault.Injector {
 	if r == nil {
 		return nil
 	}
@@ -128,7 +127,7 @@ func (r *Run) On(name string) fault.Injector {
 
 // StepsClocks reports whether a fault on this run may step clocks
 // (fault.ClockStepper).
-func (r *Run) StepsClocks() bool {
+func (r *Faults) StepsClocks() bool {
 	for _, e := range r.Entries {
 		if cs, ok := fault.Capability[fault.ClockStepper](e.Inj); ok && cs.StepsClocks() {
 			return true
@@ -138,7 +137,7 @@ func (r *Run) StepsClocks() bool {
 }
 
 // Fired tells Fire of a per-call firing.
-func (r *Run) Fired(c *Call) {
+func (r *Faults) Fired(c *Call) {
 	if r.Fire != nil {
 		r.Fire(c)
 	}

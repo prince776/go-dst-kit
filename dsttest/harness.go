@@ -10,7 +10,6 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -80,8 +79,8 @@ type hostState struct {
 
 // faultState is the run's faults and what they did.
 type faultState struct {
-	faults *faultrun.Run  // the run's faults (the Mix resolved, each configured)
-	inject *injector.Loop // injects them; each injection's outcome and cause
+	faults *injector.Faults // the run's faults (the Mix resolved, each configured)
+	inject *injector.Loop   // injects them; each injection's outcome and cause
 	// maxDown and maxCut are the Mix's limits (-1: none).
 	maxDown, maxCut int
 	lossAsked       bool                       // a fault asked Losable with no OnLoss
@@ -436,7 +435,7 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 // enabled, every point is quiet (service outages still fail them), unless
 // points.latency is on: then points add latency and never fail, so
 // crashes land between a request's steps.
-func newRegistry(seed uint64, opts Options, run *faultrun.Run, cover func(string), logf func(string, ...any)) *points.Registry {
+func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(string), logf func(string, ...any)) *points.Registry {
 	ov := map[string]points.Config{}
 	for prefix, p := range opts.Points {
 		ov[prefix] = points.Config(p)
@@ -458,7 +457,7 @@ func newRegistry(seed uint64, opts Options, run *faultrun.Run, cover func(string
 }
 
 // faultStates are the run's enabled faults, on or off.
-func faultStates(run *faultrun.Run) []FaultState {
+func faultStates(run *injector.Faults) []FaultState {
 	var out []FaultState
 	for _, e := range run.Entries {
 		st := FaultState{Name: e.Fault.Name(), On: e.Inj != nil}

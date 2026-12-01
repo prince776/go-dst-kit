@@ -12,7 +12,7 @@
 //     host's component, a goroutine of none of that host's processes
 //     counts as its main process (named as the host).
 //
-// Depends on: dst, sim, fault, internal/faultrun, internal/sched
+// Depends on: dst, sim, fault, internal/injector, internal/sched
 package devenv
 
 import (
@@ -21,7 +21,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
 )
@@ -31,7 +31,7 @@ type Hooks struct {
 	// Mark counts a marker (dsttest's Sometimes).
 	Mark func(marker string)
 	// Faults is the run's faults (nil: none).
-	Faults *faultrun.Run
+	Faults *injector.Faults
 	// Spared reports whether a host is spared the runner's crashes: its
 	// components' per-call faults that AvoidsSpared never happen.
 	Spared func(host string) bool
@@ -62,7 +62,7 @@ type Env struct {
 }
 
 type envCall struct {
-	c *faultrun.Call // nil: off
+	c *injector.Call // nil: off
 	r *rand.Rand
 }
 
@@ -125,7 +125,7 @@ func (e *Env) Mark(marker string) {
 	}
 }
 
-func (e *Env) run() *faultrun.Run {
+func (e *Env) run() *injector.Faults {
 	if e.h == nil {
 		return nil
 	}

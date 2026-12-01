@@ -15,7 +15,7 @@ import (
 
 // Verifies: [no-special-access] (the runner's half)
 // The runner names no built-in fault in its logic: in dsttest and the
-// internal packages it drives faults through (simworld, faultrun, devenv),
+// internal packages it drives faults through (simworld, injector, devenv),
 // package faults is named only by faults.All() and faults.Groups() (the
 // catalog: its faults and its group rules) and inside
 // the default Mix (settings.go's AllFaults), and no string literal names
@@ -48,7 +48,7 @@ func TestRunnerNamesNoBuiltin(t *testing.T) {
 		return false
 	}
 	seen := 0
-	for _, dir := range []string{".", "../internal/simworld", "../internal/faultrun", "../internal/devenv"} {
+	for _, dir := range []string{".", "../internal/simworld", "../internal/injector", "../internal/devenv"} {
 		fset := token.NewFileSet()
 		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
 		if err != nil {

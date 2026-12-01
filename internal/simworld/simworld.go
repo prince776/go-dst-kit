@@ -57,7 +57,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -119,7 +119,7 @@ type Sim struct {
 	cpus  int
 	S     *sched.Scheduler
 	// Faults are the run's faults.
-	Faults   *faultrun.Run
+	Faults   *injector.Faults
 	Net      device.Network
 	hooks    *devenv.Hooks
 	machines map[string]*Machine
@@ -224,7 +224,7 @@ func New(opts Options) *Sim {
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
 	}
-	s.Faults = faultrun.New(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
+	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {
 		s.S.Logf("group %s: %s off this run", g.Group, strings.Join(g.Off, ", "))
 	}
