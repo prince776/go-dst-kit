@@ -49,13 +49,16 @@
 //   - Stall makes the disk stop answering for a while: every operation
 //     that reaches it (an open, a read, a write, a Sync, a directory
 //     operation) blocks until the stall ends, then goes on as usual. A
-//     power loss ends a stall (the disk resets); a kill doesn't.
+//     power loss ends a stall (the disk resets), and so does StopFaults;
+//     a kill doesn't.
 //   - Open files go stale after a crash.
 //   - A machine may have several disks (Mux): a root disk, and disks
 //     mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
-//     removing or renaming a mount point with EBUSY.
+//     removing or renaming a mount point (or a directory holding one)
+//     with EBUSY. A mount's directory is relative, as the processes name
+//     files ("wal").
 //   - A kill (the process dies, the host stays up) keeps the page cache:
 //     every completed write and directory change is still there after
 //     restart, and still unsynced.
@@ -146,6 +149,19 @@
 //     in files, entries and errors are the machine-tree names; each disk
 //     draws from streams of its own, so adding one changes no other's
 //     crashes.
+//   - [mount-dir-checked] New and NewMux refuse (panic, naming it) a
+//     mount directory the processes couldn't name: absolute ("/wal"),
+//     empty, the tree itself, or escaping it; a relative one inside the
+//     tree mounts there.
+//   - [mount-ancestor-busy] Renaming a directory that holds a mount
+//     point, or renaming onto one, fails with EBUSY and changes nothing.
+//   - [stop-faults-ends-stall] After StopFaults no operation waits for a
+//     stall: one blocked by it goes on then, and its "stalled" span ends
+//     then.
+//   - [holes-report-exact] When a crash writes a file back with holes,
+//     its pages decide what it lost: no tear is reported for it, and each
+//     of its unsynced writes counts as lost exactly when some of its
+//     bytes, as the writes leave them, aren't on the disk.
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
@@ -190,6 +206,7 @@
 package simdisk
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -229,7 +246,9 @@ type Options struct {
 	PageSize int
 	// Dir, if set, is the directory of the machine's tree this disk holds
 	// (a mount point, see Mux): its names are that directory's, and its
-	// root is it. Empty: the disk holds the whole tree.
+	// root is it. Empty: the disk holds the whole tree. It is relative,
+	// as the processes name files ("wal", not "/wal"): New and NewMux
+	// panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
 
@@ -283,6 +302,7 @@ type FS struct {
 	temps    int // names MkdirTemp and CreateTemp have tried
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
+	stallWake  *dst.Cond     // operations waiting out a stall (endStall wakes them)
 	stalls     []device.Span // each stall, merged with the ones it overlaps
 	fulls      []device.Span // each time it was full (Fill to StopFaults)
 	slow       bool          // faults.DiskSlow: fsync slower all run
@@ -452,6 +472,9 @@ func (o *op) touches(x *inode) bool {
 // durable. Its streams are env's: Rand("") for its own draws, "holes",
 // "dirs", "meta" and "corrupt" for those that must not move them.
 func New(env sim.Env, opts Options) *FS {
+	if opts.Dir != "" {
+		checkMountDir(opts.Dir)
+	}
 	f := &FS{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
 		dirs: env.Rand("dirs"), meta: env.Rand("meta"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
@@ -614,7 +637,12 @@ func (f *FS) used() int64 {
 func (f *FS) enter() {
 	f.env.World().Gosched()
 	for f.env.Now() < f.stallUntil {
-		f.env.World().Sleep(f.stallUntil - f.env.Now())
+		if f.stallWake == nil {
+			f.stallWake = dst.NewCond(sim.NoLock{})
+		}
+		// A timed wait, not a Sleep: a stall ended early (a power loss,
+		// StopFaults) lets the operation go on then.
+		f.stallWake.WaitAsFor("disk "+f.name+" stalled", f.stallUntil-f.env.Now())
 	}
 }
 
@@ -1407,20 +1435,38 @@ func (f *FS) Crash() {
 	f.gen++
 	f.open = nil
 	f.locks = nil
-	f.stallUntil = 0 // a power loss resets the disk
-	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
-		f.stalls[n-1].To = f.env.Now()
-	}
-	lost, torn, holed, reordered := 0, false, 0, false
+	f.endStall() // a power loss resets the disk
+	lost, holed, reordered := 0, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost
-	var tornOp *op
+	var tornOps []*op // the writes torn, one per file at most
 	tear := func(o *op) {
 		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn) {
 			n := 1 + f.rng.IntN(len(o.data)-1)
 			o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
-			torn, tornOp = true, o
+			tornOps = append(tornOps, o)
 		}
+	}
+	// holes writes a file's unsynced writes (ops) back out of order: it
+	// holds, page by page, base or what the writes would leave. That
+	// replaces any tear of the file, and a write is lost exactly when
+	// some byte of it, as the writes leave it, isn't on the disk
+	// ([crash-lost-kinds]).
+	holes := func(ino *inode, base []byte, ops []*op) (lostHere []*op) {
+		full := slices.Clone(base)
+		for _, o := range ops {
+			full = writeAt(full, o.off, o.data)
+		}
+		ino.durable = f.punch(base, full)
+		holed++
+		tornOps = slices.DeleteFunc(tornOps, func(o *op) bool { return o.ino == ino })
+		for _, o := range ops {
+			end := o.off + int64(len(o.data))
+			if end > int64(len(ino.durable)) || !bytes.Equal(ino.durable[o.off:end], full[o.off:end]) {
+				lostHere = append(lostHere, o)
+			}
+		}
+		return lostHere
 	}
 	if f.opts.Ordered {
 		// The content before this crash of each file with unsynced data,
@@ -1442,8 +1488,7 @@ func (f *FS) Crash() {
 		if k < len(f.pending) {
 			tear(f.pending[k])
 		}
-		lost = len(f.pending) - k
-		lostOps = f.pending[k:]
+		lostOps = slices.Clone(f.pending[k:])
 		// One queue for directory changes and across files, but a file's
 		// own unsynced pages may be written back in any order (ext4's
 		// data=ordered orders data before the journal commit that names
@@ -1462,13 +1507,13 @@ func (f *FS) Crash() {
 			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles) {
 				continue
 			}
-			full := slices.Clone(base[ino])
-			for _, o := range ops {
-				full = writeAt(full, o.off, o.data)
-			}
-			ino.durable = f.punch(base[ino], full)
-			holed++
+			// The queue's cut no longer decides this file's writes: the
+			// pages do.
+			lostOps = slices.DeleteFunc(lostOps, func(o *op) bool { return o.isData() && o.ino == ino })
+			lostHere := holes(ino, base[ino], ops)
+			lostOps = append(lostOps, lostHere...)
 		}
+		lost = len(lostOps)
 	} else {
 		// Directory journal: a prefix.
 		var meta []*op
@@ -1532,18 +1577,18 @@ func (f *FS) Crash() {
 				// The content the pending writes would leave: not the live
 				// content, which also holds writes a failed fsync dropped
 				// ([fsync-error-forgets]).
-				full := slices.Clone(base)
-				for _, o := range ops {
-					full = writeAt(full, o.off, o.data)
-				}
-				ino.durable = f.punch(base, full)
-				holed++
-				lost, lostOps = lost+len(ops), append(lostOps, ops...)
+				lostHere := holes(ino, base, ops)
+				lost, lostOps = lost+len(lostHere), append(lostOps, lostHere...)
 				continue
 			}
 			lost += len(ops) - k
 			lostOps = append(lostOps, ops[k:]...)
 		}
+	}
+	torn := len(tornOps) > 0
+	var tornOp *op
+	if torn {
+		tornOp = tornOps[len(tornOps)-1]
 	}
 	var lossLine string
 	if f.env.Verbose() && (lost > 0 || torn) {
@@ -1722,6 +1767,12 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, pathErr("readat", h.name, errors.New("negative offset"))
 	}
+	if h.ino.dir { // as Read: what pread(2) says ([behaves-like-os])
+		return 0, pathErr("read", h.name, syscall.EISDIR)
+	}
+	if h.flag&(os.O_WRONLY) != 0 {
+		return 0, pathErr("read", h.name, syscall.EBADF)
+	}
 	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead, "read") {
 		return 0, pathErr("read", h.name, syscall.EIO)
 	}
@@ -1748,6 +1799,13 @@ func (h *file) Write(p []byte) (int, error) {
 func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	if h.flag&os.O_APPEND != 0 {
 		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
+	}
+	if off < 0 { // as os, before any I/O ([behaves-like-os])
+		h.fs.enter()
+		if err := h.check("write"); err != nil {
+			return 0, err
+		}
+		return 0, pathErr("writeat", h.name, errors.New("negative offset"))
 	}
 	n, _, err := h.writeAt(p, off, "write")
 	return n, err
@@ -1823,7 +1881,7 @@ func (h *file) Truncate(size int64) error {
 	if err := h.check("truncate"); err != nil {
 		return err
 	}
-	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 {
+	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 || size < 0 { // ftruncate(2): EINVAL
 		return pathErr("truncate", h.name, syscall.EINVAL)
 	}
 	if room := h.fs.room(); room >= 0 && size-int64(len(h.ino.live)) > room {
@@ -1910,15 +1968,29 @@ func (h *file) Close() error {
 	return nil
 }
 
-// StopFaults lifts a full disk's cap (the runner's recovery phase; the
-// runner itself stops the per-call faults, power loss inside I/O calls
-// and injected errors, as the fault phase ends). Crashes the runner still
+// StopFaults lifts a full disk's cap and ends a stall at once
+// ([stop-faults-ends-stall]; the runner's recovery phase; the runner
+// itself stops the per-call faults, power loss inside I/O calls and
+// injected errors, as the fault phase ends). Crashes the runner still
 // causes keep their usual effect.
 func (f *FS) StopFaults() {
 	if n := len(f.fulls); n > 0 && f.fulls[n-1].Open {
 		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Now(), false
 	}
 	f.full = false
+	f.endStall()
+}
+
+// endStall ends a stall now (a power loss, StopFaults): operations
+// blocked by it go on, and its span on the timeline ends here.
+func (f *FS) endStall() {
+	if f.stallUntil > f.env.Now() && f.stallWake != nil {
+		f.stallWake.Broadcast()
+	}
+	f.stallUntil = 0
+	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
+		f.stalls[n-1].To = f.env.Now()
+	}
 }
 
 // lockRec is a LockFile lock: which, and the process holding it.

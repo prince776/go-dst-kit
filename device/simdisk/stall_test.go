@@ -136,3 +136,53 @@ func stalls(f *simdisk.FS) []device.Span {
 	}
 	return out
 }
+
+// Verifies: [stop-faults-ends-stall]
+// Fails if: after StopFaults an operation still waits for a stall (one
+// already blocked when it is called goes on then; one called after it
+// doesn't wait), or the stall's "stalled" span doesn't end then. Against
+// vacuity, the same stall without StopFaults holds an operation its full
+// length.
+func TestStopFaultsEndsStall(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{})
+	other := sim.AddMachine("other", simworld.MachineOptions{})
+	var blocked, after, unstopped time.Duration
+	var spans []device.Span
+	res := sim.Run(func(w *dst.World) {
+		took := func(fsys dst.FS) time.Duration {
+			start := w.Now()
+			if _, err := fsys.Stat("."); err != nil {
+				t.Errorf("stat: %v", err)
+			}
+			return w.Now().Sub(start)
+		}
+		// Without StopFaults: the whole stall.
+		other.SimDisk(0).Stall(time.Second)
+		unstopped = took(other.World.FS())
+
+		disk.SimDisk(0).Stall(time.Hour)
+		done := dst.MakeChan[time.Duration](w, 1)
+		w.Go(func() { done.Send(took(disk.World.FS())) })
+		w.Sleep(10 * time.Millisecond)
+		disk.SimDisk(0).StopFaults()
+		blocked, _ = done.Recv()
+		after = took(disk.World.FS())
+		spans = stalls(disk.SimDisk(0))
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if unstopped < time.Second {
+		t.Fatalf("vacuous: a 1s stall held an operation only %v", unstopped)
+	}
+	if blocked != 10*time.Millisecond {
+		t.Errorf("an operation blocked by a 1h stall returned after %v; StopFaults came at 10ms", blocked)
+	}
+	if after != 0 {
+		t.Errorf("an operation after StopFaults took %v", after)
+	}
+	if want := []device.Span{{From: time.Second, To: time.Second + 10*time.Millisecond}}; !slices.Equal(spans, want) {
+		t.Errorf("stall spans %v, want %v", spans, want)
+	}
+}
