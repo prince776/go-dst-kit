@@ -4,7 +4,7 @@
 // Their names are the dotted families a test enables (fault.Enable):
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
-//	process.kill
+//	process.kill process.terminate                            (process.terminate: not in dsttest.AllFaults)
 //	host.crash (process.kill or host.power-loss, mixed per run: one schedule)
 //	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
@@ -14,7 +14,7 @@
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
-//	clock.step                                                (not in dsttest.AllFaults)
+//	clock.step clock.boot-step                                (not in dsttest.AllFaults)
 //	points.latency                                            (fault points' latency alone)
 //
 // A device honours the per-call and property faults it asks about
@@ -65,6 +65,23 @@ var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Milliseco
 		return inj.For(p.Restart)
 	}, fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
+// ProcessTerminate terminates a process (a rolling deploy, a scale-in,
+// systemctl stop): SIGTERM, which code sees through dst.NotifyContext,
+// then a grace period fixed for the run, after which the process is
+// killed unless it has exited (every goroutine returned); it restarts a
+// downtime after the grace period ends. A process with no SIGTERM
+// registration dies at once, as a Go process does (not in AllFaults).
+var ProcessTerminate = fault.Scheduled("process.terminate", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.AnyProcess().Where(func(p fault.Process) bool { return !p.Host().Spared() }),
+	func(p fault.Process, inj *fault.Injection) fault.Undo {
+		grace := inj.Size()
+		if !p.Terminate(grace) {
+			return fault.Undo{}
+		}
+		return fault.Undo{After: grace, Next: func() fault.Undo { return inj.For(p.Restart) }}
+	}, fault.Size(100*time.Millisecond, 5*time.Second).PerEvent(fault.Fixed),
+	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
+
 // HostCrash takes a machine down, by a process kill or a power loss, mixed
 // per run: one schedule, each turn a kill in the run's share of turns
 // (a quarter of runs all kills, a quarter all power losses, the rest a
@@ -84,6 +101,18 @@ var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 
 			return fault.Undo{}
 		}
 		return inj.For(h.Thaw)
+	}, fault.Lasting(10*time.Millisecond, pauseMax))
+
+// ProcessPause freezes one process alone (SIGSTOP, a long GC pause in it)
+// and thaws it; the other processes of its host carry on (not in
+// dsttest.AllFaults).
+var ProcessPause = fault.Scheduled("process.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.AnyProcess(),
+	func(p fault.Process, inj *fault.Injection) fault.Undo {
+		if !p.Pause() {
+			return fault.Undo{}
+		}
+		return inj.For(p.Resume)
 	}, fault.Lasting(10*time.Millisecond, pauseMax))
 
 // HostLose loses a host for good, with its disk: only one the test's
@@ -124,10 +153,18 @@ var HostMassRestart fault.Fault = massRestart{massKills}
 
 // ---- clocks ----
 
-// ClockStep steps a host's wall clock, forward or back (an NTP step, a VM
-// restored from a snapshot): w.Now jumps, while timers, deadlines and
-// w.Since and w.Until, on the local clock, don't (not in
-// dsttest.AllFaults).
+// ClockStep steps a running host's wall clock, forward or back (an NTP
+// step): w.Now jumps, while timers, deadlines and w.Since and w.Until, on
+// the local clock, don't (not in dsttest.AllFaults). A bug that needs a
+// step between a write and a reboot (an expiry persisted as a wall time)
+// is ClockBootStep's.
+//
+// Code that keeps w.Now() values (in locals, its own fields or types) and
+// compares them with Sub, Before, After, Compare or Equal fails under it
+// where production's monotonic readings wouldn't (a false positive):
+// measure with w.Since and w.Until. dstlint reports the comparisons it can
+// see, but not one made through an interface: give an app-level clock an
+// adapter whose monotonic half comes from w.Since (docs/fault-model.md).
 var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),
 	fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
@@ -138,6 +175,27 @@ var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 
 		h.Clock().Step(d)
 		return fault.Undo{} // a stepped clock stays stepped
 	}, fault.Size(100*time.Millisecond, 10*time.Second), fault.StepsClocks())
+
+// ClockBootStep steps a host's wall clock as it boots in the fault phase
+// (NTP's first sync stepping a drifted clock, a VM restored from a
+// snapshot), before its code runs: in a share of boots fixed for the run
+// (Chance), each step uniform up to a per-run maximum (Size: 100ms to a
+// minute), nine in ten forward (Level). The sizes are those of real boot
+// steps: seconds of drift in a real-time clock that ran unsynced while
+// the host was down, minutes after a VM restored from a snapshot; and
+// mostly forward, since a stopped or restored clock lags. Timers,
+// deadlines and w.Since don't move; w.Now does, and so does every wall
+// time the host compares with one it persisted before the crash (not in
+// dsttest.AllFaults).
+var ClockBootStep = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
+	func(h fault.Host, inj *fault.Injection) fault.Undo {
+		d := inj.Size()
+		if inj.Rand().Float64() >= inj.Level() {
+			d = -d
+		}
+		h.Clock().Step(d)
+		return fault.Undo{} // a stepped clock stays stepped
+	}, fault.Chance(0.25, 1), fault.Level(0.9, 0.9), fault.Size(100*time.Millisecond, time.Minute).PerEvent(fault.Around(0, 1)), fault.StepsClocks())
 
 // ---- links ----
 
@@ -195,21 +253,26 @@ var (
 // faults stop.
 var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Second),
 	fault.Devices[device.Filler]("").Where(func(d fault.Device) bool {
-		f, ok := d.Value().(interface{ Full() bool })
+		f, ok := fault.As[interface{ Full() bool }](d.Value())
 		return !d.Host().Spared() && !(ok && f.Full())
 	}),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		d.Value().(device.Filler).Fill()
+		if f, ok := fault.As[device.Filler](d.Value()); ok {
+			f.Fill()
+		}
 		return fault.Undo{}
 	})
 
 // DiskCorrupt corrupts a file at rest, silently (a flipped bit, a
 // misdirected write), telling the test (Harness.OnCorrupt): every 1/4 to
-// 1x of the fault phase on average.
+// 1x of the fault phase on average, on a disk of a host that is up or
+// down (data at rest: a crashed host's disk too, before its recovery
+// reads it).
 var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.Every(time.Second, time.Second),
-	fault.Devices[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
+	fault.DevicesAtRest[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		if c, ok := d.Value().(device.Corrupter).Corrupt(); ok {
+		cr, _ := fault.As[device.Corrupter](d.Value()) // the chooser's: one it found
+		if c, ok := cr.Corrupt(); ok {
 			inj.Report(c)
 		}
 		return fault.Undo{}
@@ -223,7 +286,9 @@ var DiskStall fault.Fault = &rhythm[fault.Device]{
 	name: "disk.stall", phaseEvery: [2]float64{0.25, 1}, off: 0.5, allShare: 1.0 / 3,
 	where: fault.Devices[device.Staller]("").Some(fault.Chance(0, 1)),
 	act: func(d fault.Device, l time.Duration) fault.Undo {
-		d.Value().(device.Staller).Stall(l)
+		if s, ok := fault.As[device.Staller](d.Value()); ok {
+			s.Stall(l)
+		}
 		return fault.Undo{}
 	},
 	stall: true,
@@ -269,14 +334,14 @@ var PointsLatency = fault.PerCall("points.latency", fault.Chance(1, 1))
 // All is every built-in fault, the runner's catalog, in a fixed order.
 func All() []fault.Fault {
 	return []fault.Fault{
-		HostPowerLoss, ProcessKill, LinkCut, LinkCutOneWay, HostPause, ServiceOutage, HostLose, HostMassRestart,
+		HostPowerLoss, ProcessKill, ProcessTerminate, LinkCut, LinkCutOneWay, HostPause, ServiceOutage, HostLose, HostMassRestart,
 		HostSlow, DiskFull, DiskCorrupt, DiskStall,
 		DiskPowerLossInIO, DiskTorn, DiskHoles,
 		DiskErrorsFsync, DiskErrorsWrite, DiskErrorsRead, DiskErrorsMeta, DiskErrorsNoSpace, DiskErrorsDirFsync, DiskErrorsClose,
 		DiskDirsUnordered, DiskSlow,
 		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
 		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency, ClockStep, HostCrash,
+		PointsLatency, ClockStep, ClockBootStep, HostCrash, ProcessPause,
 	}
 }
 

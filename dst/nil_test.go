@@ -57,8 +57,9 @@ func TestNilCaseIsEmpty(t *testing.T) {
 // Fails if: in a simulation a nil function given to Go, GoNamed,
 // AfterFunc, WaitGroup.Go or AfterDone doesn't panic
 // in the caller at that call naming the API (it would panic later in a
-// goroutine of its own, or never), or Once.Do or OnceFunc, OnceValue,
-// OnceValues don't, in either World.
+// goroutine of its own, or never), or OnceFunc, OnceValue, OnceValues,
+// or Once.Do on a Once not yet done, don't, in either World; or Do(nil)
+// on a done Once panics (sync.Once's doesn't).
 func TestNilFuncPanics(t *testing.T) {
 	panicsNaming := func(api string, f func()) (msg string) {
 		defer func() {
@@ -105,4 +106,16 @@ func TestNilFuncPanics(t *testing.T) {
 			t.Error(m)
 		}
 	}
+	// As sync.Once: a done Once ignores its argument, nil included (the
+	// check is off Do's inlined fast path).
+	var done dst.Once
+	done.Do(func() {})
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("Do(nil) on a done Once panicked: %v", r)
+			}
+		}()
+		done.Do(nil)
+	}()
 }

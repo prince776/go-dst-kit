@@ -64,7 +64,7 @@ func TestMounts(t *testing.T) {
 				}
 			}
 			disk.Crash()
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			fsys = disk.World.FS()
 			b, err := dst.ReadFile(fsys, "wal/x")
 			check(err == nil && string(b) == "data", "wal/x on a disk that keeps everything: %q, %v", b, err)
@@ -181,7 +181,7 @@ func TestMountsDrawApart(t *testing.T) {
 				f.Close()
 			}
 			disk.Crash()
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			fsys = disk.World.FS()
 			a, _ := dst.ReadFile(fsys, "a")
 			b, _ := dst.ReadFile(fsys, "wal/a")

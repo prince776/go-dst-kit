@@ -770,3 +770,46 @@ func TestMigrateFaults(t *testing.T) {
 		t.Errorf("notes:\n%s", notes)
 	}
 }
+
+// -hosts renames stage 2's deprecated dsttest names by type.
+// Fails if h.Machine, h.Machines, *dsttest.Machine or
+// dsttest.MachineOption survives, the result doesn't vet, or the
+// project's own Machine method, another package's Machine type, or a
+// local named Machine, is renamed.
+func TestMigrateHosts(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "hosts", "p_test.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hostsmig\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p_test.go"), src, 0o644)
+	os.MkdirAll(filepath.Join(dir, "other"), 0o755)
+	os.WriteFile(filepath.Join(dir, "other", "other.go"), []byte("package other\n\ntype Machine struct{}\n\ntype MachineOption int\n"), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for _, c := range [][]string{{"go", "mod", "tidy"}, {bin, "-hosts", "."}, {"go", "vet", "."}} {
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", c, err, out)
+		}
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
+	for _, want := range []string{"[]dsttest.HostOption", "var m *dsttest.Host = h.Host(\"db1\"", "range h.Hosts()", "fleet{}.Machine(\"own\")", "func (fleet) Machine(", "var Machine = \"a local\"", "other.Machine{}", "other.MachineOption(1)"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"h.Machine(", "h.Machines()", "dsttest.Machine", "dsttest.MachineOption"} {
+		if strings.Contains(string(got), gone) {
+			t.Errorf("%q survived in\n%s", gone, got)
+		}
+	}
+}

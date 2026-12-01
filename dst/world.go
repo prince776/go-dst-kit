@@ -41,6 +41,18 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [cond-wakes-within-step] In a simulation, a Cond's Signal and
+//     Broadcast wake its waiters from a goroutine, from a callback the
+//     scheduler runs between steps (a timer, a crash hook), and from a
+//     goroutine's deferred end; a goroutine in WaitAs shows its why in
+//     Machine.Waiting; WaitAsFor returns once d has passed by the
+//     caller's machine's clock, unwoken.
+//   - [notify-context] In a simulation, NotifyContext's context is
+//     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)
+//     when a fault sends its machine one of its signals, any if it named
+//     none, and by stop, which also ends the registration; a crash or
+//     kill ends it too. A machine with no registration for SIGTERM left
+//     dies when sent it. In the real World it is signal.NotifyContext.
 //   - [since-is-monotonic] In a simulation whose clocks may be stepped
 //     (clock.step), Now jumps with each step, but Since and Until of a
 //     time from the machine's own Now, a context's deadline and a
@@ -59,8 +71,9 @@
 //     and through Select, Select2 and Select3.
 //   - [nil-func-panics] In a simulation, a nil function given to Go,
 //     GoNamed, AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call, naming the API, rather than
-//     later in a goroutine of its own; Once.Do, OnceFunc, OnceValue and
-//     OnceValues do in both Worlds. (dsttest's Machine, Go, Always and
+//     later in a goroutine of its own; OnceFunc, OnceValue and OnceValues
+//     do in both Worlds, and Once.Do does when it would run the function
+//     (as sync.Once: a done Once ignores it). (dsttest's Machine, Go, Always and
 //     Final do too; its optional hooks take nil as none.)
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
@@ -95,7 +108,7 @@
 //
 // Children: World, Current, Chan, Select, Mutex, RWMutex, WaitGroup, Once, OnceFunc,
 // OnceValue, OnceValues, Cond, Pool, Timer, Ticker, WithCancel, WithCancelCause,
-// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, AfterDone, Rand, N,
+// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, NotifyContext, AfterDone, Rand, N,
 // MathRand, CryptoReader, CryptoText, Pipe, NetPipe, DialTimeout, Inject, Do, Call, Buggify
 // Depends on: internal/sched (the simulator's engine)
 package dst
@@ -122,10 +135,14 @@ type World struct {
 	math  *simMathRand // MathRand's, made on first use (simulated Worlds)
 	fs    FS
 	net   Net
+	// devices are the named devices (Device), by name.
+	devices map[string]any
 	// procs and cpus are a simulated World's GOMAXPROCS and NumCPU.
 	procs, cpus int
 	// osNet: net is the operating system's network (worldhook.Spec.OSNet).
 	osNet bool
+	// process is a real World's ProcessName (worldhook.Spec.Process).
+	process string
 }
 
 func init() {
@@ -138,7 +155,7 @@ func init() {
 
 // newWorld is the World sp describes.
 func newWorld(sp worldhook.Spec) *World {
-	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
+	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet, process: sp.Process}
 	w.cpus = max(sp.CPUs, w.procs)
 	if w.s != nil {
 		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
@@ -151,6 +168,7 @@ func newWorld(sp worldhook.Spec) *World {
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
 	}
+	w.devices = sp.Devices
 	if sp.Machine != nil {
 		sp.Machine.World = w
 	}

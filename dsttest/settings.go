@@ -58,7 +58,7 @@ type Settings struct {
 	// stays down: 10ms to 2s.
 	RestartDelay time.Duration
 	// SelfCrashRestart is the mean time a machine that lost power from
-	// inside its own device's call (device.Env.PowerLoss) stays down,
+	// inside its own device's call (sim.Env.CrashSelf) stays down,
 	// each downtime exponential around it: 10ms to 2s, uniform.
 	SelfCrashRestart time.Duration
 }

@@ -27,6 +27,19 @@
 //     package: it is the last resort for code no World reaches.
 //   - [respects-ok] A //dst:ok comment on or above a line suppresses its
 //     report.
+//   - [flags-ctx-watcher] In an opted-in package, a go statement whose
+//     function captures a context.Context or a receive-only struct{}
+//     channel (a Done channel), or is passed a context, is reported with
+//     dst.AfterDone as the fix, even where //dst:ok excuses the line: a
+//     goroutine started outside the World that waits on a simulated
+//     context wakes at a real moment (a database/sql or pgx cancel
+//     watcher). The runner fails such a goroutine's Done call; this
+//     catches the one that received a Done channel captured before.
+//   - [flags-real-clock-methods] In an opted-in package, a library
+//     method that reads or waits on the real clock (x/time/rate's
+//     Limiter Wait, WaitN, Allow and Reserve, and Reservation's Delay;
+//     not the forms taking a time, given w.Now()) is reported, with its
+//     World replacement.
 //   - [flags-shared-primitive] In an opted-in package, a package-level
 //     variable that is, or holds (in a struct or array, at any depth), a
 //     dst.Mutex, RWMutex, WaitGroup, Once or Cond is reported: every
@@ -112,6 +125,7 @@ var funcs = map[string]map[string]string{
 	"sync":        {"NewCond": "dst.NewCond", "OnceFunc": "dst.OnceFunc", "OnceValue": "dst.OnceValue", "OnceValues": "dst.OnceValues"},
 	"runtime":     {"Gosched": "w.Yield", "NumCPU": "w.NumCPU", "GOMAXPROCS": "w.GOMAXPROCS to read it (a set is a hint a simulation ignores: excuse it)"},
 	"crypto/rand": {"Read": "w.Rand().CryptoRead", "Int": "crypto/rand.Int(dst.CryptoReader(w), max)", "Text": "dst.CryptoText(w)"},
+	"os/signal":   {"NotifyContext": "dst.NotifyContext", "Notify": "dst.NotifyContext"},
 	"os": {
 		"Open": "dst.Open(w.FS(), ...)", "Create": "dst.Create(w.FS(), ...)", "OpenFile": "w.FS().OpenFile",
 		"ReadFile": "dst.ReadFile(w.FS(), ...)", "WriteFile": "dst.WriteFile(w.FS(), ...)",
@@ -147,6 +161,18 @@ var typeNames = map[string]map[string]string{
 	"time":     {"Timer": "dst.Timer", "Ticker": "dst.Ticker"},
 	"net/http": {"Server": "dsthttp.Serve"},
 	"net":      {"Dialer": "w.Net().DialContext"},
+}
+
+// methods maps package path -> type name -> method name -> the World
+// replacement: library methods that read or wait on the real clock.
+var methods = map[string]map[string]map[string]string{
+	"golang.org/x/time/rate": {
+		"Limiter": {
+			"Wait": "contrib/rate's Limiter (x/time/rate on the World's clock)", "WaitN": "contrib/rate's Limiter",
+			"Allow": "contrib/rate's Limiter, or AllowN(w.Now(), 1)", "Reserve": "contrib/rate's Limiter, or ReserveN(w.Now(), 1)",
+		},
+		"Reservation": {"Delay": "DelayFrom(w.Now())"},
+	},
 }
 
 // vars maps package path -> variable name -> the World replacement.
@@ -191,6 +217,11 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			switch n := n.(type) {
 			case *ast.GoStmt:
+				if waitsOnContext(pass, n) {
+					// Not excusable: //dst:ok can't make a real wake-up deterministic.
+					pass.Reportf(n.Pos(), "go statement escapes the World; use w.Go: it waits on a context (a cancel watcher?), which wakes it at a real moment; use dst.AfterDone")
+					return true
+				}
 				report(n.Pos(), "go statement escapes the World; use w.Go")
 			case *ast.SelectStmt:
 				report(n.Pos(), "select statement escapes the World; use dst.Select")
@@ -223,7 +254,10 @@ func run(pass *analysis.Pass) (any, error) {
 				switch obj.(type) {
 				case *types.Func:
 					if sig, _ := obj.Type().(*types.Signature); sig != nil && sig.Recv() != nil {
-						return true // methods are judged by their receiver's type
+						if repl, found := methods[path][recvName(sig.Recv().Type())][name]; found {
+							report(n.Pos(), "%s.%s.%s reads the real clock; use %s", lastElem(path), recvName(sig.Recv().Type()), name, repl)
+						}
+						return true // other methods are judged by their receiver's type
 					}
 					if repl, found := funcs[path][name]; found {
 						report(n.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
@@ -425,4 +459,58 @@ func worldBound(t types.Type, seen map[types.Type]bool) string {
 		return worldBound(u.Elem(), seen)
 	}
 	return ""
+}
+
+// recvName is a method receiver's type name ("Limiter" for *rate.Limiter).
+func recvName(t types.Type) string {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	if n, ok := t.(*types.Named); ok {
+		return n.Obj().Name()
+	}
+	return ""
+}
+
+// waitsOnContext reports whether a go statement's goroutine may wait on a
+// context: its function literal captures a context.Context or a
+// receive-only struct{} channel from outside, or the call passes a
+// context.
+func waitsOnContext(pass *analysis.Pass, g *ast.GoStmt) bool {
+	isCtx := func(t types.Type) bool {
+		if t == nil {
+			return false
+		}
+		if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "context" && n.Obj().Name() == "Context" {
+			return true
+		}
+		if ch, ok := t.Underlying().(*types.Chan); ok && ch.Dir() == types.RecvOnly {
+			if st, ok := ch.Elem().Underlying().(*types.Struct); ok && st.NumFields() == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, a := range g.Call.Args {
+		if isCtx(pass.TypesInfo.TypeOf(a)) {
+			return true
+		}
+	}
+	lit, ok := g.Call.Fun.(*ast.FuncLit)
+	if !ok {
+		return false
+	}
+	found := false
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok || found {
+			return !found
+		}
+		v, ok := pass.TypesInfo.Uses[id].(*types.Var)
+		if ok && (v.Pos() < lit.Pos() || v.Pos() > lit.End()) && isCtx(v.Type()) {
+			found = true
+		}
+		return true
+	})
+	return found
 }

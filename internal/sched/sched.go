@@ -62,7 +62,9 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,6 +73,8 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/points"
+
+	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
 // Options configure a Scheduler.
@@ -79,6 +83,15 @@ type Options struct {
 	// Watchdog is how long a task may keep the baton (in wall time) before
 	// the run fails as blocked outside the World. Default 10s.
 	Watchdog time.Duration
+	// StallWarn is how long a task may keep the baton (in wall time)
+	// before the stall watcher looks at it: blocked outside the World,
+	// it warns (an escape); BusyAfter, still computing, it warns "busy"
+	// (a slow step, not an escape). Defaults 250ms and 2s; negative turns
+	// the watcher off. A slow CI machine may raise them.
+	StallWarn, BusyAfter time.Duration
+	// StrictEscapes fails the run at a blocked warning. Never at a busy
+	// one: that depends on the machine's speed.
+	StrictEscapes bool
 	// CheckpointEvery records the fingerprint every this many steps, to
 	// locate where two runs of a seed diverge. Default 1000.
 	CheckpointEvery uint64
@@ -194,6 +207,7 @@ type Scheduler struct {
 	rng  *rand.Rand
 	// shuttingDown: Shutdown is killing tasks one at a time.
 	shuttingDown bool
+	st           stalls         // the stall watcher's
 	shutdownErr  *ShutdownError // the task Shutdown abandoned
 	abandoned    chan struct{}  // closed when Shutdown abandons a task
 	streams      []*stream
@@ -262,17 +276,59 @@ type Machine struct {
 	World any
 	// Incarnation counts restarts.
 	Incarnation int
+	// Internal marks a machine of the simulation's own (a host's devices,
+	// the network fabric), not a process of the test's.
+	Internal    bool
 	dead        bool
 	s           *Scheduler
 	onCrash     []func()
-	clock       Clock
+	host        *Host
 	paused      bool
 	killed      bool // the last crash was a kill: the process died, the host didn't
 	down, pause []Span
-	// eras are the clock's wall eras (TagEras), each with the steps taken
-	// before it and its Location; nil: untagged, no steps.
-	eras []Era
+	// sigs are the incarnation's signal registrations (Notify); onDrain
+	// runs when its last live task returns (OnDrain). A crash clears both.
+	sigs    []*sigReg
+	onDrain func()
 }
+
+type sigReg struct {
+	sigs []os.Signal
+	fn   func(os.Signal)
+}
+
+// Notify registers fn for sigs (every signal if none) sent to this
+// incarnation of the machine (Signal), as signal.Notify does for a
+// process; stop unregisters it. A crash or kill ends the registration.
+func (m *Machine) Notify(sigs []os.Signal, fn func(os.Signal)) (stop func()) {
+	r := &sigReg{sigs: slices.Clone(sigs), fn: fn}
+	m.sigs = append(m.sigs, r)
+	inc := m.Incarnation
+	return func() {
+		if m.Incarnation == inc {
+			m.sigs = slices.DeleteFunc(m.sigs, func(x *sigReg) bool { return x == r })
+		}
+	}
+}
+
+// Signal delivers sig to the machine's registrations for it, in the
+// order they were made, and reports whether any took it: with none, Go's
+// default for a terminating signal is that the process dies.
+func (m *Machine) Signal(sig os.Signal) bool {
+	took := false
+	for _, r := range slices.Clone(m.sigs) {
+		if len(r.sigs) == 0 || slices.Contains(r.sigs, sig) {
+			took = true
+			r.fn(sig)
+		}
+	}
+	return took
+}
+
+// OnDrain runs fn (once, from the task that returns last) when the
+// machine's last live task returns: the process has exited on its own.
+// nil cancels it; a crash or kill does too.
+func (m *Machine) OnDrain(fn func()) { m.onDrain = fn }
 
 // SatSub is a - b, saturating at the Durations' bounds as time.Time.Sub
 // does.
@@ -299,8 +355,8 @@ type Era struct {
 // where a fault may step clocks), from era 0 on: before it, its times are
 // in time.UTC and its clock can't be stepped.
 func (m *Machine) TagEras() {
-	if m.eras == nil {
-		m.eras = []Era{{0, time.FixedZone("UTC", 0)}}
+	if m.host.eras == nil {
+		m.host.eras = []Era{{0, time.FixedZone("UTC", 0)}}
 	}
 }
 
@@ -308,19 +364,19 @@ func (m *Machine) TagEras() {
 // restore), opening a new era; its local clock, which timers and
 // deadlines follow, doesn't move. False if the eras aren't tagged.
 func (m *Machine) Step(d time.Duration) bool {
-	if m.eras == nil {
+	if m.host.eras == nil {
 		return false
 	}
-	m.eras = append(m.eras, Era{m.eras[len(m.eras)-1].Steps + d, time.FixedZone("UTC", 0)})
+	m.host.eras = append(m.host.eras, Era{m.host.eras[len(m.host.eras)-1].Steps + d, time.FixedZone("UTC", 0)})
 	return true
 }
 
 // Era is the clock's current era (the zero Era when untagged).
 func (m *Machine) Era() Era {
-	if m.eras == nil {
+	if m.host.eras == nil {
 		return Era{}
 	}
-	return m.eras[len(m.eras)-1]
+	return m.host.eras[len(m.host.eras)-1]
 }
 
 // StepsOf is the sum of the steps behind a wall reading of this clock in
@@ -328,9 +384,9 @@ func (m *Machine) Era() Era {
 // by UTC or In, parsed, or another machine's), the current era's, which
 // is wall arithmetic, as Go does for a time without a monotonic reading.
 func (m *Machine) StepsOf(loc *time.Location) time.Duration {
-	for i := len(m.eras) - 1; i >= 0; i-- {
-		if m.eras[i].Loc == loc {
-			return m.eras[i].Steps
+	for i := len(m.host.eras) - 1; i >= 0; i-- {
+		if m.host.eras[i].Loc == loc {
+			return m.host.eras[i].Steps
 		}
 	}
 	return m.Era().Steps
@@ -374,15 +430,15 @@ func (m *Machine) SetClock(c Clock) {
 	if c.Rate == 0 {
 		c.Rate = 1
 	}
-	m.clock = c
+	m.host.clock = c
 }
 
 // Clock returns the machine's clock.
 func (m *Machine) Clock() Clock {
-	if m.clock.Rate == 0 {
-		return Clock{Offset: m.clock.Offset, Rate: 1}
+	if m.host.clock.Rate == 0 {
+		return Clock{Offset: m.host.clock.Offset, Rate: 1}
 	}
-	return m.clock
+	return m.host.clock
 }
 
 // Local converts true time to the machine's local time.
@@ -508,7 +564,7 @@ func (t *Task) Sched() *Scheduler { return t.s }
 // goes on with the remaining defers).
 func (t *Task) end() {
 	if t.s.shuttingDown {
-		t.unwindID.Store(goidSlow()) // for the Shutdown watchdog's report
+		t.unwindID.Store(goid.ID()) // for the Shutdown watchdog's report
 	}
 	runtime.Goexit()
 }
@@ -520,6 +576,12 @@ func New(opts Options) *Scheduler {
 	}
 	if opts.CheckpointEvery == 0 {
 		opts.CheckpointEvery = 1000
+	}
+	if opts.StallWarn == 0 {
+		opts.StallWarn = 250 * time.Millisecond
+	}
+	if opts.BusyAfter == 0 {
+		opts.BusyAfter = 2 * time.Second
 	}
 	s := &Scheduler{
 		opts:      opts,
@@ -533,6 +595,7 @@ func New(opts Options) *Scheduler {
 		firstAt:   map[string]uint64{},
 		pairs:     map[uint64]uint64{},
 	}
+	s.initStalls()
 	s.rng = s.Rand("sched")
 	if opts.PCTDepth > 0 {
 		s.pctRng = s.Rand("pct")
@@ -711,9 +774,41 @@ func (s *Scheduler) Seed() uint64 { return s.opts.Seed }
 
 // NewMachine adds a machine.
 func (s *Scheduler) NewMachine(name string) *Machine {
-	m := &Machine{ID: len(s.machines), Name: name, s: s}
+	return s.NewProcess(&Host{Name: name}, name)
+}
+
+// A Host is a box that processes (Machines) run on: they share its clock
+// (offset, drift and eras). Power is the runner's: it crashes each of a
+// host's processes.
+type Host struct {
+	Name  string
+	clock Clock
+	// eras are the clock's wall eras (TagEras), each with the steps taken
+	// before it and its Location; nil: untagged, no steps.
+	eras  []Era
+	procs []*Machine
+}
+
+// Processes are the machines on the host, in the order they were made.
+func (h *Host) Processes() []*Machine { return h.procs }
+
+// NewProcess makes a machine (a process) on host h, sharing its clock.
+func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
+	m := &Machine{ID: len(s.machines), Name: name, s: s, host: h}
+	h.procs = append(h.procs, m)
 	s.machines = append(s.machines, m)
 	return m
+}
+
+// Host is the host the machine runs on.
+func (m *Machine) Host() *Host { return m.host }
+
+// Inside reports whether the caller runs within a step of the scheduler:
+// its own loop (a timer callback, a hook between steps) or the goroutine
+// holding the baton, a task finishing included (its deferred end).
+func (s *Scheduler) Inside() bool {
+	g := goid.Cheap()
+	return (s.loopGoid != 0 && g == s.loopGoid) || (s.cur != nil && s.cur.goid == g)
 }
 
 // NextID returns a fresh identifier for diagnostics (channel numbers etc.).
@@ -802,6 +897,10 @@ func (s *Scheduler) spawn(m *Machine, name string, parent *Task, fn func()) *Tas
 	return t
 }
 
+// internal reports whether t is the simulation's own (a device's, the
+// fabric's), not the program's: its steps make no pairs.
+func (t *Task) internal() bool { return t.Machine != nil && t.Machine.Internal }
+
 func (t *Task) String() string {
 	if t.Machine != nil && len(t.s.machines) > 1 {
 		return fmt.Sprintf("%s/%s#%d", t.Machine.Name, t.Name, t.ID)
@@ -810,8 +909,9 @@ func (t *Task) String() string {
 }
 
 func (t *Task) main(fn func()) {
+	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
 	<-t.wake
-	t.goid = goid()
+	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
 	register(t)
 	defer func() {
@@ -832,8 +932,13 @@ func (t *Task) main(fn func()) {
 			}
 		}
 		t.state = finished
-		if t.s.opts.Pairs {
+		if t.s.opts.Pairs && !t.internal() {
 			t.s.lastSite = siteFinished
+		}
+		if m := t.Machine; m != nil && m.onDrain != nil && !t.killed && !m.dead && len(m.Live()) == 0 {
+			fn := m.onDrain
+			m.onDrain = nil
+			fn()
 		}
 		t.s.handOff()
 	}()
@@ -873,8 +978,8 @@ func (s *Scheduler) Current() *Task {
 		t.end()
 	}
 	s.calls++
-	if t.state != running || goidCheap || s.calls%256 == 0 {
-		if goid() != t.goid {
+	if t.state != running || goid.Fast || s.calls%256 == 0 {
+		if goid.Cheap() != t.goid {
 			s.misuse(t)
 		}
 		if t.state != running {
@@ -917,7 +1022,7 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // the task holding the baton (nil between steps). It doesn't return.
 func (s *Scheduler) misuse(holder *Task) {
 	stack := callerStack()
-	if holder == nil && goid() == s.loopGoid {
+	if holder == nil && goid.Cheap() == s.loopGoid {
 		// An invariant (or another callback run between steps) used the
 		// World; afterStep turns this into the run's failure.
 		panic(&MisuseError{msg: "an invariant (Always) or a callback run between steps used the World: it may only read state", Stack: stack})
@@ -946,7 +1051,7 @@ func (s *Scheduler) Stepping() bool { return s.cur != nil }
 // amd64 and arm64, runtime.Stack elsewhere).
 func (s *Scheduler) HeldByCaller() bool {
 	t := s.running.Load()
-	return t != nil && t.goidShared.Load() == goid()
+	return t != nil && t.goidShared.Load() == goid.Cheap()
 }
 
 // Live reports whether goroutines of this run may still run: some are
@@ -959,6 +1064,33 @@ func (s *Scheduler) Live() bool { return s.live.Load() > 0 && !s.ended.Load() }
 func (s *Scheduler) Misuse(msg string) {
 	s.Fail(&MisuseError{msg: msg, Stack: callerStack()})
 	s.abortOnce.Do(func() { close(s.abort) })
+	runtime.Goexit() // recover can't catch it
+}
+
+// EscapeError reports code that did what the real system can't: a
+// goroutine started outside the World waiting on a simulated context, or
+// a dead process's handle used (sim.Env.Misuse). A hard failure.
+type EscapeError struct {
+	msg   string
+	Stack string
+}
+
+func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
+
+// Escape fails the run with an EscapeError and ends the calling
+// goroutine (a task, or a foreign one), unless the run is over (Run
+// returned: a killed task's deferred functions at Shutdown, the test
+// after the run), where it returns. Any goroutine may call it.
+//
+// It doesn't abort: the run stops at the next handoff, which a task
+// caller makes as it ends, and the task holding the baton (when the
+// caller is foreign) at its next World operation. Aborting would let the
+// loop clear its state under a task still running.
+func (s *Scheduler) Escape(msg string) {
+	if !s.Live() {
+		return
+	}
+	s.Fail(&EscapeError{msg: msg, Stack: callerStack()})
 	runtime.Goexit() // recover can't catch it
 }
 
@@ -1140,6 +1272,7 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		return
 	}
 	m.dead, m.killed = true, kill
+	m.sigs, m.onDrain = nil, nil
 	m.down = open(m.down, s.now)
 	if m.paused { // a crash ends a pause (and Restart starts unpaused)
 		m.paused = false
@@ -1222,7 +1355,9 @@ func (s *Scheduler) Run(done func() bool) error {
 	defer close(stopWatch)
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
 	go s.watch(stopWatch)
-	s.loopGoid = goid()
+	s.loopGoid = goid.Cheap()
+	loops.Store(s.loopGoid, s)
+	defer loops.Delete(s.loopGoid)
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -1242,7 +1377,7 @@ func (s *Scheduler) Run(done func() bool) error {
 					t.site = startSite(t.Name)
 				}
 			}
-			if s.opts.Pairs {
+			if s.opts.Pairs && !t.internal() {
 				if p := pairKey(s.lastSite, t.site); s.pairs[p] == 0 {
 					s.pairs[p] = s.steps
 				}
@@ -1310,10 +1445,16 @@ func (s *Scheduler) Run(done func() bool) error {
 // World, or loops without a World operation). It samples every quarter of
 // the limit, so it notices within 1.25 times it.
 func (s *Scheduler) watch(stop <-chan struct{}) {
-	tick := time.NewTicker(s.opts.Watchdog / 4)
+	every := s.opts.Watchdog / 4
+	if s.opts.StallWarn > 0 {
+		every = min(every, max(s.opts.StallWarn/5, 10*time.Millisecond))
+	}
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var gen uint64
 	var since time.Time
+	var first sample      // at StallWarn
+	var looked, busy bool // looked at StallWarn; looked at BusyAfter
 	for {
 		select {
 		case <-stop:
@@ -1321,11 +1462,42 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 		case now := <-tick.C:
 			t, g := s.running.Load(), s.stepGen.Load()
 			if t == nil || g != gen {
-				gen, since = g, now
+				gen, since, first, looked, busy = g, now, sample{}, false, false
 				continue
 			}
-			if now.Sub(since) >= s.opts.Watchdog {
-				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: it is probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever", t, s.opts.Watchdog))
+			held := now.Sub(since)
+			if s.opts.StallWarn > 0 && (!looked && held >= s.opts.StallWarn || looked && !busy && first.found && !first.blocked && held >= s.opts.BusyAfter) {
+				sm := s.sampleHolder()
+				if !looked {
+					looked, first = true, sm
+				} else {
+					busy = true
+				}
+				w := Warning{Kind: "blocked", What: sm.what, Task: t.String(), Site: sm.site, Held: held, Stack: sm.stack}
+				switch {
+				case !sm.found:
+				case sm.blocked:
+					busy = true // nothing more to learn this step
+					s.warn(w)
+					if s.opts.StrictEscapes {
+						// The run stops at the task's next handoff, once
+						// its wait ends; a wait that never ends, at the
+						// watchdog (an abort is only safe then).
+						s.Fail(&StallError{Warning: w})
+					}
+				case busy: // computing in both samples
+					w.Kind, w.What = "busy", ""
+					s.warn(w)
+				}
+			}
+			if held >= s.opts.Watchdog {
+				how := "probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever"
+				if sm := s.sampleHolder(); sm.found && sm.blocked {
+					how = fmt.Sprintf("blocked outside the World, in %s at %s", sm.what, sm.site)
+				} else if sm.found {
+					how = fmt.Sprintf("busy computing, in %s (looping forever?)", sm.site)
+				}
+				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: %s", t, s.opts.Watchdog, how))
 				s.abortOnce.Do(func() { close(s.abort) })
 				return
 			}

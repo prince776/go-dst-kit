@@ -104,6 +104,14 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now()
 - [Writing a simulation test](docs/writing-a-test.md): the harness,
   phases, turning an end-to-end test into a simulation test, histories,
   faults in your own fakes, replaying a failure.
+- [Your own devices](docs/custom-devices.md): named devices (an HSM, a
+  second disk), their fakes, the lifecycle, wrappers.
+- [Your own faults](docs/custom-faults.md): declaring a fault on your
+  devices, choosers, undo, overlapping injections.
+- [Services you don't run](docs/services.md): service hosts reached by
+  dst.Call across the network, outages and cuts, idempotency.
+- [Escapes](docs/escapes.md): what the run fails on, what it warns of,
+  -dst.strict, and dstlint's net.
 - [Fault model](docs/fault-model.md): exactly what is simulated, and what
   isn't.
 - [Guided exploration](docs/guided-exploration.md): when forking from rare
@@ -187,8 +195,17 @@ only when every goroutine is blocked, straight to the next timer. Machines
 group goroutines with a disk and a network host; crashing one kills its
 goroutines without running defers and drops what its disk hadn't made
 durable. At the end of the run every goroutine still alive ends with
-`runtime.Goexit`: its defers run then, and `recover` can't stop it. [docs/fault-model.md](docs/fault-model.md) says exactly what
-can and can't happen.
+`runtime.Goexit`: its defers run then, and `recover` can't stop it.
+
+Faults are named and declared with package `fault`'s public API:
+scheduled ones (`host.crash`, `link.cut`, `process.terminate`,
+`clock.step`), per-call ones a device asks about (`disk.errors.fsync`,
+`link.udp-loss`) and properties (`link.slow`, `disk.slow`). A test
+enables them in a `fault.Mix`, overrides their settings with `Set`,
+bounds them with `Limit(fault.MaxDown(1))`, and declares its own with
+the same API, which gets the same swarm draws, markers, timeline entries
+and report lines. [docs/fault-model.md](docs/fault-model.md) says
+exactly what can and can't happen.
 
 Because the code under test is ordinary Go, the same package runs in
 production on the real World, and the same contract suite runs against
@@ -205,16 +222,27 @@ both Worlds to keep them honest.
   the determinism check reports the seed; sort the keys.
 - **Exploration is random**, not exhaustive: rare interleavings need many
   seeds. Run a long sweep nightly (`-dst.seeds=20000`).
-- **Not modelled yet:** wall-clock jumps, bit rot.
+- **Not modelled yet:** bandwidth limits; a failed fsync's pages being
+  evicted.
+- **Goroutine identity reads the runtime's internals.** To tell
+  goroutines apart, the kit reads a goroutine's g pointer with two
+  instructions of assembly on amd64 and arm64, and parses
+  `runtime.Stack`'s first line elsewhere (about 2µs, under the runtime's
+  print lock). A Go release that changes either breaks the simulation's
+  identity checks; both paths are tested in CI on Go 1.25 and the latest
+  stable (`internal/goid`), so the day it happens is known.
 - **Overhead in production** is std plus one branch: each primitive is
   its std counterpart behind one inlined flag check, allocating what std
   does (uncontended Mutex, RWMutex, WaitGroup and Once within noise of
-  sync's; a channel round trip about 295ns against 266ns raw). The
+  sync's; a channel round trip about 268ns against 247ns raw). The
   exceptions are measured and tested: a Timer or Ticker is one small
-  allocation more, Cond.Signal one call frame more (about 2ns), and
-  `dst.Select` uses reflection (about 250ns against 54ns native), where
-  `dst.Select2` and `dst.Select3` are native (about 61ns; a callback
-  that captures variables costs one allocation).
+  allocation more, Cond.Signal and `dst.Call` one call frame more (about
+  1.3ns), and `dst.Select` uses reflection (about 290ns against 53ns
+  native), where `dst.Select2` and `dst.Select3` are native (about 61ns;
+  a callback that captures variables costs one allocation). Every number,
+  with the machine, the Go release and how to rerun it, is in
+  [docs/perf.md](docs/perf.md); `scripts/perf.sh -ref` fails if a
+  release makes the real World slower.
 
 ## Status
 

@@ -17,6 +17,11 @@ type Spec struct {
 	Epoch   time.Time // simulated time zero
 	FS      any       // a dst.FS, or nil
 	Net     any       // a dst.Net, or nil
+	// Devices are the World's named devices (dst.Device), by name.
+	Devices map[string]any
+	// Process is a real World's process name (dst.ProcessName); a
+	// simulated World's is its machine's.
+	Process string
 	// Procs and CPUs are what a simulated World's GOMAXPROCS and NumCPU
 	// report (0: 1, and at least Procs).
 	Procs, CPUs int

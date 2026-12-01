@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/faults"
 )
 
@@ -56,8 +56,10 @@ type datagram struct {
 type packetConn struct {
 	n           *Network
 	h           *Host
-	w           device.Waiter // ReadFrom's
-	inc         int
+	w           *dst.Cond // ReadFrom's
+	inc         int       // the host's boot that owns it
+	owner       string    // the process that owns it
+	born        int       // its owner's deaths when it was made
 	a           udpAddr
 	buf         []datagram
 	closed      bool
@@ -67,7 +69,7 @@ type packetConn struct {
 
 // ListenPacket is net.ListenPacket on this machine (UDP only).
 func (h *Host) ListenPacket(network, address string) (net.PacketConn, error) {
-	h.n.env.Yield()
+	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
 	if !isUDP(network) {
 		return nil, opErr(net.UnknownNetworkError(network))
@@ -93,7 +95,8 @@ func (h *Host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
 	if h.packets[port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	pc := &packetConn{n: h.n, h: h, w: h.n.env.NewWaiter(), inc: h.m.Incarnation(), a: udpAddr{addr{h.name, port}}}
+	pc := &packetConn{n: h.n, h: h, w: newCond(), inc: h.m.Boots(), owner: h.owner(), a: udpAddr{addr{h.name, port}}}
+	pc.born = h.n.deaths[pc.owner]
 	h.packets[port] = pc
 	return pc, nil
 }
@@ -103,8 +106,13 @@ func (pc *packetConn) opErr(op string, err error) error {
 }
 
 // ReadFrom is net.PacketConn.ReadFrom: one datagram, truncated to len(p).
+func (pc *packetConn) live(op string) {
+	pc.n.misused(op+" on "+pc.a.String(), pc.h, pc.owner, pc.inc, pc.born)
+}
+
 func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
-	pc.n.env.Yield()
+	pc.live("read")
+	pc.n.w.Gosched()
 	for {
 		switch {
 		case pc.closed:
@@ -122,30 +130,23 @@ func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
 
 // wait parks until woken or the deadline passes; it reports a timeout.
 func (pc *packetConn) wait(deadline time.Time, why string) bool {
-	s := pc.n.env
 	if deadline.IsZero() {
-		pc.w.Park(why)
+		pc.w.WaitAs(why)
 		return false
 	}
 	if pc.h.passed(deadline) {
 		return true
 	}
-	gen := pc.deadlineGen
-	t := s.At(pc.h.trueAt(deadline), func() {
-		if gen == pc.deadlineGen {
-			pc.w.WakeAll()
-		}
-	})
-	pc.w.Park(why)
-	t.Stop()
+	pc.w.WaitAsFor(why, pc.h.left(deadline))
 	return pc.h.passed(deadline)
 }
 
 // WriteTo is net.PacketConn.WriteTo. It never blocks: the datagram is
 // handed to the network, which may lose, duplicate or delay it.
 func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
+	pc.live("write")
 	n := pc.n
-	n.env.Yield()
+	n.w.Gosched()
 	switch {
 	case pc.closed:
 		return 0, pc.opErr("write", net.ErrClosed)
@@ -200,7 +201,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 		data := append([]byte(nil), p...) // the receiver gets its own copy
 		from := pc.a
-		n.env.At(n.env.Now()+d, func() { n.deliverUDP(from, dst, data) })
+		n.at(n.env.Now()+d, func() { n.deliverUDP(from, dst, data) })
 	}
 	return len(p), nil
 }
@@ -210,11 +211,11 @@ func (n *Network) deliverUDP(from udpAddr, to addr, data []byte) {
 		return // partitions drop datagrams
 	}
 	h := n.hosts[to.host]
-	if h == nil || h.m.Dead() {
+	if h == nil || !h.m.Up() {
 		return
 	}
 	pc := h.packets[to.port]
-	if pc == nil || pc.closed || pc.inc != h.m.Incarnation() {
+	if pc == nil || pc.closed || pc.inc != h.m.Boots() {
 		return // nobody listens there
 	}
 	if len(pc.buf) >= udpBuffer {
@@ -222,11 +223,12 @@ func (n *Network) deliverUDP(from udpAddr, to addr, data []byte) {
 		return
 	}
 	pc.buf = append(pc.buf, datagram{from: from, data: data})
-	pc.w.WakeAll()
+	pc.w.Broadcast()
 }
 
 func (pc *packetConn) Close() error {
-	pc.n.env.Yield()
+	pc.live("close")
+	pc.n.w.Gosched()
 	pc.close()
 	return nil
 }
@@ -239,7 +241,7 @@ func (pc *packetConn) close() {
 	if pc.h.packets[pc.a.port] == pc {
 		delete(pc.h.packets, pc.a.port)
 	}
-	pc.w.WakeAll()
+	pc.w.Broadcast()
 }
 
 func (pc *packetConn) LocalAddr() net.Addr { return pc.a.udp() }
@@ -264,7 +266,7 @@ func (pc *packetConn) SetWriteDeadline(t time.Time) error {
 
 func (pc *packetConn) deadlineChanged() {
 	pc.deadlineGen++
-	pc.w.WakeAll() // waiters recheck against the new deadline
+	pc.w.Broadcast() // waiters recheck against the new deadline
 }
 
 // udpConn is a connected UDP socket (Dial("udp", ...)): it sends to its
@@ -275,7 +277,7 @@ type udpConn struct {
 }
 
 func (h *Host) dialUDP(network, address string) (net.Conn, error) {
-	h.n.env.Yield()
+	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "dial", Net: network, Err: err} }
 	to, err := h.resolve(address)
 	if err != nil {

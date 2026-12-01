@@ -128,8 +128,9 @@ func blockOutsideWorld(c chan struct{}) { <-c }
 // Verifies: [kill-in-run-unchanged]
 // Fails if: crashes, kills and a self-crash mid-run (goroutines blocked
 // with deferred World operations and recovers) take different scheduling
-// steps than when the end-of-run unwind was a panic. The want hash is
-// main 95c7e6a's, before the change.
+// steps than when the end-of-run unwind was a panic. The want hash was
+// main 95c7e6a's, before the change; re-pinned at stage 2, whose hosts
+// have a devices machine (an ID of its own, crashed with its host).
 func TestKillInRunUnchanged(t *testing.T) {
 	h := fnv.New64a()
 	for seed := uint64(1); seed <= 30; seed++ {
@@ -176,7 +177,7 @@ func TestKillInRunUnchanged(t *testing.T) {
 		}
 		fmt.Fprintf(h, "%d %x %d\n", seed, res.Fingerprint, res.Steps)
 	}
-	const want uint64 = 0xd146bafcddb929dc
+	const want uint64 = 0xf290bc1c5513f2e5
 	if got := h.Sum64(); got != want {
 		t.Fatalf("fingerprints hash %#x, want %#x", got, want)
 	}

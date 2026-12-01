@@ -14,6 +14,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -934,16 +935,16 @@ func playKill(t *testing.T, ops []fop, seed uint64, ordered, power bool) (live, 
 		} else {
 			disk.Kill()
 		}
-		if _, err := held.ReadDir(-1); !errors.Is(err, simdisk.ErrStale) {
-			check(fmt.Errorf("a handle opened before the crash: %v, want ESTALE", err))
-		}
 		afterKill = read(fsys, check)
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 		disk.Crash()
 		afterPower = read(fsys, check)
+		held.ReadDir(-1) // a dead process's handle: the run fails here
+		check(errors.New("a handle opened before the crash was used, and the run went on"))
 	})
-	if res.Err != nil {
-		t.Fatalf("%v: %v", ops, res.Err)
+	var esc *sched.EscapeError
+	if !errors.As(res.Err, &esc) || !strings.Contains(esc.Error(), "used after that process's") {
+		t.Fatalf("%v: a handle opened before the crash, used after it: %v, want an EscapeError", ops, res.Err)
 	}
 	if failure != nil {
 		t.Fatalf("%v: %v", ops, failure)
@@ -1018,7 +1019,7 @@ func TestLockDiesWithProcess(t *testing.T) {
 			} else {
 				disk.Crash()
 			}
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			newUnlock, err := dst.LockFile(fsys, "LOCK")
 			check(err == nil, "after the holder's machine died, lock: %v", err)
 			check(oldUnlock() == nil, "the dead holder's unlock failed")

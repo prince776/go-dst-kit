@@ -1,0 +1,107 @@
+# Escapes
+
+A simulation is deterministic because everything that waits waits in the
+World: its goroutines, timers, channels, locks, files and network. Code
+that waits anywhere else **escapes**: it waits in real time, which no
+seed controls, and a failing seed may not replay. The kit catches
+escapes three ways: statically (`dstlint`), at run time as failures, and
+at run time as warnings.
+
+The example is `examples/escapes`: a database client with three escapes
+an audit of real libraries found, each planted beside the World's way of
+doing the same.
+
+## Hard failures
+
+These fail the run, with the stack:
+
+- **A goroutine started outside the World waits on a simulated
+  context.** A cancel watcher as `database/sql` and `pgx` start one:
+
+  ```go
+  go func() {
+  	select {
+  	case <-ctx.Done():
+  		conn.Close()
+  	case <-done:
+  	}
+  }()
+  ```
+
+  Its `Done` (or `Err`, `Deadline`) call on a simulated context fails the
+  run: it would wake at a real moment, beside the simulation's
+  goroutines. Use `dst.AfterDone(ctx, conn.Close)`.
+- **A dead process's handle is used.** A file, socket or listener dies
+  with its process, as the kernel closes them. Using one afterwards (kept
+  in a package variable across a restart, or shared with another process
+  through Go memory) fails the run: the real program couldn't. A killed
+  process's own deferred `Close`, at the end of the run, doesn't.
+- **A World operation from a goroutine the World didn't start**, and a
+  goroutine blocked outside the World for 10s of wall time (the
+  watchdog), as before.
+
+## Warnings: blocked or busy
+
+A goroutine that holds the simulation for `StallWarn` (250ms of wall
+time) without a World operation is looked at. The report says which of
+two it is:
+
+- **Blocked outside the World**: in `time.Sleep`, a select or receive on
+  a real timer or channel, a raw lock or WaitGroup, I/O. This is an
+  escape. The warning names what it waits in and the frame of yours it
+  waits from:
+
+  ```
+  warning, in 3 seeds (first 1): client was blocked outside the World for 300ms
+  of wall time, in select at golang.org/x/time/rate.(*Limiter).wait (rate.go:280)
+  ```
+
+- **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
+  slow step, not an escape.
+
+The run passes with warnings (`Report.Escapes`, logged once per site).
+`-dst.strict` (`Options.StrictEscapes`) fails a run at a blocked
+warning, never at a busy one: busy depends on the machine's speed, and
+failing on it would make CI flaky. Raise `StallWarn` and `BusyAfter` on a
+slow CI machine.
+
+The example's other two escapes are warnings of this kind:
+`x/time/rate`'s `Wait` sleeps on a real timer (blocked in select), and
+an AWS SDK-style retryer sleeps between attempts with `time.Sleep`
+(blocked in `time.Sleep`). The fixes: a limiter on World time
+(`contrib/rate`, which is x/time's limiter on the World's clock) and
+`w.Sleep`.
+
+## What the run doesn't see
+
+- **A short real wait.** A 10ms `time.Sleep` returns before the watcher
+  looks (250ms, seen within a fifth of that more). It still breaks
+  determinism. `dstlint` is the net for those.
+- **A goroutine reading a Done channel captured before it started**
+  (`done := ctx.Done(); go func() { <-done }()`). It never calls `Done`
+  itself. `dstlint` reports it.
+- **A goroutine that sets its own profiler labels** (`pprof.Do`) hides
+  itself from the watcher: no warning.
+
+## dstlint
+
+Run it on packages marked `//dst:simulated`:
+
+```
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+```
+
+It reports raw goroutines, channels, selects, the clock, sync
+primitives, context timers, global randomness and the os, net, net/http
+and gRPC entry points, each with its World replacement. Two rules
+concern the escapes above:
+
+- a `go` statement whose function captures a context or a Done channel,
+  or is passed a context, is reported with `dst.AfterDone` as the fix,
+  and `//dst:ok` can't excuse it;
+- `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
+  `Allow`, `Reserve`, `Reservation.Delay`) are reported, pointing to
+  `contrib/rate` or the forms taking `w.Now()`.
+
+On `examples/escapes` it reports the cancel watcher, the `rate.Wait` and
+the `time.Sleep`: the three plants.

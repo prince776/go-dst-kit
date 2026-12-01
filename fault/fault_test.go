@@ -698,3 +698,29 @@ func TestGroupSubset(t *testing.T) {
 		t.Fatalf("one member kept in %.3f of subsets (%v), want about half", f, kept)
 	}
 }
+
+// Verifies: [scheduled-chance]
+// Fails if: a scheduled fault with Chance(0.3, 0.3) chooses targets on
+// other than about 0.3 of its turns, or one without Chance skips a turn.
+func TestScheduledChance(t *testing.T) {
+	sys := newSystem("a", "b")
+	mk := func(p ...fault.Param) fault.Injector {
+		return fault.Scheduled("c", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+			return fault.Undo{}
+		}, append(p, fault.OffShare(0))...).ForRun(settings(1), fault.Run{})
+	}
+	r := rand.New(rand.NewPCG(5, 5))
+	with, without := mk(fault.Chance(0.3, 0.3)), mk()
+	chose := 0
+	for range 4000 {
+		if len(with.Choose(sys, r)) > 0 {
+			chose++
+		}
+		if len(without.Choose(sys, r)) == 0 {
+			t.Fatal("a fault without Chance skipped a turn")
+		}
+	}
+	if f := float64(chose) / 4000; math.Abs(f-0.3) > 0.03 {
+		t.Fatalf("Chance(0.3): %.3f of turns chose targets", f)
+	}
+}

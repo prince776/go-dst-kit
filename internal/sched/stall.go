@@ -1,0 +1,234 @@
+package sched
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"runtime"
+	"runtime/pprof"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// The stall watcher: when a task holds the baton for StallWarn of wall
+// time without a World operation, it finds that task's goroutine in a
+// goroutine profile (by the run's label, which every task's goroutine
+// carries, and by being the only one of the run's tasks not parked in the
+// scheduler) and tells blocked from busy.
+//
+// Verified:
+//   - [stall-warns-blocked] A task blocked outside the World (time.Sleep,
+//     a select or channel receive on a real channel or timer, a raw lock
+//     or WaitGroup, I/O) for StallWarn of wall time gets a warning naming
+//     what it waits on and where; under StrictEscapes the run fails then.
+//     It is seen within a fifth of StallWarn more (the watcher's tick).
+//     Scope: a shorter real wait (a 10ms time.Sleep) slips under it;
+//     dstlint is the static net for those, this the one for the waits
+//     that stall.
+//   - [busy-is-not-escape] A task computing (running or runnable in two
+//     samples) is never called blocked; after BusyAfter it gets a "busy"
+//     warning, which StrictEscapes never fails on: busy depends on the
+//     machine's speed, and failing on it would make CI flaky.
+
+// runIDs numbers schedulers, for their goroutines' profile label.
+var runIDs atomic.Uint64
+
+const runLabel = "dst.run"
+
+// Warning is something a run did that may be an escape from the World,
+// but isn't certainly one: the run went on.
+type Warning struct {
+	// Kind is "blocked" (waiting outside the World: an escape) or "busy"
+	// (computing for long, without a World operation).
+	Kind string
+	// What it waits on ("time.Sleep", "select", "chan receive", "lock or
+	// WaitGroup", "I/O wait", "syscall"); "" for busy.
+	What string
+	// Task is the goroutine; Site the first frame of the program's (not
+	// the runtime's or std's) it was in; Held how long it had the baton.
+	Task  string
+	Site  string
+	Held  time.Duration
+	Stack string
+}
+
+func (w Warning) String() string {
+	if w.Kind == "busy" {
+		return fmt.Sprintf("%s was busy for %v of wall time without a World operation, in %s (not an escape: a slow step)", w.Task, w.Held.Round(time.Millisecond), w.Site)
+	}
+	return fmt.Sprintf("%s was blocked outside the World for %v of wall time, in %s at %s: it waits in real time, which the seed doesn't control (an escape)", w.Task, w.Held.Round(time.Millisecond), w.What, w.Site)
+}
+
+// StallError fails a run under StrictEscapes: a task blocked outside the
+// World.
+type StallError struct{ Warning Warning }
+
+func (e *StallError) Error() string { return e.Warning.String() + "\n" + e.Warning.Stack }
+
+// stalls is a scheduler's stall-watch state.
+type stalls struct {
+	mu       sync.Mutex
+	warnings []Warning
+	seen     map[string]bool // Kind+Site already warned of
+	labels   context.Context
+	id       string
+}
+
+func (s *Scheduler) initStalls() {
+	s.st.id = strconv.FormatUint(runIDs.Add(1), 10)
+	s.st.labels = pprof.WithLabels(context.Background(), pprof.Labels(runLabel, s.st.id))
+	s.st.seen = map[string]bool{}
+}
+
+// Warnings are the run's warnings, each site once.
+func (s *Scheduler) Warnings() []Warning {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	return append([]Warning(nil), s.st.warnings...)
+}
+
+func (s *Scheduler) warn(w Warning) {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	if k := w.Kind + " " + w.Site; !s.st.seen[k] {
+		s.st.seen[k] = true
+		s.st.warnings = append(s.st.warnings, w)
+	}
+}
+
+// sample is the holder's goroutine as a profile sees it.
+type sample struct {
+	found   bool
+	blocked bool
+	what    string
+	site    string
+	stack   string
+}
+
+// sampleHolder finds the run's one task goroutine not parked in the
+// scheduler, in a goroutine profile. The profile's text hides the
+// runtime's frames (gopark, selectgo), which tell blocked from busy, so
+// each stack is read from its PCs instead.
+func (s *Scheduler) sampleHolder() sample {
+	var buf bytes.Buffer
+	pprof.Lookup("goroutine").WriteTo(&buf, 1)
+	want := `"` + runLabel + `":"` + s.st.id + `"`
+	var out sample
+	var pcs []uintptr
+	label := false
+	flush := func() {
+		if label && len(pcs) > 0 && !out.found {
+			if sm, ok := classify(framesOf(pcs)); ok {
+				out = sm
+			}
+		}
+		pcs, label = nil, false
+	}
+	sc := bufio.NewScanner(&buf)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "# labels:"):
+			label = strings.Contains(line, want)
+		case strings.HasPrefix(line, "#"):
+		case strings.Contains(line, " @ "):
+			flush()
+			_, list, _ := strings.Cut(line, " @ ")
+			for _, f := range strings.Fields(list) {
+				if pc, err := strconv.ParseUint(strings.TrimPrefix(f, "0x"), 16, 64); err == nil {
+					pcs = append(pcs, uintptr(pc))
+				}
+			}
+		}
+	}
+	flush()
+	return out
+}
+
+// frame is one stack frame: its function and "file:line".
+type frame struct{ fn, at string }
+
+// framesOf symbolizes a profile's stack (return PCs, top first).
+func framesOf(pcs []uintptr) []frame {
+	var out []frame
+	fs := runtime.CallersFrames(pcs)
+	for {
+		f, more := fs.Next()
+		out = append(out, frame{f.Function, f.File + ":" + strconv.Itoa(f.Line)})
+		if !more {
+			return out
+		}
+	}
+}
+
+// classify reads one goroutine's frames (top first): ok if it is a task's
+// goroutine outside the scheduler's own waits.
+func classify(frames []frame) (sample, bool) {
+	const schedPkg = "go-dst-kit/internal/sched."
+	isTask := false
+	for _, f := range frames {
+		if strings.Contains(f.fn, schedPkg) {
+			if strings.Contains(f.fn, schedPkg+"(*Task).main") {
+				isTask = true
+				continue
+			}
+			return sample{}, false // parked in the scheduler, or in its own code
+		}
+	}
+	if !isTask {
+		return sample{}, false // a raw goroutine a task started (it inherits the label)
+	}
+	sm := sample{found: true}
+	var b strings.Builder
+	for _, f := range frames {
+		fmt.Fprintf(&b, "%s\n\t%s\n", f.fn, f.at)
+	}
+	sm.stack = b.String()
+	top := frames[0].fn
+	sm.blocked = top == "runtime.gopark" || top == "runtime.goparkunlock" || strings.HasPrefix(top, "syscall.") || strings.HasPrefix(top, "runtime.syscall") || top == "runtime.notetsleepg"
+	for _, f := range frames {
+		name := f.fn
+		switch {
+		case sm.what != "":
+		case name == "time.Sleep":
+			sm.what = "time.Sleep"
+		case name == "runtime.selectgo" || name == "runtime.block":
+			sm.what = "select"
+		case strings.HasPrefix(name, "runtime.chanrecv"):
+			sm.what = "chan receive"
+		case strings.HasPrefix(name, "runtime.chansend"):
+			sm.what = "chan send"
+		case strings.HasPrefix(name, "sync.") || strings.HasPrefix(name, "internal/sync."):
+			sm.what = "lock or WaitGroup"
+		case strings.HasPrefix(name, "internal/poll."):
+			sm.what = "I/O wait"
+		case strings.HasPrefix(name, "syscall."):
+			sm.what = "syscall"
+		}
+		if sm.site == "" && !stdFrame(name) {
+			sm.site = name + " (" + f.at + ")"
+		}
+	}
+	if sm.blocked && sm.what == "" {
+		sm.what = "a runtime wait"
+	}
+	return sm, true
+}
+
+// stdFrame reports whether a function is the runtime's or the standard
+// library's: its import path's first element has no dot ("time.Sleep",
+// "net.(*conn).Read", "internal/poll.(*FD).Read"), and it isn't main.
+func stdFrame(name string) bool {
+	slash := strings.LastIndexByte(name, '/')
+	path := name
+	if dot := strings.IndexByte(name[slash+1:], '.'); dot >= 0 {
+		path = name[:slash+1+dot]
+	}
+	first, _, _ := strings.Cut(path, "/")
+	return path != "main" && !strings.Contains(first, ".")
+}

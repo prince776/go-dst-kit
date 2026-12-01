@@ -13,19 +13,23 @@ waits or is nondeterministic. The design and its approved decisions:
 | `dst/` | the World API: goroutines, Chan, Select, time, sync, context, rand, FS, Net |
 | `realworld/` | the production World |
 | `internal/sched/` | the baton scheduler: one goroutine at a time, seeded choices, virtual time, machines |
-| `device/` | the device API: what a simulated filesystem (`Disk`) or network implements, and the `Env` the simulation gives it |
+| `sim/` | what the simulation and a component tell each other: `Env` up (World, Rand, Happens/Has, After, CrashSelf, Mark); `Crasher`, `ProcessWatcher`, `Restarter`, `Describer` down; `Host`; the lifecycle order |
+| `device/` | the shapes of a disk and the network fabric, and the optional interfaces the runner looks for (Staller, Filler, Corrupter) |
 | `device/simdisk/`, `device/simnet/` | the built-in devices, on the public API only: crash-prone disk; network with TCP-like streams and UDP |
 | `device/devicetest/` | contract suites for any FS or Net, simulated or real |
-| `internal/devenv/` | implements `device.Env`/`NetEnv` over the scheduler |
+| `internal/devenv/` | implements `sim.Env` over the scheduler |
 | `internal/simworld/` | wires devices into simulated Worlds and machines |
 | `internal/worldtest/` | the contract suite run against both Worlds |
 | `internal/points/` | fault-point registry behind `dst.Inject` and `w.Buggify` |
-| `dsttest/` | the runner: seeds, swarm faults, phases, invariants, replay |
+| `fault/` | the fault API: `Fault`/`Injector`, `Scheduled`/`PerCall`/`Property`, params (`Every`, `Lasting`, `Size`, `Level`, `Chance`), `Mix` (`Enable`/`With`/`Set`/`Off`/`Limit`), `Either`/`Together`/`Then`, `Group`, targets and choosers |
+| `faults/` | the built-in faults (`host.*`, `process.*`, `link.*`, `disk.*`, `clock.*`, `service.outage`), declared on `fault`'s public API only |
+| `internal/faultrun/` | runs a `Mix` in one simulation: per-fault streams, groups, limits, per-call and property faults |
+| `dsttest/` | the runner: hosts, processes, named devices, services (`h.Host`, `h.Process`, `h.Service`); seeds, the nemesis, phases, invariants, the timeline, replay |
 | `check/` | linearizability checker, KV model, World-timed History |
 | `dsthttp/` | net/http over the World |
 | `dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
 | `dstlint/` | analyzer for `//dst:simulated` packages (own module: x/tools) |
-| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, quickstart, blobfs (a third-party device) |
+| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, consumer, sidecar, hsm (a full custom device, fault and service), payments, quickstart, blobfs (a third-party device) |
 
 The library module (`go.mod`, Go 1.25) has **no dependencies**; keep it
 that way. Public APIs must not expose `internal/` types.

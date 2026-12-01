@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -430,4 +431,48 @@ func simAlongside(t testing.TB) (stop func()) {
 		time.Sleep(time.Millisecond)
 	}
 	return func() { close(block); <-ended }
+}
+
+// ---- the World's random numbers ----
+
+func BenchmarkRandRaw(b *testing.B) {
+	var x uint64
+	for i := 0; i < b.N; i++ {
+		x += mrand.Uint64()
+	}
+	_ = x
+}
+
+func rands(w *dst.World, n int) {
+	var x uint64
+	r := w.Rand()
+	for i := 0; i < n; i++ {
+		x += r.Uint64()
+	}
+	_ = x
+}
+
+func BenchmarkRandReal(b *testing.B) { rands(realworld.New(realworld.Options{}), b.N) }
+func BenchmarkRandSim(b *testing.B)  { inSim(b, func(w *dst.World) { rands(w, b.N) }) }
+
+// ---- a call to a service you don't run (dst.Call around the call) ----
+
+//go:noinline
+func serviceOp() (int, error) { return 1, nil }
+
+func BenchmarkCallRaw(b *testing.B) {
+	ctx := context.Background()
+	for i := 0; i < b.N; i++ {
+		if ctx.Err() == nil {
+			serviceOp()
+		}
+	}
+}
+
+func BenchmarkCallReal(b *testing.B) {
+	w := realworld.New(realworld.Options{})
+	ctx := context.Background()
+	for i := 0; i < b.N; i++ {
+		dst.Call(ctx, w, "svc.op", dst.Errors{}, serviceOp)
+	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/prince776/go-dst-kit/examples/blobfs"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 const records = 300
@@ -75,7 +76,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 				acked = i + 1
 				w.Sleep(20 * time.Millisecond)
 			}
-		}, dsttest.WithDisk(func(env device.Env) device.Disk {
+		}, dsttest.WithDisk(func(env sim.Env) device.Disk {
 			d := blobfs.New(env, bugs)
 			if disks != nil {
 				*disks = append(*disks, d)
@@ -95,9 +96,9 @@ var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full
 // listing of every name under a directory, isn't caught by the checks that
 // list directories.
 func TestFSContract(t *testing.T) {
-	devicetest.FS(t, func(env device.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{}) })
+	devicetest.FS(t, func(env sim.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{}) })
 	r := &recorder{TB: t}
-	devicetest.FS(r, func(env device.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{NoDelimiter: true}) })
+	devicetest.FS(r, func(env sim.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{NoDelimiter: true}) })
 	if got := r.checks(); !slices.Contains(got, "fs/dirs") || !slices.Contains(got, "fs/walk-glob-dirfs") {
 		t.Errorf("NoDelimiter: failed checks %v, want fs/dirs and fs/walk-glob-dirfs among them", got)
 	}

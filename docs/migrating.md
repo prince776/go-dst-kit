@@ -113,6 +113,7 @@ and why no World reaches it.
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, the new name is durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `signal.NotifyContext(ctx, sigs...)`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | `signal.NotifyContext` in the real World; in a simulation `process.terminate` sends SIGTERM, and a process with no registration dies at once |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own calls in the real World (no default credentials); interceptor options as `dstgrpc.UnaryInterceptorOption` and kin, which dstmigrate writes; generated stubs are unchanged |
@@ -177,11 +178,30 @@ dst.Select2(w,
   (`dst.Inject`) so the runner can make the service fail. A receive-only channel a library hands you can be used in
   the real World with `dst.RecvOnly`, not in a simulated one.
 - **Raw blocking** (a plain channel, `sync.Mutex` held while someone waits
-  for it, `time.Sleep`, real I/O) stalls the simulator's single baton. It
-  reports this after 10s of wall time (the watchdog) with the goroutine's
-  stack, rather than hanging.
+  for it, `time.Sleep`, a real timer, real I/O) stalls the simulator's
+  single baton. After `StallWarn` (250ms of wall time) the run warns,
+  naming what the goroutine waits in and the frame of yours it waits
+  from ("blocked outside the World ... in select at
+  rate.(*Limiter).wait"); with `StrictEscapes` (`-dst.strict`) that
+  fails the run. A goroutine computing that long is told apart: after
+  `BusyAfter` (2s) it gets a "busy" warning, a slow step and not an
+  escape, which never fails a run. After 10s (the watchdog) either fails
+  the run, saying which. A real wait shorter than `StallWarn` (a 10ms
+  `time.Sleep`) slips under the watcher: `dstlint` flags those in your
+  code. Library code it doesn't see is what the watcher is for:
+  `golang.org/x/time/rate`'s `Wait`, an SDK's retry backoff.
 - **A leftover `go` statement** whose goroutine uses the World is reported
-  as a misuse, with that goroutine's stack.
+  as a misuse, with that goroutine's stack. One that only waits on a
+  simulated context (a `database/sql` or `pgx` cancel watcher:
+  `go func() { <-ctx.Done(); conn.Cancel() }()`) fails the run too, at
+  its `Done`, `Err` or `Deadline`: it would wake at a real moment, beside
+  the simulation. Use `dst.AfterDone`. (One that receives from a Done
+  channel captured before the `go` isn't seen.)
+- **A dead process's handles.** A file, socket or listener a process
+  opened dies with it, as the kernel closes them. Using one afterwards
+  (kept in a package variable across a restart, or shared with another
+  process through Go memory) fails the run: the real program couldn't.
+  A killed process's own deferred `Close`, at the end of the run, doesn't.
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`)
   run on the runtime's own goroutine, outside any World, when the
   collector decides: they can't be simulated. Keep them out of anything
@@ -315,6 +335,33 @@ find them again with a sweep.
   goroutine (see the table above). A name that matches no function is
   reported.
 - `-n` prints the rewritten files instead of writing them.
+
+## Tests written for the old fault API
+
+`dstmigrate -faults [-n] dirs...` moves tests from dsttest's `Faults`
+struct and `Swarm` to package fault (it works on syntax, so the code
+needn't compile), and reports each marker it renames and everything it
+can't rewrite:
+
+| Old | New |
+|---|---|
+| `dsttest.Faults{Crash: true, Partition: true, ...}` | `fault.Enable("host.power-loss", "link.cut", ...)` |
+| `Faults{Crash: true, Kill: true}` | `fault.Enable("host.crash")` (one schedule, kills or power loss by a per-run share) |
+| `Kill`, `Pause`, `Loss`, `MassRestart`, `Services`, `Corrupt` | `process.kill`, `host.pause`, `host.lose`, `host.mass-restart`, `service.outage`, `disk.corrupt` |
+| `DiskErrors`, `Disk`, `Network`, `Gray`, `Points` | `disk.full` and `disk.errors`, `faults.Disk`, `faults.Network`, `faults.Gray` (with `faults.GrayMild`), `points` |
+| `dsttest.AllFaults` (a struct) | `dsttest.AllFaults` (a `fault.Mix`) |
+| `f.Kill = true` / `false` | `f = f.Enable("process.kill")` / `f.Off(...)` |
+| `h.Swarm().CrashEvery`, `PartitionFor`, ... | `h.FaultSettings("host.power-loss").Every`, `("link.cut").Lasting` |
+| `h.Swarm().SyncErrProb`, `SlowLinkShare`, ... | `h.Rate("disk.errors.fsync")`, `h.Rate("link.slow")` |
+| `h.Swarm().X != 0` (is it on?) | `h.On("fault.name")` |
+| `h.Swarm().MinLatency`, `DiskOrdered`, `Start`, ... | `h.Settings().MinLatency`, ... |
+| `m.Downtime()`, `Pauses()`, `DiskStalls()` | `m.Timeline().Of(dsttest.Down).Intervals()`, with `Paused`, `Stalled` |
+| `h.Cut(a, b)` | `h.Timeline().For(a + ">" + b)` |
+| markers "fault: a machine crashed", "mass restart", ... | "fault: host.power-loss", "fault: host.mass-restart", ... |
+
+Heals are per injection now (each cut heals after its own length), so
+expect seeds to replay differently after the move; find recorded
+failures again with a sweep.
 
 ## 4. Do it a package at a time
 

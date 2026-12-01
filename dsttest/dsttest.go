@@ -38,6 +38,58 @@
 // -dst.parallel=N.
 //
 // Verified:
+//   - [host-and-process] A host's processes (Harness.Process) share its
+//     clock, disks and address and fail apart: a kill ends one process,
+//     whose disks release its locks and handles (keeping the page cache,
+//     what it wrote unsynced included) and whose sockets close as the
+//     kernel closes them, while the others carry on; a restart runs it
+//     again; pausing one pauses it alone; a power loss ends them all and
+//     the host's restart boots them all. Its processes reach each other
+//     over loopback, which no link fault cuts. For MaxDown a host is down
+//     when its main process isn't running (dead or terminating), or it is
+//     frozen or lost; another process's death or pause doesn't count.
+//   - [wrapper-keeps-capabilities] A disk wrapped by a type that has only
+//     device.Disk's methods and an Unwrap keeps what the disk can do: the
+//     dst helpers (LockFile) and the faults that need a capability
+//     (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
+//   - [call-crosses-to-services] A dst.Call to a service host
+//     (Harness.Service) crosses the network to it and back: refused when
+//     its request arrives while the host is off or its process dead (op
+//     not run); its
+//     request held by a cut from the caller's host (op not yet run), its
+//     reply by a cut back (op ran), and both by a paused service, until
+//     the path clears or ctx ends; another host's calls cross on their
+//     own paths. Host and process faults don't choose service hosts;
+//     service.outage does.
+//   - [killed-defers-dont-write] A process killed (or its host powered
+//     off) runs none of its deferred functions mid-run: a deferred write
+//     and sync is never on disk for its restart, or for a Final check.
+//     (They run at the end-of-run Shutdown, after the Final checks.)
+//   - [kill-mid-io] A process killed while blocked in a disk call (a
+//     stalled disk) never completes it: nothing of that call is on the
+//     disk afterwards, when the stall ends.
+//   - [old-incarnation-never-runs] After a kill or a power loss and a
+//     restart, no goroutine of the old incarnation runs again, whatever
+//     it was parked on (a channel, a Cond, a timer, a context): a value
+//     sent on a channel it was receiving from goes to the new
+//     incarnation's receiver, not to the dead one.
+//   - [overlap-refused] Two injections on one target never undo each
+//     other: an action on a target already in its state refuses (a link
+//     already cut, by link.cut or link.cut-one-way or the test; a host
+//     already frozen or off; a process already paused, killed or
+//     terminating), and a refused injection has no Undo. So the first
+//     one's Undo ends only its own effect, and the second never starts.
+//   - [terminate-exits] Under process.terminate, a process whose
+//     dst.NotifyContext takes SIGTERM goes down (as after a kill) when its
+//     last goroutine returns, or when the grace period has passed on its
+//     clock if that is sooner; one with no SIGTERM registration left goes
+//     down at once; it is back a downtime after the grace period, and a
+//     termination still under way at the fault phase's end ends there,
+//     the process killed and restarted. MaxDown counts a terminating
+//     process as down.
+//   - [boot-faults-first] An AtBoot fault injects as a machine restarts in
+//     the fault phase, before the machine's own code runs, and its chooser
+//     sees that machine alone (its host, process and devices).
 //   - [crash-mix] host.crash is the old swarm's Crash with Kill: off in a
 //     third of runs; of the rest, a quarter kill at every turn, a quarter
 //     never, and the rest kill in a uniform share of turns, all on one
@@ -67,7 +119,7 @@
 //     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
 //     work.
 //   - [io-power-loss-restarts] A machine that loses power inside an I/O
-//     call (device.Env.PowerLoss: disk.power-loss-in-io, or a test's own
+//     call (sim.Env.CrashSelf: disk.power-loss-in-io, or a test's own
 //     device) during the fault phase is restarted after a downtime
 //     exponential around the run's Settings.SelfCrashRestart (from a
 //     stream of its own), unless it is already back up, as a supervisor would; it
@@ -211,7 +263,8 @@
 //     draws (a property's included: a slow link's added latency) is at
 //     most max.
 //   - [corrupt-reported] With disk.corrupt, files are silently corrupted
-//     on crashable machines during the fault phase only, and
+//     on crashable machines, running or down (data at rest), during the
+//     fault phase only, and
 //     Harness.OnCorrupt is told of each, the file reading otherwise than
 //     written; without it nothing is corrupted.
 //   - [gray-udp] With the gray faults, across seeds, lossy links lose
@@ -295,6 +348,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 var (
@@ -304,6 +358,7 @@ var (
 	flagFirst    = flag.String("dst.first", "", `first seed of the sweep: a number, or "random" for a fresh one (printed)`)
 	flagVerbose  = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
 	flagParallel = flag.Int("dst.parallel", 0, "seeds run at once (default GOMAXPROCS)")
+	flagStrict   = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep     = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON     = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
 	flagXProcess = flag.Bool("dst.xprocess", true, "rerun a seed in a new process of the test binary and check it replays the same")
@@ -350,6 +405,17 @@ type Options struct {
 	FaultPhase, RecoveryPhase time.Duration
 	// MaxSteps bounds each run (default 10 million).
 	MaxSteps uint64
+	// StallWarn is how long (wall time) a goroutine may run without a
+	// World operation before the run looks at it: blocked outside the
+	// World (time.Sleep, a real timer or channel, a raw lock, I/O) is a
+	// warning, an escape the seed doesn't control; BusyAfter, still
+	// computing, a "busy" warning (a slow step, no escape). Defaults 250ms
+	// and 2s; raise them on a slow machine; negative turns the watch off.
+	// A shorter real wait slips under StallWarn: dstlint flags those.
+	StallWarn, BusyAfter time.Duration
+	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
+	// at a busy one, which depends on the machine's speed.
+	StrictEscapes bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
@@ -408,7 +474,7 @@ type Options struct {
 	Start time.Time
 	// Network makes the run's network (default DefaultNetwork): a test's
 	// own device, or a wrapper of ours (package device).
-	Network func(env device.NetEnv) device.Network
+	Network func(env sim.Env) device.Network
 }
 
 // ClockOptions bound the machines' clocks. Each machine's clock starts
@@ -538,9 +604,9 @@ type Harness struct {
 	test       *simworld.Machine
 	ioLossRand *rand.Rand // restartAfterPowerLoss's downtimes
 	opts       Options
-	canLose    func(*Machine) bool // OnLoss
-	onCorrupt  func(*Machine, Corruption)
-	lost       func(*Machine)
+	canLose    func(*Host) bool // OnLoss
+	onCorrupt  func(*Host, Corruption)
+	lost       func(*Host)
 	onPanic    func(v any) bool // OnPanic
 	settings   Settings
 	faults     *faultrun.Run // the run's faults (the Mix resolved, each configured)
@@ -567,8 +633,9 @@ type Harness struct {
 	triggers   []trigger                  // the Triggered faults that are on
 	fired      []trigger                  // their events, for the nemesis
 	nemTask    *sched.Task                // the nemesis, while it runs
+	bootInject func(m *Host)              // injects the AtBoot faults as m boots (the fault phase only)
 	phase      Phase
-	machines   []*Machine
+	machines   []*Host
 	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
@@ -602,38 +669,82 @@ type named[T any] struct {
 	fn   T
 }
 
-// Machine is a simulated machine (a process) the runner may crash,
-// restart and partition.
-type Machine struct {
+// Machine is a Host.
+//
+// Deprecated: use Host.
+type Machine = Host
+
+// HostOption configures a host; MachineOption is its old name.
+//
+// Deprecated: use HostOption.
+type MachineOption = HostOption
+
+// Host is a simulated host: its main process (the start function given
+// to Harness.Host), any further processes (Harness.Process), its disks and
+// its network address. The runner may power it off, restart it, freeze
+// it and partition it, and kill its processes.
+type Host struct {
 	m          *simworld.Machine
 	h          *Harness
 	neverCrash bool
 	lost       bool
+	service    bool       // Harness.Service
+	procs      []*Process // its main process first
+	devices    []simworld.DeviceSpec
 	labels     map[string]string // Labels
 	mounts     []string
-	disk       func(env device.Env) device.Disk            // WithDisk
-	mountDisks map[string]func(env device.Env) device.Disk // WithMount
+	disk       func(env sim.Env) device.Disk            // WithDisk
+	mountDisks map[string]func(env sim.Env) device.Disk // WithMount
 }
 
-// MachineOption configures a machine.
-type MachineOption func(*Machine)
+// HostOption configures a host.
+type HostOption func(*Host)
 
 // NeverCrash exempts a machine from the runner's crashes: faults never
 // power it off, kill it or lose it (fault.Host.Spared), and its disks
 // inject no errors and never lose power inside an I/O call. It can still
 // be partitioned and paused, and the test can still crash it with
 // m.Crash.
-var NeverCrash MachineOption = func(m *Machine) { m.neverCrash = true }
+var NeverCrash HostOption = func(m *Host) { m.neverCrash = true }
 
 // Labels labels the machine's host (fault.Labeled picks hosts by label:
 // "role": "leader-candidate").
-func Labels(kv map[string]string) MachineOption {
-	return func(m *Machine) {
+func Labels(kv map[string]string) HostOption {
+	return func(m *Host) {
 		if m.labels == nil {
 			m.labels = map[string]string{}
 		}
 		maps.Copy(m.labels, kv)
 	}
+}
+
+// Device gives the host a named device: mk makes it, once, before the
+// host boots, with an Env named "HOST/name" (its streams, markers and
+// faults its own), on the host's devices machine (sim.Env). The host's
+// processes reach it with dst.Device[T](w, name) (dst.Devices, dst.Get);
+// in production, realworld.Options.Devices gives the real one under the
+// same name. It hears of the host's power losses (sim.Crasher), its
+// processes' deaths (sim.ProcessWatcher) and its power-ons
+// (sim.Restarter), and fault.Devices[T](name) targets it. With MountAt,
+// it is a disk (a device.Disk) mounted at that directory of the host's
+// tree.
+func Device[T any](name string, mk func(env sim.Env) T, opts ...DeviceOption) HostOption {
+	return func(m *Host) {
+		d := simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }}
+		for _, o := range opts {
+			o(&d)
+		}
+		m.devices = append(m.devices, d)
+	}
+}
+
+// DeviceOption configures a named device (Device).
+type DeviceOption func(*simworld.DeviceSpec)
+
+// MountAt mounts a disk device at dir of its host's tree: every name at
+// or under dir is on it, as with Mount.
+func MountAt(dir string) DeviceOption {
+	return func(d *simworld.DeviceSpec) { d.Mount = dir }
 }
 
 // Mount gives the machine a second disk (or a third, ...) at dir of its
@@ -642,25 +753,25 @@ func Labels(kv map[string]string) MachineOption {
 // seed's faults, and a slow disk's latency) but its own random streams,
 // so it crashes, fills and stalls on its own ([mounts]). A rename or link
 // between the disks fails with EXDEV.
-func Mount(dir string) MachineOption {
-	return func(m *Machine) { m.mounts = append(m.mounts, dir) }
+func Mount(dir string) HostOption {
+	return func(m *Host) { m.mounts = append(m.mounts, dir) }
 }
 
 // WithDisk gives the machine a root disk of the test's own (package
 // device) instead of DefaultDisk: newDisk makes it, once, before the
 // machine boots. It keeps its contents across restarts, as ours does.
-func WithDisk(newDisk func(env device.Env) device.Disk) MachineOption {
-	return func(m *Machine) { m.disk = newDisk }
+func WithDisk(newDisk func(env sim.Env) device.Disk) HostOption {
+	return func(m *Host) { m.disk = newDisk }
 }
 
 // WithMount is Mount with a disk of the test's own: newDisk makes the
 // disk mounted at dir. The machine's root disk must be a device.Mounter
 // (DefaultDisk is).
-func WithMount(dir string, newDisk func(env device.Env) device.Disk) MachineOption {
-	return func(m *Machine) {
+func WithMount(dir string, newDisk func(env sim.Env) device.Disk) HostOption {
+	return func(m *Host) {
 		m.mounts = append(m.mounts, dir)
 		if m.mountDisks == nil {
-			m.mountDisks = map[string]func(env device.Env) device.Disk{}
+			m.mountDisks = map[string]func(env sim.Env) device.Disk{}
 		}
 		m.mountDisks[path.Clean(dir)] = newDisk
 	}
@@ -671,10 +782,10 @@ func WithMount(dir string, newDisk func(env device.Env) device.Disk) MachineOpti
 // latency, none of the crash faults under NeverCrash). env must be the
 // one dsttest gave WithDisk's or WithMount's function, for a wrapper
 // that adds to ours.
-func DefaultDisk(env device.Env) device.Disk {
+func DefaultDisk(env sim.Env) device.Disk {
 	e, ok := env.(*devenv.Env)
 	if !ok {
-		panic("dsttest: DefaultDisk needs the device.Env dsttest gave")
+		panic("dsttest: DefaultDisk needs the sim.Env dsttest gave")
 	}
 	return simdisk.New(e, e.Defaults.(simdisk.Options))
 }
@@ -682,19 +793,43 @@ func DefaultDisk(env device.Env) device.Disk {
 // DefaultNetwork is the network dsttest gives a run: a simnet with this
 // run's faults (the link faults it asks about). env must be the one
 // dsttest gave Options.Network, for a wrapper that adds to ours.
-func DefaultNetwork(env device.NetEnv) device.Network {
-	e, ok := env.(*devenv.NetEnv)
+func DefaultNetwork(env sim.Env) device.Network {
+	e, ok := env.(*devenv.Env)
 	if !ok {
-		panic("dsttest: DefaultNetwork needs the device.NetEnv dsttest gave")
+		panic("dsttest: DefaultNetwork needs the sim.Env dsttest gave")
 	}
 	return simnet.New(e, e.Defaults.(simnet.Options))
 }
 
-// Machine adds a machine running start (again after each restart), and
-// boots it. Its network address is its name ("db1:8080").
-func (h *Harness) Machine(name string, start func(w *dst.World), opts ...MachineOption) *Machine {
-	nilFunc(start == nil, "Harness.Machine("+strconv.Quote(name)+")")
-	m := &Machine{h: h}
+// Machine is Host.
+//
+// Deprecated: use Host.
+func (h *Harness) Machine(name string, start func(w *dst.World), opts ...HostOption) *Host {
+	return h.Host(name, start, opts...)
+}
+
+// Service adds a service host: a host whose process is a fake of a
+// service the system calls (Azure Table, S3, a payments API), named as
+// the service its dst.Call points name ("azuretable" for
+// "azuretable.put"). Each dst.Call to it then crosses the network to it
+// and back ([call-crosses-to-services]): service.outage powers it off
+// (calls are refused), a cut link holds a request or its reply, and a
+// slow link slows them. Host and process faults (host.power-loss,
+// process.kill, host.pause, ...) leave it alone; link faults don't.
+// Its fake keeps what must survive an outage outside start, or on its
+// disk.
+func (h *Harness) Service(name string, start func(w *dst.World), opts ...HostOption) *Host {
+	m := h.Host(name, start, opts...)
+	m.service = true
+	return m
+}
+
+// Host adds a host whose main process runs start (again after each
+// restart), and boots it. Its network address is its name ("db1:8080");
+// the main process is named as the host.
+func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption) *Host {
+	nilFunc(start == nil, "Harness.Host("+strconv.Quote(name)+")")
+	m := &Host{h: h}
 	for _, o := range opts {
 		o(m)
 	}
@@ -705,7 +840,7 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 		}
 		h.spared[name] = true // its disks inject no errors, no power loss
 	}
-	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name)}
+	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name), Devices: m.devices}
 	if len(m.mounts) > 0 {
 		mo.Mounts = map[string]simdisk.Options{}
 		for _, dir := range m.mounts {
@@ -713,10 +848,10 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 		}
 	}
 	if m.disk != nil || m.mountDisks != nil {
-		mo.NewDisk = func(env *devenv.Env) device.Disk {
+		mo.NewDisk = func(env *devenv.Env, mount string) device.Disk {
 			newDisk := m.disk
-			if env.Mount() != "" {
-				newDisk = m.mountDisks[env.Mount()]
+			if mount != "" {
+				newDisk = m.mountDisks[mount]
 			}
 			if newDisk == nil {
 				return DefaultDisk(env)
@@ -727,20 +862,21 @@ func (h *Harness) Machine(name string, start func(w *dst.World), opts ...Machine
 	sm := h.sim.AddMachine(name, mo)
 	sm.Start = start
 	m.m = sm
+	m.procs = []*Process{{h: h, host: m, p: sm.Procs[0]}}
 	h.machines = append(h.machines, m)
 	sm.Boot()
 	return m
 }
 
 // restartAfterPowerLoss restarts m, which lost power from inside one of
-// its own device's calls (device.Env.PowerLoss: a disk's
+// its own device's calls (sim.Env.CrashSelf: a disk's
 // disk.power-loss-in-io, or a test's own device's), after a downtime
 // exponential around the run's SelfCrashRestart mean
 // ([io-power-loss-restarts]): a supervisor brings it back, as after any
 // crash. Only in the fault phase (the runner restarts every machine when
 // it ends), and only if m is still down from this loss when the time
 // comes. The downtimes come from a stream of their own.
-func (h *Harness) restartAfterPowerLoss(m *Machine) {
+func (h *Harness) restartAfterPowerLoss(m *Host) {
 	if h.Phase() != Faulty {
 		return
 	}
@@ -773,7 +909,17 @@ func mountNote(dir string) string {
 
 // machineOf is the test's machine running on sm (nil for the test
 // machine).
-func (h *Harness) machineOf(sm *sched.Machine) *Machine {
+// machineNamed is the machine (host) named name, or nil.
+func (h *Harness) machineNamed(name string) *Host {
+	for _, m := range h.machines {
+		if m.m.Name == name {
+			return m
+		}
+	}
+	return nil
+}
+
+func (h *Harness) machineOf(sm *sched.Machine) *Host {
 	for _, m := range h.machines {
 		if m.m.M == sm {
 			return m
@@ -805,22 +951,22 @@ func (h *Harness) drawClock(name string) sched.Clock {
 
 // Clock reports the machine's clock: local time = offset + rate x true
 // time.
-func (m *Machine) Clock() (offset time.Duration, rate float64) {
+func (m *Host) Clock() (offset time.Duration, rate float64) {
 	c := m.m.M.Clock()
 	return c.Offset, c.Rate
 }
 
 // Name is the machine's name (its network host).
-func (m *Machine) Name() string { return m.m.Name }
+func (m *Host) Name() string { return m.m.Name }
 
 // World is the machine's World.
-func (m *Machine) World() *dst.World { return m.m.World }
+func (m *Host) World() *dst.World { return m.m.World }
 
 // Dead reports whether the machine is crashed.
-func (m *Machine) Dead() bool { return m.m.Dead() }
+func (m *Host) Dead() bool { return m.m.Dead() }
 
 // Crash crashes the machine now.
-func (m *Machine) Crash() {
+func (m *Host) Crash() {
 	if !m.m.Dead() {
 		m.h.Sometimes("machine crashed")
 		m.m.Crash()
@@ -829,7 +975,7 @@ func (m *Machine) Crash() {
 
 // Kill kills the machine's process now: like Crash, but its host stays
 // up, so its disk keeps everything written (synced or not).
-func (m *Machine) Kill() {
+func (m *Host) Kill() {
 	if !m.m.Dead() {
 		m.h.Sometimes("machine killed")
 		m.m.Kill()
@@ -842,22 +988,22 @@ func (m *Machine) Kill() {
 // incarnation's goroutines aren't listed, nor another machine's. A test
 // takes it before and after some work to find goroutines the work
 // leaked, such as ones a Close should have stopped.
-func (m *Machine) Goroutines() []string { return m.m.M.Live() }
+func (m *Host) Goroutines() []string { return m.m.M.Live() }
 
 // Waiting is Goroutines with what each parked one waits for ("name: chan
 // recv", "name: sleep until 12.5s"; one that can run is its name alone):
 // for a liveness check's report, where the question is what a stuck
 // machine is blocked on.
-func (m *Machine) Waiting() []string { return m.m.M.Waiting() }
+func (m *Host) Waiting() []string { return m.m.M.Waiting() }
 
 // Killed reports whether the machine's last crash was a kill (its disk
 // kept everything written) rather than a power loss. A machine's start
 // function reads it at boot to judge what must have survived.
-func (m *Machine) Killed() bool { return m.m.M.Killed() }
+func (m *Host) Killed() bool { return m.m.M.Killed() }
 
 // Pause stops the machine without crashing it: its goroutines don't run,
 // its timers fire late, while its clock and the network carry on.
-func (m *Machine) Pause() {
+func (m *Host) Pause() {
 	if !m.m.Dead() && !m.m.Paused() {
 		m.h.Sometimes("machine paused")
 		m.m.Pause()
@@ -865,23 +1011,25 @@ func (m *Machine) Pause() {
 }
 
 // Resume lets a paused machine run again.
-func (m *Machine) Resume() { m.m.Resume() }
+func (m *Host) Resume() { m.m.Resume() }
 
 // Paused reports whether the machine is paused.
-func (m *Machine) Paused() bool { return m.m.Paused() }
+func (m *Host) Paused() bool { return m.m.Paused() }
 
 // Restart restarts a crashed machine.
-func (m *Machine) Restart() {
+func (m *Host) Restart() {
 	if m.m.Dead() && !m.lost {
 		m.m.Restart()
-		m.h.fireTriggers(true, "")
+		if m.h.bootInject != nil {
+			m.h.bootInject(m)
+		}
 	}
 }
 
 // Lose loses the machine for good: it crashes (if it hasn't) and never
 // restarts, with its disk; a restart already scheduled does nothing. A
 // system replaces a lost machine with a new one (another Machine, empty).
-func (m *Machine) Lose() {
+func (m *Host) Lose() {
 	if m.lost {
 		return
 	}
@@ -891,16 +1039,16 @@ func (m *Machine) Lose() {
 }
 
 // Lost reports whether the machine was lost for good.
-func (m *Machine) Lost() bool { return m.lost }
+func (m *Host) Lost() bool { return m.lost }
 
 // OpenFiles lists the files and directories the machine's process has
 // open, on all its disks, by the names it opened them with (once per
 // handle, sorted). A crash or kill closes them all. For checks that a
 // system closes what it opens.
-func (m *Machine) OpenFiles() []string {
+func (m *Host) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
-		if ol, ok := d.(device.OpenFileLister); ok {
+		if ol, ok := dst.As[device.OpenFileLister](d); ok {
 			names = append(names, ol.OpenFiles()...)
 		}
 	}
@@ -910,7 +1058,7 @@ func (m *Machine) OpenFiles() []string {
 
 // Faulted reports whether the fault name has hit the machine (its host,
 // its process or one of its disks) so far in this run.
-func (m *Machine) Faulted(name string) bool { return m.h.hit[name][m.Name()] }
+func (m *Host) Faulted(name string) bool { return m.h.hit[name][m.Name()] }
 
 // OnLoss enables permanent losses (host.lose) for this test. At each loss
 // the runner picks, among machines canLose accepts at that moment (lost
@@ -923,7 +1071,7 @@ func (m *Machine) Faulted(name string) bool { return m.h.hit[name][m.Name()] }
 // which machines a loss may take.
 //
 // A nil canLose is no OnLoss; a nil lost tells the system nothing.
-func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
+func (h *Harness) OnLoss(canLose func(m *Host) bool, lost func(m *Host)) {
 	h.canLose, h.lost = canLose, lost
 }
 
@@ -931,7 +1079,7 @@ func (h *Harness) OnLoss(canLose func(m *Machine) bool, lost func(m *Machine)) {
 // runner's goroutine, right after it is made: a test's checks use it to
 // tell a lost write the system reported (an error, a fail-stop) from one
 // it let pass. A nil fn is none.
-func (h *Harness) OnCorrupt(fn func(m *Machine, c Corruption)) { h.onCorrupt = fn }
+func (h *Harness) OnCorrupt(fn func(m *Host, c Corruption)) { h.onCorrupt = fn }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
 // system that panics when its disk fails, say, as hashicorp/raft does when
@@ -949,7 +1097,7 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	if h.onPanic == nil {
 		return false
 	}
-	i := slices.IndexFunc(h.machines, func(m *Machine) bool { return m.m.M == t.Machine })
+	i := slices.IndexFunc(h.machines, func(m *Host) bool { return m.m.M == t.Machine })
 	if i < 0 || h.machines[i].neverCrash || h.machines[i].lost || !h.onPanic(v) {
 		return false
 	}
@@ -964,8 +1112,13 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	return true
 }
 
-// Machines lists the machines.
-func (h *Harness) Machines() []*Machine { return h.machines }
+// Hosts lists the hosts, in the order they were added.
+func (h *Harness) Hosts() []*Host { return h.machines }
+
+// Machines is Hosts.
+//
+// Deprecated: use Hosts.
+func (h *Harness) Machines() []*Host { return h.machines }
 
 // World is the World of the test machine, which never crashes and is
 // where workload goroutines run.
@@ -1187,7 +1340,7 @@ func (h *Harness) Sometimes(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
 	if h.triggers != nil {
-		h.fireTriggers(false, name)
+		h.fireTriggers(name)
 	}
 }
 
@@ -1259,7 +1412,7 @@ type LinkInfo struct {
 // Link reports how the link from one machine to another behaves.
 // A network without a device.LinkReporter has links that add nothing.
 func (h *Harness) Link(from, to string) LinkInfo {
-	lr, ok := h.sim.Net.(device.LinkReporter)
+	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
 	if !ok {
 		return LinkInfo{}
 	}
@@ -1311,10 +1464,26 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 
 // ---- running ----
 
+// Warning is a possible escape a run went on past (see Options.StallWarn).
+type Warning = sched.Warning
+
+// The escapes that fail a run. EscapeError: a goroutine started outside
+// the World called a simulated context's Done, Err or Deadline, or code
+// used a handle, socket or session of a dead process. StallError: under
+// StrictEscapes, a goroutine blocked outside the World for StallWarn.
+type (
+	EscapeError = sched.EscapeError
+	StallError  = sched.StallError
+)
+
 // Result is one seed's run.
 type Result struct {
 	Seed uint64
 	Err  error
+	// Warnings are possible escapes the run went on past: a goroutine
+	// blocked outside the World, or busy, for StallWarn or BusyAfter of
+	// wall time (each site once).
+	Warnings []Warning
 	// Faults are the enabled faults, each on or off in this run, with its
 	// settings; Settings the run's other settings.
 	Faults      []FaultState
@@ -1411,8 +1580,8 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	hooks := &devenv.Hooks{
 		Mark:   func(marker string) { h.Sometimes(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
-		PowerLoss: func(sm *sched.Machine, fault string) bool {
-			m := h.machineOf(sm)
+		PowerLoss: func(host, fault string) bool {
+			m := h.machineNamed(host)
 			if m == nil {
 				return true
 			}
@@ -1427,28 +1596,31 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			return true
 		},
 	}
-	var newNet func(env *devenv.NetEnv) device.Network
+	var newNet func(env *devenv.Env) device.Network
 	if opts.Network != nil {
-		newNet = func(env *devenv.NetEnv) device.Network { return opts.Network(env) }
+		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
 	}
 	h.sim = simworld.New(simworld.Options{
-		Hooks:       hooks,
-		NewNet:      newNet,
-		Seed:        seed,
-		Logf:        logf,
-		MaxTime:     opts.FaultPhase + opts.RecoveryPhase + time.Hour,
-		MaxSteps:    opts.MaxSteps,
-		Net:         settings.net(),
-		Faults:      opts.Faults,
-		FaultRun:    fault.Run{FaultPhase: opts.FaultPhase},
-		PCTDepth:    settings.PCTDepth,
-		PCTHorizon:  settings.PCTHorizon,
-		Start:       settings.Start,
-		Procs:       settings.GOMAXPROCS,
-		CPUs:        settings.NumCPU,
-		Forks:       path.schedForks(),
-		Pairs:       opts.recordPairs,
-		RecordSteps: opts.recordSteps,
+		Hooks:         hooks,
+		NewNet:        newNet,
+		Seed:          seed,
+		Logf:          logf,
+		MaxTime:       opts.FaultPhase + opts.RecoveryPhase + time.Hour,
+		MaxSteps:      opts.MaxSteps,
+		StallWarn:     opts.StallWarn,
+		BusyAfter:     opts.BusyAfter,
+		StrictEscapes: opts.StrictEscapes || *flagStrict,
+		Net:           settings.net(),
+		Faults:        opts.Faults,
+		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
+		PCTDepth:      settings.PCTDepth,
+		PCTHorizon:    settings.PCTHorizon,
+		Start:         settings.Start,
+		Procs:         settings.GOMAXPROCS,
+		CPUs:          settings.NumCPU,
+		Forks:         path.schedForks(),
+		Pairs:         opts.recordPairs,
+		RecordSteps:   opts.recordSteps,
 		AfterStep: func() error {
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
@@ -1511,6 +1683,12 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	h.points = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	h.points.Gate = func(caller, svc string) points.Gate {
+		if m := h.machineNamed(svc); m != nil && m.service {
+			return gate{h, caller, svc, m}
+		}
+		return nil
+	}
 	h.points.NewRand = h.sim.S.Rand // per-call decisions fork with the run
 	h.sim.S.Points = h.points
 	h.sim.S.OnPanic = h.panicked
@@ -1551,7 +1729,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			}
 		}
 	})
-	return Result{Seed: seed, Err: r.Err, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
+	return Result{Seed: seed, Err: r.Err, Warnings: r.Warnings, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
@@ -1588,13 +1766,18 @@ func nilWorldWarnings(rep Report) []string {
 // (device.Describer).
 func (h *Harness) describe() []string {
 	var out []string
-	if d, ok := h.sim.Net.(device.Describer); ok {
+	if d, ok := dst.As[device.Describer](h.sim.Net); ok {
 		out = append(out, "network: "+d.Describe())
 	}
 	for _, m := range h.machines {
 		for i, disk := range m.m.Disks {
-			if d, ok := disk.(device.Describer); ok {
+			if d, ok := dst.As[device.Describer](disk); ok {
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+			}
+		}
+		for _, c := range m.m.Comps {
+			if d, ok := dst.As[device.Describer](c.Value); ok {
+				out = append(out, m.Name()+"/"+c.Name+": "+d.Describe())
 			}
 		}
 	}
@@ -1721,10 +1904,19 @@ type Report struct {
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
+	Escapes       []Escape         // every run's stall warnings, by kind and site
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
 	Results       []Result // every seed run, in seed order
+}
+
+// Escape is a stall warning (Options.StallWarn) the runs of a sweep had
+// at one site: Seeds how many runs, First the first of them.
+type Escape struct {
+	Warning
+	Seeds int
+	First uint64
 }
 
 // OK reports whether the sweep found nothing wrong.
@@ -1918,6 +2110,13 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.Results = append(rep.Results, r)
 		rep.SimTime += r.SimTime
 		rep.Steps += r.Steps
+		for _, w := range r.Warnings {
+			if i := slices.IndexFunc(rep.Escapes, func(e Escape) bool { return e.Kind == w.Kind && e.Site == w.Site }); i >= 0 {
+				rep.Escapes[i].Seeds++
+			} else {
+				rep.Escapes = append(rep.Escapes, Escape{Warning: w, Seeds: 1, First: r.Seed})
+			}
+		}
 		for _, n := range r.NilWorlds {
 			if i := slices.IndexFunc(rep.NilWorlds, func(x NilWorld) bool { return x.Site == n.Site }); i >= 0 {
 				rep.NilWorlds[i].Seeds++
@@ -2162,6 +2361,13 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	}
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
+	}
+	for _, e := range rep.Escapes {
+		hint := "a blocked goroutine waits in real time: replace the wait with the World's (w.Sleep, a World timer or channel), or -dst.strict fails it"
+		if e.Kind == "busy" {
+			hint = "a slow step, not an escape; raise BusyAfter on a slow machine"
+		}
+		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
 	for i, r := range rep.Failed {
 		if i == 3 && !opts.KeepGoing {

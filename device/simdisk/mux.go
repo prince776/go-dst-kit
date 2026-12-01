@@ -11,6 +11,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Mux is one machine's tree over several disks: a root disk, and disks
@@ -23,7 +24,7 @@ import (
 // disk it names as an operation would on a simdisk (waiting out a stall),
 // and is a scheduling point (Yield) on any other.
 type Mux struct {
-	clock  device.Clock
+	env    sim.Env
 	root   device.Disk
 	mounts []mount // deepest directory first
 }
@@ -36,12 +37,12 @@ type mount struct {
 // NewMux mounts each disk at its directory (dirs[i] for mounts[i]) in
 // root's tree, creating the mount point there (durably: it exists before
 // the run starts, PrepareMount).
-func NewMux(clock device.Clock, root device.Disk, dirs []string, mounts []device.Disk) *Mux {
+func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) *Mux {
 	pm, ok := root.(device.Mounter)
 	if !ok {
 		panic("simdisk: a machine's root disk must be a device.Mounter to have mounts")
 	}
-	m := &Mux{clock: clock, root: root}
+	m := &Mux{env: env, root: root}
 	for i, d := range mounts {
 		if dirs[i] == "" {
 			panic("simdisk: a mounted disk needs a directory")
@@ -66,7 +67,7 @@ func (m *Mux) enter(d device.Disk) {
 		f.enter()
 		return
 	}
-	m.clock.Yield()
+	m.env.World().Gosched()
 }
 
 // Dir is the directory the disk is mounted at ("" for a root disk).

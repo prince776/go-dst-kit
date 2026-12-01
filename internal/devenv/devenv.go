@@ -1,25 +1,29 @@
-// Package devenv implements package device's Env, NetEnv, Machine, Waiter
-// and Timer over the scheduler: what the simulation gives a disk or a
-// network. simworld makes one per disk and one for the network.
+// Package devenv implements package sim's Env over the scheduler: what
+// the simulation gives a component (a disk, the network fabric). simworld
+// makes one per component.
 //
-// Each is a thin pass-through to the scheduler call it names, with the
-// device's stream prefix applied, so a device built on it takes exactly
-// the steps and draws it took calling the scheduler itself.
+// Verified:
+//   - [streams-namespaced] (see device) Two components drawing from the
+//     same label get streams of their own, none the runner's.
+//   - [env-after] After runs fn d from now by the clock of the
+//     component's machine (its host's), within the step, and never once
+//     that machine has crashed (a power loss), even after it boots again.
+//   - [caller-is-process] Caller names the process making the call; for a
+//     host's component, a goroutine of none of that host's processes
+//     counts as its main process (named as the host).
 //
-// Depends on: device, internal/sched, internal/worldhook
+// Depends on: dst, sim, fault, internal/faultrun, internal/sched
 package devenv
 
 import (
-	"context"
 	"math/rand/v2"
-	"path"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/faultrun"
 	"github.com/prince776/go-dst-kit/internal/sched"
-	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Hooks are the runner's side of an Env: nil fields do nothing.
@@ -28,25 +32,33 @@ type Hooks struct {
 	Mark func(marker string)
 	// Faults is the run's faults (nil: none).
 	Faults *faultrun.Run
-	// Spared reports whether a machine's disks inject no errors and no
-	// power loss (dsttest's NeverCrash), by the machine's name.
-	Spared func(machine string) bool
-	// PowerLoss is told when a disk would lose power inside an I/O call,
-	// with the per-call fault that last fired on that disk ("" none): false
-	// refuses it (a limit), else the machine crashes next (the runner
-	// restarts it).
-	PowerLoss func(m *sched.Machine, fault string) bool
+	// Spared reports whether a host is spared the runner's crashes: its
+	// components' per-call faults that AvoidsSpared never happen.
+	Spared func(host string) bool
+	// PowerLoss is asked before a component cuts its host's power inside
+	// its own call (CrashSelf), fault being the per-call fault that last
+	// fired in it: false refuses (a limit). PowerOff then cuts it.
+	PowerLoss func(host, fault string) bool
+	PowerOff  func(host string)
 }
 
-type base struct {
+// Env is one component's sim.Env.
+type Env struct {
 	s      *sched.Scheduler
+	m      *sched.Machine // the component's machine (its World's)
 	h      *Hooks
+	w      *dst.World
+	name   string
+	host   string // the host whose power CrashSelf cuts ("" for the fabric)
 	prefix string // Rand's stream names
 	config string // ConfigRand's stream names, before the label
-	spared bool   // a disk of a spared machine: no fault that AvoidsSpared
+	spared bool   // on a spared host: no fault that AvoidsSpared
 	calls  map[*fault.CallFault]*envCall
 	props  map[string]*envProp
-	fired  string // the per-call fault that last fired (PowerLoss's cause)
+	fired  string // the per-call fault that last fired (CrashSelf's cause)
+	// Defaults is what dsttest's default constructor for this component
+	// builds from (simdisk.Options, simnet.Options).
+	Defaults any
 }
 
 type envCall struct {
@@ -59,179 +71,128 @@ type envProp struct {
 	ok  bool
 }
 
-func (b *base) Now() time.Duration    { return b.s.Now() }
-func (b *base) Sleep(d time.Duration) { b.s.Sleep(d) }
-func (b *base) Yield()                { b.s.Yield() }
-
-func (b *base) At(t time.Duration, fn func()) device.Timer { return timer{b.s.At(t, fn)} }
-
-func (b *base) NewWaiter() device.Waiter { return &waiter{s: b.s} }
-
-func (b *base) AfterDone(ctx context.Context, f func()) (stop func() bool) {
-	return worldhook.AfterDoneSync(ctx, f)
+// NewEnv returns the Env of a component named name, on w (machine m's), with streams
+// named prefix ("prefix/LABEL") and config+LABEL, on host ("" for none).
+func NewEnv(s *sched.Scheduler, m *sched.Machine, w *dst.World, name, host, prefix, config string, h *Hooks) *Env {
+	e := &Env{s: s, m: m, h: h, w: w, name: name, host: host, prefix: prefix, config: config}
+	e.spared = host != "" && h != nil && h.Spared != nil && h.Spared(host)
+	return e
 }
 
-func (b *base) Rand(label string) *rand.Rand {
+func (e *Env) World() *dst.World  { return e.w }
+func (e *Env) Name() string       { return e.name }
+func (e *Env) Now() time.Duration { return e.s.Now() }
+func (e *Env) Verbose() bool      { return e.s.Verbose() }
+
+// After is a scheduler timer on the component's machine's clock, dropped
+// if that machine crashed meanwhile.
+func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
+	m := e.m
+	inc := m.Incarnation
+	t := e.s.At(m.TrueAfter(max(d, 0)), func() {
+		if m.Alive(inc) {
+			fn()
+		}
+	})
+	return t.Stop
+}
+
+// Caller is the process making the call. For a component of a host, a
+// goroutine of no process of that host (a test's check reading a disk)
+// counts as the host's main process, which is named as the host.
+func (e *Env) Caller() string {
+	t := e.s.Current()
+	if t == nil || t.Machine == nil || t.Machine.Internal {
+		return e.host
+	}
+	if e.host != "" && t.Machine.Host().Name != e.host {
+		return e.host
+	}
+	return t.Machine.Name
+}
+
+func (e *Env) Rand(label string) *rand.Rand {
 	if label == "" {
-		return b.s.Rand(b.prefix)
+		return e.s.Rand(e.prefix)
 	}
-	return b.s.Rand(b.prefix + "/" + label)
+	return e.s.Rand(e.prefix + "/" + label)
 }
 
-func (b *base) ConfigRand(label string) *rand.Rand { return b.s.ConfigRand(b.config + label) }
+func (e *Env) ConfigRand(label string) *rand.Rand { return e.s.ConfigRand(e.config + label) }
 
-func (b *base) Logf(format string, args ...any) { b.s.Logf(format, args...) }
-func (b *base) Verbose() bool                   { return b.s.Verbose() }
+// Misuse is sim.Env.Misuse: an EscapeError.
+func (e *Env) Misuse(msg string) { e.s.Escape(e.name + ": " + msg) }
 
-func (b *base) Mark(marker string) {
-	if b.h != nil && b.h.Mark != nil {
-		b.h.Mark(marker)
+func (e *Env) Logf(format string, args ...any) { e.s.Logf(format, args...) }
+
+func (e *Env) Mark(marker string) {
+	if e.h != nil && e.h.Mark != nil {
+		e.h.Mark(marker)
 	}
 }
 
-func (b *base) run() *faultrun.Run {
-	if b.h == nil {
+func (e *Env) run() *faultrun.Run {
+	if e.h == nil {
 		return nil
 	}
-	return b.h.Faults
+	return e.h.Faults
 }
 
-// Happens is device.Faults' Happens: a map lookup and, when the fault is
-// on and the phase active, one draw.
-func (b *base) Happens(f *fault.CallFault) bool {
-	c := b.calls[f]
+func (e *Env) Happens(f *fault.CallFault) bool {
+	c := e.calls[f]
 	if c == nil {
-		if b.calls == nil {
-			b.calls = map[*fault.CallFault]*envCall{}
+		if e.calls == nil {
+			e.calls = map[*fault.CallFault]*envCall{}
 		}
-		c = &envCall{c: b.run().Call(f.Name())}
-		if b.spared && c.c != nil && c.c.AvoidsSpared {
+		c = &envCall{c: e.run().Call(f.Name())}
+		if e.spared && c.c != nil && c.c.AvoidsSpared {
 			c.c = nil
 		}
-		b.calls[f] = c
+		e.calls[f] = c
 	}
-	if c.c == nil || c.c.Rate <= 0 || !b.h.Faults.Active {
+	if c.c == nil || c.c.Rate <= 0 || !e.h.Faults.Active {
 		return false
 	}
 	if c.r == nil {
-		c.r = b.Rand("fault/" + f.Name())
+		c.r = e.Rand("fault/" + f.Name())
 	}
 	if c.r.Float64() >= c.c.Rate {
 		return false
 	}
-	b.h.Faults.Fired(c.c)
-	b.fired = c.c.Name
+	e.h.Faults.Fired(c.c)
+	e.fired = c.c.Name
 	return true
 }
 
-// On is device.Faults' On.
-func (b *base) On(f fault.Fault) bool { return b.run().On(f.Name()) != nil }
+func (e *Env) On(f fault.Fault) bool { return e.run().On(f.Name()) != nil }
 
-// Has is device.Faults' Has: decided once per key, from
-// ConfigRand("fault/NAME/KEY").
-func (b *base) Has(f *fault.PropertyFault, key string) (*fault.Injection, bool) {
+func (e *Env) Has(f *fault.PropertyFault, key string) (*fault.Injection, bool) {
 	k := f.Name() + "\x00" + key
-	if p := b.props[k]; p != nil {
+	if p := e.props[k]; p != nil {
 		return p.inj, p.ok
 	}
-	if b.props == nil {
-		b.props = map[string]*envProp{}
+	if e.props == nil {
+		e.props = map[string]*envProp{}
 	}
 	p := &envProp{}
-	if pr := b.run().Prop(f.Name()); pr != nil && pr.Share > 0 {
-		r := b.ConfigRand("fault/" + f.Name() + "/" + key)
+	if pr := e.run().Prop(f.Name()); pr != nil && pr.Share > 0 {
+		r := e.ConfigRand("fault/" + f.Name() + "/" + key)
 		if r.Float64() < pr.Share {
 			p.inj, p.ok = pr.Inj.Injection(r), true
 		}
 	}
-	b.props[k] = p
+	e.props[k] = p
 	return p.inj, p.ok
 }
 
-// Env is a disk's Env.
-type Env struct {
-	base
-	m     *sched.Machine
-	mount string
-	// Defaults is what the runner would build this disk with (dsttest's
-	// DefaultDisk reads it).
-	Defaults any
-}
-
-// NewEnv returns the Env of machine m's disk at mount ("" for its root
-// disk). Its streams are "machine/NAME/disk" (a mount's
-// "machine/NAME/disk@DIR"), then "/" and the label.
-func NewEnv(s *sched.Scheduler, m *sched.Machine, mount string, h *Hooks) *Env {
-	label := "machine/" + m.Name + "/disk"
-	if mount != "" {
-		mount = path.Clean(mount)
-		label += "@" + mount // a mounted disk: streams of its own
-	}
-	e := &Env{base: base{s: s, h: h, prefix: label, config: "config/" + label + "/"}, m: m, mount: mount}
-	e.spared = h != nil && h.Spared != nil && h.Spared(m.Name)
-	return e
-}
-
-func (e *Env) Self() device.Machine { return Machine{e.m} }
-func (e *Env) Mount() string        { return e.mount }
-
-// PowerLoss crashes the machine from the calling goroutine (which never
-// returns), after telling the runner; it returns if the runner refuses.
-func (e *Env) PowerLoss() {
-	if e.h != nil && e.h.PowerLoss != nil && !e.h.PowerLoss(e.m, e.fired) {
+func (e *Env) CrashSelf() {
+	if e.host == "" || e.h == nil || e.h.PowerOff == nil {
 		return
 	}
-	e.s.Crash(e.m)
-}
-
-// NetEnv is the network's NetEnv.
-type NetEnv struct {
-	base
-	epoch time.Time
-	// Defaults is what the runner would build the network with (dsttest's
-	// DefaultNetwork reads it).
-	Defaults any
-}
-
-// NewNetEnv returns the network's NetEnv: its Rand streams are "network"
-// and "network/LABEL", its ConfigRand streams "net/LABEL".
-func NewNetEnv(s *sched.Scheduler, epoch time.Time, h *Hooks) *NetEnv {
-	return &NetEnv{base: base{s: s, h: h, prefix: "network", config: "net/"}, epoch: epoch}
-}
-
-func (e *NetEnv) Epoch() time.Time { return e.epoch }
-
-// Machine is a device.Machine over a scheduler machine.
-type Machine struct{ M *sched.Machine }
-
-func (m Machine) Name() string                             { return m.M.Name }
-func (m Machine) Dead() bool                               { return m.M.Dead() }
-func (m Machine) Killed() bool                             { return m.M.Killed() }
-func (m Machine) Incarnation() int                         { return m.M.Incarnation }
-func (m Machine) LocalNow() time.Duration                  { return m.M.LocalNow() }
-func (m Machine) TrueAt(local time.Duration) time.Duration { return m.M.TrueAt(local) }
-func (m Machine) StepsOf(loc *time.Location) time.Duration { return m.M.StepsOf(loc) }
-
-// Kind is how m went down, for a crash hook.
-func Kind(m *sched.Machine) device.CrashKind {
-	if m.Killed() {
-		return device.Kill
+	if e.h.PowerLoss != nil && !e.h.PowerLoss(e.host, e.fired) {
+		return
 	}
-	return device.PowerLoss
+	e.h.PowerOff(e.host)
 }
 
-type timer struct{ t sched.Timer }
-
-func (t timer) Stop() bool { return t.t.Stop() }
-
-// waiter is a wait queue keyed by itself.
-type waiter struct{ s *sched.Scheduler }
-
-func (w *waiter) Park(why string) { w.s.ParkOn(w, why) }
-func (w *waiter) WakeOne() bool   { return w.s.WakeOne(w) }
-func (w *waiter) WakeAll()        { w.s.WakeAll(w) }
-
-var (
-	_ device.Env    = (*Env)(nil)
-	_ device.NetEnv = (*NetEnv)(nil)
-)
+var _ sim.Env = (*Env)(nil)

@@ -161,6 +161,11 @@
 //   - [io-error-does-nothing] A Write or Read that fails with an injected
 //     EIO transfers no bytes and moves no offset (an O_SYNC write whose
 //     Sync fails is [o-sync]'s).
+//   - [capabilities] dst.Fdatasync is Sync (its faults included);
+//     Preallocate past what a full disk holds fails with ENOSPC and
+//     otherwise changes nothing; FreeSpace is what a full disk still
+//     takes (else a terabyte less what it holds); MmapRead gives the
+//     contents when called, later writes not showing.
 //   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is
 //     a write and then a Sync of the file: once it returns, what it
 //     wrote survives every crash; a power loss can land inside it, after
@@ -202,6 +207,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Options configure a disk's fault behaviour.
@@ -233,7 +239,7 @@ var ErrStale = syscall.ESTALE
 // FS is one machine's disk.
 type FS struct {
 	opts  Options
-	env   device.Env
+	env   sim.Env
 	name  string // the machine's
 	rng   *rand.Rand
 	holes *rand.Rand // hole page choices only ([holes-own-stream])
@@ -247,8 +253,8 @@ type FS struct {
 	gen       int // incremented by each crash; older handles are stale
 	nextIno   int
 	seq       uint64
-	pending   []*op          // unsynced operations in issue order
-	locks     map[*inode]int // advisory locks (LockFile) held, by holder
+	pending   []*op              // unsynced operations in issue order
+	locks     map[*inode]lockRec // advisory locks (LockFile) held
 	lockN     int
 	// OnCrashLoss, if set, is told after each crash how many unsynced
 	// operations were lost and whether a write was torn (for coverage).
@@ -359,7 +365,7 @@ func (f *FS) Corrupt() (c Corruption, ok bool) {
 		}
 		c = Corruption{File: x.name, Kind: "bit flip", Off: int64(off), Size: 1}
 	}
-	f.env.Logf("disk of %s: silent corruption of %s: %s at %d (%d bytes)", f.name, c.File, c.Kind, c.Off, c.Size)
+	f.env.Logf("disk %s: silent corruption of %s: %s at %d (%d bytes)", f.name, c.File, c.Kind, c.Off, c.Size)
 	if f.OnCorrupt != nil {
 		f.OnCorrupt(c)
 	}
@@ -441,13 +447,12 @@ func (o *op) touches(x *inode) bool {
 	return o.dir == x || o.dir2 == x
 }
 
-// New returns an empty disk for the machine env belongs to, at env's
-// mount (Options.Dir is taken from it). Its root directory exists and is
+// New returns an empty disk, holding the directory Options.Dir of its
+// host's tree ("" for the root disk). Its root directory exists and is
 // durable. Its streams are env's: Rand("") for its own draws, "holes",
 // "dirs", "meta" and "corrupt" for those that must not move them.
-func New(env device.Env, opts Options) *FS {
-	opts.Dir = env.Mount()
-	f := &FS{opts: opts, env: env, name: env.Self().Name(), rng: env.Rand(""), holes: env.Rand("holes"),
+func New(env sim.Env, opts Options) *FS {
+	f := &FS{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
 		dirs: env.Rand("dirs"), meta: env.Rand("meta"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered, ""); ok && !opts.Ordered {
@@ -470,10 +475,8 @@ func (f *FS) newInode(dir bool, mode fs.FileMode) *inode {
 	return ino
 }
 
-// now is the machine's local time (file times come from its clock).
-func (f *FS) now() time.Time {
-	return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).Add(f.env.Self().LocalNow())
-}
+// now is the host's wall clock (file times come from it).
+func (f *FS) now() time.Time { return f.env.World().Now() }
 
 // ---- live operations ----
 
@@ -492,8 +495,8 @@ func (f *FS) issue(o *op) {
 // powerLoss may crash the machine (never returning) inside an I/O call.
 func (f *FS) powerLoss() {
 	if f.env.Happens(faults.DiskPowerLossInIO) {
-		f.env.Logf("power loss on %s inside an I/O call", f.name)
-		f.env.PowerLoss()
+		f.env.Logf("power loss at disk %s inside an I/O call", f.name)
+		f.env.CrashSelf()
 	}
 }
 
@@ -503,7 +506,7 @@ func (f *FS) ioError(fa *fault.CallFault, kind string) bool {
 	if !f.env.Happens(fa) {
 		return false
 	}
-	f.env.Logf("disk of %s: %s failed with EIO", f.name, kind)
+	f.env.Logf("disk %s: %s failed with EIO", f.name, kind)
 	f.errLatency(f.opts.EIOLatency)
 	f.onError(kind)
 	return true
@@ -516,7 +519,7 @@ func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
 	if !f.env.Happens(fa) {
 		return false
 	}
-	f.env.Logf("disk of %s: %s failed with %s (%s)", f.name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
+	f.env.Logf("disk %s: %s failed with %s (%s)", f.name, opName, map[bool]string{true: "ENOSPC", false: "EIO"}[kind == "nospace"], kind)
 	if kind == "nospace" {
 		f.errLatency(f.opts.NoSpaceLatency)
 	} else {
@@ -544,7 +547,7 @@ func (f *FS) Fill() {
 		f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
 	}
 	f.full, f.capacity = true, f.used()
-	f.env.Logf("disk of %s is full (%d bytes)", f.name, f.capacity)
+	f.env.Logf("disk %s is full (%d bytes)", f.name, f.capacity)
 }
 
 // Full reports whether the disk is full (Fill, until StopFaults).
@@ -580,7 +583,7 @@ func (f *FS) onError(kind string) {
 // errLatency is the time a failing operation takes ([error-latency]).
 func (f *FS) errLatency(d time.Duration) {
 	if d > 0 {
-		f.env.Sleep(d)
+		f.env.World().Sleep(d)
 	}
 }
 
@@ -609,9 +612,9 @@ func (f *FS) used() int64 {
 // enter is the start of every operation: a scheduling point, and where a
 // stalled disk blocks ([disk-stall]).
 func (f *FS) enter() {
-	f.env.Yield()
+	f.env.World().Gosched()
 	for f.env.Now() < f.stallUntil {
-		f.env.Sleep(f.stallUntil - f.env.Now())
+		f.env.World().Sleep(f.stallUntil - f.env.Now())
 	}
 }
 
@@ -626,7 +629,7 @@ func (f *FS) Stall(d time.Duration) {
 		f.stalls = append(f.stalls, device.Span{From: now, To: now + d})
 	}
 	f.stallUntil = max(f.stallUntil, now+d)
-	f.env.Logf("disk of %s stalls for %v", f.name, d)
+	f.env.Logf("disk %s stalls for %v", f.name, d)
 }
 
 // Timeline is when the disk misbehaved, for the runner's timeline: each
@@ -770,7 +773,7 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 	case ino.dir && flag&(os.O_WRONLY|os.O_RDWR) != 0:
 		return nil, pathErr("open", name, syscall.EISDIR)
 	}
-	h := &file{fs: f, ino: ino, name: name, flag: flag, gen: f.gen}
+	h := &file{fs: f, ino: ino, name: name, flag: flag, gen: f.gen, owner: f.env.Caller()}
 	if f.open == nil {
 		f.open = map[*file]struct{}{}
 	}
@@ -1192,7 +1195,7 @@ func (f *FS) sync(x *inode) error {
 	if f.opts.SyncLatency > 0 {
 		mean := float64(f.opts.SyncLatency)
 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
-		f.env.Sleep(d)
+		f.env.World().Sleep(d)
 	}
 	if !x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
 		f.ioError(faults.DiskErrorsFsync, "sync") {
@@ -1380,14 +1383,30 @@ func plural(n int, what string) string {
 // (the process died, the host didn't) the page cache survives: handles go
 // stale, and everything written stays visible and stays pending, so a
 // later power loss may still lose it.
-func (f *FS) Crash(kind device.CrashKind) {
-	f.gen++
-	f.open = nil  // the process holding them is gone
-	f.locks = nil // the process holding them is gone
-	if kind == device.Kill {
-		f.env.Logf("disk of %s kept its page cache (a kill): %d unsynced operations still pending", f.name, len(f.pending))
-		return
+// ProcessGone releases what process p held, as the kernel does when a
+// process dies: its handles are stale, its locks free. The page cache
+// survives, unsynced writes included.
+func (f *FS) ProcessGone(p string) {
+	for h := range f.open {
+		if h.owner == p {
+			h.gone = true
+			delete(f.open, h)
+		}
 	}
+	for ino, l := range f.locks {
+		if l.owner == p {
+			delete(f.locks, ino)
+		}
+	}
+	f.env.Logf("disk %s kept its page cache (%s died): %d unsynced operations still pending", f.name, p, len(f.pending))
+}
+
+// Crash is a power loss: every handle is stale, every lock free, and what
+// wasn't durable may be lost.
+func (f *FS) Crash() {
+	f.gen++
+	f.open = nil
+	f.locks = nil
 	f.stallUntil = 0 // a power loss resets the disk
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
 		f.stalls[n-1].To = f.env.Now()
@@ -1536,9 +1555,9 @@ func (f *FS) Crash(kind device.CrashKind) {
 	if f.unordered {
 		dirsNote = fmt.Sprintf(", directory changes out of order=%v", reordered)
 	}
-	f.env.Logf("disk of %s crashed: %d unsynced operations lost, torn=%v, files with holes=%d%s", f.name, lost, torn, holed, dirsNote)
+	f.env.Logf("disk %s crashed: %d unsynced operations lost, torn=%v, files with holes=%d%s", f.name, lost, torn, holed, dirsNote)
 	if lossLine != "" {
-		f.env.Logf("disk of %s lost: %s", f.name, lossLine)
+		f.env.Logf("disk %s lost: %s", f.name, lossLine)
 	}
 	if lost > 0 || torn {
 		f.env.Mark("disk lost unsynced writes")
@@ -1640,6 +1659,8 @@ type file struct {
 	name     string
 	flag     int
 	gen      int
+	owner    string // the process that opened it
+	gone     bool   // its process died (ProcessGone)
 	off      int64
 	closed   bool
 	dirPos   int
@@ -1650,7 +1671,17 @@ func (h *file) check(opName string) error {
 	if h.closed {
 		return pathErr(opName, h.name, fs.ErrClosed)
 	}
-	if h.gen != h.fs.gen {
+	if h.gen != h.fs.gen || h.gone {
+		// Only a goroutine outliving its process could hold it: the
+		// process's own never run again. Shared Go memory (a package
+		// variable kept across a restart, a handle passed to another
+		// process) is a simulation artifact: the real handle died with
+		// the process ([after-kill-fails]).
+		how := "power loss"
+		if h.gone {
+			how = "death"
+		}
+		h.fs.env.Misuse(fmt.Sprintf("%s on %s, a handle of %s, used after that process's %s (kept in memory across it?)", opName, h.name, h.owner, how))
 		return pathErr(opName, h.name, ErrStale)
 	}
 	return nil
@@ -1890,8 +1921,14 @@ func (f *FS) StopFaults() {
 	f.full = false
 }
 
+// lockRec is a LockFile lock: which, and the process holding it.
+type lockRec struct {
+	id    int
+	owner string
+}
+
 // LockFile is dst.LockFile on the simulated disk: an exclusive lock per
-// file (inode), held until unlock, a crash or a kill.
+// file (inode), held until unlock, a power loss, or its process's death.
 func (f *FS) LockFile(name string) (func() error, error) {
 	h, err := f.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
@@ -1900,16 +1937,16 @@ func (f *FS) LockFile(name string) (func() error, error) {
 	ino := h.(*file).ino
 	h.Close()
 	if f.locks == nil {
-		f.locks = map[*inode]int{}
+		f.locks = map[*inode]lockRec{}
 	}
 	if _, held := f.locks[ino]; held {
 		return nil, &fs.PathError{Op: "flock", Path: name, Err: dst.ErrLocked}
 	}
 	f.lockN++
 	id, gen := f.lockN, f.gen
-	f.locks[ino] = id
+	f.locks[ino] = lockRec{id, f.env.Caller()}
 	return func() error {
-		if gen == f.gen && f.locks[ino] == id {
+		if gen == f.gen && f.locks[ino].id == id {
 			delete(f.locks, ino)
 		}
 		return nil

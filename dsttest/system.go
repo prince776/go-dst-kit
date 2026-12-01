@@ -2,10 +2,12 @@ package dsttest
 
 import (
 	"errors"
+	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -26,21 +28,37 @@ import (
 // (Machine.Crash, Partition) aren't limited, but count. Each action that
 // begins something tags it with the fault in progress, for the timeline.
 
-// system is the run's fault.System.
-type system struct{ h *Harness }
+// system is the run's fault.System; with only, the system an AtBoot
+// fault sees as that machine boots: its host, process and devices alone.
+type system struct {
+	h    *Harness
+	only *Host
+}
+
+// machines are the machines the system has.
+func (s system) machines() []*Host {
+	if s.only != nil {
+		return []*Host{s.only}
+	}
+	return s.h.machines
+}
 
 func (s system) Hosts() []fault.Host {
-	out := make([]fault.Host, len(s.h.machines))
-	for i, m := range s.h.machines {
-		out[i] = hostT{m}
+	var out []fault.Host
+	for _, m := range s.machines() {
+		if !m.service {
+			out = append(out, hostT{m})
+		}
 	}
 	return out
 }
 
 func (s system) Processes() []fault.Process {
-	out := make([]fault.Process, len(s.h.machines))
-	for i, m := range s.h.machines {
-		out[i] = procT{m}
+	var out []fault.Process
+	for _, m := range s.machines() {
+		if !m.service {
+			out = append(out, hostT{m}.Processes()...)
+		}
 	}
 	return out
 }
@@ -63,26 +81,61 @@ func (s system) Links() []fault.Link {
 
 func (s system) Devices() []fault.Device {
 	var out []fault.Device
+	for _, m := range s.machines() {
+		out = append(out, hostT{m}.Devices()...)
+	}
+	return out
+}
+
+// Services are the service hosts (Harness.Service), then the services
+// only fault points name ("azuretable" of "azuretable.put") that no
+// service host stands for.
+func (s system) Services() []fault.Host {
+	var out []fault.Host
+	hosts := map[string]bool{}
 	for _, m := range s.h.machines {
-		for i := range m.m.Disks {
-			out = append(out, devT{m, i})
+		if m.service {
+			out = append(out, hostT{m})
+			hosts[m.Name()] = true
+		}
+	}
+	for _, name := range s.h.points.Services() {
+		if !hosts[name] {
+			out = append(out, svcT{s.h, name})
 		}
 	}
 	return out
 }
 
-func (s system) Services() []fault.Host {
-	var out []fault.Host
-	for _, name := range s.h.points.Services() {
-		out = append(out, svcT{s.h, name})
+// gate is the path from a caller's host to a service host (points.Gate).
+type gate struct {
+	h           *Harness
+	caller, svc string
+	m           *Host
+}
+
+func (g gate) Refused() bool { return g.m.Dead() || g.m.lost }
+
+func (g gate) Held(back bool) bool {
+	from, to := g.caller, g.svc
+	if back {
+		from, to = to, from
 	}
-	return out
+	return g.h.blocked(from, to) || g.m.Paused()
+}
+
+func (g gate) Delay(back bool) time.Duration {
+	from, to := g.caller, g.svc
+	if back {
+		from, to = to, from
+	}
+	return g.h.Link(from, to).Extra
 }
 
 func (s system) Elapsed() time.Duration { return s.h.sim.S.Now() - s.h.faultStart }
 
 // hostT is a machine as a fault.Host.
-type hostT struct{ m *Machine }
+type hostT struct{ m *Host }
 
 func (t hostT) Name() string              { return t.m.Name() }
 func (t hostT) Labels() map[string]string { return t.m.labels }
@@ -105,16 +158,35 @@ func (t hostT) Losable() bool {
 	return h.canLose(t.m)
 }
 func (t hostT) Processes() []fault.Process {
-	return []fault.Process{procT(t)}
-}
-
-func (t hostT) Devices() []fault.Device {
-	out := make([]fault.Device, len(t.m.m.Disks))
-	for i := range out {
-		out[i] = devT{t.m, i}
+	var out []fault.Process
+	for _, p := range t.m.procs {
+		out = append(out, procT{p})
 	}
 	return out
 }
+
+func (t hostT) Devices() []fault.Device {
+	var out []fault.Device
+	for i := range t.m.m.Disks {
+		out = append(out, devT{t.m, i})
+	}
+	for i := range t.m.m.Comps {
+		out = append(out, compT{t.m, i})
+	}
+	return out
+}
+
+// compT is a host's named device (dsttest.Device) as a fault.Device:
+// "HOST/NAME", so fault.Devices[T]("NAME") targets it alone.
+type compT struct {
+	m *Host
+	i int
+}
+
+func (c compT) Name() string              { return c.m.Name() + "/" + c.m.m.Comps[c.i].Name }
+func (c compT) Host() fault.Host          { return hostT{c.m} }
+func (c compT) Value() any                { return c.m.m.Comps[c.i].Value }
+func (c compT) Report(name string, v any) { c.m.h.report(c.m, name, v) }
 
 func (t hostT) Clock() fault.Clock { return clockT(t) }
 
@@ -181,43 +253,115 @@ func (t hostT) Lose() bool {
 // corruption (OnCorrupt).
 func (t hostT) Report(name string, v any) { t.m.h.report(t.m, name, v) }
 
-// procT is a machine's process as a fault.Process.
-type procT struct{ m *Machine }
+// procT is a process as a fault.Process.
+type procT struct{ p *Process }
 
-func (p procT) Name() string     { return p.m.Name() }
-func (p procT) Host() fault.Host { return hostT(p) }
-func (p procT) Up() bool         { return !p.m.Dead() && !p.m.lost }
+func (t procT) Name() string     { return t.p.Name() }
+func (t procT) Host() fault.Host { return hostT{t.p.host} }
+func (t procT) Up() bool         { return !t.p.Dead() && !t.p.host.lost }
 
-func (p procT) Kill() bool {
-	m := p.m
-	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
+func (t procT) Kill() bool {
+	p, m := t.p, t.p.host
+	if m.neverCrash || m.lost || p.Dead() || !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
-	m.h.Logf("nemesis: kill %s", m.Name())
-	m.Kill()
-	m.h.tag(m.Name())
+	m.h.Logf("nemesis: kill %s", p.Name())
+	p.p.Kill()
+	m.h.tag(p.Name())
 	return true
 }
 
-// Terminate is process.terminate's (a later version): refused for now.
-func (p procT) Terminate(grace time.Duration) bool { return false }
+// Terminate sends the process SIGTERM. With no registration for it
+// (dst.NotifyContext), it dies at once, as a Go process does: a kill.
+// Otherwise it exits when its last goroutine returns, or is killed when
+// grace has passed on its clock, whichever comes first; either way it is
+// then down as after a kill (its host and disk stay up), until a Restart,
+// which also ends a termination still under way ([terminate-exits]).
+func (t procT) Terminate(grace time.Duration) bool {
+	p, m := t.p, t.p.host
+	if m.neverCrash || m.lost || p.Dead() || p.terminating() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	sm := p.p.M
+	if !sm.Signal(syscall.SIGTERM) {
+		m.h.Logf("nemesis: terminate %s: no SIGTERM handler, it dies", p.Name())
+		p.p.Kill()
+		m.h.tag(p.Name())
+		return true
+	}
+	m.h.Logf("nemesis: terminate %s, grace %v", p.Name(), grace)
+	m.h.Sometimes("machine terminated")
+	inc := sm.Incarnation
+	p.term = inc + 1
+	var c cause
+	if m.h.cause != nil {
+		c = *m.h.cause
+	}
+	p.endTerm = func(how string) {
+		if !sm.Alive(inc) {
+			return
+		}
+		sm.OnDrain(nil)
+		prev := m.h.cause
+		m.h.cause = &c
+		m.h.Logf("nemesis: %s %s", p.Name(), how)
+		p.p.Kill()
+		m.h.tag(p.Name())
+		m.h.cause = prev
+	}
+	if len(sm.Live()) == 0 {
+		p.endTerm("exited")
+		return true
+	}
+	sm.OnDrain(func() { p.endTerm("exited") })
+	end := p.endTerm
+	m.h.sim.S.At(sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
+	return true
+}
 
-func (p procT) Pause() bool { return hostT(p).Freeze() }
-func (p procT) Resume()     { hostT(p).Thaw() }
+// Pause freezes the process alone (process.pause); Resume thaws it.
+func (t procT) Pause() bool {
+	p, m := t.p, t.p.host
+	if p.Dead() || p.Paused() || !m.h.limitDown(m) {
+		m.h.refused = true
+		return false
+	}
+	m.h.acted = true
+	m.h.Logf("nemesis: pause %s", p.Name())
+	p.h.sim.S.Pause(p.p.M)
+	m.h.tag(p.Name())
+	return true
+}
 
-func (p procT) Restart() {
-	m := p.m
-	if m.Dead() && !m.lost {
+func (t procT) Resume() {
+	if p := t.p; p.Paused() && !p.host.lost {
+		p.h.Logf("nemesis: resume %s", p.Name())
+		p.Resume()
+	}
+}
+
+func (t procT) Restart() {
+	p, m := t.p, t.p.host
+	if p.terminating() { // the fault phase ended within its grace period
+		p.endTerm("killed: restarted while terminating")
+	}
+	if p.Dead() && !m.lost {
 		m.h.acted = true
-		m.h.Logf("nemesis: restart %s", m.Name())
-		m.Restart()
+		m.h.Logf("nemesis: restart %s", p.Name())
+		if p == m.procs[0] {
+			m.Restart() // the main process: a host that is off powers on
+		} else {
+			p.Restart()
+		}
 	}
 }
 
 // clockT is a machine's clock as a fault.Clock.
-type clockT struct{ m *Machine }
+type clockT struct{ m *Host }
 
 // Step moves the machine's wall clock (w.Now) by d, its local clock
 // staying put; a run whose faults don't declare fault.StepsClocks fails,
@@ -242,7 +386,7 @@ func (c clockT) Rate() float64         { _, r := c.m.Clock(); return r }
 // devT is one of a machine's disks as a fault.Device: "db1/disk", or
 // "db1/disk@/wal" for the one mounted at /wal.
 type devT struct {
-	m *Machine
+	m *Host
 	i int
 }
 
@@ -341,7 +485,7 @@ func (s svcT) PowerOn() {
 }
 
 // report hands an Injection's Report to the test.
-func (h *Harness) report(m *Machine, name string, v any) {
+func (h *Harness) report(m *Host, name string, v any) {
 	if c, ok := v.(device.Corruption); ok {
 		h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
 		h.Sometimes("silent corruption (" + c.Kind + ")")
@@ -366,7 +510,7 @@ func (h *Harness) unblock(from, to string) {
 		return
 	}
 	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
-	if u, ok := h.sim.Net.(device.Unblocker); ok {
+	if u, ok := dst.As[device.Unblocker](h.sim.Net); ok {
 		u.Unblock(from, to)
 		return
 	}
@@ -380,11 +524,17 @@ func (h *Harness) unblock(from, to string) {
 
 // down reports whether a machine counts as down for MaxDown: crashed,
 // killed, lost or frozen.
-func (m *Machine) down() bool { return m.Dead() || m.lost || m.Paused() }
+func (m *Host) down() bool { return m.Dead() || m.lost || m.Paused() || m.terminating() }
+
+// terminating reports whether the host's main process has been sent
+// SIGTERM and hasn't exited yet (it goes down at its exit or grace:
+// MaxDown counts the host as down). Another process's state never
+// counts: a killed sidecar leaves its host up.
+func (m *Host) terminating() bool { return m.procs[0].terminating() }
 
 // mayGoDown reports whether MaxDown lets m go down now: it is down
 // already, or fewer than MaxDown machines are.
-func (h *Harness) mayGoDown(m *Machine) bool {
+func (h *Harness) mayGoDown(m *Host) bool {
 	if h.maxDown < 0 || m.down() {
 		return true
 	}
@@ -398,7 +548,7 @@ func (h *Harness) mayGoDown(m *Machine) bool {
 }
 
 // limitDown is mayGoDown for an action, noting a refusal's limit.
-func (h *Harness) limitDown(m *Machine) bool {
+func (h *Harness) limitDown(m *Host) bool {
 	if h.mayGoDown(m) {
 		return true
 	}

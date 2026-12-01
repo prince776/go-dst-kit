@@ -1,0 +1,71 @@
+package payments_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/examples/payments"
+	"github.com/prince776/go-dst-kit/fault"
+)
+
+func harness(bugs payments.Bugs) func(h *dsttest.Harness) {
+	return func(h *dsttest.Harness) {
+		bank := payments.NewBank()
+		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })
+		orders := 0
+		h.Host("shop", func(w *dst.World) {
+			p := payments.NewPayer(w, bank, bugs)
+			for ; h.Phase() == dsttest.Faulty; orders++ {
+				p.Pay(payments.Order(orders))
+				w.Sleep(20 * time.Millisecond)
+			}
+		}, dsttest.NeverCrash)
+		h.Final("every order paid once", func(*dst.World) error {
+			for i := range orders {
+				if n := bank.Paid(payments.Order(i)); n != 1 {
+					return fmt.Errorf("%s paid %d times", payments.Order(i), n)
+				}
+			}
+			return nil
+		})
+	}
+}
+
+func opts(faults fault.Mix) dsttest.Options {
+	return dsttest.Options{Seeds: 300, Faults: faults, FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}
+}
+
+// Verifies: [paid-once]
+// Fails if: an order is paid twice or never, under partitions, one-way
+// cuts and bank outages (RetryWithoutKey's plant shows the check can
+// fail).
+func TestPayments(t *testing.T) {
+	dsttest.Run(t, opts(fault.Enable("link.cut", "link.cut-one-way", "service.outage", "points.latency")), harness(payments.Bugs{}))
+}
+
+// RetryWithoutKey is caught by a cut that loses a reply.
+func TestPlantedRetryWithoutKey(t *testing.T) {
+	o := opts(fault.Enable("link.cut-one-way", "points.latency"))
+	o.DeterminismChecks = -1
+	rep := dsttest.Sweep(o, harness(payments.Bugs{RetryWithoutKey: true}))
+	if len(rep.Failed) == 0 {
+		t.Fatalf("%d seeds never caught RetryWithoutKey", rep.Runs)
+	}
+	if f := rep.Failed[0]; !strings.Contains(f.Err.Error(), `"every order paid once"`) {
+		t.Fatalf("caught at seed %d for another reason: %v", f.Seed, f.Err)
+	}
+}
+
+// Outages refuse requests before anything happens: without link faults
+// the plant passes.
+func TestRetryWithoutKeyNeedsCuts(t *testing.T) {
+	o := opts(fault.Enable("service.outage", "points.latency"))
+	o.DeterminismChecks = -1
+	if rep := dsttest.Sweep(o, harness(payments.Bugs{RetryWithoutKey: true})); len(rep.Failed) > 0 {
+		t.Fatalf("RetryWithoutKey failed without cuts: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+}

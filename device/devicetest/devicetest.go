@@ -10,7 +10,7 @@
 // own rules (simdisk's are in its package doc), which no suite can know.
 //
 //	func TestMyDisk(t *testing.T) {
-//		devicetest.FS(t, func(env device.Env) device.Disk { return mydisk.New(env) })
+//		devicetest.FS(t, func(env sim.Env) device.Disk { return mydisk.New(env) })
 //	}
 //
 // A check runs on a fresh World whose FS (or Net) is the one under test:
@@ -36,6 +36,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/realworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Failure is a failed check.
@@ -59,7 +60,7 @@ const (
 // newDisk makes for a fresh machine, in a dsttest run with no faults, for
 // 5 seeds. Each failure is reported with t.Errorf (the suite never stops
 // t), naming the check and the seed.
-func FS(t testing.TB, newDisk func(env device.Env) device.Disk) {
+func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
 	for _, c := range FSChecks {
 		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.WithDisk(newDisk))
@@ -69,7 +70,7 @@ func FS(t testing.TB, newDisk func(env device.Env) device.Disk) {
 // Net runs NetChecks against a simulated network: each check on a
 // machine of a run whose network newNet makes, with no faults, for 20
 // seeds. Failures are reported as FS's are.
-func Net(t testing.TB, newNet func(env device.NetEnv) device.Network) {
+func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
 	for _, c := range NetChecks {
 		simCheck(t, c, netSeeds, dsttest.Options{Network: newNet})

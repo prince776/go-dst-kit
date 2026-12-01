@@ -18,6 +18,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/realworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // recorder is a testing.TB that keeps the suite's errors instead of
@@ -105,7 +106,7 @@ func (openListener) Close() error { return nil }
 // wrongNet is simnet whose hosts are keepOpen.
 type wrongNet struct{ *simnet.Network }
 
-func (n wrongNet) Attach(m device.Machine) dst.Net { return keepOpen{n.Network.Attach(m)} }
+func (n wrongNet) Attach(m sim.Host) dst.Net { return keepOpen{n.Network.Attach(m)} }
 
 func osFS(t *testing.T) func() dst.FS {
 	return func() dst.FS { return realworld.New(realworld.Options{Dir: t.TempDir()}).FS() }
@@ -132,14 +133,14 @@ func TestSuiteCatches(t *testing.T) {
 	wrongReal := func() dst.FS { return wrongFS{osFS(t)()} }
 	expect("os filesystem, rename won't replace", func(r *recorder) { devicetest.RealFS(r, wrongReal) }, []string{"fs/rename"})
 	expect("simdisk, rename won't replace", func(r *recorder) {
-		devicetest.FS(r, func(env device.Env) device.Disk {
+		devicetest.FS(r, func(env sim.Env) device.Disk {
 			return wrongDisk{dsttest.DefaultDisk(env).(*simdisk.FS)}
 		})
 	}, []string{"fs/rename"})
 	osNet := realworld.New(realworld.Options{}).Net()
 	expect("os network, listeners stay open", func(r *recorder) { devicetest.RealNet(r, keepOpen{osNet}) }, []string{"net/dial-timeout", "net/refused"})
 	expect("simnet, listeners stay open", func(r *recorder) {
-		devicetest.Net(r, func(env device.NetEnv) device.Network {
+		devicetest.Net(r, func(env sim.Env) device.Network {
 			return wrongNet{dsttest.DefaultNetwork(env).(*simnet.Network)}
 		})
 	}, []string{"net/dial-timeout", "net/refused"})

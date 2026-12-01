@@ -60,6 +60,7 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // blobfs's faults, declared as package faults declares the built-in ones.
@@ -108,7 +109,7 @@ type inode struct {
 // FS is one machine's bucket and page cache. It is a device.Disk and a
 // device.Describer.
 type FS struct {
-	env  device.Env
+	env  sim.Env
 	bugs Bugs
 
 	live   map[string]*inode // clean name ("." the root) to inode
@@ -131,7 +132,7 @@ type FS struct {
 }
 
 // New returns an empty bucket for env's machine.
-func New(env device.Env, bugs Bugs) *FS {
+func New(env sim.Env, bugs Bugs) *FS {
 	root := &inode{dir: true, mode: 0o755}
 	return &FS{env: env, bugs: bugs, live: map[string]*inode{".": root}, bucket: map[string]*inode{".": root}, locks: map[string]bool{}}
 }
@@ -166,14 +167,20 @@ func (f *FS) Describe() string {
 	return "no faults"
 }
 
-// Crash is the machine going down: handles go stale, locks go, and a
-// power loss leaves each file what its last upload did.
-func (f *FS) Crash(kind device.CrashKind) {
+// ProcessGone is a process of the machine dying (a kill): its handles go
+// stale and its locks go; the page cache is the host's, so nothing is
+// lost. (blobfs's tests run one process per machine, so it releases
+// every handle and lock rather than tracking whose each is.)
+func (f *FS) ProcessGone(string) {
 	f.gen++
 	f.locks = map[string]bool{}
-	if kind == device.Kill {
-		return // the page cache is the host's
-	}
+}
+
+// Crash is a power loss: handles go stale, locks go, and each file is
+// what its last upload left.
+func (f *FS) Crash() {
+	f.gen++
+	f.locks = map[string]bool{}
 	lost := false
 	f.live = map[string]*inode{}
 	for name, ino := range f.bucket {
@@ -194,16 +201,16 @@ func (f *FS) StopFaults() { f.calm = true }
 // upload makes ino's data its object, or fails.
 func (f *FS) upload(ino *inode, name string) error {
 	f.faults()
-	f.env.Sleep(f.latency)
+	f.env.World().Sleep(f.latency)
 	if f.env.Happens(UploadPowerLoss) {
 		f.Injected++
-		f.env.Logf("blobfs on %s: power failed during the upload of %s", f.env.Self().Name(), name)
+		f.env.Logf("blobfs on %s: power failed during the upload of %s", f.env.Name(), name)
 		f.env.Mark(MarkLostUpload)
-		f.env.PowerLoss()
+		f.env.CrashSelf()
 	}
 	if f.env.Happens(UploadErrors) || f.r != nil && !f.calm && f.r.Float64() < f.errProb {
 		f.Injected++
-		f.env.Logf("blobfs on %s: the upload of %s failed", f.env.Self().Name(), name)
+		f.env.Logf("blobfs on %s: the upload of %s failed", f.env.Name(), name)
 		f.env.Mark(MarkUploadFailed)
 		if f.bugs.SwallowUploadError {
 			return nil
@@ -234,7 +241,7 @@ func clean(name string) (string, error) {
 func pathErr(op, name string, err error) error { return &fs.PathError{Op: op, Path: name, Err: err} }
 
 // enter is the start of every call: a scheduling point.
-func (f *FS) enter() { f.env.Yield() }
+func (f *FS) enter() { f.env.World().Gosched() }
 
 // parentDir checks that c's parent is a directory.
 func (f *FS) parentDir(c string) error {
@@ -265,9 +272,7 @@ func (f *FS) under(c string) []string {
 	return out
 }
 
-func (f *FS) now() time.Time {
-	return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).Add(f.env.Self().LocalNow())
-}
+func (f *FS) now() time.Time { return f.env.World().Now() }
 
 // ---- dst.FS ----
 

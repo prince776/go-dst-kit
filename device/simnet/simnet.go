@@ -59,7 +59,8 @@
 //     restarts, their next write leads to a reset.
 //   - [kill-closes-sockets] A killed process's peers read what it wrote,
 //     then EOF, at once; their next write is reset; dials to it are
-//     refused. Peers of a powered-off machine meanwhile see silence.
+//     refused. Peers of a powered-off machine meanwhile see silence. A
+//     dial its process didn't live to see connect never connects.
 //   - [reset-discards-unread] Data sent to a closed connection resets it,
 //     and the reset discards what the other end hasn't read.
 //   - [ip-hosts] A machine named by an IP literal in canonical form has
@@ -86,18 +87,19 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"math/rand/v2"
 	"net"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Options configure the network.
@@ -175,10 +177,11 @@ func (n *Network) note(event string) { n.env.Mark(event) }
 
 // Network connects machines.
 type Network struct {
-	env     device.NetEnv
+	env     sim.Env
+	w       *dst.World     // the fabric's: true time
+	deaths  map[string]int // ProcessGone's, by process
 	rng     *rand.Rand
 	opts    Options
-	epoch   time.Time
 	hosts   map[string]*Host
 	blocked map[[2]string]bool
 	pipes   []*pipe
@@ -194,12 +197,12 @@ type Network struct {
 // New returns a network with no machines. Its streams are env's: Rand("")
 // for its own draws, "udp-links" for lossy links' datagrams, and
 // ConfigRand("link/A>B") for each link's behaviour.
-func New(env device.NetEnv, opts Options) *Network {
+func New(env sim.Env, opts Options) *Network {
 	_, spike := env.Has(faults.LinkLatencySpike, "")
 	if spike {
 		opts.MeanLatency *= 20
 	}
-	n := &Network{env: env, rng: env.Rand(""), opts: opts, epoch: env.Epoch(),
+	n := &Network{env: env, w: env.World(), rng: env.Rand(""), opts: opts,
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, spike: spike}
 	n.linky = env.On(faults.LinkSlow) || env.On(faults.LinkLossy) || env.On(faults.LinkUDPBlock)
 	return n
@@ -209,64 +212,77 @@ func New(env device.NetEnv, opts Options) *Network {
 type Host struct {
 	n         *Network
 	name      string
-	m         device.Machine
+	m         sim.Host
+	w         *dst.World // the host's: its clock
 	listeners map[int]*listener
 	packets   map[int]*packetConn // UDP sockets by port
 	nextPort  int
 }
 
-// local is the host's local clock reading a deadline its code set (a wall
-// time of its clock) stands for: deadlines follow the local clock, which
-// a step of the wall clock doesn't move.
-func (h *Host) local(deadline time.Time) time.Duration {
-	d, s := deadline.Sub(h.n.epoch), h.m.StepsOf(deadline.Location())
-	r := d - s
-	switch { // saturating, as Sub does
-	case s > 0 && r > d:
-		return math.MinInt64
-	case s < 0 && r < d:
-		return math.MaxInt64
-	}
-	return r
-}
+// passed reports whether the host's clock has reached deadline (a wall
+// time of its clock: a step of the wall clock doesn't move it).
+func (h *Host) passed(deadline time.Time) bool { return h.w.Until(deadline) <= 0 }
 
-// passed reports whether the host's clock has reached deadline.
-func (h *Host) passed(deadline time.Time) bool { return h.m.LocalNow() >= h.local(deadline) }
-
-// trueAt is the true time at which the host's clock reaches deadline.
-func (h *Host) trueAt(deadline time.Time) time.Duration { return h.m.TrueAt(h.local(deadline)) }
+// left is how long until the host's clock reaches deadline.
+func (h *Host) left(deadline time.Time) time.Duration { return h.w.Until(deadline) }
 
 // Attach connects machine m to the network under its name; the dst.Net
 // it returns is a *Host.
-func (n *Network) Attach(m device.Machine) dst.Net {
-	h := &Host{n: n, name: m.Name(), m: m, listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
+func (n *Network) Attach(m sim.Host) dst.Net {
+	h := &Host{n: n, name: m.Name(), m: m, w: m.World(), listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
 	n.hosts[m.Name()] = h
 	return h
 }
 
-// Crash closes the machine's sockets: after a kill as the kernel closes
-// them (what the process wrote is still sent, then a FIN; data arriving
-// later is answered with a reset, see deliver), after a power loss at
-// once, sending nothing.
-func (n *Network) Crash(machine string, kind device.CrashKind) {
-	h := n.hosts[machine]
-	if kind == device.Kill {
-		for _, p := range n.pipes {
-			if e := p.from; e.h == h && e.inc == h.m.Incarnation() && !e.closed {
-				e.closed = true
-				if e.err == nil {
-					e.out.push(segment{fin: true})
-				}
-				e.w.WakeAll()
+// ProcessGone closes the sockets of process p (a kill), as the kernel
+// closes them: what it wrote is still sent, then a FIN; data arriving
+// later is answered with a reset (see deliver); its ports are free.
+func (n *Network) ProcessGone(p string) {
+	if n.deaths == nil {
+		n.deaths = map[string]int{}
+	}
+	n.deaths[p]++
+	for _, pp := range n.pipes {
+		if e := pp.from; e.owner == p && e.inc == e.h.m.Boots() && !e.closed {
+			e.closed = true
+			if e.err == nil {
+				e.out.push(segment{fin: true})
+			}
+			e.w.Broadcast()
+		}
+	}
+	for _, h := range n.sortedHosts() {
+		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+			if l := h.listeners[port]; l.owner == p {
+				l.closeNow()
+			}
+		}
+		for _, port := range slices.Sorted(maps.Keys(h.packets)) {
+			if pc := h.packets[port]; pc.owner == p {
+				pc.close()
 			}
 		}
 	}
+}
+
+// HostDown closes a host's sockets at a power loss, sending nothing: its
+// peers hear silence, and nothing of this boot reaches the next.
+func (n *Network) HostDown(host string) {
+	h := n.hosts[host]
 	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
 		h.listeners[port].closeNow()
 	}
 	for _, port := range slices.Sorted(maps.Keys(h.packets)) {
 		h.packets[port].close()
 	}
+}
+
+func (n *Network) sortedHosts() []*Host {
+	var hs []*Host
+	for _, name := range slices.Sorted(maps.Keys(n.hosts)) {
+		hs = append(hs, n.hosts[name])
+	}
+	return hs
 }
 
 // Block stops traffic from one machine to another (one way).
@@ -467,7 +483,10 @@ func checkNetwork(network string) error {
 
 type listener struct {
 	h      *Host
-	w      device.Waiter // Accept's
+	w      *dst.Cond // Accept's
+	owner  string    // the process listening
+	inc    int       // the host's boot that owns it
+	born   int       // its owner's deaths when it was made
 	a      addr
 	queue  []*endpoint
 	closed bool
@@ -475,7 +494,7 @@ type listener struct {
 
 // Listen is net.Listen on this machine.
 func (h *Host) Listen(network, address string) (net.Listener, error) {
-	h.n.env.Yield()
+	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
 	if err := checkNetwork(network); err != nil {
 		return nil, opErr(err)
@@ -497,16 +516,21 @@ func (h *Host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a, w: h.n.env.NewWaiter()}
+	l := &listener{h: h, a: a, w: newCond(), owner: h.owner(), inc: h.m.Boots()}
+	l.born = h.n.deaths[l.owner]
 	h.listeners[a.port] = l
 	return l, nil
 }
 
 func (l *listener) Addr() net.Addr { return l.a.tcp() }
 
+func (l *listener) live(op string) {
+	l.h.n.misused(op+" on "+l.a.String(), l.h, l.owner, l.inc, l.born)
+}
+
 func (l *listener) Accept() (net.Conn, error) {
-	s := l.h.n.env
-	s.Yield()
+	l.live("accept")
+	l.h.n.w.Gosched()
 	for {
 		if l.closed {
 			return nil, &net.OpError{Op: "accept", Net: "tcp", Addr: l.a, Err: net.ErrClosed}
@@ -516,12 +540,13 @@ func (l *listener) Accept() (net.Conn, error) {
 			l.queue = l.queue[1:]
 			return e, nil
 		}
-		l.w.Park("accept on " + l.a.String())
+		l.w.WaitAs("accept on " + l.a.String())
 	}
 }
 
 func (l *listener) Close() error {
-	l.h.n.env.Yield()
+	l.live("close")
+	l.h.n.w.Gosched()
 	if l.closed {
 		return &net.OpError{Op: "close", Net: "tcp", Addr: l.a, Err: net.ErrClosed}
 	}
@@ -538,18 +563,20 @@ func (l *listener) closeNow() {
 		e.reset() // never accepted
 	}
 	l.queue = nil
-	l.w.WakeAll()
+	l.w.Broadcast()
 }
 
 // ---- dialing ----
 
 type dial struct {
-	h    *Host
-	w    device.Waiter // DialContext's
-	to   addr
-	done bool
-	conn *endpoint
-	err  error
+	h     *Host
+	w     *dst.Cond // DialContext's
+	owner string    // the process dialing
+	life  int       // its deaths when it dialed (a later one drops the dial)
+	to    addr
+	done  bool
+	conn  *endpoint
+	err   error
 }
 
 // Dial is net.Dial.
@@ -563,8 +590,8 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	if isUDP(network) {
 		return h.dialUDP(network, address) // connectionless: nothing to wait for
 	}
-	n, s := h.n, h.n.env
-	s.Yield()
+	n := h.n
+	n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "dial", Net: network, Err: err} }
 	if err := checkNetwork(network); err != nil {
 		return nil, opErr(err)
@@ -579,22 +606,25 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	if err := ctx.Err(); err != nil {
 		return nil, opErr(err)
 	}
-	d := &dial{h: h, to: to, w: s.NewWaiter()}
+	d := &dial{h: h, to: to, w: newCond(), owner: h.owner()}
+	d.life = n.deaths[d.owner]
 	n.dials = append(n.dials, d)
 	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
-	var timer device.Timer
-	if deadline, ok := ctx.Deadline(); ok {
-		timer = s.At(h.trueAt(deadline), func() { d.finish(nil, os.ErrDeadlineExceeded) })
-	}
-	stop := s.AfterDone(ctx, func() { d.finish(nil, ctx.Err()) })
+	stopCtx := dst.AfterDone(ctx, func() { d.finish(nil, ctx.Err()) })
+	deadline, hasDeadline := ctx.Deadline()
 	for !d.done {
-		d.w.Park("dial " + to.String())
+		if !hasDeadline {
+			d.w.WaitAs("dial " + to.String())
+			continue
+		}
+		if h.passed(deadline) {
+			d.finish(nil, os.ErrDeadlineExceeded)
+			break
+		}
+		d.w.WaitAsFor("dial "+to.String(), h.left(deadline))
 	}
-	stop()
-	if timer != nil {
-		timer.Stop()
-	}
+	stopCtx()
 	if d.err != nil {
 		return nil, opErr(d.err)
 	}
@@ -605,20 +635,23 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 // holds it (retried on Heal).
 func (d *dial) send() {
 	n := d.h.n
-	n.env.At(n.env.Now()+n.latency(), func() {
+	n.at(n.env.Now()+n.latency(), func() {
 		if d.done || n.cut(d.h.name, d.to.host) {
 			return // lost in the partition; Heal retries
 		}
+		if n.deaths[d.owner] != d.life {
+			return // the process dialing died: no socket to connect
+		}
 		dst := n.hosts[d.to.host]
 		reply := func(fn func()) {
-			n.env.At(n.env.Now()+n.latency(), func() {
+			n.at(n.env.Now()+n.latency(), func() {
 				if d.done || n.cut(d.to.host, d.h.name) {
 					return
 				}
 				fn()
 			})
 		}
-		if dst.m.Dead() && !dst.m.Killed() {
+		if !dst.m.Up() {
 			return // power loss is silence: the dialer waits for its deadline
 		}
 		l := dst.listeners[d.to.port]
@@ -628,9 +661,9 @@ func (d *dial) send() {
 		}
 		local := addr{d.h.name, d.h.nextPort}
 		d.h.nextPort++
-		a, b := newConn(n, d.h, local, dst, d.to)
+		a, b := newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
 		l.queue = append(l.queue, b)
-		l.w.WakeOne()
+		l.w.Signal()
 		reply(func() { d.finish(a, nil) })
 	})
 }
@@ -646,7 +679,7 @@ func (d *dial) finish(c *endpoint, err error) {
 		return
 	}
 	d.done, d.conn, d.err = true, c, err
-	d.w.WakeAll()
+	d.w.Broadcast()
 }
 
 // ---- connections ----
@@ -671,8 +704,10 @@ type pipe struct {
 type endpoint struct {
 	n           *Network
 	h           *Host
-	w           device.Waiter // Read's and Write's
-	inc         int           // the host incarnation that owns this end
+	w           *dst.Cond // Read's and Write's
+	inc         int       // the host's boot that owns this end
+	owner       string    // the process that owns it
+	born        int       // its owner's deaths when it was made
 	local, rem  addr
 	peer        *endpoint
 	out         *pipe
@@ -684,9 +719,10 @@ type endpoint struct {
 	deadlineGen int
 }
 
-func newConn(n *Network, ha *Host, aa addr, hb *Host, ab addr) (*endpoint, *endpoint) {
-	a := &endpoint{n: n, h: ha, w: n.env.NewWaiter(), inc: ha.m.Incarnation(), local: aa, rem: ab}
-	b := &endpoint{n: n, h: hb, w: n.env.NewWaiter(), inc: hb.m.Incarnation(), local: ab, rem: aa}
+func newConn(n *Network, ha *Host, aa addr, oa string, hb *Host, ab addr, ob string) (*endpoint, *endpoint) {
+	a := &endpoint{n: n, h: ha, w: newCond(), inc: ha.m.Boots(), owner: oa, local: aa, rem: ab}
+	b := &endpoint{n: n, h: hb, w: newCond(), inc: hb.m.Boots(), owner: ob, local: ab, rem: aa}
+	a.born, b.born = n.deaths[oa], n.deaths[ob]
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
@@ -723,7 +759,7 @@ func (p *pipe) pump() {
 		return
 	}
 	p.armed = true
-	p.n.env.At(p.segs[0].due, func() {
+	p.n.at(p.segs[0].due, func() {
 		p.armed = false
 		p.deliver()
 	})
@@ -736,7 +772,7 @@ func (p *pipe) deliver() {
 			return // stalled; Heal pumps again
 		}
 		to := p.to
-		if to.h.m.Dead() && !to.h.m.Killed() {
+		if !to.h.m.Up() {
 			p.segs = nil // power loss is silence
 			return
 		}
@@ -749,7 +785,7 @@ func (p *pipe) deliver() {
 		if to.err != nil {
 			continue
 		}
-		if to.h.m.Incarnation() != to.inc || (to.closed && !seg.fin) {
+		if to.h.m.Boots() != to.inc || (to.closed && !seg.fin) {
 			// The machine restarted, or this end was closed: it answers
 			// with a reset, behind whatever it already sent.
 			p.segs = nil
@@ -762,7 +798,7 @@ func (p *pipe) deliver() {
 		} else {
 			to.buf = append(to.buf, seg.data...)
 		}
-		to.w.WakeAll()
+		to.w.Broadcast()
 	}
 	p.pump()
 }
@@ -775,7 +811,7 @@ func (e *endpoint) abort() {
 	}
 	e.out.segs = nil
 	e.buf = nil
-	e.w.WakeAll()
+	e.w.Broadcast()
 }
 
 // reset aborts this end and tells the peer.
@@ -792,27 +828,34 @@ func (e *endpoint) opErr(op string, err error) error {
 
 // wait parks until woken or the deadline passes; it reports a timeout.
 func (e *endpoint) wait(deadline time.Time, why string) bool {
-	s := e.n.env
 	if !deadline.IsZero() {
 		if e.h.passed(deadline) {
 			return true
 		}
-		gen := e.deadlineGen
-		t := s.At(e.h.trueAt(deadline), func() {
-			if gen == e.deadlineGen {
-				e.w.WakeAll()
-			}
-		})
-		e.w.Park(why)
-		t.Stop()
+		e.w.WaitAsFor(why, e.h.left(deadline))
 		return e.h.passed(deadline)
 	}
-	e.w.Park(why)
+	e.w.WaitAs(why)
 	return false
 }
 
+// misused fails the run if the socket's process is dead
+// ([after-kill-fails]): only a goroutine outliving it, through Go memory
+// the real process couldn't share (a package variable kept across a
+// restart, a socket passed to another process), could use it.
+func (n *Network) misused(what string, h *Host, owner string, inc, born int) {
+	if h.m.Boots() != inc || n.deaths[owner] != born {
+		n.env.Misuse(fmt.Sprintf("%s, a socket of %s, used after that process died (kept in memory across it?)", what, owner))
+	}
+}
+
+func (e *endpoint) live(op string) {
+	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
+}
+
 func (e *endpoint) Read(p []byte) (int, error) {
-	e.n.env.Yield()
+	e.live("read")
+	e.n.w.Gosched()
 	for {
 		switch {
 		case e.closed:
@@ -835,8 +878,9 @@ func (e *endpoint) Read(p []byte) (int, error) {
 }
 
 func (e *endpoint) Write(p []byte) (int, error) {
+	e.live("write")
 	n := e.n
-	n.env.Yield()
+	n.w.Gosched()
 	switch {
 	case e.closed:
 		return 0, e.opErr("write", net.ErrClosed)
@@ -858,7 +902,8 @@ func (e *endpoint) Write(p []byte) (int, error) {
 }
 
 func (e *endpoint) Close() error {
-	e.n.env.Yield()
+	e.live("close")
+	e.n.w.Gosched()
 	if e.closed {
 		return e.opErr("close", net.ErrClosed)
 	}
@@ -866,7 +911,7 @@ func (e *endpoint) Close() error {
 	if e.err == nil {
 		e.out.push(segment{fin: true})
 	}
-	e.w.WakeAll()
+	e.w.Broadcast()
 	return nil
 }
 
@@ -881,7 +926,7 @@ func (e *endpoint) SetDeadline(t time.Time) error {
 func (e *endpoint) SetReadDeadline(t time.Time) error {
 	e.rdl = t
 	e.deadlineGen++
-	e.w.WakeAll() // a blocked Read rechecks against the new deadline
+	e.w.Broadcast() // a blocked Read rechecks against the new deadline
 	return nil
 }
 
@@ -909,4 +954,16 @@ func (n *Network) StopFaults() {
 		n.calmAt = n.env.Now()
 	}
 	n.calm = true // lossy links stop losing, UDP blocks lift; slow links stay slow (a property, not a fault)
+}
+
+func newCond() *dst.Cond { return dst.NewCond(sim.NoLock{}) }
+
+// owner is the process a socket of h made now belongs to: the caller, if
+// it is a process of h; else h's main process (a goroutine of no process
+// of h making sockets on it, as a test may).
+func (h *Host) owner() string {
+	if c := h.n.env.Caller(); c == h.name || strings.HasPrefix(c, h.name+"/") {
+		return c
+	}
+	return h.name
 }

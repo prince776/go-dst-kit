@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"cmp"
+	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"slices"
 	"strings"
@@ -174,7 +175,7 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Paused, m.Name(), device.Span(sp))
 		}
 		for i, d := range m.m.Disks {
-			sr, ok := d.(device.TimelineReporter)
+			sr, ok := dst.As[device.TimelineReporter](d)
 			if !ok {
 				continue
 			}
@@ -202,7 +203,7 @@ func (h *Harness) Timeline() Timeline {
 			tagged(Cut, k[0]+">"+k[1], sp)
 		}
 	}
-	if sr, ok := h.sim.Net.(device.TimelineReporter); ok {
+	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
 		for _, sp := range sr.Timeline() {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)
@@ -234,7 +235,7 @@ func (h *Harness) Timeline() Timeline {
 // Timeline is the run's timeline on the machine and its disks
 // (Harness.Timeline().For(m.Name())): m.Timeline().Of(dsttest.Down) is
 // when it was down.
-func (m *Machine) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
+func (m *Host) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
 
 // Quiet is when nothing on the timeline touched the machines (Timeline's
 // Quiet, from the run's start until now): none of them down, paused, stalled, full or slow,
@@ -243,7 +244,7 @@ func (m *Machine) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
 // windows; a check that allows for some of it filters the Timeline first
 // (h.Timeline().Without(dsttest.Slow).Quiet(start, now, "db1", "db2")),
 // and one that counts the test machine's links passes "test" there.
-func (h *Harness) Quiet(ms ...*Machine) []Interval {
+func (h *Harness) Quiet(ms ...*Host) []Interval {
 	names := make([]string, len(ms))
 	for i, m := range ms {
 		names[i] = m.Name()

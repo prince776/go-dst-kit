@@ -33,7 +33,7 @@ type Locker interface {
 //   - [lock-dies-with-process] A crash or a kill of the holder's machine
 //     releases its locks; nothing else does (simulated disk).
 func LockFile(fsys FS, name string) (unlock func() error, err error) {
-	l, ok := fsys.(Locker)
+	l, ok := As[Locker](fsys)
 	if !ok {
 		return nil, fmt.Errorf("lock %s: %w", name, errors.ErrUnsupported)
 	}
@@ -64,7 +64,7 @@ type Linker interface {
 //     with data the file's own rules would have lost (simulated disk: the
 //     crash model).
 func Link(fsys FS, oldname, newname string) error {
-	l, ok := fsys.(Linker)
+	l, ok := As[Linker](fsys)
 	if !ok {
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errors.ErrUnsupported}
 	}

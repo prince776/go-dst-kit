@@ -28,7 +28,7 @@ func onDisk(t *testing.T, seed uint64, opts testOpts, fn func(fsys dst.FS, disk 
 			failure = fmt.Errorf(format, args...)
 		}
 	}
-	powerLoss := func() { disk.Crash(); sim.S.Restart(disk.M) }
+	powerLoss := func() { disk.Crash(); disk.PowerOn() }
 	res := sim.Run(func(*dst.World) { fn(disk.World.FS(), disk, powerLoss, check) })
 	if res.Err != nil {
 		t.Fatal(res.Err)
@@ -236,14 +236,14 @@ func TestPowerLossNamesFiles(t *testing.T) {
 		other, _ := fsys.OpenFile("d/new", os.O_CREATE|os.O_RDWR, 0o644)
 		other.Write([]byte(strings.Repeat("y", 10)))
 		disk.Crash()
-		sim.S.Restart(disk.M)
+		disk.PowerOn()
 	})
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
 	var lost string
 	for _, l := range lines {
-		if strings.Contains(l, "disk of disk lost:") {
+		if strings.Contains(l, "disk disk/root lost:") {
 			lost = l
 		}
 	}
@@ -434,7 +434,7 @@ func TestCrashLostKinds(t *testing.T) {
 			f.Truncate(3)
 			fsys.Rename("g", "h")
 			disk.Crash()
-			sim.S.Restart(disk.M)
+			disk.PowerOn()
 			fsys = disk.World.FS()
 			if fi, err := fsys.Stat("f"); err == nil {
 				truncKept = fi.Size() == 3
@@ -578,7 +578,7 @@ func TestOpenFiles(t *testing.T) {
 		_, _ = a1, c
 		disk.Kill()
 		check(len(disk.SimDisk(0).OpenFiles()) == 0, "after a kill: %v", disk.SimDisk(0).OpenFiles())
-		powerLoss() // the machine is down: this restarts it
+		disk.PowerOn() // the process is down: this restarts it
 		open("a", os.O_RDONLY)
 		check(slices.Equal(disk.SimDisk(0).OpenFiles(), []string{"a"}), "after the restart: %v", disk.SimDisk(0).OpenFiles())
 		powerLoss()
@@ -669,4 +669,48 @@ func TestCorrupt(t *testing.T) {
 			t.Fatalf("seed %d: b's unsynced tail after a crash is %q with a Corrupt, %q without: Corrupt drew from the disk's main stream", seed, b[1], b[0])
 		}
 	}
+}
+
+// Verifies: [capabilities]
+// Fails if: Preallocate on a full disk past what it holds doesn't fail
+// with ENOSPC, or one within it (or on a disk with room) fails, or either
+// changes the file's size; FreeSpace on a full disk isn't 0, or on one
+// with room isn't a terabyte less what it holds; MmapRead's contents
+// aren't the file's, or show a later write; Fdatasync doesn't make a
+// write durable.
+func TestCapabilities(t *testing.T) {
+	onDisk(t, 1, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		check(err == nil, "open: %v", err)
+		f.Write([]byte("0123456789"))
+		check(dst.SyncDir(fsys, ".") == nil, "sync the directory") // the create survives
+		check(dst.Preallocate(f, 0, 1000) == nil, "Preallocate with room failed")
+		free, ok := dst.FreeSpace(fsys)
+		check(ok && free == 1<<40-10, "FreeSpace with room: %d, %v, want 1TiB less 10", free, ok)
+		data, unmap, err := dst.MmapRead(f)
+		check(err == nil && string(data) == "0123456789", "MmapRead: %q, %v", data, err)
+		f.WriteAt([]byte("X"), 0)
+		check(string(data) == "0123456789", "a write after MmapRead showed: %q", data)
+		unmap()
+		check(dst.Fdatasync(f) == nil, "Fdatasync failed")
+		powerLoss()
+		got, _ := dst.ReadFile(fsys, "f")
+		check(string(got) == "X123456789", "after Fdatasync and a power loss: %q", got)
+
+		if f, err = fsys.OpenFile("f", os.O_RDWR, 0o644); err != nil {
+			check(false, "reopen: %v", err)
+			return
+		}
+		disk.SimDisk(0).Fill()
+		free, ok = dst.FreeSpace(fsys)
+		check(ok && free == 0, "FreeSpace on a full disk: %d, %v", free, ok)
+		check(dst.Preallocate(f, 0, 10) == nil, "Preallocate within what a full disk holds failed")
+		err = dst.Preallocate(f, 0, 11)
+		check(errors.Is(err, syscall.ENOSPC), "Preallocate past a full disk: %v, want ENOSPC", err)
+		if fi, err := f.Stat(); err != nil {
+			check(false, "Stat after Preallocate: %v", err)
+		} else {
+			check(fi.Size() == 10, "Preallocate changed the size: %d", fi.Size())
+		}
+	})
 }

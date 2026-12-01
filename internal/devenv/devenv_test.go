@@ -3,7 +3,6 @@ package devenv_test
 import (
 	"math/rand/v2"
 	"testing"
-	"time"
 
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -21,10 +20,12 @@ func draws(r *rand.Rand) [4]uint64 { return [4]uint64{r.Uint64(), r.Uint64(), r.
 // "net/link/A>B"), which would move every recorded seed's fingerprint.
 func TestStreamsNamespaced(t *testing.T) {
 	s := sched.New(sched.Options{Seed: 7})
-	a, b := s.NewMachine("a"), s.NewMachine("b")
-	rootA, rootB := devenv.NewEnv(s, a, "", nil), devenv.NewEnv(s, b, "", nil)
-	walA := devenv.NewEnv(s, a, "wal/", nil)
-	network := devenv.NewNetEnv(s, time.Time{}, nil)
+	disk := func(host, label string) *devenv.Env {
+		return devenv.NewEnv(s, nil, nil, host+"/disk", host, label, "config/"+label+"/", nil)
+	}
+	rootA, rootB := disk("a", "machine/a/disk"), disk("b", "machine/b/disk")
+	walA := disk("a", "machine/a/disk@wal")
+	network := devenv.NewEnv(s, nil, nil, "fabric", "", "network", "net/", nil)
 
 	// Distinct: the same label, each device's own stream.
 	run := map[string][4]uint64{
@@ -71,8 +72,5 @@ func TestStreamsNamespaced(t *testing.T) {
 		if g, w := draws(c.got), draws(c.want); g != w {
 			t.Errorf("%s: the device's stream isn't the built-in's label (%x, want %x)", c.name, g, w)
 		}
-	}
-	if walA.Mount() != "wal" {
-		t.Errorf("Mount() = %q, want the clean directory %q", walA.Mount(), "wal")
 	}
 }

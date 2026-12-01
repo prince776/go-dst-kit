@@ -599,3 +599,50 @@ type udpTo string
 
 func (a udpTo) Network() string { return "udp" }
 func (a udpTo) String() string  { return string(a) }
+
+// Verifies: [kill-closes-sockets]
+// Fails if: a dial held by a partition connects after its process was
+// killed (the listener accepts a socket of a dead process, whose peer
+// would never see a FIN); or (the negative) the same dial doesn't
+// connect when its process lives.
+func TestDeadDialerNeverConnects(t *testing.T) {
+	run := func(kill bool) int {
+		sim := simworld.New(simworld.Options{Seed: 3})
+		srv, cli := sim.Machine("srv"), sim.Machine("cli")
+		accepted := 0
+		srv.Start = func(w *dst.World) {
+			ln, err := w.Net().Listen("tcp", "srv:7")
+			if err != nil {
+				panic(err)
+			}
+			for {
+				if _, err := ln.Accept(); err != nil {
+					return
+				}
+				accepted++
+			}
+		}
+		cli.Start = func(w *dst.World) { w.Net().Dial("tcp", "srv:7") }
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			sim.Net.Block("cli", "srv")
+			cli.Boot()
+			w.Sleep(10 * time.Millisecond) // the dial is held by the partition
+			if kill {
+				cli.Kill()
+			}
+			sim.Net.Heal()
+			w.Sleep(100 * time.Millisecond)
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		return accepted
+	}
+	if n := run(false); n != 1 {
+		t.Fatalf("a living dialer's held dial: %d accepted, want 1", n)
+	}
+	if n := run(true); n != 0 {
+		t.Fatalf("a killed dialer's held dial: %d accepted, want 0", n)
+	}
+}
