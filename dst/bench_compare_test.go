@@ -12,11 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -456,23 +454,6 @@ func rands(w *dst.World, n int) {
 
 func BenchmarkRandReal(b *testing.B) { rands(realworld.New(realworld.Options{}), b.N) }
 func BenchmarkRandSim(b *testing.B)  { inSim(b, func(w *dst.World) { rands(w, b.N) }) }
-
-// ---- signal.NotifyContext + stop ----
-
-func BenchmarkNotifyContextRaw(b *testing.B) {
-	for i := 0; i < b.N; i++ {
-		_, stop := signal.NotifyContext(context.Background(), syscall.SIGUSR2)
-		stop()
-	}
-}
-
-func BenchmarkNotifyContextReal(b *testing.B) {
-	w := realworld.New(realworld.Options{})
-	for i := 0; i < b.N; i++ {
-		_, stop := dst.NotifyContext(w, context.Background(), syscall.SIGUSR2)
-		stop()
-	}
-}
 
 // ---- a call to a service you don't run (dst.Call around the call) ----
 

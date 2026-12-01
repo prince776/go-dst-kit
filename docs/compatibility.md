@@ -53,8 +53,9 @@ result — when everything below is the same:
 - the Go release (the scheduler is the kit's, but its random streams are
   `math/rand/v2`'s PCG, whose derived methods Go may change, and map
   iteration and the standard library's behaviour are Go's);
-- GOARCH (`internal/goid` reads goroutine identity differently per
-  architecture; see the limits).
+- GOARCH (the compiler fuses floating-point multiply-adds on arm64 and
+  not on amd64, so code that computes in floats can take another branch:
+  a seed found on a Mac may play differently on Linux CI).
 
 Replay across kit versions, Go releases or architectures is not
 promised. A seed that found a bug is a starting point there, not a
