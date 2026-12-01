@@ -22,7 +22,8 @@ import (
 // losing power inside the goroutine's own I/O call, CrashSelf by
 // disk.power-loss-in-io; killed at the end of its SIGTERM grace, or at
 // once by a SIGTERM with no handler), or still blocked when the run ends,
-// or parked or holding the baton when the watchdog gives up, runs a
+// or parked or holding the baton when the watchdog gives up, or stopped
+// by its own misuse (which fails the run), runs a
 // deferred function that writes a shared value: checked when Run and
 // Shutdown have returned, and again later. Against vacuity, a case fails
 // if its way of dying never happened (its log line, the watchdog's
@@ -111,6 +112,24 @@ func TestNoDefersWithoutReturn(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a misuse stops its goroutine", func(t *testing.T) {
+		var started, wrote atomic.Int32
+		sim := simworld.New(simworld.Options{Seed: 1})
+		r := sim.Run(func(w *dst.World) {
+			w.Go(func() {
+				defer wrote.Add(1)
+				started.Add(1)
+				sim.S.Misuse("planted misuse")
+			})
+			w.Sleep(time.Second)
+		})
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "planted misuse") || started.Load() != 1 {
+			t.Fatalf("vacuous: got %v, want the planted misuse; started %d", r.Err, started.Load())
+		}
+		if wrote.Load() != 0 {
+			t.Fatalf("%d deferred writes ran, want none", wrote.Load())
+		}
+	})
 	t.Run("watchdog gives up", func(t *testing.T) {
 		var parked, holder, wrote atomic.Int32
 		sim := simworld.New(simworld.Options{Seed: 1, Watchdog: 200 * time.Millisecond, StallWarn: -1})
