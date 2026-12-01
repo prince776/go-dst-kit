@@ -41,7 +41,7 @@ func currentRun(seed uint64) error {
 			raw := make(chan *dst.World)
 			go func() { raw <- dst.Current() }() // a goroutine no World started
 			got := <-raw                         //dst:ok the raw goroutine does no World operation
-			if got.Simulated() {
+			if dst.Simulated(got) {
 				note("a raw goroutine got a simulated World")
 			}
 			wg.Wait()
@@ -92,7 +92,7 @@ func TestCurrentIsTheCallers(t *testing.T) {
 		}
 	}
 	w := dst.Current()
-	if w.Simulated() {
+	if dst.Simulated(w) {
 		t.Fatal("outside a simulation, Current is simulated")
 	}
 	if d := time.Since(w.Now()); d < 0 || d > time.Second {

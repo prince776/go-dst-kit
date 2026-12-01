@@ -130,7 +130,7 @@ func (e Errors) after() error {
 // ([call-crosses-to-services]).
 //
 // In the real World Call just returns op().
-func Call[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
+func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func() (T, error)) (T, error) {
 	if w.s == nil { // the real World: small enough to inline, so op() is the call
 		return op()
 	}
@@ -231,7 +231,7 @@ func Do(w *World, name string, op func() error) error {
 	if w.s == nil {
 		return op()
 	}
-	_, err := Call(context.Background(), w, name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
+	_, err := Call(w, context.Background(), name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
 	return err
 }
 
@@ -241,7 +241,7 @@ func Do(w *World, name string, op func() error) error {
 // otherwise. It is always false in the real World. In a simulation, each
 // point is active in about a quarter of seeds and then fires on about a
 // quarter of calls, only during the fault phase.
-func (w *World) Buggify(name string) bool {
+func Buggify(w *World, name string) bool {
 	if w.s == nil || w.s.Points == nil {
 		return false
 	}

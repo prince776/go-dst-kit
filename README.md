@@ -44,7 +44,7 @@ can't reproduce it. Under simulation:
   them, full disks and I/O errors (a failed fsync losing its data, as on
   Linux), process kills that keep the page cache, clock skew between
   machines, and failures, timeouts and outages of the services you fake
-  (`dst.Call`), and rare paths in your own code (`w.Buggify`). Each seed
+  (`dst.Call`), and rare paths in your own code (`dst.Buggify`). Each seed
   draws its own mix of faults (swarm testing).
 - **Everything replays**: same seed, same run, step for step, with an
   event log (`-dst.v`).

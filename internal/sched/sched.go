@@ -224,7 +224,7 @@ type stream struct {
 
 // Scheduler runs tasks one at a time in an order decided by the seed.
 type Scheduler struct {
-	// Points, if set, decides dst.Inject and World.Buggify calls.
+	// Points, if set, decides dst.Inject and dst.Buggify calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
 	// true means the panic is the process dying (fail-stop, as a real

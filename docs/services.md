@@ -14,7 +14,7 @@ The examples are `examples/payments` (a payer and a bank) and
 
 ```go
 ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
-_, err := dst.Call(ctx, p.w, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
+_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
 	func() (struct{}, error) {
 		p.bank.transfer(order, key)
 		return struct{}{}, nil

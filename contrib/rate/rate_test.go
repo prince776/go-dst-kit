@@ -52,7 +52,7 @@ func neverOverRate(w *dst.World, u time.Duration) error {
 	for i := range at {
 		for j := i; j < len(at); j++ {
 			slack := 0.0
-			if !w.Simulated() {
+			if !dst.Simulated(w) {
 				slack = 1
 			}
 			if n, most := float64(j-i+1), burst+float64(at[j].Sub(at[i]))/float64(u); n > most+slack+1e-9 {

@@ -192,7 +192,7 @@ each class goes on.
 - Draw sizes, orders and ratios from `w.Rand()`, so seeds vary the data,
   not just the timing.
 - For a narrow window (between copying a pack and deleting its source),
-  put a fault point or `w.Buggify` there: random crashes rarely land in
+  put a fault point or `dst.Buggify` there: random crashes rarely land in
   it.
 - `h.Expect` both outcomes (completed and interrupted) so a sweep where
   every cycle was interrupted, or none was, doesn't pass quietly.
@@ -378,7 +378,7 @@ Model the service's documented failure modes, not only its happy path:
 | A service you don't run fails, times out or is slow | `points`: the fault points in a wrapper around its fake | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
 | A service answers, with an error (503 overloaded, 429, a 5xx) | `dst.Inject` in the fake, returning that response | the error response |
-| Your own code should sometimes take a rare legal path | `w.Buggify` | the other path |
+| Your own code should sometimes take a rare legal path | `dst.Buggify` | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults` (which defaults
 to none); the full list, and which are in `AllFaults`, is in [the fault
@@ -409,7 +409,7 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(ctx, f.w, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(f.w, ctx, "objstore.put", writeErrs, func() (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }
@@ -480,7 +480,7 @@ only an error.
 
 ### Buggify
 
-`w.Buggify(name)` (after FoundationDB's BUGGIFY) is a point in your own
+`dst.Buggify(w, name)` (after FoundationDB's BUGGIFY) is a point in your own
 code: it returns true now and then in a simulation, so code can take a
 legal but rare path (a tiny buffer, an early flush, a spurious retry) to
 shake out bugs that path hides. Each point is active in about a quarter
@@ -610,7 +610,7 @@ explored.
 
 The report says which check failed and the seed's fault mix. Replay it
 with `-dst.v` to get every scheduling decision, message, crash and
-partition, with simulated timestamps; add `w.Logf` calls to your code to
+partition, with simulated timestamps; add `dst.Logf` calls to your code to
 see your own state in the same log. The seed fails the same way every
 time, so a debugger or extra logging doesn't make it go away.
 
@@ -697,5 +697,5 @@ With `Options.KeepGoing`, a sweep reports every failing seed. Group them
 by which guarantee failed, and by direction where there is one (credited
 more or less than paid, charged more or less than delivered): each group
 is usually one bug, and its first seed is the one to trace. Replay it with
-`-dst.v` and enough `w.Logf` in your fakes (the writes to the state the
+`-dst.v` and enough `dst.Logf` in your fakes (the writes to the state the
 check is about) to see the interleaving.

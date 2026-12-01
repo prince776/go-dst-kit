@@ -35,7 +35,7 @@ type Handler struct {
 
 // New wraps inner for w. In the real World it returns inner itself.
 func New(w *dst.World, inner slog.Handler) slog.Handler {
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		return inner
 	}
 	return &Handler{w: w, inner: inner}

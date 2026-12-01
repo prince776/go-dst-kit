@@ -1,4 +1,4 @@
-// Package points is the registry behind dst.Inject and World.Buggify: the
+// Package points is the registry behind dst.Inject and dst.Buggify: the
 // per-simulation decisions of named fault points.
 //
 // Each point's configuration is drawn when it is first used, from a random

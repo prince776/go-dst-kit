@@ -585,7 +585,7 @@ func pointHarness(seen map[string]map[dsttest.Phase]int) func(h *dsttest.Harness
 						note(p + " " + f.String())
 					}
 				}
-				if w.Buggify("svc.knob") {
+				if dst.Buggify(w, "svc.knob") {
 					note("svc.knob")
 				}
 				w.Sleep(time.Millisecond)
@@ -659,7 +659,7 @@ func TestRealNeverInjects(t *testing.T) {
 	w := realworld.New(realworld.Options{})
 	ran := 0
 	for range 1000 {
-		if dst.Inject(w, "svc.op") != dst.None || w.Buggify("svc.knob") {
+		if dst.Inject(w, "svc.op") != dst.None || dst.Buggify(w, "svc.knob") {
 			t.Fatal("the real World injected a fault")
 		}
 		if err := dst.Do(w, "svc.op", func() error { ran++; return nil }); err != nil {
@@ -669,7 +669,7 @@ func TestRealNeverInjects(t *testing.T) {
 	if ran != 1000 {
 		t.Fatalf("Do ran its operation %d of 1000 times", ran)
 	}
-	if v, err := dst.Call(context.Background(), w, "svc.op", dst.Errors{}, func() (int, error) { return 7, nil }); v != 7 || err != nil {
+	if v, err := dst.Call(w, context.Background(), "svc.op", dst.Errors{}, func() (int, error) { return 7, nil }); v != 7 || err != nil {
 		t.Fatalf("Call in the real World: %d, %v", v, err)
 	}
 	var fails, afterRan int
@@ -776,24 +776,24 @@ func TestCall(t *testing.T) {
 			for range 50 {
 				ran := 0
 				op := func() (int, error) { ran++; return 42, nil }
-				if v, err := dst.Call(bg, w, "svc.fail", errs, op); v != 0 || err != errRefused || ran != 0 {
+				if v, err := dst.Call(w, bg, "svc.fail", errs, op); v != 0 || err != errRefused || ran != 0 {
 					h.Failf("Fail: got %d, %v; op ran %d times, want 0", v, err, ran)
 				}
-				if v, err := dst.Call(bg, w, "svc.after", errs, op); v != 0 || err != errLost || ran != 1 {
+				if v, err := dst.Call(w, bg, "svc.after", errs, op); v != 0 || err != errLost || ran != 1 {
 					h.Failf("FailAfter: got %d, %v; op ran %d times, want 1", v, err, ran)
 				}
-				if _, err := dst.Call(bg, w, "svc.after", dst.Errors{}, op); !errors.Is(err, dst.ErrInjected) {
+				if _, err := dst.Call(w, bg, "svc.after", dst.Errors{}, op); !errors.Is(err, dst.ErrInjected) {
 					h.Failf("FailAfter with no Errors: %v, want ErrInjected", err)
 				}
 				ran = 0
 				done, stop := dst.WithCancel(w, bg)
 				stop()
-				if _, err := dst.Call(done, w, "svc.after", errs, op); !errors.Is(err, context.Canceled) || ran != 0 {
+				if _, err := dst.Call(w, done, "svc.after", errs, op); !errors.Is(err, context.Canceled) || ran != 0 {
 					h.Failf("Call with a done context: %v; op ran %d times, want 0 (never sent)", err, ran)
 				}
 				ctx, cancel := dst.WithTimeout(w, bg, 10*time.Millisecond)
 				start := w.Now()
-				v, err := dst.Call(ctx, w, "svc.slow", errs, op)
+				v, err := dst.Call(w, ctx, "svc.slow", errs, op)
 				took := w.Since(start)
 				cancel()
 				switch {

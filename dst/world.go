@@ -251,7 +251,7 @@ func Or(w *World) *World {
 var currentReal = newWorld(worldhook.Spec{FS: newOSFS(""), Net: osNetwork{}, OSNet: true})
 
 // Simulated reports whether w is a simulated World.
-func (w *World) Simulated() bool { return w.s != nil }
+func Simulated(w *World) bool { return w.s != nil }
 
 // Go starts fn in a new goroutine, as `go fn()` does.
 func (w *World) Go(fn func()) {
@@ -413,9 +413,9 @@ func (w *World) Net() Net {
 	return w.net
 }
 
-// Logf writes to the simulation's event log (shown when replaying a seed
+// Logf writes to w's simulation's event log (shown when replaying a seed
 // verbosely). It does nothing in the real World.
-func (w *World) Logf(format string, args ...any) {
+func Logf(w *World, format string, args ...any) {
 	if w.s != nil {
 		w.s.Logf(format, args...)
 	}

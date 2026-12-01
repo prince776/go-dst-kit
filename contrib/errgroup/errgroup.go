@@ -52,7 +52,7 @@ type Group struct {
 func (g *Group) setup() {
 	g.once.Do(func() {
 		g.w = dst.Or(g.w)
-		if g.real == nil && !g.w.Simulated() {
+		if g.real == nil && !dst.Simulated(g.w) {
 			g.real = &errgroup.Group{}
 		}
 		g.limit = -1
@@ -70,7 +70,7 @@ func New(w *dst.World) *Group {
 // WithContext returns a Group and a context derived from ctx that ends
 // at the first error a function returns, or when Wait returns.
 func WithContext(w *dst.World, ctx context.Context) (*Group, context.Context) {
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		real, ctx := errgroup.WithContext(ctx)
 		g := &Group{w: w, real: real}
 		g.setup()

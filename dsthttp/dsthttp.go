@@ -63,7 +63,7 @@ import (
 
 // Serve accepts connections on ln and serves each with h, until ln fails.
 func Serve(w *dst.World, ln net.Listener, h http.Handler) error {
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		return http.Serve(ln, h)
 	}
 	for {
@@ -308,7 +308,7 @@ func Transport(w *dst.World) http.RoundTripper {
 	if worldhook.OSNet(w) {
 		return http.DefaultTransport
 	}
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		return ownNetTransport(w)
 	}
 	return transport{w}

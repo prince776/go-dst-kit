@@ -390,7 +390,7 @@ connected socket that sends to and receives from one peer):
 
 Not modelled yet: bandwidth limits.
 
-## Fault points (`dst.Inject`, `dst.Call`, `w.Buggify`, `internal/points`)
+## Fault points (`dst.Inject`, `dst.Call`, `dst.Buggify`, `internal/points`)
 
 A service the test runs as a fake on a host of its own (`h.Service`,
 named as its points' service: "bank" for "bank.transfer") is reached
@@ -429,7 +429,7 @@ call starts means the request is never sent.
 - A **service outage** fails every point of a service (`svc` in
   `svc.op`) for a window, lengths log-uniform from 10ms to 3s.
 - Nothing fires outside the fault phase, or in the real World.
-- `w.Buggify(name)` is a point in your own code: true now and then (about
+- `dst.Buggify(w, name)` is a point in your own code: true now and then (about
   a quarter of seeds, then a quarter of calls), so the code takes a legal
   but rare path.
 

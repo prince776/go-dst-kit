@@ -23,7 +23,7 @@ fails" and "Paths and the corpus", is the reference.
    (`docs/compatibility.md`); if it doesn't, that is a determinism bug:
    the determinism check's report says where the runs differed.
 2. **Read the log.** `-dst.v` prints every scheduling decision, message,
-   crash and partition with simulated timestamps. Add `w.Logf` calls to
+   crash and partition with simulated timestamps. Add `dst.Logf` calls to
    see your own state in the same log. Find the first event after which
    the state is wrong, not the check that noticed.
 3. **Bug or test?** Before calling it a bug, rule out the test (and

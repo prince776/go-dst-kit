@@ -79,7 +79,7 @@ func TestOrFallsBack(t *testing.T) {
 				wg.Add(1)
 				go func() { defer wg.Done(); raw = (&queue{}).world() }()
 				wg.Wait()
-				if raw.Simulated() {
+				if dst.Simulated(raw) {
 					mu.Lock()
 					wrong = append(wrong, "a raw goroutine got a simulated World")
 					mu.Unlock()
@@ -121,7 +121,7 @@ func TestOrFallsBack(t *testing.T) {
 		t.Errorf("with the World set: NilWorlds %+v, %v", rep.NilWorlds, wrong)
 	}
 	// Outside any simulation: the real World, and Or(w) is w.
-	if w := (&queue{}).world(); w.Simulated() || w != dst.Current() {
+	if w := (&queue{}).world(); dst.Simulated(w) || w != dst.Current() {
 		t.Errorf("outside a simulation Or(nil) is %v, want the real World", w)
 	}
 	real := dst.Current()

@@ -57,12 +57,12 @@ func Devices[T any](w *World) []T {
 	return out
 }
 
-// Get returns the World's only device that is a T. It panics if there is
-// none, or more than one.
-func Get[T any](w *World) T {
+// OnlyDevice returns the World's only device that is a T. It panics if
+// there is none, or more than one.
+func OnlyDevice[T any](w *World) T {
 	all := Devices[T](w)
 	if len(all) != 1 {
-		panic(fmt.Sprintf("dst: Get wants exactly one device that is a %T; the World has %d", *new(T), len(all)))
+		panic(fmt.Sprintf("dst: OnlyDevice wants exactly one device that is a %T; the World has %d", *new(T), len(all)))
 	}
 	return all[0]
 }

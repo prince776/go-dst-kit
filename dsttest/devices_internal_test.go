@@ -82,7 +82,7 @@ func TestDevicesByName(t *testing.T) {
 			check(len(all) == 3 && all[0] == a && all[1] == b && all[2] == c, "Devices: %v, want hsm-a, hsm-b, then hsm-w's", all)
 			check(dst.Device[*fakeHSM](dw, "hsm-w") == c, "Device through an Unwrap: %v", dst.Device[*fakeHSM](dw, "hsm-w"))
 			check(dst.Device[*fakeHSM](sw, "hsm-b") == b, "the sidecar sees another hsm-b")
-			check(strings.Contains(panics(func() { dst.Get[*fakeHSM](dw) }), "exactly one"), "Get with two didn't panic")
+			check(strings.Contains(panics(func() { dst.OnlyDevice[*fakeHSM](dw) }), "exactly one"), "OnlyDevice with two didn't panic")
 			check(strings.Contains(panics(func() { dst.Device[*fakeHSM](dw, "hsm-c") }), `"hsm-c"`), "a missing device didn't panic naming it")
 			check(strings.Contains(panics(func() { dst.Device[dst.FS](dw, "hsm-a") }), "not a"), "a device of another type didn't panic")
 			if v, ok := dst.LookupDevice[*fakeHSM](dw, "hsm-w"); !ok || v != c {
@@ -91,7 +91,7 @@ func TestDevicesByName(t *testing.T) {
 			_, ok1 := dst.LookupDevice[*fakeHSM](dw, "hsm-c")
 			_, ok2 := dst.LookupDevice[dst.FS](dw, "hsm-a")
 			check(!ok1 && !ok2, "LookupDevice of a missing device (%v) or one of another type (%v) reported it", ok1, ok2)
-			wal := dst.Get[device.Disk](dw)
+			wal := dst.OnlyDevice[device.Disk](dw)
 			dst.WriteFile(dw.FS(), "wal/x", []byte("on the wal disk"), 0o644)
 			data, err := dst.ReadFile(wal, "wal/x")
 			check(err == nil && string(data) == "on the wal disk", "the MountAt disk: %q, %v", data, err)

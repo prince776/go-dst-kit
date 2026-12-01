@@ -165,7 +165,7 @@ func NewServer(w *dst.World, opts ...ServerOption) *Server {
 		}
 		real = append(real, o.real...)
 	}
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		s.real = grpc.NewServer(real...)
 	}
 	return s
@@ -623,7 +623,7 @@ func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, err
 		}
 		real = append(real, o.real...)
 	}
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		if t, dial, ok := ownNet(w, target); ok {
 			target, real = t, append(real, dial)
 		}
@@ -663,7 +663,7 @@ func simTarget(target string) (string, error) {
 // osNet reports whether w is a real World on the operating system's
 // network: its network is the one realworld.Default has.
 func osNet(w *dst.World) bool {
-	return !w.Simulated() && w.Net() == realworld.Default().Net()
+	return !dst.Simulated(w) && w.Net() == realworld.Default().Net()
 }
 
 // ownNet is, for a real World with a network of the program's own
@@ -673,7 +673,7 @@ func osNet(w *dst.World) bool {
 // resolver never sees it (a target naming a scheme, "dns:///..." or
 // "unix:...", is left as it is). ok is false for any other World.
 func ownNet(w *dst.World, target string) (string, grpc.DialOption, bool) {
-	if w.Simulated() || osNet(w) {
+	if dst.Simulated(w) || osNet(w) {
 		return target, nil, false
 	}
 	if !strings.Contains(target, "://") && !strings.HasPrefix(target, "unix:") {

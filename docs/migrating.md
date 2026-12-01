@@ -142,7 +142,7 @@ done := false
 dst.Select(w,
 	dst.OnRecv(in, func(v Msg, ok bool) { handle(v) }),
 	dst.OnDone(ctx, func() { done = true }),
-	dst.OnRecv(w.After(time.Second), func(time.Time, bool) { w.Logf("idle") }),
+	dst.OnRecv(w.After(time.Second), func(time.Time, bool) { dst.Logf(w, "idle") }),
 )
 if done {
 	return ctx.Err()
@@ -220,7 +220,7 @@ dst.Select2(w,
   a run's outcome depends on. A finalizer that asserts an object was
   closed (and exits the process if not) misfires in simulation, where a
   crash abandons a machine's objects open: don't register it for objects
-  made in a simulated World (`w.Simulated()` at construction), and check
+  made in a simulated World (`dst.Simulated(w)` at construction), and check
   for leaks with the runner instead (goroutines left at the end of a
   run, or a `h.Final` that counts what is still open).
 - **Pooled objects holding a World's channels or timers.** A `dst.Chan`,
@@ -252,7 +252,7 @@ dst.Select2(w,
   var timerPool = &dst.Pool{New: func() any { return stoppedTimer(realworld.Default()) }}
 
   func (s *Session) writeTimer() *dst.Timer {
-  	if s.world.Simulated() {
+  	if dst.Simulated(s.world) {
   		return stoppedTimer(s.world) // the pool would make one anyway
   	}
   	return timerPool.Get().(*dst.Timer)

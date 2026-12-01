@@ -379,9 +379,9 @@ func TestCallDoneCtxNeverRuns(t *testing.T) {
 	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		ctx, cancel := dst.WithCancel(w, context.Background())
 		op := func() (int, error) { ran++; return 1, nil }
-		_, err2 = dst.Call(ctx, w, "svc.op", dst.Errors{}, op) // negative: runs
+		_, err2 = dst.Call(w, ctx, "svc.op", dst.Errors{}, op) // negative: runs
 		cancel()
-		_, err1 = dst.Call(ctx, w, "svc.op", dst.Errors{}, op)
+		_, err1 = dst.Call(w, ctx, "svc.op", dst.Errors{}, op)
 	})
 	if r.Err != nil || ran != 1 || !errors.Is(err1, context.Canceled) || err2 != nil {
 		t.Fatalf("ran %d times (want 1), done ctx err %v, live err %v, run %v", ran, err1, err2, r.Err)

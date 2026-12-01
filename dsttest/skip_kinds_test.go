@@ -96,7 +96,7 @@ func TestSkipEveryTargetKind(t *testing.T) {
 				h.Host("b", loopForever)
 				h.Service("svc", loopForever)
 				h.Go(func(w *dst.World) {
-					dst.Call(context.Background(), w, "pts.op", dst.Errors{}, func() (int, error) { return 0, nil })
+					dst.Call(w, context.Background(), "pts.op", dst.Errors{}, func() (int, error) { return 0, nil })
 				})
 			}, func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) })
 			if r.Err != nil {
