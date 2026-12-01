@@ -272,7 +272,7 @@ dst.Select2(w,
 
 ## dstmigrate
 
-`go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world
+`go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world
 'Server=$.w' ./pkg` does the substitutions above in place. `-world` names
 the World expression for each receiver type (`$` is the receiver);
 elsewhere it writes `__w`, which won't compile until a person passes a
@@ -379,7 +379,8 @@ failures again with a sweep.
 
 1. Mark the package: `//dst:simulated` in any file.
 2. Run `dstlint` on it; fix what it reports, or excuse a line with
-   `//dst:ok reason`.
+   `//dst:ok reason` (or `//dst:ok rule: reason` to excuse only that
+   rule, such as `now-sub`; each report names its rule in brackets).
 3. Run the package's existing tests against `realworld.New(...)`: behaviour
    in production must not change.
 4. Write a `dsttest` test for it ([writing-a-test.md](writing-a-test.md)).

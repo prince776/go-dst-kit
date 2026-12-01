@@ -20,6 +20,15 @@ jobs:
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
       - run: go test -race ./...
+      # The tests -race can't run (//go:build !race: the real path's
+      # allocation counts, misuse the race detector would report first),
+      # in every package that has one.
+      - run: go test $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
+      # The other build-tag sets: the dstbugs build, and the platforms
+      # CI doesn't run on (vet type-checks their files, tests included).
+      - run: go vet -tags dstbugs ./...
+      - run: GOOS=darwin go vet ./...
+      - run: GOOS=windows go vet ./...
       # internal/goid, the one dependency on the runtime's internals: the
       # portable runtime.Stack path, forced and on an architecture with no
       # assembly for it.
@@ -31,29 +40,41 @@ jobs:
     strategy:
       matrix:
         module: [dstgrpc, dstlint, examples, contrib]
+        go: ["1.25.x", "stable"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: ${{ matrix.module }}/go.mod
+          go-version: ${{ matrix.go }}
       - working-directory: ${{ matrix.module }}
         run: go vet ./... && go test -race ./...
 
   lint-examples:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ["1.25.x", "stable"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: dstlint/go.mod
+          go-version: ${{ matrix.go }}
       - working-directory: dstlint
         run: go build -o "$RUNNER_TEMP/dstlint" ./cmd/dstlint
       - working-directory: examples
         # escapes holds planted escapes: every other package must be clean,
-        # and escapes must keep being caught.
+        # and escapes must keep being caught, exactly: dstlint exits 3 (it
+        # found something, not a load error or a crash) with the reports
+        # in escapes/dstlint.golden.
         run: |
           "$RUNNER_TEMP/dstlint" $(go list ./... | grep -v '/escapes$')
-          ! "$RUNNER_TEMP/dstlint" ./escapes
+          set +e
+          "$RUNNER_TEMP/dstlint" ./escapes > "$RUNNER_TEMP/escapes.txt" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/escapes.txt"
+          test "$code" -eq 3
+          sed 's#^.*/escapes/#escapes/#' "$RUNNER_TEMP/escapes.txt" | diff -u escapes/dstlint.golden -
 
   install:
     # A newcomer's path from a clean module, as the README gives it: go get

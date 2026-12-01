@@ -1,7 +1,8 @@
 // Package dstlint is an analyzer that finds code in simulated packages
 // that would escape the World: raw goroutines, channels, select, the
 // clock, sync primitives that wait, context timers, global randomness, and
-// the os, net, net/http and gRPC entry points.
+// the os, os/exec, net (dialing, listening and name resolution), net/http
+// (servers, clients and transports, httptest) and gRPC entry points.
 //
 // A package opts in with a comment in any of its files:
 //
@@ -11,22 +12,59 @@
 // in every package, opted in or not: it is a last resort, for leaf code
 // that no World can reach. Excuse each use with //dst:ok and the reason.
 //
-// A line can be excused with a comment on it or the line above:
+// Each report names its rule, in brackets at the end of the message:
+//
+//   - escape: a construct or library entry point that escapes the World
+//   - current: a use of dst.Current
+//   - ctx-watcher: a goroutine started outside the World that waits on a context
+//   - real-clock: a library method that reads the real clock
+//   - shared-primitive: a package-level waiting primitive
+//   - pooled-world-value: a pooled value holding a World's channel or timer
+//   - now-sub: a comparison of a World's Now with a monotonic time
+//   - unset-world: a struct literal leaving its World unset
+//   - mutable-global: a package-level variable written outside init
+//
+// A line is excused with a comment giving the reason, at the end of the
+// line, or alone on the line above:
 //
 //	mu.Lock() //dst:ok guards a cache no goroutine waits on
 //
-// Run it with `go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...`
+//	//dst:ok now-sub: a log line's age, not a timeout
+//	age := start.Sub(parsed)
+//
+// A plain reason excuses every rule on that line; "rule[,rule]: reason"
+// excuses only the rules named. The -disable flag
+// (-disable=now-sub,unset-world) turns rules off for the whole run.
+//
+// Run it with `go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...`
 // or as a go vet tool.
 //
 // Verified:
 //   - [flags-escapes] Every construct in the escape list is reported, with
-//     its World replacement, in an opted-in package.
+//     its World replacement, in an opted-in package, including a name
+//     reached through a dot import (the dot import itself is reported).
+//     An http.Client literal without a Transport or with a Timeout, and
+//     any http.Transport literal, are reported (the real network and real
+//     timers); a declaration of type *http.Client is not.
+//   - [server-advice] (*http.Server).Serve, ListenAndServe, ServeTLS and
+//     ListenAndServeTLS are reported in an opted-in package, with advice
+//     that keeps the server's timeouts and Shutdown in production
+//     (dsthttp.Serve in simulation; excuse the production path); the
+//     http.Server type itself is not reported.
 //   - [respects-opt-in] Packages without //dst:simulated aren't reported,
 //     except for dst.Current.
 //   - [flags-current] Every use of dst.Current is reported, in every
-//     package: it is the last resort for code no World reaches.
-//   - [respects-ok] A //dst:ok comment on or above a line suppresses its
-//     report.
+//     package: it is the last resort for code no World reaches; so is a
+//     dot import of dst, which would hide one.
+//   - [respects-ok] A //dst:ok comment with a reason suppresses the
+//     reports on its own line, and, alone on its line, on the next line;
+//     a trailing one never reaches the next line. "rule[,rule]: reason"
+//     suppresses only those rules. A //dst:ok with no reason, or naming
+//     an unknown rule, suppresses nothing and is itself reported;
+//     //dst:okay and the like aren't excuses.
+//   - [names-rules] Every report ends with its rule's name in brackets,
+//     and -disable=rule[,rule] turns exactly those rules off (an unknown
+//     name is an error).
 //   - [flags-ctx-watcher] In an opted-in package, a go statement whose
 //     function captures a context.Context or a receive-only struct{}
 //     channel (a Done channel), or is passed a context, is reported with
@@ -34,12 +72,14 @@
 //     goroutine started outside the World that waits on a simulated
 //     context wakes at a real moment (a database/sql or pgx cancel
 //     watcher). The runner fails such a goroutine's Done call; this
-//     catches the one that received a Done channel captured before.
+//     catches the one that received a Done channel captured before. A
+//     local function variable is followed to the literals assigned to it
+//     (f := func() { <-ctx.Done() }; go f()).
 //   - [flags-real-clock-methods] In an opted-in package, a library
 //     method that reads or waits on the real clock (x/time/rate's
-//     Limiter Wait, WaitN, Allow and Reserve, and Reservation's Delay;
-//     not the forms taking a time, given w.Now()) is reported, with its
-//     World replacement.
+//     Limiter Wait, WaitN, Allow, Reserve, Tokens, SetLimit and SetBurst,
+//     and Reservation's Delay and Cancel; not the forms taking a time,
+//     given w.Now()) is reported, with its World replacement.
 //   - [flags-shared-primitive] In an opted-in package, a package-level
 //     variable that is, or holds (in a struct or array, at any depth), a
 //     dst.Mutex, RWMutex, WaitGroup, Once or Cond is reported: every
@@ -68,13 +108,16 @@
 //     reported when a World is at hand in the function (from a parameter,
 //     the receiver or a local, by up to three field selections; not the
 //     variable of the literal or of one it is nested in), unless the
-//     function sets that variable's World after the literal, by
-//     assignment or through a setter method of the package (a set before
-//     it, wiped by the literal's assignment, doesn't count). Such a
-//     literal's nil World panics on use, or, behind an adopter's
-//     dst.Current() fallback, is the caller's World: right inside a
-//     simulated task, the real World outside one, and the missing wiring
-//     never shows.
+//     function sets that very field after the literal (the literal's
+//     variable and field path: s.w for s := &T{...}, s.child.w for a
+//     literal nested at s's child), by assignment or through a setter
+//     method of the package called on that path (a set before it, wiped
+//     by the literal's assignment, doesn't count; a set of another
+//     literal's field doesn't either). The rule is flow-insensitive: a
+//     set in a branch that may not run counts. Such a literal's nil World
+//     panics on use, or, behind an adopter's dst.Current() fallback, is
+//     the caller's World: right inside a simulated task, the real World
+//     outside one, and the missing wiring never shows.
 //   - [flags-mutable-global] In an opted-in package's non-test files, a
 //     package-level variable that a function other than init writes
 //     (assigns, increments, sets an element or field of, deletes from or
@@ -91,13 +134,33 @@
 package dstlint
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
+
+// The rules, by the name reports and excuses use.
+const (
+	ruleEscape     = "escape"
+	ruleCurrent    = "current"
+	ruleCtxWatcher = "ctx-watcher"
+	ruleRealClock  = "real-clock"
+	ruleShared     = "shared-primitive"
+	rulePooled     = "pooled-world-value"
+	ruleNowSub     = "now-sub"
+	ruleUnsetWorld = "unset-world"
+	ruleMutable    = "mutable-global"
+)
+
+// Rules lists every rule's name.
+var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable}
 
 // Analyzer reports World escapes in packages marked //dst:simulated.
 var Analyzer = &analysis.Analyzer{
@@ -105,6 +168,19 @@ var Analyzer = &analysis.Analyzer{
 	Doc:  "report code in //dst:simulated packages that escapes the dst World",
 	Run:  run,
 }
+
+// disable is the -disable flag: rules not to report.
+var disable string
+
+func init() {
+	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(Rules, ", "))
+}
+
+// goschedAdvice is runtime.Gosched's replacement, which depends on the loop.
+const goschedAdvice = "w.Yield in a spin waiting for another goroutine, w.Gosched in a loop that makes its own progress"
+
+// noEquivalent is the advice for what the World has no replacement for.
+const noEquivalent = "nothing in the World stands for it: keep it out of simulated code, or excuse it (//dst:ok escape: why)"
 
 // funcs maps package path -> function name -> the World replacement.
 var funcs = map[string]map[string]string{
@@ -134,7 +210,7 @@ var funcs = map[string]map[string]string{
 	},
 	"io":          {"Pipe": "dst.Pipe(w)"},
 	"sync":        {"NewCond": "dst.NewCond", "OnceFunc": "dst.OnceFunc", "OnceValue": "dst.OnceValue", "OnceValues": "dst.OnceValues"},
-	"runtime":     {"Gosched": "w.Yield", "NumCPU": "w.NumCPU", "GOMAXPROCS": "w.GOMAXPROCS to read it (a set is a hint a simulation ignores: excuse it)"},
+	"runtime":     {"Gosched": goschedAdvice, "NumCPU": "w.NumCPU", "GOMAXPROCS": "w.GOMAXPROCS to read it (a set is a hint a simulation ignores: excuse it)"},
 	"crypto/rand": {"Read": "w.Rand().CryptoRead", "Int": "crypto/rand.Int(dst.CryptoReader(w), max)", "Text": "dst.CryptoText(w)"},
 	"os/signal":   {"NotifyContext": "dst.NotifyContext", "Notify": "dst.NotifyContext"},
 	"os": {
@@ -145,17 +221,37 @@ var funcs = map[string]map[string]string{
 		"Stat": "w.FS().Stat", "Lstat": "w.FS().Stat where no symbolic link can be (the real World's Stat follows them)", "Truncate": "dst.Truncate(w.FS(), ...)", "Link": "dst.Link(w.FS(), ...)",
 		"Chmod": "dst.Chmod(w.FS(), ...)", "Chtimes": "dst.Chtimes(w.FS(), ...)", "MkdirTemp": "dst.MkdirTemp(w.FS(), ...)",
 		"CreateTemp": "dst.CreateTemp(w.FS(), ...)", "DirFS": "dst.DirFS(w.FS(), dir)",
+		"Pipe": "dst.Pipe(w)", "OpenRoot": "w.FS() (rooted with realworld.Options.Dir)", "OpenInRoot": "w.FS() (rooted with realworld.Options.Dir)",
+		"Chdir":   "names relative to w.FS()'s root (the working directory is the process's, shared by every simulated host)",
+		"Getwd":   "names relative to w.FS()'s root (the working directory is the process's, shared by every simulated host)",
+		"Symlink": noEquivalent, "Readlink": noEquivalent, "Chown": noEquivalent, "Lchown": noEquivalent,
+		"CopyFS": noEquivalent, "NewFile": noEquivalent,
 	},
+	"os/exec":       {"Command": noEquivalent + " (a real process, on the real clock)", "CommandContext": noEquivalent + " (a real process, on the real clock)"},
 	"path/filepath": {"Walk": "dst.Walk(w.FS(), ...)", "WalkDir": "dst.WalkDir(w.FS(), ...)", "Glob": "dst.Glob(w.FS(), ...)"},
 	"io/ioutil":     {"ReadFile": "dst.ReadFile(w.FS(), ...)", "WriteFile": "dst.WriteFile(w.FS(), ...)", "TempDir": "dst.MkdirTemp(w.FS(), ...)", "TempFile": "dst.CreateTemp(w.FS(), ...)"},
 	"net": {
 		"Dial": "w.Net().Dial", "DialTimeout": "dst.DialTimeout(w, ...)", "Listen": "w.Net().Listen", "Pipe": "dst.NetPipe(w)",
 		"ListenTCP": "w.Net().Listen", "DialTCP": "w.Net().Dial", "ListenPacket": "w.Net().ListenPacket",
 		"ListenUDP": "w.Net().ListenPacket", "DialUDP": "w.Net().Dial",
+		"DialIP": noEquivalent, "ListenIP": noEquivalent, "ListenMulticastUDP": noEquivalent,
+		"DialUnix": noEquivalent, "ListenUnix": noEquivalent, "ListenUnixgram": noEquivalent,
+		"FileConn": noEquivalent, "FileListener": noEquivalent, "FilePacketConn": noEquivalent,
+		"LookupHost": resolveAdvice, "LookupIP": resolveAdvice, "LookupAddr": resolveAdvice, "LookupCNAME": resolveAdvice,
+		"LookupMX": resolveAdvice, "LookupNS": resolveAdvice, "LookupSRV": resolveAdvice, "LookupTXT": resolveAdvice,
+		"LookupPort": resolveAdvice, "ResolveTCPAddr": resolveAdvice, "ResolveUDPAddr": resolveAdvice, "ResolveIPAddr": resolveAdvice,
 	},
 	"net/http": {
 		"ListenAndServe": "dsthttp.ListenAndServe(w, ...)", "Serve": "dsthttp.Serve(w, ...)", "Get": "dsthttp.DefaultClient(w).Get",
 		"Post": "dsthttp.DefaultClient(w).Post", "Head": "dsthttp.DefaultClient(w).Head", "PostForm": "dsthttp.DefaultClient(w).PostForm",
+		"ListenAndServeTLS": "dsthttp.ListenAndServe(w, ...) in simulation (it has no TLS); " + noEquivalent,
+		"ServeTLS":          "dsthttp.Serve(w, ...) in simulation (it has no TLS); " + noEquivalent,
+		"TimeoutHandler":    "a context from dst.WithTimeout(w, r.Context(), d) in the handler (TimeoutHandler's timer is real)",
+	},
+	"net/http/httptest": {
+		"NewServer":          "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
+		"NewUnstartedServer": "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
+		"NewTLSServer":       "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
 	},
 	"google.golang.org/grpc": {
 		"NewServer": "dstgrpc.NewServerExact(w, ...)", "NewClient": "dstgrpc.NewClientExact(w, ...)", "Dial": "grpc.NewClient, as dstgrpc.NewClientExact(w, ...)",
@@ -163,38 +259,79 @@ var funcs = map[string]map[string]string{
 	},
 }
 
+// resolveAdvice is the advice for name resolution.
+const resolveAdvice = "a host name dialed through w.Net() (the World's network resolves names itself; the real resolver asks real DNS)"
+
 // types maps package path -> type name -> the World replacement.
 var typeNames = map[string]map[string]string{
 	"sync": {
 		"Mutex": "dst.Mutex", "RWMutex": "dst.RWMutex", "WaitGroup": "dst.WaitGroup",
 		"Once": "dst.Once", "Cond": "dst.Cond", "Pool": "dst.Pool",
 	},
-	"time":     {"Timer": "dst.Timer", "Ticker": "dst.Ticker"},
-	"net/http": {"Server": "dsthttp.Serve"},
-	"net":      {"Dialer": "w.Net().DialContext"},
+	"time": {"Timer": "dst.Timer", "Ticker": "dst.Ticker"},
+	"net":  {"Dialer": "w.Net().DialContext", "ListenConfig": "w.Net().Listen", "Resolver": resolveAdvice},
 }
 
-// methods maps package path -> type name -> method name -> the World
-// replacement: library methods that read or wait on the real clock.
-var methods = map[string]map[string]map[string]string{
+// methodEscape is a library method that escapes the World.
+type methodEscape struct {
+	rule, why, use string
+}
+
+// methods maps package path -> type name -> method name -> how it
+// escapes: library methods that read or wait on the real clock, and
+// http.Server's serving methods.
+var methods = map[string]map[string]map[string]methodEscape{
 	"golang.org/x/time/rate": {
 		"Limiter": {
-			"Wait": "contrib/rate's Limiter (x/time/rate on the World's clock)", "WaitN": "contrib/rate's Limiter",
-			"Allow": "contrib/rate's Limiter, or AllowN(w.Now(), 1)", "Reserve": "contrib/rate's Limiter, or ReserveN(w.Now(), 1)",
+			"Wait":     {ruleRealClock, "reads the real clock", "contrib/rate's Limiter (x/time/rate on the World's clock)"},
+			"WaitN":    {ruleRealClock, "reads the real clock", "contrib/rate's Limiter"},
+			"Allow":    {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or AllowN(w.Now(), 1)"},
+			"Reserve":  {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or ReserveN(w.Now(), 1)"},
+			"Tokens":   {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or TokensAt(w.Now())"},
+			"SetLimit": {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or SetLimitAt(w.Now(), r)"},
+			"SetBurst": {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or SetBurstAt(w.Now(), b)"},
 		},
-		"Reservation": {"Delay": "DelayFrom(w.Now())"},
+		"Reservation": {
+			"Delay":  {ruleRealClock, "reads the real clock", "DelayFrom(w.Now())"},
+			"Cancel": {ruleRealClock, "reads the real clock", "CancelAt(w.Now())"},
+		},
 	},
+	"net/http": {"Server": {
+		"Serve":             {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
+		"ServeTLS":          {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
+		"ListenAndServe":    {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
+		"ListenAndServeTLS": {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
+	}},
 }
+
+// serverAdvice is the advice for an http.Server's serving methods: the
+// simulation serves with dsthttp, production keeps the server.
+const serverAdvice = "dsthttp.Serve(w, ln, srv.Handler) in simulated code; http.Server's timeouts and Shutdown have no simulated equivalent, " +
+	"so a production path that needs them keeps srv and excuses this line (//dst:ok escape: why)"
 
 // vars maps package path -> variable name -> the World replacement.
 var vars = map[string]map[string]string{
 	"net/http":    {"DefaultClient": "dsthttp.DefaultClient(w)", "DefaultTransport": "dsthttp.Transport(w)"},
 	"crypto/rand": {"Reader": "dst.CryptoReader(w)"},
+	"net":         {"DefaultResolver": resolveAdvice},
 }
 
 const dstPath = "github.com/prince776/go-dst-kit/dst"
 
+// reporter reports under one rule.
+type reporter func(pos token.Pos, format string, args ...any)
+
 func run(pass *analysis.Pass) (any, error) {
+	off := map[string]bool{}
+	if disable != "" {
+		for _, r := range strings.Split(disable, ",") {
+			r = strings.TrimSpace(r)
+			if !slices.Contains(Rules, r) {
+				return nil, fmt.Errorf("dstlint: -disable: unknown rule %q (rules: %s)", r, strings.Join(Rules, ", "))
+			}
+			off[r] = true
+		}
+	}
 	simulated := optedIn(pass.Files)
 	var setters map[types.Object]bool
 	if simulated {
@@ -205,32 +342,54 @@ func run(pass *analysis.Pass) (any, error) {
 		globals = mutableGlobals(pass)
 	}
 	for _, f := range pass.Files {
-		ok := okLines(pass.Fset, f)
-		report := func(pos token.Pos, format string, args ...any) {
-			line := pass.Fset.Position(pos).Line
-			if ok[line] || ok[line-1] {
-				return
+		ex := excuses(pass, f)
+		// report makes rule's reporter: excusable unless the rule is
+		// ctx-watcher, which //dst:ok can't make deterministic.
+		report := func(rule string) reporter {
+			return func(pos token.Pos, format string, args ...any) {
+				if off[rule] {
+					return
+				}
+				if rule != ruleCtxWatcher && ex.excused(pass.Fset.Position(pos).Line, rule) {
+					return
+				}
+				pass.Report(analysis.Diagnostic{Pos: pos, Category: rule, Message: fmt.Sprintf(format, args...) + " [" + rule + "]"})
 			}
-			pass.Reportf(pos, format, args...)
+		}
+		escape, current := report(ruleEscape), report(ruleCurrent)
+		for _, bad := range ex.bad {
+			pass.Report(analysis.Diagnostic{Pos: bad.pos, Category: "dst:ok", Message: bad.msg})
+		}
+		for _, imp := range f.Imports {
+			if imp.Name == nil || imp.Name.Name != "." {
+				continue
+			}
+			path := strings.Trim(imp.Path.Value, `"`)
+			switch {
+			case path == dstPath:
+				current(imp.Pos(), "a dot import of dst hides uses of dst.Current from dstlint; import it by name")
+			case simulated && listed(path):
+				escape(imp.Pos(), "a dot import of %s hides its escapes from dstlint; import it by name", path)
+			}
 		}
 		if simulated {
-			unsetWorld(pass, f, setters, report)
-			sharedPrimitives(pass, f, report)
+			unsetWorld(pass, f, setters, report(ruleUnsetWorld))
+			sharedPrimitives(pass, f, report(ruleShared))
 			for name, at := range globals {
 				if name.Pos() >= f.Pos() && name.Pos() < f.End() {
 					p := pass.Fset.Position(at)
-					report(name.Pos(), "package-level %s is written outside init (%s:%d): every simulated process shares it, and a restarted process sees what the dead one left; keep it in an instance the process makes (or excuse with //dst:ok and why)",
+					report(ruleMutable)(name.Pos(), "package-level %s is written outside init (%s:%d): every simulated process shares it, and a restarted process sees what the dead one left; keep it in an instance the process makes (or excuse with //dst:ok and why)",
 						name.Name, filepathBase(p.Filename), p.Line)
 				}
 			}
-			pooledWorldValues(pass, f, report)
-			nowSub(pass, f, report)
+			pooledWorldValues(pass, f, report(rulePooled))
+			nowSub(pass, f, report(ruleNowSub))
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, isSel := n.(*ast.SelectorExpr); isSel {
-				if obj := pass.TypesInfo.Uses[sel.Sel]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == dstPath && obj.Name() == "Current" {
-					if _, isFunc := obj.(*types.Func); isFunc {
-						report(sel.Pos(), "dst.Current is a last resort: pass a World where one is reachable (excuse with //dst:ok and why none is)")
+			if id, isIdent := n.(*ast.Ident); isIdent {
+				if obj := pass.TypesInfo.Uses[id]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == dstPath && obj.Name() == "Current" {
+					if _, isFunc := obj.(*types.Func); isFunc && obj.Pkg() != pass.Pkg {
+						current(id.Pos(), "dst.Current is a last resort: pass a World where one is reachable (excuse with //dst:ok and why none is)")
 					}
 				}
 			}
@@ -239,65 +398,154 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			switch n := n.(type) {
 			case *ast.GoStmt:
-				if waitsOnContext(pass, n) {
-					// Not excusable: //dst:ok can't make a real wake-up deterministic.
-					pass.Reportf(n.Pos(), "go statement escapes the World; use w.Go: it waits on a context (a cancel watcher?), which wakes it at a real moment; use dst.AfterDone")
+				if waitsOnContext(pass, f, n) {
+					report(ruleCtxWatcher)(n.Pos(), "go statement escapes the World; use w.Go: it waits on a context (a cancel watcher?), which wakes it at a real moment; use dst.AfterDone")
 					return true
 				}
-				report(n.Pos(), "go statement escapes the World; use w.Go")
+				escape(n.Pos(), "go statement escapes the World; use w.Go")
 			case *ast.SelectStmt:
-				report(n.Pos(), "select statement escapes the World; use dst.Select")
+				escape(n.Pos(), "select statement escapes the World; use dst.Select")
 			case *ast.SendStmt:
-				report(n.Pos(), "channel send escapes the World; use a dst.Chan")
+				escape(n.Pos(), "channel send escapes the World; use a dst.Chan")
 			case *ast.UnaryExpr:
 				if n.Op == token.ARROW {
-					report(n.Pos(), "channel receive escapes the World; use a dst.Chan")
+					escape(n.Pos(), "channel receive escapes the World; use a dst.Chan")
 				}
 			case *ast.RangeStmt:
 				if t := pass.TypesInfo.TypeOf(n.X); t != nil {
 					if _, isChan := t.Underlying().(*types.Chan); isChan {
-						report(n.Pos(), "range over a channel escapes the World; use dst.Chan.All")
+						escape(n.Pos(), "range over a channel escapes the World; use dst.Chan.All")
 					}
 				}
+			case *ast.CompositeLit:
+				httpLiteral(pass, n, escape)
 			case *ast.CallExpr:
-				if id, isIdent := n.Fun.(*ast.Ident); isIdent && id.Name == "make" && len(n.Args) > 0 {
-					if t := pass.TypesInfo.TypeOf(n.Args[0]); t != nil {
-						if _, isChan := t.Underlying().(*types.Chan); isChan {
-							report(n.Pos(), "make(chan) escapes the World; use dst.MakeChan")
+				if id, isIdent := n.Fun.(*ast.Ident); isIdent && len(n.Args) > 0 {
+					if _, builtin := pass.TypesInfo.Uses[id].(*types.Builtin); builtin {
+						t := pass.TypesInfo.TypeOf(n.Args[0])
+						switch {
+						case t == nil:
+						case id.Name == "make":
+							if _, isChan := t.Underlying().(*types.Chan); isChan {
+								escape(n.Pos(), "make(chan) escapes the World; use dst.MakeChan")
+							}
+						case id.Name == "new" && isNamed(t, "net/http", "Client"):
+							escape(n.Pos(), "an http.Client with no Transport uses the real network (http.DefaultTransport); use dsthttp.Client(w)")
+						case id.Name == "new" && isNamed(t, "net/http", "Transport"):
+							escape(n.Pos(), "http.Transport dials the real network with its own goroutines and timers; use dsthttp.Transport(w)")
 						}
 					}
 				}
 			case *ast.SelectorExpr:
-				obj := pass.TypesInfo.Uses[n.Sel]
-				if obj == nil || obj.Pkg() == nil {
-					return true
+				if obj, ok := pass.TypesInfo.Uses[n.Sel].(*types.Var); ok && obj.IsField() && obj.Name() == "Timeout" && obj.Pkg() != nil && obj.Pkg().Path() == "net/http" {
+					if isNamed(pass.TypesInfo.TypeOf(n.X), "net/http", "Client") {
+						escape(n.Sel.Pos(), "http.Client's Timeout is a real timer; bound each request with a context from dst.WithTimeout")
+					}
 				}
-				path, name := obj.Pkg().Path(), obj.Name()
-				switch obj.(type) {
-				case *types.Func:
-					if sig, _ := obj.Type().(*types.Signature); sig != nil && sig.Recv() != nil {
-						if repl, found := methods[path][recvName(sig.Recv().Type())][name]; found {
-							report(n.Pos(), "%s.%s.%s reads the real clock; use %s", lastElem(path), recvName(sig.Recv().Type()), name, repl)
-						}
-						return true // other methods are judged by their receiver's type
-					}
-					if repl, found := funcs[path][name]; found {
-						report(n.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
-					}
-				case *types.TypeName:
-					if repl, found := typeNames[path][name]; found {
-						report(n.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
-					}
-				case *types.Var:
-					if repl, found := vars[path][name]; found {
-						report(n.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
-					}
+				listedUse(pass, n.Sel, report)
+			case *ast.Ident:
+				// A name from a dot import: no selector to find it by.
+				if dotImported(pass, f, n) {
+					listedUse(pass, n, report)
 				}
 			}
 			return true
 		})
 	}
 	return nil, nil
+}
+
+// listed reports whether a package has anything dstlint reports.
+func listed(path string) bool {
+	return funcs[path] != nil || typeNames[path] != nil || vars[path] != nil || methods[path] != nil
+}
+
+// isNamed reports whether t (or what it points to) is the named type
+// path.name.
+func isNamed(t types.Type, path, name string) bool {
+	if t == nil {
+		return false
+	}
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == path && n.Obj().Name() == name
+}
+
+// httpLiteral reports an http.Client literal that uses the real network
+// (no Transport) or real timers (a Timeout), and any http.Transport
+// literal.
+func httpLiteral(pass *analysis.Pass, lit *ast.CompositeLit, escape reporter) {
+	t := pass.TypesInfo.TypeOf(lit)
+	switch {
+	case isNamed(t, "net/http", "Transport"):
+		escape(lit.Pos(), "http.Transport dials the real network with its own goroutines and timers; use dsthttp.Transport(w)")
+	case isNamed(t, "net/http", "Client"):
+		hasTransport := false
+		for _, e := range lit.Elts {
+			kv, ok := e.(*ast.KeyValueExpr)
+			if !ok {
+				hasTransport = true // unkeyed: every field given
+				continue
+			}
+			switch k, _ := kv.Key.(*ast.Ident); {
+			case k == nil:
+			case k.Name == "Transport":
+				hasTransport = true
+			case k.Name == "Timeout":
+				escape(k.Pos(), "http.Client's Timeout is a real timer; bound each request with a context from dst.WithTimeout")
+			}
+		}
+		if !hasTransport {
+			escape(lit.Pos(), "an http.Client with no Transport uses the real network (http.DefaultTransport); use dsthttp.Client(w), or Transport: dsthttp.Transport(w)")
+		}
+	}
+}
+
+// dotImported reports whether id names something f dot-imports.
+func dotImported(pass *analysis.Pass, f *ast.File, id *ast.Ident) bool {
+	obj := pass.TypesInfo.Uses[id]
+	if obj == nil || obj.Pkg() == nil || obj.Pkg() == pass.Pkg || obj.Parent() != obj.Pkg().Scope() {
+		return false
+	}
+	for _, imp := range f.Imports {
+		if imp.Name != nil && imp.Name.Name == "." && strings.Trim(imp.Path.Value, `"`) == obj.Pkg().Path() {
+			return true
+		}
+	}
+	return false
+}
+
+// listedUse reports id if it names a listed function, type, variable or
+// method.
+func listedUse(pass *analysis.Pass, id *ast.Ident, report func(rule string) reporter) {
+	escape := report(ruleEscape)
+	obj := pass.TypesInfo.Uses[id]
+	if obj == nil || obj.Pkg() == nil {
+		return
+	}
+	path, name := obj.Pkg().Path(), obj.Name()
+	switch obj.(type) {
+	case *types.Func:
+		if sig, _ := obj.Type().(*types.Signature); sig != nil && sig.Recv() != nil {
+			if m, found := methods[path][recvName(sig.Recv().Type())][name]; found {
+				report(m.rule)(id.Pos(), "%s.%s.%s %s; use %s", lastElem(path), recvName(sig.Recv().Type()), name, m.why, m.use)
+			}
+			return // other methods are judged by their receiver's type
+		}
+		if repl, found := funcs[path][name]; found {
+			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
+		}
+	case *types.TypeName:
+		if repl, found := typeNames[path][name]; found {
+			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
+		}
+	case *types.Var:
+		if repl, found := vars[path][name]; found && !obj.(*types.Var).IsField() {
+			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
+		}
+	}
 }
 
 func optedIn(files []*ast.File) bool {
@@ -313,16 +561,108 @@ func optedIn(files []*ast.File) bool {
 	return false
 }
 
-func okLines(fset *token.FileSet, f *ast.File) map[int]bool {
-	ok := map[int]bool{}
+// lineExcuse is what the //dst:ok comments reaching one line excuse.
+type lineExcuse struct {
+	all   bool            // a plain reason: every rule
+	rules map[string]bool // "rule[,rule]: reason": these
+}
+
+// fileExcuses are a file's //dst:ok comments, by the line they reach, and
+// the malformed ones, which excuse nothing.
+type fileExcuses struct {
+	lines map[int]*lineExcuse
+	bad   []badExcuse
+}
+
+type badExcuse struct {
+	pos token.Pos
+	msg string
+}
+
+func (e fileExcuses) excused(line int, rule string) bool {
+	x := e.lines[line]
+	return x != nil && (x.all || x.rules[rule])
+}
+
+// scoped matches a //dst:ok reason that names its rules: "now-sub: ...".
+var scoped = regexp.MustCompile(`^([a-z]+(?:-[a-z]+)*(?:,[a-z]+(?:-[a-z]+)*)*):(?:\s|$)`)
+
+// excuses reads f's //dst:ok comments ([respects-ok]). A comment excuses
+// its own line; one alone on its line also excuses the next.
+func excuses(pass *analysis.Pass, f *ast.File) fileExcuses {
+	e := fileExcuses{lines: map[int]*lineExcuse{}}
+	tf := pass.Fset.File(f.Pos())
+	var src []byte
+	if tf != nil && pass.ReadFile != nil {
+		src, _ = pass.ReadFile(tf.Name())
+	}
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
-			if strings.HasPrefix(c.Text, "//dst:ok") {
-				ok[fset.Position(c.Pos()).Line] = true
+			rest, found := strings.CutPrefix(c.Text, "//dst:ok")
+			if !found || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+				continue // not an excuse (//dst:okay)
+			}
+			reason, _, _ := strings.Cut(rest, "//") // a reason ends where another comment starts
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				e.bad = append(e.bad, badExcuse{c.Pos(), "//dst:ok needs a reason: //dst:ok why, or //dst:ok rule: why (it excuses nothing without one)"})
+				continue
+			}
+			x := &lineExcuse{all: true}
+			if m := scoped.FindStringSubmatch(reason); m != nil {
+				x = &lineExcuse{rules: map[string]bool{}}
+				for _, r := range strings.Split(m[1], ",") {
+					if !slices.Contains(Rules, r) {
+						e.bad = append(e.bad, badExcuse{c.Pos(), fmt.Sprintf("//dst:ok names an unknown rule %q (rules: %s); it excuses nothing", r, strings.Join(Rules, ", "))})
+						x = nil
+						break
+					}
+					x.rules[r] = true
+				}
+				if x == nil {
+					continue
+				}
+				if strings.TrimSpace(reason[len(m[0]):]) == "" {
+					e.bad = append(e.bad, badExcuse{c.Pos(), "//dst:ok needs a reason after the rule: //dst:ok rule: why (it excuses nothing without one)"})
+					continue
+				}
+			}
+			line := pass.Fset.Position(c.Pos()).Line
+			add := func(l int) {
+				have := e.lines[l]
+				if have == nil {
+					e.lines[l] = &lineExcuse{all: x.all, rules: maps.Clone(x.rules)}
+					return
+				}
+				have.all = have.all || x.all
+				for r := range x.rules {
+					if have.rules == nil {
+						have.rules = map[string]bool{}
+					}
+					have.rules[r] = true
+				}
+			}
+			add(line)
+			if aloneOnLine(tf, src, c.Pos()) {
+				add(line + 1)
 			}
 		}
 	}
-	return ok
+	return e
+}
+
+// aloneOnLine reports whether only white space precedes pos on its line.
+// Without the source it says no: the comment excuses only its own line.
+func aloneOnLine(tf *token.File, src []byte, pos token.Pos) bool {
+	if tf == nil || src == nil {
+		return false
+	}
+	off := tf.Offset(pos)
+	start := tf.Offset(tf.LineStart(tf.Line(pos)))
+	if off > len(src) || start > off {
+		return false
+	}
+	return strings.TrimSpace(string(src[start:off])) == ""
 }
 
 func filepathBase(p string) string { return p[strings.LastIndexAny(p, `/\`)+1:] }
@@ -499,8 +839,9 @@ func recvName(t types.Type) string {
 // waitsOnContext reports whether a go statement's goroutine may wait on a
 // context: its function literal captures a context.Context or a
 // receive-only struct{} channel from outside, or the call passes a
-// context.
-func waitsOnContext(pass *analysis.Pass, g *ast.GoStmt) bool {
+// context. A local function variable is followed to the literals f
+// assigns to it.
+func waitsOnContext(pass *analysis.Pass, f *ast.File, g *ast.GoStmt) bool {
 	isCtx := func(t types.Type) bool {
 		if t == nil {
 			return false
@@ -520,21 +861,54 @@ func waitsOnContext(pass *analysis.Pass, g *ast.GoStmt) bool {
 			return true
 		}
 	}
-	lit, ok := g.Call.Fun.(*ast.FuncLit)
-	if !ok {
-		return false
+	captures := func(lit *ast.FuncLit) bool {
+		found := false
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || found {
+				return !found
+			}
+			v, ok := pass.TypesInfo.Uses[id].(*types.Var)
+			if ok && (v.Pos() < lit.Pos() || v.Pos() > lit.End()) && isCtx(v.Type()) {
+				found = true
+			}
+			return true
+		})
+		return found
 	}
-	found := false
-	ast.Inspect(lit.Body, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		if !ok || found {
+	switch fn := ast.Unparen(g.Call.Fun).(type) {
+	case *ast.FuncLit:
+		return captures(fn)
+	case *ast.Ident:
+		v, ok := pass.TypesInfo.Uses[fn].(*types.Var)
+		if !ok || v.Parent() == nil || v.Parent() == pass.Pkg.Scope() {
+			return false
+		}
+		found := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			check := func(lhs, rhs ast.Expr) {
+				id, ok := lhs.(*ast.Ident)
+				if lit, isLit := ast.Unparen(rhs).(*ast.FuncLit); ok && isLit && pass.TypesInfo.ObjectOf(id) == v && captures(lit) {
+					found = true
+				}
+			}
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if len(n.Lhs) == len(n.Rhs) {
+					for i := range n.Lhs {
+						check(n.Lhs[i], n.Rhs[i])
+					}
+				}
+			case *ast.ValueSpec:
+				if len(n.Names) == len(n.Values) {
+					for i := range n.Names {
+						check(n.Names[i], n.Values[i])
+					}
+				}
+			}
 			return !found
-		}
-		v, ok := pass.TypesInfo.Uses[id].(*types.Var)
-		if ok && (v.Pos() < lit.Pos() || v.Pos() > lit.End()) && isCtx(v.Type()) {
-			found = true
-		}
-		return true
-	})
-	return found
+		})
+		return found
+	}
+	return false
 }

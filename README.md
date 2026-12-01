@@ -67,7 +67,7 @@ start goroutines or do I/O of their own need an adapter or a fake, which
 the guide covers. `dstmigrate` makes the substitutions for you:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world 'Server=$.w' ./pkg
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
 rewrites the package in place by this table (`-tests` does its tests
@@ -82,7 +82,7 @@ too; the flags are in migrating.md):
 | `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool` | `dst.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool` (zero values work) |
 | `sync.OnceFunc`, `OnceValue`, `OnceValues` | `dst.OnceFunc`, `OnceValue`, `OnceValues` |
 | `context.WithTimeout`, `WithCancel`, their `Cause` variants, `AfterFunc` | `dst.WithTimeout(w, ctx, d)`, `dst.WithCancel(w, ctx)`, `dst.WithTimeoutCause`, ..., `dst.AfterDone` |
-| `runtime.Gosched` | `w.Yield()` |
+| `runtime.Gosched` | `w.Yield()` in a spin waiting for another goroutine, `w.Gosched()` in a loop that makes its own progress (`-gosched`) |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` (drawn per seed in a simulation) |
 | `math/rand/v2`, `math/rand` | `w.Rand()`, `w.MathRand()` (same names; `rand.N` is `dst.N(w.Rand(), n)`) |
 | `crypto/rand.Read`, `Reader`, `Text` | `w.Rand().CryptoRead`, `dst.CryptoReader(w)`, `dst.CryptoText(w)` |
@@ -96,8 +96,8 @@ too; the flags are in migrating.md):
 over:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
-wal/log.go:42:9: time.Now escapes the World; use w.Now()
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
+wal/log.go:42:9: time.Now escapes the World; use w.Now() [escape]
 ```
 
 ## Documentation

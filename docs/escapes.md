@@ -88,19 +88,27 @@ an AWS SDK-style retryer sleeps between attempts with `time.Sleep`
 Run it on packages marked `//dst:simulated`:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 It reports raw goroutines, channels, selects, the clock, sync
-primitives, context timers, global randomness and the os, net, net/http
-and gRPC entry points, each with its World replacement. Two rules
-concern the escapes above:
+primitives, context timers, global randomness and the os, os/exec, net
+(including name resolution), net/http (servers, clients, transports,
+httptest) and gRPC entry points, each with its World replacement and its
+rule's name in brackets (`[escape]`, `[current]`, `[ctx-watcher]`,
+`[real-clock]`, `[shared-primitive]`, `[pooled-world-value]`,
+`[now-sub]`, `[unset-world]`, `[mutable-global]`). Excuse a line with
+`//dst:ok why` (every rule on it) or `//dst:ok now-sub: why` (only the
+rules named), at the end of the line or alone on the line above;
+`-disable=now-sub,unset-world` turns rules off. Two rules concern the
+escapes above:
 
 - a `go` statement whose function captures a context or a Done channel,
   or is passed a context, is reported with `dst.AfterDone` as the fix,
   and `//dst:ok` can't excuse it;
 - `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
-  `Allow`, `Reserve`, `Reservation.Delay`) are reported, pointing to
+  `Allow`, `Reserve`, `Tokens`, `SetLimit`, `SetBurst`,
+  `Reservation.Delay` and `Cancel`) are reported, pointing to
   `contrib/rate` or the forms taking `w.Now()`.
 
 On `examples/escapes` it reports the cancel watcher, the `rate.Wait` and

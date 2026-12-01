@@ -1,6 +1,8 @@
 package dstlint_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis/analysistest"
@@ -23,7 +25,9 @@ func TestAnalyzer(t *testing.T) {
 // method called on it that isn't a setter), or one is reported that sets
 // it (in the literal, unkeyed, by a later assignment or setter, directly
 // or through another setter), has no World at hand but its own variable,
-// is excused with //dst:ok, or is in a _test.go file.
+// is excused with //dst:ok, or is in a _test.go file; or a nested
+// literal's field set later (p.child.w = w) excuses the outer literal's
+// own World, or a set of the outer's excuses the nested one's.
 func TestUnsetWorld(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "unsetworld")
 }
@@ -64,10 +68,12 @@ func TestNowSub(t *testing.T) {
 // Verifies: [flags-ctx-watcher], [flags-real-clock-methods]
 // Fails if: a go statement capturing a context, or a Done channel taken
 // before it, or passing a context, isn't reported with the cancel-watcher
-// fix (even excused with //dst:ok); an excused goroutine waiting on no
-// context is reported; a plain go statement gets the cancel-watcher
-// message; or x/time/rate's real-clock methods aren't reported while
-// the time-taking forms are.
+// fix (even excused with //dst:ok), including through a local function
+// variable assigned a literal that waits; an excused goroutine waiting on
+// no context is reported; a plain go statement gets the cancel-watcher
+// message; or x/time/rate's real-clock methods (Wait, WaitN, Allow,
+// Reserve, Tokens, SetLimit, SetBurst, Delay, Cancel) aren't reported
+// while the time-taking forms are.
 func TestCtxWatcherAndRealClockMethods(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "ctxwatch")
 }
@@ -83,3 +89,61 @@ func TestCtxWatcherAndRealClockMethods(t *testing.T) {
 func TestMutableGlobal(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "mutglobal", "plain")
 }
+
+// Verifies: [respects-ok], [names-rules]
+// Fails if: a trailing //dst:ok excuses the next line; one alone on its
+// line doesn't excuse the next; "rule: why" excuses another rule, or
+// doesn't excuse its own; a //dst:ok with no reason (or none after the
+// rule), or naming an unknown rule, excuses anything or isn't reported;
+// //dst:okay excuses; or a report lacks its rule's name.
+func TestOkScope(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "okscope")
+}
+
+// Verifies: [flags-escapes], [server-advice]
+// Fails if: an http.Client literal or new(http.Client) without a
+// Transport, a Client's Timeout (in the literal or set later), an
+// http.Transport literal, TLS serving, TimeoutHandler, httptest servers,
+// name resolution (functions, DefaultResolver, ListenConfig), Unix
+// sockets, os.Symlink, Pipe, OpenRoot, Getwd or os/exec goes unreported;
+// a *http.Client declaration, a Client with a Transport, the http.Server
+// type or its Shutdown is reported; or http.Server's serving methods are
+// reported without advice that keeps the server in production.
+func TestNetEscapes(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "netescape")
+}
+
+// Verifies: [flags-escapes], [flags-current]
+// Fails if: a dot import of a listed package or of dst goes unreported,
+// or a name reached through one (a function, a type, dst.Current) does.
+func TestDotImport(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "dotimport", "dotdst")
+}
+
+// Verifies: [names-rules]
+// Fails if: -disable=now-sub leaves now-sub's report or takes another
+// rule's with it, or an unknown rule name isn't an error.
+func TestDisable(t *testing.T) {
+	set := func(v string) {
+		if err := dstlint.Analyzer.Flags.Set("disable", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("now-sub")
+	defer set("")
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "disabled")
+	set("no-such-rule")
+	rt := &recorder{T: t}
+	analysistest.Run(rt, analysistest.TestData(), dstlint.Analyzer, "disabled")
+	if !strings.Contains(rt.msgs, `unknown rule "no-such-rule"`) {
+		t.Errorf("-disable=no-such-rule: want an unknown-rule error, got %q", rt.msgs)
+	}
+}
+
+// recorder collects analysistest's errors instead of failing.
+type recorder struct {
+	*testing.T
+	msgs string
+}
+
+func (r *recorder) Errorf(format string, args ...any) { r.msgs += fmt.Sprintf(format, args...) + "\n" }

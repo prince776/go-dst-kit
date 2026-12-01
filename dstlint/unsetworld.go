@@ -185,25 +185,32 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 				}
 			}
 		}
-		sets := map[types.Object][]token.Pos{} // where each variable's World field is set
+		// Where each variable's World fields are set, by field path from
+		// the variable ("w", "child.w"; "child.*" for a setter called on
+		// s.child).
+		type setAt struct {
+			pos  token.Pos
+			path string
+		}
+		sets := map[types.Object][]setAt{}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.Ident:
 				consider(n)
 			case *ast.CallExpr:
 				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && setters[pass.TypesInfo.Uses[sel.Sel]] {
-					if id := rootIdent(sel.X); id != nil {
+					if id, path := selPath(sel.X); id != nil {
 						o := pass.TypesInfo.ObjectOf(id)
-						sets[o] = append(sets[o], n.Pos())
+						sets[o] = append(sets[o], setAt{n.Pos(), joinPath(path, "*")})
 					}
 				}
 			case *ast.AssignStmt:
 				for _, l := range n.Lhs {
 					if sel, ok := l.(*ast.SelectorExpr); ok {
 						if t := pass.TypesInfo.TypeOf(sel); t != nil && isWorldPtr(t) {
-							if id := rootIdent(sel.X); id != nil {
+							if id, path := selPath(sel); id != nil {
 								o := pass.TypesInfo.ObjectOf(id)
-								sets[o] = append(sets[o], n.Pos())
+								sets[o] = append(sets[o], setAt{n.Pos(), path})
 							}
 						}
 					}
@@ -214,16 +221,38 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 		if len(order) == 0 {
 			continue
 		}
-		// Literals, with the variable each is bound to (if any).
+		// Literals, with the variable each is bound to (if any) and the
+		// field path from it: s := &Server{child: &Child{}} binds the
+		// Server literal to (s, "") and the Child literal to (s, "child").
 		bound := map[*ast.CompositeLit]types.Object{}
+		boundPath := map[*ast.CompositeLit]string{}
+		var bindLit func(cl *ast.CompositeLit, obj types.Object, path string)
+		bindLit = func(cl *ast.CompositeLit, obj types.Object, path string) {
+			bound[cl], boundPath[cl] = obj, path
+			for _, e := range cl.Elts {
+				key, val := "[]", e
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					val = kv.Value
+					if k, ok := kv.Key.(*ast.Ident); ok && structOf(pass.TypesInfo.TypeOf(cl)) != nil {
+						key = k.Name
+					}
+				}
+				if u, ok := val.(*ast.UnaryExpr); ok && u.Op == token.AND {
+					val = u.X
+				}
+				if inner, ok := val.(*ast.CompositeLit); ok {
+					bindLit(inner, obj, joinPath(path, key))
+				}
+			}
+		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			bind := func(lhs ast.Expr, rhs ast.Expr) {
 				if u, ok := rhs.(*ast.UnaryExpr); ok && u.Op == token.AND {
 					rhs = u.X
 				}
 				if cl, ok := rhs.(*ast.CompositeLit); ok {
-					if id := rootIdent(lhs); id != nil {
-						bound[cl] = pass.TypesInfo.ObjectOf(id)
+					if id, path := selPath(lhs); id != nil {
+						bindLit(cl, pass.TypesInfo.ObjectOf(id), path)
 					}
 				}
 			}
@@ -282,8 +311,15 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 					}
 				}
 			}
-			if obj := bound[cl]; obj != nil && slices.ContainsFunc(sets[obj], func(p token.Pos) bool { return p > cl.End() }) {
-				return true // set after the literal
+			// Set after the literal: that very field, on that path.
+			setLater := func(name string) bool {
+				obj := bound[cl]
+				if obj == nil {
+					return false
+				}
+				return slices.ContainsFunc(sets[obj], func(s setAt) bool {
+					return s.pos > cl.End() && (s.path == joinPath(boundPath[cl], name) || s.path == joinPath(boundPath[cl], "*"))
+				})
 			}
 			// A World at hand through any root but the literal's own
 			// variable, or an enclosing literal's (which this literal is
@@ -299,7 +335,7 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 				return true
 			}
 			for _, name := range fields {
-				if !set[name] {
+				if !set[name] && !setLater(name) {
 					report(cl.Pos(), "%s literal leaves %s unset while %s is at hand: a nil World panics, or behind a dst.Current() fallback is the caller's World (the real World outside a simulation)", typeName(t), name, at)
 					break
 				}
@@ -307,6 +343,39 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 			return true
 		})
 	}
+}
+
+// selPath returns e's root variable and the field path from it to e
+// ("child.w" for s.child.w; "[]" for an index; pointers and parentheses
+// are transparent).
+func selPath(e ast.Expr) (*ast.Ident, string) {
+	var path []string
+	for {
+		switch x := e.(type) {
+		case *ast.Ident:
+			slices.Reverse(path)
+			return x, strings.Join(path, ".")
+		case *ast.SelectorExpr:
+			path = append(path, x.Sel.Name)
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			path = append(path, "[]")
+			e = x.X
+		default:
+			return nil, ""
+		}
+	}
+}
+
+func joinPath(path, field string) string {
+	if path == "" {
+		return field
+	}
+	return path + "." + field
 }
 
 func rootIdent(e ast.Expr) *ast.Ident {
