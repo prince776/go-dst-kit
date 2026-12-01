@@ -588,3 +588,82 @@ suspect-self settled (1000 seeds, one cell; results/ss-base, results/ss-s3):
 722/1000 at ae764e5 (memberlist 243971a) -> 695/1000 at e823b61 (b24ef0a),
 one-sided p=0.10: no significant drop; difference 2.7 points, 95% CI about
 -1.3 to +6.7. Off the watch list.
+
+## Original findings: every bug the kit found in the adopters, and how it reproduces today
+
+Sources: raft DST.md 6, rosedb DST.md 12-13 (+ GUIDED.md), memberlist DST.md
+14, pebble DST.md table, go-diskqueue README "Bugs found", LLM-Tor DST.md
+"Findings", yamux FINDING-1-DRAFT.md. (a) a fix-off cell or dstbugs switch
+already in the compare (baseline -> last stage that ran it); (b) a
+regression test that replays it (checks both directions itself); (c) a fix
+switch not yet measured as a fix-off rate; (d) not reproducible.
+
+raft (15; rates: phase 3 sweep, 1000 seeds, baseline -> stage 3):
+6.1 a candidate-check-unless-ahead 0->2, b TestDSTStaleConfigStall | 6.2 a
+bootstrap-log-first 2->3, b TestBootstrapCrash | 6.3 d (no fix; upstream
+question, not a safety bug) | 6.11 a snapshot-boundary-fix 0->1, b
+TestSnapshotBoundaryScripted | 6.12 a snapshot-fallback-needs-log 0->0
+(guided 2/3 roots at baseline), b TestSnapshotFallbackGap | 6.13 a
+heartbeat-on-main-thread 36->34 | 6.14 a transfer-send-stoppable 0->1 | 6.16
+a pipeline-close-on-abort 37->32 | 6.17 a snapshot-install-rule7 0->0 | 6.18
+a config-only-if-stored 5->8 | 6.19 a snapshot-dir-synced 44->39 | 6.20 a
+truncate-sets-last-log 0->0, b TestRaft_FailedAppendAfterTruncationKeepsLastLogStored
+| 6.21 a removed-voter-campaigns (guided only) 0->0, b
+TestRaft_RemovedVoterWithNewestLogLetsClusterElect | 6.22 a
+snapshot-read-error-fails (guided only) 0->0, b
+TestFileSS_UnreadableMetaIsNotMissing | 6.23 a snapshot-index-only-advances
+0->1, b TestRaft_LocalSnapshotDoesNotRewindInstalledOne. Eight are
+plain-rare (0-2/1000): their evidence is the regression tests and guided
+runs-to-find.
+
+rosedb (11, DST.md 12; + 13.1): 12.1-12.7 b (TestNewSegmentDirSync,
+TestMergeOutputDurable, TestTornTailOpens, TestIteratorDuringMerge,
+TestCloseDuringMerge, TestBytesPerSync, TestUnfinishedMergeHint) and c (fix
+switches segment-dir-sync, merge-sync, truncate-torn-tail [also a:
+without-truncate-torn-tail], iterator-merge-safe, close-waits-merge,
+bytes-per-sync, merge-unfinished-discarded); 12.8 c merge-dir-remove-safe,
+no test; 12.11 c merge-install-idempotent, no test; 12.9, 12.10 unfixed
+(disk errors out of scope): only a disk-error sweep failure signature; 13.1
+b TestKeyBufferAliasing. Guided branch findings 12-14: b TestScripted*.
+
+go-diskqueue (5): all a, plants, 3000 seeds, baseline -> stage 1b: 1
+rename-without-dir-sync 1585->1557 / 1517->1524; 2 close-without-fsync
+387->384; 3 reuse-file-without-metadata 25->23; 4 read-past-rolled-file
+(#38) 101->97 / 1494->1494; 5 reuse-file-after-read-error 10->10.
+
+LLM-Tor (10; 300 seeds, own sweep, baseline -> stage 1b): 1 a
+webhook-not-idempotent 242->241; 2 a lost-update 237->237,
+rotation-blind-write 43->51; 3 a issuance-retry-charged 143->147; 4 a
+token-spent-after-answer 8->8; 5 a prompt-not-hashed 143->142; 6 a
+hash-covers-abuse-tokens 34->42; 7 d (open protocol decision, no fix); 8 d
+(found by reading, open); 9 a provider-error-saved 133->133; 10 a
+moderation-chunks-cut 0->0 plain (4 in 2000 originally; guided).
+
+memberlist (16 rows, DST.md 14; 200 seeds, baseline -> stage 3): S1 a
+fix-node-state 174->177, b | S2/S3 a fix-retry-self-inc 0->1, b | S4 a
+fix-random-seq 2->0, b | S6 d (data race, -race on the real World) | S7 b
+TestReliableLostAfterStall, c fix-reliable-ack (no cell) | S10 b
+TestEventAfterShutdownWedgesNodeLock (9/10 forced since stage 1, triage) |
+N2 b TestN2MetaMasks (counted marker) | N3 d (doc gap) | N4 a
+fix-user-msg-target 1->4, b | N5/#149 a fix-fallback-deadline 150->149, b |
+N6 a fix-meta-fits-packet 0->0 (Create path guided only), b | N7 a
+fix-join-in-flight 42->51, b | #132 a fix-merge-refusal 21->22 | #217 a
+fix-join-after-leave 76->82 | #312 b TestC19ChainedRevivalOneCycle (stale
+path) + guided marker.
+
+pebble (38): every one but F28 has a DSTFIX fix. b, 30 with a test (F4, F5,
+F6, F8, F10-F12, F14-F27, F29-F38; F34, F37, F38 guided-only finds), all in
+pebble-regress, unchanged at stage 1b. c, 6 without a test: F1
+blob-abort-after-finish, F2 checklevels-iter-error, F3 blob-rewrite-abort,
+F7 background-backoff, F9 checkpoint-flush-wal-after-capture, F13
+manifest-durable-before-marker (+ checkpoint backport). d: F28 (#6268, no
+fix, masked).
+
+yamux (1): finding 1 (Stream.Read returns io.EOF when the session dies): c,
+fix switch reset-is-not-eof on the echo sweep (6/100 originally). Never
+measured here.
+
+Hidden blind benchmarks (~/.dst-benchmarks; counts only): memberlist 11
+items, pebble 13 items; rosedb's is its DST.md 17 (all its issues and PRs
+read; 4 of the 11 findings already reported, 7 new). The items the
+adoptions found are findings above.
