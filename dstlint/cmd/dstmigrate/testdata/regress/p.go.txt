@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	gosync "sync"
+	"syscall"
+
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var __w = realworld.New(realworld.Options{})
+
+type S struct {
+	ch chan int
+	mu gosync.Mutex
+}
+
+// gotFlag: a one-case select whose body sets an outer got.
+func (s *S) gotFlag() bool {
+	var got bool
+	select {
+	case <-s.ch:
+		got = true
+	default:
+	}
+	return got
+}
+
+// shadow: the default returns the outer v, the case its own.
+func (s *S) shadow() int {
+	v := 5
+	select {
+	case v := <-s.ch:
+		return v
+	default:
+		return v
+	}
+}
+
+// compound: a receive in a compound assignment.
+func (s *S) compound() int {
+	x := 1
+	x += <-s.ch
+	return x
+}
+
+// multi: a receive in a multi-value assignment.
+func (s *S) multi() (int, int) {
+	a, b := <-s.ch, 2
+	return a, b
+}
+
+// labeled: break out of a labeled select.
+func (s *S) labeled() int {
+	n := 0
+Sel:
+	select {
+	case v := <-s.ch:
+		if v > 0 {
+			break Sel
+		}
+		n = v
+	case <-s.ch:
+	}
+	return n
+}
+
+// foreign: a select on another package's channel (a request's Cancel)
+// and our own.
+func (s *S) foreign(req *http.Request) int {
+	select {
+	case <-req.Cancel:
+		return -1
+	case v := <-s.ch:
+		return v
+	}
+}
+
+// heldDone: a local holding ctx.Done(), received on and selected on.
+func (s *S) heldDone(ctx context.Context) string {
+	done := ctx.Done()
+	<-done
+	select {
+	case <-done:
+		return "done"
+	case v := <-s.ch:
+		return fmt.Sprint(v)
+	}
+}
+
+// ctxWait: a plain receive on ctx.Done().
+func ctxWait(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// notify: a channel handed to signal.Notify stays a raw channel.
+func notify() int {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGUSR1)
+	signal.Stop(c)
+	return cap(c)
+}
+
+func main() {
+	s := &S{ch: make(chan int, 4)}
+	s.mu.Lock()
+	s.mu.Unlock()
+	s.ch <- 1
+	fmt.Println("gotFlag:", s.gotFlag())
+	fmt.Println("shadow:", s.shadow())
+	s.ch <- 7
+	fmt.Println("shadow with a value:", s.shadow())
+	s.ch <- 2
+	fmt.Println("compound:", s.compound())
+	s.ch <- 3
+	a, b := s.multi()
+	fmt.Println("multi:", a, b)
+	s.ch <- 4
+	fmt.Println("labeled:", s.labeled())
+	s.ch <- 9
+	fmt.Println("foreign:", s.foreign(&http.Request{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fmt.Println("heldDone:", s.heldDone(ctx))
+	fmt.Println("ctxWait:", ctxWait(ctx))
+	fmt.Println("notify:", notify())
+}
