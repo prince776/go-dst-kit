@@ -17,6 +17,9 @@ import (
 //     Value made for that key, and an error for anything else: another
 //     key's value, garbage, a value cut short or extended, a changed
 //     byte.
+//   - [decode-is-bounded] DecodeValue allocates in proportion to v, not to
+//     the size v's header claims: a damaged size field ("k/1/99999999999/")
+//     is reported as damage without building a value of that size.
 func Value(key string, id uint64, size int) []byte {
 	b := fmt.Appendf(nil, "%s/%d/%d/", key, id, size)
 	for i := len(b); i < size; i++ {
@@ -53,6 +56,9 @@ func DecodeValue(key string, v []byte) (uint64, error) {
 	size, err2 := strconv.Atoi(string(rest[:sizeEnd]))
 	if err2 != nil {
 		return 0, fmt.Errorf("%s: not a value (%d bytes): %s", key, len(v), short())
+	}
+	if wantLen := max(len(key)+1+idEnd+1+sizeEnd+1, size); len(v) != wantLen {
+		return 0, fmt.Errorf("%s: write %d's value is damaged: %d bytes, want %d", key, id, len(v), wantLen)
 	}
 	if want := Value(key, id, size); !bytes.Equal(v, want) {
 		if len(v) != len(want) {

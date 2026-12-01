@@ -33,6 +33,10 @@ import (
 //     lost durable write are both reported, and told apart.
 //   - [refused-is-absent] A refused write is gone from every prefix, the
 //     later writes' states recomputed without it.
+//   - [ids-are-stable] The id Invoke returns names its write for Ack and
+//     Refused for good: refusing another write doesn't shift it. A write
+//     refused, or dropped by Truncate, is gone: Ack and Refused of it do
+//     nothing.
 //   - [durable-follows-crashes] After a power loss (Truncate with kill
 //     false) what was recovered is durable; after a kill durability
 //     stays, at most what was kept.
@@ -48,12 +52,14 @@ type Prefix[S, Op any] struct {
 	Diff func(got, want S) []string
 
 	ops     []prefixOp[Op]
-	states  []S // states[s] is the state after the first s ops
+	states  []S   // states[s] is the state after the first s ops
+	pos     []int // pos[id] is write id's position in ops, -1 once gone
 	durable int
 	tick    int64
 }
 
 type prefixOp[Op any] struct {
+	id        int
 	name      string
 	op        Op
 	invokedAt int64
@@ -72,17 +78,30 @@ func NewPrefix[S, Op any](init S, apply func(S, Op) S, equal func(a, b S) bool) 
 func (p *Prefix[S, Op]) Now() int64 { p.tick++; return p.tick }
 
 // Invoke records a write about to be made, named for reports; it returns
-// its index.
+// its id, for Ack and Refused. Ids count every write invoked, so after a
+// Refused or a Truncate an id is not the write's position in the prefix
+// (State, Name and the counts are positions).
 func (p *Prefix[S, Op]) Invoke(name string, op Op) int {
-	p.ops = append(p.ops, prefixOp[Op]{name: name, op: op, invokedAt: p.Now()})
+	id := len(p.pos)
+	p.pos = append(p.pos, len(p.ops))
+	p.ops = append(p.ops, prefixOp[Op]{id: id, name: name, op: op, invokedAt: p.Now()})
 	p.states = append(p.states, p.apply(p.states[len(p.states)-1], op))
-	return len(p.ops) - 1
+	return id
 }
 
-// Refused records that write i definitely didn't happen: it is dropped,
-// and the later writes' states recomputed without it.
-func (p *Prefix[S, Op]) Refused(i int) {
+// Refused records that write id definitely didn't happen: it is dropped,
+// and the later writes' states recomputed without it. The other writes'
+// ids stay as they were.
+func (p *Prefix[S, Op]) Refused(id int) {
+	i := p.pos[id]
+	if i < 0 {
+		return
+	}
+	p.pos[id] = -1
 	p.ops = append(p.ops[:i], p.ops[i+1:]...)
+	for j := i; j < len(p.ops); j++ {
+		p.pos[p.ops[j].id] = j
+	}
 	p.states = p.states[:i+1]
 	for _, o := range p.ops[i:] {
 		p.states = append(p.states, p.apply(p.states[len(p.states)-1], o.op))
@@ -92,9 +111,13 @@ func (p *Prefix[S, Op]) Refused(i int) {
 	}
 }
 
-// Ack records that write i succeeded; durable says it was durable on
+// Ack records that write id succeeded; durable says it was durable on
 // return (a synced write), which makes every write up to it durable.
-func (p *Prefix[S, Op]) Ack(i int, durable bool) {
+func (p *Prefix[S, Op]) Ack(id int, durable bool) {
+	i := p.pos[id]
+	if i < 0 {
+		return
+	}
 	p.ops[i].ackedAt = p.Now()
 	if durable {
 		p.MarkDurable(i + 1)
@@ -128,7 +151,7 @@ func (p *Prefix[S, Op]) Acknowledged() int {
 // State is the state after the first s writes.
 func (p *Prefix[S, Op]) State(s int) S { return p.states[s] }
 
-// Name is the name of write i.
+// Name is the name of the write at position i (0 is the first).
 func (p *Prefix[S, Op]) Name(i int) string { return p.ops[i].name }
 
 // Recover finds which prefix a recovered state got is: the longest s in
@@ -172,6 +195,9 @@ func (p *Prefix[S, Op]) Recover(got S, floor int) (int, error) {
 // it is durable now; after a kill it may be only in the page cache, so
 // durability stays as it was, at most s.
 func (p *Prefix[S, Op]) Truncate(s int, kill bool) {
+	for _, o := range p.ops[s:] {
+		p.pos[o.id] = -1
+	}
 	p.ops, p.states = p.ops[:s], p.states[:s+1]
 	if !kill {
 		p.durable = s
