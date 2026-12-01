@@ -20,6 +20,8 @@
 //     variants to dst's, context.AfterFunc to dst.AfterDone;
 //   - sync.Mutex, RWMutex, WaitGroup, Once, Cond and Pool to their dst
 //     types, sync.NewCond, OnceFunc, OnceValue and OnceValues to dst's;
+//   - functions above used as values (clock{now: time.Now}) to the
+//     World's of the same signature (w.Now), or reported;
 //   - go statements to w.Go, evaluating the call's arguments first as go
 //     does, and wg.Go(f) on a sync.WaitGroup to wg.Go(w, f);
 //   - runtime.Gosched to w.Yield (a spin loop must let others run), each
@@ -152,6 +154,23 @@
 //   - [gosched-advice] Each runtime.Gosched made w.Yield is reported,
 //     naming w.Gosched (and -gosched) for a loop that makes its own
 //     progress.
+//   - [named-chan-types] A channel type the package names (type Events
+//     chan Event, type Pipe[T any] chan T) becomes an alias of dst.Chan,
+//     and make(Events, n) dst.MakeChan[Event](w, n), so its values keep
+//     Chan's methods. One with methods of its own (or generic, under a
+//     go.mod before go1.24, which has no generic aliases) can't: it stays
+//     a raw channel, type, make and uses, and is reported.
+//   - [own-world-param] A function or function literal with a *dst.World
+//     parameter uses it as the World inside it (func(w *dst.World) {
+//     time.Sleep(d) } is w.Sleep(d)), not __w, unless -world maps its
+//     receiver.
+//   - [func-values] A function the migration rewrites when called, used
+//     as a value instead (clock{now: time.Now}), becomes the World's
+//     function of the same signature where there is one (w.Now; w.Sleep,
+//     w.MathRand().Intn, w.Rand().IntN, w.Net().Dial, w.FS().Stat,
+//     dsthttp.DefaultClient(w).Get, ...), bound where the value is taken;
+//     one whose call takes another shape (os.ReadFile, context.WithTimeout,
+//     a -map function, ...) is reported, as it would stay the real one.
 package main
 
 import (
@@ -164,6 +183,7 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+	"go/version"
 	"maps"
 	"os"
 	"path"
@@ -540,12 +560,46 @@ type migrator struct {
 // isChan reports whether e is a channel this migration converts: one of
 // the package's own, not one another package hands out (ctx.Done(), a
 // library's field), which stays a raw channel.
+// namedChan reports whether t is a channel type this package declares by
+// name (type Events chan Event; Pipe[T] for type Pipe[T any] chan T).
+func (m *migrator) namedChan(t types.Type) (*types.Named, bool) {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Pkg() != m.pkg {
+		return nil, false
+	}
+	_, isChan := n.Underlying().(*types.Chan)
+	return n, isChan
+}
+
+// aliasable reports whether a named channel type can become an alias of
+// dst.Chan ([named-chan-types]): it has no methods (a defined type over
+// dst.Chan would lose Chan's own, and an alias can't have its own), and,
+// generic, the package's Go version has generic aliases (go1.24).
+func (m *migrator) aliasable(n *types.Named) bool {
+	return m.whyNotAlias(n) == ""
+}
+
+func (m *migrator) whyNotAlias(n *types.Named) string {
+	o := n.Origin()
+	if o.NumMethods() > 0 {
+		return "it has methods, and dst.Chan's can't join them (rewrite it by hand: a struct embedding dst.Chan, say)"
+	}
+	if o.TypeParams().Len() > 0 && m.pkg.GoVersion() != "" && version.Compare(m.pkg.GoVersion(), "go1.24") < 0 {
+		return "it is generic, and a generic alias needs go1.24 in go.mod"
+	}
+	return ""
+}
+
 func (m *migrator) isChan(e ast.Expr) bool {
 	t := m.info.TypeOf(e)
 	if t == nil {
 		return false
 	}
 	if _, ok := t.Underlying().(*types.Chan); !ok {
+		return false
+	}
+	if named, ok := m.namedChan(t); ok && !m.aliasable(named) {
+		m.warn(e, "named channel type "+named.Obj().Name()+" stays a raw channel: "+m.whyNotAlias(named))
 		return false
 	}
 	if m.foreign(e) {
@@ -703,6 +757,8 @@ func (m *migrator) file(f *ast.File) bool {
 		fallback := ""
 		switch {
 		case !ok || mapped:
+		case ownWorld(m.info, fd.Type) != "":
+			m.world = ownWorld(m.info, fd.Type) // [own-world-param]
 		case m.worldParam(fd):
 			m.world = "w"
 		default:
@@ -859,9 +915,20 @@ func recvType(e ast.Expr) string {
 
 // decl rewrites statements first (they need the original types: select,
 // send, receive), then types and calls.
+// outer is what a function literal's walk restores on leaving it: the
+// World expression outside it, and, for a literal with its own World
+// ([own-world-param]), the outer World's uses so far (the literal's uses
+// aren't the outer World's).
+type outer struct {
+	world string
+	own   bool
+	uses  int
+}
+
 func (m *migrator) decl(d ast.Node) {
 	m.markInterceptorConns(d)
 	var sigs []*types.Signature // enclosing functions, innermost last
+	var worlds []outer
 	astutil.Apply(d, func(c *astutil.Cursor) bool {
 		switch n := c.Node().(type) {
 		case *ast.FuncDecl:
@@ -870,11 +937,26 @@ func (m *migrator) decl(d ast.Node) {
 		case *ast.FuncLit:
 			sig, _ := m.info.TypeOf(n).(*types.Signature)
 			sigs = append(sigs, sig)
+			// A literal taking a World (h.Go(func(w *dst.World) {...}))
+			// uses it inside ([own-world-param]).
+			o := outer{world: m.world, uses: m.wUses}
+			if own := ownWorld(m.info, n.Type); own != "" {
+				m.world, o.own = own, true
+			}
+			worlds = append(worlds, o)
 		}
 		return true
 	}, func(c *astutil.Cursor) bool {
 		switch n := c.Node().(type) {
-		case *ast.FuncDecl, *ast.FuncLit:
+		case *ast.FuncLit:
+			sigs = sigs[:len(sigs)-1]
+			o := worlds[len(worlds)-1]
+			worlds = worlds[:len(worlds)-1]
+			m.world = o.world
+			if o.own {
+				m.wUses = o.uses
+			}
+		case *ast.FuncDecl:
 			sigs = sigs[:len(sigs)-1]
 		case *ast.ReturnStmt:
 			// return nil where a result is a channel: the zero dst.Chan.
@@ -980,6 +1062,8 @@ func (m *migrator) decl(d ast.Node) {
 			m.nilChanArgs(n)
 			m.worldParamCall(n)
 			m.callExpr(c, n)
+		case *ast.SelectorExpr:
+			m.funcValue(c, n)
 		case *ast.CompositeLit:
 			m.nilChanElems(n)
 			m.fillWorld(n)
@@ -1000,9 +1084,49 @@ func (m *migrator) decl(d ast.Node) {
 		return true
 	})
 	// Types last: make(chan) is rewritten in callExpr, so remaining
-	// ChanTypes are in type positions.
-	astutil.Apply(d, nil, func(c *astutil.Cursor) bool {
+	// ChanTypes are in type positions. A named channel type becomes an
+	// alias of dst.Chan, or stays raw ([named-chan-types]).
+	ast.Inspect(d, func(n ast.Node) bool {
+		if ts, ok := n.(*ast.TypeSpec); ok && ts.Assign == token.NoPos {
+			if tn, ok := m.info.Defs[ts.Name].(*types.TypeName); ok {
+				if named, ok := m.namedChan(tn.Type()); ok && !m.aliasable(named) {
+					if ct, ok := ts.Type.(*ast.ChanType); ok {
+						m.keep[ct] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	var typeWorlds []outer
+	astutil.Apply(d, func(c *astutil.Cursor) bool {
+		if n, ok := c.Node().(*ast.FuncLit); ok {
+			o := outer{world: m.world, uses: m.wUses}
+			if own := ownWorld(m.info, n.Type); own != "" {
+				m.world, o.own = own, true
+			}
+			typeWorlds = append(typeWorlds, o)
+		}
+		return true
+	}, func(c *astutil.Cursor) bool {
 		switch n := c.Node().(type) {
+		case *ast.FuncLit:
+			o := typeWorlds[len(typeWorlds)-1]
+			typeWorlds = typeWorlds[:len(typeWorlds)-1]
+			m.world = o.world
+			if o.own {
+				m.wUses = o.uses
+			}
+		case *ast.TypeSpec:
+			if _, isChan := n.Type.(*ast.ChanType); isChan || n.Assign != token.NoPos {
+				break // kept raw, or already an alias
+			}
+			if tn, ok := m.info.Defs[n.Name].(*types.TypeName); ok {
+				if _, ok := m.namedChan(tn.Type()); ok {
+					n.Assign = n.Name.End()
+					m.changes++
+				}
+			}
 		case *ast.ChanType:
 			if m.keep[n] {
 				break // a raw channel's type (rawChans)
@@ -1213,12 +1337,18 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 	if id, ok := n.Fun.(*ast.Ident); ok {
 		switch id.Name {
 		case "make":
+			size := ast.Expr(&ast.BasicLit{Kind: token.INT, Value: "0"})
+			if len(n.Args) > 1 {
+				size = n.Args[1]
+			}
 			if ct, ok := n.Args[0].(*ast.ChanType); ok && !m.keep[n] {
-				size := ast.Expr(&ast.BasicLit{Kind: token.INT, Value: "0"})
-				if len(n.Args) > 1 {
-					size = n.Args[1]
-				}
 				m.replace(c, call(&ast.IndexExpr{X: sel(ast.NewIdent("dst"), "MakeChan"), Index: ct.Value}, m.w(), size))
+				m.changes++
+			} else if named, ok := m.namedChan(m.info.TypeOf(n.Args[0])); ok && !m.keep[n] && m.aliasable(named) {
+				// make(Events, n): the type becomes an alias of
+				// dst.Chan[Event], which MakeChan makes ([named-chan-types]).
+				elem := named.Underlying().(*types.Chan).Elem()
+				m.replace(c, call(&ast.IndexExpr{X: sel(ast.NewIdent("dst"), "MakeChan"), Index: expr(m.typeString(elem))}, m.w(), size))
 				m.changes++
 			}
 		case "close":
@@ -1407,6 +1537,119 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 			setPos(n, pos)
 			m.changes++
 		}
+	}
+}
+
+// valueOnly are the functions whose calls the migration rewrites into a
+// form a function value can't take (the World as an argument, a helper
+// of another shape): used as values, they are reported ([func-values]).
+var valueOnly = map[string]map[string]bool{
+	"context":       {"WithCancel": true, "WithTimeout": true, "WithDeadline": true, "WithCancelCause": true, "WithTimeoutCause": true, "WithDeadlineCause": true, "AfterFunc": true},
+	"path/filepath": {"Walk": true, "WalkDir": true, "Glob": true},
+	"io":            {"Pipe": true},
+	"net":           {"DialTimeout": true, "Pipe": true},
+	"net/http":      {"ListenAndServe": true, "Serve": true},
+	"math/rand/v2":  {"N": true},
+	"crypto/rand":   {"Text": true},
+	"sync":          {"NewCond": true, "OnceFunc": true, "OnceValue": true, "OnceValues": true},
+	"runtime":       {"GOMAXPROCS": true},
+	grpcPath:        {"NewServer": true, "NewClient": true, "Dial": true, "DialContext": true},
+}
+
+// funcValue rewrites a function the migration rewrites when called, used
+// as a value instead (clock{now: time.Now}), to the World's function of
+// the same signature, bound now (w.Now): time's clock functions, math/rand's
+// and math/rand/v2's on the World's sources, crypto/rand.Read, NumCPU,
+// Gosched, net.Dial, Listen and ListenPacket, the os functions the
+// World's FS has, http.Get and its kin. One whose call takes another
+// shape (context.WithTimeout, os.ReadFile, a -map function) is reported
+// ([func-values]).
+func (m *migrator) funcValue(c *astutil.Cursor, s *ast.SelectorExpr) {
+	if p, ok := c.Parent().(*ast.CallExpr); ok && p.Fun == s {
+		return // a call: callExpr's
+	}
+	pkg, ok := s.X.(*ast.Ident)
+	if !ok {
+		return
+	}
+	pn, ok := m.info.Uses[pkg].(*types.PkgName)
+	if !ok {
+		return
+	}
+	if _, ok := m.info.Uses[s.Sel].(*types.Func); !ok {
+		return
+	}
+	if key, _ := m.mapKey(s); key != "" && m.maps[key].fn != "" {
+		m.warn(s, key+" used as a value: -map rewrites its calls only; call it in a function literal (func() { ... }) and migrate again")
+		return
+	}
+	path, name := pn.Imported().Path(), s.Sel.Name
+	var r ast.Expr
+	switch path {
+	case "time":
+		switch name {
+		case "Now", "Since", "Until", "Sleep", "After", "AfterFunc", "NewTimer", "NewTicker", "Tick":
+			r = sel(m.w(), name)
+		}
+	case "math/rand":
+		switch name {
+		case "Int", "Intn", "Int31", "Int31n", "Int63", "Int63n", "Uint32", "Uint64", "Float32", "Float64",
+			"ExpFloat64", "NormFloat64", "Perm", "Shuffle", "Read", "Seed":
+			r = sel(call(sel(m.w(), "MathRand")), name)
+		}
+	case "math/rand/v2":
+		switch name {
+		case "Int", "IntN", "Int32", "Int32N", "Int64", "Int64N", "Uint", "UintN", "Uint32", "Uint32N",
+			"Uint64", "Uint64N", "Float32", "Float64", "ExpFloat64", "NormFloat64", "Perm", "Shuffle":
+			r = sel(call(sel(m.w(), "Rand")), name)
+		}
+	case "crypto/rand":
+		if name == "Read" {
+			r = sel(call(sel(m.w(), "Rand")), "CryptoRead")
+		}
+	case "runtime":
+		switch name {
+		case "NumCPU":
+			r = sel(m.w(), "NumCPU")
+		case "Gosched":
+			fn := "Yield"
+			if m.gosched[m.funcName] {
+				fn = "Gosched"
+			} else {
+				m.warn(s, "runtime.Gosched became w.Yield, right for a spin waiting on another goroutine; in a loop that makes its own progress it should be w.Gosched: name the function with -gosched")
+			}
+			r = sel(m.w(), fn)
+		}
+	case "net":
+		switch name {
+		case "Dial", "Listen", "ListenPacket":
+			r = sel(call(sel(m.w(), "Net")), name)
+		}
+	case "net/http":
+		switch name {
+		case "Get", "Post", "Head", "PostForm":
+			r = sel(call(sel(ast.NewIdent("dsthttp"), "DefaultClient"), m.w()), name)
+			m.need(dsthttpPath)
+		}
+	case "os":
+		if !m.realFS && fsMethods[name] != "" {
+			r = sel(call(sel(m.w(), "FS")), fsMethods[name])
+		} else if !m.realFS && (fsHelpers[name] != "" || fsMissing[name]) {
+			m.warn(s, "os."+name+" used as a value: the migration rewrites its calls only; call it in a function literal (func(...) { ... }) and migrate again")
+		}
+	case "io/ioutil":
+		if !m.realFS && ioutilHelpers[name] != "" {
+			m.warn(s, "ioutil."+name+" used as a value: the migration rewrites its calls only; call it in a function literal (func(...) { ... }) and migrate again")
+		}
+	}
+	if r != nil {
+		setPos(r, s.Pos())
+		m.replace(c, r)
+		m.changes++
+		return
+	}
+	if valueOnly[path][name] {
+		m.warn(s, path+"."+name+" used as a value: the migration rewrites its calls only; call it in a function literal (func(...) { ... }) and migrate again")
 	}
 }
 

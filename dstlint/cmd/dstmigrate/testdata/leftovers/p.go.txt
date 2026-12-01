@@ -1,0 +1,77 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"net"
+	"os"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var __w = realworld.New(realworld.Options{})
+
+// Named channel types: a plain one and a generic one become aliases of
+// dst.Chan; one with methods stays a raw channel.
+type Events chan int
+
+type Pipe[T any] chan T
+
+type Stream chan int
+
+func (s Stream) Push(v int) { s <- v }
+
+func named() string {
+	e := make(Events, 2)
+	e <- 1
+	e <- 2
+	close(e)
+	sum := 0
+	for v := range e {
+		sum += v
+	}
+	p := make(Pipe[string], 1)
+	p <- "x"
+	got := <-p
+	s := make(Stream, 1)
+	s.Push(7)
+	return fmt.Sprint("named: ", sum, got, <-s)
+}
+
+// own: a function and a literal that take a World use it, not __w.
+func own(w *dst.World, d time.Duration) string {
+	start := time.Now()
+	time.Sleep(d)
+	inner := func(w2 *dst.World) bool {
+		t := time.Now()
+		return !t.IsZero()
+	}
+	return fmt.Sprint("own: ", time.Since(start) >= d, inner(w))
+}
+
+// values: functions used as values, not called.
+type clock struct {
+	now   func() time.Time
+	sleep func(time.Duration)
+}
+
+func values(w *dst.World) string {
+	c := clock{now: time.Now, sleep: time.Sleep}
+	c.sleep(time.Millisecond)
+	intn := rand.Intn
+	dial := net.Dial
+	read := os.ReadFile
+	cancel := context.WithCancel
+	_, _ = dial, cancel
+	_, err := read("no-such-file")
+	return fmt.Sprint("values: ", !c.now().IsZero(), intn(1), err != nil)
+}
+
+func main() {
+	fmt.Println(named())
+	fmt.Println(own(__w, time.Millisecond))
+	fmt.Println(values(__w))
+}

@@ -920,3 +920,46 @@ func TestMigrateRegressions(t *testing.T) {
 		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }
+
+// Verifies: [named-chan-types], [own-world-param], [func-values]
+// Fails if: a named channel type, plain or generic, isn't an alias of
+// dst.Chan made by dst.MakeChan, or one with methods doesn't stay a raw
+// channel (reported); a function or literal taking a *dst.World doesn't
+// use it (the migration writes __w there); a function value with a World
+// equivalent (time.Now, time.Sleep, rand.Intn, net.Dial) isn't bound to
+// the World's, or one without (os.ReadFile, context.WithCancel) isn't
+// reported; or the migrated program doesn't build or prints otherwise.
+func TestMigrateLeftovers(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "leftovers")
+	for _, re := range []string{
+		`type Events = dst\.Chan\[int\]`,
+		`type Pipe\[T any\] = dst\.Chan\[T\]`,
+		`type Stream chan int`,
+		`e := dst\.MakeChan\[int\]\(__w, 2\)`,
+		`p := dst\.MakeChan\[string\]\(__w, 1\)`,
+		`s := make\(Stream, 1\)`,
+		`start := w\.Now\(\)`,
+		`w\.Sleep\(d\)`,
+		`t := w2\.Now\(\)`,
+		`w\.Since\(start\)`,
+		`clock\{now: w\.Now, sleep: w\.Sleep\}`,
+		`intn := w\.MathRand\(\)\.Intn`,
+		`dial := w\.Net\(\)\.Dial`,
+		`read := os\.ReadFile`,
+	} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+	if regexp.MustCompile(`__w\.(Now|Sleep|Since)`).MatchString(migrated) {
+		t.Errorf("a function taking a World got __w:\n%s", migrated)
+	}
+	for _, w := range []string{"named channel type Stream stays a raw channel: it has methods", "os.ReadFile used as a value", "context.WithCancel used as a value"} {
+		if !strings.Contains(warnings, w) {
+			t.Errorf("not reported: %q in\n%s", w, warnings)
+		}
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+}

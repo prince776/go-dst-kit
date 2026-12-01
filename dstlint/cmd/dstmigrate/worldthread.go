@@ -429,6 +429,25 @@ func setsOwnWorld(t *types.Named) bool {
 	return false
 }
 
+// ownWorld is the name of a function's own *dst.World parameter (the
+// first, if it has several), or "".
+func ownWorld(info *types.Info, ft *ast.FuncType) string {
+	if ft.Params == nil {
+		return ""
+	}
+	for _, f := range ft.Params.List {
+		if !isWorld(info.TypeOf(f.Type)) {
+			continue
+		}
+		for _, name := range f.Names {
+			if name.Name != "_" {
+				return name.Name
+			}
+		}
+	}
+	return ""
+}
+
 func isWorld(t types.Type) bool {
 	p, ok := t.(*types.Pointer)
 	if !ok {
