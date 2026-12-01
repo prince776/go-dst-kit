@@ -39,6 +39,14 @@
 //     events or fault phase than the original; a class, fork or event the
 //     failure needs is kept. Options are taken as dsttest takes them (a
 //     zero FaultPhase is dsttest's default).
+//   - [no-change-grows-the-run] No change Run keeps has more fault events
+//     than the run before it: switching a fault off or dropping a fork
+//     (which renumber the events and move every later draw) is kept only
+//     if the run still fails the same way with no more fault events.
+//   - [drops-carry] Dropping a fork keeps the path's Drop list. (Switching
+//     a fault off or dropping a fork renumbers the fault events, so a Drop
+//     list kept through them may then name other events; the run is
+//     checked like any other.)
 package shrink
 
 import (
@@ -86,7 +94,8 @@ func (r Result) String() string {
 // same way, until budget runs are spent (default 100):
 //
 //  1. faults switched off one at a time (Mix.Off), and forks dropped one at a
-//     time (the last first), until neither changes anything;
+//     time (the last first), until neither changes anything; each kept
+//     only if the run has no more fault events than before;
 //  2. the fault events of one class at a time dropped (Path.Drop), kept
 //     only if the run gets smaller (fewer fault events, or as many in
 //     fewer steps): the injector keeps their turns and draws, so unlike
@@ -129,16 +138,17 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		return s
 	}
 	sig := dsttest.Signature(s.From.Err)
-	// try keeps a change under which the run still fails the same way;
-	// with smaller, only if the run is also smaller: fewer fault events,
-	// or as many in fewer steps (dropping an event the failure needs
-	// often lets a later one do its work, later in a longer run).
+	// try keeps a change under which the run still fails the same way,
+	// with no more fault events; with smaller, only if the run is also
+	// smaller: fewer fault events, or as many in fewer steps (dropping an
+	// event the failure needs often lets a later one do its work, later
+	// in a longer run).
 	try := func(p dsttest.Path, f fault.Mix, phase time.Duration, smaller bool) bool {
 		if s.Tries >= budget {
 			return false
 		}
 		r := run(p, f, phase)
-		if r.Err == nil || dsttest.Signature(r.Err) != sig {
+		if r.Err == nil || dsttest.Signature(r.Err) != sig || r.FaultEvents > s.Shrunk.FaultEvents {
 			return false
 		}
 		if smaller && !(r.FaultEvents < s.Shrunk.FaultEvents || r.FaultEvents == s.Shrunk.FaultEvents && r.Steps < s.Shrunk.Steps) {
@@ -158,7 +168,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		}
 		// Forks, the last first.
 		for i := len(s.Path.Forks) - 1; i >= 0; i-- {
-			q := dsttest.Path{Seed: s.Path.Seed, Forks: append(append([]dsttest.Fork(nil), s.Path.Forks[:i]...), s.Path.Forks[i+1:]...)}
+			q := dsttest.Path{Seed: s.Path.Seed, Forks: append(append([]dsttest.Fork(nil), s.Path.Forks[:i]...), s.Path.Forks[i+1:]...), Drop: s.Path.Drop}
 			if len(q.Forks) == 0 {
 				q.Forks = nil
 			}

@@ -554,6 +554,65 @@ func TestMigrateGosched(t *testing.T) {
 	if !strings.Contains(stderr, "-gosched names shard.evcit, which no migrated package has") {
 		t.Errorf("the typo wasn't reported; stderr:\n%s", stderr)
 	}
+	// [gosched-advice]: each Gosched made a Yield is reported, naming
+	// both choices; one kept a Gosched isn't.
+	if n := strings.Count(stderr, "runtime.Gosched became w.Yield, right for a spin waiting on another goroutine; in a loop that makes its own progress it should be w.Gosched"); n != 1 {
+		t.Errorf("want 1 Yield advice (wait's), got %d:\n%s", n, stderr)
+	}
+}
+
+// Verifies: [dot-imports-reported]
+// A dot import of a package whose names the migration rewrites is
+// reported: its unqualified names (Sleep, Now) stay as they are.
+// Fails if it isn't reported.
+func TestMigrateDotImport(t *testing.T) {
+	_, stderr := migrateSample(t, "dotimport", "")
+	if !strings.Contains(stderr, "a dot import of time: dstmigrate rewrites its names only when they are qualified") {
+		t.Errorf("the dot import wasn't reported:\n%s", stderr)
+	}
+}
+
+// Verifies: [recv-helper-per-package]
+// With -tests, a package and its external test package (p_test) that both
+// use a receive as a value each get dstRecv, in a file of their own, and
+// the result builds and its test passes.
+// Fails if p_test's helper replaces the package's (found packages p_test
+// and p), or either package lacks dstRecv.
+func TestMigrateRecvHelperPerPackage(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	bin := filepath.Join(t.TempDir(), "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":    "module example.com/rh\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n",
+		"p.go":      "package rh\n\nimport \"github.com/prince776/go-dst-kit/dst\"\n\ntype S struct {\n\tw  *dst.World\n\tch chan int\n}\n\nfunc New(w *dst.World) *S { s := &S{w: w}; s.init(); return s }\n\nfunc (s *S) init() { s.ch = make(chan int, 1) }\n\nfunc (s *S) Put(v int) { s.ch <- v }\n\nfunc (s *S) Next() int { return 1 + <-s.ch }\n",
+		"p_test.go": "package rh_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/rh\"\n\t\"github.com/prince776/go-dst-kit/realworld\"\n)\n\nfunc TestNext(t *testing.T) {\n\tch := make(chan int, 1)\n\tch <- 2\n\ts := rh.New(realworld.Default())\n\ts.Put(3)\n\tif got := s.Next() + <-ch; got != 6 {\n\t\tt.Fatal(got)\n\t}\n}\n",
+	}
+	for name, body := range files {
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+	cmd := exec.Command(bin, "-tests", "-world", "S=$.w", "-test-world", "realworld.Default()", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dstmigrate: %v\n%s", err, out)
+	}
+	for _, f := range []string{"dst_recv.go", "dst_recv_x_test.go"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("no %s: %v", f, err)
+		}
+	}
+	test := exec.Command("go", "test", "-count=1", ".")
+	test.Dir = dir
+	if out, err := test.CombinedOutput(); err != nil {
+		p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+		pt, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
+		t.Fatalf("the migrated package doesn't pass its test: %v\n%s\n%s\n%s", err, out, p, pt)
+	}
 }
 
 // -world-param gives the named functions the World as w and passes the
@@ -811,5 +870,53 @@ func TestMigrateHosts(t *testing.T) {
 		if strings.Contains(string(got), gone) {
 			t.Errorf("%q survived in\n%s", gone, got)
 		}
+	}
+}
+
+// Verifies: [try-select-keeps-names], [recv-in-any-assignment],
+// [labeled-select], [foreign-select], [foreign-by-type], [ctx-done-recv],
+// [renamed-imports]
+// The program prints the same before and after migration, and the
+// migrated source builds: a one-case select whose body sets an outer
+// got, and one whose default returns an outer variable the case
+// redeclares; a receive in x += <-c and in a, b := <-c, 2; a break out
+// of a labeled select; a select on another package's channel (a
+// request's Cancel) and on a local holding ctx.Done(); a plain
+// <-ctx.Done(); a channel handed to signal.Notify; a gosync.Mutex.
+// Fails if the shortcut's flag or case variables hide the outer ones
+// (got returned false, the default returned 0), a receive in either
+// assignment stays raw or becomes `x, _ +=` (doesn't build), the label
+// stays on a block (`invalid break label`), another package's channel
+// goes to dst.OnRecv unadapted or is taken for the package's own (doesn't
+// build), <-ctx.Done() isn't dst.Done(ctx).Recv(), the signal channel
+// becomes a dst.Chan, or the renamed sync import's Mutex is left.
+func TestMigrateRegressions(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "regress")
+	if !strings.Contains(want, "gotFlag: true") || !strings.Contains(want, "shadow: 5") || !strings.Contains(want, "labeled: 0") {
+		t.Fatalf("the original program printed %q", want)
+	}
+	for _, re := range []string{
+		`if _, _, got1 := s\.ch\.TryRecv\(\); got1 \{`, // fresh flag name, not got
+		`x \+= dstRecv\(s\.ch\)`,
+		`a, b := dstRecv\(s\.ch\), 2`,
+		`(?m)^\s*Sel:\s*\n\s*switch sel\d+ \{`,
+		`dst\.OnRecv\(dst\.RecvOnly\[struct\{\}\]\(req\.Cancel\)`,
+		`dst\.OnRecv\(dst\.RecvOnly\[struct\{\}\]\(done\)`,
+		`dst\.Done\(ctx\)\.Recv\(\)`,
+		`c := make\(chan os\.Signal, 1\)`,
+		`mu\s+dst\.Mutex`,
+	} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+	if strings.Contains(migrated, "if v, _, got := s.ch.TryRecv()") {
+		t.Errorf("the select whose default uses the outer v took the shortcut:\n%s", migrated)
+	}
+	if !strings.Contains(warnings, "c is handed to signal.Notify, which takes a raw channel") {
+		t.Errorf("the signal channel wasn't reported:\n%s", warnings)
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }

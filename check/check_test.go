@@ -289,7 +289,7 @@ func TestLaw_KvUnknownGetsAreFree(t *testing.T) {
 
 func newTestHistory() (*History[KVInput, KVOutput], *time.Duration) {
 	var now time.Duration
-	h := &History[KVInput, KVOutput]{now: func() time.Time { return time.Unix(0, 0).Add(now) }, base: time.Unix(0, 0)}
+	h := &History[KVInput, KVOutput]{since: func(t time.Time) time.Duration { return time.Unix(0, 0).Add(now).Sub(t) }, base: time.Unix(0, 0)}
 	return h, &now
 }
 
@@ -343,5 +343,8 @@ func TestResultErr(t *testing.T) {
 	}
 	if err := (Result{Verdict: Inconclusive}).Err(); !errors.Is(err, ErrInconclusive) {
 		t.Fatalf("Inconclusive: %v", err)
+	}
+	if err := (Result{Verdict: Malformed}).Err(); !errors.Is(err, ErrMalformed) || errors.Is(err, ErrInconclusive) {
+		t.Fatalf("Malformed: %v", err)
 	}
 }

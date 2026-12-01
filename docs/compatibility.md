@@ -16,7 +16,7 @@ What go-dst-kit promises from v1.0.0 on, and what it doesn't.
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `experimental/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |

@@ -1,3 +1,5 @@
+//go:build unix
+
 package dst_test
 
 // The NotifyContext benchmarks are in a file of their own, named to sort

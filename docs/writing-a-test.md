@@ -284,12 +284,12 @@ prefix the recovered state is.
 
 ```go
 m := check.NewPrefix(make([]uint32, keys), applyBatch, slices.Equal[[]uint32])
-i := m.Invoke("put k07", batch) // in the order the store commits
+id := m.Invoke("put k07", batch) // in the order the store commits; the id stays the write's
 switch err := db.Apply(batch, sync); {
 case err == nil:
-	m.Ack(i, sync) // a synced write makes every write up to it durable
+	m.Ack(id, sync) // a synced write makes every write up to it durable
 case refusedBeforeTheLog(err):
-	m.Refused(i)
+	m.Refused(id)
 }
 // ... a crash, a restart:
 floor := m.Durable() // a power loss; after a kill, m.Acknowledged()

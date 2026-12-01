@@ -1,0 +1,7 @@
+escapes/escapes.go:87:17: rate.Limiter.Wait reads the real clock; use contrib/rate's Limiter (x/time/rate on the World's clock) [real-clock]
+escapes/escapes.go:108:9: time.Sleep escapes the World; use w.Sleep [escape]
+escapes/escapes.go:119:11: make(chan) escapes the World; use dst.MakeChan [escape]
+escapes/escapes.go:120:3: go statement escapes the World; use w.Go: it waits on a context (a cancel watcher?), which wakes it at a real moment; use dst.AfterDone [ctx-watcher]
+escapes/escapes.go:121:4: select statement escapes the World; use dst.Select [escape]
+escapes/escapes.go:122:9: channel receive escapes the World; use a dst.Chan [escape]
+escapes/escapes.go:124:9: channel receive escapes the World; use a dst.Chan [escape]

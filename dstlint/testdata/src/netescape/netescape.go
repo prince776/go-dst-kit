@@ -1,0 +1,53 @@
+//dst:simulated
+package netescape
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"time"
+)
+
+type svc struct {
+	client *http.Client // a declaration of *http.Client is fine
+}
+
+func clients(rt http.RoundTripper) {
+	_ = &http.Client{}                                    // want `an http.Client with no Transport uses the real network`
+	_ = &http.Client{Transport: rt}                       // a Transport given: fine
+	_ = &http.Client{Transport: rt, Timeout: time.Second} // want `http.Client's Timeout is a real timer`
+	_ = new(http.Client)                                  // want `an http.Client with no Transport uses the real network`
+	_ = &http.Transport{}                                 // want `http.Transport dials the real network`
+	c := &http.Client{Transport: rt}                      //
+	c.Timeout = time.Second                               // want `http.Client's Timeout is a real timer`
+	_ = svc{client: c}                                    //
+	_ = http.ListenAndServeTLS(":1", "c", "k", nil)       // want `net/http.ListenAndServeTLS escapes the World`
+	_ = http.TimeoutHandler(nil, time.Second, "")         // want `net/http.TimeoutHandler escapes the World; use a context from dst.WithTimeout`
+	_ = httptest.NewServer(nil)                           // want `net/http/httptest.NewServer escapes the World`
+}
+
+func servers(srv *http.Server, ln net.Listener) {
+	_ = srv.Serve(ln)                   // want `net/http.Server.Serve serves outside the World .*keeps srv and excuses this line`
+	_ = srv.ListenAndServe()            // want `net/http.Server.ListenAndServe serves outside the World`
+	_ = srv.ServeTLS(ln, "c", "k")      // want `net/http.Server.ServeTLS serves outside the World`
+	_ = srv.ListenAndServeTLS("c", "k") // want `net/http.Server.ListenAndServeTLS serves outside the World`
+	_ = srv.Shutdown(nil)               // Shutdown itself is fine
+	_ = &http.Server{Addr: ""}          // the type is fine
+}
+
+func resolve(ctx context.Context) {
+	net.LookupHost("db")                      // want `net.LookupHost escapes the World; use a host name dialed through w.Net\(\)`
+	net.DefaultResolver.LookupHost(ctx, "db") // want `net.DefaultResolver escapes the World`
+	net.ResolveTCPAddr("tcp", "db:1")         // want `net.ResolveTCPAddr escapes the World`
+	var lc net.ListenConfig                   // want `net.ListenConfig escapes the World`
+	_ = lc                                    //
+	net.ListenUnix("unix", nil)               // want `net.ListenUnix escapes the World; use nothing in the World stands for it`
+	os.Symlink("a", "b")                      // want `os.Symlink escapes the World`
+	os.Pipe()                                 // want `os.Pipe escapes the World; use dst.Pipe\(w\)`
+	os.OpenRoot("/")                          // want `os.OpenRoot escapes the World`
+	os.Getwd()                                // want `os.Getwd escapes the World`
+	exec.Command("ls")                        // want `os/exec.Command escapes the World`
+}

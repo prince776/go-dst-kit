@@ -22,7 +22,9 @@
 //     types, sync.NewCond, OnceFunc, OnceValue and OnceValues to dst's;
 //   - go statements to w.Go, evaluating the call's arguments first as go
 //     does, and wg.Go(f) on a sync.WaitGroup to wg.Go(w, f);
-//   - runtime.Gosched to w.Yield (a spin loop must let others run);
+//   - runtime.Gosched to w.Yield (a spin loop must let others run), each
+//     reported: a loop that makes its own progress wants w.Gosched
+//     (-gosched);
 //   - math/rand/v2's functions to the World's Rand by the same names
 //     (rand.N to dst.N), math/rand's (v1) to its MathRand by the same
 //     names (Seed too), and crypto/rand.Read, Reader and Text to the
@@ -117,6 +119,39 @@
 //     equivalent, so migrated code behaves in production as it did; a
 //     call without one (os.Chown, (*os.File).Fd, ...) is kept and
 //     reported.
+//   - [try-select-keeps-names] A select of one case and a default
+//     rewritten as an if (TryRecv) declares no name its bodies refer to
+//     from outside: its flag is got, or got1, ..., whichever the bodies
+//     don't use, and a case whose variables the default uses (by name)
+//     becomes a dst.Select instead.
+//   - [recv-in-any-assignment] A receive becomes c.Recv() only as the
+//     whole right side of v = <-c, v, ok = <-c (or :=); in any other
+//     assignment (x += <-c, a, b := <-c, 2) it is dstRecv(c).
+//   - [labeled-select] A labeled select's label moves to the switch that
+//     runs its case bodies, so a break to it leaves the same statement.
+//   - [foreign-select] A select case receiving from a channel that stays
+//     raw (another package's) receives from dst.RecvOnly(ch): it builds,
+//     and the real World waits on it as before (a simulated World can't,
+//     as reported). A select sending on one is reported and left.
+//   - [foreign-by-type] Whether a variable's channel is the package's own
+//     is decided by where its values come from, not how it is written: a
+//     variable set from another package's channel (done := ctx.Done()), or
+//     from such a variable, and one handed to another package's function
+//     taking a channel (signal.Notify), stays a raw channel, its make and
+//     type with it, and is reported.
+//   - [ctx-done-recv] A statement <-ctx.Done() becomes
+//     dst.Done(ctx).Recv(): <-ctx.Done() in the real World, a wait on the
+//     simulated context in a simulation.
+//   - [recv-helper-per-package] dstRecv is written once per package
+//     name: dst_recv.go for the package, dst_recv_x_test.go for its
+//     external test package, so neither replaces the other.
+//   - [renamed-imports] A rewritten package's names are found by the
+//     package they resolve to, under any import name (gosync.Mutex).
+//   - [dot-imports-reported] A dot import of a package the migration
+//     rewrites is reported: its unqualified names are left as they are.
+//   - [gosched-advice] Each runtime.Gosched made w.Yield is reported,
+//     naming w.Gosched (and -gosched) for a loop that makes its own
+//     progress.
 package main
 
 import (
@@ -135,6 +170,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ast/astutil"
@@ -394,12 +430,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "rewrote %s (%d changes)\n", name, m.changes)
 		}
 		if m.needRecv && !*dryRun {
-			// The helper for receives used as a value, once per package.
+			// The helper for receives used as a value, once per package:
+			// an external test package (p_test) gets its own, in a test
+			// file of its own, beside the package's ([recv-helper-per-package]).
 			dir := filepath.Dir(pkg.CompiledGoFiles[0])
-			src := "package " + pkg.Types.Name() + "\n\nimport \"" + dstPath + "\"\n\n" +
-				"// dstRecv is <-c where only the value is used (written by dstmigrate).\n" +
-				"func dstRecv[T any](c dst.Chan[T]) T { v, _ := c.Recv(); return v }\n"
-			if err := os.WriteFile(filepath.Join(dir, "dst_recv.go"), []byte(src), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, recvHelperFile(pkg.Types.Name())), []byte(recvHelper(pkg.Types.Name())), 0o644); err != nil {
 				fatal(err)
 			}
 		}
@@ -419,6 +454,38 @@ func main() {
 			fmt.Fprintf(os.Stderr, "dstmigrate: -world-field names %s, which no migrated package declares\n", name)
 		}
 	}
+}
+
+// rewrittenPkgs are the packages whose names the migration rewrites
+// (when qualified: a dot import's are reported instead).
+var rewrittenPkgs = map[string]bool{"time": true, "sync": true, "context": true, "math/rand": true, "math/rand/v2": true,
+	"crypto/rand": true, "runtime": true, "os": true, "io": true, "io/ioutil": true, "path/filepath": true, "net": true,
+	"net/http": true, grpcPath: true}
+
+// pkgName is the import path of the package id names, or "" if it names
+// none: sync for both sync.Mutex and gosync.Mutex.
+func (m *migrator) pkgName(id *ast.Ident) string {
+	if pn, ok := m.info.Uses[id].(*types.PkgName); ok {
+		return pn.Imported().Path()
+	}
+	return ""
+}
+
+// recvHelperFile is the file dstRecv is written to for package name: an
+// external test package's is a test file of its own, so it neither
+// replaces the package's nor joins the package's build.
+func recvHelperFile(name string) string {
+	if strings.HasSuffix(name, "_test") {
+		return "dst_recv_x_test.go"
+	}
+	return "dst_recv.go"
+}
+
+// recvHelper is the source of dstRecv for package name.
+func recvHelper(name string) string {
+	return "package " + name + "\n\nimport \"" + dstPath + "\"\n\n" +
+		"// dstRecv is <-c where only the value is used (written by dstmigrate).\n" +
+		"func dstRecv[T any](c dst.Chan[T]) T { v, _ := c.Recv(); return v }\n"
 }
 
 type migrator struct {
@@ -457,6 +524,13 @@ type migrator struct {
 	plans     []selectPlan // the file's selects, in source order, for the text pass
 	selN      int
 	mutated   map[types.Object]bool // the file's variables that change (mutatedIn)
+	// raw are the file's channel variables that stay raw channels: set
+	// from another package's channel (ctx.Done(), a library's), or
+	// handed to another package's function that takes a channel
+	// (signal.Notify). keep are their make calls and channel types,
+	// left as they are (rawChans).
+	raw  map[types.Object]bool
+	keep map[ast.Node]bool
 	// missing are the package's -world types whose template names a
 	// field they lack (Client=$.w, Client without w): the field is added,
 	// and their keyed literals get it (missingWorldFields).
@@ -488,6 +562,10 @@ func (m *migrator) isChan(e ast.Expr) bool {
 func (m *migrator) foreign(e ast.Expr) bool {
 	var obj types.Object
 	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if m.raw[m.info.Uses[x]] {
+			return true // set from another package's channel, or handed to one
+		}
 	case *ast.CallExpr:
 		switch f := ast.Unparen(x.Fun).(type) {
 		case *ast.Ident:
@@ -504,6 +582,9 @@ func (m *migrator) foreign(e ast.Expr) bool {
 	}
 	if m.ctxDone(e) != "" {
 		return true // a context's Done: select cases use dst.OnDone; elsewhere it stays raw
+	}
+	if fn, ok := obj.(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" && (fn.Name() == "After" || fn.Name() == "Tick") {
+		return false // the migration makes it the World's
 	}
 	return obj != nil && obj.Pkg() != nil && obj.Pkg() != m.pkg
 }
@@ -589,6 +670,12 @@ func worldImport(e string) (expr, path string) {
 func (m *migrator) file(f *ast.File) bool {
 	before := m.changes
 	m.mutated = m.mutatedIn(f)
+	m.raw, m.keep = m.rawChans(f)
+	for _, im := range f.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); im.Name != nil && im.Name.Name == "." && rewrittenPkgs[p] {
+			m.warn(im, "a dot import of "+p+": dstmigrate rewrites its names only when they are qualified; import it by name first")
+		}
+	}
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
 		m.world = "__w"
@@ -807,7 +894,15 @@ func (m *migrator) decl(d ast.Node) {
 			if m.trySelect(c, n) {
 				break
 			}
-			m.plans = append(m.plans, m.planSelect(n))
+			plan, ok := m.planSelect(n)
+			if !ok {
+				m.warn(n, "a select sending on a channel from another package can't become dst.Select: rewrite it by hand")
+				break
+			}
+			if l, ok := c.Parent().(*ast.LabeledStmt); ok && gotoTo(d, l.Label.Name) {
+				m.warn(n, "goto "+l.Label.Name+" jumps to a select whose label moves to the switch after dst.Select, skipping the wait: rewrite the goto by hand")
+			}
+			m.plans = append(m.plans, plan)
 			m.changes++
 		case *ast.SendStmt:
 			if !inComm(c) && m.isChan(n.Chan) {
@@ -825,8 +920,8 @@ func (m *migrator) decl(d ast.Node) {
 					}
 				}
 			}
-			if len(n.Rhs) == 1 {
-				if u, ok := n.Rhs[0].(*ast.UnaryExpr); ok && u.Op == token.ARROW && m.isChan(u.X) {
+			if recvStmt(n) {
+				if u := n.Rhs[0].(*ast.UnaryExpr); m.isChan(u.X) {
 					if inComm(c) {
 						break
 					}
@@ -840,6 +935,15 @@ func (m *migrator) decl(d ast.Node) {
 				}
 			}
 		case *ast.ExprStmt:
+			if u, ok := n.X.(*ast.UnaryExpr); ok && u.Op == token.ARROW && !inComm(c) && m.ctxDone(u.X) != "" {
+				// <-ctx.Done(): dst.Done(ctx).Recv(), which waits on a
+				// simulated context in a simulation and is <-ctx.Done() in
+				// the real World ([ctx-done-recv]).
+				n.X = call(sel(call(sel(ast.NewIdent("dst"), "Done"), u.X.(*ast.CallExpr).Fun.(*ast.SelectorExpr).X), "Recv"))
+				setPos(n, n.Pos())
+				m.changes++
+				break
+			}
 			if u, ok := n.X.(*ast.UnaryExpr); ok && u.Op == token.ARROW && m.isChan(u.X) {
 				if !inComm(c) {
 					n.X = call(sel(u.X, "Recv"))
@@ -849,8 +953,17 @@ func (m *migrator) decl(d ast.Node) {
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.ARROW && m.isChan(n.X) {
-				switch c.Parent().(type) {
-				case *ast.ExprStmt, *ast.AssignStmt: // rewritten above
+				switch p := c.Parent().(type) {
+				case *ast.ExprStmt: // rewritten above
+				case *ast.AssignStmt:
+					if recvStmt(p) {
+						break // rewritten above
+					}
+					// x += <-c, a, b := <-c, 2: only the value is used
+					// ([recv-in-any-assignment]).
+					m.replace(c, call(ast.NewIdent("dstRecv"), n.X))
+					m.needRecv = true
+					m.changes++
 				default:
 					m.replace(c, call(ast.NewIdent("dstRecv"), n.X))
 					m.needRecv = true
@@ -891,6 +1004,9 @@ func (m *migrator) decl(d ast.Node) {
 	astutil.Apply(d, nil, func(c *astutil.Cursor) bool {
 		switch n := c.Node().(type) {
 		case *ast.ChanType:
+			if m.keep[n] {
+				break // a raw channel's type (rawChans)
+			}
 			m.replace(c, &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: n.Value})
 			m.changes++
 		case *ast.StarExpr:
@@ -936,8 +1052,10 @@ func (m *migrator) decl(d ast.Node) {
 				m.changes++
 				break
 			}
-			if id, ok := n.X.(*ast.Ident); ok {
-				switch id.Name + "." + n.Sel.Name {
+			// By the package the name resolves to, under any import name
+			// (gosync "sync": [renamed-imports]).
+			if id, ok := n.X.(*ast.Ident); ok && m.pkgName(id) != "" {
+				switch m.pkgName(id) + "." + n.Sel.Name {
 				case "sync.Mutex", "sync.RWMutex", "sync.WaitGroup", "sync.Once", "sync.Cond", "sync.NewCond", "sync.Pool",
 					"sync.OnceFunc", "sync.OnceValue", "sync.OnceValues":
 					// sync.NewCond(l) is dst.NewCond(l): the Cond fields
@@ -959,6 +1077,29 @@ func (m *migrator) decl(d ast.Node) {
 		}
 		return true
 	})
+}
+
+// gotoTo reports whether d holds a goto to label.
+func gotoTo(d ast.Node, label string) bool {
+	found := false
+	ast.Inspect(d, func(n ast.Node) bool {
+		if b, ok := n.(*ast.BranchStmt); ok && b.Tok == token.GOTO && b.Label != nil && b.Label.Name == label {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// recvStmt reports whether a is v = <-c, v, ok = <-c (or :=): the
+// assignment becomes v, ok = c.Recv(). Any other assignment holding a
+// receive (x += <-c, a, b := <-c, 2) takes only its value, dstRecv(c).
+func recvStmt(a *ast.AssignStmt) bool {
+	if len(a.Rhs) != 1 || len(a.Lhs) > 2 || (a.Tok != token.ASSIGN && a.Tok != token.DEFINE) {
+		return false
+	}
+	u, ok := a.Rhs[0].(*ast.UnaryExpr)
+	return ok && u.Op == token.ARROW
 }
 
 // inComm reports whether c is a select case's communication (not a
@@ -1072,7 +1213,7 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 	if id, ok := n.Fun.(*ast.Ident); ok {
 		switch id.Name {
 		case "make":
-			if ct, ok := n.Args[0].(*ast.ChanType); ok {
+			if ct, ok := n.Args[0].(*ast.ChanType); ok && !m.keep[n] {
 				size := ast.Expr(&ast.BasicLit{Kind: token.INT, Value: "0"})
 				if len(n.Args) > 1 {
 					size = n.Args[1]
@@ -1233,6 +1374,8 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 			fn := "Yield"
 			if m.gosched[m.funcName] {
 				fn = "Gosched"
+			} else {
+				m.warn(n, "runtime.Gosched became w.Yield, right for a spin waiting on another goroutine; in a loop that makes its own progress it should be w.Gosched: name the function with -gosched")
 			}
 			n.Fun = sel(m.w(), fn)
 			setPos(n, pos)
@@ -1548,6 +1691,160 @@ type selectPlan struct {
 	pos   token.Pos
 	world string
 	elems []string // per case: the channel's element type ("" for default)
+	// wrap marks the cases receiving from a channel that stays raw (another
+	// package's): dst.RecvOnly adapts it, so the select still builds and
+	// waits on it in the real World, though a simulated World can't.
+	wrap []bool
+}
+
+// rawChans finds f's channel variables that must stay raw channels
+// ([foreign-by-type]): one set from another package's channel (done :=
+// ctx.Done(), a library's), or passed to another package's function
+// whose parameter is a channel (signal.Notify(c, ...)), and any set from
+// such a variable; with the make calls and channel types that declare
+// them, which stay as they are.
+func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bool) {
+	raw := map[types.Object]bool{}
+	isChanVar := func(e ast.Expr) types.Object {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		obj := m.info.ObjectOf(id)
+		if v, ok := obj.(*types.Var); !ok || v.Pkg() != m.pkg {
+			return nil
+		} else if _, ok := v.Type().Underlying().(*types.Chan); !ok {
+			return nil
+		}
+		return obj
+	}
+	type set struct {
+		lhs types.Object
+		rhs ast.Expr
+	}
+	var sets []set
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					if o := isChanVar(l); o != nil {
+						sets = append(sets, set{o, n.Rhs[i]})
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(n.Names) == len(n.Values) {
+				for i, id := range n.Names {
+					if o := isChanVar(id); o != nil {
+						sets = append(sets, set{o, n.Values[i]})
+					}
+				}
+			}
+		case *ast.CallExpr:
+			fn, ok := typeutilCallee(m.info, n).(*types.Func)
+			if !ok || fn.Pkg() == nil || fn.Pkg() == m.pkg {
+				return true
+			}
+			for _, a := range n.Args {
+				if o := isChanVar(a); o != nil && !raw[o] {
+					raw[o] = true
+					m.warn(a, ast.Unparen(a).(*ast.Ident).Name+" is handed to "+fn.Pkg().Name()+"."+fn.Name()+", which takes a raw channel: it stays one, and waiting on it can't be simulated"+
+						map[bool]string{true: " (signal.Notify: use dst.NotifyContext)"}[fn.Pkg().Path() == "os/signal"])
+				}
+			}
+		}
+		return true
+	})
+	for changed := true; changed; {
+		changed = false
+		for _, st := range sets {
+			if raw[st.lhs] {
+				continue
+			}
+			from := isChanVar(st.rhs)
+			if from != nil && raw[from] || from == nil && !isNil(st.rhs) && m.foreignExpr(st.rhs) {
+				raw[st.lhs], changed = true, true
+			}
+		}
+	}
+	keep := map[ast.Node]bool{}
+	if len(raw) == 0 {
+		return raw, keep
+	}
+	keepMake := func(e ast.Expr) {
+		if c, ok := ast.Unparen(e).(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "make" && len(c.Args) > 0 {
+				keep[c] = true
+				ast.Inspect(c.Args[0], func(n ast.Node) bool {
+					if ct, ok := n.(*ast.ChanType); ok {
+						keep[ct] = true
+					}
+					return true
+				})
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					if o := isChanVar(l); o != nil && raw[o] {
+						keepMake(n.Rhs[i])
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if o := isChanVar(id); o == nil || !raw[o] {
+					continue
+				}
+				if n.Type != nil {
+					ast.Inspect(n.Type, func(n ast.Node) bool {
+						if ct, ok := n.(*ast.ChanType); ok {
+							keep[ct] = true
+						}
+						return true
+					})
+				}
+				if i < len(n.Values) {
+					keepMake(n.Values[i])
+				}
+			}
+		}
+		return true
+	})
+	return raw, keep
+}
+
+// foreignExpr is foreign without isChan's side effects: e is a channel
+// another package hands out (a call of its function or method, its
+// type's field, a context's Done).
+func (m *migrator) foreignExpr(e ast.Expr) bool {
+	if _, ok := ast.Unparen(e).(*ast.Ident); ok {
+		return false
+	}
+	return m.foreign(e)
+}
+
+// typeutilCallee is the function or method a call calls, or nil (a
+// conversion, a builtin, a func value).
+func typeutilCallee(info *types.Info, call *ast.CallExpr) types.Object {
+	switch f := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		return info.Uses[f]
+	case *ast.SelectorExpr:
+		return info.Uses[f.Sel]
+	case *ast.IndexExpr:
+		if s, ok := f.X.(*ast.SelectorExpr); ok {
+			return info.Uses[s.Sel]
+		}
+		if id, ok := f.X.(*ast.Ident); ok {
+			return info.Uses[id]
+		}
+	}
+	return nil
 }
 
 // ctxDone returns the context's source if e is ctx.Done() on a
@@ -1588,10 +1885,12 @@ func isContext(t types.Type) bool {
 	return ok && ch.Dir() == types.RecvOnly && types.Identical(ch.Elem(), types.NewStruct(nil, nil))
 }
 
-func (m *migrator) planSelect(s *ast.SelectStmt) selectPlan {
-	p := selectPlan{pos: s.Pos(), world: m.world}
+// planSelect plans s's rewrite; ok is false if it can't be rewritten (a
+// send on another package's channel: [foreign-select]).
+func (m *migrator) planSelect(s *ast.SelectStmt) (p selectPlan, ok bool) {
+	p = selectPlan{pos: s.Pos(), world: m.world}
 	for _, cl := range s.Body.List {
-		elem := ""
+		elem, wrap := "", false
 		switch comm := cl.(*ast.CommClause).Comm.(type) {
 		case *ast.ExprStmt:
 			if ctx := m.ctxDone(comm.X.(*ast.UnaryExpr).X); ctx != "" {
@@ -1599,9 +1898,14 @@ func (m *migrator) planSelect(s *ast.SelectStmt) selectPlan {
 				break
 			}
 			elem = m.chanElem(comm.X.(*ast.UnaryExpr).X)
+			wrap = !m.isChan(comm.X.(*ast.UnaryExpr).X)
 		case *ast.AssignStmt:
 			elem = m.chanElem(comm.Rhs[0].(*ast.UnaryExpr).X)
+			wrap = !m.isChan(comm.Rhs[0].(*ast.UnaryExpr).X)
 		case *ast.SendStmt:
+			if !m.isChan(comm.Chan) {
+				return p, false
+			}
 			// Named only when the value has another type (the send converts
 			// it): naming it always fails where a variable shadows the
 			// type's name (logFuture := &logFuture{...}).
@@ -1610,8 +1914,9 @@ func (m *migrator) planSelect(s *ast.SelectStmt) selectPlan {
 			}
 		}
 		p.elems = append(p.elems, elem)
+		p.wrap = append(p.wrap, wrap)
 	}
-	return p
+	return p, true
 }
 
 // spliceSelects rewrites src's selects (in source order, plans[i] for the
@@ -1626,9 +1931,15 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 			return nil, err
 		}
 		var sels []*ast.SelectStmt
+		labels := map[*ast.SelectStmt]*ast.LabeledStmt{}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if s, ok := n.(*ast.SelectStmt); ok {
-				sels = append(sels, s)
+			switch n := n.(type) {
+			case *ast.SelectStmt:
+				sels = append(sels, n)
+			case *ast.LabeledStmt:
+				if s, ok := n.Stmt.(*ast.SelectStmt); ok {
+					labels[s] = n
+				}
 			}
 			return true
 		})
@@ -1650,6 +1961,14 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 				end = off(clauses[k+1].Pos())
 			}
 			caseBody := string(src[off(cc.Colon)+1 : end])
+			// A raw channel (another package's) is adapted by
+			// dst.RecvOnly ([foreign-select]).
+			recvChan := func(ch ast.Expr) string {
+				if plan.wrap[k] {
+					return "dst.RecvOnly[" + plan.elems[k] + "](" + text(ch) + ")"
+				}
+				return text(ch)
+			}
 			fmt.Fprintf(&body, "case %d:", n)
 			switch comm := cc.Comm.(type) {
 			case nil:
@@ -1665,7 +1984,7 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 					fmt.Fprintf(&ops, "dst.OnDone(%s, func() { %s = %d }),\n", ctx, id, n)
 					break
 				}
-				fmt.Fprintf(&ops, "dst.OnRecv(%s, func(_ %s, _ bool) { %s = %d }),\n", text(comm.X.(*ast.UnaryExpr).X), plan.elems[k], id, n)
+				fmt.Fprintf(&ops, "dst.OnRecv(%s, func(_ %s, _ bool) { %s = %d }),\n", recvChan(comm.X.(*ast.UnaryExpr).X), plan.elems[k], id, n)
 			case *ast.AssignStmt:
 				v, ok := fmt.Sprintf("%sv%d", id, n), fmt.Sprintf("%sok%d", id, n)
 				fmt.Fprintf(&head, "var %s %s\n", v, plan.elems[k])
@@ -1675,20 +1994,26 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 				}
 				if len(comm.Lhs) == 2 {
 					fmt.Fprintf(&head, "var %s bool\n", ok)
-					fmt.Fprintf(&ops, "dst.OnRecv(%s, func(v %s, ok bool) { %s = %d; %s, %s = v, ok }),\n", text(comm.Rhs[0].(*ast.UnaryExpr).X), plan.elems[k], id, n, v, ok)
+					fmt.Fprintf(&ops, "dst.OnRecv(%s, func(v %s, ok bool) { %s = %d; %s, %s = v, ok }),\n", recvChan(comm.Rhs[0].(*ast.UnaryExpr).X), plan.elems[k], id, n, v, ok)
 					fmt.Fprintf(&body, "\n%s %s %s, %s", strings.Join(lhs, ", "), comm.Tok, v, ok)
 				} else {
-					fmt.Fprintf(&ops, "dst.OnRecv(%s, func(v %s, _ bool) { %s = %d; %s = v }),\n", text(comm.Rhs[0].(*ast.UnaryExpr).X), plan.elems[k], id, n, v)
+					fmt.Fprintf(&ops, "dst.OnRecv(%s, func(v %s, _ bool) { %s = %d; %s = v }),\n", recvChan(comm.Rhs[0].(*ast.UnaryExpr).X), plan.elems[k], id, n, v)
 					fmt.Fprintf(&body, "\n%s %s %s", lhs[0], comm.Tok, v)
 				}
 			}
 			body.WriteString(caseBody)
 		}
+		// A labeled select's label moves to the switch, the statement
+		// its case bodies now break out of ([labeled-select]).
+		start, label := off(s.Pos()), ""
+		if l := labels[s]; l != nil {
+			start, label = off(l.Pos()), l.Label.Name+":\n"
+		}
 		// The default never runs (one case always fires); it keeps a
 		// select whose cases all return a terminating statement.
-		repl := head.String() + "dst.Select(" + plan.world + ",\n" + ops.String() + ")\nswitch " + id + " {\n" + body.String() +
+		repl := head.String() + "dst.Select(" + plan.world + ",\n" + ops.String() + ")\n" + label + "switch " + id + " {\n" + body.String() +
 			"default:\npanic(\"dstmigrate: no select case ran\")\n}\n}"
-		src = append(append(append([]byte{}, src[:off(s.Pos())]...), repl...), src[off(s.End()):]...)
+		src = append(append(append([]byte{}, src[:start]...), repl...), src[off(s.End()):]...)
 	}
 	return src, nil
 }

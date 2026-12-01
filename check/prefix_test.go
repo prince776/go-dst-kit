@@ -3,6 +3,7 @@ package check_test
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -110,7 +111,7 @@ func TestPrefixRefusedAndTruncate(t *testing.T) {
 	p := newKV(3)
 	p.Invoke("a", []write{{0, 1}})
 	b := p.Invoke("b", []write{{1, 2}})
-	p.Invoke("c", []write{{2, 3}})
+	c := p.Invoke("c", []write{{2, 3}})
 	p.Refused(b)
 	if p.Len() != 2 || !slices.Equal(p.State(2), []uint32{1, 0, 3}) || p.Name(1) != "c" {
 		t.Fatalf("after refusing b: len %d, state %v", p.Len(), p.State(2))
@@ -118,7 +119,7 @@ func TestPrefixRefusedAndTruncate(t *testing.T) {
 	if _, err := p.Recover([]uint32{1, 2, 3}, 0); err == nil {
 		t.Error("a refused write's effect recovered as a prefix")
 	}
-	p.Refused(1)
+	p.Refused(c)
 	if p.Len() != 1 || len(p.State(1)) != 3 {
 		t.Fatalf("after refusing the last: len %d", p.Len())
 	}
@@ -196,5 +197,26 @@ func TestValue(t *testing.T) {
 		if id, err := check.DecodeValue(c.key, c.v); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: DecodeValue = %d, %v; want an error with %q", c.name, id, err, c.want)
 		}
+	}
+}
+
+// Verifies: [decode-is-bounded]
+// Fails if: a value whose size field claims far more bytes than it has
+// makes DecodeValue build a value that size (here 10GB, which would take
+// the test down) instead of reporting damage; or a short value whose
+// claimed size is right decodes wrong.
+func TestDecodeValueBounded(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := check.DecodeValue("k", []byte("k/1/9999999999/"))
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("a size field claiming 10GB: %v, want damage", err)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 1<<20 {
+		t.Errorf("DecodeValue allocated %d bytes for a 15-byte value", grew)
+	}
+	if id, err := check.DecodeValue("k", check.Value("k", 7, 3)); id != 7 || err != nil {
+		t.Errorf("a value shorter than its header: %d, %v", id, err)
 	}
 }

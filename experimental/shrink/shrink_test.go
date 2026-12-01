@@ -181,3 +181,51 @@ func TestDefaultFaultPhase(t *testing.T) {
 		t.Errorf("shrunk fault phase %v: want cut below dsttest's default 10s", s.FaultPhase)
 	}
 }
+
+// Verifies: [no-change-grows-the-run], [drops-carry]
+// A failing path whose last fork, dropped, gives a run that fails the
+// same way with more fault events: with the budget for just that try,
+// Run doesn't take it. A path with a Drop list keeps it when a fork is
+// dropped.
+// Fails if: dropping a fork (or switching a fault off) is kept although
+// the run grew, or a fork drop loses the path's Drop list.
+func TestNoChangeGrowsTheRun(t *testing.T) {
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss"), FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	setup := aNeverCrashes // fails at the end, so every fault event fires
+	var p dsttest.Path
+	var from dsttest.Result
+	for seed := uint64(1); seed < 300 && p.Seed == 0; seed++ {
+		q := dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Step: 50, Seed: 3}, {Step: 120, Seed: 4}}}
+		r := dsttest.RunPath(q, o, setup, nil)
+		if r.Err == nil {
+			continue
+		}
+		d := dsttest.RunPath(dsttest.Path{Seed: seed, Forks: q.Forks[:1]}, o, setup, nil)
+		if d.Err != nil && dsttest.Signature(d.Err) == dsttest.Signature(r.Err) && d.FaultEvents > r.FaultEvents {
+			p, from = q, r
+		}
+	}
+	if p.Seed == 0 {
+		t.Fatal("no path in 300 seeds whose last fork, dropped, fails with more fault events")
+	}
+	// The original, host.power-loss off (no failure), the last fork dropped.
+	s := shrink.Run(o, setup, p, 3)
+	if s.Tries != 3 {
+		t.Fatalf("%d tries, want 3 (the fork drop wasn't tried)", s.Tries)
+	}
+	if s.Shrunk.FaultEvents > from.FaultEvents || len(s.Path.Forks) != 2 {
+		t.Errorf("kept a fork drop that grew the run: %v", s)
+	}
+	// A Drop list survives a fork drop that is kept: the always-failing
+	// path below drops nothing it needs.
+	always := func(h *dsttest.Harness) {
+		h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Final("always", func(*dst.World) error { return errors.New("fails") })
+	}
+	o2 := dsttest.Options{Faults: fault.Enable("host.pause"), FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	q := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Step: 30, Seed: 5}}, Drop: []int{1}}
+	s2 := shrink.Run(o2, always, q, 3) // the original, host.pause off, the fork dropped
+	if len(s2.Path.Forks) != 0 || len(s2.Path.Drop) != 1 || s2.Path.Drop[0] != 1 {
+		t.Errorf("after a fork drop the path is %v, want the Drop list [1] kept and no forks", s2.Path)
+	}
+}

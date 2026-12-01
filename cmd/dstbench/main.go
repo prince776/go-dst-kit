@@ -18,6 +18,20 @@
 //	dstbench                      # every bug not held out, and the baseline
 //	dstbench -seeds 1000 -bug lost-update
 //	dstbench -held-out -out results.json
+//
+// It exits 1 when the baseline failed or a cell's numbers are incomplete.
+//
+// Verified:
+//   - [partial-is-flagged] A cell whose sweep recorded fewer runs than it
+//     asked for (killed by -timeout, say) is marked Partial and reported,
+//     and dstbench exits 1; a sweep that exited with an error but
+//     recorded no failing run (a build error, a crash, a timeout) is an
+//     error, not a cell.
+//   - [baseline-failure-exits] A baseline cell with failures makes
+//     dstbench exit 1.
+//   - [explore-counts-roots] With -explore, a cell's interval is over its
+//     root seeds (a root fails if any run forked from it failed), not its
+//     runs: forked runs aren't independent trials.
 package main
 
 import (
@@ -73,12 +87,14 @@ type split struct{ FailOn, On, FailOff, Off int }
 type cell struct {
 	Bug, Test        string
 	Seeds, Failures  int
-	Rate, Low, High  float64 // failure rate per seed and its 95% interval
+	Rate, Low, High  float64 // failure rate per seed and its 95% interval (per root with -explore)
 	FirstFailure     int     // seeds run up to and including the first failure (0: none)
 	CPUToFirst       float64 // seconds of seed runs up to the first failure
 	Reached          float64 // share of seeds that reached the precondition (-1: no marker)
 	FirstError       string
 	Roots            int     // distinct root seeds among the failures (runs forked from one root aren't independent)
+	RootsRun         int     // distinct root seeds run
+	Partial          bool    // fewer runs were recorded than asked for
 	Signatures       int     // distinct failure signatures (dsttest.Signature): probably distinct bugs
 	Wall             float64 // the cell's wall-clock seconds
 	HeldOut          bool
@@ -138,12 +154,15 @@ func main() {
 			run(b.Name, t, b.Reached, b.HeldOut, true)
 		}
 	}
-	report(cells, *seeds)
+	ok := report(cells, *seeds)
 	if *out != "" {
 		b, _ := json.MarshalIndent(cells, "", "  ")
 		if err := os.WriteFile(*out, b, 0o644); err != nil {
 			fatal(err)
 		}
+	}
+	if !ok {
+		os.Exit(1)
 	}
 }
 
@@ -202,8 +221,14 @@ func measure(dir string, cfg config, bugName, test, reached string, seeds int, f
 		}
 		return cell{}, fmt.Errorf("no seed records (%v):\n%s", runErr, tail)
 	}
+	return summarize(bugName, test, reached, recs, wall, seeds, explore, runErr)
+}
+
+// summarize makes a cell of a sweep's records: seeds runs asked for, runErr
+// the go test command's error.
+func summarize(bugName, test, reached string, recs []record, wall float64, seeds int, explore bool, runErr error) (cell, error) {
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Index < recs[j].Index })
-	c := cell{Bug: bugName, Test: test, Seeds: len(recs), Wall: wall, Reached: -1}
+	c := cell{Bug: bugName, Test: test, Seeds: len(recs), Wall: wall, Reached: -1, Partial: len(recs) < seeds}
 	reachedN := 0
 	cpu := 0.0
 	sigs := map[string]bool{}
@@ -269,8 +294,16 @@ func measure(dir string, cfg config, bugName, test, reached string, seeds int, f
 	if reached != "" {
 		c.Reached = float64(reachedN) / float64(len(recs))
 	}
+	c.RootsRun = len(order)
+	if runErr != nil && c.Failures == 0 {
+		return cell{}, fmt.Errorf("the sweep failed with no failing run (a build error, a crash or a timeout?): %v", runErr)
+	}
 	c.Rate = float64(c.Failures) / float64(c.Seeds)
 	c.Low, c.High = wilson(c.Failures, c.Seeds)
+	if explore { // runs forked from one root aren't independent: count roots
+		c.Rate = float64(c.Roots) / float64(c.RootsRun)
+		c.Low, c.High = wilson(c.Roots, c.RootsRun)
+	}
 	return c, nil
 }
 
@@ -287,10 +320,12 @@ func wilson(k, n int) (float64, float64) {
 	return math.Max(0, mid-half), math.Min(1, mid+half)
 }
 
-func report(cells []cell, seeds int) {
+// report prints the cells and reports whether they are sound: no baseline
+// failed and no cell is partial.
+func report(cells []cell, seeds int) bool {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "bug\tsweep\tfailed\trate per run (95%)\tfailing roots\tkinds\tfirst failure\tCPU to first\treached\t")
-	found, total, bad := 0, 0, 0
+	found, total, bad, partial := 0, 0, 0, 0
 	for _, c := range cells {
 		name := orBaseline(c.Bug)
 		if c.HeldOut {
@@ -308,6 +343,9 @@ func report(cells []cell, seeds int) {
 			100*c.Rate, 100*c.Low, 100*c.High, c.Roots, c.Signatures, ff, cpu, reached)
 		if !c.ExpectedFailures && c.Failures > 0 {
 			bad++
+		}
+		if c.Partial {
+			partial++
 		}
 	}
 	w.Flush()
@@ -360,6 +398,10 @@ func report(cells []cell, seeds int) {
 	if len(missed) > 0 {
 		fmt.Printf("never found: %s\n", strings.Join(missed, ", "))
 	}
+	if partial > 0 {
+		fmt.Printf("PARTIAL: %d cells recorded fewer runs than asked for; their numbers are incomplete\n", partial)
+	}
+	return bad == 0 && partial == 0
 }
 
 // significant reports whether a feature's on and off failure rates differ

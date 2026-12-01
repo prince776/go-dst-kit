@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // The feature split flags real differences, not small-count noise. Fails
 // if 1/141 against 7/159 (seen on llm-tor) counts, or 0/148 against
@@ -19,5 +22,59 @@ func TestSignificant(t *testing.T) {
 		if got := significant(c.sp); got != c.want {
 			t.Errorf("%+v: %v, want %v", c.sp, got, c.want)
 		}
+	}
+}
+
+func recs(paths []string, failed []bool) []record {
+	var rs []record
+	for i, p := range paths {
+		rs = append(rs, record{Index: i, Path: p, Failed: failed[i], Error: "boom"})
+	}
+	return rs
+}
+
+// Verifies: [partial-is-flagged], [baseline-failure-exits]
+// Fails if: a sweep with fewer records than asked for isn't Partial (or
+// a full one is), report calls a partial or a failing baseline sound (or
+// a clean one unsound), or a sweep that exited with an error but no
+// failing run makes a cell instead of an error.
+func TestPartialAndBaseline(t *testing.T) {
+	full, err := summarize("", "TestX", "", recs([]string{"1", "2", "3"}, []bool{false, false, false}), 1, 3, false, nil)
+	if err != nil || full.Partial {
+		t.Fatalf("a full sweep: %+v, %v", full, err)
+	}
+	if !report([]cell{full}, 3) {
+		t.Errorf("a clean baseline reported unsound")
+	}
+	part, err := summarize("bug", "TestX", "", recs([]string{"1", "2"}, []bool{false, true}), 1, 3, false, errors.New("exit status 1"))
+	if err != nil || !part.Partial {
+		t.Fatalf("a partial sweep: %+v, %v", part, err)
+	}
+	part.ExpectedFailures = true
+	if report([]cell{full, part}, 3) {
+		t.Errorf("a partial cell reported sound")
+	}
+	failing, _ := summarize("", "TestX", "", recs([]string{"1", "2", "3"}, []bool{false, true, false}), 1, 3, false, errors.New("exit status 1"))
+	if report([]cell{failing}, 3) {
+		t.Errorf("a failing baseline reported sound")
+	}
+	if _, err := summarize("", "TestX", "", recs([]string{"1"}, []bool{false}), 1, 3, false, errors.New("signal: killed")); err == nil {
+		t.Errorf("a sweep that crashed with no failing run made a cell")
+	}
+}
+
+// Verifies: [explore-counts-roots]
+// Fails if: with -explore, a cell's rate and interval count runs (6 of
+// 8 here, all forked from one root) instead of root seeds (1 of 2).
+func TestExploreCountsRoots(t *testing.T) {
+	c, err := summarize("bug", "TestX", "", recs(
+		[]string{"7", "7/a", "7/b", "7/c", "7/d", "7/e", "7/f", "9"},
+		[]bool{true, true, true, true, true, true, false, false}), 1, 8, true, errors.New("exit status 1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo, hi := wilson(1, 2)
+	if c.RootsRun != 2 || c.Roots != 1 || c.Rate != 0.5 || c.Low != lo || c.High != hi {
+		t.Errorf("explore cell: %d of %d roots, rate %v [%v, %v], want 1 of 2, 0.5 [%v, %v]", c.Roots, c.RootsRun, c.Rate, c.Low, c.High, lo, hi)
 	}
 }
