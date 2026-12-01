@@ -7,16 +7,17 @@ Write your service as normal goroutine-and-channel Go, but take a
 goroutines, channels, `select`, time, locks, contexts, randomness, files
 and the network. In production the World is real and every call is the
 plain Go one. In tests the World is simulated: a whole cluster runs in one
-process, one seed decides every goroutine interleaving, delay and fault,
-and a failing seed replays exactly.
+process, one seed decides every goroutine interleaving, delay and fault
+that goes through the World, and a failing seed replays exactly on the
+same code, kit and Go release ([compatibility](docs/compatibility.md)).
 
 ```go
 func TestStore(t *testing.T) {
 	dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
 		for _, name := range []string{"db1", "db2", "db3"} {
-			h.Machine(name, func(w *dst.World) { store.Serve(w, name) }) // rerun after each restart
+			h.Host(name, func(w *dst.World) { store.Serve(w, name) }) // rerun after each restart
 		}
-		h.Go(func(w *dst.World) { workload(w, h) })  // clients, on a machine that never fails
+		h.Go(func(w *dst.World) { workload(w, h) })  // clients, on a host that never fails
 		h.Always("one leader per term", checkLeaders) // after every scheduling step
 		h.Final("converged", checkConverged)          // once faults stop and the workload is done
 	})
@@ -26,7 +27,7 @@ func TestStore(t *testing.T) {
 ```
 --- FAIL: TestStore
     seed 2891 failed: final check "converged" failed: db2 is missing key k17
-    faults: crash every ~672ms (down ~480ms), partition every ~2.7s (for ~2.9s, one-way false), disk{ordered false, torn 0.22, power-loss-in-io 0.0018}, ...
+    faults: host.power-loss (every ~672ms, for ~480ms, any host); link.cut (every ~2.7s, ...); disk.torn (rate 22%); ...
     replay: go test -run '^TestStore$' -v example.com/store -dst.seed=2891 -dst.v
 ```
 
@@ -60,8 +61,10 @@ can't reproduce it. Under simulation:
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-It's a mechanical substitution, and it can be done one package at a time
-([docs/migrating.md](docs/migrating.md)). `dstmigrate` does it for you:
+The substitutions in your own code are mechanical, and can be done one
+package at a time ([docs/migrating.md](docs/migrating.md)); libraries that
+start goroutines or do I/O of their own need an adapter or a fake, which
+the guide covers. `dstmigrate` makes the substitutions for you:
 
 ```
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world 'Server=$.w' ./pkg

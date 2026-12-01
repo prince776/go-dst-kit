@@ -55,6 +55,35 @@ jobs:
           "$RUNNER_TEMP/dstlint" $(go list ./... | grep -v '/escapes$')
           ! "$RUNNER_TEMP/dstlint" ./escapes
 
+  install:
+    # A newcomer's path from a clean module, as the README gives it: go get
+    # the library at this commit, install dstlint and dstmigrate, then build,
+    # test and lint the quickstart's store and migrate a package.
+    runs-on: ubuntu-latest
+    env:
+      GOPRIVATE: github.com/prince776/go-dst-kit # this commit isn't on the proxy yet
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@v4 # for .github/newcomer only
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: |
+          set -eu
+          dir="$RUNNER_TEMP/newcomer"
+          mkdir "$dir"
+          cp -r .github/newcomer/notes .github/newcomer/legacy "$dir"
+          cd "$dir"
+          go mod init example.com/newcomer
+          go get github.com/prince776/go-dst-kit@"$GITHUB_SHA"
+          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@"$GITHUB_SHA"
+          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@"$GITHUB_SHA"
+          go mod tidy
+          go vet ./...
+          go test ./notes
+          "$(go env GOPATH)/bin/dstlint" ./notes
+          "$(go env GOPATH)/bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
+
   nightly-sweep:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest

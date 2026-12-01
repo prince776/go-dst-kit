@@ -10,7 +10,7 @@ func TestKV(t *testing.T) {
 	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
 		servers := map[string]*kv.Server{} // the current incarnation of each
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				s := kv.Start(w, name, peers(name)) // recovers from w.FS()
 				servers[name] = s
 				s.Serve()
@@ -34,10 +34,10 @@ func TestKV(t *testing.T) {
 It runs **once per seed**, possibly in parallel with other seeds, so all
 state the run uses must be created inside it.
 
-- `h.Machine(name, start)` adds a machine and boots it. `start` runs on
-  every boot, again after each restart, with a World whose disk keeps what
-  was durable and whose network host is `name`. Other machines reach it at
-  `name:port`. Pass `dsttest.NeverCrash` to keep the runner from crashing
+- `h.Host(name, start)` adds a host and boots it (`h.Machine` is its
+  old name). `start` runs on every boot, again after each restart, with
+  a World whose disk keeps what was durable and whose network host is
+  `name`. Other hosts reach it at `name:port`. Pass `dsttest.NeverCrash` to keep the runner from crashing
   it (it can still be partitioned).
 - `h.Go(fn)` starts a **workload** goroutine on the `test` machine, which
   never crashes. Workload goroutines, and any goroutines they start, must
@@ -117,7 +117,7 @@ func TestIngestAndGC(t *testing.T) {
 			store := fakestore.NewService() // a service you don't run: survives crashes
 			model := newModel()             // what should exist: survives crashes
 			quietRunDone := false
-			h.Machine("client", func(w *dst.World) { // runs again after every restart
+			h.Host("client", func(w *dst.World) { // runs again after every restart
 				db := Open(w, store.Bucket(w)) // recover from durable state
 				for h.Phase() == dsttest.Faulty {
 					RunIngestAndGC(w, db, model)
