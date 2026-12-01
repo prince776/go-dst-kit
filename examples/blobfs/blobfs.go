@@ -63,6 +63,7 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
+// #region faults
 // blobfs's faults, declared as package faults declares the built-in ones.
 var (
 	// UploadErrors fails an upload with EIO: 0.1% to 0.5% of them.
@@ -76,6 +77,8 @@ var (
 
 // Faults are blobfs's faults, for a test's Mix: Options.Faults.With(blobfs.Faults...).
 var Faults = []fault.Fault{UploadErrors, UploadPowerLoss, SlowUploads}
+
+// #endregion faults
 
 // Bugs are planted mistakes, off by default.
 type Bugs struct {
@@ -167,6 +170,7 @@ func (f *FS) Describe() string {
 	return "no faults"
 }
 
+// #region lifecycle
 // ProcessGone is a process of the machine dying (a kill): its handles go
 // stale and its locks go; the page cache is the host's, so nothing is
 // lost. (blobfs's tests run one process per machine, so it releases
@@ -198,10 +202,13 @@ func (f *FS) Crash() {
 // StopFaults ends the injected faults; slow uploads stay slow.
 func (f *FS) StopFaults() { f.calm = true }
 
+// #endregion lifecycle
+
 // upload makes ino's data its object, or fails.
 func (f *FS) upload(ino *inode, name string) error {
 	f.faults()
 	f.env.World().Sleep(f.latency)
+	// #region inject
 	if f.env.Happens(UploadPowerLoss) {
 		f.Injected++
 		f.env.Logf("blobfs on %s: power failed during the upload of %s", f.env.Name(), name)
@@ -217,6 +224,7 @@ func (f *FS) upload(ino *inode, name string) error {
 		}
 		return &fs.PathError{Op: "sync", Path: name, Err: syscall.EIO}
 	}
+	// #endregion inject
 	ino.durable = slices.Clone(ino.data)
 	return nil
 }

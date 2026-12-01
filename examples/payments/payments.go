@@ -81,6 +81,7 @@ func (p *Payer) Pay(order string) {
 		key = ""
 	}
 	for {
+		// #region call
 		ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
 		_, err := dst.Call(ctx, p.w, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
 			func() (struct{}, error) {
@@ -88,6 +89,7 @@ func (p *Payer) Pay(order string) {
 				return struct{}{}, nil
 			})
 		cancel()
+		// #endregion call
 		if err == nil {
 			return
 		}

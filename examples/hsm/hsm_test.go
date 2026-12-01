@@ -16,6 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
+// #region logged
 // logged wraps the wal disk, logging each open. It implements none of a
 // disk's optional interfaces: Unwrap keeps them (LockFile, disk.stall).
 type logged struct {
@@ -28,6 +29,8 @@ func (l logged) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, err
 	return l.Disk.OpenFile(name, flag, perm)
 }
 func (l logged) Unwrap() any { return l.Disk }
+
+// #endregion logged
 
 func harness(bugs hsm.Bugs) func(h *dsttest.Harness) { return harnessSaw(bugs, nil) }
 

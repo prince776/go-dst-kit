@@ -117,6 +117,7 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 func (c *Client) watch(ctx context.Context, conn net.Conn) (stop func()) {
 	if c.bugs.CancelWatcher {
 		done := make(chan struct{})
+		// #region watcher
 		go func() { // a raw goroutine: an escape
 			select {
 			case <-ctx.Done():
@@ -124,6 +125,7 @@ func (c *Client) watch(ctx context.Context, conn net.Conn) (stop func()) {
 			case <-done:
 			}
 		}()
+		// #endregion watcher
 		return func() { close(done) }
 	}
 	stopWatch := dst.AfterDone(ctx, func() { conn.Close() })
