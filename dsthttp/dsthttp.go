@@ -9,8 +9,9 @@
 // a network of the program's own, realworld.Options.Net, the transport is
 // http.DefaultTransport's settings dialing through it). In a simulated
 // World, the server is a small loop that parses requests with
-// http.ReadRequest and calls the handler, and the transport dials through
-// the World's network, one connection per request.
+// http.ReadRequest and calls the handler (buffering the response until
+// the handler returns or flushes), and the transport dials through the
+// World's network, one connection per request.
 //
 // In simulated code, bound requests with a context (dst.WithTimeout), not
 // http.Client.Timeout, which uses real timers.
@@ -28,6 +29,14 @@
 //     dial and listen through it only, never the operating system's.
 //   - [handler-panic-fails-run] A panic in a handler fails the simulated
 //     run (unlike net/http, which logs it), except http.ErrAbortHandler.
+//   - [handler-ctx-ends-with-client] In both Worlds a handler's request
+//     context ends when the client goes away (its connection closes,
+//     once the handler has read the request body, or for a request with
+//     none), not only when the handler returns.
+//   - [flush-streams] In both Worlds a handler's Flush sends what it has
+//     written so far: the status and headers at once (a chunked body
+//     unless the handler set Content-Length), so a client reads a stream
+//     (server-sent events, a watch) while the handler is still running.
 //
 // Depends on: dst
 package dsthttp
@@ -41,6 +50,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"runtime"
 	"strings"
 	"sync"
@@ -75,20 +85,96 @@ func serveConn(w *dst.World, c net.Conn, h http.Handler) {
 		}
 		req.RemoteAddr = c.RemoteAddr().String()
 		ctx, cancel := dst.WithCancel(w, context.Background())
+		// net/http's background read: once the request body is read (or
+		// there is none), a closed connection ends the context
+		// ([handler-ctx-ends-with-client]).
+		watch := &watcher{w: w, c: c, br: br, cancel: cancel}
+		if req.Body == nil || req.Body == http.NoBody {
+			watch.start()
+		} else {
+			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start}
+		}
 		req = req.WithContext(ctx)
-		rw := &responseWriter{header: http.Header{}, req: req}
+		rw := &responseWriter{header: http.Header{}, req: req, c: c}
 		aborted := serveOne(h, rw, req)
+		watch.stop()
 		cancel()
 		io.Copy(io.Discard, req.Body)
 		req.Body.Close()
 		if aborted {
 			return
 		}
+		if rw.streaming {
+			if rw.cw != nil { // end the chunked body
+				rw.streamOK(0, rw.cw.Close())
+				rw.streamOK(io.WriteString(c, "\r\n"))
+			}
+			if rw.err != nil || req.Close {
+				return
+			}
+			continue
+		}
 		resp := rw.response()
 		if err := resp.Write(c); err != nil || req.Close || resp.Close {
 			return
 		}
 	}
+}
+
+// watcher ends a request's context when the client's connection closes
+// while the handler runs.
+type watcher struct {
+	w       *dst.World
+	c       net.Conn
+	br      *bufio.Reader
+	cancel  context.CancelFunc
+	started bool
+	stopped bool
+	done    dst.Chan[struct{}]
+}
+
+// start watches the connection: a peek waits for the next request's first
+// byte (left for the next ReadRequest) or the connection's end.
+func (wt *watcher) start() {
+	if wt.started || wt.stopped {
+		return
+	}
+	wt.started = true
+	wt.done = dst.MakeChan[struct{}](wt.w, 0)
+	wt.w.Go(func() {
+		defer wt.done.Close()
+		// An error is the client going away, or stop's deadline once the
+		// handler has returned, when the context ends anyway.
+		if _, err := wt.br.Peek(1); err != nil {
+			wt.cancel()
+		}
+	})
+}
+
+// stop ends the watch once the handler has returned: a read deadline in
+// the past wakes the peek, whose error the buffered reader then forgets.
+func (wt *watcher) stop() {
+	wt.stopped = true
+	if !wt.started {
+		return
+	}
+	wt.c.SetReadDeadline(longAgo)
+	wt.done.Recv()
+	wt.c.SetReadDeadline(time.Time{})
+}
+
+// bodyEOF calls eof once the body has been read to its end.
+type bodyEOF struct {
+	io.ReadCloser
+	eof func()
+}
+
+func (b *bodyEOF) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.eof()
+	}
+	return n, err
 }
 
 // serveOne runs the handler, reporting whether it aborted with
@@ -110,8 +196,13 @@ func serveOne(h http.Handler, rw http.ResponseWriter, req *http.Request) (aborte
 type responseWriter struct {
 	header http.Header
 	req    *http.Request
+	c      net.Conn
 	status int
 	body   bytes.Buffer
+
+	streaming bool           // Flush sent the status and headers
+	cw        io.WriteCloser // the chunked body, when streaming without a Content-Length
+	err       error          // a write to the connection failed
 }
 
 func (r *responseWriter) Header() http.Header { return r.header }
@@ -124,11 +215,74 @@ func (r *responseWriter) WriteHeader(status int) {
 
 func (r *responseWriter) Write(p []byte) (int, error) {
 	r.WriteHeader(http.StatusOK)
+	if r.streaming {
+		return r.writeBody(p)
+	}
 	return r.body.Write(p)
 }
 
-// Flush is a no-op: the response is sent when the handler returns.
-func (r *responseWriter) Flush() {}
+// writeBody writes p to the client, streaming.
+func (r *responseWriter) writeBody(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	if r.req.Method == http.MethodHead || !bodyAllowed(r.status) {
+		return len(p), nil
+	}
+	var n int
+	if r.cw != nil {
+		n, r.err = r.cw.Write(p)
+	} else {
+		n, r.err = r.c.Write(p)
+	}
+	return n, r.err
+}
+
+func (r *responseWriter) streamOK(_ int, err error) bool {
+	if err != nil && r.err == nil {
+		r.err = err
+	}
+	return err == nil
+}
+
+// Flush sends the status, the headers and what the handler has written
+// so far ([flush-streams]); later writes go straight to the client.
+func (r *responseWriter) Flush() {
+	if r.err != nil || r.streaming {
+		return
+	}
+	r.WriteHeader(http.StatusOK)
+	if r.header.Get("Content-Type") == "" && r.body.Len() > 0 {
+		r.header.Set("Content-Type", http.DetectContentType(r.body.Bytes()))
+	}
+	chunked := r.header.Get("Content-Length") == "" && bodyAllowed(r.status) && r.req.Method != http.MethodHead
+	if chunked {
+		r.header.Set("Transfer-Encoding", "chunked")
+	}
+	if r.req.Close {
+		r.header.Set("Connection", "close")
+	}
+	var hb bytes.Buffer
+	fmt.Fprintf(&hb, "HTTP/1.1 %03d %s\r\n", r.status, http.StatusText(r.status))
+	r.header.Write(&hb)
+	hb.WriteString("\r\n")
+	if !r.streamOK(r.c.Write(hb.Bytes())) {
+		return
+	}
+	r.streaming = true
+	if chunked {
+		r.cw = httputil.NewChunkedWriter(r.c)
+	}
+	if buffered := r.body.Bytes(); len(buffered) > 0 {
+		r.writeBody(buffered)
+	}
+	r.body = bytes.Buffer{}
+}
+
+// bodyAllowed reports whether a response with status may have a body.
+func bodyAllowed(status int) bool {
+	return status >= 200 && status != http.StatusNoContent && status != http.StatusNotModified
+}
 
 func (r *responseWriter) response() *http.Response {
 	if r.status == 0 {
