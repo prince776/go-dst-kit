@@ -298,9 +298,21 @@ func main() {
 	realFS := flag.String("real-fs", "", "files whose os file I/O is left as is, by base name pattern: 'peersjson.go,*_test.go'")
 	worldParamFlag := flag.String("world-param", "", "functions given the World as a new first parameter, w, with every call passing the World at hand: 'Func,Type.Method'")
 	worldFieldFlag := flag.String("world-field", "", "config types whose field holds the World: a function given one takes its World from the field (dst.Or: the World the code runs on when nil); the field is added if missing: 'Config.World'")
+	hostsFlag := flag.Bool("hosts", false, "only rename stage 2's deprecated dsttest names, by type: h.Machine to h.Host, h.Machines to h.Hosts, dsttest.Machine and MachineOption to Host and HostOption (packages and their tests)")
 	faultsFlag := flag.Bool("faults", false, "only move the packages' tests from dsttest's Faults struct and Swarm to package fault's Mix, the timeline and Harness.On/Rate/Settings (run on code written for the old API; directories, or dir/...)")
 	goschedFlag := flag.String("gosched", "", "functions whose runtime.Gosched is a turn for others in a loop that makes its own progress, kept as w.Gosched (elsewhere it becomes w.Yield): 'Type.Method,Func'")
 	flag.Parse()
+	if *hostsFlag {
+		changed, err := migrateHosts(flag.Args(), *dryRun)
+		for _, f := range changed {
+			fmt.Fprintln(os.Stderr, "renamed in", f)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dstmigrate:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *faultsFlag {
 		migrateFaults(flag.Args(), *dryRun)
 		return
