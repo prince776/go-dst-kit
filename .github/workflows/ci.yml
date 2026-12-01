@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [dstgrpc, dstlint, examples]
+        module: [dstgrpc, dstlint, examples, contrib]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

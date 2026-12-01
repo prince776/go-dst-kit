@@ -13,8 +13,8 @@
 //     isn't the World's, and calling Done on a simulated context from it
 //     fails the run outright (an EscapeError).
 //
-// The World's ways: a limiter on w.Sleep, a backoff on w.Sleep, and
-// dst.AfterDone. A real wait shorter than the watcher's StallWarn (250ms)
+// The World's ways: a limiter on w.Sleep (contrib/rate is x/time/rate
+// on the World's clock), a backoff on w.Sleep, and dst.AfterDone. A real wait shorter than the watcher's StallWarn (250ms)
 // slips under it; dstlint flags those statically.
 //
 // Verified:
@@ -86,8 +86,8 @@ func (c *Client) wait(ctx context.Context) error {
 	if c.bugs.RealRateLimiter {
 		return c.real.Wait(ctx) // a real timer: an escape
 	}
-	if now := c.w.Now(); now.Before(c.next) {
-		c.w.Sleep(c.next.Sub(now))
+	if d := c.w.Until(c.next); d > 0 {
+		c.w.Sleep(d)
 	}
 	c.next = c.w.Now().Add(Interval)
 	return ctx.Err()

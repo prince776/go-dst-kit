@@ -60,3 +60,14 @@ func TestPooledWorldValue(t *testing.T) {
 func TestNowSub(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "nowsub")
 }
+
+// Verifies: [flags-ctx-watcher], [flags-real-clock-methods]
+// Fails if: a go statement capturing a context, or a Done channel taken
+// before it, or passing a context, isn't reported with the cancel-watcher
+// fix (even excused with //dst:ok); an excused goroutine waiting on no
+// context is reported; a plain go statement gets the cancel-watcher
+// message; or x/time/rate's real-clock methods aren't reported while
+// the time-taking forms are.
+func TestCtxWatcherAndRealClockMethods(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "ctxwatch")
+}

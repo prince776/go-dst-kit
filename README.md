@@ -104,6 +104,14 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now()
 - [Writing a simulation test](docs/writing-a-test.md): the harness,
   phases, turning an end-to-end test into a simulation test, histories,
   faults in your own fakes, replaying a failure.
+- [Your own devices](docs/custom-devices.md): named devices (an HSM, a
+  second disk), their fakes, the lifecycle, wrappers.
+- [Your own faults](docs/custom-faults.md): declaring a fault on your
+  devices, choosers, undo, overlapping injections.
+- [Services you don't run](docs/services.md): service hosts reached by
+  dst.Call across the network, outages and cuts, idempotency.
+- [Escapes](docs/escapes.md): what the run fails on, what it warns of,
+  -dst.strict, and dstlint's net.
 - [Fault model](docs/fault-model.md): exactly what is simulated, and what
   isn't.
 - [Guided exploration](docs/guided-exploration.md): when forking from rare

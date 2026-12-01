@@ -61,6 +61,18 @@
 //     the path clears or ctx ends; another host's calls cross on their
 //     own paths. Host and process faults don't choose service hosts;
 //     service.outage does.
+//   - [killed-defers-dont-write] A process killed (or its host powered
+//     off) runs none of its deferred functions mid-run: a deferred write
+//     and sync is never on disk for its restart, or for a Final check.
+//     (They run at the end-of-run Shutdown, after the Final checks.)
+//   - [kill-mid-io] A process killed while blocked in a disk call (a
+//     stalled disk) never completes it: nothing of that call is on the
+//     disk afterwards, when the stall ends.
+//   - [old-incarnation-never-runs] After a kill or a power loss and a
+//     restart, no goroutine of the old incarnation runs again, whatever
+//     it was parked on (a channel, a Cond, a timer, a context): a value
+//     sent on a channel it was receiving from goes to the new
+//     incarnation's receiver, not to the dead one.
 //   - [overlap-refused] Two injections on one target never undo each
 //     other: an action on a target already in its state refuses (a link
 //     already cut, by link.cut or link.cut-one-way or the test; a host
