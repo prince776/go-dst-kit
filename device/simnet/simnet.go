@@ -14,12 +14,15 @@
 //     answers their next packet with a reset.
 //   - A killed process's host stays up, and its kernel closes the
 //     process's sockets: what was written is still delivered, then a FIN
-//     (peers read EOF at once); data sent to it afterwards draws a reset;
+//     (peers read EOF at once), or a reset where it left input unread;
+//     data sent to it afterwards draws a reset;
 //     dials to its ports are refused until it listens again.
 //   - Data sent to a closed connection is answered with a reset, which
 //     arrives after anything sent before it and discards what the
-//     receiver hasn't read yet (so closing with unread input can destroy
-//     a response in flight, as RFC 7230 §6.6 warns).
+//     receiver hasn't read yet; closing a connection (or a kill closing
+//     it) with input still unread sends that reset at once, instead of a
+//     FIN, as Linux does (so closing with unread input can destroy a
+//     response in flight, as RFC 7230 §6.6 warns).
 //   - Dialing an address with no listener is refused; dialing across a
 //     partition waits for Heal or the deadline.
 //   - link.reset resets connections at random, as middleboxes and kernels do.
@@ -62,11 +65,17 @@
 //     it; what the host wrote on an uncut link before the loss still
 //     arrives.
 //   - [kill-closes-sockets] A killed process's peers read what it wrote,
-//     then EOF, at once; their next write is reset; dials to it are
+//     then EOF (a reset where it left input unread: [close-unread-resets]),
+//     at once; their next write is reset; dials to it are
 //     refused. Peers of a powered-off machine meanwhile see silence. A
 //     dial its process didn't live to see connect never connects.
 //   - [reset-discards-unread] Data sent to a closed connection resets it,
 //     and the reset discards what the other end hasn't read.
+//   - [close-unread-resets] Closing a connection with input unread (by
+//     Close, or by the kill of its process) resets it instead of sending
+//     a FIN: the peer reads what was written before, unless the reset
+//     overtakes it unread, then ECONNRESET, never EOF; a close with
+//     nothing unread sends a FIN.
 //   - [ip-hosts] A machine named by an IP literal in canonical form has
 //     *net.TCPAddr addresses (listener, both ends of a connection) and
 //     *net.UDPAddr ones (a socket's local address, a datagram's source, a
@@ -249,9 +258,7 @@ func (n *Network) ProcessGone(p string) {
 	for _, pp := range n.pipes {
 		if e := pp.from; e.owner == p && e.inc == e.h.m.Boots() && !e.closed {
 			e.closed = true
-			if e.err == nil {
-				e.out.push(segment{fin: true})
-			}
+			e.shut()
 			e.w.Broadcast()
 		}
 	}
@@ -921,11 +928,27 @@ func (e *endpoint) Close() error {
 		return e.opErr("close", net.ErrClosed)
 	}
 	e.closed = true
-	if e.err == nil {
-		e.out.push(segment{fin: true})
-	}
+	e.shut()
 	e.w.Broadcast()
 	return nil
+}
+
+// shut is the kernel's close of a socket (a Close, or the process's
+// death): a FIN behind what was written; but with input the process
+// never read, a reset instead, as Linux sends ([close-unread-resets]):
+// what was written still goes first, and the reset discards what the
+// peer hasn't read yet.
+func (e *endpoint) shut() {
+	if e.err != nil {
+		return
+	}
+	if len(e.buf) > 0 {
+		e.buf = nil
+		e.err = syscall.ECONNRESET
+		e.out.push(segment{rst: true})
+		return
+	}
+	e.out.push(segment{fin: true})
 }
 
 func (e *endpoint) LocalAddr() net.Addr  { return e.local.tcp() }
