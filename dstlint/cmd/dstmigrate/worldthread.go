@@ -490,6 +490,10 @@ func (m *migrator) trySelect(c *astutil.Cursor, s *ast.SelectStmt) bool {
 	at := s.Select
 	var cond ast.Expr
 	var init ast.Stmt
+	// The if's init declares the case's variables and a flag: names the
+	// bodies use from outside must not be shadowed by them
+	// ([try-select-keeps-names]).
+	got := freshName("got", comm.Body, def.Body, comm.Comm)
 	switch x := comm.Comm.(type) {
 	case *ast.SendStmt:
 		if !m.isChan(x.Chan) {
@@ -505,21 +509,28 @@ func (m *migrator) trySelect(c *astutil.Cursor, s *ast.SelectStmt) bool {
 		moveTo(x, at)
 		cond = placedCall(u.X, "TryRecv", at)
 		if len(comm.Body) > 0 || len(def.Body) > 0 {
-			init = &ast.AssignStmt{Lhs: []ast.Expr{placedIdent("_", at), placedIdent("_", at), placedIdent("got", at)}, Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{cond}}
-			cond = placedIdent("got", at)
+			init = &ast.AssignStmt{Lhs: []ast.Expr{placedIdent("_", at), placedIdent("_", at), placedIdent(got, at)}, Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{cond}}
+			cond = placedIdent(got, at)
 		}
 	case *ast.AssignStmt:
 		u, ok := x.Rhs[0].(*ast.UnaryExpr)
 		if x.Tok != token.DEFINE || !ok || !m.isChan(u.X) || m.ctxDone(u.X) != "" {
 			return false
 		}
+		// The else would see the case's variables where the default saw
+		// the outer ones of the same names.
+		for _, l := range x.Lhs {
+			if id, ok := l.(*ast.Ident); ok && id.Name != "_" && usesName(def.Body, id.Name) {
+				return false
+			}
+		}
 		moveTo(x, at)
 		lhs := append([]ast.Expr{}, x.Lhs...)
 		if len(lhs) == 1 {
 			lhs = append(lhs, placedIdent("_", at))
 		}
-		init = &ast.AssignStmt{Lhs: append(lhs, placedIdent("got", at)), Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{placedCall(u.X, "TryRecv", at)}}
-		cond = placedIdent("got", at)
+		init = &ast.AssignStmt{Lhs: append(lhs, placedIdent(got, at)), Tok: token.DEFINE, TokPos: at, Rhs: []ast.Expr{placedCall(u.X, "TryRecv", at)}}
+		cond = placedIdent(got, at)
 	default:
 		return false
 	}
@@ -544,6 +555,42 @@ func (m *migrator) trySelect(c *astutil.Cursor, s *ast.SelectStmt) bool {
 	m.replace(c, ifs)
 	m.changes++
 	return true
+}
+
+// freshName is base, or base with a number, whichever no identifier in
+// nodes is named: a name the if's init can declare without hiding one the
+// select's bodies (or its case) refer to.
+func freshName(base string, body, def []ast.Stmt, comm ast.Node) string {
+	for i := 0; ; i++ {
+		name := base
+		if i > 0 {
+			name = base + strconv.Itoa(i)
+		}
+		if !usesName(body, name) && !usesName(def, name) && !nodeUsesName(comm, name) {
+			return name
+		}
+	}
+}
+
+// usesName reports whether an identifier in stmts is named name.
+func usesName(stmts []ast.Stmt, name string) bool {
+	for _, st := range stmts {
+		if nodeUsesName(st, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeUsesName(n ast.Node, name string) bool {
+	found := false
+	ast.Inspect(n, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == name {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // moveTo puts every position in n at at: the moved case's expressions,

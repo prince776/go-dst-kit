@@ -1,0 +1,13 @@
+package p
+
+import (
+	. "time"
+)
+
+// wait sleeps through a dot import: its names aren't qualified.
+func wait() Time {
+	Sleep(Millisecond)
+	return Now()
+}
+
+var _ *dst.World

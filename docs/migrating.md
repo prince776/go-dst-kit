@@ -100,7 +100,7 @@ and why no World reaches it.
 | `context.WithCancelCause`, `WithTimeoutCause`, `WithDeadlineCause` | `dst.WithCancelCause(w, ctx)`, ... | `context.Cause` works on them as on std's |
 | `context.AfterFunc` | `dst.AfterDone(ctx, f)` | f runs in its own goroutine, as with context.AfterFunc |
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has made progress or time has advanced; a spin no one can end is a deadlock |
-| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point: the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched (the safe default for spins); switch these with `-gosched`. The wrong choice shows as simulated time jumping to the next timer, and as a liveness hang when that timer is the end of the run. Rule: if the loop's exit condition depends on another goroutine, it is a spin (Yield); if the loop ends by its own work, Gosched |
+| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point: the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched (the safe default for spins) and reports each; switch these with `-gosched`. The wrong choice shows as simulated time jumping to the next timer, and as a liveness hang when that timer is the end of the run. Rule: if the loop's exit condition depends on another goroutine, it is a spin (Yield); if the loop ends by its own work, Gosched |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | the runtime's in the real World; in a simulation the seed's draw (1, 2, 4 or 8; NumCPU at least that), so shard counts and pool sizes are explored. `runtime.GOMAXPROCS(n)` that sets the count stays as it is: a hint a simulation ignores |
 | `math/rand/v2` (`rand.N`) | `w.Rand()`, same names (`dst.N(w.Rand(), n)`) | seeded per machine in simulation |
 | `math/rand` (v1) | `w.MathRand()`, same names | math/rand itself in the real World: `Seed` and the GODEBUGs keep their meaning |
@@ -316,7 +316,9 @@ The other flags:
 - A select of one send or receive and a `default` needs no World: it
   becomes `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got :=
   ch.TryRecv(); got { ... } else { ... }`), unless a `break` in it would
-  change meaning. (A `dst.Select` draws from the seed's randomness and
+  change meaning or the default uses a name the case declares (it is a
+  `dst.Select` then). The flag is `got`, or `got1`, ..., whichever the
+  bodies don't use. (A `dst.Select` draws from the seed's randomness and
   TrySend doesn't, so this, like any change to the tool's output,
   shifts what a seed does.)
 
@@ -332,8 +334,19 @@ find them again with a sweep.
   `Func`) whose `runtime.Gosched` is a turn for others in a loop that
   makes its own progress: they keep `w.Gosched()`. Every other Gosched
   becomes `w.Yield()`, the safe choice for a spin that waits for another
-  goroutine (see the table above). A name that matches no function is
-  reported.
+  goroutine (see the table above), and is reported so you can check it.
+  A name that matches no function is reported.
+- Channels another package hands out stay raw channels: a variable set
+  from one (`done := ctx.Done()`), and one handed to a function taking a
+  raw channel (`signal.Notify(c, ...)`: use `dst.NotifyContext`), keep
+  their type and `make`, and are reported. A select case on one receives
+  from `dst.RecvOnly(ch)`, which waits on it in the real World only. A
+  statement `<-ctx.Done()` becomes `dst.Done(ctx).Recv()`.
+- A receive used as a value (`1 + <-ch`, `x += <-ch`) becomes
+  `dstRecv(ch)`, a helper written to `dst_recv.go` (`dst_recv_x_test.go`
+  for an external test package).
+- A dot import of a package the tool rewrites (`. "time"`) is reported:
+  import it by name first, or its names stay as they are.
 - `-n` prints the rewritten files instead of writing them.
 
 ## Tests written for the old fault API
