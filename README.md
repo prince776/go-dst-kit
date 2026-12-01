@@ -234,12 +234,15 @@ both Worlds to keep them honest.
 - **Overhead in production** is std plus one branch: each primitive is
   its std counterpart behind one inlined flag check, allocating what std
   does (uncontended Mutex, RWMutex, WaitGroup and Once within noise of
-  sync's; a channel round trip about 295ns against 266ns raw). The
+  sync's; a channel round trip about 268ns against 247ns raw). The
   exceptions are measured and tested: a Timer or Ticker is one small
-  allocation more, Cond.Signal one call frame more (about 2ns), and
-  `dst.Select` uses reflection (about 250ns against 54ns native), where
-  `dst.Select2` and `dst.Select3` are native (about 61ns; a callback
-  that captures variables costs one allocation).
+  allocation more, Cond.Signal and `dst.Call` one call frame more (about
+  1.3ns), and `dst.Select` uses reflection (about 290ns against 53ns
+  native), where `dst.Select2` and `dst.Select3` are native (about 61ns;
+  a callback that captures variables costs one allocation). Every number,
+  with the machine, the Go release and how to rerun it, is in
+  [docs/perf.md](docs/perf.md); `scripts/perf.sh -ref` fails if a
+  release makes the real World slower.
 
 ## Status
 
