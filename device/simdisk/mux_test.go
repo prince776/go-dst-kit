@@ -6,7 +6,10 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"path"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -194,4 +197,92 @@ func TestMountsDrawApart(t *testing.T) {
 		t.Fatal("the two disks lost their unsynced writes alike in all 60 seeds: they share their draws")
 	}
 	t.Logf("the disks' crash outcomes differed in %d of 60 seeds", differ)
+}
+
+// Verifies: [mount-dir-checked]
+// Fails if: a mount at a directory the processes can't name (absolute,
+// the tree itself, empty, or escaping it) is accepted, or the panic
+// doesn't name it (as given, or cleaned); or (against a check that refuses everything) a mount
+// at "wal", "./data/" or "a/wal" isn't accepted, or a name under it
+// doesn't reach the mounted disk.
+func TestMountDirChecked(t *testing.T) {
+	for _, dir := range []string{"/wal", "/", ".", "", "..", "../x", "a/../../x"} {
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Errorf("a mount at %q was accepted", dir)
+				} else if msg := fmt.Sprint(r); !strings.Contains(msg, strconv.Quote(dir)) && !strings.Contains(msg, strconv.Quote(path.Clean(dir))) {
+					t.Errorf("a mount at %q: panic %q doesn't name it", dir, r)
+				}
+			}()
+			sim := simworld.New(simworld.Options{Seed: 1})
+			sim.AddMachine("disk", simworld.MachineOptions{Mounts: map[string]simdisk.Options{dir: {}}})
+		}()
+	}
+	for _, dir := range []string{"wal", "./data/", "a/wal"} {
+		sim := simworld.New(simworld.Options{Seed: 1})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{Mounts: map[string]simdisk.Options{dir: {}}})
+		var mounted []string
+		res := sim.Run(func(w *dst.World) {
+			name := path.Join(dir, "x")
+			f, err := disk.World.FS().OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+			if err != nil {
+				t.Errorf("mount at %q: create %s: %v", dir, name, err)
+				return
+			}
+			mounted = disk.SimDisk(1).OpenFiles()
+			f.Close()
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		if len(mounted) != 1 {
+			t.Errorf("mount at %q: the mounted disk has %v open, want the file under it", dir, mounted)
+		}
+	}
+}
+
+// Verifies: [mount-ancestor-busy]
+// Fails if: renaming a directory that holds a mount point (or renaming
+// onto one) succeeds, or fails otherwise than EBUSY as an *os.LinkError,
+// or changes anything (the mount stays reachable at its directory); or
+// (against a Rename that refuses everything) a directory holding no mount
+// can't be renamed.
+func TestMountAncestorBusy(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Mounts: map[string]simdisk.Options{"a/wal": {}}})
+	res := sim.Run(func(w *dst.World) {
+		fsys := disk.World.FS()
+		if err := fsys.MkdirAll("c/d", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var le *os.LinkError
+		for _, rn := range [][2]string{{"a", "b"}, {"c", "a"}, {".", "z"}} {
+			err := fsys.Rename(rn[0], rn[1])
+			if !errors.As(err, &le) || !errors.Is(err, syscall.EBUSY) {
+				t.Errorf("rename %s -> %s: %v, want EBUSY", rn[0], rn[1], err)
+			}
+		}
+		if _, err := fsys.Stat("a/wal"); err != nil {
+			t.Errorf("a/wal after the refused renames: %v", err)
+		}
+		if _, err := fsys.Stat("b"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("b after a refused rename: %v", err)
+		}
+		f, err := fsys.OpenFile("a/wal/x", os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if err := fsys.Rename("c", "e"); err != nil {
+			t.Errorf("renaming a directory holding no mount: %v", err)
+		}
+		if _, err := disk.SimDisk(1).Stat("a/wal/x"); err != nil {
+			t.Errorf("a/wal/x isn't on the mounted disk: %v", err)
+		}
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
 }
