@@ -84,19 +84,38 @@ func TestForeignCtxFails(t *testing.T) {
 	if kept == nil || kept.Err() == nil {
 		t.Errorf("after the run, the test reads the context: %v", kept)
 	}
+	// A foreign goroutine reading that finished run's context while
+	// another simulation runs (a sweep's parallel seeds): not an escape
+	// of the running one, and it goes on.
+	returned := false
+	err = escapeRun(func(h *Harness) {
+		h.Host("a", func(w *dst.World) {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = kept.Err()
+				returned = true
+			}()
+			<-done
+		})
+	})
+	if err != nil || !returned {
+		t.Errorf("a finished run's context read during another run: %v, the reader returned: %v", err, returned)
+	}
 }
 
 // Verifies: [after-kill-fails]
 // Fails if: a file, a connection or a listener of a process that died
 // (killed, or its host powered off) is used, through Go memory the real
 // process couldn't share, and the run doesn't fail with an EscapeError
-// naming it; or a killed process's own deferred Close at the run's end,
+// naming it (a UDP socket too); or a killed process's own deferred Close at the run's end,
 // or a handle the program closed itself, fails it.
 func TestAfterKillFails(t *testing.T) {
 	type stash struct {
 		f    dst.File
 		c    net.Conn
 		l    net.Listener
+		u    net.PacketConn
 		boot int
 	}
 	listen := func(w *dst.World, addr string) {
@@ -122,6 +141,10 @@ func TestAfterKillFails(t *testing.T) {
 		{"a connection after a kill", "a socket of a/side, used after", func(s *stash) error { _, err := s.c.Write([]byte("x")); return err }, false},
 		{"a connection after a power loss", "a socket of a, used after", func(s *stash) error { _, err := s.c.Write([]byte("x")); return err }, true},
 		{"a listener after a kill", "a socket of a/side, used after", func(s *stash) error { return s.l.Close() }, false},
+		{"a UDP socket after a power loss", "a socket of a, used after", func(s *stash) error {
+			_, err := s.u.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 3})
+			return err
+		}, true},
 	} {
 		err := escapeRun(func(h *Harness) {
 			h.Host("b", func(w *dst.World) { listen(w, "b:1") })
@@ -130,6 +153,7 @@ func TestAfterKillFails(t *testing.T) {
 				s.f, _ = w.FS().OpenFile("data", os.O_CREATE|os.O_RDWR, 0o644)
 				s.c, _ = w.Net().Dial("tcp", "b:1")
 				s.l, _ = w.Net().Listen("tcp", ":2")
+				s.u, _ = w.Net().ListenPacket("udp", ":3")
 			}
 			var a *Host
 			a = h.Host("a", func(w *dst.World) {

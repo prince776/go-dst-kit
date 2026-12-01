@@ -122,37 +122,48 @@ func TestBusyIsNotEscape(t *testing.T) {
 }
 
 // Verifies: [stall-warns-blocked]
-// Fails if: with two simulations running at once, the stall of one is
-// put on the other (the watcher finds a run's goroutines by its label),
-// or the watchdog's failure doesn't say what the goroutine is blocked in.
+// Fails if: with three simulations stalled at once, each in a different
+// wait, one is warned of another's (the watcher finds a run's goroutines
+// by its label); or the watchdog's failure doesn't say what the
+// goroutine is blocked in.
 func TestStallFindsItsOwnRun(t *testing.T) {
-	var wg sync.WaitGroup
-	var a, b simworld.Result
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		a = simworld.Run(stallOpts(false), func(w *dst.World) { w.Sleep(time.Millisecond); time.Sleep(stallFor) })
-	}()
-	go func() {
-		defer wg.Done()
-		o := stallOpts(false)
-		o.Watchdog = 600 * time.Millisecond
-		b = simworld.Run(o, func(w *dst.World) {
-			for end := time.Now().Add(stallFor); time.Now().Before(end); {
-				w.Sleep(time.Millisecond) // busy with World operations: no stall
-			}
-			ch := make(chan int)
-			<-ch // the watchdog ends it
-		})
-	}()
-	wg.Wait()
-	if len(a.Warnings) != 1 || a.Warnings[0].What != "time.Sleep" {
-		t.Errorf("the sleeping run: %+v", a.Warnings)
+	waits := map[string]func(){
+		"time.Sleep":   func() { time.Sleep(stallFor) },
+		"chan receive": func() { ch := make(chan int); go func() { time.Sleep(stallFor); ch <- 1 }(); <-ch },
+		"lock or WaitGroup": func() {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() { time.Sleep(stallFor); wg.Done() }()
+			wg.Wait()
+		},
 	}
-	if len(b.Warnings) != 1 || b.Warnings[0].What != "chan receive" {
-		t.Errorf("the other run: %+v; want only its own chan receive", b.Warnings)
+	var mu sync.Mutex
+	got := map[string][]sched.Warning{}
+	var all sync.WaitGroup
+	for what, wait := range waits {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			r := simworld.Run(stallOpts(false), func(w *dst.World) { w.Sleep(time.Millisecond); wait() })
+			mu.Lock()
+			got[what] = r.Warnings
+			mu.Unlock()
+		}()
 	}
-	if b.Err == nil || !strings.Contains(b.Err.Error(), "blocked outside the World, in chan receive at") {
-		t.Errorf("the watchdog: %v", b.Err)
+	all.Wait()
+	for what, ws := range got {
+		if len(ws) != 1 || ws[0].What != what {
+			t.Errorf("the run waiting in %s was warned of %+v", what, ws)
+		}
+	}
+	o := stallOpts(false)
+	o.Watchdog = 600 * time.Millisecond
+	r := simworld.Run(o, func(w *dst.World) {
+		w.Sleep(time.Millisecond)
+		ch := make(chan int)
+		<-ch // the watchdog ends it
+	})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "blocked outside the World, in chan receive at") {
+		t.Errorf("the watchdog: %v", r.Err)
 	}
 }
