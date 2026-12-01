@@ -568,3 +568,18 @@ long walls were contention.
 Watch list for stage 3: memberlist suspect-self warned at both stages
 (154 -> 137/200 at stage 1, p=0.036; 153 -> 134/198 at stage 2, p=0.021):
 a possible small real drop; look at it in stage 3's check, not chased now.
+
+## Stage 3 (go-dst-kit e823b61; same refs as stage 2; lean, one slot, no raft-compact; results/stage3/compare.txt)
+
+| adopter | rate cells | flags | warns | all plants summed, baseline -> stage 3 |
+|---|---|---|---|---|
+| examples | 28 | 0 | 1 | 27501 -> 27459 / 84000, p=0.42 |
+| raft | 29 | 0 | 0 | 3394 -> 3421 / 28971, p=0.64 (369 excluded) |
+| memberlist | 36 (all) | 0 | 1 | 2255 -> 2200 / 7130, p=0.16 (5, 26 excluded) |
+| pebble corrupt cell | 1 | 0 | 0 | 25 -> 23 / 1492, p=0.44 |
+
+Examples, raft and the diagnostic are identical to stage 2's, seed for seed.
+memberlist's no-bug cell fails seeds 5 and 26 as at stage 2 (excluded).
+suspect-self (watch list): 153 -> 134/198, p=0.021, the same as stage 2;
+stages 2 and 3 run the same seeds identically, so this is one observation,
+not two: stage 1's 154 -> 137/200 is the other.

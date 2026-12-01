@@ -1,0 +1,41 @@
+regression	examples.TestAmbiguityBugsNeedFaultPoints			pass		
+regression	examples.TestClockBugsNeedSkew			pass		
+regression	examples.TestCommitOnShutdownNeedsTerminate			pass		
+regression	examples.TestConsumer			pass		
+regression	examples.TestEscapes			pass		
+regression	examples.TestExactlyOnce			pass		
+regression	examples.TestFSContract			pass		
+regression	examples.TestGCounter			pass		
+regression	examples.TestHSM			pass		
+regression	examples.TestHeartbeat			pass		
+regression	examples.TestHonoursFaults			pass		
+regression	examples.TestLease			pass		
+regression	examples.TestLeaseClockSteps			pass		
+regression	examples.TestMap			pass		
+regression	examples.TestMarksSteer			pass		
+regression	examples.TestObjstore			pass		
+regression	examples.TestPayments			pass		
+regression	examples.TestPlantedBugs			pass		
+regression	examples.TestPlantedCancelWatcher			pass		
+regression	examples.TestPlantedCommitOnShutdown			pass		
+regression	examples.TestPlantedRealBackoff			pass		
+regression	examples.TestPlantedRealRateLimiter			pass		
+regression	examples.TestPlantedRetryWithoutKey			pass		
+regression	examples.TestPlantedReuseSession			pass		
+regression	examples.TestPlantedSessionsOutliveProxy			pass		
+regression	examples.TestReal			pass		
+regression	examples.TestRealFilesystem			pass		
+regression	examples.TestRetryWithoutKeyNeedsCuts			pass		
+regression	examples.TestReuseSessionNeedsCrashes			pass		
+regression	examples.TestSessionsOutliveProxyNeedsKills			pass		
+regression	examples.TestSidecar			pass		
+regression	examples.TestSyncedSurvives			pass		
+regression	examples.TestTwoPhase			pass		
+regression	examples.TestWAL			pass		
+regression	examples.TestWALDiskErrors			pass		
+regression	examples.TestWallClockLeaseNeedsSteps			pass		
+regression	examples.TestWrappedWalStalls			pass		
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1:21	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			1001:18	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			2001:40	
+guided	examples.blobfs.SwallowUploadError(TestMarksSteer)	400			3001:153	

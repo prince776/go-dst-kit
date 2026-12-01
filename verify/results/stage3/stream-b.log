@@ -1,0 +1,29 @@
+13:35:02 job examples: /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/examples.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants regress
+13:35:02 examples/wal: NoFsync,NoDirSync,NoTruncateTornTail,ChecksumDataOnly,NoRepairAfterError (3000 seeds each, and the baseline)
+13:35:18 examples/dedupe: InMemorySeen,SeparateSeenFile (3000 seeds each, and the baseline)
+13:35:25 examples/gcounter: MergeSum,NoFsyncBeforeRename (3000 seeds each, and the baseline)
+13:38:10 examples/twophase: DecideAlone,SendBeforeLog,NoPrepareLog (3000 seeds each, and the baseline)
+13:38:50 examples/heartbeat: NoSeq,NoIncarnation,LearnsMembers (3000 seeds each, and the baseline)
+13:39:41 examples/objstore: BlindRetry,TimeoutAsFailure,NoConditional (3000 seeds each, and the baseline)
+13:42:09 examples/lease: ClockFromReply,NoStepDown,ServerForgets,NoDriftMargin,AbsoluteExpiry,NoFencing (3000 seeds each, and the baseline)
+13:43:55 examples/workerpool: AddInWorker,ReturnOnError,CloseEarly (3000 seeds each, and the baseline)
+13:44:10 examples/blobfs: SwallowUploadError (3000 seeds each, and the baseline)
+13:44:16 examples: the whole suite
+13:44:54 examples:       78 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/examples/summary.tsv
+13:44:54 job examples took 592s
+13:44:54 job memberlist-1: env CHUNK=1/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+13:44:55 memberlist cells (1/4): none,pushpull-skips-new,late-silent-suspicion,suspicion-early,pushpull-no-userstate,ack-any-seq,fallback-never,fix-off:fix-node-state,fix-off:fix-retry-self-inc, 200 seeds each
+14:06:23 memberlist: 10 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/memberlist/summary.tsv
+14:06:23 job memberlist-1 took 1289s
+14:06:23 job memberlist-2: env CHUNK=2/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+14:06:43 memberlist cells (2/4): alive-equal-inc,dead-as-left,merge-ignores-dead-self,false-deaths,leave-stale-inc,join-counts-failures,alive-delegate-ignored,fix-off:fix-merge-refusal,fix-off:fix-user-msg-target, 200 seeds each
+14:34:36 memberlist: 19 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/memberlist/summary.tsv
+14:34:36 job memberlist-2 took 1693s
+14:34:36 job memberlist-3: env CHUNK=3/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+14:34:36 memberlist cells (3/4): suspect-self,confirm-stops-timer,meta-truncated,join-on-suspect,update-stale-inc,merge-ignores-refusal,keyring-keeps-removed,fix-off:fix-fallback-deadline,fix-off:fix-meta-fits-packet, 200 seeds each
+14:52:19 memberlist: 28 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/memberlist/summary.tsv
+14:52:19 job memberlist-3 took 1063s
+14:52:19 job memberlist-4: env CHUNK=4/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+14:52:19 memberlist cells (4/4): refute-no-bump,pushpull-revives-dead,reclaim-ignores-state,merge-bumps-inc,reliable-acks-undelivered,pushpull-handler-leaks,fix-off:fix-random-seq,fix-off:fix-join-after-leave,fix-off:fix-join-in-flight, 200 seeds each
+16:04:11 memberlist: 37 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/memberlist/summary.tsv
+16:04:11 job memberlist-4 took 4312s

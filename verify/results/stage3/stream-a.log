@@ -1,0 +1,20 @@
+    zz_verify_gray_test.go:81: GRAY wrote 1000 rows
+ok  	github.com/hashicorp/raft	27.733s
+16:20:27 job raft-1: env CHUNK=1/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+16:20:27 dstbench raft.dstbench.json -seeds 1000 
+17:04:44 raft: 9 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/raft/summary.tsv
+17:04:44 job raft-1 took 2657s
+17:04:44 job raft-2: env CHUNK=2/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+17:04:45 dstbench raft.dstbench.json -seeds 1000 
+17:10:06 raft: 17 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/raft/summary.tsv
+17:10:06 job raft-2 took 322s
+17:10:06 job raft-3: env CHUNK=3/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+17:10:07 dstbench raft.dstbench.json -seeds 1000 
+17:19:58 raft: 24 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/raft/summary.tsv
+17:19:58 job raft-3 took 592s
+17:19:58 job raft-4: env CHUNK=4/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh e823b619cd6a5b6669b275e381ffdaa841497e42 stage3 plants
+17:19:58 dstbench raft.dstbench.json -seeds 1000 
+17:23:02 raft: 30 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3/raft/summary.tsv
+17:23:02 job raft-4 took 184s
+17:23:02 sweep pebble.wal-ignore-sync-offset@TestDSTW1Corrupt: TestDSTW1Corrupt, 1500 seeds from 1
+17:26:50 pebble: 1 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage3-pebble/pebble/summary.tsv

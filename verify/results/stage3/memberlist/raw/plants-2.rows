@@ -1,0 +1,9 @@
+plant	memberlist.alive-equal-inc	200	159			first=1
+plant	memberlist.dead-as-left	200	35			first=5
+plant	memberlist.merge-ignores-dead-self	200	3			first=5
+plant	memberlist.false-deaths	200	43			first=5
+plant	memberlist.leave-stale-inc	200	87			first=1
+plant	memberlist.join-counts-failures	200	24			first=5
+plant	memberlist.alive-delegate-ignored	200	32			first=5
+plant	memberlist.fix-off:fix-merge-refusal	200	22			first=14
+plant	memberlist.fix-off:fix-user-msg-target	200	4			first=5

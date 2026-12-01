@@ -1,0 +1,6 @@
+go 1.25.0
+
+use (
+	/private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/wt/raft-718a4a4a82bc
+	/private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/wt/kit-e823b619cd6a
+)

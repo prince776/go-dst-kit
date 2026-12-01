@@ -1,0 +1,1529 @@
+none	UpdateNode succeeded	1	1	13
+none	a TCP fallback ping started	1	1	346
+none	a join across the alive gate succeeded	1	1	3
+none	a link blocks UDP	1	1	2
+none	a link is slow	1	1	2
+none	a lost machine detected by every process within D	1	1	1
+none	a machine has a slow disk	1	1	1
+none	a node re-tagged after refuting	1	1	3
+none	a node refuted an accusation	1	1	114
+none	a probe failed after its TCP fallback	1	1	113
+none	an AliveDelegate refused a node of the other datacenter	1	1	36
+none	cluster converged	1	1	1
+none	config: alive gate	1	1	1
+none	config: encryption enabled live	1	1	1
+none	fault: host.crash	1	1	5
+none	fault: host.lose	1	1	1
+none	fault: host.pause	1	1	5
+none	fault: host.slow	1	1	74
+none	fault: link.cut	1	1	10
+none	fault: link.udp-dup	1	1	9
+none	fault: link.udp-loss	1	1	19
+none	key rollout: enable done	1	1	1
+none	link lost a datagram	1	1	13
+none	link lost a segment	1	1	12
+none	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+none	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+none	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+none	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+none	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+none	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+none	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+none	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+none	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+none	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+none	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+none	machine crashed	1	1	1
+none	machine killed	1	1	9
+none	machine lost	1	1	1
+none	machine lost for good	1	1	1
+none	node joined at boot	1	1	13
+none	probe completed	1	1	29
+none	scenario: foreign nodes	1	1	1
+none	scenario: no agent	1	1	1
+none	seed outside the accuracy envelope	1	1	1
+none	the intruder was refused	1	1	153
+none	user state convergence not required: slow links break push-pull	1	1	1
+none	user write learned by push-pull	1	1	30
+none	user write received by gossip	1	1	56
+alive-equal-inc	UpdateNode succeeded	1	1	13
+alive-equal-inc	a TCP fallback ping started	1	1	45
+alive-equal-inc	a join across the alive gate succeeded	1	1	3
+alive-equal-inc	a link blocks UDP	1	1	2
+alive-equal-inc	a link is slow	1	1	2
+alive-equal-inc	a lost machine detected by every process within D	1	1	1
+alive-equal-inc	a machine has a slow disk	1	1	1
+alive-equal-inc	a node re-tagged after refuting	1	1	6
+alive-equal-inc	a node refuted an accusation	1	1	13
+alive-equal-inc	a probe failed after its TCP fallback	1	1	12
+alive-equal-inc	an AliveDelegate refused a node of the other datacenter	1	1	36
+alive-equal-inc	cluster converged	1	1	1
+alive-equal-inc	config: alive gate	1	1	1
+alive-equal-inc	config: encryption enabled live	1	1	1
+alive-equal-inc	fault: host.crash	1	1	5
+alive-equal-inc	fault: host.lose	1	1	1
+alive-equal-inc	fault: host.pause	1	1	5
+alive-equal-inc	fault: host.slow	1	1	74
+alive-equal-inc	fault: link.cut	1	1	10
+alive-equal-inc	fault: link.udp-dup	1	1	21
+alive-equal-inc	fault: link.udp-loss	1	1	49
+alive-equal-inc	key rollout: enable done	1	1	1
+alive-equal-inc	link lost a datagram	1	1	24
+alive-equal-inc	link lost a segment	1	1	4
+alive-equal-inc	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	6
+alive-equal-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	20
+alive-equal-inc	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	1
+alive-equal-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	37
+alive-equal-inc	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	42
+alive-equal-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	12
+alive-equal-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	8
+alive-equal-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+alive-equal-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+alive-equal-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+alive-equal-inc	machine crashed	1	1	1
+alive-equal-inc	machine killed	1	1	9
+alive-equal-inc	machine lost	1	1	1
+alive-equal-inc	machine lost for good	1	1	1
+alive-equal-inc	node joined at boot	1	1	13
+alive-equal-inc	probe completed	1	1	34
+alive-equal-inc	scenario: foreign nodes	1	1	1
+alive-equal-inc	scenario: no agent	1	1	1
+alive-equal-inc	the intruder was refused	1	1	27
+alive-equal-inc	user state convergence not required: slow links break push-pull	1	1	1
+alive-equal-inc	user write learned by push-pull	1	1	36
+alive-equal-inc	user write received by gossip	1	1	55
+suspect-self	a TCP fallback ping started	1	1	4
+suspect-self	a join across the alive gate succeeded	1	1	1
+suspect-self	a link blocks UDP	1	1	1
+suspect-self	a link is slow	1	1	1
+suspect-self	a machine has a slow disk	1	1	1
+suspect-self	a probe failed after its TCP fallback	1	1	2
+suspect-self	an AliveDelegate refused a node of the other datacenter	1	1	12
+suspect-self	config: alive gate	1	1	1
+suspect-self	config: encryption enabled live	1	1	1
+suspect-self	fault: host.slow	1	1	7
+suspect-self	fault: link.udp-dup	1	1	3
+suspect-self	fault: link.udp-loss	1	1	3
+suspect-self	link lost a datagram	1	1	3
+suspect-self	link lost a segment	1	1	1
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	2
+suspect-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+suspect-self	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	2
+suspect-self	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	1
+suspect-self	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+suspect-self	node joined at boot	1	1	4
+suspect-self	probe completed	1	1	4
+suspect-self	scenario: foreign nodes	1	1	1
+suspect-self	scenario: no agent	1	1	1
+suspect-self	user write received by gossip	1	1	3
+refute-no-bump	a TCP fallback ping started	1	1	4
+refute-no-bump	a join across the alive gate succeeded	1	1	1
+refute-no-bump	a link blocks UDP	1	1	1
+refute-no-bump	a link is slow	1	1	1
+refute-no-bump	a machine has a slow disk	1	1	1
+refute-no-bump	a node refuted an accusation	1	1	1
+refute-no-bump	a probe failed after its TCP fallback	1	1	2
+refute-no-bump	an AliveDelegate refused a node of the other datacenter	1	1	12
+refute-no-bump	config: alive gate	1	1	1
+refute-no-bump	config: encryption enabled live	1	1	1
+refute-no-bump	fault: host.slow	1	1	7
+refute-no-bump	fault: link.udp-dup	1	1	3
+refute-no-bump	fault: link.udp-loss	1	1	3
+refute-no-bump	link lost a datagram	1	1	3
+refute-no-bump	link lost a segment	1	1	1
+refute-no-bump	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	2
+refute-no-bump	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+refute-no-bump	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	2
+refute-no-bump	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	1
+refute-no-bump	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+refute-no-bump	node joined at boot	1	1	4
+refute-no-bump	probe completed	1	1	4
+refute-no-bump	scenario: foreign nodes	1	1	1
+refute-no-bump	scenario: no agent	1	1	1
+refute-no-bump	user write received by gossip	1	1	3
+pushpull-skips-new	C5 not required: isolated too long without the agent	1	1	1
+pushpull-skips-new	UpdateNode succeeded	1	1	16
+pushpull-skips-new	a join across the alive gate succeeded	1	1	2
+pushpull-skips-new	a link blocks UDP	1	1	2
+pushpull-skips-new	a link is slow	1	1	2
+pushpull-skips-new	a lost machine detected by every process within D	1	1	1
+pushpull-skips-new	a machine has a slow disk	1	1	1
+pushpull-skips-new	config: alive gate	1	1	1
+pushpull-skips-new	config: encryption enabled live	1	1	1
+pushpull-skips-new	fault: host.crash	1	1	5
+pushpull-skips-new	fault: host.lose	1	1	1
+pushpull-skips-new	fault: host.pause	1	1	5
+pushpull-skips-new	fault: host.slow	1	1	74
+pushpull-skips-new	fault: link.cut	1	1	10
+pushpull-skips-new	key rollout: enable done	1	1	1
+pushpull-skips-new	link lost a segment	1	1	3
+pushpull-skips-new	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	20
+pushpull-skips-new	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	295
+pushpull-skips-new	machine crashed	1	1	1
+pushpull-skips-new	machine killed	1	1	9
+pushpull-skips-new	machine lost	1	1	1
+pushpull-skips-new	machine lost for good	1	1	1
+pushpull-skips-new	node joined at boot	1	1	12
+pushpull-skips-new	scenario: foreign nodes	1	1	1
+pushpull-skips-new	scenario: no agent	1	1	1
+pushpull-skips-new	seed outside the accuracy envelope	1	1	1
+pushpull-skips-new	the intruder was refused	1	1	154
+pushpull-skips-new	user write learned by push-pull	1	1	36
+dead-as-left	UpdateNode succeeded	1	1	13
+dead-as-left	a TCP fallback ping started	1	1	346
+dead-as-left	a join across the alive gate succeeded	1	1	3
+dead-as-left	a link blocks UDP	1	1	2
+dead-as-left	a link is slow	1	1	2
+dead-as-left	a lost machine detected by every process within D	1	1	1
+dead-as-left	a machine has a slow disk	1	1	1
+dead-as-left	a node re-tagged after refuting	1	1	3
+dead-as-left	a node refuted an accusation	1	1	114
+dead-as-left	a probe failed after its TCP fallback	1	1	113
+dead-as-left	an AliveDelegate refused a node of the other datacenter	1	1	36
+dead-as-left	cluster converged	1	1	1
+dead-as-left	config: alive gate	1	1	1
+dead-as-left	config: encryption enabled live	1	1	1
+dead-as-left	fault: host.crash	1	1	5
+dead-as-left	fault: host.lose	1	1	1
+dead-as-left	fault: host.pause	1	1	5
+dead-as-left	fault: host.slow	1	1	74
+dead-as-left	fault: link.cut	1	1	10
+dead-as-left	fault: link.udp-dup	1	1	9
+dead-as-left	fault: link.udp-loss	1	1	19
+dead-as-left	key rollout: enable done	1	1	1
+dead-as-left	link lost a datagram	1	1	13
+dead-as-left	link lost a segment	1	1	12
+dead-as-left	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+dead-as-left	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+dead-as-left	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+dead-as-left	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+dead-as-left	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+dead-as-left	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+dead-as-left	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+dead-as-left	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+dead-as-left	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+dead-as-left	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+dead-as-left	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+dead-as-left	machine crashed	1	1	1
+dead-as-left	machine killed	1	1	9
+dead-as-left	machine lost	1	1	1
+dead-as-left	machine lost for good	1	1	1
+dead-as-left	node joined at boot	1	1	13
+dead-as-left	probe completed	1	1	29
+dead-as-left	scenario: foreign nodes	1	1	1
+dead-as-left	scenario: no agent	1	1	1
+dead-as-left	seed outside the accuracy envelope	1	1	1
+dead-as-left	the intruder was refused	1	1	153
+dead-as-left	user state convergence not required: slow links break push-pull	1	1	1
+dead-as-left	user write learned by push-pull	1	1	30
+dead-as-left	user write received by gossip	1	1	56
+confirm-stops-timer	UpdateNode succeeded	1	1	13
+confirm-stops-timer	a TCP fallback ping started	1	1	346
+confirm-stops-timer	a join across the alive gate succeeded	1	1	3
+confirm-stops-timer	a link blocks UDP	1	1	2
+confirm-stops-timer	a link is slow	1	1	2
+confirm-stops-timer	a lost machine detected by every process within D	1	1	1
+confirm-stops-timer	a machine has a slow disk	1	1	1
+confirm-stops-timer	a node re-tagged after refuting	1	1	3
+confirm-stops-timer	a node refuted an accusation	1	1	114
+confirm-stops-timer	a probe failed after its TCP fallback	1	1	113
+confirm-stops-timer	an AliveDelegate refused a node of the other datacenter	1	1	36
+confirm-stops-timer	cluster converged	1	1	1
+confirm-stops-timer	config: alive gate	1	1	1
+confirm-stops-timer	config: encryption enabled live	1	1	1
+confirm-stops-timer	fault: host.crash	1	1	5
+confirm-stops-timer	fault: host.lose	1	1	1
+confirm-stops-timer	fault: host.pause	1	1	5
+confirm-stops-timer	fault: host.slow	1	1	74
+confirm-stops-timer	fault: link.cut	1	1	10
+confirm-stops-timer	fault: link.udp-dup	1	1	9
+confirm-stops-timer	fault: link.udp-loss	1	1	19
+confirm-stops-timer	key rollout: enable done	1	1	1
+confirm-stops-timer	link lost a datagram	1	1	13
+confirm-stops-timer	link lost a segment	1	1	12
+confirm-stops-timer	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+confirm-stops-timer	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+confirm-stops-timer	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+confirm-stops-timer	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+confirm-stops-timer	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+confirm-stops-timer	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+confirm-stops-timer	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+confirm-stops-timer	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+confirm-stops-timer	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+confirm-stops-timer	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+confirm-stops-timer	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+confirm-stops-timer	machine crashed	1	1	1
+confirm-stops-timer	machine killed	1	1	9
+confirm-stops-timer	machine lost	1	1	1
+confirm-stops-timer	machine lost for good	1	1	1
+confirm-stops-timer	node joined at boot	1	1	13
+confirm-stops-timer	probe completed	1	1	29
+confirm-stops-timer	scenario: foreign nodes	1	1	1
+confirm-stops-timer	scenario: no agent	1	1	1
+confirm-stops-timer	seed outside the accuracy envelope	1	1	1
+confirm-stops-timer	the intruder was refused	1	1	153
+confirm-stops-timer	user state convergence not required: slow links break push-pull	1	1	1
+confirm-stops-timer	user write learned by push-pull	1	1	30
+confirm-stops-timer	user write received by gossip	1	1	56
+pushpull-revives-dead	UpdateNode succeeded	1	1	13
+pushpull-revives-dead	a TCP fallback ping started	1	1	346
+pushpull-revives-dead	a join across the alive gate succeeded	1	1	3
+pushpull-revives-dead	a link blocks UDP	1	1	2
+pushpull-revives-dead	a link is slow	1	1	2
+pushpull-revives-dead	a lost machine detected by every process within D	1	1	1
+pushpull-revives-dead	a machine has a slow disk	1	1	1
+pushpull-revives-dead	a node re-tagged after refuting	1	1	3
+pushpull-revives-dead	a node refuted an accusation	1	1	114
+pushpull-revives-dead	a probe failed after its TCP fallback	1	1	113
+pushpull-revives-dead	an AliveDelegate refused a node of the other datacenter	1	1	36
+pushpull-revives-dead	cluster converged	1	1	1
+pushpull-revives-dead	config: alive gate	1	1	1
+pushpull-revives-dead	config: encryption enabled live	1	1	1
+pushpull-revives-dead	fault: host.crash	1	1	5
+pushpull-revives-dead	fault: host.lose	1	1	1
+pushpull-revives-dead	fault: host.pause	1	1	5
+pushpull-revives-dead	fault: host.slow	1	1	74
+pushpull-revives-dead	fault: link.cut	1	1	10
+pushpull-revives-dead	fault: link.udp-dup	1	1	9
+pushpull-revives-dead	fault: link.udp-loss	1	1	19
+pushpull-revives-dead	key rollout: enable done	1	1	1
+pushpull-revives-dead	link lost a datagram	1	1	13
+pushpull-revives-dead	link lost a segment	1	1	12
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+pushpull-revives-dead	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+pushpull-revives-dead	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+pushpull-revives-dead	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+pushpull-revives-dead	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+pushpull-revives-dead	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+pushpull-revives-dead	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+pushpull-revives-dead	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+pushpull-revives-dead	machine crashed	1	1	1
+pushpull-revives-dead	machine killed	1	1	9
+pushpull-revives-dead	machine lost	1	1	1
+pushpull-revives-dead	machine lost for good	1	1	1
+pushpull-revives-dead	node joined at boot	1	1	13
+pushpull-revives-dead	probe completed	1	1	29
+pushpull-revives-dead	scenario: foreign nodes	1	1	1
+pushpull-revives-dead	scenario: no agent	1	1	1
+pushpull-revives-dead	seed outside the accuracy envelope	1	1	1
+pushpull-revives-dead	the intruder was refused	1	1	153
+pushpull-revives-dead	user state convergence not required: slow links break push-pull	1	1	1
+pushpull-revives-dead	user write learned by push-pull	1	1	30
+pushpull-revives-dead	user write received by gossip	1	1	56
+late-silent-suspicion	UpdateNode succeeded	1	1	17
+late-silent-suspicion	a TCP fallback ping started	1	1	342
+late-silent-suspicion	a join across the alive gate succeeded	1	1	3
+late-silent-suspicion	a link blocks UDP	1	1	2
+late-silent-suspicion	a link is slow	1	1	2
+late-silent-suspicion	a lost machine detected by every process within D	1	1	1
+late-silent-suspicion	a machine has a slow disk	1	1	1
+late-silent-suspicion	a node re-tagged after refuting	1	1	4
+late-silent-suspicion	a node refuted an accusation	1	1	116
+late-silent-suspicion	a probe failed after its TCP fallback	1	1	111
+late-silent-suspicion	an AliveDelegate refused a node of the other datacenter	1	1	32
+late-silent-suspicion	cluster converged	1	1	1
+late-silent-suspicion	config: alive gate	1	1	1
+late-silent-suspicion	config: encryption enabled live	1	1	1
+late-silent-suspicion	fault: host.crash	1	1	5
+late-silent-suspicion	fault: host.lose	1	1	1
+late-silent-suspicion	fault: host.pause	1	1	5
+late-silent-suspicion	fault: host.slow	1	1	74
+late-silent-suspicion	fault: link.cut	1	1	10
+late-silent-suspicion	fault: link.udp-dup	1	1	10
+late-silent-suspicion	fault: link.udp-loss	1	1	21
+late-silent-suspicion	key rollout: enable done	1	1	1
+late-silent-suspicion	link lost a datagram	1	1	14
+late-silent-suspicion	link lost a segment	1	1	7
+late-silent-suspicion	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	109
+late-silent-suspicion	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	117
+late-silent-suspicion	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	9
+late-silent-suspicion	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	16
+late-silent-suspicion	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	208
+late-silent-suspicion	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	293
+late-silent-suspicion	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	111
+late-silent-suspicion	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	110
+late-silent-suspicion	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	6
+late-silent-suspicion	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+late-silent-suspicion	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	32
+late-silent-suspicion	machine crashed	1	1	1
+late-silent-suspicion	machine killed	1	1	9
+late-silent-suspicion	machine lost	1	1	1
+late-silent-suspicion	machine lost for good	1	1	1
+late-silent-suspicion	node joined at boot	1	1	12
+late-silent-suspicion	probe completed	1	1	34
+late-silent-suspicion	scenario: foreign nodes	1	1	1
+late-silent-suspicion	scenario: no agent	1	1	1
+late-silent-suspicion	seed outside the accuracy envelope	1	1	1
+late-silent-suspicion	the intruder was refused	1	1	153
+late-silent-suspicion	user state convergence not required: slow links break push-pull	1	1	1
+late-silent-suspicion	user write learned by push-pull	1	1	34
+late-silent-suspicion	user write received by gossip	1	1	54
+merge-ignores-dead-self	UpdateNode succeeded	1	1	13
+merge-ignores-dead-self	a TCP fallback ping started	1	1	346
+merge-ignores-dead-self	a join across the alive gate succeeded	1	1	3
+merge-ignores-dead-self	a link blocks UDP	1	1	2
+merge-ignores-dead-self	a link is slow	1	1	2
+merge-ignores-dead-self	a lost machine detected by every process within D	1	1	1
+merge-ignores-dead-self	a machine has a slow disk	1	1	1
+merge-ignores-dead-self	a node re-tagged after refuting	1	1	3
+merge-ignores-dead-self	a node refuted an accusation	1	1	114
+merge-ignores-dead-self	a probe failed after its TCP fallback	1	1	113
+merge-ignores-dead-self	an AliveDelegate refused a node of the other datacenter	1	1	36
+merge-ignores-dead-self	cluster converged	1	1	1
+merge-ignores-dead-self	config: alive gate	1	1	1
+merge-ignores-dead-self	config: encryption enabled live	1	1	1
+merge-ignores-dead-self	fault: host.crash	1	1	5
+merge-ignores-dead-self	fault: host.lose	1	1	1
+merge-ignores-dead-self	fault: host.pause	1	1	5
+merge-ignores-dead-self	fault: host.slow	1	1	74
+merge-ignores-dead-self	fault: link.cut	1	1	10
+merge-ignores-dead-self	fault: link.udp-dup	1	1	9
+merge-ignores-dead-self	fault: link.udp-loss	1	1	19
+merge-ignores-dead-self	key rollout: enable done	1	1	1
+merge-ignores-dead-self	link lost a datagram	1	1	13
+merge-ignores-dead-self	link lost a segment	1	1	12
+merge-ignores-dead-self	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+merge-ignores-dead-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+merge-ignores-dead-self	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+merge-ignores-dead-self	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+merge-ignores-dead-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+merge-ignores-dead-self	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+merge-ignores-dead-self	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+merge-ignores-dead-self	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+merge-ignores-dead-self	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+merge-ignores-dead-self	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+merge-ignores-dead-self	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+merge-ignores-dead-self	machine crashed	1	1	1
+merge-ignores-dead-self	machine killed	1	1	9
+merge-ignores-dead-self	machine lost	1	1	1
+merge-ignores-dead-self	machine lost for good	1	1	1
+merge-ignores-dead-self	node joined at boot	1	1	13
+merge-ignores-dead-self	probe completed	1	1	29
+merge-ignores-dead-self	scenario: foreign nodes	1	1	1
+merge-ignores-dead-self	scenario: no agent	1	1	1
+merge-ignores-dead-self	seed outside the accuracy envelope	1	1	1
+merge-ignores-dead-self	the intruder was refused	1	1	153
+merge-ignores-dead-self	user state convergence not required: slow links break push-pull	1	1	1
+merge-ignores-dead-self	user write learned by push-pull	1	1	30
+merge-ignores-dead-self	user write received by gossip	1	1	56
+meta-truncated	UpdateNode succeeded	1	1	13
+meta-truncated	a TCP fallback ping started	1	1	346
+meta-truncated	a join across the alive gate succeeded	1	1	3
+meta-truncated	a link blocks UDP	1	1	2
+meta-truncated	a link is slow	1	1	2
+meta-truncated	a lost machine detected by every process within D	1	1	1
+meta-truncated	a machine has a slow disk	1	1	1
+meta-truncated	a node re-tagged after refuting	1	1	3
+meta-truncated	a node refuted an accusation	1	1	114
+meta-truncated	a probe failed after its TCP fallback	1	1	113
+meta-truncated	an AliveDelegate refused a node of the other datacenter	1	1	36
+meta-truncated	cluster converged	1	1	1
+meta-truncated	config: alive gate	1	1	1
+meta-truncated	config: encryption enabled live	1	1	1
+meta-truncated	fault: host.crash	1	1	5
+meta-truncated	fault: host.lose	1	1	1
+meta-truncated	fault: host.pause	1	1	5
+meta-truncated	fault: host.slow	1	1	74
+meta-truncated	fault: link.cut	1	1	10
+meta-truncated	fault: link.udp-dup	1	1	9
+meta-truncated	fault: link.udp-loss	1	1	19
+meta-truncated	key rollout: enable done	1	1	1
+meta-truncated	link lost a datagram	1	1	13
+meta-truncated	link lost a segment	1	1	12
+meta-truncated	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+meta-truncated	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+meta-truncated	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+meta-truncated	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+meta-truncated	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+meta-truncated	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+meta-truncated	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+meta-truncated	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+meta-truncated	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+meta-truncated	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+meta-truncated	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+meta-truncated	machine crashed	1	1	1
+meta-truncated	machine killed	1	1	9
+meta-truncated	machine lost	1	1	1
+meta-truncated	machine lost for good	1	1	1
+meta-truncated	node joined at boot	1	1	13
+meta-truncated	probe completed	1	1	29
+meta-truncated	scenario: foreign nodes	1	1	1
+meta-truncated	scenario: no agent	1	1	1
+meta-truncated	seed outside the accuracy envelope	1	1	1
+meta-truncated	the intruder was refused	1	1	153
+meta-truncated	user state convergence not required: slow links break push-pull	1	1	1
+meta-truncated	user write learned by push-pull	1	1	30
+meta-truncated	user write received by gossip	1	1	56
+reclaim-ignores-state	UpdateNode succeeded	1	1	13
+reclaim-ignores-state	a TCP fallback ping started	1	1	346
+reclaim-ignores-state	a join across the alive gate succeeded	1	1	3
+reclaim-ignores-state	a link blocks UDP	1	1	2
+reclaim-ignores-state	a link is slow	1	1	2
+reclaim-ignores-state	a lost machine detected by every process within D	1	1	1
+reclaim-ignores-state	a machine has a slow disk	1	1	1
+reclaim-ignores-state	a node re-tagged after refuting	1	1	3
+reclaim-ignores-state	a node refuted an accusation	1	1	114
+reclaim-ignores-state	a probe failed after its TCP fallback	1	1	113
+reclaim-ignores-state	an AliveDelegate refused a node of the other datacenter	1	1	36
+reclaim-ignores-state	cluster converged	1	1	1
+reclaim-ignores-state	config: alive gate	1	1	1
+reclaim-ignores-state	config: encryption enabled live	1	1	1
+reclaim-ignores-state	fault: host.crash	1	1	5
+reclaim-ignores-state	fault: host.lose	1	1	1
+reclaim-ignores-state	fault: host.pause	1	1	5
+reclaim-ignores-state	fault: host.slow	1	1	74
+reclaim-ignores-state	fault: link.cut	1	1	10
+reclaim-ignores-state	fault: link.udp-dup	1	1	9
+reclaim-ignores-state	fault: link.udp-loss	1	1	19
+reclaim-ignores-state	key rollout: enable done	1	1	1
+reclaim-ignores-state	link lost a datagram	1	1	13
+reclaim-ignores-state	link lost a segment	1	1	12
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+reclaim-ignores-state	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+reclaim-ignores-state	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+reclaim-ignores-state	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+reclaim-ignores-state	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+reclaim-ignores-state	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+reclaim-ignores-state	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+reclaim-ignores-state	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+reclaim-ignores-state	machine crashed	1	1	1
+reclaim-ignores-state	machine killed	1	1	9
+reclaim-ignores-state	machine lost	1	1	1
+reclaim-ignores-state	machine lost for good	1	1	1
+reclaim-ignores-state	node joined at boot	1	1	13
+reclaim-ignores-state	probe completed	1	1	29
+reclaim-ignores-state	scenario: foreign nodes	1	1	1
+reclaim-ignores-state	scenario: no agent	1	1	1
+reclaim-ignores-state	seed outside the accuracy envelope	1	1	1
+reclaim-ignores-state	the intruder was refused	1	1	153
+reclaim-ignores-state	user state convergence not required: slow links break push-pull	1	1	1
+reclaim-ignores-state	user write learned by push-pull	1	1	30
+reclaim-ignores-state	user write received by gossip	1	1	56
+suspicion-early	UpdateNode succeeded	1	1	13
+suspicion-early	a TCP fallback ping started	1	1	346
+suspicion-early	a join across the alive gate succeeded	1	1	3
+suspicion-early	a link blocks UDP	1	1	2
+suspicion-early	a link is slow	1	1	2
+suspicion-early	a lost machine detected by every process within D	1	1	1
+suspicion-early	a machine has a slow disk	1	1	1
+suspicion-early	a node re-tagged after refuting	1	1	3
+suspicion-early	a node refuted an accusation	1	1	114
+suspicion-early	a probe failed after its TCP fallback	1	1	113
+suspicion-early	an AliveDelegate refused a node of the other datacenter	1	1	36
+suspicion-early	cluster converged	1	1	1
+suspicion-early	config: alive gate	1	1	1
+suspicion-early	config: encryption enabled live	1	1	1
+suspicion-early	fault: host.crash	1	1	5
+suspicion-early	fault: host.lose	1	1	1
+suspicion-early	fault: host.pause	1	1	5
+suspicion-early	fault: host.slow	1	1	74
+suspicion-early	fault: link.cut	1	1	10
+suspicion-early	fault: link.udp-dup	1	1	9
+suspicion-early	fault: link.udp-loss	1	1	19
+suspicion-early	key rollout: enable done	1	1	1
+suspicion-early	link lost a datagram	1	1	13
+suspicion-early	link lost a segment	1	1	12
+suspicion-early	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+suspicion-early	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+suspicion-early	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+suspicion-early	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+suspicion-early	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+suspicion-early	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+suspicion-early	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+suspicion-early	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+suspicion-early	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+suspicion-early	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+suspicion-early	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+suspicion-early	machine crashed	1	1	1
+suspicion-early	machine killed	1	1	9
+suspicion-early	machine lost	1	1	1
+suspicion-early	machine lost for good	1	1	1
+suspicion-early	node joined at boot	1	1	13
+suspicion-early	probe completed	1	1	29
+suspicion-early	scenario: foreign nodes	1	1	1
+suspicion-early	scenario: no agent	1	1	1
+suspicion-early	seed outside the accuracy envelope	1	1	1
+suspicion-early	the intruder was refused	1	1	153
+suspicion-early	user state convergence not required: slow links break push-pull	1	1	1
+suspicion-early	user write learned by push-pull	1	1	30
+suspicion-early	user write received by gossip	1	1	56
+false-deaths	C19: still converged at the end	1	1	1
+false-deaths	UpdateNode succeeded	1	1	16
+false-deaths	a TCP fallback ping started	1	1	300
+false-deaths	a join across the alive gate succeeded	1	1	3
+false-deaths	a link blocks UDP	1	1	2
+false-deaths	a link is slow	1	1	2
+false-deaths	a lost machine detected by every process within D	1	1	1
+false-deaths	a machine has a slow disk	1	1	1
+false-deaths	a member left or failed	1	1	65
+false-deaths	a node re-tagged after refuting	1	1	5
+false-deaths	a node refuted an accusation	1	1	141
+false-deaths	a probe failed after its TCP fallback	1	1	76
+false-deaths	a suspicion timed out	1	1	65
+false-deaths	a suspicion timed out fully confirmed	1	1	1
+false-deaths	an AliveDelegate refused a node of the other datacenter	1	1	34
+false-deaths	cluster converged	1	1	1
+false-deaths	config: alive gate	1	1	1
+false-deaths	config: encryption enabled live	1	1	1
+false-deaths	fault: host.crash	1	1	5
+false-deaths	fault: host.lose	1	1	1
+false-deaths	fault: host.pause	1	1	5
+false-deaths	fault: host.slow	1	1	74
+false-deaths	fault: link.cut	1	1	10
+false-deaths	fault: link.udp-dup	1	1	10
+false-deaths	fault: link.udp-loss	1	1	21
+false-deaths	key rollout: enable done	1	1	1
+false-deaths	link lost a datagram	1	1	14
+false-deaths	link lost a segment	1	1	7
+false-deaths	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	102
+false-deaths	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	84
+false-deaths	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	6
+false-deaths	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	22
+false-deaths	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	181
+false-deaths	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	293
+false-deaths	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	65
+false-deaths	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	76
+false-deaths	log: WARN memberlist: Refuting a dead message (from: NODE)	1	1	64
+false-deaths	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	71
+false-deaths	log: WARN memberlist: Refuting a suspect message (from: SELF)	1	1	2
+false-deaths	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	4
+false-deaths	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	7
+false-deaths	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	34
+false-deaths	machine crashed	1	1	1
+false-deaths	machine killed	1	1	9
+false-deaths	machine lost	1	1	1
+false-deaths	machine lost for good	1	1	1
+false-deaths	node joined at boot	1	1	13
+false-deaths	probe completed	1	1	27
+false-deaths	scenario: foreign nodes	1	1	1
+false-deaths	scenario: no agent	1	1	1
+false-deaths	seed outside the accuracy envelope	1	1	1
+false-deaths	the intruder was refused	1	1	153
+false-deaths	user state convergence not required: slow links break push-pull	1	1	1
+false-deaths	user write learned by push-pull	1	1	37
+false-deaths	user write received by gossip	1	1	54
+join-on-suspect	UpdateNode succeeded	1	1	1
+join-on-suspect	a TCP fallback ping started	1	1	4
+join-on-suspect	a join across the alive gate succeeded	1	1	1
+join-on-suspect	a link blocks UDP	1	1	1
+join-on-suspect	a link is slow	1	1	1
+join-on-suspect	a machine has a slow disk	1	1	1
+join-on-suspect	a node re-tagged after refuting	1	1	1
+join-on-suspect	a node refuted an accusation	1	1	1
+join-on-suspect	a probe failed after its TCP fallback	1	1	2
+join-on-suspect	an AliveDelegate refused a node of the other datacenter	1	1	12
+join-on-suspect	config: alive gate	1	1	1
+join-on-suspect	config: encryption enabled live	1	1	1
+join-on-suspect	fault: host.slow	1	1	7
+join-on-suspect	fault: link.udp-dup	1	1	3
+join-on-suspect	fault: link.udp-loss	1	1	3
+join-on-suspect	link lost a datagram	1	1	3
+join-on-suspect	link lost a segment	1	1	1
+join-on-suspect	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	2
+join-on-suspect	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+join-on-suspect	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	2
+join-on-suspect	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	1
+join-on-suspect	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	1
+join-on-suspect	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+join-on-suspect	node joined at boot	1	1	4
+join-on-suspect	probe completed	1	1	4
+join-on-suspect	scenario: foreign nodes	1	1	1
+join-on-suspect	scenario: no agent	1	1	1
+join-on-suspect	user write received by gossip	1	1	3
+merge-bumps-inc	C19: still converged at the end	1	1	1
+merge-bumps-inc	UpdateNode succeeded	1	1	33
+merge-bumps-inc	a TCP fallback ping started	1	1	343
+merge-bumps-inc	a join across the alive gate succeeded	1	1	3
+merge-bumps-inc	a link blocks UDP	1	1	2
+merge-bumps-inc	a link is slow	1	1	2
+merge-bumps-inc	a lost machine detected by every process within D	1	1	1
+merge-bumps-inc	a machine has a slow disk	1	1	1
+merge-bumps-inc	a node re-tagged after refuting	1	1	17
+merge-bumps-inc	a node refuted an accusation	1	1	137
+merge-bumps-inc	a probe failed after its TCP fallback	1	1	107
+merge-bumps-inc	an AliveDelegate refused a node of the other datacenter	1	1	36
+merge-bumps-inc	cluster converged	1	1	1
+merge-bumps-inc	config: alive gate	1	1	1
+merge-bumps-inc	config: encryption enabled live	1	1	1
+merge-bumps-inc	fault: host.crash	1	1	5
+merge-bumps-inc	fault: host.lose	1	1	1
+merge-bumps-inc	fault: host.pause	1	1	5
+merge-bumps-inc	fault: host.slow	1	1	74
+merge-bumps-inc	fault: link.cut	1	1	10
+merge-bumps-inc	fault: link.udp-dup	1	1	10
+merge-bumps-inc	fault: link.udp-loss	1	1	21
+merge-bumps-inc	key rollout: enable done	1	1	1
+merge-bumps-inc	link lost a datagram	1	1	14
+merge-bumps-inc	link lost a segment	1	1	6
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	108
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	111
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	5
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	21
+merge-bumps-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	204
+merge-bumps-inc	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	293
+merge-bumps-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	107
+merge-bumps-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	94
+merge-bumps-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	43
+merge-bumps-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+merge-bumps-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+merge-bumps-inc	machine crashed	1	1	1
+merge-bumps-inc	machine killed	1	1	9
+merge-bumps-inc	machine lost	1	1	1
+merge-bumps-inc	machine lost for good	1	1	1
+merge-bumps-inc	node joined at boot	1	1	13
+merge-bumps-inc	probe completed	1	1	38
+merge-bumps-inc	scenario: foreign nodes	1	1	1
+merge-bumps-inc	scenario: no agent	1	1	1
+merge-bumps-inc	seed outside the accuracy envelope	1	1	1
+merge-bumps-inc	the intruder was refused	1	1	153
+merge-bumps-inc	user state convergence not required: slow links break push-pull	1	1	1
+merge-bumps-inc	user write learned by push-pull	1	1	35
+merge-bumps-inc	user write received by gossip	1	1	48
+pushpull-no-userstate	UpdateNode succeeded	1	1	13
+pushpull-no-userstate	a TCP fallback ping started	1	1	346
+pushpull-no-userstate	a join across the alive gate succeeded	1	1	3
+pushpull-no-userstate	a link blocks UDP	1	1	2
+pushpull-no-userstate	a link is slow	1	1	2
+pushpull-no-userstate	a lost machine detected by every process within D	1	1	1
+pushpull-no-userstate	a machine has a slow disk	1	1	1
+pushpull-no-userstate	a node re-tagged after refuting	1	1	3
+pushpull-no-userstate	a node refuted an accusation	1	1	114
+pushpull-no-userstate	a probe failed after its TCP fallback	1	1	113
+pushpull-no-userstate	an AliveDelegate refused a node of the other datacenter	1	1	36
+pushpull-no-userstate	cluster converged	1	1	1
+pushpull-no-userstate	config: alive gate	1	1	1
+pushpull-no-userstate	config: encryption enabled live	1	1	1
+pushpull-no-userstate	fault: host.crash	1	1	5
+pushpull-no-userstate	fault: host.lose	1	1	1
+pushpull-no-userstate	fault: host.pause	1	1	5
+pushpull-no-userstate	fault: host.slow	1	1	74
+pushpull-no-userstate	fault: link.cut	1	1	10
+pushpull-no-userstate	fault: link.udp-dup	1	1	9
+pushpull-no-userstate	fault: link.udp-loss	1	1	19
+pushpull-no-userstate	key rollout: enable done	1	1	1
+pushpull-no-userstate	link lost a datagram	1	1	13
+pushpull-no-userstate	link lost a segment	1	1	12
+pushpull-no-userstate	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+pushpull-no-userstate	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+pushpull-no-userstate	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+pushpull-no-userstate	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+pushpull-no-userstate	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+pushpull-no-userstate	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+pushpull-no-userstate	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+pushpull-no-userstate	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+pushpull-no-userstate	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+pushpull-no-userstate	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+pushpull-no-userstate	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+pushpull-no-userstate	machine crashed	1	1	1
+pushpull-no-userstate	machine killed	1	1	9
+pushpull-no-userstate	machine lost	1	1	1
+pushpull-no-userstate	machine lost for good	1	1	1
+pushpull-no-userstate	node joined at boot	1	1	13
+pushpull-no-userstate	probe completed	1	1	29
+pushpull-no-userstate	scenario: foreign nodes	1	1	1
+pushpull-no-userstate	scenario: no agent	1	1	1
+pushpull-no-userstate	seed outside the accuracy envelope	1	1	1
+pushpull-no-userstate	the intruder was refused	1	1	153
+pushpull-no-userstate	user state convergence not required: slow links break push-pull	1	1	1
+pushpull-no-userstate	user write received by gossip	1	1	56
+leave-stale-inc	UpdateNode succeeded	1	1	11
+leave-stale-inc	a TCP fallback ping started	1	1	346
+leave-stale-inc	a join across the alive gate succeeded	1	1	3
+leave-stale-inc	a link blocks UDP	1	1	2
+leave-stale-inc	a link is slow	1	1	2
+leave-stale-inc	a lost machine detected by every process within D	1	1	1
+leave-stale-inc	a machine has a slow disk	1	1	1
+leave-stale-inc	a node re-tagged after refuting	1	1	3
+leave-stale-inc	a node refuted an accusation	1	1	114
+leave-stale-inc	a probe failed after its TCP fallback	1	1	112
+leave-stale-inc	an AliveDelegate refused a node of the other datacenter	1	1	36
+leave-stale-inc	cluster converged	1	1	1
+leave-stale-inc	config: alive gate	1	1	1
+leave-stale-inc	config: encryption enabled live	1	1	1
+leave-stale-inc	fault: host.crash	1	1	5
+leave-stale-inc	fault: host.lose	1	1	1
+leave-stale-inc	fault: host.pause	1	1	5
+leave-stale-inc	fault: host.slow	1	1	74
+leave-stale-inc	fault: link.cut	1	1	10
+leave-stale-inc	fault: link.udp-dup	1	1	9
+leave-stale-inc	fault: link.udp-loss	1	1	19
+leave-stale-inc	key rollout: enable done	1	1	1
+leave-stale-inc	link lost a datagram	1	1	13
+leave-stale-inc	link lost a segment	1	1	11
+leave-stale-inc	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+leave-stale-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+leave-stale-inc	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	3
+leave-stale-inc	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	19
+leave-stale-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	197
+leave-stale-inc	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	296
+leave-stale-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	112
+leave-stale-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+leave-stale-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+leave-stale-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+leave-stale-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+leave-stale-inc	machine crashed	1	1	1
+leave-stale-inc	machine killed	1	1	9
+leave-stale-inc	machine lost	1	1	1
+leave-stale-inc	machine lost for good	1	1	1
+leave-stale-inc	node joined at boot	1	1	13
+leave-stale-inc	probe completed	1	1	30
+leave-stale-inc	scenario: foreign nodes	1	1	1
+leave-stale-inc	scenario: no agent	1	1	1
+leave-stale-inc	seed outside the accuracy envelope	1	1	1
+leave-stale-inc	the intruder was refused	1	1	154
+leave-stale-inc	user state convergence not required: slow links break push-pull	1	1	1
+leave-stale-inc	user write learned by push-pull	1	1	28
+leave-stale-inc	user write received by gossip	1	1	47
+update-stale-inc	UpdateNode succeeded	1	1	1
+update-stale-inc	a TCP fallback ping started	1	1	9
+update-stale-inc	a join across the alive gate succeeded	1	1	1
+update-stale-inc	a link blocks UDP	1	1	1
+update-stale-inc	a link is slow	1	1	1
+update-stale-inc	a machine has a slow disk	1	1	1
+update-stale-inc	a node re-tagged after refuting	1	1	1
+update-stale-inc	a node refuted an accusation	1	1	4
+update-stale-inc	a probe failed after its TCP fallback	1	1	3
+update-stale-inc	an AliveDelegate refused a node of the other datacenter	1	1	12
+update-stale-inc	config: alive gate	1	1	1
+update-stale-inc	config: encryption enabled live	1	1	1
+update-stale-inc	fault: host.pause	1	1	1
+update-stale-inc	fault: host.slow	1	1	24
+update-stale-inc	fault: link.cut	1	1	1
+update-stale-inc	fault: link.udp-dup	1	1	3
+update-stale-inc	fault: link.udp-loss	1	1	4
+update-stale-inc	link lost a datagram	1	1	8
+update-stale-inc	link lost a segment	1	1	1
+update-stale-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	6
+update-stale-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	5
+update-stale-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	3
+update-stale-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	2
+update-stale-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	2
+update-stale-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	2
+update-stale-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+update-stale-inc	machine killed	1	1	2
+update-stale-inc	node joined at boot	1	1	6
+update-stale-inc	probe completed	1	1	14
+update-stale-inc	scenario: foreign nodes	1	1	1
+update-stale-inc	scenario: no agent	1	1	1
+update-stale-inc	user write learned by push-pull	1	1	5
+update-stale-inc	user write received by gossip	1	1	19
+reliable-acks-undelivered	UpdateNode succeeded	1	1	13
+reliable-acks-undelivered	a TCP fallback ping started	1	1	346
+reliable-acks-undelivered	a join across the alive gate succeeded	1	1	3
+reliable-acks-undelivered	a link blocks UDP	1	1	2
+reliable-acks-undelivered	a link is slow	1	1	2
+reliable-acks-undelivered	a lost machine detected by every process within D	1	1	1
+reliable-acks-undelivered	a machine has a slow disk	1	1	1
+reliable-acks-undelivered	a node re-tagged after refuting	1	1	3
+reliable-acks-undelivered	a node refuted an accusation	1	1	114
+reliable-acks-undelivered	a probe failed after its TCP fallback	1	1	113
+reliable-acks-undelivered	an AliveDelegate refused a node of the other datacenter	1	1	36
+reliable-acks-undelivered	cluster converged	1	1	1
+reliable-acks-undelivered	config: alive gate	1	1	1
+reliable-acks-undelivered	config: encryption enabled live	1	1	1
+reliable-acks-undelivered	fault: host.crash	1	1	5
+reliable-acks-undelivered	fault: host.lose	1	1	1
+reliable-acks-undelivered	fault: host.pause	1	1	5
+reliable-acks-undelivered	fault: host.slow	1	1	74
+reliable-acks-undelivered	fault: link.cut	1	1	10
+reliable-acks-undelivered	fault: link.udp-dup	1	1	9
+reliable-acks-undelivered	fault: link.udp-loss	1	1	19
+reliable-acks-undelivered	key rollout: enable done	1	1	1
+reliable-acks-undelivered	link lost a datagram	1	1	13
+reliable-acks-undelivered	link lost a segment	1	1	12
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+reliable-acks-undelivered	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+reliable-acks-undelivered	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+reliable-acks-undelivered	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+reliable-acks-undelivered	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+reliable-acks-undelivered	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+reliable-acks-undelivered	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+reliable-acks-undelivered	machine crashed	1	1	1
+reliable-acks-undelivered	machine killed	1	1	9
+reliable-acks-undelivered	machine lost	1	1	1
+reliable-acks-undelivered	machine lost for good	1	1	1
+reliable-acks-undelivered	node joined at boot	1	1	13
+reliable-acks-undelivered	probe completed	1	1	29
+reliable-acks-undelivered	scenario: foreign nodes	1	1	1
+reliable-acks-undelivered	scenario: no agent	1	1	1
+reliable-acks-undelivered	seed outside the accuracy envelope	1	1	1
+reliable-acks-undelivered	the intruder was refused	1	1	153
+reliable-acks-undelivered	user state convergence not required: slow links break push-pull	1	1	1
+reliable-acks-undelivered	user write learned by push-pull	1	1	30
+reliable-acks-undelivered	user write received by gossip	1	1	56
+ack-any-seq	C19: still converged at the end	1	1	1
+ack-any-seq	UpdateNode succeeded	1	1	18
+ack-any-seq	a TCP fallback ping started	1	1	346
+ack-any-seq	a join across the alive gate succeeded	1	1	3
+ack-any-seq	a link blocks UDP	1	1	2
+ack-any-seq	a link is slow	1	1	2
+ack-any-seq	a lost machine detected by every process within D	1	1	1
+ack-any-seq	a machine has a slow disk	1	1	1
+ack-any-seq	a node re-tagged after refuting	1	1	8
+ack-any-seq	a node refuted an accusation	1	1	115
+ack-any-seq	a probe failed after its TCP fallback	1	1	110
+ack-any-seq	an AliveDelegate refused a node of the other datacenter	1	1	36
+ack-any-seq	cluster converged	1	1	1
+ack-any-seq	config: alive gate	1	1	1
+ack-any-seq	config: encryption enabled live	1	1	1
+ack-any-seq	fault: host.crash	1	1	5
+ack-any-seq	fault: host.lose	1	1	1
+ack-any-seq	fault: host.pause	1	1	5
+ack-any-seq	fault: host.slow	1	1	74
+ack-any-seq	fault: link.cut	1	1	10
+ack-any-seq	fault: link.udp-dup	1	1	10
+ack-any-seq	fault: link.udp-loss	1	1	20
+ack-any-seq	key rollout: enable done	1	1	1
+ack-any-seq	link lost a datagram	1	1	13
+ack-any-seq	link lost a segment	1	1	11
+ack-any-seq	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+ack-any-seq	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	117
+ack-any-seq	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	8
+ack-any-seq	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	18
+ack-any-seq	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	203
+ack-any-seq	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	295
+ack-any-seq	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	110
+ack-any-seq	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+ack-any-seq	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	6
+ack-any-seq	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+ack-any-seq	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+ack-any-seq	machine crashed	1	1	1
+ack-any-seq	machine killed	1	1	9
+ack-any-seq	machine lost	1	1	1
+ack-any-seq	machine lost for good	1	1	1
+ack-any-seq	node joined at boot	1	1	13
+ack-any-seq	probe completed	1	1	32
+ack-any-seq	scenario: foreign nodes	1	1	1
+ack-any-seq	scenario: no agent	1	1	1
+ack-any-seq	seed outside the accuracy envelope	1	1	1
+ack-any-seq	the intruder was refused	1	1	154
+ack-any-seq	user state convergence not required: slow links break push-pull	1	1	1
+ack-any-seq	user write learned by push-pull	1	1	33
+ack-any-seq	user write received by gossip	1	1	57
+join-counts-failures	C5 not required: isolated too long without the agent	1	1	1
+join-counts-failures	UpdateNode succeeded	1	1	13
+join-counts-failures	a TCP fallback ping started	1	1	33
+join-counts-failures	a join across the alive gate succeeded	1	1	4
+join-counts-failures	a link blocks UDP	1	1	2
+join-counts-failures	a link is slow	1	1	2
+join-counts-failures	a lost machine detected by every process within D	1	1	1
+join-counts-failures	a machine has a slow disk	1	1	1
+join-counts-failures	a node re-tagged after refuting	1	1	3
+join-counts-failures	a node refuted an accusation	1	1	10
+join-counts-failures	a probe failed after its TCP fallback	1	1	8
+join-counts-failures	an AliveDelegate refused a node of the other datacenter	1	1	36
+join-counts-failures	config: alive gate	1	1	1
+join-counts-failures	config: encryption enabled live	1	1	1
+join-counts-failures	fault: host.crash	1	1	5
+join-counts-failures	fault: host.lose	1	1	1
+join-counts-failures	fault: host.pause	1	1	5
+join-counts-failures	fault: host.slow	1	1	74
+join-counts-failures	fault: link.cut	1	1	10
+join-counts-failures	fault: link.udp-dup	1	1	9
+join-counts-failures	fault: link.udp-loss	1	1	19
+join-counts-failures	key rollout: enable done	1	1	1
+join-counts-failures	link lost a datagram	1	1	13
+join-counts-failures	link lost a segment	1	1	12
+join-counts-failures	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	3
+join-counts-failures	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	13
+join-counts-failures	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	25
+join-counts-failures	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	295
+join-counts-failures	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+join-counts-failures	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	5
+join-counts-failures	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+join-counts-failures	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+join-counts-failures	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+join-counts-failures	machine crashed	1	1	1
+join-counts-failures	machine killed	1	1	9
+join-counts-failures	machine lost	1	1	1
+join-counts-failures	machine lost for good	1	1	1
+join-counts-failures	node joined at boot	1	1	18
+join-counts-failures	probe completed	1	1	29
+join-counts-failures	scenario: foreign nodes	1	1	1
+join-counts-failures	scenario: no agent	1	1	1
+join-counts-failures	seed outside the accuracy envelope	1	1	1
+join-counts-failures	user write learned by push-pull	1	1	29
+join-counts-failures	user write received by gossip	1	1	53
+merge-ignores-refusal	UpdateNode succeeded	1	1	13
+merge-ignores-refusal	a TCP fallback ping started	1	1	346
+merge-ignores-refusal	a join across the alive gate succeeded	1	1	3
+merge-ignores-refusal	a link blocks UDP	1	1	2
+merge-ignores-refusal	a link is slow	1	1	2
+merge-ignores-refusal	a lost machine detected by every process within D	1	1	1
+merge-ignores-refusal	a machine has a slow disk	1	1	1
+merge-ignores-refusal	a node re-tagged after refuting	1	1	3
+merge-ignores-refusal	a node refuted an accusation	1	1	114
+merge-ignores-refusal	a probe failed after its TCP fallback	1	1	113
+merge-ignores-refusal	an AliveDelegate refused a node of the other datacenter	1	1	36
+merge-ignores-refusal	cluster converged	1	1	1
+merge-ignores-refusal	config: alive gate	1	1	1
+merge-ignores-refusal	config: encryption enabled live	1	1	1
+merge-ignores-refusal	fault: host.crash	1	1	5
+merge-ignores-refusal	fault: host.lose	1	1	1
+merge-ignores-refusal	fault: host.pause	1	1	5
+merge-ignores-refusal	fault: host.slow	1	1	74
+merge-ignores-refusal	fault: link.cut	1	1	10
+merge-ignores-refusal	fault: link.udp-dup	1	1	9
+merge-ignores-refusal	fault: link.udp-loss	1	1	19
+merge-ignores-refusal	key rollout: enable done	1	1	1
+merge-ignores-refusal	link lost a datagram	1	1	13
+merge-ignores-refusal	link lost a segment	1	1	12
+merge-ignores-refusal	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+merge-ignores-refusal	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+merge-ignores-refusal	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+merge-ignores-refusal	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+merge-ignores-refusal	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+merge-ignores-refusal	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+merge-ignores-refusal	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+merge-ignores-refusal	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+merge-ignores-refusal	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+merge-ignores-refusal	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+merge-ignores-refusal	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+merge-ignores-refusal	machine crashed	1	1	1
+merge-ignores-refusal	machine killed	1	1	9
+merge-ignores-refusal	machine lost	1	1	1
+merge-ignores-refusal	machine lost for good	1	1	1
+merge-ignores-refusal	node joined at boot	1	1	13
+merge-ignores-refusal	probe completed	1	1	29
+merge-ignores-refusal	scenario: foreign nodes	1	1	1
+merge-ignores-refusal	scenario: no agent	1	1	1
+merge-ignores-refusal	seed outside the accuracy envelope	1	1	1
+merge-ignores-refusal	the intruder was refused	1	1	153
+merge-ignores-refusal	user state convergence not required: slow links break push-pull	1	1	1
+merge-ignores-refusal	user write learned by push-pull	1	1	30
+merge-ignores-refusal	user write received by gossip	1	1	56
+pushpull-handler-leaks	UpdateNode succeeded	1	1	13
+pushpull-handler-leaks	a TCP fallback ping started	1	1	346
+pushpull-handler-leaks	a join across the alive gate succeeded	1	1	3
+pushpull-handler-leaks	a link blocks UDP	1	1	2
+pushpull-handler-leaks	a link is slow	1	1	2
+pushpull-handler-leaks	a lost machine detected by every process within D	1	1	1
+pushpull-handler-leaks	a machine has a slow disk	1	1	1
+pushpull-handler-leaks	a node re-tagged after refuting	1	1	3
+pushpull-handler-leaks	a node refuted an accusation	1	1	114
+pushpull-handler-leaks	a probe failed after its TCP fallback	1	1	113
+pushpull-handler-leaks	an AliveDelegate refused a node of the other datacenter	1	1	36
+pushpull-handler-leaks	cluster converged	1	1	1
+pushpull-handler-leaks	config: alive gate	1	1	1
+pushpull-handler-leaks	config: encryption enabled live	1	1	1
+pushpull-handler-leaks	fault: host.crash	1	1	5
+pushpull-handler-leaks	fault: host.lose	1	1	1
+pushpull-handler-leaks	fault: host.pause	1	1	5
+pushpull-handler-leaks	fault: host.slow	1	1	74
+pushpull-handler-leaks	fault: link.cut	1	1	10
+pushpull-handler-leaks	fault: link.udp-dup	1	1	9
+pushpull-handler-leaks	fault: link.udp-loss	1	1	19
+pushpull-handler-leaks	key rollout: enable done	1	1	1
+pushpull-handler-leaks	link lost a datagram	1	1	13
+pushpull-handler-leaks	link lost a segment	1	1	12
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+pushpull-handler-leaks	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+pushpull-handler-leaks	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+pushpull-handler-leaks	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+pushpull-handler-leaks	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+pushpull-handler-leaks	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+pushpull-handler-leaks	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+pushpull-handler-leaks	machine crashed	1	1	1
+pushpull-handler-leaks	machine killed	1	1	9
+pushpull-handler-leaks	machine lost	1	1	1
+pushpull-handler-leaks	machine lost for good	1	1	1
+pushpull-handler-leaks	node joined at boot	1	1	13
+pushpull-handler-leaks	probe completed	1	1	29
+pushpull-handler-leaks	scenario: foreign nodes	1	1	1
+pushpull-handler-leaks	scenario: no agent	1	1	1
+pushpull-handler-leaks	seed outside the accuracy envelope	1	1	1
+pushpull-handler-leaks	the intruder was refused	1	1	153
+pushpull-handler-leaks	user state convergence not required: slow links break push-pull	1	1	1
+pushpull-handler-leaks	user write learned by push-pull	1	1	30
+pushpull-handler-leaks	user write received by gossip	1	1	56
+fallback-never	a join across the alive gate succeeded	1	1	1
+fallback-never	a link blocks UDP	1	1	1
+fallback-never	a link is slow	1	1	1
+fallback-never	a machine has a slow disk	1	1	1
+fallback-never	a probe failed after its TCP fallback	1	1	1
+fallback-never	an AliveDelegate refused a node of the other datacenter	1	1	12
+fallback-never	config: alive gate	1	1	1
+fallback-never	config: encryption enabled live	1	1	1
+fallback-never	fault: host.slow	1	1	6
+fallback-never	fault: link.udp-loss	1	1	1
+fallback-never	link lost a datagram	1	1	2
+fallback-never	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fallback-never	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	1
+fallback-never	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+fallback-never	node joined at boot	1	1	4
+fallback-never	probe completed	1	1	1
+fallback-never	scenario: foreign nodes	1	1	1
+fallback-never	scenario: no agent	1	1	1
+alive-delegate-ignored	a link is slow	1	1	1
+alive-delegate-ignored	a machine has a slow disk	1	1	1
+alive-delegate-ignored	an AliveDelegate refused a node of the other datacenter	1	1	1
+alive-delegate-ignored	config: alive gate	1	1	1
+alive-delegate-ignored	config: encryption enabled live	1	1	1
+alive-delegate-ignored	scenario: foreign nodes	1	1	1
+alive-delegate-ignored	scenario: no agent	1	1	1
+keyring-keeps-removed	UpdateNode succeeded	1	1	13
+keyring-keeps-removed	a TCP fallback ping started	1	1	346
+keyring-keeps-removed	a join across the alive gate succeeded	1	1	3
+keyring-keeps-removed	a link blocks UDP	1	1	2
+keyring-keeps-removed	a link is slow	1	1	2
+keyring-keeps-removed	a lost machine detected by every process within D	1	1	1
+keyring-keeps-removed	a machine has a slow disk	1	1	1
+keyring-keeps-removed	a node re-tagged after refuting	1	1	3
+keyring-keeps-removed	a node refuted an accusation	1	1	114
+keyring-keeps-removed	a probe failed after its TCP fallback	1	1	113
+keyring-keeps-removed	an AliveDelegate refused a node of the other datacenter	1	1	36
+keyring-keeps-removed	cluster converged	1	1	1
+keyring-keeps-removed	config: alive gate	1	1	1
+keyring-keeps-removed	config: encryption enabled live	1	1	1
+keyring-keeps-removed	fault: host.crash	1	1	5
+keyring-keeps-removed	fault: host.lose	1	1	1
+keyring-keeps-removed	fault: host.pause	1	1	5
+keyring-keeps-removed	fault: host.slow	1	1	74
+keyring-keeps-removed	fault: link.cut	1	1	10
+keyring-keeps-removed	fault: link.udp-dup	1	1	9
+keyring-keeps-removed	fault: link.udp-loss	1	1	19
+keyring-keeps-removed	key rollout: enable done	1	1	1
+keyring-keeps-removed	link lost a datagram	1	1	13
+keyring-keeps-removed	link lost a segment	1	1	12
+keyring-keeps-removed	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+keyring-keeps-removed	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+keyring-keeps-removed	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+keyring-keeps-removed	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+keyring-keeps-removed	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+keyring-keeps-removed	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+keyring-keeps-removed	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+keyring-keeps-removed	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+keyring-keeps-removed	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+keyring-keeps-removed	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+keyring-keeps-removed	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+keyring-keeps-removed	machine crashed	1	1	1
+keyring-keeps-removed	machine killed	1	1	9
+keyring-keeps-removed	machine lost	1	1	1
+keyring-keeps-removed	machine lost for good	1	1	1
+keyring-keeps-removed	node joined at boot	1	1	13
+keyring-keeps-removed	probe completed	1	1	29
+keyring-keeps-removed	scenario: foreign nodes	1	1	1
+keyring-keeps-removed	scenario: no agent	1	1	1
+keyring-keeps-removed	seed outside the accuracy envelope	1	1	1
+keyring-keeps-removed	the intruder was refused	1	1	153
+keyring-keeps-removed	user state convergence not required: slow links break push-pull	1	1	1
+keyring-keeps-removed	user write learned by push-pull	1	1	30
+keyring-keeps-removed	user write received by gossip	1	1	56
+fix-off:fix-random-seq	C19: still converged at the end	1	1	1
+fix-off:fix-random-seq	UpdateNode succeeded	1	1	17
+fix-off:fix-random-seq	a TCP fallback ping started	1	1	339
+fix-off:fix-random-seq	a join across the alive gate succeeded	1	1	2
+fix-off:fix-random-seq	a link blocks UDP	1	1	2
+fix-off:fix-random-seq	a link is slow	1	1	2
+fix-off:fix-random-seq	a lost machine detected by every process within D	1	1	1
+fix-off:fix-random-seq	a machine has a slow disk	1	1	1
+fix-off:fix-random-seq	a node re-tagged after refuting	1	1	4
+fix-off:fix-random-seq	a node refuted an accusation	1	1	110
+fix-off:fix-random-seq	a probe failed after its TCP fallback	1	1	107
+fix-off:fix-random-seq	an AliveDelegate refused a node of the other datacenter	1	1	33
+fix-off:fix-random-seq	cluster converged	1	1	1
+fix-off:fix-random-seq	config: alive gate	1	1	1
+fix-off:fix-random-seq	config: encryption enabled live	1	1	1
+fix-off:fix-random-seq	fault: host.crash	1	1	5
+fix-off:fix-random-seq	fault: host.lose	1	1	1
+fix-off:fix-random-seq	fault: host.pause	1	1	5
+fix-off:fix-random-seq	fault: host.slow	1	1	74
+fix-off:fix-random-seq	fault: link.cut	1	1	10
+fix-off:fix-random-seq	fault: link.udp-dup	1	1	7
+fix-off:fix-random-seq	fault: link.udp-loss	1	1	18
+fix-off:fix-random-seq	key rollout: enable done	1	1	1
+fix-off:fix-random-seq	link lost a datagram	1	1	13
+fix-off:fix-random-seq	link lost a segment	1	1	7
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	106
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	116
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	199
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	295
+fix-off:fix-random-seq	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	107
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	105
+fix-off:fix-random-seq	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-random-seq	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+fix-off:fix-random-seq	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	33
+fix-off:fix-random-seq	machine crashed	1	1	1
+fix-off:fix-random-seq	machine killed	1	1	9
+fix-off:fix-random-seq	machine lost	1	1	1
+fix-off:fix-random-seq	machine lost for good	1	1	1
+fix-off:fix-random-seq	node joined at boot	1	1	11
+fix-off:fix-random-seq	probe completed	1	1	30
+fix-off:fix-random-seq	scenario: foreign nodes	1	1	1
+fix-off:fix-random-seq	scenario: no agent	1	1	1
+fix-off:fix-random-seq	seed outside the accuracy envelope	1	1	1
+fix-off:fix-random-seq	the intruder was refused	1	1	154
+fix-off:fix-random-seq	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-random-seq	user write learned by push-pull	1	1	41
+fix-off:fix-random-seq	user write received by gossip	1	1	48
+fix-off:fix-node-state	UpdateNode succeeded	1	1	13
+fix-off:fix-node-state	a TCP fallback ping started	1	1	346
+fix-off:fix-node-state	a join across the alive gate succeeded	1	1	3
+fix-off:fix-node-state	a link blocks UDP	1	1	2
+fix-off:fix-node-state	a link is slow	1	1	2
+fix-off:fix-node-state	a lost machine detected by every process within D	1	1	1
+fix-off:fix-node-state	a machine has a slow disk	1	1	1
+fix-off:fix-node-state	a node re-tagged after refuting	1	1	3
+fix-off:fix-node-state	a node refuted an accusation	1	1	114
+fix-off:fix-node-state	a probe failed after its TCP fallback	1	1	113
+fix-off:fix-node-state	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-node-state	cluster converged	1	1	1
+fix-off:fix-node-state	config: alive gate	1	1	1
+fix-off:fix-node-state	config: encryption enabled live	1	1	1
+fix-off:fix-node-state	fault: host.crash	1	1	5
+fix-off:fix-node-state	fault: host.lose	1	1	1
+fix-off:fix-node-state	fault: host.pause	1	1	5
+fix-off:fix-node-state	fault: host.slow	1	1	74
+fix-off:fix-node-state	fault: link.cut	1	1	10
+fix-off:fix-node-state	fault: link.udp-dup	1	1	9
+fix-off:fix-node-state	fault: link.udp-loss	1	1	19
+fix-off:fix-node-state	key rollout: enable done	1	1	1
+fix-off:fix-node-state	link lost a datagram	1	1	13
+fix-off:fix-node-state	link lost a segment	1	1	12
+fix-off:fix-node-state	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+fix-off:fix-node-state	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-node-state	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+fix-off:fix-node-state	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+fix-off:fix-node-state	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+fix-off:fix-node-state	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+fix-off:fix-node-state	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+fix-off:fix-node-state	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+fix-off:fix-node-state	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-node-state	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+fix-off:fix-node-state	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-node-state	machine crashed	1	1	1
+fix-off:fix-node-state	machine killed	1	1	9
+fix-off:fix-node-state	machine lost	1	1	1
+fix-off:fix-node-state	machine lost for good	1	1	1
+fix-off:fix-node-state	node joined at boot	1	1	13
+fix-off:fix-node-state	probe completed	1	1	29
+fix-off:fix-node-state	scenario: foreign nodes	1	1	1
+fix-off:fix-node-state	scenario: no agent	1	1	1
+fix-off:fix-node-state	seed outside the accuracy envelope	1	1	1
+fix-off:fix-node-state	the intruder was refused	1	1	153
+fix-off:fix-node-state	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-node-state	user write learned by push-pull	1	1	30
+fix-off:fix-node-state	user write received by gossip	1	1	56
+fix-off:fix-merge-refusal	UpdateNode succeeded	1	1	16
+fix-off:fix-merge-refusal	a TCP fallback ping started	1	1	341
+fix-off:fix-merge-refusal	a join across the alive gate succeeded	1	1	3
+fix-off:fix-merge-refusal	a link blocks UDP	1	1	2
+fix-off:fix-merge-refusal	a link is slow	1	1	2
+fix-off:fix-merge-refusal	a lost machine detected by every process within D	1	1	1
+fix-off:fix-merge-refusal	a machine has a slow disk	1	1	1
+fix-off:fix-merge-refusal	a node re-tagged after refuting	1	1	5
+fix-off:fix-merge-refusal	a node refuted an accusation	1	1	116
+fix-off:fix-merge-refusal	a probe failed after its TCP fallback	1	1	113
+fix-off:fix-merge-refusal	an AliveDelegate refused a node of the other datacenter	1	1	34
+fix-off:fix-merge-refusal	cluster converged	1	1	1
+fix-off:fix-merge-refusal	config: alive gate	1	1	1
+fix-off:fix-merge-refusal	config: encryption enabled live	1	1	1
+fix-off:fix-merge-refusal	fault: host.crash	1	1	5
+fix-off:fix-merge-refusal	fault: host.lose	1	1	1
+fix-off:fix-merge-refusal	fault: host.pause	1	1	5
+fix-off:fix-merge-refusal	fault: host.slow	1	1	74
+fix-off:fix-merge-refusal	fault: link.cut	1	1	10
+fix-off:fix-merge-refusal	fault: link.udp-dup	1	1	9
+fix-off:fix-merge-refusal	fault: link.udp-loss	1	1	19
+fix-off:fix-merge-refusal	key rollout: enable done	1	1	1
+fix-off:fix-merge-refusal	link lost a datagram	1	1	13
+fix-off:fix-merge-refusal	link lost a segment	1	1	9
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	108
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	116
+fix-off:fix-merge-refusal	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	9
+fix-off:fix-merge-refusal	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	15
+fix-off:fix-merge-refusal	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	195
+fix-off:fix-merge-refusal	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	295
+fix-off:fix-merge-refusal	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+fix-off:fix-merge-refusal	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	111
+fix-off:fix-merge-refusal	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-merge-refusal	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+fix-off:fix-merge-refusal	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	34
+fix-off:fix-merge-refusal	machine crashed	1	1	1
+fix-off:fix-merge-refusal	machine killed	1	1	9
+fix-off:fix-merge-refusal	machine lost	1	1	1
+fix-off:fix-merge-refusal	machine lost for good	1	1	1
+fix-off:fix-merge-refusal	node joined at boot	1	1	13
+fix-off:fix-merge-refusal	probe completed	1	1	33
+fix-off:fix-merge-refusal	scenario: foreign nodes	1	1	1
+fix-off:fix-merge-refusal	scenario: no agent	1	1	1
+fix-off:fix-merge-refusal	seed outside the accuracy envelope	1	1	1
+fix-off:fix-merge-refusal	the intruder was refused	1	1	154
+fix-off:fix-merge-refusal	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-merge-refusal	user write learned by push-pull	1	1	31
+fix-off:fix-merge-refusal	user write received by gossip	1	1	43
+fix-off:fix-fallback-deadline	#149: a TCP fallback started with less than ProbeInterval left	1	1	1
+fix-off:fix-fallback-deadline	a TCP fallback ping started	1	1	1
+fix-off:fix-fallback-deadline	a join across the alive gate succeeded	1	1	1
+fix-off:fix-fallback-deadline	a link blocks UDP	1	1	1
+fix-off:fix-fallback-deadline	a link is slow	1	1	1
+fix-off:fix-fallback-deadline	a machine has a slow disk	1	1	1
+fix-off:fix-fallback-deadline	an AliveDelegate refused a node of the other datacenter	1	1	12
+fix-off:fix-fallback-deadline	config: alive gate	1	1	1
+fix-off:fix-fallback-deadline	config: encryption enabled live	1	1	1
+fix-off:fix-fallback-deadline	fault: host.slow	1	1	1
+fix-off:fix-fallback-deadline	link lost a datagram	1	1	2
+fix-off:fix-fallback-deadline	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-fallback-deadline	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	12
+fix-off:fix-fallback-deadline	node joined at boot	1	1	4
+fix-off:fix-fallback-deadline	probe completed	1	1	1
+fix-off:fix-fallback-deadline	scenario: foreign nodes	1	1	1
+fix-off:fix-fallback-deadline	scenario: no agent	1	1	1
+fix-off:fix-join-after-leave	UpdateNode succeeded	1	1	13
+fix-off:fix-join-after-leave	a TCP fallback ping started	1	1	346
+fix-off:fix-join-after-leave	a join across the alive gate succeeded	1	1	3
+fix-off:fix-join-after-leave	a link blocks UDP	1	1	2
+fix-off:fix-join-after-leave	a link is slow	1	1	2
+fix-off:fix-join-after-leave	a lost machine detected by every process within D	1	1	1
+fix-off:fix-join-after-leave	a machine has a slow disk	1	1	1
+fix-off:fix-join-after-leave	a node re-tagged after refuting	1	1	3
+fix-off:fix-join-after-leave	a node refuted an accusation	1	1	114
+fix-off:fix-join-after-leave	a probe failed after its TCP fallback	1	1	113
+fix-off:fix-join-after-leave	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-join-after-leave	cluster converged	1	1	1
+fix-off:fix-join-after-leave	config: alive gate	1	1	1
+fix-off:fix-join-after-leave	config: encryption enabled live	1	1	1
+fix-off:fix-join-after-leave	fault: host.crash	1	1	5
+fix-off:fix-join-after-leave	fault: host.lose	1	1	1
+fix-off:fix-join-after-leave	fault: host.pause	1	1	5
+fix-off:fix-join-after-leave	fault: host.slow	1	1	74
+fix-off:fix-join-after-leave	fault: link.cut	1	1	10
+fix-off:fix-join-after-leave	fault: link.udp-dup	1	1	9
+fix-off:fix-join-after-leave	fault: link.udp-loss	1	1	19
+fix-off:fix-join-after-leave	key rollout: enable done	1	1	1
+fix-off:fix-join-after-leave	link lost a datagram	1	1	13
+fix-off:fix-join-after-leave	link lost a segment	1	1	12
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+fix-off:fix-join-after-leave	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-join-after-leave	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+fix-off:fix-join-after-leave	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-join-after-leave	machine crashed	1	1	1
+fix-off:fix-join-after-leave	machine killed	1	1	9
+fix-off:fix-join-after-leave	machine lost	1	1	1
+fix-off:fix-join-after-leave	machine lost for good	1	1	1
+fix-off:fix-join-after-leave	node joined at boot	1	1	13
+fix-off:fix-join-after-leave	probe completed	1	1	29
+fix-off:fix-join-after-leave	scenario: foreign nodes	1	1	1
+fix-off:fix-join-after-leave	scenario: no agent	1	1	1
+fix-off:fix-join-after-leave	seed outside the accuracy envelope	1	1	1
+fix-off:fix-join-after-leave	the intruder was refused	1	1	153
+fix-off:fix-join-after-leave	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-join-after-leave	user write learned by push-pull	1	1	30
+fix-off:fix-join-after-leave	user write received by gossip	1	1	56
+fix-off:fix-retry-self-inc	UpdateNode succeeded	1	1	11
+fix-off:fix-retry-self-inc	a TCP fallback ping started	1	1	346
+fix-off:fix-retry-self-inc	a join across the alive gate succeeded	1	1	3
+fix-off:fix-retry-self-inc	a link blocks UDP	1	1	2
+fix-off:fix-retry-self-inc	a link is slow	1	1	2
+fix-off:fix-retry-self-inc	a lost machine detected by every process within D	1	1	1
+fix-off:fix-retry-self-inc	a machine has a slow disk	1	1	1
+fix-off:fix-retry-self-inc	a node re-tagged after refuting	1	1	3
+fix-off:fix-retry-self-inc	a node refuted an accusation	1	1	114
+fix-off:fix-retry-self-inc	a probe failed after its TCP fallback	1	1	112
+fix-off:fix-retry-self-inc	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-retry-self-inc	cluster converged	1	1	1
+fix-off:fix-retry-self-inc	config: alive gate	1	1	1
+fix-off:fix-retry-self-inc	config: encryption enabled live	1	1	1
+fix-off:fix-retry-self-inc	fault: host.crash	1	1	5
+fix-off:fix-retry-self-inc	fault: host.lose	1	1	1
+fix-off:fix-retry-self-inc	fault: host.pause	1	1	5
+fix-off:fix-retry-self-inc	fault: host.slow	1	1	74
+fix-off:fix-retry-self-inc	fault: link.cut	1	1	10
+fix-off:fix-retry-self-inc	fault: link.udp-dup	1	1	9
+fix-off:fix-retry-self-inc	fault: link.udp-loss	1	1	19
+fix-off:fix-retry-self-inc	key rollout: enable done	1	1	1
+fix-off:fix-retry-self-inc	link lost a datagram	1	1	13
+fix-off:fix-retry-self-inc	link lost a segment	1	1	11
+fix-off:fix-retry-self-inc	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+fix-off:fix-retry-self-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-retry-self-inc	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	3
+fix-off:fix-retry-self-inc	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	19
+fix-off:fix-retry-self-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	197
+fix-off:fix-retry-self-inc	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	296
+fix-off:fix-retry-self-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	112
+fix-off:fix-retry-self-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+fix-off:fix-retry-self-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-retry-self-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+fix-off:fix-retry-self-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-retry-self-inc	machine crashed	1	1	1
+fix-off:fix-retry-self-inc	machine killed	1	1	9
+fix-off:fix-retry-self-inc	machine lost	1	1	1
+fix-off:fix-retry-self-inc	machine lost for good	1	1	1
+fix-off:fix-retry-self-inc	node joined at boot	1	1	13
+fix-off:fix-retry-self-inc	probe completed	1	1	30
+fix-off:fix-retry-self-inc	scenario: foreign nodes	1	1	1
+fix-off:fix-retry-self-inc	scenario: no agent	1	1	1
+fix-off:fix-retry-self-inc	seed outside the accuracy envelope	1	1	1
+fix-off:fix-retry-self-inc	the intruder was refused	1	1	154
+fix-off:fix-retry-self-inc	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-retry-self-inc	user write learned by push-pull	1	1	28
+fix-off:fix-retry-self-inc	user write received by gossip	1	1	47
+fix-off:fix-user-msg-target	UpdateNode succeeded	1	1	13
+fix-off:fix-user-msg-target	a TCP fallback ping started	1	1	346
+fix-off:fix-user-msg-target	a join across the alive gate succeeded	1	1	3
+fix-off:fix-user-msg-target	a link blocks UDP	1	1	2
+fix-off:fix-user-msg-target	a link is slow	1	1	2
+fix-off:fix-user-msg-target	a lost machine detected by every process within D	1	1	1
+fix-off:fix-user-msg-target	a machine has a slow disk	1	1	1
+fix-off:fix-user-msg-target	a node re-tagged after refuting	1	1	3
+fix-off:fix-user-msg-target	a node refuted an accusation	1	1	114
+fix-off:fix-user-msg-target	a probe failed after its TCP fallback	1	1	113
+fix-off:fix-user-msg-target	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-user-msg-target	cluster converged	1	1	1
+fix-off:fix-user-msg-target	config: alive gate	1	1	1
+fix-off:fix-user-msg-target	config: encryption enabled live	1	1	1
+fix-off:fix-user-msg-target	fault: host.crash	1	1	5
+fix-off:fix-user-msg-target	fault: host.lose	1	1	1
+fix-off:fix-user-msg-target	fault: host.pause	1	1	5
+fix-off:fix-user-msg-target	fault: host.slow	1	1	74
+fix-off:fix-user-msg-target	fault: link.cut	1	1	10
+fix-off:fix-user-msg-target	fault: link.udp-dup	1	1	9
+fix-off:fix-user-msg-target	fault: link.udp-loss	1	1	19
+fix-off:fix-user-msg-target	key rollout: enable done	1	1	1
+fix-off:fix-user-msg-target	link lost a datagram	1	1	13
+fix-off:fix-user-msg-target	link lost a segment	1	1	12
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-user-msg-target	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+fix-off:fix-user-msg-target	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+fix-off:fix-user-msg-target	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+fix-off:fix-user-msg-target	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+fix-off:fix-user-msg-target	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+fix-off:fix-user-msg-target	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+fix-off:fix-user-msg-target	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-user-msg-target	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+fix-off:fix-user-msg-target	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-user-msg-target	machine crashed	1	1	1
+fix-off:fix-user-msg-target	machine killed	1	1	9
+fix-off:fix-user-msg-target	machine lost	1	1	1
+fix-off:fix-user-msg-target	machine lost for good	1	1	1
+fix-off:fix-user-msg-target	node joined at boot	1	1	13
+fix-off:fix-user-msg-target	probe completed	1	1	29
+fix-off:fix-user-msg-target	scenario: foreign nodes	1	1	1
+fix-off:fix-user-msg-target	scenario: no agent	1	1	1
+fix-off:fix-user-msg-target	seed outside the accuracy envelope	1	1	1
+fix-off:fix-user-msg-target	the intruder was refused	1	1	153
+fix-off:fix-user-msg-target	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-user-msg-target	user write learned by push-pull	1	1	30
+fix-off:fix-user-msg-target	user write received by gossip	1	1	56
+fix-off:fix-meta-fits-packet	C19: still converged at the end	1	1	1
+fix-off:fix-meta-fits-packet	UpdateNode succeeded	1	1	18
+fix-off:fix-meta-fits-packet	a TCP fallback ping started	1	1	341
+fix-off:fix-meta-fits-packet	a join across the alive gate succeeded	1	1	3
+fix-off:fix-meta-fits-packet	a link blocks UDP	1	1	2
+fix-off:fix-meta-fits-packet	a link is slow	1	1	2
+fix-off:fix-meta-fits-packet	a lost machine detected by every process within D	1	1	1
+fix-off:fix-meta-fits-packet	a machine has a slow disk	1	1	1
+fix-off:fix-meta-fits-packet	a node re-tagged after refuting	1	1	3
+fix-off:fix-meta-fits-packet	a node refuted an accusation	1	1	113
+fix-off:fix-meta-fits-packet	a probe failed after its TCP fallback	1	1	111
+fix-off:fix-meta-fits-packet	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-meta-fits-packet	cluster converged	1	1	1
+fix-off:fix-meta-fits-packet	config: alive gate	1	1	1
+fix-off:fix-meta-fits-packet	config: encryption enabled live	1	1	1
+fix-off:fix-meta-fits-packet	fault: host.crash	1	1	5
+fix-off:fix-meta-fits-packet	fault: host.lose	1	1	1
+fix-off:fix-meta-fits-packet	fault: host.pause	1	1	5
+fix-off:fix-meta-fits-packet	fault: host.slow	1	1	74
+fix-off:fix-meta-fits-packet	fault: link.cut	1	1	10
+fix-off:fix-meta-fits-packet	fault: link.udp-dup	1	1	9
+fix-off:fix-meta-fits-packet	fault: link.udp-loss	1	1	19
+fix-off:fix-meta-fits-packet	key rollout: enable done	1	1	1
+fix-off:fix-meta-fits-packet	link lost a datagram	1	1	13
+fix-off:fix-meta-fits-packet	link lost a segment	1	1	11
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	106
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	8
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	22
+fix-off:fix-meta-fits-packet	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	212
+fix-off:fix-meta-fits-packet	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	293
+fix-off:fix-meta-fits-packet	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	111
+fix-off:fix-meta-fits-packet	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	107
+fix-off:fix-meta-fits-packet	log: WARN memberlist: Refuting a suspect message (from: SELF)	1	1	1
+fix-off:fix-meta-fits-packet	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-meta-fits-packet	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+fix-off:fix-meta-fits-packet	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-meta-fits-packet	machine crashed	1	1	1
+fix-off:fix-meta-fits-packet	machine killed	1	1	9
+fix-off:fix-meta-fits-packet	machine lost	1	1	1
+fix-off:fix-meta-fits-packet	machine lost for good	1	1	1
+fix-off:fix-meta-fits-packet	node joined at boot	1	1	13
+fix-off:fix-meta-fits-packet	probe completed	1	1	33
+fix-off:fix-meta-fits-packet	scenario: foreign nodes	1	1	1
+fix-off:fix-meta-fits-packet	scenario: no agent	1	1	1
+fix-off:fix-meta-fits-packet	seed outside the accuracy envelope	1	1	1
+fix-off:fix-meta-fits-packet	the intruder was refused	1	1	153
+fix-off:fix-meta-fits-packet	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-meta-fits-packet	user write learned by push-pull	1	1	32
+fix-off:fix-meta-fits-packet	user write received by gossip	1	1	42
+fix-off:fix-join-in-flight	UpdateNode succeeded	1	1	13
+fix-off:fix-join-in-flight	a TCP fallback ping started	1	1	346
+fix-off:fix-join-in-flight	a join across the alive gate succeeded	1	1	3
+fix-off:fix-join-in-flight	a link blocks UDP	1	1	2
+fix-off:fix-join-in-flight	a link is slow	1	1	2
+fix-off:fix-join-in-flight	a lost machine detected by every process within D	1	1	1
+fix-off:fix-join-in-flight	a machine has a slow disk	1	1	1
+fix-off:fix-join-in-flight	a node re-tagged after refuting	1	1	3
+fix-off:fix-join-in-flight	a node refuted an accusation	1	1	114
+fix-off:fix-join-in-flight	a probe failed after its TCP fallback	1	1	113
+fix-off:fix-join-in-flight	an AliveDelegate refused a node of the other datacenter	1	1	36
+fix-off:fix-join-in-flight	cluster converged	1	1	1
+fix-off:fix-join-in-flight	config: alive gate	1	1	1
+fix-off:fix-join-in-flight	config: encryption enabled live	1	1	1
+fix-off:fix-join-in-flight	fault: host.crash	1	1	5
+fix-off:fix-join-in-flight	fault: host.lose	1	1	1
+fix-off:fix-join-in-flight	fault: host.pause	1	1	5
+fix-off:fix-join-in-flight	fault: host.slow	1	1	74
+fix-off:fix-join-in-flight	fault: link.cut	1	1	10
+fix-off:fix-join-in-flight	fault: link.udp-dup	1	1	9
+fix-off:fix-join-in-flight	fault: link.udp-loss	1	1	19
+fix-off:fix-join-in-flight	key rollout: enable done	1	1	1
+fix-off:fix-join-in-flight	link lost a datagram	1	1	13
+fix-off:fix-join-in-flight	link lost a segment	1	1	12
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	107
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	118
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: EOF	1	1	7
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	1	20
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	205
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	1	1	294
+fix-off:fix-join-in-flight	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	113
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	109
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	5
+fix-off:fix-join-in-flight	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	5
+fix-off:fix-join-in-flight	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	1	1	36
+fix-off:fix-join-in-flight	machine crashed	1	1	1
+fix-off:fix-join-in-flight	machine killed	1	1	9
+fix-off:fix-join-in-flight	machine lost	1	1	1
+fix-off:fix-join-in-flight	machine lost for good	1	1	1
+fix-off:fix-join-in-flight	node joined at boot	1	1	13
+fix-off:fix-join-in-flight	probe completed	1	1	29
+fix-off:fix-join-in-flight	scenario: foreign nodes	1	1	1
+fix-off:fix-join-in-flight	scenario: no agent	1	1	1
+fix-off:fix-join-in-flight	seed outside the accuracy envelope	1	1	1
+fix-off:fix-join-in-flight	the intruder was refused	1	1	153
+fix-off:fix-join-in-flight	user state convergence not required: slow links break push-pull	1	1	1
+fix-off:fix-join-in-flight	user write learned by push-pull	1	1	30
+fix-off:fix-join-in-flight	user write received by gossip	1	1	56

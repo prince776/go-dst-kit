@@ -1,0 +1,37 @@
+baseline	wal.TestVerifyPlant	3000	0			
+plant	wal.NoFsync@TestVerifyPlant	3000	2997			first=1
+plant	wal.NoDirSync@TestVerifyPlant	3000	749			first=1
+plant	wal.NoTruncateTornTail@TestVerifyPlant	3000	181			first=22
+plant	wal.ChecksumDataOnly@TestVerifyPlant	3000	76			first=22
+plant	wal.NoRepairAfterError@TestVerifyPlant	3000	1501			first=1
+baseline	dedupe.TestVerifyPlant	3000	0			
+plant	dedupe.InMemorySeen@TestVerifyPlant	3000	196			first=1
+plant	dedupe.SeparateSeenFile@TestVerifyPlant	3000	946			first=2
+baseline	gcounter.TestVerifyPlant	3000	0			
+plant	gcounter.MergeSum@TestVerifyPlant	3000	3000			first=1
+plant	gcounter.NoFsyncBeforeRename@TestVerifyPlant	3000	421			first=2
+baseline	twophase.TestVerifyPlant	3000	0			
+plant	twophase.DecideAlone@TestVerifyPlant	3000	237			first=10
+plant	twophase.SendBeforeLog@TestVerifyPlant	3000	62			first=12
+plant	twophase.NoPrepareLog@TestVerifyPlant	3000	355			first=14
+baseline	heartbeat.TestVerifyPlant	3000	0			
+plant	heartbeat.NoSeq@TestVerifyPlant	3000	73			first=36
+plant	heartbeat.NoIncarnation@TestVerifyPlant	3000	708			first=1
+plant	heartbeat.LearnsMembers@TestVerifyPlant	3000	270			first=7
+baseline	objstore.TestVerifyPlant	3000	0			
+plant	objstore.BlindRetry@TestVerifyPlant	3000	1541			first=1
+plant	objstore.TimeoutAsFailure@TestVerifyPlant	3000	1554			first=1
+plant	objstore.NoConditional@TestVerifyPlant	3000	3000			first=1
+baseline	lease.TestVerifyPlant	3000	0			
+plant	lease.ClockFromReply@TestVerifyPlant	3000	32			first=48
+plant	lease.NoStepDown@TestVerifyPlant	3000	1369			first=1
+plant	lease.ServerForgets@TestVerifyPlant	3000	97			first=8
+plant	lease.NoDriftMargin@TestVerifyPlant	3000	30			first=151
+plant	lease.AbsoluteExpiry@TestVerifyPlant	3000	57			first=90
+plant	lease.NoFencing@TestVerifyPlant	3000	145			first=5
+baseline	workerpool.TestVerifyPlant	3000	0			
+plant	workerpool.AddInWorker@TestVerifyPlant	3000	1938			first=2
+plant	workerpool.ReturnOnError@TestVerifyPlant	3000	2919			first=1
+plant	workerpool.CloseEarly@TestVerifyPlant	3000	3000			first=1
+baseline	blobfs.TestVerifyPlant	3000	0			
+plant	blobfs.SwallowUploadError@TestVerifyPlant	3000	5			first=17
