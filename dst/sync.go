@@ -352,7 +352,9 @@ type Once struct {
 // Do is (*sync.Once).Do: sync.Once's algorithm, its fast path inlined
 // as sync.Once's is.
 func (o *Once) Do(f func()) {
-	nilFunc(f == nil, "Once.Do")
+	// The nil check is in doSlow, where f would run (as sync.Once's panic
+	// is): here it would push Do over the inlining budget, and a done Once
+	// costs a call.
 	if !o.done.Load() {
 		o.doSlow(f)
 	}
@@ -363,6 +365,7 @@ func (o *Once) doSlow(f func()) {
 	defer o.m.Unlock()
 	if !o.done.Load() {
 		defer o.done.Store(true)
+		nilFunc(f == nil, "Once.Do")
 		f()
 	}
 }

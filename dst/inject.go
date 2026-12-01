@@ -131,6 +131,13 @@ func (e Errors) after() error {
 //
 // In the real World Call just returns op().
 func Call[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
+	if w.s == nil { // the real World: small enough to inline, so op() is the call
+		return op()
+	}
+	return callSim(ctx, w, name, errs, op)
+}
+
+func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
 	var zero T
 	if w.s != nil && w.s.Points != nil {
 		if err := ctx.Err(); err != nil {
@@ -221,6 +228,9 @@ func waitOrDone(ctx context.Context, w *World, d time.Duration) bool {
 // Do is Call for an operation that returns only an error, with no
 // context and ErrInjected for both faults.
 func Do(w *World, name string, op func() error) error {
+	if w.s == nil {
+		return op()
+	}
 	_, err := Call(context.Background(), w, name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
 	return err
 }

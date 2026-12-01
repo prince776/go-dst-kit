@@ -71,8 +71,9 @@
 //     and through Select, Select2 and Select3.
 //   - [nil-func-panics] In a simulation, a nil function given to Go,
 //     GoNamed, AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call, naming the API, rather than
-//     later in a goroutine of its own; Once.Do, OnceFunc, OnceValue and
-//     OnceValues do in both Worlds. (dsttest's Machine, Go, Always and
+//     later in a goroutine of its own; OnceFunc, OnceValue and OnceValues
+//     do in both Worlds, and Once.Do does when it would run the function
+//     (as sync.Once: a done Once ignores it). (dsttest's Machine, Go, Always and
 //     Final do too; its optional hooks take nil as none.)
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
