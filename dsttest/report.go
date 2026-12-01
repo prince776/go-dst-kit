@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/sched"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // NilWorld is a site where a nil World fell back to the simulated one
@@ -41,20 +41,20 @@ func nilWorldWarnings(rep Report) []string {
 }
 
 // describe collects the devices' descriptions of their draws
-// (device.Describer).
+// (sim.Describer).
 func (h *Harness) describe() []string {
 	var out []string
-	if d, ok := dst.As[device.Describer](h.sim.Net); ok {
+	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
 		out = append(out, "network: "+d.Describe())
 	}
 	for _, m := range h.machines {
 		for i, disk := range m.m.Disks {
-			if d, ok := dst.As[device.Describer](disk); ok {
+			if d, ok := dst.As[sim.Describer](disk); ok {
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
 			}
 		}
 		for _, c := range m.m.Comps {
-			if d, ok := dst.As[device.Describer](c.Value); ok {
+			if d, ok := dst.As[sim.Describer](c.Value); ok {
 				out = append(out, m.Name()+"/"+c.Name+": "+d.Describe())
 			}
 		}

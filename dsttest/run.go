@@ -119,7 +119,7 @@ type Result struct {
 	FaultEvents int
 	FaultLog    []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed
-	// draws (device.Describer), "db1 disk: ...", "network: ...".
+	// draws (sim.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
 	// NilWorlds are the sites where a nil World fell back to the
 	// machine's (dst.Or), and how often (Seeds is 1), sorted by site.

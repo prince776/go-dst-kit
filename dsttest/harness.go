@@ -16,16 +16,9 @@ import (
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
-// Corruption is a silent corruption the runner made (disk.corrupt): the
-// file, as its machine names it; the kind ("bit flip" or "misdirected
-// write"); the offset changed and the bytes changed; for a misdirected
-// write, From, the offset of the page whose content now sits at Off.
-type Corruption struct {
-	File      string
-	Kind      string
-	Off, From int64
-	Size      int
-}
+// Corruption is device.Corruption: what a silent corruption did (the
+// file, the kind, the offset and bytes changed), told to OnCorrupt.
+type Corruption = device.Corruption
 
 // Phase is where a run is.
 type Phase int
@@ -365,13 +358,8 @@ func (h *Harness) Heal() {
 // it. To is zero while it lasts.
 type Interval struct{ From, To time.Time }
 
-// LinkInfo is how a link (one direction between two machines) behaves in
-// this run, decided once per run (link.slow, link.lossy, link.udp-block).
-type LinkInfo struct {
-	Extra      time.Duration // added latency: a slow link (stays slow in recovery)
-	Loss       float64       // chance a segment is lost (retransmitted) or a datagram lost, in the fault phase
-	UDPBlocked bool          // drops every datagram, TCP still flows, in the fault phase
-}
+// LinkInfo is device.LinkInfo: how a link behaves in this run.
+type LinkInfo = device.LinkInfo
 
 // Link reports how the link from one machine to another behaves.
 // A network without a device.LinkReporter has links that add nothing.
@@ -380,8 +368,7 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	if !ok {
 		return LinkInfo{}
 	}
-	l := lr.Link(from, to)
-	return LinkInfo{Extra: l.Extra, Loss: l.Loss, UDPBlocked: l.UDPBlocked}
+	return lr.Link(from, to)
 }
 
 // intervals converts the scheduler's spans (true durations) to times on

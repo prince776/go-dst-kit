@@ -107,7 +107,7 @@ type inode struct {
 }
 
 // FS is one machine's bucket and page cache. It is a device.Disk and a
-// device.Describer.
+// sim.Describer.
 type FS struct {
 	env  sim.Env
 	bugs Bugs
@@ -843,9 +843,9 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 }
 
 var (
-	_ device.Disk      = (*FS)(nil)
-	_ device.Describer = (*FS)(nil)
-	_ dst.Linker       = (*FS)(nil)
-	_ dst.Locker       = (*FS)(nil)
-	_ dst.TempMaker    = (*FS)(nil)
+	_ device.Disk   = (*FS)(nil)
+	_ sim.Describer = (*FS)(nil)
+	_ dst.Linker    = (*FS)(nil)
+	_ dst.Locker    = (*FS)(nil)
+	_ dst.TempMaker = (*FS)(nil)
 )

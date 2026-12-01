@@ -172,12 +172,11 @@ type (
 	}
 )
 
-// LinkInfo is LinkReporter's description of a link.
+// LinkInfo is how a link (one direction between two hosts) behaves in a
+// run, decided once per run (link.slow, link.lossy, link.udp-block):
+// LinkReporter's, and dsttest's Harness.Link.
 type LinkInfo struct {
-	Extra      time.Duration
-	Loss       float64
-	UDPBlocked bool
+	Extra      time.Duration // added latency: a slow link (stays slow in recovery)
+	Loss       float64       // chance a segment is lost (retransmitted) or a datagram lost, in the fault phase
+	UDPBlocked bool          // drops every datagram, TCP still flows, in the fault phase
 }
-
-// Describer is sim.Describer.
-type Describer = sim.Describer
