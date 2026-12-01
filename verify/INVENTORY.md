@@ -564,3 +564,7 @@ fix-user-msg-target} (1h timeout; rerun after the builder's gate, 3h).
 CPU check (alive-delegate-ignored, 20 seeds, prebuilt, /usr/bin/time):
 48.5s at c464a03/6a00468, 50.0s at 6684db5/b24ef0a: 1.03x, no slowdown; the
 long walls were contention.
+
+Watch list for stage 3: memberlist suspect-self warned at both stages
+(154 -> 137/200 at stage 1, p=0.036; 153 -> 134/198 at stage 2, p=0.021):
+a possible small real drop; look at it in stage 3's check, not chased now.
