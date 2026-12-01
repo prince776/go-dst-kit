@@ -18,15 +18,7 @@ These fail the run, with the stack:
 - **A goroutine started outside the World waits on a simulated
   context.** A cancel watcher as `database/sql` and `pgx` start one:
 
-  ```go
-  go func() {
-  	select {
-  	case <-ctx.Done():
-  		conn.Close()
-  	case <-done:
-  	}
-  }()
-  ```
+  <<< @/../examples/escapes/escapes.go#watcher
 
   Its `Done` (or `Err`, `Deadline`) call on a simulated context fails the
   run: it would wake at a real moment, beside the simulation's

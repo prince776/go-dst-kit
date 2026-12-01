@@ -47,11 +47,7 @@ Liveness failures ("the workload didn't finish", "no leader after the
 faults ended") are about what *didn't* happen. Ask each machine what its
 goroutines are blocked on:
 
-```go
-for _, g := range m.Waiting() {
-	t.Log(g) // "raft.(*Raft).runLeader.func3: select", "replicate: dial n0:7000", ...
-}
-```
+<<< @/snippets/reference/reference_test.go#waiting
 
 On raft, a follower that never caught up was explained by its leader's
 goroutines: the replication goroutine kept re-dialing the follower,

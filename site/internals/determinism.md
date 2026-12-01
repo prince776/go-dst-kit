@@ -15,7 +15,7 @@ takes over all but the last:
 |---|---|
 | which goroutine runs | the scheduler, from the seed |
 | the clock | virtual time, advanced by the scheduler |
-| `w.Rand()`, `w.MathRand()` | per-machine streams seeded from the run's seed |
+| `w.Rand()`, `w.MathRand()` | per-process streams seeded from the run's seed |
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort keys if order decides behaviour |

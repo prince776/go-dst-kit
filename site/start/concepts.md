@@ -1,142 +1,191 @@
 # The mental model
 
-Six ideas carry the whole library. Once they click, the rest of the docs
-are detail.
+A simulation test runs your program the way a small data centre would:
+**hosts** running **processes**, each host with its own **devices**,
+talking to **services** you don't run, while **faults** break each of
+them. Your code sees all of it through one value, the World. Then a
+seed decides every choice the simulation makes, and **checks** say
+whether the program kept its promises.
 
-## 1. The World
+## The World
 
-A `*dst.World` is everything your code uses to wait or to be
-nondeterministic: goroutines, channels, `select`, locks, timers, the
-clock, randomness, files and the network.
+A `*dst.World` is what your code uses to wait or to be nondeterministic:
+goroutines, channels, `select`, locks, timers, the clock, randomness,
+files, the network and named devices.
 
-There are two kinds:
+There are two kinds, and code doesn't know which it has:
 
-- **The real World** (`realworld.New`, or `realworld.Default()`) is the
-  standard library. `w.Go(f)` is `go f()`, `w.FS()` is the `os` package,
-  `w.Now()` is `time.Now()`. Production code runs on it, and pays one
-  branch per call.
-- **A simulated World** belongs to a simulated machine. Its goroutines run
-  one at a time under a scheduler, its clock is virtual, its disk and
-  network are simulated, and every choice it makes comes from a seed.
+- **The real World** is the standard library. `w.Go(f)` is `go f()`,
+  `w.FS()` is the `os` package, `w.Now()` is `time.Now()`. Production
+  runs on it, and pays about one branch per call
+  ([Performance](/reference/performance)).
 
-Code is written once, against `*dst.World`, and doesn't know which kind
-it has. That's the whole trick, and the reason a migration is mostly
-mechanical.
+  <<< @/snippets/concepts/concepts_test.go#real
 
-**What you can swap, and what you can't.** The World is a concrete type,
-not an interface: its scheduler, clock, goroutines, channels, locks and
-randomness are fixed, because they're what make a run replay. Its
-filesystem and network are interfaces (`dst.FS`, `dst.Net`), and you can
-bring your own, for production or for simulation ([Your own filesystem or
-network](/guides/devices)). And the services your code calls, a database
-or a payments API, aren't part of the World at all: they stay behind your
-own interfaces, and a test plugs in a fake that fails on cue ([Faking the
-services you call](/guides/fakes)).
+- **A simulated World** belongs to a process in a simulation. Its
+  goroutines run one at a time under a scheduler, its clock is virtual,
+  its disk and network are simulated, and every choice it makes comes
+  from the seed.
 
-## 2. Machines
+The scheduler, clock, goroutines, channels, locks and randomness are
+fixed, because they're what makes a run replay. Everything a host is
+attached to (disks, network, devices) is pluggable.
 
-A simulation runs several **machines** in one process. A machine is a
-process on a host: its goroutines, its timers, its disk, its network
-address.
+## Hosts
 
-```go
-h.Machine("db1", func(w *dst.World) {
-	db := Open(w)   // recover from whatever the disk kept
-	db.Serve()
-})
-```
+A **host** is a machine: a clock, disks, named devices, a network
+address. Its function is the host's main process. It runs at boot, and
+again after every restart, on whatever the disk kept.
 
-The function you give `h.Machine` is the machine's `main`. It runs at
-boot, and again after every restart, on whatever the disk kept. A crash
-stops every goroutine on the machine at once, wherever it is, without
-running deferred functions, the way `kill -9` or a power cut would.
+<<< @/snippets/concepts/concepts_test.go#host
 
-There's also the **test machine**, which never crashes. Workload
-goroutines (`h.Go`) run there: they play your clients, and they keep the
-test's records, the model of what the system promised.
+The workload (`h.Go`) runs on the test's own host, which never fails.
+It plays your clients, and keeps the test's records of what the system
+promised.
 
-## 3. Seeds and runs
+## Processes
 
-A **seed** is a number that decides everything about one run: which
-goroutine runs at each step, how long each packet takes, when crashes
-happen, which unsynced writes survive, what your code's `w.Rand()`
-returns. Same seed, same code: same run, step for step.
+A host runs one or more **processes**. They share the host's clock,
+disks and address, and talk over loopback, but they fail apart.
 
-A **sweep** runs many seeds. Each is a different history of your system.
-When one fails, the report prints its seed and the command to replay it.
+<<< @/snippets/concepts/concepts_test.go#process
 
-A seed isn't an input that means something; it's entropy. Change the code
-and the same seed explores a different history. So a seed reproduces a
-bug until the next change, the fix included. To keep a fixed bug fixed,
-write an ordinary test of the scenario the trace showed.
+| Fault | What stops | What the disk keeps |
+|---|---|---|
+| Kill (`process.kill`) | one process, like `kill -9` or an OOM kill | everything written, synced or not |
+| Termination (`process.terminate`) | one process, after SIGTERM and a grace period | everything written |
+| Power loss (`host.power-loss`) | every process on the host, at once | only what was synced |
+| Pause (`host.pause`, `process.pause`) | nothing ends: the goroutines just don't run for a while | everything |
 
-## 4. Phases and faults
+No deferred function runs on a kill or a power loss, just as in
+production.
 
-Each run has two timed phases, in simulated time:
+## Devices
+
+Each host has a **disk** (simulated: a page cache in front of durable
+storage, which keeps only synced data across a power loss), a
+**network** (simulated links between hosts, with latency, loss and
+cuts), and any **named devices** you give it: an HSM, a second disk, a
+sensor.
+
+<<< @/snippets/concepts/concepts_test.go#device
+
+The program reaches a device by name, and gets the fake in a test and the
+real client in production:
+
+<<< @/snippets/concepts/app.go#device-use
+
+The disk and the network are devices too, and you can bring your own
+([Your own devices](/guides/custom-devices)).
+
+## Services
+
+A **service** is something the program calls but you don't run: a
+bank's API, a cloud table. In a test it's a fake, and each call goes
+through `dst.Call`, a fault point:
+
+<<< @/snippets/concepts/app.go#call
+
+Give the fake a **service host**, and every call crosses the simulated
+network to it and back. A cut then holds the request, or, worse, the
+reply to an operation that already happened. An outage refuses calls.
+
+<<< @/snippets/concepts/concepts_test.go#service
+
+See [Services you don't run](/guides/services).
+
+## Faults
+
+A test enables faults by name:
+
+<<< @/snippets/concepts/concepts_test.go#faults
+
+Faults target the pieces above. A host loses power or pauses, a process
+is killed, a link is cut or slowed, a disk tears a write or fails an
+fsync, a service has an outage, and a fault point returns an error. A
+name enables a family: `disk.errors` is every `disk.errors.*`.
+`dsttest.AllFaults` is a broad default.
+
+Each run has two phases, in simulated time:
 
 ```text
  ┌──────────── fault phase ────────────┐┌────────── recovery phase ──────────┐
-   crashes, partitions, torn writes,       every machine up, network whole,
-   disk errors, pauses, slow links          no faults: the system must make
+   power loss, kills, cuts, torn writes,   every host up, network whole,
+   disk errors, pauses, slow links         no faults: the system must make
                                            progress and finish its work
  └─────────────────────────────────────┘└────────────────────────────────────┘
                                                                   final checks ▲
 ```
 
-`Options.Faults` chooses which classes of fault may happen. Each seed
-then draws its own rates: some seeds crash machines every few hundred
-milliseconds, some never. This is **swarm testing**, and it matters,
-because bugs that need a quiet system, or one fault class alone, get
-reached too.
+Each enabled fault is off in some seeds, and its rates are drawn per
+seed. Some seeds take power away every few hundred milliseconds, others
+never. This is **swarm testing**. It matters because some bugs need a
+quiet system, or one kind of fault alone. The recovery phase catches
+liveness bugs: once faults stop, a correct system makes progress.
 
-The recovery phase catches liveness bugs. A correct system has to make
-progress once faults stop. A workload still stuck when recovery ends is a
-failure.
+The full list of faults, and what each promises not to do, is in [The
+fault model](/reference/fault-model).
 
-## 5. Checks
+## Seeds
 
-A test says what must hold. The runner makes it hold, or tells you
-when it doesn't.
+A **seed** decides every choice the simulation makes in a run: which
+goroutine runs at each step, how long each packet takes, when power is
+lost, which unsynced writes survive, what `w.Rand()` returns. Same seed,
+same code, same kit and Go release: same run, step for step
+([Compatibility](/reference/compatibility)).
+
+A **sweep** runs many seeds. Each one is a different history of your
+system, and a sample: a sweep explores many schedules, not all of them.
+A pass means none of the sampled histories broke a check, so run long
+sweeps nightly, and see [Limits](/limits) for what is never explored.
+
+A seed is entropy, not a meaningful input. Change the code, and the same
+seed explores a different history. A seed reproduces a bug only until
+the next change, the fix included. To keep a fixed bug fixed, write an
+ordinary test of the scenario the trace showed.
+
+## Checks
+
+A test says what must hold. The runner checks it, and tells you the
+seed when it doesn't.
+
+<<< @/snippets/concepts/concepts_test.go#checks
 
 | Check | When it runs | For |
 |---|---|---|
-| `h.Always(name, fn)` | after every scheduling step | safety invariants that hold even mid-operation: one leader per term, no committed entry lost |
+| `h.Always(name, fn)` | after every scheduling step | safety invariants that hold even mid-operation |
 | `h.Final(name, fn)` | once, after the workload finishes and faults have stopped | end-state properties: replicas converged, the history is linearizable |
-| `h.Failf(...)` | anywhere, as the workload goes | checks the workload makes inline, like the quickstart's |
+| `h.Failf(...)` | anywhere, as the workload goes | checks the workload makes inline |
 | `h.Sometimes(name)` + `h.Expect(names...)` | counted across the sweep | coverage: fail the sweep if something it's meant to exercise never happened |
 
-The runner adds its own checks too. It catches deadlocks, goroutine
-leaks, panics, code that blocks outside the World, and nondeterminism.
+The runner adds its own checks. It catches deadlocks, goroutine leaks,
+panics, code that blocks outside the World ([Escapes](/guides/escapes)),
+and nondeterminism.
 
-## 6. Proving the checks
+**A check that never fails proves nothing.** Plant the bug a check is
+for, behind a switch that only a test build can turn on, and show that
+the check catches it:
 
-A check that never fails proves nothing. The library's answer is to
-**plant** the bug a check is for, behind a switch that only exists in a
-test build, and show that the check catches it:
-
-```go
-if !dstbugs.Bug("ack-before-fsync") {
-	f.Sync()
-}
-```
+<<< @/snippets/concepts/app.go#plant
 
 `dsttest.Plants` sweeps once with no bug (it must pass), then once per
-planted bug (each must fail, by the check named for it). A sweep that
-passes means something only after its checks have been seen to fail.
+planted bug (each must fail, by the check named for it). See [Proving
+your checks work](/guides/proving-checks).
 
 ## Putting it together
 
 ```text
-your code ──takes──▶ *dst.World ◀──real in main, simulated in tests
+your code ──takes──▶ *dst.World ◀── real in main, simulated in tests
                           │
-dsttest.Run ──for each seed──▶ machines (your code) + workload (your clients)
-                          │        faults during the fault phase, then recovery
+dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      services (fakes)
+                          │      ▲ faults: power, kills, cuts, disk errors, outages
+                          │      └ workload: your clients, on the test's host
                           ▼
-                 checks: Always / Final / runner's own
+                 checks: Always / Final / Expect / the runner's own
                           │
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```
 
 Next: [Writing a simulation test](/guides/writing-tests) builds a real
 test from these pieces, and [How it works](/internals/) explains how a
-single seed can decide everything.
+single seed can decide every choice in a run.

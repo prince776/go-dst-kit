@@ -19,6 +19,24 @@ upstream yet; the forks hold the evidence and replay commands.
 | [LLM-Tor](https://github.com/prince776/LLM-Tor) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
 | [hashicorp/yamux](/case-studies/yamux) | stream multiplexer | a cut-short stream read as a whole one; [worked example](/case-studies/yamux) |
 
+## How a finding is recorded
+
+Each finding in a case study is written up the same way, so a reader can
+judge it and rerun it:
+
+| Field | What it says |
+|---|---|
+| **Bug** | what goes wrong, in the system's own terms |
+| **Invariant** | the promise it breaks, as the check that caught it names it |
+| **Faults and plants** | the faults enabled when it was found, and the planted bugs that show the check catches what it should |
+| **Seeds to catch** | how often a sweep finds it: failing seeds out of seeds run, or runs to first failure |
+| **Upstream status** | not reported, reported (with a link), known upstream, or fixed upstream |
+| **Fix** | the candidate fix, behind a `dstbugs.Fix` switch, and the sweep it passes |
+
+The [yamux worked example](/case-studies/yamux#the-finding-as-a-record)
+uses it in full. The adoptions' own write-ups, linked from the table
+above, hold the evidence and replay commands for theirs.
+
 ## A few of the bugs
 
 **A cluster that can't elect a leader, ever** (raft). A voter that was
@@ -77,6 +95,6 @@ another node, so a dead node looks alive.
 
 Each adoption needed something the library lacked: kills that keep the
 page cache, file locks, gray failure, clock drift, disks that stall,
-several disks per machine, directory changes out of order, the
+several disks per host, directory changes out of order, the
 first-difference report for nondeterminism. They're all in the library
 now, because a real system needed them.

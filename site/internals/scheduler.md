@@ -53,33 +53,38 @@ waiting for.
 There's one true timeline, and it doesn't move on its own. The clock
 advances only when **no goroutine can run**, and then straight to the
 next timer. A protocol that sleeps for ten seconds costs nothing while it
-sleeps. The examples run 1,500 to 14,000 times faster than real time.
+sleeps. How much faster than real time a run goes depends on how much
+the code computes between waits: on one core, raft's everything-at-once
+test runs about 43 times faster, the quickstart's store over 2,000 times
+([Performance](/reference/performance)).
 
-Each machine reads its own clock: true time plus an offset, with a drift
+Each host reads its own clock: true time plus an offset, with a drift
 in rate, drawn per seed (default up to 10ms and 100ppm) and kept across
-restarts. A machine's `Now`, sleeps, timers and deadlines all follow its
+restarts. A host's `Now`, sleeps, timers and deadlines all follow its
 clock. Network latency and disk speed are in true time, and so are the
 checks.
 
-## Machines
+## Hosts and processes
 
-A machine groups goroutines with a disk, a network host and a clock:
-everything one process on one host would have.
+A host groups processes with disks, named devices, a network address and
+a clock. Each process is a group of goroutines with its own World; the
+processes of one host share its clock, disks and address.
 
-- **Crash** stops every goroutine on the machine at once, wherever each
-  is. Their deferred functions don't run, which is exactly what `kill -9`
-  or a power cut does. The goroutines stay parked forever, so nothing
-  they would have done after the crash point happens. Timers never fire
-  again, connections go silent, and the disk keeps only what was durable.
-- **Kill** stops the process but not the host: the disk keeps everything
+- **Power loss** stops every goroutine on the host at once, wherever each
+  is. Their deferred functions don't run, as with a power cut. The
+  goroutines stay parked forever, so nothing they would have done after
+  that point happens. Timers never fire again, connections go silent,
+  and the disk keeps only what was durable.
+- **Kill** stops one process but not the host: the disk keeps everything
   in the page cache, synced or not, and the kernel closes its sockets, so
-  peers see EOF and resets.
-- **Restart** runs the machine's start function again on what the disk
+  peers see EOF and resets. **Termination** sends SIGTERM first and kills
+  after a grace period.
+- **Restart** runs the process's start function again on what the disk
   kept. Nothing in memory survives.
-- **Pause** stops the machine's goroutines without crashing them, like a
-  long GC pause or a frozen VM. Its clock keeps going, so on resume its
-  timers fire late, all at once.
-- **Lose** crashes a machine that never comes back, disk and all: a dead
+- **Pause** stops the goroutines without ending them, like a long GC
+  pause or a frozen VM. The clock keeps going, so on resume timers fire
+  late, all at once.
+- **Lose** takes a host that never comes back, disk and all: a dead
   server, to be replaced through membership changes.
 
 ## What the scheduler catches

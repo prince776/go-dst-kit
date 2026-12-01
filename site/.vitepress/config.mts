@@ -64,6 +64,8 @@ export default defineConfig({
           { text: 'The fault model', link: '/reference/fault-model' },
           { text: 'Flags and options', link: '/reference/flags' },
           { text: 'Tools', link: '/reference/tools' },
+          { text: 'Compatibility', link: '/reference/compatibility' },
+          { text: 'Performance', link: '/reference/performance' },
         ],
       },
       {
@@ -79,6 +81,6 @@ export default defineConfig({
     socialLinks: [{ icon: 'github', link: 'https://github.com/prince776/go-dst-kit' }],
     search: { provider: 'local' },
     outline: { level: [2, 3] },
-    footer: { message: 'Apache-2.0. Pre-release: the API may still change.' },
+    footer: { message: 'Apache-2.0. What is stable, and what may change: Compatibility.' },
   },
 })

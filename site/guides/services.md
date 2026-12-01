@@ -12,15 +12,7 @@ The examples are `examples/payments` (a payer and a bank) and
 
 ## The call
 
-```go
-ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
-_, err := dst.Call(ctx, p.w, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
-	func() (struct{}, error) {
-		p.bank.transfer(order, key)
-		return struct{}{}, nil
-	})
-cancel()
-```
+<<< @/../examples/payments/payments.go#call
 
 The name is `service.operation`. `op` is the call itself: the fake's
 method in a test, the real client's in production. `dst.Errors` says
@@ -30,10 +22,7 @@ apart, and the reason for idempotency keys.
 
 ## The service host
 
-```go
-bank := payments.NewBank() // outside the host's start: its ledger outlives an outage
-h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })
-```
+<<< @/../examples/payments/payments_test.go#service
 
 `h.Service(name, start)` makes a host the calls named `name.*` reach. A
 `dst.Call` to it then:

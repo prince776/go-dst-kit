@@ -8,14 +8,12 @@ way to tell is to put a bug in on purpose and watch a check catch it.
 
 A planted bug is a known mistake behind a switch:
 
-```go
-if !dstbugs.Bug("ack-before-fsync") {
-	f.Sync()
-}
-```
+<<< @/snippets/proving/switches.go#plant
 
-`dstbugs.Bug` is the constant `false` in every build without the
-`dstbugs` build tag, so it inlines away. Production never contains the
+Keep the switched-off path the code as it is: test the switch first,
+and do anything the bug needs only inside its branch. `dstbugs.Bug` is
+the constant `false` in every build without the `dstbugs` build tag, so
+it inlines away. Production never contains the
 bug and pays nothing for the switch. With the tag, the switch is on when
 its name is listed in `$DSTBUG` (comma-separated, read on each call).
 
@@ -24,16 +22,7 @@ flatters the sweep.
 
 ## Showing each check catches its bug
 
-```go
-//go:build dstbugs
-
-func TestChecksCatchTheirBugs(t *testing.T) {
-	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.AllFaults}, cluster, []dsttest.Plant{
-		{Bug: "vote-twice", Checks: []string{"one vote per term"}, Why: "a node votes twice in a term"},
-		{Bug: "ack-before-fsync", Checks: []string{"acknowledged writes survive"}, Seeds: 300},
-	})
-}
-```
+<<< @/snippets/proving/plants_test.go#plants
 
 `go test -tags dstbugs` sweeps once with no plant, which must pass, then
 once per plant with `$DSTBUG` set to it. Each plant's sweep must fail,
@@ -53,13 +42,7 @@ name it `dsttest.WorkloadFinishes`.
 
 The same switch, the other way round, is a candidate fix:
 
-```go
-if !dstbugs.Fix("deliver-unlocked") {
-	deliver(ev)     // the code as it is
-} else {
-	queueEvent(ev)  // the fix being tried
-}
-```
+<<< @/snippets/proving/switches.go#fix
 
 `$DSTFIX` turns fixes on. This lets the fix and the original live side
 by side while a sweep shows the fix works, and while you check it breaks
@@ -72,13 +55,7 @@ with the fix off, which changes every run, so the seed that found the bug
 stops failing "without" the fix, and the switch proves nothing. Test the
 switch first, and do everything else inside its branch:
 
-```go
-if !dstbugs.Fix("index-only-advances") {
-	setLast(i)                              // the code as it was
-} else if last := getLast(); i > last {     // the read happens only when the fix is on
-	setLast(i)
-}
-```
+<<< @/snippets/proving/switches.go#fix-first
 
 This bit a real fix on raft: its condition read state through a lock, and
 the failing seed passed with the fix off.

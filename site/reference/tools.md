@@ -50,9 +50,7 @@ The other flags:
   function given a `*Config` (or `Config`) that needs a World starts
   with
 
-  ```go
-  w := dst.Or(conf.World)
-  ```
+  <<< @/snippets/tools/tools.go#or
 
   and uses `w`. The field is added to the type if it hasn't one.
 - With `-world 'T=$.w'`, a function without a receiver given a `T`

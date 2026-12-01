@@ -1,9 +1,9 @@
 # Bringing your own filesystem or network
 
-The disk and network every simulated machine gets aren't special. They're
+The disk and network every simulated host gets aren't special. They're
 two **devices**, `device/simdisk` and `device/simnet`, built only on the
-public `device` package, and you can use your own instead: in production,
-in simulation, or both.
+public `device` and `sim` packages, and you can use your own instead: in
+production, in simulation, or both.
 
 | You want | Use |
 |---|---|
@@ -11,6 +11,7 @@ in simulation, or both.
 | Ours, with something added (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
 | A different storage model in simulation (an object store, a network filesystem) | your own `device.Disk` |
 | A different network model | your own `device.Network` |
+| Something else on the host (an HSM, a sensor) | a named device: [Your own devices](/guides/custom-devices) |
 
 The rest of the World (the scheduler, time, goroutines, channels, locks,
 randomness) stays closed. Those are what make a run a function of its
@@ -18,9 +19,7 @@ seed, and nothing needs a different implementation of them.
 
 ## In production
 
-```go
-w := realworld.New(realworld.Options{FS: companyfs.New(), Net: myNet})
-```
+<<< @/snippets/devices/disk.go#production
 
 `w.FS()` and `w.Net()` are then exactly what you gave, and everything in
 the library that touches files or sockets goes through them: the `dst`
@@ -32,46 +31,44 @@ field nil for the `os` or `net` package.
 Most of the time you want our disk's crash model and faults, plus
 something of yours on top. Wrap it:
 
-```go
-h.Machine("db", start, dsttest.WithDisk(func(env device.Env) device.Disk {
-	return withQuota(dsttest.DefaultDisk(env), 10<<30)
-}))
-```
+<<< @/snippets/devices/devices_test.go#wrap
 
-`DefaultDisk(env)` is the disk the machine would have had, with this
-seed's draws. Your wrapper sees every call, and the crashes and faults
-stay ours.
+`DefaultDisk(env)` is the disk the host would have had, with this run's
+draws and disk faults. Your wrapper sees every call, and the crashes and
+faults stay ours. Give the wrapper an `Unwrap`:
+
+<<< @/snippets/devices/disk.go#quota
+
+Without it, the wrapper hides what the disk underneath can do. The dst
+helpers (`LockFile`, `Link`, `Fdatasync`) and the faults (`disk.full`,
+`disk.stall`) find those capabilities through `Unwrap`. The contract test
+below fails on a wrapper that forgot it.
 
 ## In simulation: replace ours
 
 When your storage really behaves differently, write a device. A disk is a
-`dst.FS` plus two lifecycle calls:
+`dst.FS` plus three lifecycle calls:
 
-```go
-type Disk interface {
-	dst.FS
-	Crash(kind CrashKind) // the machine went down: PowerLoss or Kill. You decide what survives.
-	StopFaults()          // the fault phase ended: stop injecting
-}
-```
+<<< @/snippets/devices/disk.go#skeleton
 
-and it gets an `Env` from the simulation:
+It gets a `sim.Env` from the simulation:
 
 | From `Env` | For |
 |---|---|
-| `Rand(label)`, `ConfigRand(label)` | randomness from the seed, in streams named per device so two machines' disks never correlate. `Rand` follows the run; `ConfigRand` is for per-seed properties (is this disk slow?) and doesn't change at a fork |
-| `Faults()` | which fault classes the test enabled. Inject a fault only when its class is on: a test with no faults gets none |
-| `Now`, `Sleep`, `Yield`, `At`, `NewWaiter` | true time, latency, scheduling points, timers, and wait queues |
-| `PowerLoss()` | power failing *inside* one of your calls |
-| `Self()` | the machine: its name, whether it's up, its clock |
-| `Logf`, `Mark` | the event log, and coverage markers, which also steer guided exploration |
+| `World()` | waiting: the World of the device's host, so its sleeps and conditions are simulated |
+| `After(d, fn)` | a cheap timer for the device's own events, run inside the simulation's step |
+| `Rand(label)`, `ConfigRand(label)` | randomness from the seed, in streams named per device, so two hosts' disks never correlate. `Rand` follows the run; `ConfigRand` is for per-run properties (is this disk slow?) |
+| `Happens(f)`, `Has(f, key)`, `On(f)` | faults: whether a per-call fault happens in this call, a property holds, a fault is on in this run. A fault the test didn't enable never happens |
+| `CrashSelf()` | the power failing *inside* one of your calls |
+| `Caller()` | which process is calling ("db1/sidecar") |
+| `Logf`, `Mark`, `Misuse` | the event log; coverage markers, which also steer guided exploration; a hard failure when a caller does what the real system can't |
 
-Optional interfaces let the nemesis and the report reach your device:
+Optional interfaces let the faults and the report reach your device:
 `Filler` (a full disk), `Staller` (a disk that stops answering),
 `Corrupter` (silent corruption), `OpenFileLister`, `Mounter` (a root disk
-that holds mounts), and `Describer`, which puts the seed's draws for your
-device on the failure report's line. A device without one simply never
-gets that fault.
+that holds mounts), and `Describer`, which puts the run's draws for your
+device on the failure report. A device without one never gets that
+fault.
 
 ### A worked example: an object store as a filesystem
 
@@ -85,51 +82,38 @@ FUSE mount of a bucket gives. Its rules aren't a disk's:
   the host's.
 - A failed upload leaves the data dirty, so the next `Sync` retries it.
 
-Its crash is a few lines:
+Its lifecycle is a few lines:
 
-```go
-func (f *FS) Crash(kind device.CrashKind) {
-	f.gen++ // every open handle is stale now
-	if kind == device.Kill {
-		return // the page cache is the host's
-	}
-	for name, ino := range f.bucket {
-		ino.data = slices.Clone(ino.durable) // each file is what its last upload left
-	}
-}
-```
+<<< @/../examples/blobfs/blobfs.go#lifecycle
 
-and its faults follow the test's classes and the seed:
+It declares its own faults the way the built-in ones are declared:
 
-```go
-on := f.env.Faults()
-if on.Has("DiskErrors") {
-	f.errProb = 0.001 + 0.004*f.env.ConfigRand("rates").Float64()
-}
-```
+<<< @/../examples/blobfs/blobfs.go#faults
 
-With faults off it injects nothing and draws nothing. Its planted bug, a
-`Sync` that swallows a failed upload, is found by guided exploration
-forking from its own marker "blobfs: an upload failed", in about 280
-runs against about 670 for plain sweeps.
+and asks for them inside its upload (the `IgnoreFaults` and
+`SwallowUploadError` branches are the example's planted bugs):
+
+<<< @/../examples/blobfs/blobfs.go#inject
+
+A test enables them with `Options.Faults.With(blobfs.Faults...)`. With
+faults off, the device injects nothing. More on declaring faults is in
+[Your own faults](/guides/custom-faults).
 
 ## The rules a device must keep
 
 A device runs inside the simulation, so it must not make the simulation
 lie:
 
-- **Never block outside `Env`.** Wait with a `Waiter` or `Sleep`, schedule
-  with `At`, and never start a goroutine or use a lock that can block.
-  You don't need locks at all: only one simulated goroutine runs at a
-  time.
-- **Check, then park, with no scheduling point between.** Look at your
-  condition and call `Park` immediately; anything in between can miss the
-  wake-up.
+- **Never block outside the simulation.** Wait with the World from
+  `env.World()` (its `Sleep`, `Cond`, channels), or schedule with
+  `env.After`. Don't start goroutines of your own with `go`, and don't
+  use a lock that can block: only one simulated goroutine runs at a time.
 - **Draw only from `Env`.** Randomness from anywhere else breaks replay.
-- **Honour `Faults()`.**
+- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
+  the test didn't enable the fault, or the fault phase is over.
 
-The runner's determinism checks catch a device that breaks the first
-three, the way they catch any other escape.
+The runner's escape detectors and determinism checks catch a device that
+breaks the first two, the way they catch any other escape.
 
 ## Prove it behaves
 
@@ -137,11 +121,7 @@ A custom filesystem that doesn't behave like a filesystem makes every
 simulation on it lie. `device/devicetest` runs the same contract our
 built-ins pass:
 
-```go
-func TestMyDisk(t *testing.T) {
-	devicetest.FS(t, func(env device.Env) device.Disk { return mydisk.New(env) })
-}
-```
+<<< @/snippets/devices/devices_test.go#contract
 
 `devicetest.Net` does the same for a network, and `RealFS` and `RealNet`
 check production implementations against `os` and `net` semantics.

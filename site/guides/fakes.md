@@ -11,17 +11,22 @@ service fails, on the seed's schedule.
 Most faults need nothing from you. Reach for fault points only for what
 the runner can't do itself:
 
-| What goes wrong | Use | You write |
+| What goes wrong | Enable | You write |
 |---|---|---|
-| Your machine loses power | `Faults.Crash` | nothing: the code must recover on restart |
-| Your process dies, the host stays up | `Faults.Kill`: the disk keeps unsynced writes | nothing |
-| Your disk loses, tears, fills or errors | `Faults.Disk`, `Faults.DiskErrors` | nothing |
-| The network between your machines | `Faults.Partition`, `Faults.Network` | nothing |
-| Your process stalls (GC, VM freeze) | `Faults.Pause` | nothing |
-| A service you call fails, times out, is slow | fault points in its fake (`Faults.Points`) | one `dst.Call` per method |
-| That whole service goes down | `Faults.Services` | nothing beyond naming points `service.op` |
+| Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: the code must recover on restart |
+| Your process dies, the host stays up | `process.kill`: the disk keeps unsynced writes | nothing |
+| It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
+| Your disk loses or tears unsynced writes | `faults.Disk...` | nothing |
+| Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: the code must handle the errors |
+| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network...` | nothing |
+| Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |
+| A service you call fails, times out, is slow | `points`: the fault points in its fake | one `dst.Call` per method |
+| That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake, returning that response | the error response |
 | Your own code should take a rare legal path | `w.Buggify` | the other path |
+
+Enable them with `fault.Enable(...)` in `Options.Faults`; the full list
+is in [the fault model](/reference/fault-model).
 
 ## A plain fake, and a wrapper that adds faults
 
@@ -29,21 +34,7 @@ Keep the fake plain: a correct, in-memory implementation of the client
 interface, usable in any test. Add faults in a wrapper with the same
 interface, one `dst.Call` per method:
 
-```go
-// Faulty wraps any Store with fault points.
-func Faulty(w *dst.World, s Store) Store { return faulty{w, s} }
-
-var (
-	readErrs  = dst.Errors{Before: unavailable, After: unavailable} // a lost read reply changes nothing
-	writeErrs = dst.Errors{Before: unavailable, After: timedOut}    // a lost write reply is ambiguous
-)
-
-func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(ctx, f.w, "objstore.put", writeErrs, func() (string, error) {
-		return f.s.Put(ctx, key, data, ifMatch)
-	})
-}
-```
+<<< @/snippets/fakes/faulty.go#wrapper
 
 ## The three decisions
 
@@ -99,8 +90,9 @@ answer and save. Model the documented failure modes:
 
 ## Rates, names and coverage
 
-- **Names** are `service.operation`. With `Faults.Services` on, the runner
-  takes a whole service down for a while, as a real outage would.
+- **Names** are `service.operation`. With `service.outage` on and a
+  service host (`h.Service`), the runner takes a whole service down for a
+  while, as a real outage would.
 - **Rates** are drawn per seed: a point is quiet in a third of seeds,
   otherwise it fails 0.1% to 20% of calls (a random share of them after
   acting), sometimes slowed by 1ms to 1s. Adding a point doesn't change
@@ -128,11 +120,6 @@ quarter of seeds, then on about a quarter of calls) and always false in
 the real World. Use it to take a legal but rare path: a tiny buffer, an
 early flush, a spurious retry.
 
-```go
-batch := 64
-if w.Buggify("tiny-batch") {
-	batch = 1
-}
-```
+<<< @/snippets/fakes/faulty.go#buggify
 
 Next: [Proving your checks work](/guides/proving-checks).

@@ -6,21 +6,11 @@ declared: a name, a schedule, a choice of target, and what to do. The
 example is `examples/hsm`'s `hsm.fail`: an HSM busy for a while, in 12
 lines of code (`fault_test.go`).
 
-```go
-var Fail = fault.Scheduled("hsm.fail", fault.Every(500*time.Millisecond, 2*time.Second),
-	fault.Devices[*Fake](""),
-	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		f, _ := fault.As[*Fake](d.Value())
-		f.busy = true
-		return inj.For(func() { f.busy = false })
-	}, fault.Lasting(10*time.Millisecond, 500*time.Millisecond))
-```
+<<< @/../examples/hsm/fault_test.go#fail
 
 Turn it on with the built-ins, by adding it to the Mix:
 
-```go
-Faults: fault.Enable("process.terminate", "host.power-loss", "link.cut").With(Fail)
-```
+<<< @/snippets/customdevices/devices_test.go#enable
 
 Like a built-in, it is off in some seeds and its settings are drawn per
 seed from the ranges given (swarm testing), and the report's timeline and
@@ -56,16 +46,7 @@ refuse the second: an action on a target already in that state does
 nothing and returns no undo (a link already cut, a host already off, a
 process already paused). Do the same in yours, or count the effect:
 
-```go
-func(d fault.Device, inj *fault.Injection) fault.Undo {
-	f, _ := fault.As[*Fake](d.Value())
-	if f.busy {
-		return fault.Undo{} // already failing: this one does nothing
-	}
-	f.busy = true
-	return inj.For(func() { f.busy = false })
-}
-```
+<<< @/snippets/customdevices/devices_test.go#overlap
 
 ## Faults inside a call
 

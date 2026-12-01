@@ -1,7 +1,8 @@
 # How it works
 
-This section explains how a single number can decide everything that
-happens in a cluster of real Go code, and what the library does with
+This section explains how a single number can decide every choice the
+simulation makes in a cluster of real Go code (what goes through the
+World: see [Limits](/limits) for what doesn't), and what the library does with
 that power. You don't need any of it to use the library, but it makes the
 failure reports and the limits make sense.
 
@@ -18,7 +19,7 @@ failure reports and the limits make sense.
    │ realworld            │          │ simulated World                  │
    │  the standard library│          │  internal/sched: one goroutine   │
    │  behind one branch   │          │  at a time, seeded, virtual time,│
-   │  FS: os, or yours    │          │  machines                        │
+   │  FS: os, or yours    │          │  hosts and processes             │
    │  Net: net, or yours  │          │                                  │
    └──────────────────────┘          │  devices (package device):       │
         production                   │   simdisk  ─┐ ours, built only   │
@@ -28,9 +29,9 @@ failure reports and the limits make sense.
                                                      │ driven by
                                      ┌───────────────┴──────────────────┐
                                      │ dsttest: the runner              │
-                                     │  swarm   : per-seed fault rates  │
-                                     │  nemesis : injects the faults    │
-                                     │  harness : machines, checks      │
+                                     │  swarm   : per-seed fault draws  │
+                                     │  faults  : injected on schedule  │
+                                     │  harness : hosts, checks         │
                                      │  explorer: guided exploration    │
                                      └──────────────────────────────────┘
 ```
@@ -57,29 +58,29 @@ hot paths, where an interface call on every lock would cost production.
 
 The filesystem and the network are not special. `dst.FS` and `dst.Net`
 are interfaces, and the disk and network the simulation gives every
-machine are ordinary **devices**: `device/simdisk` and `device/simnet`,
-built only on the public `device` package, which a test enforces. A test
+host are ordinary **devices**: `device/simdisk` and `device/simnet`,
+built only on the public `device` and `sim` packages, which a test enforces. A test
 can wrap them or replace them with its own, and production can use its
 own filesystem or network through `realworld.Options`. See [Bringing
 your own filesystem or network](/guides/devices).
 
 ## A run, start to finish
 
-1. **The swarm draws.** The seed decides this run's fault rates: how
-   often machines crash, whether the disk keeps writes in order, how
-   lossy each link is, whether the scheduler is uniform or PCT. Each
-   class of draw comes from its own named random stream, so turning one
-   class on doesn't move the others.
-2. **The setup function runs**, declaring machines, the workload and the
-   checks.
+1. **The swarm draws.** The seed decides this run's fault settings:
+   which enabled faults are on, how often hosts lose power, whether the
+   disk keeps writes in order, how lossy each link is, whether the
+   scheduler is uniform or PCT. Each fault draws from its own named
+   random stream, so enabling one doesn't move the others.
+2. **The setup function runs**, declaring hosts, processes, services,
+   the workload and the checks.
 3. **The scheduler runs everything**, one goroutine at a time, advancing
    virtual time when all are blocked. After every step it runs the
    `Always` checks.
-4. **The nemesis** wakes on its own schedule during the fault phase and
-   injects faults: crashes, restarts, partitions, pauses, lost machines.
-   The disk and network inject their own faults inline, at the rates the
-   swarm drew.
-5. **The recovery phase**: faults stop, every machine is up, and the system
+4. **Scheduled faults** strike at the times the run drew during the
+   fault phase: power losses, kills, cuts, pauses, outages, lost hosts.
+   The disk, the network and fault points inject their own faults inline,
+   at the rates the swarm drew.
+5. **The recovery phase**: faults stop, every host is up, and the system
    has to finish its work.
 6. **Final checks** run. The result carries the seed, the swarm's draws,
    a fingerprint of every decision, and coverage counts.
@@ -87,13 +88,13 @@ your own filesystem or network](/guides/devices).
 ## The pages
 
 - [The scheduler](/internals/scheduler): the baton, how the next goroutine
-  is chosen, virtual time, machines and crashes.
+  is chosen, virtual time, hosts, processes and crashes.
 - [The simulated disk](/internals/disk): the page cache, what survives a
   crash, and how disks fail.
 - [The simulated network](/internals/network): streams, datagrams,
   partitions and gray failure.
 - [Faults and the swarm](/internals/faults): how each seed gets its own
-  mix of faults, and the nemesis that injects them.
+  mix of faults, and how they're declared and injected.
 - [Determinism and replay](/internals/determinism): fingerprints,
   checkpoints, paths, and how nondeterminism is caught and located.
 - [Guided exploration](/internals/explorer): generations, features, forks

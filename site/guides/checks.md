@@ -9,12 +9,7 @@ that are exactly as strong as the system's contract.
 
 ## The four kinds
 
-```go
-h.Always("one leader per term", func() error { ... })       // after every scheduling step
-h.Final("replicas converge", func(w *dst.World) error { ... }) // once, at the end
-h.Failf("client %d read a stale value", c)                   // inline, from anywhere
-h.Sometimes("leader changed"); h.Expect("leader changed")    // coverage
-```
+<<< @/snippets/reference/reference_test.go#checks
 
 **`Always`** runs between scheduling steps, so it sees the system at
 every instant. It may read your servers' fields without locks, but it
@@ -22,7 +17,7 @@ must not use the World (no sleeps, channels or `dst.Mutex`). It runs
 after every step, so keep it cheap.
 
 **`Final`** runs once, after the workload has finished and the faults
-have stopped. It may use the World: query servers, or crash a machine
+have stopped. It may use the World: query servers, or crash a host
 and read what its disk kept (`m.Crash()`, then `m.World().FS()`).
 
 **`Failf`** is for checks the workload makes as it goes, like the
@@ -89,17 +84,18 @@ missing). Keep exact ordering checks for a run with one consumer.
 
 Liveness checks have deadlines: "a new leader within two seconds of the
 old one's crash". Under faults, a fixed bound is either too tight (a
-false positive when a machine was paused) or too loose (it hides a slow
+false positive when a host was paused) or too loose (it hides a slow
 recovery). The runner records what the faults did, so a bound can allow
 for exactly that:
 
 | Ask | For |
 |---|---|
-| `m.Downtime()`, `m.Pauses()` | when a machine was down or paused |
-| `m.DiskStalls()` | when its disk stopped answering |
-| `m.Slow()` | whether it's a slow machine this seed |
-| `h.Cut(from, to)` | when a partition blocked that direction |
-| `h.Link(from, to)` | the link's added latency and loss this seed |
+| `h.Timeline()` | every stretch something misbehaved: a host down or paused, a link cut, slow or lossy, a disk stalled, full or slow, with the fault that began it |
+| `.For("db1")`, `.Of(dsttest.Down, dsttest.Paused)`, `.Without(dsttest.Slow)` | narrow it to some targets, kinds or faults |
+| `h.Quiet(hosts...)` | the stretches where none of that touched those hosts |
+| `h.Link(from, to)` | the link's added latency and loss this run |
+
+<<< @/snippets/reference/reference_test.go#quiet
 
 "Within two seconds, plus however long the leader was paused or its disk
 stalled" is a bound that fails only on real slowness.

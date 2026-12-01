@@ -82,7 +82,7 @@ All of them are in [Flags and options](/reference/flags).
   differs between processes breaks replay across processes. Load fixed
   test keys from testdata. The runner re-runs a seed in a fresh process
   to catch this (`-dst.xprocess`, on by default).
-- **Dates.** Every simulation starts at 2030-01-01 00:00 UTC, with machine
-  clocks slightly apart, so code that buckets by day straddles a boundary
-  at the start of every seed. That finds boundary bugs, but nothing in the
-  sweep starts mid-month.
+- **Dates.** Each seed draws when its clocks start: in half the seeds a
+  random instant in 2030, in the other half just before a midnight, the
+  first of a month or a new year, so the boundary falls inside the run.
+  Host clocks are slightly apart on top of that. `Options.Start` pins it.

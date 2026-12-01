@@ -1,35 +1,13 @@
 # Writing a simulation test
 
-A simulation test describes three things: the **system** (machines
+A simulation test describes three things: the **system** (hosts
 running your code), the **traffic** (workload goroutines playing your
 clients) and the **promises** (checks). The runner supplies the rest:
 seeds, faults, phases, and a replay command for any failure.
 
 Here's a test of a three-node key-value service:
 
-```go
-func TestKV(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
-		servers := map[string]*kv.Server{} // the current incarnation of each
-		for _, name := range []string{"kv1", "kv2", "kv3"} {
-			h.Machine(name, func(w *dst.World) {
-				s := kv.Start(w, name, peers(name)) // recovers from w.FS()
-				servers[name] = s
-				s.Serve()
-			})
-		}
-		hist := check.NewHistory[check.KVInput, check.KVOutput](h.World())
-		for c := range 3 {
-			h.Go(func(w *dst.World) { clientLoop(w, h, hist, c) })
-		}
-		h.Always("at most one leader per term", func() error { return oneLeader(servers) })
-		h.Final("linearizable", func(*dst.World) error {
-			return check.Linearizable(check.KVModel(), hist.Ops(), check.Options{}).Err()
-		})
-		h.Expect("leader changed")
-	})
-}
-```
+<<< @/snippets/writing/writing_test.go#test
 
 The rest of this page goes through it piece by piece.
 
@@ -42,22 +20,25 @@ depend on each other.
 
 ## Put each piece where it lives in production
 
-**Your servers go on machines.** `h.Machine(name, start)` boots a machine
-whose `start` function is the server's `main`. It runs again after every
+**Your servers go on hosts.** `h.Host(name, start)` boots a host
+whose `start` function is the server's `main`. `h.Process(host, name,
+start)` adds another process on it (a sidecar), which can be killed
+apart from the main one. It runs again after every
 restart, so it has to recover from durable state. Anything holding a
 handle to a server must use the current incarnation's, which is why the
 test above keeps `servers[name]` up to date.
 
-**Your clients go on the test machine.** `h.Go(fn)` starts a workload
-goroutine on a machine that never crashes. Workload goroutines must
+**Your clients go on the test's host.** `h.Go(fn)` starts a workload
+goroutine on a host that never fails. Workload goroutines must
 finish by the end of the run. One still blocked is reported as a
 deadlock or a leak, with what it waits for.
 
-**Services you don't run go outside every machine.** A fake object store,
+**Services you don't run go outside every host.** A fake object store,
 a fake payments API, and the model of what the system should contain are
 created in the setup function. They survive crashes because they aren't
-on a crashing machine. See [Faking the services you
-call](/guides/fakes).
+on a crashing host. Give one a service host (`h.Service`) and calls to it
+cross the simulated network. See [Faking the services you
+call](/guides/fakes) and [Services you don't run](/guides/services).
 
 ## Let the runner turn faults on and off
 
@@ -66,26 +47,22 @@ some seeds have one crash, some many, some none. It also times the
 phases and makes every failure replayable. Your code reads `h.Phase()` if
 it needs to know where it is:
 
-```go
-for range 100 {
-	if h.Phase() != dsttest.Faulty {
-		return // stop starting work once the faults are over
-	}
-	doOneOperation(w)
-}
-```
+<<< @/snippets/writing/writing_test.go#phase
 
-**Start with faults off.** Leaving `Faults` zero runs the scenario with
-exact checks across hundreds of interleavings: concurrency bugs first.
-Then turn on crashes and disk faults, then the rest, adjusting the checks
-as each class goes on. `dsttest.AllFaults` turns on everything a typical
-system should survive.
+**Start with faults off.** Leaving `Faults` zero (no faults) runs the
+scenario with exact checks across hundreds of interleavings: concurrency
+bugs first. Then enable power loss and disk faults
+(`fault.Enable("host.power-loss").Enable(faults.Disk...)`), then the
+rest, adjusting the checks as each kind goes on. `dsttest.AllFaults` is
+a broad mix a typical system should survive; its opt-ins (kills,
+terminations, mass restarts, clock steps, corruption) are listed in [the
+fault model](/reference/fault-model).
 
 ## Phases are timed, not driven by the test
 
 Each seed runs a fault phase (`FaultPhase`, default ten seconds of
 simulated time), then a recovery phase (`RecoveryPhase`, default ten
-seconds) with every machine up and no faults, then the final checks.
+seconds) with every host up and no faults, then the final checks.
 Set `FaultPhase` to a few runs' worth of work, and `RecoveryPhase` to
 comfortably more than one clean run.
 
@@ -121,7 +98,7 @@ comes from the workload.
   actions does the others more often, and some bugs only show when a
   behaviour that crowds them out is absent.
 
-## Keep a model outside the machines
+## Keep a model outside the hosts
 
 Record what each client was told, and what it sent *before* it sent it.
 A request whose reply was lost may still have taken effect. At the end,
@@ -131,17 +108,7 @@ slice is the smallest possible model.
 For linearizability, `check.History` records each operation's call and
 outcome on the World's clock:
 
-```go
-call := hist.Invoke(client, check.KVInput{Op: check.KVPut, Key: k, Value: v})
-switch err := put(w, k, v); {
-case err == nil:
-	call.Return(check.KVOutput{})
-case errors.Is(err, errNotApplied): // the server said it definitely didn't happen
-	call.Fail()
-default: // a timeout: it may or may not have happened
-	call.Abandon()
-}
-```
+<<< @/snippets/writing/writing_test.go#record
 
 Getting the third case right matters most. A timed-out write may still
 take effect later, and the checker allows exactly that.

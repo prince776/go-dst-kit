@@ -30,7 +30,7 @@ interface, a test can replace that interface with a simulation:
   milliseconds.
 - **Disk and network.** They're simulated too, with faults drawn from the
   same seed: torn writes, lost fsyncs, partitions, resets, slow links.
-- **Crashes.** Whole machines can crash, restart, pause or be lost for good.
+- **Crashes.** Whole hosts can lose power, restart, pause or be lost for good, and single processes can be killed.
 
 Now a run is a pure function of its seed. Run a thousand seeds and you've
 explored a thousand histories. When one fails, run it again: it fails the
@@ -51,15 +51,14 @@ them.
 So go-dst-kit asks the code to meet it halfway. Code takes a `*dst.World`
 and uses it for everything that waits or is nondeterministic:
 
-```go
-w.Go(func() { ... })              // instead of go
-c := dst.MakeChan[Msg](w, 16)     // instead of make(chan Msg, 16)
-w.Sleep(time.Second)              // instead of time.Sleep
-f, err := w.FS().OpenFile(...)    // instead of os.OpenFile
-```
+<<< @/snippets/why/why.go#subst
 
 The shape of the code doesn't change, and a tool, `dstmigrate`, makes the
-substitutions mechanically. In production the World is real, and each
+substitutions it can recognise (the `go` statements, channels, `select`,
+locks, timers and `os` calls in your own packages). What it can't
+recognise, such as a library that starts its own goroutines, is left for
+you, and the [migration guide](/guides/migrating) says how much that
+usually is. In production the World is real, and each
 call is the plain standard library one behind a single branch. In tests
 the World is simulated.
 
@@ -71,17 +70,24 @@ the World is simulated.
 - **Failures you can debug.** Replay a failing seed with an event log of
   every scheduling decision, message, crash and fault. A debugger or
   extra logging doesn't make the bug disappear.
-- **Speed.** The examples run 1,500 to 14,000 times faster than real time.
-  A ten-second protocol run with crashes takes a few milliseconds.
+- **Speed.** Simulated time skips every wait. On one core, raft's
+  everything-at-once test runs about 43 times faster than real time and
+  pebble's about 170 times; the quickstart's store, which mostly waits,
+  over 2,000 times. Seeds run in parallel across cores
+  ([Performance](/reference/performance)).
 - **Confidence that means something.** Every check is shown to fail on a
-  bug planted for it, so a passing sweep is evidence, not silence.
+  bug planted for it, so a passing sweep is evidence, not silence. It's
+  still evidence from the histories the sweep sampled, not a proof.
 
 ## What it costs
 
-- **A migration.** Most of it is mechanical, but code that depends on
-  libraries which start their own goroutines or do their own I/O needs an
-  adapter or a fake.
-- **A harness.** You write the test: machines, a workload, and checks
+- **A migration.** The substitutions in your own code are mechanical, and
+  a tool makes them. Code that depends on libraries which start their own
+  goroutines or do their own I/O needs an adapter or a fake, and that part
+  isn't. How much of it there is depends on the code's shape, from a
+  self-contained package to a storage engine with its own I/O layer
+  ([difficulty levels](/guides/migrating#how-hard-will-it-be)).
+- **A harness.** You write the test: hosts, a workload, and checks
   that state what the system promises. That's real work, and it's where
   most of the value comes from.
 - **Discipline about escapes.** Anything that bypasses the World (a raw

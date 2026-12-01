@@ -1,8 +1,8 @@
 # The simulated network
 
-Machines talk over a simulated network that gives your code ordinary
-`net.Conn`, `net.Listener` and `net.PacketConn` values. Machines are
-hosts named after themselves, so `h.Machine("db1", ...)` listens at
+Hosts talk over a simulated network that gives your code ordinary
+`net.Conn`, `net.Listener` and `net.PacketConn` values. A host is named
+after itself, so a process on `h.Host("db1", ...)` listens at
 `db1:port`. The precise rules are in [the fault
 model](/reference/fault-model#network-internal-simnet).
 
@@ -16,7 +16,7 @@ Connections behave like TCP:
   it. Healing delivers what was held. Dials into a partition wait until
   it heals or their context expires.
 - A **crashed host is silent**: dials and writes to it hang until their
-  deadline, as with a machine that lost power. A **killed** process is
+  deadline, as with a host that lost power. A **killed** process is
   different: its kernel closes the sockets, so peers read what it sent,
   then EOF, and their next write is reset.
 - A **reset** arrives in order and discards data the receiver hadn't
@@ -36,7 +36,7 @@ resumes.
 ## Gray failure
 
 The hardest network failures aren't outages; they're components that are
-slow or flaky. With `Faults.Gray`:
+slow or flaky. With `faults.Gray...` enabled:
 
 - some **links are slow** (added latency) or **lossy** (lost segments,
   retransmitted after a timeout, so the stream stalls);
@@ -44,8 +44,8 @@ slow or flaky. With `Faults.Gray`:
   middlebox that forgot them;
 - in some seeds, links **block UDP** while TCP on them still flows, like a
   firewall rule;
-- some **machines are slow** (their goroutines keep stalling), and some
-  disks are slow.
+- some **hosts are slow** (their goroutines keep stalling), and some
+  disks are slow or stall.
 
 About a third of gray seeds are **mild**: only one or two kinds are on.
 That keeps survivable gray failure common, for checks that hold only

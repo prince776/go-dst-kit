@@ -3,7 +3,27 @@
 Migrating means one thing: everything that waits or is nondeterministic
 goes through a `*dst.World` instead of the language and standard
 library. The structure of your code, its goroutines and its channels all
-stay. Most of the work is mechanical, and a tool does it.
+stay. The substitutions in your own packages are mechanical, and a tool
+makes them. What isn't mechanical is everything the tool can't see:
+libraries that start goroutines or do I/O of their own, and the harness
+your tests need. How much of that there is depends on the code.
+
+## How hard will it be?
+
+Four levels, by the shape of the code, each with the adoptions that
+showed it:
+
+| Level | Shape | What you write beyond `dstmigrate` | Adoptions |
+|---|---|---|---|
+| **L1** | One self-contained package: its own goroutines, files and timers, no network, few dependencies | A harness with one host and a workload | go-diskqueue |
+| **L2** | A library whose I/O sits behind its own interfaces (a transport, a log store) or in files it owns | Fakes or World-backed implementations of those interfaces, several hosts, checks for the protocol's guarantees | rosedb, hashicorp/raft |
+| **L3** | A service that calls services you don't run, or hardware the host has | Fakes behind `dst.Call`, service hosts, named devices; a model of what each external call can do when it fails | the `examples/payments` and `examples/hsm` shapes |
+| **L4** | A system with its own I/O layer, transport or runtime tricks: a VFS, a UDP gossip transport, atomics on hot paths | Adapters for the I/O layer, work on escapes and determinism, many checks and planted bugs | cockroachdb/pebble, hashicorp/memberlist |
+
+Find your level by the hardest dependency, not the average one: a small
+service that talks UDP through a library that starts its own goroutines
+is L4 for that part. The [case studies](/case-studies/) show what each
+adoption found.
 
 This page walks through a migration in the order you'd do it. The full
 table of substitutions is in [Substitutions](/reference/substitutions),
@@ -14,24 +34,13 @@ and every tool flag in [Tools](/reference/tools).
 Pass the World the way you'd pass a logger: into constructors, kept in a
 field.
 
-```go
-type Server struct {
-	w  *dst.World
-	mu dst.Mutex
-	// ...
-}
-
-func NewServer(w *dst.World, cfg Config) *Server { return &Server{w: w} }
-```
+<<< @/snippets/migrating/server.go#server
 
 In `main`, the World is real:
 
-```go
-w := realworld.New(realworld.Options{}) // w.FS() is the os package
-srv := NewServer(w, cfg)
-```
+<<< @/snippets/migrating/server.go#main
 
-In tests, `dsttest` gives each simulated machine its own World.
+In tests, `dsttest` gives each simulated process its own World.
 
 ### If you're a library
 
@@ -40,23 +49,14 @@ don't control call `yamux.Server(conn, cfg)` or `raft.NewRaft(conf, ...)`.
 Add a World field to the options the library already takes, and fall
 back with `dst.Or` when it's nil:
 
-```go
-type Config struct {
-	// World is what the library waits, sleeps, locks and spawns with.
-	// Nil means the World the code runs on (dst.Or): in production, the
-	// real World of plain goroutines, time and os.
-	World *dst.World
-}
-
-func (c *Config) world() *dst.World { return dst.Or(c.World) }
-```
+<<< @/snippets/migrating/lib/lib.go#config
 
 Every existing caller keeps working unchanged, and a simulation sets the
 field. Read the World once, in the constructor, and keep it: a World
 mustn't change under a running instance.
 
 In production, `dst.Or(nil)` is the real World. Inside a simulation it's
-the calling machine's World, so the code still runs simulated. But a nil
+the calling process's World, so the code still runs simulated. But a nil
 World there usually means a field someone forgot to set, or one a later
 struct assignment wiped, so the sweep reports each place it happened
 once, as a warning:
@@ -76,7 +76,7 @@ report.
 ::: tip The last resort: `dst.Current()`
 Leaf code that no World can reach (a package-level helper with no owner)
 can ask for the calling goroutine's World with `dst.Current()`. A
-goroutine a simulated World started gets its machine's World; any other
+goroutine a simulated World started gets its process's World; any other
 goroutine silently gets the real one, even during a simulation. That
 silence is the danger, so pass a World wherever one is reachable.
 `dstlint` reports every use of `dst.Current`.
@@ -121,17 +121,7 @@ silent escape. Useful flags for real projects:
 `select` becomes a function call where each case is a callback. Use a
 variable for what a `return` or `break` would have done:
 
-```go
-done := false
-dst.Select(w,
-	dst.OnRecv(in, func(v Msg, ok bool) { handle(v) }),
-	dst.OnDone(ctx, func() { done = true }),
-	dst.OnRecv(w.After(time.Second), func(time.Time, bool) { w.Logf("idle") }),
-)
-if done {
-	return ctx.Err()
-}
-```
+<<< @/snippets/migrating/server.go#select
 
 In the real World `Select` uses reflection, about four times a native
 `select`. On hot paths with two or three cases and no default,
@@ -141,10 +131,7 @@ In the real World `Select` uses reflection, about four times a native
 
 Mark the package as simulated, in any file:
 
-```go
-//dst:simulated
-package store
-```
+<<< @/snippets/migrating/store/store.go#directive
 
 and run the linter:
 

@@ -49,8 +49,8 @@ yamux's own test suite passes unchanged on the real World.
 
 ## 4. The simulation test
 
-A `server` machine accepts connections and echoes every stream; the
-test machine's client opens 8 streams of random sizes (a quarter of
+A `server` host accepts connections and echoes every stream; the
+test host's client opens 8 streams of random sizes (a quarter of
 them past the 256KB receive window), each writing a self-identifying
 payload (`check.Value`), half-closing, and reading the echo back
 within a deadline. Two checks, each named for what it guarantees:
@@ -86,6 +86,17 @@ session died as failed, as an application must; a candidate fix behind
 `ErrConnectionReset`) passes the same sweep without that workaround. A
 draft report is kept with the adoption, not filed.
 
+### The finding, as a record
+
+| Field | |
+|---|---|
+| **Bug** | A connection reset force-closes the session's streams as if they had ended: `Read` returns `io.EOF`, so a reader takes a cut-short stream for a whole one |
+| **Invariant** | `every echo is exact`: a stream that ends delivered every byte written to it |
+| **Faults and plants** | the network's faults (connection resets, latency spikes); plants `frame-copied-twice` and `window-update-never-sent` show the two checks catch their bugs |
+| **Seeds to catch** | 6 of 100 seeds |
+| **Upstream status** | not reported (a draft is kept with the adoption) |
+| **Fix** | candidate: `dstbugs.Fix("reset-is-not-eof")`, such streams read `ErrConnectionReset`; passes the same sweep |
+
 ## 6. What a newcomer needed, and the docs now say
 
 Each was missing when this started; each is now in the docs or the
@@ -94,7 +105,7 @@ tool:
 - An install line and dstmigrate on the README's first screen; an
   up-to-date substitution table.
 - The library pattern: a World field in the options a library already
-  takes, nil meaning `realworld.Default()` ([Migrating](/guides/migrating#if-you-re-a-library)), and
+  takes, nil meaning the World the code runs on (`dst.Or`) ([Migrating](/guides/migrating#if-you-re-a-library)), and
   `-world-field` to write it.
 - dstmigrate's flags: `-tests`, `-test-world`, `-real-fs`, `-gosched`,
   `-world-param`, `-world-field`.

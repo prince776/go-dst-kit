@@ -56,7 +56,7 @@ A fork starts from a **feature** a run reached that few runs have. The
 library supplies some features on its own; the best ones come from you.
 
 **Markers** (`h.Sometimes`). The runner already marks every fault it
-injects ("fault: a machine was lost for good") and what each crash lost
+injects ("fault: host.lose") and what each crash lost
 ("a crash lost an unsynced truncate"). Add a marker for each rare, tricky
 situation in your system: a merge that finished but wasn't installed, a
 membership change in flight, a retry. A marker that fires in every run
