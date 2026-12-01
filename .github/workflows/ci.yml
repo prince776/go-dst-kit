@@ -55,6 +55,29 @@ jobs:
           "$RUNNER_TEMP/dstlint" $(go list ./... | grep -v '/escapes$')
           ! "$RUNNER_TEMP/dstlint" ./escapes
 
+  docs:
+    # The site builds and every Go sample on it compiles. No deploy.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: site/snippets/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: python3 site/check-samples.py
+      - working-directory: site/snippets
+        # The quickstart's early steps fail on purpose: compiled, not run.
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go vet -tags dstbugs ./...
+      - working-directory: site
+        run: |
+          npm ci
+          npx vitepress build
+
   nightly-sweep:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
