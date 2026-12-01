@@ -49,7 +49,7 @@ if want plants; then
 	throttle
 	log "memberlist cells ($i): $pick, ${SEEDS:-200} seeds each"
 	(cd "$A" && DST_COMBINED=1 DST_COMBINED_NOSTOP=1 DST_COMBINED_CELLS=$pick DST_COMBINED_SEEDS=${SEEDS:-200} DST_COMBINED_FIRST=${FIRST:-1} DST_COMBINED_OUT=$tsv \
-		go test -tags dstbugs -count=1 -timeout 60m -run '^TestDSTCombined$' -v . >"${tsv%.tsv}.txt" 2>&1 || true)
+		go test -tags dstbugs -count=1 -timeout ${GOTEST_TIMEOUT:-60m} -run '^TestDSTCombined$' -v . >"${tsv%.tsv}.txt" 2>&1 || true)
 	awk -F'\t' 'NR > 1 { kind = ($1 == "none") ? "baseline" : "plant"; printf "%s\tmemberlist.%s\t%s\t%s\t\t\tfirst=%s\n", kind, $1, $2, $3, $4 }' "$tsv" >"$OUT/raw/plants-${i%/*}.rows"
 	# The situations of the tests whose recorded paths went stale
 	# (TestN2MetaMasks, TestC19ChainedRevivalOneCycle): how many seeds of

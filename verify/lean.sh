@@ -53,8 +53,8 @@ mkdir -p "$V/results/$LABEL"
 		[ -d "$V/results/baseline-x$s/raft" ] || REF_RAFT= "$V/exclude.sh" ae764e5 baseline raft "$s"
 		"$V/exclude.sh" "$KITC" "$LABEL" raft "$s"
 	done
-	python3 "$V/compare.py" --common "$V/results/baseline" "$V/results/$LABEL" examples raft memberlist >"$V/results/$LABEL/compare.txt"
+	python3 "$V/compare.py" --common "$V/results/baseline" "$V/results/$LABEL" examples raft memberlist >"$V/results/$LABEL/compare.txt" || true # exits 1 on a flag
 	echo "--- pebble's corrupt-mode cell, 1500 seeds, against the baseline's (results/recheck-pebble-base)" >>"$V/results/$LABEL/compare.txt"
-	python3 "$V/compare.py" --common "$V/results/recheck-pebble-base" "$V/results/$LABEL-pebble" pebble >>"$V/results/$LABEL/compare.txt"
+	python3 "$V/compare.py" --common "$V/results/recheck-pebble-base" "$V/results/$LABEL-pebble" pebble >>"$V/results/$LABEL/compare.txt" || true
 	echo "LEAN-DONE $(date +%T)"
 } >>"$L" 2>&1
