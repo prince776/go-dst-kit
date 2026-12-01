@@ -88,13 +88,7 @@ func (e *Env) Verbose() bool      { return e.s.Verbose() }
 // if that machine crashed meanwhile.
 func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
 	m := e.m
-	inc := m.Incarnation
-	t := e.s.At(m.TrueAfter(max(d, 0)), func() {
-		if m.Alive(inc) {
-			fn()
-		}
-	})
-	return t.Stop
+	return e.s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), fn).Stop // sched's [dead-runs-nothing]
 }
 
 // Caller is the process making the call. For a component of a host, a

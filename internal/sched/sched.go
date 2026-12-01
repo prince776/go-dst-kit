@@ -34,9 +34,15 @@
 //     as it is (Go's defer Unlock, Unlock, wait, Lock, killed in the wait).
 //     Mid-run, a crashed or killed machine's goroutines stop where they
 //     are and run none of their defers, as in a real crash: a lock one of
-//     them held stays held, which nothing outside that dead process can
-//     see. Defers run only at the end-of-simulation Shutdown, and this
-//     law is about that unwind.
+//     them held stays held. That is invisible only to state the dead
+//     process owned; state shared with something that outlives it (a
+//     package-level variable another process uses, dsttest's
+//     [globals-outlive-processes]; a device's lock taken on the process's
+//     goroutine) sees it, which a real process boundary wouldn't allow
+//     ([wakeup-survives-kill] and dst's [dead-holder-reported] make that
+//     a reported failure rather than a hang).
+//     Defers run only at the end-of-simulation Shutdown, and this law is
+//     about that unwind.
 //   - [kill-cant-be-recovered] Shutdown ends a goroutine with
 //     runtime.Goexit, which runs its deferred functions and which recover
 //     can't stop: a loop that recovers and retries a World operation ends
@@ -49,6 +55,26 @@
 //     it did when the end-of-run unwind was a panic: every fingerprint is
 //     the same (checked by comparing the adopters' sweeps, not by a test
 //     here).
+//   - [dead-runs-nothing] Nothing of a dead incarnation runs: a goroutine
+//     started for a crashed machine (or once Shutdown has begun) never
+//     starts, and a timer or callback set by an incarnation that has
+//     since died neither runs nor moves the clock (a killed goroutine's
+//     Sleep included). One rule, in Spawn and the event loop, not at each
+//     call site.
+//   - [callbacks-fail-the-run] A panic in a callback the scheduler runs
+//     between steps (a timer, an invariant, a fork hook), or a World
+//     operation there that would wait, fails the run (a PanicError or
+//     MisuseError) and stops the run; it never escapes Run.
+//   - [timer-livelock-reported] Timers that keep firing at one instant
+//     with no goroutine taking a step (a ticker reset to a zero period)
+//     fail the run with a LimitError instead of spinning forever.
+//   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
+//     is killed before it runs passes to the next waiter on the same key:
+//     a waiter of another machine isn't left parked on a free lock.
+//   - [hooks-dont-wait] A crash hook (OnCrash) that makes a World
+//     operation that waits or yields fails the run as misuse; it doesn't
+//     unwind the crashing goroutine silently or skip the other hooks
+//     unreported.
 //
 // This package is single-threaded by construction: every exported method is
 // called either by the task holding the baton or by the scheduler itself
@@ -248,7 +274,16 @@ type Scheduler struct {
 	streak   int // consecutive picks of lastPick while others could run
 	pausedN  int // machines paused now
 	eligible []int
-	loopGoid uint64
+	// loopGoid is the goroutine that calls Run (kept after it returns, to
+	// tell the test's own goroutine from a foreign one); looping is set
+	// while Run runs, for OnLoop, which any goroutine may ask.
+	loopGoid atomic.Uint64
+	looping  atomic.Bool
+	// hooking: crash hooks are running ([hooks-dont-wait]).
+	hooking bool
+	// instant counts the timer events run at s.now since the last task
+	// step ([timer-livelock-reported]).
+	instant int
 	// abort is closed when a misuse breaks the baton protocol: the loop
 	// stops at once instead of waiting for a handoff that may never come.
 	abort     chan struct{}
@@ -480,6 +515,21 @@ func (m *Machine) Dead() bool { return m.dead }
 // timers and callbacks created by an earlier incarnation must not fire.
 func (m *Machine) Alive(inc int) bool { return !m.dead && m.Incarnation == inc }
 
+// Inc is one incarnation of a machine: what a goroutine, a timer or a
+// callback belongs to. Nothing of an Inc that has died runs
+// ([dead-runs-nothing]). The zero Inc belongs to no machine (the
+// simulation's own) and is always alive.
+type Inc struct {
+	m *Machine
+	n int
+}
+
+// Inc is the machine's current incarnation.
+func (m *Machine) Inc() Inc { return Inc{m, m.Incarnation} }
+
+// Alive reports whether the incarnation is still running.
+func (i Inc) Alive() bool { return i.m == nil || i.m.Alive(i.n) }
+
 // OnCrash registers fn to run when the machine crashes (e.g. its disk loses
 // unsynced data). Hooks run in registration order; Killed tells them
 // whether this crash is a kill.
@@ -552,6 +602,10 @@ type Task struct {
 	prio       float64       // PCT priority (higher runs first)
 	sleepUntil time.Duration // with blocked == sleeping
 	site       uint64        // where it last handed off, or started (Options.Pairs)
+	// wokenBy is the wait queue whose WakeOne made the task runnable, until
+	// it runs: a kill before then passes the wake-up on
+	// ([wakeup-survives-kill]).
+	wokenBy any
 }
 
 // Sched returns the task's scheduler.
@@ -803,12 +857,12 @@ func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
 // Host is the host the machine runs on.
 func (m *Machine) Host() *Host { return m.host }
 
-// Inside reports whether the caller runs within a step of the scheduler:
-// its own loop (a timer callback, a hook between steps) or the goroutine
-// holding the baton, a task finishing included (its deferred end).
-func (s *Scheduler) Inside() bool {
-	g := goid.Cheap()
-	return (s.loopGoid != 0 && g == s.loopGoid) || (s.cur != nil && s.cur.goid == g)
+// OnLoop reports whether the caller is this scheduler's loop goroutine
+// while Run runs: a callback between steps (a timer, a hook a timer
+// triggers, an invariant). With HeldByCaller and CurrentTask it says
+// whether a goroutine is within a step of the run. Any goroutine may ask.
+func (s *Scheduler) OnLoop() bool {
+	return s.looping.Load() && s.loopGoid.Load() == goid.Cheap()
 }
 
 // NextID returns a fresh identifier for diagnostics (channel numbers etc.).
@@ -876,21 +930,38 @@ func (s *Scheduler) failed() bool { return s.Err() != nil }
 // Spawn starts fn as a new task on machine m. It runs when the seed picks
 // it; Spawn itself doesn't yield.
 func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
-	return s.spawn(m, name, s.cur, fn)
+	return s.spawn(m.Inc(), name, s.cur, fn)
 }
 
 // SpawnRoot is Spawn with no parent: a machine's boot, which is no task's
 // work wherever it is started from.
 func (s *Scheduler) SpawnRoot(m *Machine, name string, fn func()) *Task {
-	return s.spawn(m, name, nil, fn)
+	return s.spawn(m.Inc(), name, nil, fn)
 }
 
-func (s *Scheduler) spawn(m *Machine, name string, parent *Task, fn func()) *Task {
-	t := &Task{ID: len(s.tasks), Name: name, Machine: m, Parent: parent, s: s, wake: make(chan struct{}), state: runnable}
+// SpawnFor is Spawn for incarnation i, from a callback that incarnation
+// set (a timer's AfterFunc, a context's AfterDone): if i has died since,
+// the goroutine never starts.
+func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
+	return s.spawn(i, name, s.cur, fn)
+}
+
+// spawn makes the task. For a dead incarnation, or once Shutdown has
+// begun, it is born finished and killed and its goroutine never starts
+// ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
+// end it.
+func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
+	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
 	if s.pctRng != nil {
 		t.prio = 1 + s.pctRng.Float64()
 	}
 	s.tasks = append(s.tasks, t)
+	if s.shuttingDown || !i.Alive() {
+		t.state, t.killed = finished, true
+		s.Logf("spawn %s: not started (its process is dead, or the run is over)", t)
+		return t
+	}
+	t.wake = make(chan struct{})
 	s.runnable = append(s.runnable, t)
 	s.Logf("spawn %s", t)
 	go t.main(fn)
@@ -915,12 +986,12 @@ func (t *Task) main(fn func()) {
 	t.goidShared.Store(t.goid)
 	register(t)
 	defer func() {
-		unregister(t)
-		// The goroutine's g is about to be free for reuse, before the
-		// scheduler, taking the baton back, clears running: no goroutine
-		// may then match this task in HeldByCaller (a g is never 0).
-		t.goidShared.Store(0)
-		if r := recover(); r != nil { // nil for a Goexit: a kill or a misuse
+		r := recover() // nil for a Goexit: a kill or a misuse
+		// Still registered while it ends: what its end runs (OnPanic's
+		// kill and its crash hooks, OnDrain) is within its step, as any
+		// of its code is (a Cond it signals, a lock it releases).
+		defer t.finish()
+		if r != nil {
 			if t.Machine != nil && t.s.OnPanic != nil && t.s.OnPanic(t, r) {
 				t.state = finished // this goroutine is ending already
 				if t.s.Verbose() { // the log isn't in the fingerprint; the stack costs a walk
@@ -940,12 +1011,28 @@ func (t *Task) main(fn func()) {
 			m.onDrain = nil
 			fn()
 		}
-		t.s.handOff()
 	}()
 	if t.killed {
 		return
 	}
 	fn()
+}
+
+// finish is the last of a task's goroutine: it forgets the goroutine and
+// hands the baton back. A panic in the ending itself (a crash hook run by
+// OnPanic's kill, an OnDrain function) fails the run rather than the
+// process.
+func (t *Task) finish() {
+	if r := recover(); r != nil {
+		t.s.Fail(&PanicError{Task: t.String(), Value: r, Stack: userStack()})
+	}
+	t.state = finished
+	unregister(t)
+	// The goroutine's g is about to be free for reuse, before the
+	// scheduler, taking the baton back, clears running: no goroutine may
+	// then match this task in HeldByCaller (a g is never 0).
+	t.goidShared.Store(0)
+	t.s.handOff()
 }
 
 // PanicError is a panic in a simulated goroutine.
@@ -971,6 +1058,9 @@ func (e *PanicError) Error() string {
 // process-wide lock there).
 func (s *Scheduler) Current() *Task {
 	t := s.cur
+	if s.hooking {
+		s.raise(&MisuseError{msg: "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)", Stack: callerStack()})
+	}
 	if t == nil {
 		s.misuse(nil)
 	}
@@ -1022,10 +1112,11 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // the task holding the baton (nil between steps). It doesn't return.
 func (s *Scheduler) misuse(holder *Task) {
 	stack := callerStack()
-	if holder == nil && goid.Cheap() == s.loopGoid {
+	if holder == nil && goid.Cheap() == s.loopGoid.Load() {
 		// An invariant (or another callback run between steps) used the
-		// World; afterStep turns this into the run's failure.
-		panic(&MisuseError{msg: "an invariant (Always) or a callback run between steps used the World: it may only read state", Stack: stack})
+		// World: the loop's guard (callback) turns this into the run's
+		// failure.
+		s.raise(&MisuseError{msg: "an invariant (Always) or a callback run between steps (a timer, a crash hook) used the World: it may only read state, or release it without waiting", Stack: stack})
 	}
 	msg := "a World operation was made from a goroutine this World didn't start (a raw go statement, or the test's own goroutine?)"
 	if holder != nil {
@@ -1038,10 +1129,6 @@ func (s *Scheduler) misuse(holder *Task) {
 	// run stops at its handoff. Goexit, so a recover in either can't go on.
 	runtime.Goexit()
 }
-
-// Stepping reports whether a task holds the baton now (mid-step). Only
-// the scheduler's own goroutines may ask; any other uses HeldByCaller.
-func (s *Scheduler) Stepping() bool { return s.cur != nil }
 
 // HeldByCaller reports whether the calling goroutine is the task holding
 // the baton now. Any goroutine may ask, while the run goes on: a real
@@ -1062,9 +1149,47 @@ func (s *Scheduler) Live() bool { return s.live.Load() > 0 && !s.ended.Load() }
 // Misuse fails the run with msg as a misuse of the World, from the
 // running task, which it ends (it doesn't return).
 func (s *Scheduler) Misuse(msg string) {
-	s.Fail(&MisuseError{msg: msg, Stack: callerStack()})
-	s.abortOnce.Do(func() { close(s.abort) })
-	runtime.Goexit() // recover can't catch it
+	s.raise(&MisuseError{msg: msg, Stack: callerStack()})
+}
+
+// raise is how every failure the run's own code causes ends that code:
+// it fails the run with err, then stops the caller. On the loop goroutine
+// (a callback between steps) it panics with err, which the loop's guard
+// (callback) recovers: the loop goes on to stop the run, and Run returns
+// ([callbacks-fail-the-run]). Anywhere else (a task, a foreign
+// goroutine) it is runtime.Goexit, which recover can't catch; a task's
+// end hands the baton back, so the run stops at the next step and
+// Shutdown unwinds the rest. It doesn't return.
+func (s *Scheduler) raise(err error) {
+	s.Fail(err)
+	if goid.Cheap() == s.loopGoid.Load() {
+		panic(err)
+	}
+	runtime.Goexit()
+}
+
+// loopFailure reports whether a value a callback panicked with is a
+// failure raise already recorded.
+func loopFailure(r any) bool {
+	switch r.(type) {
+	case *MisuseError, *EscapeError:
+		return true
+	}
+	return false
+}
+
+// callback runs fn on the loop goroutine, between steps, guarded: a panic
+// in it, or a failure it raised, fails the run instead of escaping Run
+// ([callbacks-fail-the-run]). what names it in a PanicError.
+func (s *Scheduler) callback(what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			if !loopFailure(r) {
+				s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
+			}
+		}
+	}()
+	fn()
 }
 
 // EscapeError reports code that did what the real system can't: a
@@ -1090,8 +1215,7 @@ func (s *Scheduler) Escape(msg string) {
 	if !s.Live() {
 		return
 	}
-	s.Fail(&EscapeError{msg: msg, Stack: callerStack()})
-	runtime.Goexit() // recover can't catch it
+	s.raise(&EscapeError{msg: msg, Stack: callerStack()})
 }
 
 // Unwinding reports whether the task holding the baton is a killed one
@@ -1101,6 +1225,10 @@ func (s *Scheduler) Unwinding() bool { return s.cur != nil && s.cur.killed }
 // InTask reports whether a task holds the baton (false inside timer
 // callbacks).
 func (s *Scheduler) InTask() bool { return s.cur != nil }
+
+// Running is the task holding the baton (nil between steps). Only the
+// scheduler's own goroutines may ask.
+func (s *Scheduler) Running() *Task { return s.cur }
 
 // Park hands the baton back until Ready(t) is called. why describes the
 // wait, for deadlock reports.
@@ -1189,6 +1317,7 @@ func (s *Scheduler) WakeOne(key any) bool {
 		if t.state == parked && !t.killed && !t.Machine.dead {
 			s.setQueue(key, q)
 			s.Ready(t)
+			t.wokenBy = key // until it runs: a kill before then passes it on
 			return true
 		}
 	}
@@ -1225,11 +1354,18 @@ func (t Timer) Stop() bool {
 // At runs fn on the scheduler (not in a task) at virtual time when. fn may
 // ready tasks and use the non-blocking channel operations, nothing else.
 func (s *Scheduler) At(when time.Duration, fn func()) Timer {
+	return s.AtFor(Inc{}, when, fn)
+}
+
+// AtFor is At for a callback incarnation i set (a timer of its, a
+// deadline of its contexts): if i has died by then, fn doesn't run and the
+// clock doesn't move to it ([dead-runs-nothing]).
+func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 	if when < s.now {
 		when = s.now
 	}
 	s.seq++
-	e := &event{at: when, seq: s.seq, fn: fn}
+	e := &event{at: when, seq: s.seq, fn: fn, owner: i}
 	heap.Push(&s.events, e)
 	return Timer{e}
 }
@@ -1241,7 +1377,7 @@ func (s *Scheduler) Sleep(d time.Duration) {
 		s.Yield()
 		return
 	}
-	t.sleepTimer = s.At(s.now+d, func() { s.Ready(t) })
+	t.sleepTimer = s.AtFor(t.Machine.Inc(), s.now+d, func() { s.Ready(t) })
 	t.sleepUntil = s.now + d
 	s.Park(sleeping)
 }
@@ -1286,15 +1422,26 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		s.Logf("crash %s", m.Name)
 		s.Trace(0xc7a5, uint64(m.ID))
 	}
-	s.runnable = slices.DeleteFunc(s.runnable, func(t *Task) bool { return t.Machine == m })
+	var passOn []any // wake-ups handed to m's tasks that they won't take
+	s.runnable = slices.DeleteFunc(s.runnable, func(t *Task) bool {
+		if t.Machine != m {
+			return false
+		}
+		if t.wokenBy != nil {
+			passOn = append(passOn, t.wokenBy)
+			t.wokenBy = nil
+		}
+		return true
+	})
 	for _, t := range s.tasks {
 		if t.Machine == m && t.state != finished {
 			t.killed = true
 		}
 	}
-	for _, fn := range m.onCrash {
-		fn()
+	for _, key := range passOn { // [wakeup-survives-kill]
+		s.WakeOne(key)
 	}
+	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {
 		// Stop here without unwinding; Shutdown releases the goroutine.
 		// (A finished task is a panic killing its own process: it
@@ -1305,6 +1452,16 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		s.handOff()
 		<-t.wake
 		t.end()
+	}
+}
+
+// runHooks runs crash hooks. A World operation in one that waits or
+// yields is misuse ([hooks-dont-wait]): Current reports it while hooking.
+func (s *Scheduler) runHooks(hooks []func()) {
+	s.hooking = true
+	defer func() { s.hooking = false }()
+	for _, fn := range hooks {
+		fn()
 	}
 }
 
@@ -1355,9 +1512,12 @@ func (s *Scheduler) Run(done func() bool) error {
 	defer close(stopWatch)
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
 	go s.watch(stopWatch)
-	s.loopGoid = goid.Cheap()
-	loops.Store(s.loopGoid, s)
-	defer loops.Delete(s.loopGoid)
+	g := goid.Cheap()
+	s.loopGoid.Store(g)
+	s.looping.Store(true)
+	defer s.looping.Store(false)
+	loops.Store(g, s)
+	defer loops.Delete(g)
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -1365,10 +1525,12 @@ func (s *Scheduler) Run(done func() bool) error {
 		}
 		if s.forked < len(s.opts.Forks) {
 			if f := s.opts.Forks[s.forked]; s.forkNow || (f.Marker == "" && s.steps >= f.Step) {
-				s.fork(f.Seed)
+				s.callback("the fork hook (OnFork)", func() { s.fork(f.Seed) })
 			}
 		}
 		if t := s.pick(); t != nil {
+			t.wokenBy = nil // it takes its wake-up now
+			s.instant = 0
 			s.Trace(uint64(t.ID))
 			s.steps++
 			t.steps++
@@ -1419,18 +1581,27 @@ func (s *Scheduler) Run(done func() bool) error {
 		}
 		if s.events.Len() > 0 {
 			e := heap.Pop(&s.events).(*event)
-			if e.fn == nil {
-				continue
+			if e.fn == nil || !e.owner.Alive() {
+				continue // stopped, or its incarnation died ([dead-runs-nothing])
 			}
 			if s.opts.MaxTime > 0 && e.at > s.opts.MaxTime {
 				s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %v of simulated time; busiest: %s", s.opts.MaxTime, s.busiest())})
+				break
+			}
+			if e.at == s.now {
+				s.instant++
+			} else {
+				s.instant = 1
+			}
+			if s.instant > instantLimit { // [timer-livelock-reported]
+				s.Fail(&LimitError{fmt.Sprintf("timers fired %d times at t=%v with no goroutine taking a step: a timer that re-arms itself at the same instant (a ticker reset to a zero period?)", instantLimit, s.now)})
 				break
 			}
 			s.now = e.at
 			s.Trace(uint64(e.at))
 			fn := e.fn
 			e.fn = nil
-			fn()
+			s.callback(fmt.Sprintf("a timer callback at t=%v", s.now), fn)
 			s.wakeSpinners()
 			s.afterStep()
 			continue
@@ -1509,18 +1680,11 @@ func (s *Scheduler) afterStep() {
 	if s.opts.AfterStep == nil || s.failed() {
 		return
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			if m, ok := r.(*MisuseError); ok {
-				s.Fail(m) // an invariant used the World
-				return
-			}
-			panic(r)
+	s.callback("an invariant (AfterStep)", func() {
+		if err := s.opts.AfterStep(); err != nil {
+			s.Fail(err)
 		}
-	}()
-	if err := s.opts.AfterStep(); err != nil {
-		s.Fail(err)
-	}
+	})
 }
 
 func (s *Scheduler) deadlock() error {
@@ -1576,7 +1740,10 @@ func (s *Scheduler) Shutdown() {
 	}
 	s.stopped = true
 	s.shuttingDown = true // read by the woken task after the wake send
-	for _, t := range s.tasks {
+	// By index: a deferred function may spawn (it is born finished then,
+	// [nothing-leaks]), and nothing appended may be missed.
+	for i := 0; i < len(s.tasks); i++ {
+		t := s.tasks[i]
 		if t.state == finished {
 			continue
 		}
@@ -1638,10 +1805,16 @@ func goroutineStack(id uint64) string {
 }
 
 type event struct {
-	at  time.Duration
-	seq uint64
-	fn  func()
+	at    time.Duration
+	seq   uint64
+	fn    func()
+	owner Inc // the incarnation that set it (zero: the simulation's own)
 }
+
+// instantLimit is how many timer events may run at one instant with no
+// task step between them before the run is a livelock
+// ([timer-livelock-reported]): far more than any legitimate burst.
+const instantLimit = 100000
 
 type eventHeap []*event
 

@@ -7,6 +7,16 @@ import (
 )
 
 // Timer is time.Timer for a World.
+//
+// Verified:
+//   - [timer-chans-receive-only] A Timer's and a Ticker's C, and Done's
+//     channel, are receive-only in both Worlds, as time.Timer.C and
+//     ctx.Done() are: Send, TrySend, OnSend and Close panic on them.
+//   - [timer-chans-unbuffered] In a simulation a timer's or ticker's C
+//     reports Len and Cap 0, as Go 1.23's synchronous timer channels do;
+//     a fired value waits for its receiver and Stop or Reset discards it.
+//   - [ticker-reset-positive] Ticker.Reset panics for a non-positive
+//     period in both Worlds, as time.Ticker's does.
 type Timer struct {
 	C    Chan[time.Time]
 	real *time.Timer
@@ -21,7 +31,7 @@ func (w *World) NewTimer(d time.Duration) *Timer {
 		t := time.NewTimer(d)
 		return &Timer{C: RecvOnly(t.C), real: t}
 	}
-	t := &Timer{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1)}, w: w}
+	t := &Timer{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w}
 	t.arm(d)
 	return t
 }
@@ -56,11 +66,9 @@ func (w *World) After(d time.Duration) Chan[time.Time] { return w.NewTimer(d).C 
 
 func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
-	inc := m.Incarnation
-	t.ev = s.At(m.TrueAfter(d), func() { // d by this machine's clock
-		if !m.Alive(inc) {
-			return // the machine that set this timer crashed
-		}
+	// d by this machine's clock; a timer whose incarnation died never
+	// fires ([dead-runs-nothing]).
+	t.ev = s.AtFor(m.Inc(), m.TrueAfter(d), func() {
 		if t.fn != nil {
 			s.Spawn(m, "AfterFunc "+funcName(t.fn), t.fn)
 			return
@@ -116,18 +124,14 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 		t := time.NewTicker(d)
 		return &Ticker{C: RecvOnly(t.C), real: t}
 	}
-	t := &Ticker{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1)}, w: w, d: d}
+	t := &Ticker{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w, d: d}
 	t.arm()
 	return t
 }
 
 func (t *Ticker) arm() {
 	s, m := t.w.s, t.w.m
-	inc := m.Incarnation
-	t.ev = s.At(m.TrueAfter(t.d), func() {
-		if !m.Alive(inc) {
-			return // the machine that started this ticker crashed
-		}
+	t.ev = s.AtFor(m.Inc(), m.TrueAfter(t.d), func() {
 		t.C.sim.TrySend(t.w.Now())
 		t.arm()
 	})
@@ -145,6 +149,9 @@ func (t *Ticker) Stop() {
 
 // Reset is (*time.Ticker).Reset.
 func (t *Ticker) Reset(d time.Duration) {
+	if d <= 0 {
+		panic("non-positive interval for Ticker.Reset") // as time's ([ticker-reset-positive])
+	}
 	if t.real != nil {
 		t.real.Reset(d)
 		return

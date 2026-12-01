@@ -139,10 +139,10 @@ func Call[T any](ctx context.Context, w *World, name string, errs Errors, op fun
 
 func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
 	var zero T
-	if w.s != nil && w.s.Points != nil {
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
+	if err := ctx.Err(); err != nil {
+		return zero, err // never sent ([call-done-ctx-never-runs])
+	}
+	if w.s.Points != nil {
 		if g := w.s.Points.Gate; g != nil {
 			if gate := g(w.m.Host().Name, points.Service(name)); gate != nil {
 				return callService(ctx, w, name, errs, op, gate)

@@ -97,6 +97,41 @@ each one.
   its World replacement. It can't see map-order dependence; the
   determinism check catches that at run time.
 
+- **Core audit fixes (fix/core, 2026-12-01).** The core runtime audit's
+  F1–F14, fixed by structure rather than per symptom:
+  - *The loop is a guarded place to run code.* Every callback the
+    scheduler runs between steps (timers, invariants, the fork hook) runs
+    under `callback`: a panic or a raised misuse fails the run with its
+    seed instead of escaping Run. Timers firing 100000 times at one
+    instant with no step are a LimitError (`Ticker.Reset(0)` spun forever).
+  - *One misuse path.* `raise` ends whatever the run's own code was doing:
+    a panic the loop's guard recovers on the loop goroutine, Goexit
+    elsewhere. `Misuse` and `Escape` no longer abort the loop, so
+    Shutdown unwinds the run's goroutines after them (they used to leak).
+  - *Incarnations, in one place.* `sched.Inc` is what goroutines, timers
+    and callbacks belong to: `spawn` makes a dead incarnation's goroutine
+    (or any spawned once Shutdown began) born finished, never started;
+    the loop drops a dead incarnation's events without running them,
+    tracing them or moving the clock. Timer, Ticker, AfterDone, context
+    deadlines, Cond.WaitAsFor, Sleep and devenv's After use it; their own
+    `Alive` checks are gone. This changes fingerprints of runs with
+    crashes (a dead timer is no longer traced) but no step: TestKillIn
+    RunUnchanged's 30 seeds have the same step counts, hash re-pinned.
+  - *Within a step* is HeldByCaller, the registry, or `OnLoop` (the loop
+    running a callback): Mutex, RWMutex, WaitGroup and Cond all use it, so
+    a release from a callback wakes simulated waiters.
+  - *Kills and shared state.* A wake-up handed to a goroutine killed before
+    it runs passes to the next waiter; waiting for a lock a killed
+    goroutine holds is misuse naming it (Mutex and RWMutex's writer carry
+    a `holder` pointer, simulation only: 8 bytes each). The
+    [kill-unwind-is-silent] wording now says what's visible to state
+    shared with a dead process (Prince approved).
+  - Crash hooks that wait are misuse; the end of a task (OnPanic's kill,
+    OnDrain) still counts as its step. Timer and Ticker channels and
+    Done's are receive-only, with Go 1.23's Len and Cap; a double Unlock
+    is a panic the seed reports; Done/OnDone/AfterDone skip the context
+    Value walk in production. F15 (retention, performance only) skipped.
+
 ## Findings
 
 - **Uniform random scheduling makes "one goroutine delayed for many steps"

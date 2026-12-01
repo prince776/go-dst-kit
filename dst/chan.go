@@ -11,9 +11,28 @@ import (
 // channel: sends and receives block forever, and it's never ready in a
 // Select.
 type Chan[T any] struct {
-	rw  chan T   // real, bidirectional
-	ro  <-chan T // real, receive side
-	sim *sched.Chan[T]
+	rw   chan T   // real, bidirectional
+	ro   <-chan T // real, receive side
+	sim  *sched.Chan[T]
+	kind chanKind // a simulated channel's: receive-only, a timer's
+}
+
+// chanKind marks a simulated channel handed out receive-only (a timer's
+// C, a context's Done), as Go's types make the real ones
+// ([timer-chans-receive-only]), and a timer's, whose Len and Cap are
+// Go 1.23's ([timer-chans-unbuffered]).
+type chanKind uint8
+
+const (
+	recvOnly chanKind = 1 << iota
+	timerChan
+)
+
+// sendable panics for a receive-only channel, simulated or real.
+func (c Chan[T]) sendable(op string) {
+	if c.kind&recvOnly != 0 || (c.rw == nil && c.ro != nil) {
+		panic("dst: " + op + " a receive-only channel")
+	}
 }
 
 // MakeChan is make(chan T, size).
@@ -46,6 +65,7 @@ func (c Chan[T]) isNil() bool { return c.sim == nil && c.ro == nil }
 func (c Chan[T]) Send(v T) {
 	switch {
 	case c.sim != nil:
+		c.sendable("send on")
 		c.sim.Send(v)
 	case c.rw != nil:
 		c.rw <- v
@@ -74,6 +94,7 @@ func (c Chan[T]) Recv() (T, bool) {
 func (c Chan[T]) Close() {
 	switch {
 	case c.sim != nil:
+		c.sendable("close of")
 		c.sim.Close()
 	case c.rw != nil:
 		close(c.rw)
@@ -89,6 +110,7 @@ func (c Chan[T]) Close() {
 func (c Chan[T]) TrySend(v T) bool {
 	switch {
 	case c.sim != nil:
+		c.sendable("send on")
 		c.sim.Sched().Yield()
 		return c.sim.TrySend(v)
 	case c.rw != nil:
@@ -98,6 +120,8 @@ func (c Chan[T]) TrySend(v T) bool {
 		default:
 			return false
 		}
+	case c.ro != nil:
+		panic("dst: send on a receive-only channel")
 	default:
 		return false
 	}
@@ -138,6 +162,8 @@ func (c Chan[T]) All() iter.Seq[T] {
 // Len is len(c).
 func (c Chan[T]) Len() int {
 	switch {
+	case c.kind&timerChan != 0:
+		return 0 // Go 1.23's timer channels are synchronous
 	case c.sim != nil:
 		return c.sim.Len()
 	case c.ro != nil:
@@ -149,6 +175,8 @@ func (c Chan[T]) Len() int {
 // Cap is cap(c).
 func (c Chan[T]) Cap() int {
 	switch {
+	case c.kind&timerChan != 0:
+		return 0
 	case c.sim != nil:
 		return c.sim.Cap()
 	case c.ro != nil:
