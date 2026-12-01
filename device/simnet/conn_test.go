@@ -1,6 +1,7 @@
 package simnet_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"syscall"
@@ -126,5 +127,149 @@ func TestCloseUnreadResets(t *testing.T) {
 		if got, err := run(seed, "read"); err != nil || string(got) != "response" {
 			t.Fatalf("seed %d, close after reading: client read %q, %v; want the response, then EOF", seed, got, err)
 		}
+	}
+}
+
+// Verifies: [dial-arrives-once]
+// Fails if: one Dial makes more than one server-side connection when a
+// Heal comes while its SYN is in flight (50 seeds), or when a partition
+// dropped only its reply; or (the negatives) a dial whose SYN or reply a
+// partition dropped doesn't connect at Heal.
+func TestDialArrivesOnce(t *testing.T) {
+	run := func(seed uint64, block [2]string, wait time.Duration) (accepted int, dialErr error) {
+		sim := simworld.New(simworld.Options{Seed: seed})
+		srv := sim.Machine("srv")
+		sim.Machine("x")
+		sim.Machine("y")
+		dialErr = errors.New("the dial never returned")
+		res := sim.Run(func(w *dst.World) {
+			ln, _ := srv.World.Net().Listen("tcp", "srv:7")
+			srv.World.Go(func() {
+				for {
+					if _, err := ln.Accept(); err != nil {
+						return
+					}
+					accepted++
+				}
+			})
+			sim.SimNet().Block(block[0], block[1])
+			w.Go(func() { _, dialErr = w.Net().Dial("tcp", "srv:7") })
+			w.Sleep(wait)
+			sim.SimNet().Heal()
+			w.Sleep(time.Second)
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		return accepted, dialErr
+	}
+	for seed := uint64(1); seed <= 50; seed++ {
+		if n, err := run(seed, [2]string{"x", "y"}, 10*time.Microsecond); n != 1 || err != nil {
+			t.Fatalf("seed %d: a Heal while the SYN was in flight: %d accepted, dial %v; want 1, connected", seed, n, err)
+		}
+	}
+	if n, err := run(1, [2]string{"srv", "main"}, 100*time.Millisecond); n != 1 || err != nil {
+		t.Fatalf("the reply dropped, then Heal: %d accepted, dial %v; want 1, connected", n, err)
+	}
+	if n, err := run(1, [2]string{"main", "srv"}, 100*time.Millisecond); n != 1 || err != nil {
+		t.Fatalf("the SYN dropped, then Heal: %d accepted, dial %v; want 1, connected", n, err)
+	}
+}
+
+// Verifies: [dial-dies-with-boot]
+// Fails if: a dial held by a partition connects after its host lost power
+// and rebooted (the listener would accept a connection nobody holds); or
+// (the negative) the same dial connects when its host stays up.
+func TestDialDiesWithBoot(t *testing.T) {
+	run := func(crash bool) int {
+		sim := simworld.New(simworld.Options{Seed: 3})
+		srv, cli := sim.Machine("srv"), sim.Machine("cli")
+		accepted := 0
+		srv.Start = func(w *dst.World) {
+			ln, _ := w.Net().Listen("tcp", "srv:7")
+			for {
+				if _, err := ln.Accept(); err != nil {
+					return
+				}
+				accepted++
+			}
+		}
+		cli.Start = func(w *dst.World) { w.Net().Dial("tcp", "srv:7") }
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			sim.Net.Block("cli", "srv")
+			cli.Boot()
+			w.Sleep(10 * time.Millisecond)
+			if crash {
+				cli.Crash()
+				cli.Start = func(w *dst.World) { w.Sleep(time.Hour) } // the new boot never dials
+				cli.Restart()
+				w.Sleep(10 * time.Millisecond)
+			}
+			sim.Net.Heal()
+			w.Sleep(2 * time.Second)
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		return accepted
+	}
+	if n := run(true); n != 0 {
+		t.Errorf("a dial of a boot that lost power: %d accepted after the reboot and Heal, want 0", n)
+	}
+	if n := run(false); n != 1 {
+		t.Errorf("a living host's held dial: %d accepted at Heal, want 1", n)
+	}
+}
+
+// Verifies: [syn-retransmits]
+// Fails if: a dial to a host that is off and back within 100ms doesn't
+// connect within its 30s deadline (and within a few seconds); one to a
+// host that comes back without a listener isn't refused; or one to a
+// host that stays off doesn't fail with ETIMEDOUT at 127s.
+func TestSYNRetransmits(t *testing.T) {
+	run := func(back, listen bool) (err error, took time.Duration) {
+		sim := simworld.New(simworld.Options{Seed: 1})
+		srv := sim.Machine("srv")
+		srv.Start = func(w *dst.World) {
+			if !listen {
+				return
+			}
+			ln, _ := w.Net().Listen("tcp", "srv:7")
+			for {
+				if _, err := ln.Accept(); err != nil {
+					return
+				}
+			}
+		}
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			w.Sleep(time.Millisecond)
+			srv.Crash()
+			if back {
+				w.Go(func() {
+					w.Sleep(100 * time.Millisecond)
+					srv.Restart()
+				})
+			}
+			start := w.Now()
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 200*time.Second)
+			defer cancel()
+			_, err = w.Net().DialContext(ctx, "tcp", "srv:7")
+			took = w.Since(start)
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		return err, took
+	}
+	if err, took := run(true, true); err != nil || took > 2*time.Second {
+		t.Errorf("a host back within 100ms: dial %v after %v; want connected after the first retransmission (1s)", err, took)
+	}
+	if err, _ := run(true, false); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("a host back without a listener: dial %v; want refused", err)
+	}
+	if err, took := run(false, true); !errors.Is(err, syscall.ETIMEDOUT) || took < 127*time.Second || took > 128*time.Second {
+		t.Errorf("a host that stays off: dial %v after %v; want ETIMEDOUT at 127s", err, took)
 	}
 }

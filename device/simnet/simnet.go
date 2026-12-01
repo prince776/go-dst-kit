@@ -24,7 +24,10 @@
 //     FIN, as Linux does (so closing with unread input can destroy a
 //     response in flight, as RFC 7230 §6.6 warns).
 //   - Dialing an address with no listener is refused; dialing across a
-//     partition waits for Heal or the deadline.
+//     partition waits for Heal or the deadline; dialing a powered-off
+//     host retransmits the SYN (after 1s, 2s, 4s, ...), so the dial
+//     connects or is refused once the host is back, or fails with
+//     ETIMEDOUT after 127s. One Dial makes at most one connection.
 //   - link.reset resets connections at random, as middleboxes and kernels do.
 //   - Links are each direction between two hosts, with their own
 //     behaviour decided once per run (link.slow, link.lossy,
@@ -69,6 +72,16 @@
 //     at once; their next write is reset; dials to it are
 //     refused. Peers of a powered-off machine meanwhile see silence. A
 //     dial its process didn't live to see connect never connects.
+//   - [dial-arrives-once] One Dial makes at most one connection: a Heal
+//     or Unblock sends again only a SYN (or reply) the partition dropped,
+//     and a SYN of a dial the listener already answered gets the same
+//     connection again.
+//   - [dial-dies-with-boot] A dial whose host lost power before it
+//     connected never connects, after a Heal or the host's reboot.
+//   - [syn-retransmits] A dial to a powered-off host retransmits its SYN
+//     (after 1s, 2s, 4s, ...): it connects, or is refused, once the host
+//     is back; to a host that stays off it fails with ETIMEDOUT after
+//     127s.
 //   - [reset-discards-unread] Data sent to a closed connection resets it,
 //     and the reset discards what the other end hasn't read.
 //   - [close-unread-resets] Closing a connection with input unread (by
@@ -255,6 +268,11 @@ func (n *Network) ProcessGone(p string) {
 		n.deaths = map[string]int{}
 	}
 	n.deaths[p]++
+	for _, d := range slices.Clone(n.dials) {
+		if d.owner == p {
+			d.drop()
+		}
+	}
 	for _, pp := range n.pipes {
 		if e := pp.from; e.owner == p && e.inc == e.h.m.Boots() && !e.closed {
 			e.closed = true
@@ -284,6 +302,11 @@ func (n *Network) ProcessGone(p string) {
 // on the wire, and still arrives.
 func (n *Network) HostDown(host string) {
 	h := n.hosts[host]
+	for _, d := range slices.Clone(n.dials) {
+		if d.h == h {
+			d.drop()
+		}
+	}
 	for _, p := range n.pipes {
 		if e := p.from; e.h == h && e.inc == h.m.Boots() && n.cut(host, p.to.h.name) {
 			p.segs = nil
@@ -592,12 +615,27 @@ type dial struct {
 	h     *Host
 	w     *dst.Cond // DialContext's
 	owner string    // the process dialing
-	life  int       // its deaths when it dialed (a later one drops the dial)
 	to    addr
 	done  bool
 	conn  *endpoint
 	err   error
+	// lost: the last SYN, or the reply to it, was dropped (by a partition,
+	// or a powered-off host), so Heal and Unblock send it again; a SYN in
+	// flight is never sent twice ([dial-arrives-once]).
+	lost bool
+	gen  int // the SYN's attempt: a retransmission timer of an earlier one does nothing
+	// tries counts the SYNs a powered-off host dropped (retransmitted
+	// after 1s, 2s, 4s, ...: synRetries, as Linux's tcp_syn_retries).
+	tries int
+	// a and b are the connection's ends, once a SYN reached the listener:
+	// a later SYN of the same dial is answered with it again.
+	a, b *endpoint
 }
+
+// synRetries is how many times a SYN a powered-off host dropped is
+// retransmitted before the dial fails with ETIMEDOUT (Linux's default
+// tcp_syn_retries: 127s in all).
+const synRetries = 6
 
 // Dial is net.Dial.
 func (h *Host) Dial(network, address string) (net.Conn, error) {
@@ -627,7 +665,6 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(err)
 	}
 	d := &dial{h: h, to: to, w: newCond(), owner: h.owner()}
-	d.life = n.deaths[d.owner]
 	n.dials = append(n.dials, d)
 	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
@@ -651,28 +688,48 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	return d.conn, nil
 }
 
-// send delivers the connection request after a latency, unless a partition
-// holds it (retried on Heal).
+// send delivers the connection request (a SYN) after a latency. A
+// partition drops it (Heal and Unblock send it again); a powered-off host
+// drops it too, and it is retransmitted on a timer, as TCP does, until
+// the host answers or synRetries run out ([syn-retransmits]). A dial
+// whose process dies, or whose host loses power, is dropped then
+// (ProcessGone, HostDown: [dial-dies-with-boot]).
 func (d *dial) send() {
 	n := d.h.n
+	d.lost = false
+	d.gen++
+	gen := d.gen
 	n.at(n.env.Now()+n.latency(), func() {
-		if d.done || n.cut(d.h.name, d.to.host) {
-			return // lost in the partition; Heal retries
+		if d.done {
+			return
 		}
-		if n.deaths[d.owner] != d.life {
-			return // the process dialing died: no socket to connect
+		if n.cut(d.h.name, d.to.host) {
+			d.lost = true // lost in the partition; Heal retries
+			return
 		}
 		dst := n.hosts[d.to.host]
 		reply := func(fn func()) {
 			n.at(n.env.Now()+n.latency(), func() {
-				if d.done || n.cut(d.to.host, d.h.name) {
+				if d.done {
+					return
+				}
+				if n.cut(d.to.host, d.h.name) {
+					d.lost = true
 					return
 				}
 				fn()
 			})
 		}
 		if !dst.m.Up() {
-			return // power loss is silence: the dialer waits for its deadline
+			d.lost = true // power loss is silence: the SYN is retransmitted
+			d.retransmit(gen)
+			return
+		}
+		if d.b != nil && d.b.inc == dst.m.Boots() && d.b.err == nil {
+			// A SYN of a connection the listener already has (its reply
+			// was lost): answered again, never a second connection.
+			reply(func() { d.finish(d.a, nil) })
+			return
 		}
 		l := dst.listeners[d.to.port]
 		if l == nil {
@@ -681,25 +738,56 @@ func (d *dial) send() {
 		}
 		local := addr{d.h.name, d.h.nextPort}
 		d.h.nextPort++
-		a, b := newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
-		l.queue = append(l.queue, b)
+		d.a, d.b = newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
+		l.queue = append(l.queue, d.b)
 		l.w.Signal()
-		reply(func() { d.finish(a, nil) })
+		reply(func() { d.finish(d.a, nil) })
 	})
 }
 
+// retransmit sends SYN attempt gen again after its backoff, or fails the
+// dial once synRetries are spent.
+func (d *dial) retransmit(gen int) {
+	n := d.h.n
+	rto := time.Second << d.tries
+	d.tries++
+	n.at(n.env.Now()+rto, func() {
+		if d.done || d.gen != gen {
+			return
+		}
+		if d.tries > synRetries {
+			d.finish(nil, syscall.ETIMEDOUT)
+			return
+		}
+		d.send()
+	})
+}
+
+// retry sends a dial's lost SYN again (at Heal or Unblock).
 func (d *dial) retry() {
-	if !d.done {
+	if !d.done && d.lost {
 		d.send()
 	}
 }
 
+// finish ends the dial. One that fails after its SYN reached the listener
+// (a deadline, the context) resets the connection the listener has.
 func (d *dial) finish(c *endpoint, err error) {
 	if d.done {
 		return
 	}
 	d.done, d.conn, d.err = true, c, err
+	if c == nil && d.a != nil {
+		d.a.reset()
+	}
 	d.w.Broadcast()
+}
+
+// drop ends a dial whose process or boot died: nobody waits for it.
+func (d *dial) drop() {
+	d.done = true
+	n := d.h.n
+	n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d })
 }
 
 // ---- connections ----
