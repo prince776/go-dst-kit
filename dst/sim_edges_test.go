@@ -68,6 +68,50 @@ func TestInStepWakes(t *testing.T) {
 	if !errors.As(r.Err, &me) {
 		t.Fatalf("a Lock in a callback: got %v, want a MisuseError", r.Err)
 	}
+	// An invariant that takes a free lock (and a read lock) and releases
+	// it changes no schedule, though goroutines wait on those locks.
+	prog := func(w *dst.World, mu *dst.Mutex, rw *dst.RWMutex) {
+		var wg dst.WaitGroup
+		for i := range 4 {
+			wg.Go(w, func() {
+				for range 5 {
+					mu.Lock()
+					rw.Lock()
+					w.Sleep(time.Duration(1+i) * time.Millisecond) // held across a wait
+					rw.Unlock()
+					mu.Unlock()
+					rw.RLock()
+					w.Sleep(time.Millisecond)
+					rw.RUnlock()
+				}
+			})
+		}
+		wg.Wait()
+	}
+	for seed := uint64(1); seed <= 10; seed++ {
+		var mu dst.Mutex
+		var rw dst.RWMutex
+		plain := simworld.Run(simworld.Options{Seed: seed}, func(w *dst.World) { prog(w, &mu, &rw) })
+		var mu2 dst.Mutex
+		var rw2 dst.RWMutex
+		looked := 0
+		inv := simworld.Run(simworld.Options{Seed: seed, AfterStep: func() error {
+			if mu2.TryLock() {
+				mu2.Unlock()
+				looked++
+			}
+			if rw2.TryRLock() {
+				rw2.RUnlock()
+			}
+			return nil
+		}}, func(w *dst.World) { prog(w, &mu2, &rw2) })
+		if plain.Err != nil || inv.Err != nil || looked == 0 {
+			t.Fatalf("seed %d: errs %v / %v, invariant took the lock %d times", seed, plain.Err, inv.Err, looked)
+		}
+		if plain.Fingerprint != inv.Fingerprint || plain.Steps != inv.Steps {
+			t.Fatalf("seed %d: an invariant's lock changed the schedule: %x/%d vs %x/%d", seed, plain.Fingerprint, plain.Steps, inv.Fingerprint, inv.Steps)
+		}
+	}
 }
 
 // Verifies: [double-unlock-panics]
