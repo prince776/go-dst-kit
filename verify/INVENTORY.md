@@ -560,7 +560,7 @@ Raft's diagnostic is identical to c464a03's; seed 369 passes at stage 2 (still
 excluded). Incomplete: raft compact-past-snapshot (2h go test timeout under
 contention), memberlist alive-delegate-ignored, keyring-keeps-removed and
 fix-off:{fix-fallback-deadline, fix-merge-refusal, fix-meta-fits-packet,
-fix-user-msg-target} (1h timeout; rerun after the builder's gate, 3h).
+fix-user-msg-target} (1h timeout; left incomplete: the 3h rerun was stopped for speed).
 CPU check (alive-delegate-ignored, 20 seeds, prebuilt, /usr/bin/time):
 48.5s at c464a03/6a00468, 50.0s at 6684db5/b24ef0a: 1.03x, no slowdown; the
 long walls were contention.
