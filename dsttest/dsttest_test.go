@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -1967,5 +1968,30 @@ func TestRunPrintsProgress(t *testing.T) {
 	dsttest.Run(rec, dsttest.Options{Seeds: 3, DeterminismChecks: -1}, func(h *dsttest.Harness) {})
 	if logs := strings.Join(rec.logs, "\n"); strings.Contains(logs, "states:") || strings.Contains(logs, "progress (") {
 		t.Fatalf("a setup with no states or progress printed a line for them:\n%s", logs)
+	}
+}
+
+// Verifies: [mount-in-tree]
+// Fails if: Mount accepts an absolute directory, "", ".", "..", or one
+// that climbs out ("a/../.."), or panics on a clean relative one.
+func TestMountInTree(t *testing.T) {
+	panics := func(dir string) (msg string) {
+		defer func() {
+			if r := recover(); r != nil {
+				msg = fmt.Sprint(r)
+			}
+		}()
+		dsttest.Mount(dir)
+		return ""
+	}
+	for _, bad := range []string{"/wal", "", ".", "..", "../wal", "a/../..", "./"} {
+		if msg := panics(bad); !strings.Contains(msg, strconv.Quote(bad)) {
+			t.Errorf("Mount(%q): panic %q, want one naming it", bad, msg)
+		}
+	}
+	for _, good := range []string{"wal", "data/wal/", "./wal"} {
+		if msg := panics(good); msg != "" {
+			t.Errorf("Mount(%q) panicked: %s", good, msg)
+		}
 	}
 }

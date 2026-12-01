@@ -186,6 +186,10 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [mount-in-tree] Mount takes a directory inside the host's tree:
+//     it panics, naming the directory, on an absolute one, "", "." or
+//     one outside the tree; a clean relative one ("wal", "data/wal/")
+//     mounts.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path, and

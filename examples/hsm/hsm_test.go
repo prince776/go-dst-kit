@@ -46,7 +46,7 @@ func harnessSaw(bugs hsm.Bugs, stalls *atomic.Int64) func(h *dsttest.Harness) {
 			}
 		},
 			dsttest.Device("hsm-a", func(env sim.Env) *Fake { return NewFake(env) }),
-			dsttest.Device("wal", func(env sim.Env) logged { return logged{dsttest.DefaultDisk(env), env} }, dsttest.MountAt("wal")))
+			dsttest.Mount("wal", dsttest.Disk(func(env sim.Env) device.Disk { return logged{dsttest.DefaultDisk(env), env} }), dsttest.Named("wal")))
 		h.Process(db1, "sidecar", func(w *dst.World) {
 			hsm.Health(w, dst.Device[hsm.Module](w, "hsm-a"), 100*time.Millisecond)
 		})

@@ -126,7 +126,7 @@ a law in the package that implements it, with a test.
   frozen or lost.
 - Named devices (`dsttest.Device(name, mk)`, reached with
   `dst.Device[T](w, name)`, in production `realworld.Options.Devices`)
-  are a host's: an HSM, a second disk (`MountAt`), a sensor. Each hears
+  are a host's: an HSM, a second disk (`Mount` with `Named`), a sensor. Each hears
   of power losses, process deaths and power-ons (package `sim`), and a
   fault can target one by name (`fault.Devices[T]("hsm-a")`).
 - A wrapper of a disk or device that has an `Unwrap` keeps what it wraps

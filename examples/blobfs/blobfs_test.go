@@ -76,7 +76,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 				acked = i + 1
 				w.Sleep(20 * time.Millisecond)
 			}
-		}, dsttest.WithDisk(func(env sim.Env) device.Disk {
+		}, dsttest.RootDisk(func(env sim.Env) device.Disk {
 			d := blobfs.New(env, bugs)
 			if disks != nil {
 				*disks = append(*disks, d)

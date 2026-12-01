@@ -16,8 +16,9 @@ In the test, give the host the device with `dsttest.Device`:
 ```go
 db1 := h.Host("db1", start,
 	dsttest.Device("hsm-a", func(env sim.Env) *Fake { return NewFake(env) }),
-	dsttest.Device("wal", func(env sim.Env) logged { return logged{dsttest.DefaultDisk(env), env} },
-		dsttest.MountAt("wal")))
+	dsttest.Mount("wal", dsttest.Disk(func(env sim.Env) device.Disk {
+		return logged{dsttest.DefaultDisk(env), env}
+	}), dsttest.Named("wal")))
 ```
 
 In production, hand the real client to the real World:
@@ -38,8 +39,9 @@ Use `LookupDevice` on a production path where the device is optional: a
 `realworld.Named` that lacks it would make `Device` panic at run time.
 A host's processes all see the host's devices.
 
-A device mounted with `MountAt(dir)` must be a `device.Disk`: the host's
-files under `dir` go to it. `dsttest.DefaultDisk(env)` is the disk the
+A disk mounted with `dsttest.Mount(dir, dsttest.Disk(mk),
+dsttest.Named(name))` is a named device too: the host's files under
+`dir` go to it. `dsttest.DefaultDisk(env)` is the disk the
 simulation would have made (with this run's disk faults), for a wrapper
 to wrap.
 

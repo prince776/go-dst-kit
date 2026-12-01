@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -33,8 +34,8 @@ type Host struct {
 	devices    []simworld.DeviceSpec
 	labels     map[string]string // Labels
 	mounts     []string
-	disk       func(env sim.Env) device.Disk            // WithDisk
-	mountDisks map[string]func(env sim.Env) device.Disk // WithMount
+	disk       func(env sim.Env) device.Disk            // RootDisk
+	mountDisks map[string]func(env sim.Env) device.Disk // Mount's Disk
 }
 
 // HostOption configures a host.
@@ -61,66 +62,87 @@ func Labels(kv map[string]string) HostOption {
 // Device gives the host a named device: mk makes it, once, before the
 // host boots, with an Env named "HOST/name" (its streams, markers and
 // faults its own), on the host's devices machine (sim.Env). The host's
-// processes reach it with dst.Device[T](w, name) (dst.Devices, dst.Get);
-// in production, realworld.Options.Devices gives the real one under the
-// same name. It hears of the host's power losses (sim.Crasher), its
-// processes' deaths (sim.ProcessWatcher) and its power-ons
-// (sim.Restarter), and fault.Devices[T](name) targets it. With MountAt,
-// it is a disk (a device.Disk) mounted at that directory of the host's
-// tree.
-func Device[T any](name string, mk func(env sim.Env) T, opts ...DeviceOption) HostOption {
+// processes reach it with dst.Device[T](w, name) (dst.Devices,
+// dst.OnlyDevice); in production, realworld.Options.Devices gives the
+// real one under the same name. It hears of the host's power losses
+// (sim.Crasher), its processes' deaths (sim.ProcessWatcher) and its
+// power-ons (sim.Restarter), and fault.Devices[T](name) targets it. A
+// disk mounted in the host's tree is Mount's, with Named.
+func Device[T any](name string, mk func(env sim.Env) T) HostOption {
 	return func(m *Host) {
-		d := simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }}
-		for _, o := range opts {
-			o(&d)
-		}
-		m.devices = append(m.devices, d)
+		m.devices = append(m.devices, simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }})
 	}
 }
 
-// DeviceOption configures a named device (Device).
-type DeviceOption func(*simworld.DeviceSpec)
-
-// MountAt mounts a disk device at dir of its host's tree: every name at
-// or under dir is on it, as with Mount.
-func MountAt(dir string) DeviceOption {
-	return func(d *simworld.DeviceSpec) { d.Mount = dir }
+// RootDisk gives the host a root disk of the test's own (package device)
+// instead of DefaultDisk: mk makes it, once, before the host boots. It
+// keeps its contents across restarts, as ours does.
+func RootDisk(mk func(env sim.Env) device.Disk) HostOption {
+	return func(m *Host) { m.disk = mk }
 }
 
-// Mount gives the machine a second disk (or a third, ...) at dir of its
+// Mount gives the host a second disk (or a third, ...) at dir of its
 // tree, like a server with its WAL on a disk of its own: every name at
-// or under dir is on that disk. It has the machine's disk options (the
-// seed's faults, and a slow disk's latency) but its own random streams,
-// so it crashes, fills and stalls on its own ([mounts]). A rename or link
-// between the disks fails with EXDEV.
-func Mount(dir string) HostOption {
-	return func(m *Host) { m.mounts = append(m.mounts, dir) }
-}
-
-// WithDisk gives the machine a root disk of the test's own (package
-// device) instead of DefaultDisk: newDisk makes it, once, before the
-// machine boots. It keeps its contents across restarts, as ours does.
-func WithDisk(newDisk func(env sim.Env) device.Disk) HostOption {
-	return func(m *Host) { m.disk = newDisk }
-}
-
-// WithMount is Mount with a disk of the test's own: newDisk makes the
-// disk mounted at dir. The machine's root disk must be a device.Mounter
-// (DefaultDisk is).
-func WithMount(dir string, newDisk func(env sim.Env) device.Disk) HostOption {
-	return func(m *Host) {
-		m.mounts = append(m.mounts, dir)
-		if m.mountDisks == nil {
-			m.mountDisks = map[string]func(env sim.Env) device.Disk{}
-		}
-		m.mountDisks[path.Clean(dir)] = newDisk
+// or under dir is on that disk. By default it is DefaultDisk: the host's
+// disk options (the seed's faults, a slow disk's latency) but random
+// streams of its own, so it crashes, fills and stalls on its own
+// ([mounts]); Disk gives one of the test's own. A rename or link between
+// the disks fails with EXDEV. dir is relative to the host's tree: Mount
+// panics on an absolute dir, "", "." or one outside the tree ("..").
+func Mount(dir string, opts ...MountOption) HostOption {
+	clean := path.Clean(dir)
+	if dir == "" || path.IsAbs(dir) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		panic("dsttest: Mount(" + strconv.Quote(dir) + "): a mount is a directory inside the host's tree (\"wal\", \"data/wal\")")
 	}
+	var ms mountSpec
+	for _, o := range opts {
+		o(&ms)
+	}
+	return func(m *Host) {
+		if ms.name != "" { // a named device mounted there
+			mk := ms.disk
+			if mk == nil {
+				mk = DefaultDisk
+			}
+			m.devices = append(m.devices, simworld.DeviceSpec{Name: ms.name, Make: func(env *devenv.Env) any { return mk(env) }, Mount: clean})
+			return
+		}
+		m.mounts = append(m.mounts, clean)
+		if ms.disk != nil {
+			if m.mountDisks == nil {
+				m.mountDisks = map[string]func(env sim.Env) device.Disk{}
+			}
+			m.mountDisks[clean] = ms.disk
+		}
+	}
+}
+
+// A MountOption configures a Mount.
+type MountOption func(*mountSpec)
+
+type mountSpec struct {
+	disk func(env sim.Env) device.Disk
+	name string
+}
+
+// Disk makes the mounted disk: one of the test's own, made once before
+// the host boots (DefaultDisk(env) is ours, for a wrapper to wrap). The
+// host's root disk must be a device.Mounter (DefaultDisk is).
+func Disk(mk func(env sim.Env) device.Disk) MountOption {
+	return func(ms *mountSpec) { ms.disk = mk }
+}
+
+// Named makes the mounted disk a named device too: the host's processes
+// reach it with dst.Device (as Device's), and fault.Devices targets it
+// by name.
+func Named(name string) MountOption {
+	return func(ms *mountSpec) { ms.name = name }
 }
 
 // DefaultDisk is the disk dsttest gives a machine: a simdisk with this
 // run's faults (the disk faults it asks about, package faults', a slow disk's
 // latency, none of the crash faults under NeverCrash). env must be the
-// one dsttest gave WithDisk's or WithMount's function, for a wrapper
+// one dsttest gave RootDisk's or Disk's function, for a wrapper
 // that adds to ours.
 func DefaultDisk(env sim.Env) device.Disk {
 	e, ok := env.(*devenv.Env)

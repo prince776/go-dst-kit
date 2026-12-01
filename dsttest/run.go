@@ -56,16 +56,60 @@ func firstSeedFlag() uint64 {
 // ---- running ----
 
 // Warning is a possible escape a run went on past (see Options.StallWarn).
-type Warning = sched.Warning
+type Warning struct {
+	// Kind is "blocked" (waiting outside the World: an escape) or "busy"
+	// (computing for long, without a World operation).
+	Kind string
+	// What it waits on ("time.Sleep", "select", "chan receive", "lock or
+	// WaitGroup", "I/O wait", "syscall"); "" for busy.
+	What string
+	// Task is the goroutine; Site the first frame of the program's (not
+	// the runtime's or std's) it was in; Held how long it had the baton.
+	Task  string
+	Site  string
+	Held  time.Duration
+	Stack string
+}
 
-// The escapes that fail a run. EscapeError: a goroutine started outside
-// the World called a simulated context's Done, Err or Deadline, or code
-// used a handle, socket or session of a dead process. StallError: under
-// StrictEscapes, a goroutine blocked outside the World for StallWarn.
-type (
-	EscapeError = sched.EscapeError
-	StallError  = sched.StallError
-)
+func (w Warning) String() string { return sched.Warning(w).String() }
+
+// EscapeError fails a run: a goroutine started outside the World called a
+// simulated context's Done, Err or Deadline, or code used a handle,
+// socket or session of a dead process. Stack is where.
+type EscapeError struct {
+	Message string
+	Stack   string
+}
+
+func (e *EscapeError) Error() string { return e.Message + "\n" + e.Stack }
+
+// StallError fails a run under StrictEscapes: a goroutine blocked outside
+// the World for StallWarn.
+type StallError struct{ Warning Warning }
+
+func (e *StallError) Error() string { return e.Warning.String() + "\n" + e.Warning.Stack }
+
+// ownErrors converts the scheduler's escape errors to dsttest's, so a test
+// matches them (errors.As) by the types it can name.
+func ownErrors(err error) error {
+	var esc *sched.EscapeError
+	var st *sched.StallError
+	switch {
+	case errors.As(err, &esc) && err == error(esc):
+		return &EscapeError{Message: strings.TrimSuffix(strings.TrimSuffix(esc.Error(), esc.Stack), "\n"), Stack: esc.Stack}
+	case errors.As(err, &st) && err == error(st):
+		return &StallError{Warning: Warning(st.Warning)}
+	}
+	return err
+}
+
+func ownWarnings(ws []sched.Warning) []Warning {
+	out := make([]Warning, len(ws))
+	for i, w := range ws {
+		out[i] = Warning(w)
+	}
+	return out
+}
 
 // Result is one seed's run.
 type Result struct {
@@ -345,7 +389,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			}
 		}
 	})
-	return Result{Seed: seed, Err: r.Err, Warnings: r.Warnings, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
+	return Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,

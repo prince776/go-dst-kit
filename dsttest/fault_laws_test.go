@@ -265,7 +265,7 @@ func TestHappensGated(t *testing.T) {
 						note(fmt.Sprintf("has %v", has), h.Phase())
 						w.Sleep(time.Millisecond)
 					}
-				}, dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+				}, dsttest.RootDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)
@@ -294,7 +294,7 @@ func TestHappensGated(t *testing.T) {
 						}
 						w.Sleep(time.Millisecond)
 					}
-				}, dsttest.NeverCrash(), dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+				}, dsttest.NeverCrash(), dsttest.RootDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)

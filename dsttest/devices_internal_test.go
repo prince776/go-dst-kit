@@ -47,7 +47,7 @@ func panics(fn func()) (msg string) {
 // doesn't panic with two, or doesn't find the one; a missing name or a
 // wrong type doesn't panic naming it (or LookupDevice reports one); a second process sees other
 // devices; a device isn't told of a power loss, a process's death (by
-// name) or a power-on; a MountAt disk doesn't hold its directory's
+// name) or a power-on; a Named mounted disk doesn't hold its directory's
 // files; a fault aimed at one device by name reaches the other; or
 // realworld.Options.Devices isn't what dst.Device returns.
 func TestDevicesByName(t *testing.T) {
@@ -73,7 +73,7 @@ func TestDevicesByName(t *testing.T) {
 		db := h.Host("db", idle,
 			Device("hsm-b", mk(&b)), Device("hsm-a", mk(&a)),
 			Device("hsm-w", func(env sim.Env) wrapHSM { return wrapHSM{mk(&c)(env)} }),
-			Device("wal", func(env sim.Env) device.Disk { return DefaultDisk(env) }, MountAt("wal")))
+			Mount("wal", Disk(DefaultDisk), Named("wal")))
 		side := h.Process(db, "side", idle)
 		h.Go(func(w *dst.World) {
 			dw, sw := db.World(), side.World()
@@ -94,7 +94,7 @@ func TestDevicesByName(t *testing.T) {
 			wal := dst.OnlyDevice[device.Disk](dw)
 			dst.WriteFile(dw.FS(), "wal/x", []byte("on the wal disk"), 0o644)
 			data, err := dst.ReadFile(wal, "wal/x")
-			check(err == nil && string(data) == "on the wal disk", "the MountAt disk: %q, %v", data, err)
+			check(err == nil && string(data) == "on the wal disk", "the Named mounted disk: %q, %v", data, err)
 
 			w.Sleep(500 * time.Millisecond) // the busy fault fires
 			side.Kill()

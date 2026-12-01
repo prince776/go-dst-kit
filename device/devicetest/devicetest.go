@@ -74,7 +74,7 @@ const (
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
 	for _, c := range FSChecks {
-		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.WithDisk(newDisk))
+		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.RootDisk(newDisk))
 	}
 }
 

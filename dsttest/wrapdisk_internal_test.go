@@ -43,7 +43,7 @@ func TestWrapperKeepsCapabilities(t *testing.T) {
 						dst.WriteFile(w.FS(), fmt.Sprintf("f%d", i%3), []byte("some data to corrupt"), 0o644)
 						w.Sleep(20 * time.Millisecond)
 					}
-				}, WithDisk(func(env sim.Env) device.Disk { return wrap(DefaultDisk(env)) }))
+				}, RootDisk(func(env sim.Env) device.Disk { return wrap(DefaultDisk(env)) }))
 				h.Final("note what the disk did", func(*dst.World) error {
 					// What happened to the disk, not only that a fault
 					// fired: periods it reports itself, and corruptions.

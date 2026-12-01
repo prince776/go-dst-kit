@@ -17,9 +17,9 @@
 //
 // # Plugging components in (dsttest)
 //
-//	h.Host(name, start, dsttest.WithDisk(func(env sim.Env) device.Disk {
+//	h.Host(name, start, dsttest.RootDisk(func(env sim.Env) device.Disk {
 //		return myfs.New(env, ...)          // the host's root disk
-//	}), dsttest.WithMount("data", func(env sim.Env) device.Disk { ... }))
+//	}), dsttest.Mount("data", dsttest.Disk(func(env sim.Env) device.Disk { ... })))
 //
 //	dsttest.Options{Network: func(env sim.Env) device.Network { ... }}
 //
@@ -27,7 +27,7 @@
 // dsttest.DefaultNetwork(env): simdisk and simnet with this run's draws.
 // A wrapper takes ours and adds to it:
 //
-//	dsttest.WithDisk(func(env sim.Env) device.Disk {
+//	dsttest.RootDisk(func(env sim.Env) device.Disk {
 //		return &encrypting{Disk: dsttest.DefaultDisk(env)}
 //	})
 //
