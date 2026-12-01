@@ -86,8 +86,8 @@ func (c *Client) wait(ctx context.Context) error {
 	if c.bugs.RealRateLimiter {
 		return c.real.Wait(ctx) // a real timer: an escape
 	}
-	if now := c.w.Now(); now.Before(c.next) {
-		c.w.Sleep(c.next.Sub(now))
+	if d := c.w.Until(c.next); d > 0 {
+		c.w.Sleep(d)
 	}
 	c.next = c.w.Now().Add(Interval)
 	return ctx.Err()
