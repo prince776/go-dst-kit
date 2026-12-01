@@ -224,6 +224,13 @@ both Worlds to keep them honest.
   seeds. Run a long sweep nightly (`-dst.seeds=20000`).
 - **Not modelled yet:** bandwidth limits; a failed fsync's pages being
   evicted.
+- **Goroutine identity reads the runtime's internals.** To tell
+  goroutines apart, the kit reads a goroutine's g pointer with two
+  instructions of assembly on amd64 and arm64, and parses
+  `runtime.Stack`'s first line elsewhere (about 2µs, under the runtime's
+  print lock). A Go release that changes either breaks the simulation's
+  identity checks; both paths are tested in CI on Go 1.25 and the latest
+  stable (`internal/goid`), so the day it happens is known.
 - **Overhead in production** is std plus one branch: each primitive is
   its std counterpart behind one inlined flag check, allocating what std
   does (uncontended Mutex, RWMutex, WaitGroup and Once within noise of

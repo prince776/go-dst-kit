@@ -3,6 +3,8 @@ package sched
 import (
 	"sync"
 	"testing"
+
+	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
 // reuseAfter registers a task on a goroutine that then exits (deleting
@@ -10,12 +12,15 @@ import (
 // same g. It returns what that goroutine's CurrentTask was, and the task.
 func reuseAfter(t *testing.T, forget bool) (got, task *Task) {
 	t.Helper()
+	if !goid.Fast {
+		t.Skip("goid.Cheap is the numeric ID here (purego, or not amd64/arm64), which the runtime never reuses: no g to be confused by")
+	}
 	task = &Task{Name: "finished"}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		task.goid = goid()
+		task.goid = goid.Cheap()
 		register(task)
 		if forget {
 			unregister(task)
@@ -33,7 +38,7 @@ func reuseAfter(t *testing.T, forget bool) (got, task *Task) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if goid() == task.goid {
+			if goid.Cheap() == task.goid {
 				reused, cur = true, CurrentTask()
 			}
 		}()

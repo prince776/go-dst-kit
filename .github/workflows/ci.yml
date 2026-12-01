@@ -20,6 +20,11 @@ jobs:
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
       - run: go test -race ./...
+      # internal/goid, the one dependency on the runtime's internals: the
+      # portable runtime.Stack path, forced and on an architecture with no
+      # assembly for it.
+      - run: go test -tags purego ./internal/goid ./internal/sched
+      - run: CGO_ENABLED=0 GOARCH=386 go test ./internal/goid ./internal/sched
 
   modules:
     runs-on: ubuntu-latest

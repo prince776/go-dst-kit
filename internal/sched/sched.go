@@ -73,6 +73,8 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/points"
+
+	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
 // Options configure a Scheduler.
@@ -562,7 +564,7 @@ func (t *Task) Sched() *Scheduler { return t.s }
 // goes on with the remaining defers).
 func (t *Task) end() {
 	if t.s.shuttingDown {
-		t.unwindID.Store(goidSlow()) // for the Shutdown watchdog's report
+		t.unwindID.Store(goid.ID()) // for the Shutdown watchdog's report
 	}
 	runtime.Goexit()
 }
@@ -805,7 +807,7 @@ func (m *Machine) Host() *Host { return m.host }
 // its own loop (a timer callback, a hook between steps) or the goroutine
 // holding the baton, a task finishing included (its deferred end).
 func (s *Scheduler) Inside() bool {
-	g := goid()
+	g := goid.Cheap()
 	return (s.loopGoid != 0 && g == s.loopGoid) || (s.cur != nil && s.cur.goid == g)
 }
 
@@ -909,7 +911,7 @@ func (t *Task) String() string {
 func (t *Task) main(fn func()) {
 	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
 	<-t.wake
-	t.goid = goid()
+	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
 	register(t)
 	defer func() {
@@ -976,8 +978,8 @@ func (s *Scheduler) Current() *Task {
 		t.end()
 	}
 	s.calls++
-	if t.state != running || goidCheap || s.calls%256 == 0 {
-		if goid() != t.goid {
+	if t.state != running || goid.Fast || s.calls%256 == 0 {
+		if goid.Cheap() != t.goid {
 			s.misuse(t)
 		}
 		if t.state != running {
@@ -1020,7 +1022,7 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // the task holding the baton (nil between steps). It doesn't return.
 func (s *Scheduler) misuse(holder *Task) {
 	stack := callerStack()
-	if holder == nil && goid() == s.loopGoid {
+	if holder == nil && goid.Cheap() == s.loopGoid {
 		// An invariant (or another callback run between steps) used the
 		// World; afterStep turns this into the run's failure.
 		panic(&MisuseError{msg: "an invariant (Always) or a callback run between steps used the World: it may only read state", Stack: stack})
@@ -1049,7 +1051,7 @@ func (s *Scheduler) Stepping() bool { return s.cur != nil }
 // amd64 and arm64, runtime.Stack elsewhere).
 func (s *Scheduler) HeldByCaller() bool {
 	t := s.running.Load()
-	return t != nil && t.goidShared.Load() == goid()
+	return t != nil && t.goidShared.Load() == goid.Cheap()
 }
 
 // Live reports whether goroutines of this run may still run: some are
@@ -1353,7 +1355,7 @@ func (s *Scheduler) Run(done func() bool) error {
 	defer close(stopWatch)
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
 	go s.watch(stopWatch)
-	s.loopGoid = goid()
+	s.loopGoid = goid.Cheap()
 	loops.Store(s.loopGoid, s)
 	defer loops.Delete(s.loopGoid)
 	for !s.failed() && !done() {

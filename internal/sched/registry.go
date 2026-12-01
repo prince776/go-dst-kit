@@ -1,13 +1,12 @@
 package sched
 
 import (
-	"bytes"
-	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
 // The registry is the one record of which goroutines are a simulation's:
@@ -31,8 +30,8 @@ import (
 //     running scheduler's loop, true for any other goroutine while a
 //     simulation runs (a raw go statement's, the test's own).
 var (
-	registry sync.Map // goid() -> *Task
-	loops    sync.Map // goid() -> *Scheduler, while its Run runs
+	registry sync.Map // goid.Cheap() -> *Task
+	loops    sync.Map // goid.Cheap() -> *Scheduler, while its Run runs
 	active   atomic.Int64
 )
 
@@ -43,7 +42,7 @@ func Foreign() bool {
 	if active.Load() == 0 {
 		return false // no task anywhere: nothing it could be foreign to
 	}
-	g := goid()
+	g := goid.Cheap()
 	if _, ok := registry.Load(g); ok {
 		return false
 	}
@@ -73,25 +72,11 @@ func CurrentTask() *Task {
 	if active.Load() == 0 {
 		return nil
 	}
-	v, ok := registry.Load(goid())
+	v, ok := registry.Load(goid.Cheap())
 	if !ok {
 		return nil
 	}
 	return v.(*Task)
-}
-
-// goidSlow is the goroutine's ID, read from runtime.Stack: about 1.8µs,
-// and it takes the runtime's process-wide print lock, so parallel
-// simulations queue on it. goid uses it where it can't read the g pointer.
-func goidSlow() uint64 {
-	var buf [64]byte
-	b := buf[:runtime.Stack(buf[:], false)]
-	b = bytes.TrimPrefix(b, []byte("goroutine "))
-	if i := bytes.IndexByte(b, ' '); i > 0 {
-		b = b[:i]
-	}
-	id, _ := strconv.ParseUint(string(b), 10, 64)
-	return id
 }
 
 // userStack is the stack of a panicking task, starting at the frame that
