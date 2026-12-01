@@ -50,6 +50,30 @@ func Foreign() bool {
 	return !ok
 }
 
+// enterLoop records g as s's loop while Run runs. A loop counts in
+// active: its callbacks are within the simulation (CurrentLoop).
+func enterLoop(g uint64, s *Scheduler) {
+	active.Add(1)
+	loops.Store(g, s)
+}
+
+func leaveLoop(g uint64) {
+	loops.Delete(g)
+	active.Add(-1)
+}
+
+// CurrentLoop returns the scheduler whose Run loop is the calling
+// goroutine (a callback between steps), or nil.
+func CurrentLoop() *Scheduler {
+	if active.Load() == 0 {
+		return nil
+	}
+	if v, ok := loops.Load(goid.Cheap()); ok {
+		return v.(*Scheduler)
+	}
+	return nil
+}
+
 func register(t *Task) {
 	active.Add(1)
 	if t.s != nil {
@@ -137,6 +161,7 @@ func callerStack() string {
 	return strings.Join(out, "\n")
 }
 
-// Active reports whether any simulated goroutine exists in this process:
-// zero-value primitives check it before paying for a goroutine lookup.
+// Active reports whether any simulated goroutine (or a scheduler's loop)
+// exists in this process: zero-value primitives check it before paying
+// for a goroutine lookup.
 func Active() bool { return active.Load() > 0 }

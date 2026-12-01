@@ -131,6 +131,16 @@ each one.
     Done's are receive-only, with Go 1.23's Len and Cap; a double Unlock
     is a panic the seed reports; Done/OnDone/AfterDone skip the context
     Value walk in production. F15 (retention, performance only) skipped.
+  - *A run owns its goroutines* ([run-owns-its-goroutines]): once Run
+    returns nothing of the run executes another statement. Only the
+    watchdog aborts now; Run then gives the holder another Watchdog to
+    reach its next World operation, where it halts for good (no defers);
+    past that, the reported holder (and a goroutine Shutdown abandoned)
+    halts at its next World operation. Goroutines a stopped run leaves
+    parked are unregistered, so `Active` stops saying a simulation runs.
+  - *dst.Pool from callbacks* resolves to the seed's pool (the callback's
+    machine's, or the simulation's own), never the process-wide
+    sync.Pool, so parallel seeds can't exchange objects through it.
 
 ## Findings
 

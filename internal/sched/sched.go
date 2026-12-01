@@ -71,6 +71,17 @@
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
+//   - [run-owns-its-goroutines] Once Run returns, no goroutine of the run
+//     executes another statement of the program. A run that fails stops
+//     at the next step and Shutdown unwinds the rest; a misuse from a
+//     foreign goroutine no longer cuts the loop off from the task
+//     holding the baton. A run the watchdog stops gives that task another
+//     Watchdog to reach its next World operation, where it halts for
+//     good (its defers don't run). The one exception is reported: a
+//     goroutine still blocked or busy outside the World then (the
+//     watchdog's failure names it), or one Shutdown abandoned (a
+//     ShutdownError), runs on only until its next World operation, where
+//     it halts the same way.
 //   - [hooks-dont-wait] A crash hook (OnCrash) that makes a World
 //     operation that waits or yields fails the run as misuse; it doesn't
 //     unwind the crashing goroutine silently or skip the other hooks
@@ -281,13 +292,21 @@ type Scheduler struct {
 	looping  atomic.Bool
 	// hooking: crash hooks are running ([hooks-dont-wait]).
 	hooking bool
+	// cbOwner is the incarnation whose callback the loop is running (the
+	// zero Inc: the simulation's own, or none).
+	cbOwner Inc
 	// instant counts the timer events run at s.now since the last task
 	// step ([timer-livelock-reported]).
 	instant int
-	// abort is closed when a misuse breaks the baton protocol: the loop
-	// stops at once instead of waiting for a handoff that may never come.
+	// abort is closed by the watchdog (a step holding the baton too
+	// long): the loop stops instead of waiting for a handoff that may
+	// never come. over is set then, and when Shutdown abandons a task:
+	// any goroutine of the run halts at its next World operation, and
+	// halted tells the loop the holder did ([run-owns-its-goroutines]).
 	abort     chan struct{}
 	abortOnce sync.Once
+	over      atomic.Bool
+	halted    chan struct{}
 	queues    map[any][]*Task
 	nilWorlds map[string]int // NoteNilWorld's sites, and how often each fell back
 	ids       int
@@ -642,6 +661,7 @@ func New(opts Options) *Scheduler {
 		handoff:   make(chan struct{}),
 		abandoned: make(chan struct{}),
 		abort:     make(chan struct{}),
+		halted:    make(chan struct{}, 1),
 		hash:      14695981039346656037,
 		queues:    map[any][]*Task{},
 		curSeed:   opts.Seed,
@@ -1032,7 +1052,7 @@ func (t *Task) finish() {
 	// scheduler, taking the baton back, clears running: no goroutine may
 	// then match this task in HeldByCaller (a g is never 0).
 	t.goidShared.Store(0)
-	t.s.handOff()
+	t.s.handOff(t)
 }
 
 // PanicError is a panic in a simulated goroutine.
@@ -1057,6 +1077,11 @@ func (e *PanicError) Error() string {
 // arm64: a few nanoseconds), on every 256th elsewhere (about 2µs and a
 // process-wide lock there).
 func (s *Scheduler) Current() *Task {
+	if s.over.Load() { // the run is over: a goroutine of it stops here
+		if t := CurrentTask(); t != nil && t.s == s {
+			s.halt(t)
+		}
+	}
 	t := s.cur
 	if s.hooking {
 		s.raise(&MisuseError{msg: "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)", Stack: callerStack()})
@@ -1082,21 +1107,61 @@ func (s *Scheduler) Current() *Task {
 }
 
 // handOff gives the baton back to the loop (unless the run was aborted).
-func (s *Scheduler) handOff() {
+func (s *Scheduler) handOff(t *Task) {
 	if s.shuttingDown {
-		// Shutdown is waiting for this killed task: hand back even if the
-		// run was aborted (a misuse between steps closes abort, and the
-		// select below would then pick either case).
 		select {
 		case s.handoff <- struct{}{}:
-		case <-s.abandoned: // Shutdown gave up on this task: just end
+		case <-s.abandoned: // Shutdown gave up on this task: it runs nothing more
+			s.halt(t)
 		}
 		return
 	}
 	select {
 	case s.handoff <- struct{}{}:
-	case <-s.abort:
+	case <-s.abort: // the watchdog stopped the run
+		s.halt(t)
 	}
+}
+
+// halt stops, for good, a goroutine of a run that is over (stopped by the
+// watchdog, or abandoned by Shutdown's): it tells the loop, which may be
+// waiting for it, forgets the goroutine, and blocks forever, running
+// nothing more of the program, not even its defers
+// ([run-owns-its-goroutines]). It doesn't return.
+func (s *Scheduler) halt(t *Task) {
+	if t != nil && t.goidShared.Load() != 0 {
+		unregister(t)
+		t.goidShared.Store(0)
+	}
+	select {
+	case s.halted <- struct{}{}:
+	default:
+	}
+	select {}
+}
+
+// forgetParked unregisters the run's goroutines left parked for good
+// when it can't unwind them (the watchdog stopped it, or Shutdown
+// abandoned one), all but except (which halts, and unregisters, at its
+// next World operation): they never run again, and while registered they
+// would make every process-wide check (Active) think a simulation runs.
+func (s *Scheduler) forgetParked(except *Task) {
+	for _, t := range s.tasks {
+		if t != except && t.state != finished && t.goidShared.Load() != 0 {
+			unregister(t)
+			t.goidShared.Store(0)
+		}
+	}
+}
+
+// abortRun stops the run at once (the watchdog: a step holds the baton
+// too long): Run gives the holder a grace to reach its next World
+// operation, where it halts, then returns.
+func (s *Scheduler) abortRun() {
+	s.abortOnce.Do(func() {
+		s.over.Store(true)
+		close(s.abort)
+	})
 }
 
 // MisuseError reports a World operation made from a goroutine the World
@@ -1123,10 +1188,12 @@ func (s *Scheduler) misuse(holder *Task) {
 		msg += fmt.Sprintf(" while %s was running", holder)
 	}
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
-	s.abortOnce.Do(func() { close(s.abort) })
-	// A foreign goroutine: stop it before it touches the run. Or the real
-	// task noticed (the foreign goroutine already ran): end it, and the
-	// run stops at its handoff. Goexit, so a recover in either can't go on.
+	// A foreign goroutine: stop it before it touches the run; the task
+	// holding the baton runs on to its next handoff, where the run stops
+	// (not an abort: the loop must not return while that task runs,
+	// [run-owns-its-goroutines]). Or the real task noticed (the foreign
+	// goroutine already ran): end it, and the run stops at its handoff.
+	// Goexit, so a recover in either can't go on.
 	runtime.Goexit()
 }
 
@@ -1181,8 +1248,10 @@ func loopFailure(r any) bool {
 // callback runs fn on the loop goroutine, between steps, guarded: a panic
 // in it, or a failure it raised, fails the run instead of escaping Run
 // ([callbacks-fail-the-run]). what names it in a PanicError.
-func (s *Scheduler) callback(what string, fn func()) {
+func (s *Scheduler) callback(what string, owner Inc, fn func()) {
+	s.cbOwner = owner
 	defer func() {
+		s.cbOwner = Inc{}
 		if r := recover(); r != nil {
 			if !loopFailure(r) {
 				s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
@@ -1230,6 +1299,11 @@ func (s *Scheduler) InTask() bool { return s.cur != nil }
 // scheduler's own goroutines may ask.
 func (s *Scheduler) Running() *Task { return s.cur }
 
+// CallbackMachine is the machine whose callback the loop is running (a
+// timer it set, its context's deadline), or nil for the simulation's own
+// callbacks. Only the loop goroutine may ask.
+func (s *Scheduler) CallbackMachine() *Machine { return s.cbOwner.m }
+
 // Park hands the baton back until Ready(t) is called. why describes the
 // wait, for deadlock reports.
 func (s *Scheduler) Park(why string) {
@@ -1237,7 +1311,7 @@ func (s *Scheduler) Park(why string) {
 	t.state = parked
 	t.blocked = why
 	s.noteSite(t)
-	s.handOff()
+	s.handOff(t)
 	<-t.wake
 	t.blocked = ""
 	if t.killed {
@@ -1252,7 +1326,7 @@ func (s *Scheduler) Yield() {
 	t.state = runnable
 	s.runnable = append(s.runnable, t)
 	s.noteSite(t)
-	s.handOff()
+	s.handOff(t)
 	<-t.wake
 	if t.killed {
 		t.end()
@@ -1272,7 +1346,7 @@ func (s *Scheduler) YieldToOthers() {
 	s.spinners = append(s.spinners, t)
 	s.spinStep = true
 	s.noteSite(t)
-	s.handOff()
+	s.handOff(t)
 	<-t.wake
 	t.blocked = ""
 	if t.killed {
@@ -1449,7 +1523,7 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		t := s.cur
 		t.state = parked
 		t.blocked = "crashed"
-		s.handOff()
+		s.handOff(t)
 		<-t.wake
 		t.end()
 	}
@@ -1516,8 +1590,8 @@ func (s *Scheduler) Run(done func() bool) error {
 	s.loopGoid.Store(g)
 	s.looping.Store(true)
 	defer s.looping.Store(false)
-	loops.Store(g, s)
-	defer loops.Delete(g)
+	enterLoop(g, s)
+	defer leaveLoop(g)
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -1525,7 +1599,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		}
 		if s.forked < len(s.opts.Forks) {
 			if f := s.opts.Forks[s.forked]; s.forkNow || (f.Marker == "" && s.steps >= f.Step) {
-				s.callback("the fork hook (OnFork)", func() { s.fork(f.Seed) })
+				s.callback("the fork hook (OnFork)", Inc{}, func() { s.fork(f.Seed) })
 			}
 		}
 		if t := s.pick(); t != nil {
@@ -1563,8 +1637,24 @@ func (s *Scheduler) Run(done func() bool) error {
 			}
 			select {
 			case <-s.abort:
-				// A misuse, or the watchdog: the task may still hold the
-				// baton, so Shutdown must not wait for it.
+				// The watchdog: the task still holds the baton. Run doesn't
+				// return while it may run on: it gets another Watchdog to
+				// reach its next World operation or handoff, where it halts
+				// for good. Past that it is the reported exception (blocked
+				// or busy outside the World, named by the watchdog's
+				// failure), and halts whenever it gets there
+				// ([run-owns-its-goroutines]). Shutdown then does nothing:
+				// unwinding the rest beside it would run two at once.
+				grace := time.NewTimer(s.opts.Watchdog)
+				still := (*Task)(nil) // the holder, past the grace
+				select {
+				case <-s.handoff: // it handed off just then: it waits for a wake never sent
+				case <-s.halted:
+				case <-grace.C:
+					still = t
+				}
+				grace.Stop()
+				s.forgetParked(still)
 				s.running.Store(nil)
 				s.stopped, s.cur = true, nil
 				return s.Err()
@@ -1601,7 +1691,7 @@ func (s *Scheduler) Run(done func() bool) error {
 			s.Trace(uint64(e.at))
 			fn := e.fn
 			e.fn = nil
-			s.callback(fmt.Sprintf("a timer callback at t=%v", s.now), fn)
+			s.callback(fmt.Sprintf("a timer callback at t=%v", s.now), e.owner, fn)
 			s.wakeSpinners()
 			s.afterStep()
 			continue
@@ -1669,7 +1759,7 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 					how = fmt.Sprintf("busy computing, in %s (looping forever?)", sm.site)
 				}
 				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: %s", t, s.opts.Watchdog, how))
-				s.abortOnce.Do(func() { close(s.abort) })
+				s.abortRun()
 				return
 			}
 		}
@@ -1680,7 +1770,7 @@ func (s *Scheduler) afterStep() {
 	if s.opts.AfterStep == nil || s.failed() {
 		return
 	}
-	s.callback("an invariant (AfterStep)", func() {
+	s.callback("an invariant (AfterStep)", Inc{}, func() {
 		if err := s.opts.AfterStep(); err != nil {
 			s.Fail(err)
 		}
@@ -1758,8 +1848,10 @@ func (s *Scheduler) Shutdown() {
 		case <-s.handoff:
 			timer.Stop()
 		case <-timer.C:
+			s.over.Store(true) // it halts at its next World operation
 			close(s.abandoned)
 			s.shutdownErr = &ShutdownError{Task: t.String(), Limit: s.opts.Watchdog, Stack: goroutineStack(t.unwindID.Load())}
+			s.forgetParked(t)
 			s.cur = nil
 			return // it holds the baton for good: wake no one else
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +279,35 @@ func (c valueCounter) Value(k any) any { *c.n++; return c.Context.Value(k) }
 // context below a wrapper (the lookup the gate skips is still made
 // there).
 func TestRealDoneIsCtxDone(t *testing.T) {
+	// The real World's half needs a process where no simulation runs (no
+	// other test's, nor a goroutine an aborted run left parked): a child
+	// process running this test alone, in that mode.
+	if os.Getenv("DST_REAL_DONE_CHILD") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRealDoneIsCtxDone$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "DST_REAL_DONE_CHILD=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the real World's half failed: %v\n%s", err, out)
+		}
+	} else {
+		realDoneLookups(t)
+		return
+	}
+	n := 0
+	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+		sctx, cancel := dst.WithCancel(w, context.Background())
+		wrapped := valueCounter{sctx, &n}
+		w.Go(func() { cancel() })
+		dst.Done(wrapped).Recv() // waits through the World: found the simCtx
+	})
+	if r.Err != nil || n == 0 {
+		t.Fatalf("simulated: err %v, %d lookups (want > 0)", r.Err, n)
+	}
+}
+
+func realDoneLookups(t *testing.T) {
+	if sched.Active() {
+		t.Fatal("a simulation runs in the child process")
+	}
 	n := 0
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -291,16 +322,6 @@ func TestRealDoneIsCtxDone(t *testing.T) {
 	dst.AfterDone(ctx, func() {})()
 	if n-std != std {
 		t.Fatalf("AfterDone: %d Value lookups, context.AfterFunc's %d", n-std, std)
-	}
-	n = 0
-	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
-		sctx, cancel := dst.WithCancel(w, context.Background())
-		wrapped := valueCounter{sctx, &n}
-		w.Go(func() { cancel() })
-		dst.Done(wrapped).Recv() // waits through the World: found the simCtx
-	})
-	if r.Err != nil || n == 0 {
-		t.Fatalf("simulated: err %v, %d lookups (want > 0)", r.Err, n)
 	}
 }
 
@@ -320,5 +341,60 @@ func TestCallDoneCtxNeverRuns(t *testing.T) {
 	})
 	if r.Err != nil || ran != 1 || !errors.Is(err1, context.Canceled) || err2 != nil {
 		t.Fatalf("ran %d times (want 1), done ctx err %v, live err %v, run %v", ran, err1, err2, r.Err)
+	}
+}
+
+// crossPool is package-level, as pools are: every simulation shares it.
+var crossPool dst.Pool
+
+type seedTagged struct{ seed uint64 }
+
+// Verifies: [pools-dont-cross-seeds] from callbacks between steps
+// Fails if: an object a timer callback of one simulation Puts is returned
+// to a timer callback of another simulation running at once, or reaches
+// the process-wide pool (a Get outside every simulation returns it); or,
+// the negative case, callbacks of one simulation never get back what
+// their own callbacks Put (their Get and Put don't reach a pool at all).
+func TestPoolsDontCrossSeedsInCallbacks(t *testing.T) {
+	run := func(seed uint64, reused, crossed *int) {
+		s := simworld.New(simworld.Options{Seed: seed})
+		s.Run(func(w *dst.World) {
+			for i := range 2000 {
+				s.S.At(time.Duration(i+1)*time.Microsecond, func() {
+					if x := crossPool.Get(); x != nil {
+						if x.(*seedTagged).seed != seed {
+							*crossed++
+						} else {
+							*reused++
+						}
+					}
+					crossPool.Put(&seedTagged{seed})
+				})
+			}
+			w.Sleep(time.Second)
+		})
+	}
+	for round := range 5 {
+		var reused, crossed [2]int
+		done := make(chan struct{})
+		for i := range 2 {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				run(uint64(10*round+i+1), &reused[i], &crossed[i])
+			}()
+		}
+		<-done
+		<-done
+		if crossed != [2]int{} {
+			t.Fatalf("round %d: objects crossed between simulations: %v", round, crossed)
+		}
+		if reused[0] == 0 || reused[1] == 0 {
+			t.Fatalf("round %d: callbacks never got their own objects back: %v", round, reused)
+		}
+	}
+	for range 100 {
+		if x := crossPool.Get(); x != nil {
+			t.Fatalf("a callback's object reached the process-wide pool: %+v", x)
+		}
 	}
 }

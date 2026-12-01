@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -250,3 +251,70 @@ type nopLocker struct{}
 
 func (nopLocker) Lock()   {}
 func (nopLocker) Unlock() {}
+
+// Verifies: [run-owns-its-goroutines]
+// Fails if: after the watchdog stops a run, the goroutine that held the
+// baton executes a statement after Run has returned (its code after its
+// next World operation, or its defers), or Run returns before that
+// goroutine reached its next World operation within the grace; or the
+// reported exception (blocked outside the World past the grace) isn't
+// reported, or goes on past its next World operation once released; or,
+// the negative case, the same statements don't run when nothing blocks.
+func TestRunOwnsItsGoroutines(t *testing.T) {
+	const wd = 200 * time.Millisecond
+	opts := simworld.Options{Seed: 1, Watchdog: wd, StallWarn: -1}
+	type marks struct{ before, after, deferred atomic.Bool }
+	prog := func(m *marks, block func()) func(w *dst.World) {
+		return func(w *dst.World) {
+			w.GoNamed("holder", func() {
+				defer m.deferred.Store(true)
+				block()
+				m.before.Store(true)
+				w.Gosched() // its next World operation: it halts here
+				m.after.Store(true)
+			})
+			w.Sleep(time.Second)
+		}
+	}
+	// Within the grace: blocked outside the World until the watchdog has
+	// failed the run, then back at once (well before another Watchdog).
+	var a marks
+	sa := simworld.New(opts)
+	r := sa.Run(prog(&a, func() {
+		for sa.S.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}))
+	atReturn := a.before.Load()
+	time.Sleep(2 * wd)
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "holder") || !strings.Contains(r.Err.Error(), "kept running") {
+		t.Fatalf("got %v, want the watchdog's failure naming the holder", r.Err)
+	}
+	if !atReturn || a.after.Load() || a.deferred.Load() {
+		t.Fatalf("within the grace: reached its World op before Run returned %v; ran on after it: %v; defers ran: %v",
+			atReturn, a.after.Load(), a.deferred.Load())
+	}
+	// The reported exception: blocked past the grace. Released after Run
+	// returned, it runs to its next World operation and halts there.
+	var b marks
+	release := make(chan struct{})
+	r = simworld.Run(opts, prog(&b, func() { <-release }))
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "holder") || !strings.Contains(r.Err.Error(), "blocked outside the World") {
+		t.Fatalf("got %v, want the watchdog's failure: holder blocked outside the World", r.Err)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for !b.before.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(2 * wd)
+	if !b.before.Load() || b.after.Load() || b.deferred.Load() {
+		t.Fatalf("past the grace: released %v, went on past its World op %v, defers ran %v", b.before.Load(), b.after.Load(), b.deferred.Load())
+	}
+	// Negative: nothing blocks, and every statement (defers too) runs.
+	var c marks
+	r = simworld.Run(opts, prog(&c, func() {}))
+	if r.Err != nil || !c.after.Load() || !c.deferred.Load() {
+		t.Fatalf("unblocked: err %v, after %v, deferred %v", r.Err, c.after.Load(), c.deferred.Load())
+	}
+}
