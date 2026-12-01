@@ -29,11 +29,20 @@ import (
 //     returned or failed appears in Ops with Unknown set.
 //   - [failed-is-absent] A failed operation doesn't appear in Ops.
 //   - [times-are-the-worlds] Call and return times come from the World's
-//     clock, so they are simulated times in a simulation.
+//     clock, so they are simulated times in a simulation. They are
+//     durations since NewHistory read by w.Since, so a step of the
+//     machine's clock (clock.step) neither reorders nor inverts them.
+//   - [same-instant-ordered] Two events recorded at the same instant keep
+//     the order they were recorded in: an operation invoked after another
+//     returned (one client's next operation, which in a simulation
+//     typically starts at the instant the last one returned) follows it in
+//     real time, so Linearizable doesn't let it be ordered before it.
+//     Operations whose calls both come before either return still overlap.
 type History[I, O any] struct {
-	now   func() time.Time
+	since func(time.Time) time.Duration
 	base  time.Time
 	mu    sync.Mutex
+	seq   uint64 // events recorded so far
 	ops   []Op[I, O]
 	state []historyState
 }
@@ -49,7 +58,7 @@ const (
 
 // NewHistory returns an empty history timed by w's clock.
 func NewHistory[I, O any](w *dst.World) *History[I, O] {
-	return &History[I, O]{now: w.Now, base: w.Now()}
+	return &History[I, O]{since: w.Since, base: w.Now()}
 }
 
 // Call is one invoked operation.
@@ -60,16 +69,16 @@ type Call[I, O any] struct {
 
 // Invoke records that client invoked in, now.
 func (h *History[I, O]) Invoke(client int, in I) Call[I, O] {
-	at := h.now().Sub(h.base)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.ops = append(h.ops, Op[I, O]{Client: client, Input: in, Call: at})
+	// The time is read under the lock, so time and sequence agree.
+	h.seq++
+	h.ops = append(h.ops, Op[I, O]{Client: client, Input: in, Call: h.since(h.base), callSeq: h.seq})
 	h.state = append(h.state, opOpen)
 	return Call[I, O]{h, len(h.ops) - 1}
 }
 
 func (c Call[I, O]) end(s historyState, out O) bool {
-	at := c.h.now().Sub(c.h.base)
 	c.h.mu.Lock()
 	defer c.h.mu.Unlock()
 	if c.h.state[c.id] != opOpen {
@@ -77,8 +86,10 @@ func (c Call[I, O]) end(s historyState, out O) bool {
 	}
 	c.h.state[c.id] = s
 	if s == opReturned {
+		c.h.seq++
 		c.h.ops[c.id].Output = out
-		c.h.ops[c.id].Return = at
+		c.h.ops[c.id].Return = c.h.since(c.h.base)
+		c.h.ops[c.id].returnSeq = c.h.seq
 	}
 	return true
 }

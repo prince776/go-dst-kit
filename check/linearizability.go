@@ -58,6 +58,11 @@ type Op[I, O any] struct {
 	// (timeout, crash). It may have taken effect at any time after Call,
 	// or never.
 	Unknown bool
+
+	// The order History recorded the call and the return in (0: an Op
+	// built by hand). Two events at the same time are ordered by them
+	// when both have one, so don't mix the Ops of two Histories.
+	callSeq, returnSeq uint64
 }
 
 // Verdict is the outcome of a linearizability check.
@@ -71,6 +76,9 @@ const (
 	Violation
 	// Inconclusive: the search ran out of its step budget.
 	Inconclusive
+	// Malformed: the history itself is invalid (an operation that
+	// returned before it was called), so no verdict can be given.
+	Malformed
 )
 
 func (v Verdict) String() string {
@@ -79,6 +87,8 @@ func (v Verdict) String() string {
 		return "linearizable"
 	case Violation:
 		return "violation"
+	case Malformed:
+		return "malformed history"
 	default:
 		return "inconclusive"
 	}
@@ -102,14 +112,20 @@ type Result struct {
 // budget: it could neither prove nor refute linearizability.
 var ErrInconclusive = errors.New("check: linearizability inconclusive (search budget exhausted)")
 
+// ErrMalformed is what Result.Err wraps when the history is invalid.
+var ErrMalformed = errors.New("check: malformed history")
+
 // Err is nil for Pass, an error with the explanation for Violation, and
-// an error wrapping ErrInconclusive for Inconclusive.
+// an error wrapping ErrInconclusive for Inconclusive, and one wrapping
+// ErrMalformed for Malformed.
 func (r Result) Err() error {
 	switch r.Verdict {
 	case Pass:
 		return nil
 	case Violation:
 		return fmt.Errorf("not linearizable (partition %q):\n%s", r.Partition, r.Explanation)
+	case Malformed:
+		return fmt.Errorf("%w: %s", ErrMalformed, r.Explanation)
 	}
 	return fmt.Errorf("%w (partition %q, %d steps)", ErrInconclusive, r.Partition, r.Steps)
 }
@@ -127,8 +143,10 @@ type Options struct {
 // real time and in which each operation's output is what the model
 // produces.
 //
-// a precedes b in real time when a.Return < b.Call. Operations whose
-// intervals touch or overlap may be ordered either way. An Unknown
+// a precedes b in real time when a.Return < b.Call, or when the two are
+// equal and History recorded a's return before b's call. Operations whose
+// intervals overlap, or touch with no recorded order (Ops built by hand),
+// may be ordered either way. An Unknown
 // operation has no return, so it may be placed anywhere after its call,
 // including after every other operation, which is how "it never happened"
 // is expressed.
@@ -147,9 +165,18 @@ type Options struct {
 //     Pass exactly when every partition alone is.
 //   - [budget-is-deterministic] The same history and options always give
 //     the same Result, Steps included.
+//   - [malformed-is-not-a-violation] A history with a known operation
+//     whose Return is before its Call is Malformed (Err wraps
+//     ErrMalformed), naming the operation, not a Violation.
 func Linearizable[S comparable, I, O any](m Model[S, I, O], history []Op[I, O], opts Options) Result {
 	if opts.MaxSteps == 0 {
 		opts.MaxSteps = 10_000_000
+	}
+	for i, op := range history {
+		if !op.Unknown && op.Return < op.Call {
+			return Result{Verdict: Malformed, Explanation: fmt.Sprintf(
+				"operation %d (client %d, %v) returned at %v, before its call at %v", i, op.Client, op.Input, op.Return, op.Call)}
+		}
 	}
 	parts := map[string][]Op[I, O]{}
 	if m.Partition == nil {
@@ -269,23 +296,28 @@ func checkPartition[S comparable, I, O any](m Model[S, I, O], ops []Op[I, O], ma
 	}
 	type ev struct {
 		t    time.Duration
+		seq  uint64 // History's recording order; 0: none
 		call bool
 		op   int
 	}
 	evs := make([]ev, 0, 2*n)
 	for i, op := range ops {
-		evs = append(evs, ev{op.Call, true, i})
-		ret := op.Return
+		evs = append(evs, ev{op.Call, op.callSeq, true, i})
+		ret, seq := op.Return, op.returnSeq
 		if op.Unknown {
-			ret = time.Duration(1<<63 - 1)
+			ret, seq = time.Duration(1<<63-1), 0
 		}
-		evs = append(evs, ev{ret, false, i})
+		evs = append(evs, ev{ret, seq, false, i})
 	}
-	// Time order; at equal times calls first (touching intervals overlap);
-	// then by operation index, so the search order is deterministic.
+	// Time order; at equal times the order History recorded them in, when
+	// both carry one; else calls first (touching intervals overlap); then
+	// by operation index, so the search order is deterministic.
 	slices.SortStableFunc(evs, func(a, b ev) int {
 		if c := cmp.Compare(a.t, b.t); c != 0 {
 			return c
+		}
+		if a.seq != 0 && b.seq != 0 {
+			return cmp.Compare(a.seq, b.seq)
 		}
 		if a.call != b.call {
 			if a.call {
