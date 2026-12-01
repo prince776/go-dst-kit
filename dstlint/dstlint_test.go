@@ -71,3 +71,15 @@ func TestNowSub(t *testing.T) {
 func TestCtxWatcherAndRealClockMethods(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "ctxwatch")
 }
+
+// Verifies: [flags-mutable-global], [respects-ok], [respects-opt-in]
+// Fails if: a package-level variable written outside init (incremented,
+// assigned, an element set or appended to, a field set, deleted from,
+// changed through atomic.Int64.Add or sync.Map.Store, a pointer
+// reassigned, op-assigned) goes unreported or names the wrong first
+// write; or one is reported that is only set in its declaration or init,
+// only read, written only in a _test.go file, shadowed by a local,
+// excused with //dst:ok, or in a package that isn't opted in.
+func TestMutableGlobal(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "mutglobal", "plain")
+}

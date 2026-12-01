@@ -75,6 +75,17 @@
 //     dst.Current() fallback, is the caller's World: right inside a
 //     simulated task, the real World outside one, and the missing wiring
 //     never shows.
+//   - [flags-mutable-global] In an opted-in package's non-test files, a
+//     package-level variable that a function other than init writes
+//     (assigns, increments, sets an element or field of, deletes from or
+//     clears; or changes through a sync/atomic value's Store, Add, Swap,
+//     CompareAndSwap, And or Or, or a sync.Map's writing methods) is
+//     reported once, at its declaration, naming the first write: a
+//     simulation is one Go process, so every simulated process shares the
+//     variable and a restarted process sees what its dead incarnation
+//     left ([globals-outlive-processes] in dsttest). Not reported: a
+//     variable only set in its declaration or in init, another package's
+//     variable, a pointer read through without writing.
 //
 // Depends on: golang.org/x/tools/go/analysis
 package dstlint
@@ -189,6 +200,10 @@ func run(pass *analysis.Pass) (any, error) {
 	if simulated {
 		setters = worldSetters(pass)
 	}
+	var globals map[*ast.Ident]token.Pos
+	if simulated {
+		globals = mutableGlobals(pass)
+	}
 	for _, f := range pass.Files {
 		ok := okLines(pass.Fset, f)
 		report := func(pos token.Pos, format string, args ...any) {
@@ -201,6 +216,13 @@ func run(pass *analysis.Pass) (any, error) {
 		if simulated {
 			unsetWorld(pass, f, setters, report)
 			sharedPrimitives(pass, f, report)
+			for name, at := range globals {
+				if name.Pos() >= f.Pos() && name.Pos() < f.End() {
+					p := pass.Fset.Position(at)
+					report(name.Pos(), "package-level %s is written outside init (%s:%d): every simulated process shares it, and a restarted process sees what the dead one left; keep it in an instance the process makes (or excuse with //dst:ok and why)",
+						name.Name, filepathBase(p.Filename), p.Line)
+				}
+			}
 			pooledWorldValues(pass, f, report)
 			nowSub(pass, f, report)
 		}
@@ -302,6 +324,8 @@ func okLines(fset *token.FileSet, f *ast.File) map[int]bool {
 	}
 	return ok
 }
+
+func filepathBase(p string) string { return p[strings.LastIndexAny(p, `/\`)+1:] }
 
 func lastElem(path string) string {
 	if path == "google.golang.org/grpc" {

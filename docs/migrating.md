@@ -197,6 +197,18 @@ dst.Select2(w,
   its `Done`, `Err` or `Deadline`: it would wake at a real moment, beside
   the simulation. Use `dst.AfterDone`. (One that receives from a Done
   channel captured before the `go` isn't seen.)
+- **Package-level state.** A simulation is one Go process, so a
+  package-level variable isn't per process: every simulated process of a
+  run shares it, a sweep's parallel seeds share it, and a restarted
+  process sees what its dead incarnation left in it (a request counter,
+  a cache, a "started" flag, a registry of open sessions). A real restart
+  begins with fresh globals; the simulated one doesn't, so a bug that
+  needs a fresh start is hidden and a leftover can fail a seed that
+  can't fail in production. Keep such state in an instance the process's
+  start function makes (the server, the store) and pass it down.
+  `dstlint` reports package-level variables written outside `init` in a
+  `//dst:simulated` package; `//dst:ok` excuses one that is set before
+  any simulation starts (a test hook, a table built at init time).
 - **A dead process's handles.** A file, socket or listener a process
   opened dies with it, as the kernel closes them. Using one afterwards
   (kept in a package variable across a restart, or shared with another

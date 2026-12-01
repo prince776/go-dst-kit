@@ -218,6 +218,11 @@ both Worlds to keep them honest.
   notices a goroutine that blocks outside it (a watchdog) and runs that
   differ (the determinism check), and `dstlint` flags escapes in your own
   code; libraries need an adapter like `dsthttp`.
+- **Package-level variables aren't per process.** A simulation is one Go
+  process: every simulated process shares them, and a restarted process
+  sees what the dead one left. Keep state in instances the process
+  makes; `dstlint` reports package-level variables written outside
+  `init`.
 - **Map iteration order** can't be controlled. If it decides behaviour,
   the determinism check reports the seed; sort the keys.
 - **Exploration is random**, not exhaustive: rare interleavings need many
