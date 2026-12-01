@@ -29,6 +29,12 @@ import (
 //     Scope: a shorter real wait (a 10ms time.Sleep) slips under it;
 //     dstlint is the static net for those, this the one for the waits
 //     that stall.
+//   - [stall-counts-from-the-baton] A step's held time (the stall
+//     warnings', the watchdog's) counts from when its goroutine takes the
+//     baton, not from the handoff: a goroutine handed the baton that the
+//     OS hasn't run yet (a loaded machine) is neither warned of nor
+//     failed, and a goroutine waiting in the scheduler's own wait for the
+//     baton is never sampled as blocked outside the World.
 //   - [busy-is-not-escape] A task computing (running or runnable in two
 //     samples) is never called blocked; after BusyAfter it gets a "busy"
 //     warning, which StrictEscapes never fails on: busy depends on the

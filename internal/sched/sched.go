@@ -312,8 +312,10 @@ type Scheduler struct {
 	ids       int
 	stopped   bool
 	// The watchdog (a goroutine per Run) reads these: the task holding the
-	// baton (nil between steps) and a count of steps begun, so a step that
-	// never hands back is noticed without a timer reset on every step.
+	// baton (nil between steps) and a count, raised by the loop when it
+	// hands the baton over (odd) and by the goroutine when it takes it
+	// (even), so a step that never hands back is noticed without a timer
+	// reset on every step, and timed from when its goroutine runs.
 	running atomic.Pointer[Task]
 	live    atomic.Int32 // this run's goroutines alive (Live)
 	ended   atomic.Bool  // Run has returned (Live)
@@ -629,6 +631,17 @@ type Task struct {
 
 // Sched returns the task's scheduler.
 func (t *Task) Sched() *Scheduler { return t.s }
+
+// awaitBaton waits for the baton, and counts the step as begun once the
+// goroutine has it ([stall-counts-from-the-baton]): the loop's count of
+// steps is odd from its handoff until then, which the watchdog doesn't
+// time, so a goroutine the OS hasn't run yet is never held to account.
+// It is the scheduler's own wait, which the stall watcher never samples
+// as blocked.
+func (t *Task) awaitBaton() {
+	<-t.wake
+	t.s.stepGen.Add(1)
+}
 
 // end ends a killed task's goroutine: runtime.Goexit, which runs its
 // deferred functions and which recover can't stop, so a recover-and-retry
@@ -1001,7 +1014,7 @@ func (t *Task) String() string {
 
 func (t *Task) main(fn func()) {
 	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
-	<-t.wake
+	t.awaitBaton()
 	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
 	register(t)
@@ -1319,7 +1332,7 @@ func (s *Scheduler) Park(why string) {
 	t.blocked = why
 	s.noteSite(t)
 	s.handOff(t)
-	<-t.wake
+	t.awaitBaton()
 	t.blocked = ""
 	if t.killed {
 		t.end()
@@ -1334,7 +1347,7 @@ func (s *Scheduler) Yield() {
 	s.runnable = append(s.runnable, t)
 	s.noteSite(t)
 	s.handOff(t)
-	<-t.wake
+	t.awaitBaton()
 	if t.killed {
 		t.end()
 	}
@@ -1354,7 +1367,7 @@ func (s *Scheduler) YieldToOthers() {
 	s.spinStep = true
 	s.noteSite(t)
 	s.handOff(t)
-	<-t.wake
+	t.awaitBaton()
 	t.blocked = ""
 	if t.killed {
 		t.end()
@@ -1531,7 +1544,7 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		t.state = parked
 		t.blocked = "crashed"
 		s.handOff(t)
-		<-t.wake
+		t.awaitBaton()
 		t.end()
 	}
 }
@@ -1729,7 +1742,7 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 			return
 		case now := <-tick.C:
 			t, g := s.running.Load(), s.stepGen.Load()
-			if t == nil || g != gen {
+			if t == nil || g != gen || g%2 == 1 { // odd: handed over, not yet taken
 				gen, since, first, looked, busy = g, now, sample{}, false, false
 				continue
 			}
