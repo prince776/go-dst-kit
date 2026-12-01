@@ -194,6 +194,18 @@
 //     it panics, naming the directory, on an absolute one, "", "." or
 //     one outside the tree; a clean relative one ("wal", "data/wal/")
 //     mounts.
+//   - [bundle-replays] A sweep's first failing seed gets a bundle, named
+//     under its replay line: its path, replayed, has the bundle's
+//     fingerprint, which is the sweep's; a rerun that doesn't reproduce
+//     the seed writes none, and says so.
+//   - [bundle-zero-cost] A passing sweep records nothing; a failing one
+//     reruns one seed with a recorder.
+//   - [bundle-complete] A bundle names the failed check, its kind and
+//     step, holds the failure as its last event, every logged line with
+//     its step, host and process, an event for every fault event of the
+//     timeline, and every process's goroutines.
+//   - [html-self-contained] A bundle's page loads nothing from outside
+//     and has a lane for every host.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path, and
@@ -384,5 +396,6 @@ var (
 	flagStrict   = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep     = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON     = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
+	flagBundle   = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagXProcess = flag.Bool("dst.xprocess", true, "rerun a seed in a new process of the test binary and check it replays the same")
 )

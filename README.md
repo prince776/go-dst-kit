@@ -29,7 +29,12 @@ func TestStore(t *testing.T) {
     seed 2891 failed: final check "converged" failed: db2 is missing key k17
     faults: host.power-loss (every ~672ms, for ~480ms, any host); link.cut (every ~2.7s, ...); disk.torn (rate 22%); ...
     replay: go test -run '^TestStore$' -v example.com/store -dst.seed=2891 -dst.v
+    bundle: /tmp/dst-bundles/example.com_store/TestStore/2891 (dst explain ...)
 ```
+
+`dst explain` on the bundle says what failed, the faults around it, the
+goroutines involved and where in your code to look; `index.html` in it
+is the run's timeline ([When a seed fails](docs/writing-a-test.md#when-a-seed-fails)).
 
 ## Why
 

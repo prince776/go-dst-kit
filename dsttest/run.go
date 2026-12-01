@@ -199,6 +199,12 @@ func runSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format
 // decides the configuration (faults, features, points, clocks); forks
 // reseed only the choices.
 func runPath(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
+	return runPathRec(path, opts, setup, logf, nil)
+}
+
+// runPathRec is runPath with a recorder (a failure bundle's rerun): it
+// takes the run's log in place of logf.
+func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
@@ -206,7 +212,10 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		settings.Start = opts.Start
 	}
 	h := &Harness{opts: opts, settings: settings, seed: seed, path: path,
-		checkState: checkState{cover: map[string]int{}}, faultState: faultState{maxDown: -1, maxCut: -1}}
+		checkState: checkState{cover: map[string]int{}, rec: rec}, faultState: faultState{maxDown: -1, maxCut: -1}}
+	if rec != nil {
+		rec.h, logf = h, rec.logf
+	}
 	if n, ok := opts.Faults.MaxDown(); ok {
 		h.maxDown = max(n, 0)
 	}
@@ -265,6 +274,9 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		AfterStep: func() error {
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
+					if h.rec != nil {
+						h.rec.failing(h, funcSite(a.fn))
+					}
 					return &InvariantError{Name: a.name, Err: err}
 				}
 			}
@@ -384,11 +396,17 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		h.phase = Checking
 		for _, f := range h.final {
 			if err := f.fn(w); err != nil {
+				if h.rec != nil {
+					h.rec.failing(h, funcSite(f.fn))
+				}
 				h.Fail(&FinalError{Name: f.name, Err: err})
 				return
 			}
 		}
 	})
+	if rec != nil {
+		rec.done(h)
+	}
 	return Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
@@ -549,7 +567,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		if len(r.Path.Forks) > 0 && r.Forked < len(r.Path.Forks) {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.Forked, len(r.Path.Forks))
 		}
-		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s", r.Seed, outcome(r), r.SimTime, r.Steps, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features))
+		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s\ntrace: %016x", r.Seed, outcome(r), r.SimTime, r.Steps, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint)
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
@@ -605,7 +623,16 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
 			break
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s", r.Seed, r.Err, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path))
+		where := ""
+		if i == 0 && os.Getenv(childEnv) == "" { // the first failing seed's bundle ([bundle-replays])
+			switch dir, err := writeBundle(t.Name(), opts, setup, r); {
+			case err != nil:
+				where = "\nbundle: none: " + err.Error()
+			case dir != "":
+				where = "\nbundle: " + dir + " (dst explain " + dir + ")"
+			}
+		}
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s", r.Seed, r.Err, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where)
 	}
 	for _, d := range rep.Nondeterministic {
 		t.Error(d)

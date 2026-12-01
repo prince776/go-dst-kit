@@ -99,6 +99,7 @@ type checkState struct {
 	expect   []string
 	cover    map[string]int // every marker's count (coverage)
 	workload []*sched.Task  // the goroutines the test started (unfinished work)
+	rec      *recorder      // a failure bundle's rerun records (nil: none)
 }
 
 // exploreState is what guided exploration reads of a run.
@@ -307,7 +308,12 @@ func (h *Harness) Expect(names ...string) { h.expect = append(h.expect, names...
 
 // Fail fails the run with err (from workload goroutines that detect a
 // violation).
-func (h *Harness) Fail(err error) { h.sim.S.Fail(err) }
+func (h *Harness) Fail(err error) {
+	if h.rec != nil && h.sim.S.Err() == nil {
+		h.rec.failing(h, "")
+	}
+	h.sim.S.Fail(err)
+}
 
 // Failf is Fail with a formatted error.
 func (h *Harness) Failf(format string, args ...any) { h.Fail(fmt.Errorf(format, args...)) }

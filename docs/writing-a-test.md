@@ -627,6 +627,34 @@ partition, with simulated timestamps; add `dst.Logf` calls to your code to
 see your own state in the same log. The seed fails the same way every
 time, so a debugger or extra logging doesn't make it go away.
 
+The first failing seed also gets a **bundle**, named under its replay
+line (`bundle: DIR`). The runner reruns that seed once with a recorder
+(nothing is recorded while seeds pass) and writes, in a directory under
+the temp dir (`-dst.bundle=DIR` elsewhere, `-dst.bundle=off` for none):
+
+- `manifest.json`: the path, seed and fingerprint, the failure (the
+  check, its kind, the step, the goroutine that took the failing step),
+  the faults, settings, coverage, and the Go, kit and platform;
+- `events.jsonl`: every logged event with its step, time, host, process
+  and goroutine;
+- `timeline.json`, `stacks.txt` (every goroutine when it failed, with
+  what it waits on), and `index.html`, the timeline as a page that opens
+  from disk.
+
+The `dst` command reads it (`go install
+github.com/prince776/go-dst-kit/cmd/dst@latest`):
+
+| Command | What it does |
+|---|---|
+| `dst explain DIR` (`-json` for an agent) | the check that failed, the faults active around it, the goroutines involved and their last events, and the places in your code to look first |
+| `dst trace DIR -host db1 -kind fault,net -around 50` | the events, filtered |
+| `dst diff A B` | two bundles (a fix and no fix, two seeds of a bug): how their runs differ, then the first event where they diverge |
+| `dst replay DIR` | reruns it with `go test` and checks it replays the same run (the same fingerprint) |
+| `dst debug DIR -at STEP` | the `dlv` command that stops at that step |
+| `dst open DIR` | the page's path |
+
+The bundle's format and the command's output are experimental in v1.
+
 A seed is entropy, not an input: once the code or the workload changes,
 the same seed explores a different run. So a pinned seed (`dsttest.RunSeed`)
 only reproduces its bug until the next change, the fix included. To keep
