@@ -57,6 +57,10 @@
 //     everything held arrives in order.
 //   - [crash-is-silent] A crashed machine's peers see no EOF; after it
 //     restarts, their next write leads to a reset.
+//   - [power-loss-drops-held] What a partition holds of a host's writes
+//     dies with the host's power: after Heal its peer receives none of
+//     it; what the host wrote on an uncut link before the loss still
+//     arrives.
 //   - [kill-closes-sockets] A killed process's peers read what it wrote,
 //     then EOF, at once; their next write is reset; dials to it are
 //     refused. Peers of a powered-off machine meanwhile see silence. A
@@ -266,9 +270,18 @@ func (n *Network) ProcessGone(p string) {
 }
 
 // HostDown closes a host's sockets at a power loss, sending nothing: its
-// peers hear silence, and nothing of this boot reaches the next.
+// peers hear silence, and nothing of this boot reaches the next. What a
+// partition holds of what it sent was never on the far side's wire: it
+// sat in the lost kernel's send queue, waiting to be retransmitted, and
+// is gone with it ([power-loss-drops-held]); what is on an uncut link is
+// on the wire, and still arrives.
 func (n *Network) HostDown(host string) {
 	h := n.hosts[host]
+	for _, p := range n.pipes {
+		if e := p.from; e.h == h && e.inc == h.m.Boots() && n.cut(host, p.to.h.name) {
+			p.segs = nil
+		}
+	}
 	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
 		h.listeners[port].closeNow()
 	}
