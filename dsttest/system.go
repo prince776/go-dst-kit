@@ -25,7 +25,7 @@ import (
 // spared, already down, or a limit said no) from one that did. The limits
 // (fault.MaxDown, MaxCut) are enforced here, at the action, so no
 // injector, a test's own included, can break them; the test's own calls
-// (Machine.Crash, Partition) aren't limited, but count. Each action that
+// (Host.Crash, Partition) aren't limited, but count. Each action that
 // begins something tags it with the fault in progress, for the timeline.
 
 // system is the run's fault.System; with only, the system an AtBoot

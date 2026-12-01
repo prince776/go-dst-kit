@@ -25,7 +25,7 @@ type forkObs struct {
 func forkWorkload(obs *forkObs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		obs.feature = h.Feature("f")
-		h.Machine("m", func(w *dst.World) {
+		h.Host("m", func(w *dst.World) {
 			obs.clockSkew = w.Now().Sub(time.Time{}) % time.Hour
 			for i := 0; h.Phase() == dsttest.Faulty; i++ {
 				a, b, c := w.Rand().Uint64(), w.Rand().Stream("s").Uint64(), uint64(0)

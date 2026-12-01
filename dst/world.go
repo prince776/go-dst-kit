@@ -45,7 +45,7 @@
 //     Broadcast wake its waiters from a goroutine, from a callback the
 //     scheduler runs between steps (a timer, a crash hook), and from a
 //     goroutine's deferred end; a goroutine in WaitAs shows its why in
-//     Machine.Waiting; WaitAsFor returns once d has passed by the
+//     Host.Waiting; WaitAsFor returns once d has passed by the
 //     caller's machine's clock, unwoken.
 //   - [notify-context] In a simulation, NotifyContext's context is
 //     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)

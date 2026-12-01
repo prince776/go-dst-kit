@@ -40,7 +40,7 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		}
-		db := h.Machine("db", func(w *dst.World) {
+		db := h.Host("db", func(w *dst.World) {
 			boots++
 			// The directory must be durable too: create it and sync its
 			// parent. (The first version of this harness didn't, and the

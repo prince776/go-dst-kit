@@ -33,17 +33,17 @@ func TestNilHooks(t *testing.T) {
 		FaultPhase: time.Second, RecoveryPhase: time.Second}
 	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
 		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
-		panicsNaming(`Harness.Host("m")`, func() { h.Machine("m", nil) })
+		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
 		panicsNaming("Harness.Go", func() { h.Go(nil) })
 		panicsNaming(`Harness.Always("a")`, func() { h.Always("a", nil) })
 		panicsNaming(`Harness.Final("f")`, func() { h.Final("f", nil) })
 		h.State(nil)
 		h.Progress("p", nil)
-		h.OnLoss(func(*dsttest.Machine) bool { return true }, nil)
+		h.OnLoss(func(*dsttest.Host) bool { return true }, nil)
 		h.OnCorrupt(nil)
 		h.OnPanic(nil)
 		for _, name := range []string{"a", "b", "c"} {
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				f, _ := w.FS().OpenFile("x", 0o102, 0o644) // O_RDWR|O_CREATE
 				for {
 					if f != nil {

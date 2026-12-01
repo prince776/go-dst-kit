@@ -18,9 +18,9 @@ func everyFault() (dsttest.Options, func(h *dsttest.Harness)) {
 	f := dsttest.AllFaults.Enable("process.kill", "host.lose", "disk.corrupt")
 	o := dsttest.Options{Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
-		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
+		h.OnLoss(func(*dsttest.Host) bool { return true }, func(*dsttest.Host) {})
 		for _, n := range []string{"a", "b", "c", "d"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for i := 0; ; i++ {
 					if f, err := w.FS().OpenFile(fmt.Sprintf("f%d", i%3), os.O_RDWR|os.O_CREATE, 0o644); err == nil {
 						f.Write([]byte("some bytes to write"))

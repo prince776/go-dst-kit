@@ -66,7 +66,7 @@ func TestNoDefersWithoutReturn(t *testing.T) {
 				r := runSeed(seed, opts, func(h *Harness) {
 					h.OnLoss(func(*Host) bool { return true }, nil)
 					for _, n := range []string{"a", "b"} {
-						h.Machine(n, func(w *dst.World) {
+						h.Host(n, func(w *dst.World) {
 							ctx := context.Background()
 							if c.mode != noHandler {
 								ctx, _ = dst.NotifyContext(w, ctx, syscall.SIGTERM)

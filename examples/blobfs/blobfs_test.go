@@ -53,7 +53,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 			}
 			return nil
 		}
-		db := h.Machine("db", func(w *dst.World) {
+		db := h.Host("db", func(w *dst.World) {
 			fsys := w.FS()
 			if err := check(fsys, "after a restart"); err != nil {
 				h.Fail(err)

@@ -61,7 +61,7 @@ func TestOrFallsBack(t *testing.T) {
 	var wrong []string
 	setup := func(set bool) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
-			h.Machine("db", func(w *dst.World) {
+			h.Host("db", func(w *dst.World) {
 				q := &queue{}
 				if set {
 					q.w = w

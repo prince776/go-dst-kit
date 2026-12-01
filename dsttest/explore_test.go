@@ -439,7 +439,7 @@ func TestExploreClosesKnownFailures(t *testing.T) {
 // crash.
 func crashInA(h *dsttest.Harness) {
 	inA, boots := false, 0
-	h.Machine("svc", func(w *dst.World) {
+	h.Host("svc", func(w *dst.World) {
 		boots++
 		if boots > 1 && inA {
 			h.Fail(errors.New("crashed inside A"))
@@ -589,13 +589,13 @@ func TestStrikeLosesAServer(t *testing.T) {
 	setup := func(first *time.Duration) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
 			*first = -1
-			h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {
+			h.OnLoss(func(*dsttest.Host) bool { return true }, func(*dsttest.Host) {
 				if *first < 0 {
 					*first = h.Elapsed()
 				}
 			})
 			for _, n := range []string{"a", "b", "c"} {
-				h.Machine(n, func(w *dst.World) {
+				h.Host(n, func(w *dst.World) {
 					for {
 						w.Rand().Uint64()
 						w.Sleep(time.Millisecond)
@@ -628,9 +628,9 @@ func TestStrikeLosesAServer(t *testing.T) {
 // marker is missing, or present when the fault is off.
 func TestFaultsMarked(t *testing.T) {
 	setup := func(h *dsttest.Harness) {
-		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
+		h.OnLoss(func(*dsttest.Host) bool { return true }, func(*dsttest.Host) {})
 		for _, n := range []string{"a", "b", "c", "d"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for {
 					w.Sleep(time.Millisecond)
 				}
@@ -667,7 +667,7 @@ func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
 	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: 200 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		late, done := false, false
-		h.Machine("a", func(w *dst.World) {})
+		h.Host("a", func(w *dst.World) {})
 		h.Go(func(w *dst.World) {
 			for h.Phase() == dsttest.Faulty {
 				w.Sleep(time.Millisecond)
@@ -707,7 +707,7 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		for _, n := range []string{"a", "b", "c"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for {
 					h.Logf("draw %s %d", n, w.Rand().Uint64())
 					w.Sleep(time.Millisecond)
@@ -767,7 +767,7 @@ func TestTimelineDiskStalls(t *testing.T) {
 		var start time.Time
 		r := dsttest.RunPath(dsttest.Path{Seed: seed}, o, func(h *dsttest.Harness) {
 			start = h.World().Now()
-			m := h.Machine("a", func(w *dst.World) {
+			m := h.Host("a", func(w *dst.World) {
 				for {
 					w.FS().Stat(".")
 					w.Sleep(10 * time.Millisecond)
@@ -806,15 +806,15 @@ func TestTimelineDiskStalls(t *testing.T) {
 	t.Logf("%d of 40 seeds stalled the disk", stalledSeeds)
 }
 
-// Machine.Waiting names each live goroutine with what it waits for: one
+// Host.Waiting names each live goroutine with what it waits for: one
 // blocked on a channel nobody sends on says so, one sleeping says when it
 // wakes, one that finished isn't listed. Fails otherwise.
 func TestMachineWaiting(t *testing.T) {
 	var got []string
 	o := dsttest.Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
 	r := dsttest.RunPath(dsttest.Path{Seed: 1}, o, func(h *dsttest.Harness) {
-		var m *dsttest.Machine
-		m = h.Machine("a", func(w *dst.World) {
+		var m *dsttest.Host
+		m = h.Host("a", func(w *dst.World) {
 			ch := dst.MakeChan[int](w, 0)
 			w.Go(func() { ch.Recv() })          // stuck for good
 			w.Go(func() { w.Sleep(time.Hour) }) // asleep

@@ -20,7 +20,7 @@ func diskErr(err error) bool { return errors.Is(err, syscall.EIO) || errors.Is(e
 
 func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		consumer := h.Machine("consumer", func(w *dst.World) {
+		consumer := h.Host("consumer", func(w *dst.World) {
 			c, err := dedupe.NewConsumer(w, bugs)
 			// A disk error while recovering (an EIO reading the log, a
 			// failed directory sync) fails this attempt, not the system:

@@ -17,7 +17,7 @@ func harness(bugs consumer.Bugs) func(h *dsttest.Harness) {
 		// The broker plays a reliable service: never crashed (it can
 		// still be paused and partitioned).
 		var b *consumer.Broker
-		h.Machine("broker", func(w *dst.World) {
+		h.Host("broker", func(w *dst.World) {
 			b = consumer.NewBroker(w)
 			w.GoNamed("producer", func() { // a burst of messages now and then, in the fault phase
 				for h.Phase() == dsttest.Faulty {
@@ -32,7 +32,7 @@ func harness(bugs consumer.Bugs) func(h *dsttest.Harness) {
 			}
 			b.Serve(ln)
 		}, dsttest.NeverCrash)
-		h.Machine("worker", func(w *dst.World) {
+		h.Host("worker", func(w *dst.World) {
 			consumer.NewWorker(w, "broker:1", bugs).Start()
 		})
 		h.Final("every message is processed", func(*dst.World) error {

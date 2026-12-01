@@ -34,8 +34,7 @@ func TestKV(t *testing.T) {
 It runs **once per seed**, possibly in parallel with other seeds, so all
 state the run uses must be created inside it.
 
-- `h.Host(name, start)` adds a host and boots it (`h.Machine` is its
-  old name). `start` runs on every boot, again after each restart, with
+- `h.Host(name, start)` adds a host and boots it. `start` runs on every boot, again after each restart, with
   a World whose disk keeps what was durable and whose network host is
   `name`. Other hosts reach it at `name:port`. Pass `dsttest.NeverCrash` to keep the runner from crashing
   it (it can still be partitioned).

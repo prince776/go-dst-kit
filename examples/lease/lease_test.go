@@ -26,7 +26,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		var lastHolder string
 		var grantsInRecovery int
 		var grants []time.Duration // true times, since the run's start
-		lock := h.Machine("lock", func(w *dst.World) {
+		lock := h.Host("lock", func(w *dst.World) {
 			s := lease.NewServer(w, bugs)
 			s.OnGrant = func(client string) {
 				if client != lastHolder && lastHolder != "" {
@@ -48,7 +48,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		// The store plays a reliable storage service: never crashed (it can
 		// still be paused and partitioned).
 		var store *lease.Store
-		h.Machine("store", func(w *dst.World) {
+		h.Host("store", func(w *dst.World) {
 			store = lease.NewStore(w, bugs)
 			ln, err := w.Net().Listen("tcp", "store:2")
 			if err != nil {
@@ -64,10 +64,10 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 			return nil
 		})
 		clients := map[string]*lease.Client{}
-		var machines []*dsttest.Machine
+		var machines []*dsttest.Host
 		for i := range 3 {
 			name := fmt.Sprintf("c%d", i)
-			machines = append(machines, h.Machine(name, func(w *dst.World) {
+			machines = append(machines, h.Host(name, func(w *dst.World) {
 				c := lease.NewClient(w, name, "lock:1", bugs)
 				c.MaxDrift = drift
 				c.Store = "store:2"

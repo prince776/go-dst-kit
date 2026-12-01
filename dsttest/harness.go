@@ -184,11 +184,6 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 // Hosts lists the hosts, in the order they were added.
 func (h *Harness) Hosts() []*Host { return h.machines }
 
-// Machines is Hosts.
-//
-// Deprecated: use Hosts.
-func (h *Harness) Machines() []*Host { return h.machines }
-
 // World is the World of the test machine, which never crashes and is
 // where workload goroutines run.
 func (h *Harness) World() *dst.World { return h.test.World }

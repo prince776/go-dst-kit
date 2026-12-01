@@ -42,7 +42,7 @@ func TestWorkloadNeverSeesSetup(t *testing.T) {
 			}
 		}
 		h.Go(loop("the first workload"))
-		h.Machine("db", func(w *dst.World) { w.Sleep(time.Millisecond) })
+		h.Host("db", func(w *dst.World) { w.Sleep(time.Millisecond) })
 		h.Go(loop("a workload after a boot"))
 		h.World().Sleep(time.Millisecond) // setup waits, as a real one connecting to a server does
 		h.Go(loop("a workload after setup slept"))

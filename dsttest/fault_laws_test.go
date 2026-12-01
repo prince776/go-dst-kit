@@ -43,7 +43,7 @@ func (fr *freezer) fault(every time.Duration) *fault.ScheduledFault {
 
 func idle(h *dsttest.Harness, names ...string) {
 	for _, n := range names {
-		h.Machine(n, func(w *dst.World) {
+		h.Host(n, func(w *dst.World) {
 			for {
 				w.Sleep(time.Millisecond)
 			}
@@ -68,7 +68,7 @@ func TestFaultsInPhase(t *testing.T) {
 		fr.h, fr.acts, fr.undos = h, nil, nil
 		idle(h, "a", "b")
 		h.Always("nothing frozen after the fault phase", func() error {
-			for _, m := range h.Machines() {
+			for _, m := range h.Hosts() {
 				if h.Phase() >= dsttest.Recovery && m.Paused() {
 					return fmt.Errorf("%s is frozen in phase %v", m.Name(), h.Phase())
 				}
@@ -156,7 +156,7 @@ func TestSwarmTurnsEachOff(t *testing.T) {
 	on, off := map[string]int{}, map[string]int{}
 	for seed := uint64(1); seed <= 60; seed++ {
 		r := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
-			h.OnLoss(func(*dsttest.Machine) bool { return false }, nil)
+			h.OnLoss(func(*dsttest.Host) bool { return false }, nil)
 			idle(h, "a")
 		}, nil)
 		if r.Err != nil {
@@ -258,7 +258,7 @@ func TestHappensGated(t *testing.T) {
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 3, Parallel: 1, Faults: m, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
 				var env sim.Env
-				h.Machine("a", func(w *dst.World) {
+				h.Host("a", func(w *dst.World) {
 					for {
 						note(fmt.Sprintf("happens %v", env.Happens(call)), h.Phase())
 						_, has := env.Has(prop, "")
@@ -285,7 +285,7 @@ func TestHappensGated(t *testing.T) {
 		rep := dsttest.Sweep(dsttest.Options{Seeds: 2, Parallel: 1, Faults: fault.Mix{}.With(f), FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
 				var env sim.Env
-				h.Machine("a", func(w *dst.World) {
+				h.Host("a", func(w *dst.World) {
 					for {
 						if env.Happens(call) {
 							yes++

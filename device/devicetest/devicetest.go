@@ -89,14 +89,14 @@ func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 }
 
 // simCheck runs c on machine "dut" for seeds 1..n.
-func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.MachineOption) {
+func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.HostOption) {
 	t.Helper()
 	opts.Seeds, opts.FirstSeed = n, 1
 	opts.FaultPhase, opts.RecoveryPhase = time.Second, time.Minute
 	opts.KeepGoing = true
 	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
 		done := false
-		h.Machine("dut", func(w *dst.World) {
+		h.Host("dut", func(w *dst.World) {
 			if done {
 				return // a restart: the check ran
 			}

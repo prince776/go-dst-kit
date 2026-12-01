@@ -17,9 +17,9 @@ import (
 // partitionToo, the network has also been partitioned.
 func needs(partitionToo bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		var ms []*dsttest.Machine
+		var ms []*dsttest.Host
 		for _, n := range []string{"a", "b", "c"} {
-			ms = append(ms, h.Machine(n, func(w *dst.World) {
+			ms = append(ms, h.Host(n, func(w *dst.World) {
 				for {
 					w.Rand().Uint64()
 					w.Sleep(time.Millisecond)
@@ -100,9 +100,9 @@ func TestRun(t *testing.T) {
 // aNeverCrashes is a setup whose Final check fails if machine a ever
 // crashed: the failure shows only at the end of the run.
 func aNeverCrashes(h *dsttest.Harness) {
-	var a *dsttest.Machine
+	var a *dsttest.Host
 	for _, n := range []string{"a", "b", "c"} {
-		m := h.Machine(n, func(w *dst.World) {
+		m := h.Host(n, func(w *dst.World) {
 			for {
 				w.Rand().Uint64()
 				w.Sleep(time.Millisecond)
@@ -219,7 +219,7 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 	// A Drop list survives a fork drop that is kept: the always-failing
 	// path below drops nothing it needs.
 	always := func(h *dsttest.Harness) {
-		h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
 		h.Final("always", func(*dst.World) error { return errors.New("fails") })
 	}
 	o2 := dsttest.Options{Faults: fault.Enable("host.pause"), FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}

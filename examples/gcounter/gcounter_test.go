@@ -27,7 +27,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 					peers = append(peers, addr(p))
 				}
 			}
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				n, err := gcounter.Start(w, name, peers, bugs)
 				// An I/O error reading the state is transient: retry, as a
 				// service retries its startup. Anything else is a failure.

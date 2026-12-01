@@ -70,7 +70,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 	o := Options{Faults: alwaysOn("host.power-loss", "process.kill", "link.cut", "host.pause"), FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *Harness) {
 		for _, n := range []string{"a", "b", "c"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for {
 					h.Logf("draw %s %d", n, w.Rand().Uint64())
 					w.Sleep(time.Millisecond)

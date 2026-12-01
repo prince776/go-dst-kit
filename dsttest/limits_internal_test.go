@@ -67,8 +67,8 @@ func TestQuietIsComplement(t *testing.T) {
 	windows := 0
 	for seed := uint64(1); seed <= 10; seed++ {
 		res := runSeed(seed, opts, func(h *Harness) {
-			a := h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
-			b := h.Machine("b", func(w *dst.World) { w.Sleep(time.Hour) })
+			a := h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
+			b := h.Host("b", func(w *dst.World) { w.Sleep(time.Hour) })
 			h.Final("quiet", func(*dst.World) error {
 				start := h.World().Now().Add(-h.Elapsed())
 				got, want := h.Quiet(a, b), h.Timeline().Quiet(start, h.World().Now(), "a", "b")
@@ -167,17 +167,17 @@ func TestLimitsHold(t *testing.T) {
 			var log []string
 			res := runSeed(seed, opts, func(h *Harness) {
 				for _, n := range []string{"a", "b", "c", "d"} {
-					h.Machine(n, func(w *dst.World) {
+					h.Host(n, func(w *dst.World) {
 						for {
 							dst.WriteFile(w.FS(), "f", []byte("x"), 0o644)
 							w.Sleep(5 * time.Millisecond)
 						}
 					})
 				}
-				h.OnLoss(func(m *Machine) bool { return m.Name() == "d" }, func(*Machine) {})
+				h.OnLoss(func(m *Host) bool { return m.Name() == "d" }, func(*Host) {})
 				h.Always("count", func() error {
 					down, cut := 0, 0
-					for _, m := range h.Machines() {
+					for _, m := range h.Hosts() {
 						if m.Dead() || m.Lost() || m.Paused() {
 							down++
 						}
@@ -248,7 +248,7 @@ func TestCapHolds(t *testing.T) {
 			res := runSeed(seed, opts, func(h *Harness) {
 				names := []string{"a", "b", "c"}
 				for _, n := range names {
-					h.Machine(n, func(w *dst.World) { w.Sleep(time.Hour) })
+					h.Host(n, func(w *dst.World) { w.Sleep(time.Hour) })
 				}
 				h.Final("links", func(*dst.World) error {
 					for _, x := range names {
@@ -301,7 +301,7 @@ func TestTimelinePeriods(t *testing.T) {
 		res := runSeed(seed, opts, func(h *Harness) {
 			names := []string{"a", "b", "c"}
 			for _, n := range names {
-				h.Machine(n, func(w *dst.World) {
+				h.Host(n, func(w *dst.World) {
 					for i := 0; ; i++ {
 						dst.WriteFile(w.FS(), fmt.Sprint("f", i%5), make([]byte, 100), 0o644)
 						w.Sleep(20 * time.Millisecond)
@@ -323,7 +323,7 @@ func TestTimelinePeriods(t *testing.T) {
 					}
 					seen["full"]++
 				}
-				for _, m := range h.Machines() {
+				for _, m := range h.Hosts() {
 					slow := tl.For(m.Name() + "/disk").Of(Slow)
 					sd := m.m.SimDisk(0)
 					want := 0
@@ -398,7 +398,7 @@ func TestRateIsTheRuns(t *testing.T) {
 	mix := alwaysOn("link.reset", "link.slow", "host.pause").Set("link.reset", fault.Chance(0.3, 0.3)).Set("link.slow", fault.Chance(0.4, 0.4)).
 		Enable("disk.errors.fsync").Set("disk.errors.fsync", fault.OffShare(1))
 	res := runSeed(1, Options{Faults: mix, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-		m := h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		m := h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
 		h.Final("rates", func(*dst.World) error {
 			for name, want := range map[string]float64{"link.reset": 0.3, "link.slow": 0.4, "disk.errors.fsync": 0, "host.pause": 0, "disk.torn": 0} {
 				if got := h.Rate(name); got != want {
@@ -440,7 +440,7 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 		var failure error
 		res := runSeed(seed, Options{Faults: mix, FaultPhase: ph, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 			for _, n := range []string{"a", "b"} {
-				h.Machine(n, func(w *dst.World) { w.Sleep(time.Hour) })
+				h.Host(n, func(w *dst.World) { w.Sleep(time.Hour) })
 			}
 			h.Final("settings", func(*dst.World) error {
 				near := func(what string, got, want time.Duration) error {
@@ -451,7 +451,7 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 				}
 				tl := h.Timeline()
 				if s := h.FaultSettings("host.slow"); h.On("host.slow") {
-					for _, m := range h.Machines() {
+					for _, m := range h.Hosts() {
 						st := tl.For(m.Name()).By("host.slow")
 						if len(st) < 100 {
 							continue // not one of the slow hosts (or few stalls)

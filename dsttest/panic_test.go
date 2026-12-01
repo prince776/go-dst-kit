@@ -21,12 +21,12 @@ type panicky struct {
 	sawUnsynced bool // the second boot read the first's unsynced write
 }
 
-func (p *panicky) setup(h *dsttest.Harness, msg string, isFailStop func(any) bool, opts ...dsttest.MachineOption) {
+func (p *panicky) setup(h *dsttest.Harness, msg string, isFailStop func(any) bool, opts ...dsttest.HostOption) {
 	if isFailStop != nil {
 		h.OnPanic(isFailStop)
 	}
 	panicked := false
-	h.Machine("svc", func(w *dst.World) {
+	h.Host("svc", func(w *dst.World) {
 		p.boots++
 		boot := p.boots
 		if boot == 2 {
@@ -80,11 +80,11 @@ func TestPanicFailStop(t *testing.T) {
 		name       string
 		msg        string
 		isFailStop func(any) bool
-		opts       []dsttest.MachineOption
+		opts       []dsttest.HostOption
 	}{
 		{"rejected", "nil map", failStop, nil},
 		{"no OnPanic", "disk died", nil, nil},
-		{"NeverCrash", "disk died", failStop, []dsttest.MachineOption{dsttest.NeverCrash}},
+		{"NeverCrash", "disk died", failStop, []dsttest.HostOption{dsttest.NeverCrash}},
 	} {
 		var p panicky
 		rep := dsttest.Sweep(opts, func(h *dsttest.Harness) { p = panicky{}; p.setup(h, c.msg, c.isFailStop, c.opts...) })

@@ -89,7 +89,7 @@ type (
 		Corrupt() (c Corruption, ok bool)
 	}
 	// OpenFileLister lists the names of the handles open on the disk, once
-	// per handle (Machine.OpenFiles).
+	// per handle (Host.OpenFiles).
 	OpenFileLister interface{ OpenFiles() []string }
 	// Mounter is a root disk that can hold other disks' mount points:
 	// before the machine boots, the runner calls PrepareMount for each

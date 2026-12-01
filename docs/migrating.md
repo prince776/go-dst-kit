@@ -361,33 +361,6 @@ find them again with a sweep.
   import it by name first, or its names stay as they are.
 - `-n` prints the rewritten files instead of writing them.
 
-## Tests written for the old fault API
-
-`dstmigrate -faults [-n] dirs...` moves tests from dsttest's `Faults`
-struct and `Swarm` to package fault (it works on syntax, so the code
-needn't compile), and reports each marker it renames and everything it
-can't rewrite:
-
-| Old | New |
-|---|---|
-| `dsttest.Faults{Crash: true, Partition: true, ...}` | `fault.Enable("host.power-loss", "link.cut", ...)` |
-| `Faults{Crash: true, Kill: true}` | `fault.Enable("host.crash")` (one schedule, kills or power loss by a per-run share) |
-| `Kill`, `Pause`, `Loss`, `MassRestart`, `Services`, `Corrupt` | `process.kill`, `host.pause`, `host.lose`, `host.mass-restart`, `service.outage`, `disk.corrupt` |
-| `DiskErrors`, `Disk`, `Network`, `Gray`, `Points` | `disk.full` and `disk.errors`, `faults.Disk`, `faults.Network`, `faults.Gray` (with `faults.GrayMild`), `points` |
-| `dsttest.AllFaults` (a struct) | `dsttest.AllFaults` (a `fault.Mix`) |
-| `f.Kill = true` / `false` | `f = f.Enable("process.kill")` / `f.Off(...)` |
-| `h.Swarm().CrashEvery`, `PartitionFor`, ... | `h.FaultSettings("host.power-loss").Every`, `("link.cut").Lasting` |
-| `h.Swarm().SyncErrProb`, `SlowLinkShare`, ... | `h.Rate("disk.errors.fsync")`, `h.Rate("link.slow")` |
-| `h.Swarm().X != 0` (is it on?) | `h.On("fault.name")` |
-| `h.Swarm().MinLatency`, `DiskOrdered`, `Start`, ... | `h.Settings().MinLatency`, ... |
-| `m.Downtime()`, `Pauses()`, `DiskStalls()` | `m.Timeline().Of(dsttest.Down).Intervals()`, with `Paused`, `Stalled` |
-| `h.Cut(a, b)` | `h.Timeline().For(a + ">" + b)` |
-| markers "fault: a machine crashed", "mass restart", ... | "fault: host.power-loss", "fault: host.mass-restart", ... |
-
-Heals are per injection now (each cut heals after its own length), so
-expect seeds to replay differently after the move; find recorded
-failures again with a sweep.
-
 ## 4. Do it a package at a time
 
 1. Mark the package: `//dst:simulated` in any file.

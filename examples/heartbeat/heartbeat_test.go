@@ -21,7 +21,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		now := func() time.Time { return h.World().Now() } // true time
 		var mon *heartbeat.Monitor
 		var monRunning time.Time // since when the monitor has run unpaused
-		monM := h.Machine("monitor", func(w *dst.World) {
+		monM := h.Host("monitor", func(w *dst.World) {
 			m := heartbeat.NewMonitor(w, workers, bugs)
 			m.OnStatus = func(name string, from, to heartbeat.Status) {
 				if from == heartbeat.Leaving && to == heartbeat.Active {
@@ -40,10 +40,10 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 			m.Serve(pc)
 		})
 		live := map[string]*heartbeat.Worker{}
-		machines := map[string]*dsttest.Machine{}
+		machines := map[string]*dsttest.Host{}
 		sent := map[string][]time.Time{} // each worker's heartbeats sent in the recovery phase, in true time
 		for _, name := range workers {
-			machines[name] = h.Machine(name, func(w *dst.World) {
+			machines[name] = h.Host(name, func(w *dst.World) {
 				wk := heartbeat.NewWorker(w, name, "monitor:9", bugs)
 				wk.OnSend = func(uint64, heartbeat.Status) {
 					if h.Phase() == dsttest.Recovery {

@@ -19,7 +19,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 		outcomes := map[string]objstore.Outcome{}
 		for _, name := range []string{"c0", "c1", "c2"} {
 			boots := 0
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				boots++
 				store := objstore.Faulty(w, svc.Bucket(w)) // the plain fake, with faults added
 				log := objstore.NewLog(w, store, "log", bugs)

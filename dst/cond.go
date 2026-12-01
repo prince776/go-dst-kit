@@ -44,7 +44,7 @@ func NewCond(l sync.Locker) *Cond {
 func (c *Cond) Wait() { c.WaitAs("Cond.Wait") }
 
 // WaitAs is Wait, with why shown for the waiting goroutine in a
-// simulation's reports (Machine.Waiting, deadlock and hang reports):
+// simulation's reports (Host.Waiting, deadlock and hang reports):
 // "read from db1:5432" says more than "Cond.Wait". In the real World it
 // is Wait. A device waits this way (package sim).
 func (c *Cond) WaitAs(why string) {

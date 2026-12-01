@@ -28,10 +28,6 @@ builds against v1.y for y > x, except where it relied on a bug, on
 something documented as unspecified, or on unkeyed struct literals of
 the kit's types.
 
-**Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
-`Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-they keep working, and `dstmigrate -hosts` renames them for you.
-
 ## Behaviour: the laws
 
 The package docs list each package's laws: the `Verified:` statements,

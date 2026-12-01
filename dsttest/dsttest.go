@@ -6,7 +6,7 @@
 //	func TestStore(t *testing.T) {
 //		dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
 //			for _, name := range []string{"db1", "db2", "db3"} {
-//				h.Machine(name, func(w *dst.World) { store.Serve(w, name) })
+//				h.Host(name, func(w *dst.World) { store.Serve(w, name) })
 //			}
 //			h.Go(func(w *dst.World) { workload(w, h) })     // clients, on a machine that never fails
 //			h.Always("one leader", checkLeaders)            // after every step
@@ -325,7 +325,7 @@
 //   - [boots-are-no-ones-work] A machine restarted from a workload
 //     goroutine doesn't count as that goroutine's work.
 //   - [kill-keeps-writes] process.kill kills a process and never powers
-//     its host off: Machine.Killed says so at the next boot, and the
+//     its host off: Host.Killed says so at the next boot, and the
 //     process finds everything it wrote (synced or not), where a power
 //     loss may lose what wasn't synced.
 //   - [goroutines-are-the-live-ones] A machine's Goroutines are exactly

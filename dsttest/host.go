@@ -17,16 +17,6 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// Machine is a Host.
-//
-// Deprecated: use Host.
-type Machine = Host
-
-// HostOption configures a host; MachineOption is its old name.
-//
-// Deprecated: use HostOption.
-type MachineOption = HostOption
-
 // Host is a simulated host: its main process (the start function given
 // to Harness.Host), any further processes (Harness.Process), its disks and
 // its network address. The runner may power it off, restart it, freeze
@@ -149,13 +139,6 @@ func DefaultNetwork(env sim.Env) device.Network {
 		panic("dsttest: DefaultNetwork needs the sim.Env dsttest gave")
 	}
 	return simnet.New(e, e.Defaults.(simnet.Options))
-}
-
-// Machine is Host.
-//
-// Deprecated: use Host.
-func (h *Harness) Machine(name string, start func(w *dst.World), opts ...HostOption) *Host {
-	return h.Host(name, start, opts...)
 }
 
 // Service adds a service host: a host whose process is a fake of a

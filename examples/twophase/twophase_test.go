@@ -20,7 +20,7 @@ var parts = []string{"p1:4000", "p2:4000"}
 
 func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		h.Machine("coord", func(w *dst.World) {
+		h.Host("coord", func(w *dst.World) {
 			c, err := twophase.StartCoordinator(w, parts, bugs)
 			for transient(err) { // a full disk or an I/O error: retry the startup
 				h.Sometimes("a startup failed on the disk")
@@ -38,9 +38,9 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 			}
 			c.Serve(ln)
 		})
-		var machines []*dsttest.Machine
+		var machines []*dsttest.Host
 		for _, name := range []string{"p1", "p2"} {
-			machines = append(machines, h.Machine(name, func(w *dst.World) {
+			machines = append(machines, h.Host(name, func(w *dst.World) {
 				p, err := twophase.StartParticipant(w, "coord:4000", bugs)
 				for transient(err) {
 					h.Sometimes("a startup failed on the disk")

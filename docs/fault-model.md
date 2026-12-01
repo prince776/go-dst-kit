@@ -114,7 +114,7 @@ a law in the package that implements it, with a test.
 
 ## Hosts and processes (`internal/simworld`)
 
-- A host (`h.Host`; `h.Machine` is its old name) has a clock, disks,
+- A host (`h.Host`) has a clock, disks,
   named devices and a network address, and runs processes: its main one
   and any added with `h.Process(host, name, start)` ("db1/sidecar").
   They share the clock, disks and address, and talk over loopback, which
@@ -143,7 +143,7 @@ a law in the package that implements it, with a test.
   again, and none of its deferred functions run, as with a killed
   process. Its memory is reclaimed only when the test process ends
   (`sched.Parked` counts such goroutines, for a runner's worker budget).
-- **Kill** (`process.kill`, `Machine.Kill`) is a crash of the process
+- **Kill** (`process.kill`, `Host.Kill`) is a crash of the process
   alone (kill -9, a panic, the OOM killer): its goroutines stop the same
   way, but the host stays up, so the disk keeps everything written,
   synced or not, and a later power loss may still lose what wasn't
