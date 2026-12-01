@@ -1079,12 +1079,16 @@ func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
 // goroutine (a task, or a foreign one), unless the run is over (Run
 // returned: a killed task's deferred functions at Shutdown, the test
 // after the run), where it returns. Any goroutine may call it.
+//
+// It doesn't abort: the run stops at the next handoff, which a task
+// caller makes as it ends, and the task holding the baton (when the
+// caller is foreign) at its next World operation. Aborting would let the
+// loop clear its state under a task still running.
 func (s *Scheduler) Escape(msg string) {
 	if !s.Live() {
 		return
 	}
 	s.Fail(&EscapeError{msg: msg, Stack: callerStack()})
-	s.abortOnce.Do(func() { close(s.abort) })
 	runtime.Goexit() // recover can't catch it
 }
 
@@ -1474,9 +1478,10 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 					busy = true // nothing more to learn this step
 					s.warn(w)
 					if s.opts.StrictEscapes {
+						// The run stops at the task's next handoff, once
+						// its wait ends; a wait that never ends, at the
+						// watchdog (an abort is only safe then).
 						s.Fail(&StallError{Warning: w})
-						s.abortOnce.Do(func() { close(s.abort) })
-						return
 					}
 				case busy: // computing in both samples
 					w.Kind, w.What = "busy", ""

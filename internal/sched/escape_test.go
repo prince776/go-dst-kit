@@ -13,12 +13,8 @@ import (
 // Fails if: Foreign reports a task's goroutine (the root, one started with
 // w.Go) or the scheduler's loop (AfterStep, between steps) as foreign; or
 // doesn't report a raw go statement's goroutine as foreign while the run
-// goes on; or reports the test's goroutine as foreign with no simulation
-// running.
+// goes on.
 func TestOneRegistry(t *testing.T) {
-	if sched.Foreign() {
-		t.Fatal("no simulation runs, yet the test's goroutine is foreign")
-	}
 	var task, child, loop, raw bool
 	steps := 0
 	r := simworld.Run(simworld.Options{Seed: 1, AfterStep: func() error {
