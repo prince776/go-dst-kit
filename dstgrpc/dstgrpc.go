@@ -44,6 +44,26 @@
 //     target without a scheme goes to the dialer as it is).
 //   - [graceful-stop-waits] GracefulStop returns only after the calls
 //     being served have finished, and no new call is accepted.
+//   - [stop-ends-calls] In both Worlds Stop ends the calls being served:
+//     each handler's context is cancelled and its client's call fails
+//     (Unavailable), and Serve returns nil; Serve on a stopped server
+//     returns grpc.ErrServerStopped.
+//   - [status-as-grpc] In both Worlds a handler's error reaches the
+//     client with grpc's code: a status error's own, a (wrapped)
+//     context.DeadlineExceeded or Canceled as DeadlineExceeded or
+//     Canceled, anything else as Unknown.
+//   - [targets-as-grpc] In a simulated World a target naming the dns or
+//     passthrough scheme ("dns:///db:50051") dials its endpoint, as grpc
+//     does; any other scheme (unix:, xds:) is refused by NewClient and
+//     NewClientExact, since the simulated network has only host:port.
+//   - [closed-conn-refuses] In both Worlds a call on a closed ClientConn
+//     fails with Canceled ("grpc: the client connection is closing").
+//   - [wait-for-ready] In both Worlds a call with grpc.WaitForReady(true)
+//     whose server can't be reached yet waits (retrying) until it can, or
+//     its context ends; without it the call fails at once (Unavailable).
+//   - [service-info] Server.GetServiceInfo lists the registered services
+//     and their methods in both Worlds, so grpc's reflection.Register and
+//     its kin take a Server.
 //
 // Depends on: dst, google.golang.org/grpc
 package dstgrpc
@@ -55,7 +75,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,7 +89,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/realworld"
 )
 
 // ---- options ----
@@ -117,12 +139,15 @@ type Server struct {
 	services map[string]*service
 	lis      []net.Listener
 	calls    dst.WaitGroup // calls being served (GracefulStop waits)
+	stopped  bool
+	active   map[net.Conn]context.CancelFunc // calls being served: Stop ends them
 }
 
 type service struct {
-	impl    any
-	methods map[string]grpc.MethodDesc
-	streams map[string]grpc.StreamDesc
+	impl     any
+	methods  map[string]grpc.MethodDesc
+	streams  map[string]grpc.StreamDesc
+	metadata any
 }
 
 // NewServer returns a server for w.
@@ -152,7 +177,7 @@ func (s *Server) RegisterService(desc *grpc.ServiceDesc, impl any) {
 		s.real.RegisterService(desc, impl)
 		return
 	}
-	svc := &service{impl: impl, methods: map[string]grpc.MethodDesc{}, streams: map[string]grpc.StreamDesc{}}
+	svc := &service{impl: impl, methods: map[string]grpc.MethodDesc{}, streams: map[string]grpc.StreamDesc{}, metadata: desc.Metadata}
 	for _, m := range desc.Methods {
 		svc.methods[m.MethodName] = m
 	}
@@ -162,16 +187,50 @@ func (s *Server) RegisterService(desc *grpc.ServiceDesc, impl any) {
 	s.services[desc.ServiceName] = svc
 }
 
-// Serve accepts connections on ln until it fails or the server stops.
+// GetServiceInfo is (*grpc.Server).GetServiceInfo: the registered
+// services, by name, with their methods ([service-info]).
+func (s *Server) GetServiceInfo() map[string]grpc.ServiceInfo {
+	if s.real != nil {
+		return s.real.GetServiceInfo()
+	}
+	info := map[string]grpc.ServiceInfo{}
+	for name, svc := range s.services {
+		var ms []grpc.MethodInfo
+		for m := range svc.methods {
+			ms = append(ms, grpc.MethodInfo{Name: m})
+		}
+		for m, sd := range svc.streams {
+			ms = append(ms, grpc.MethodInfo{Name: m, IsClientStream: sd.ClientStreams, IsServerStream: sd.ServerStreams})
+		}
+		slices.SortFunc(ms, func(a, b grpc.MethodInfo) int { return strings.Compare(a.Name, b.Name) })
+		info[name] = grpc.ServiceInfo{Methods: ms, Metadata: svc.metadata}
+	}
+	return info
+}
+
+// Serve accepts connections on ln until it fails or the server stops: it
+// returns nil after Stop or GracefulStop, and grpc.ErrServerStopped on a
+// server already stopped.
 func (s *Server) Serve(ln net.Listener) error {
 	if s.real != nil {
 		return s.real.Serve(ln)
+	}
+	if s.stopped {
+		ln.Close()
+		return grpc.ErrServerStopped
 	}
 	s.lis = append(s.lis, ln)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
+			if s.stopped {
+				return nil
+			}
 			return err
+		}
+		if s.stopped {
+			c.Close()
+			continue
 		}
 		s.calls.Add(1)
 		s.w.GoNamed("grpc "+c.RemoteAddr().String(), func() {
@@ -181,14 +240,22 @@ func (s *Server) Serve(ln net.Listener) error {
 	}
 }
 
-// Stop closes the listeners (and in the real World, every connection).
+// Stop is (*grpc.Server).Stop: it closes the listeners and every
+// connection, cancelling the calls being served ([stop-ends-calls]).
 func (s *Server) Stop() {
 	if s.real != nil {
 		s.real.Stop()
 		return
 	}
+	s.stopped = true
 	for _, ln := range s.lis {
 		ln.Close()
+	}
+	conns := slices.Collect(maps.Keys(s.active))
+	slices.SortFunc(conns, func(a, b net.Conn) int { return strings.Compare(a.RemoteAddr().String(), b.RemoteAddr().String()) })
+	for _, c := range conns {
+		s.active[c]()
+		c.Close()
 	}
 }
 
@@ -199,6 +266,7 @@ func (s *Server) GracefulStop() {
 		s.real.GracefulStop()
 		return
 	}
+	s.stopped = true
 	for _, ln := range s.lis {
 		ln.Close()
 	}
@@ -351,6 +419,11 @@ func (s *Server) serveCall(c net.Conn) {
 	}
 	ctx, cancel := dst.WithCancel(s.w, context.Background())
 	defer cancel()
+	if s.active == nil {
+		s.active = map[net.Conn]context.CancelFunc{}
+	}
+	s.active[c] = cancel
+	defer delete(s.active, c)
 	if timeout > 0 {
 		ctx, cancel = dst.WithTimeout(s.w, ctx, timeout)
 		defer cancel()
@@ -416,9 +489,11 @@ func (s *Server) serveCall(c net.Conn) {
 			f.write(fMessage, b)
 		}
 	}
-	st := status.Convert(handlerErr)
-	if handlerErr != nil && ctx.Err() == context.DeadlineExceeded && st.Code() == codes.Unknown {
-		st = status.New(codes.DeadlineExceeded, ctx.Err().Error())
+	// grpc's conversion ([status-as-grpc]): a status error keeps its
+	// code; anything else is a context error's code, or Unknown.
+	st, isStatus := status.FromError(handlerErr)
+	if !isStatus {
+		st = status.FromContextError(handlerErr)
 	}
 	tb := binary.BigEndian.AppendUint32(nil, uint32(st.Code()))
 	tb = putString(tb, st.Message())
@@ -554,7 +629,41 @@ func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, err
 		}
 		return grpc.NewClient(target, real...)
 	}
+	addr, err := simTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	cc.target = addr
 	return cc, nil
+}
+
+// simTarget is the address a simulated client dials for target, as grpc
+// resolves it ([targets-as-grpc]): "host:port" itself; the endpoint of
+// a dns or passthrough target ("dns:///db:50051", "dns://8.8.8.8/db:50051");
+// an error for any other scheme.
+func simTarget(target string) (string, error) {
+	scheme, rest, ok := strings.Cut(target, "://")
+	if !ok {
+		if strings.HasPrefix(target, "unix:") || strings.HasPrefix(target, "unix-abstract:") {
+			return "", fmt.Errorf("dstgrpc: target %q: a simulated World's network has no unix sockets", target)
+		}
+		return target, nil
+	}
+	switch scheme {
+	case "dns", "passthrough":
+		_, endpoint, _ := strings.Cut(rest, "/") // after the authority
+		if endpoint == "" {
+			return "", fmt.Errorf("dstgrpc: target %q has no endpoint", target)
+		}
+		return endpoint, nil
+	}
+	return "", fmt.Errorf("dstgrpc: target %q: a simulated World resolves only dns and passthrough targets (host:port)", target)
+}
+
+// osNet reports whether w is a real World on the operating system's
+// network: its network is the one realworld.Default has.
+func osNet(w *dst.World) bool {
+	return !w.Simulated() && w.Net() == realworld.Default().Net()
 }
 
 // ownNet is, for a real World with a network of the program's own
@@ -564,7 +673,7 @@ func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, err
 // resolver never sees it (a target naming a scheme, "dns:///..." or
 // "unix:...", is left as it is). ok is false for any other World.
 func ownNet(w *dst.World, target string) (string, grpc.DialOption, bool) {
-	if w.Simulated() || worldhook.OSNet(w) {
+	if w.Simulated() || osNet(w) {
 		return target, nil, false
 	}
 	if !strings.Contains(target, "://") && !strings.HasPrefix(target, "unix:") {
@@ -580,13 +689,34 @@ type client struct {
 	target string
 	unary  grpc.UnaryClientInterceptor
 	stream grpc.StreamClientInterceptor
+	closed bool
 }
 
-func (cc *client) Close() error { return nil }
+// Close closes the connection: later calls fail with Canceled, as on a
+// closed grpc.ClientConn ([closed-conn-refuses]).
+func (cc *client) Close() error {
+	cc.closed = true
+	return nil
+}
+
+// errClosing is grpc's error for a call on a closed ClientConn.
+var errClosing = status.Error(codes.Canceled, "grpc: the client connection is closing")
+
+// waitForReady reports whether opts ask the call to wait for the server
+// (grpc.WaitForReady(true)).
+func waitForReady(opts []grpc.CallOption) bool {
+	wait := false
+	for _, o := range opts {
+		if ff, ok := o.(grpc.FailFastCallOption); ok {
+			wait = !ff.FailFast
+		}
+	}
+	return wait
+}
 
 func (cc *client) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
 	invoke := func(ctx context.Context, method string, args, reply any, _ *grpc.ClientConn, opts ...grpc.CallOption) error {
-		cs, err := cc.open(ctx, method)
+		cs, err := cc.open(ctx, method, waitForReady(opts))
 		if err != nil {
 			return err
 		}
@@ -622,7 +752,7 @@ func (cc *client) Invoke(ctx context.Context, method string, args, reply any, op
 
 func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	streamer := func(ctx context.Context, desc *grpc.StreamDesc, _ *grpc.ClientConn, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-		cs, err := cc.open(ctx, method)
+		cs, err := cc.open(ctx, method, waitForReady(opts))
 		if err != nil {
 			return nil, err
 		}
@@ -637,8 +767,23 @@ func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method s
 
 var longAgo = time.Unix(1, 0)
 
-func (cc *client) open(ctx context.Context, method string) (*clientCall, error) {
+func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCall, error) {
+	if cc.closed {
+		return nil, errClosing
+	}
 	c, err := cc.w.Net().DialContext(ctx, "tcp", cc.target)
+	// WaitForReady: retry, backing off as grpc's reconnect does (1s,
+	// growing 1.6x to 2 minutes, with 20% jitter), until the dial works
+	// or ctx ends ([wait-for-ready]).
+	for backoff := time.Second; err != nil && wait && ctx.Err() == nil; backoff = min(backoff*8/5, 2*time.Minute) {
+		jitter := time.Duration(float64(backoff) * 0.2 * (2*cc.w.Rand().Float64() - 1))
+		t := cc.w.NewTimer(backoff + jitter)
+		dst.Select2(cc.w, dst.OnRecv(t.C, nil), dst.OnDone(ctx, nil))
+		t.Stop()
+		if ctx.Err() == nil {
+			c, err = cc.w.Net().DialContext(ctx, "tcp", cc.target)
+		}
+	}
 	if err != nil {
 		return nil, ctxStatus(ctx, status.Error(codes.Unavailable, err.Error()))
 	}

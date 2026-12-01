@@ -14,6 +14,9 @@
 //     SetLimit panics while functions run.
 //   - [real-is-errgroup] In the real World a Group behaves as an
 //     errgroup.Group (it is one).
+//   - [zero-group-works] A zero Group is ready to use, as errgroup's is:
+//     its World is the one its first method runs on (dst.Or(nil), which
+//     a simulation reports as a nil World: prefer New(w)).
 //
 // Depends on: dst, golang.org/x/sync/errgroup
 package errgroup
@@ -21,14 +24,17 @@ package errgroup
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-// Group is errgroup.Group for a World. Make one with New or WithContext.
+// Group is errgroup.Group for a World. Make one with New or WithContext;
+// a zero Group works too, on the World of the goroutine that first uses it.
 type Group struct {
+	once   sync.Once // setup
 	w      *dst.World
 	real   *errgroup.Group // the real World's
 	cancel context.CancelCauseFunc
@@ -41,13 +47,23 @@ type Group struct {
 	err    error
 }
 
+// setup readies g on first use: a zero Group takes its goroutine's World
+// ([zero-group-works]).
+func (g *Group) setup() {
+	g.once.Do(func() {
+		g.w = dst.Or(g.w)
+		if g.real == nil && !g.w.Simulated() {
+			g.real = &errgroup.Group{}
+		}
+		g.limit = -1
+		g.free = dst.NewCond(&g.mu)
+	})
+}
+
 // New returns a Group, as a zero errgroup.Group.
 func New(w *dst.World) *Group {
-	g := &Group{w: w, limit: -1}
-	if !w.Simulated() {
-		g.real = &errgroup.Group{}
-	}
-	g.free = dst.NewCond(&g.mu)
+	g := &Group{w: w}
+	g.setup()
 	return g
 }
 
@@ -56,8 +72,8 @@ func New(w *dst.World) *Group {
 func WithContext(w *dst.World, ctx context.Context) (*Group, context.Context) {
 	if !w.Simulated() {
 		real, ctx := errgroup.WithContext(ctx)
-		g := &Group{w: w, real: real, limit: -1}
-		g.free = dst.NewCond(&g.mu)
+		g := &Group{w: w, real: real}
+		g.setup()
 		return g, ctx
 	}
 	ctx, cancel := dst.WithCancelCause(w, ctx)
@@ -95,6 +111,7 @@ func (g *Group) start(f func() error) {
 // Go calls f in a new goroutine of the World, waiting first for a slot
 // if SetLimit set a limit.
 func (g *Group) Go(f func() error) {
+	g.setup()
 	if g.real != nil {
 		g.real.Go(f)
 		return
@@ -111,6 +128,7 @@ func (g *Group) Go(f func() error) {
 // TryGo calls f in a new goroutine only if a slot is free, reporting
 // whether it did.
 func (g *Group) TryGo(f func() error) bool {
+	g.setup()
 	if g.real != nil {
 		return g.real.TryGo(f)
 	}
@@ -128,6 +146,7 @@ func (g *Group) TryGo(f func() error) bool {
 // SetLimit limits the group to n functions at once (negative: no limit).
 // It panics while functions run, as errgroup's does.
 func (g *Group) SetLimit(n int) {
+	g.setup()
 	if g.real != nil {
 		g.real.SetLimit(n)
 		return
@@ -142,6 +161,7 @@ func (g *Group) SetLimit(n int) {
 
 // Wait waits for every function to return, then returns the first error.
 func (g *Group) Wait() error {
+	g.setup()
 	if g.real != nil {
 		return g.real.Wait()
 	}

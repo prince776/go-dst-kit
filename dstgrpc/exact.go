@@ -111,7 +111,11 @@ func NewClientExact(w *dst.World, target string, opts ...grpc.DialOption) (Clien
 		return nil, err
 	}
 	check.Close()
-	cc := &client{w: w, target: target}
+	addr, err := simTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	cc := &client{w: w, target: addr}
 	var unary grpc.UnaryClientInterceptor
 	var stream grpc.StreamClientInterceptor
 	var chainU []grpc.UnaryClientInterceptor

@@ -48,6 +48,15 @@ jobs:
           go-version: ${{ matrix.go }}
       - working-directory: ${{ matrix.module }}
         run: go vet ./... && go test -race ./...
+      # A module of its own builds against the root's public API only: the
+      # root's internal packages carry no compatibility promise, and a
+      # consumer's newer root would break it (tests may use them).
+      - working-directory: ${{ matrix.module }}
+        run: |
+          if go list -f '{{join .Imports " "}}' ./... | tr ' ' '\n' | grep 'go-dst-kit/internal'; then
+            echo "imports the root module's internal packages" >&2
+            exit 1
+          fi
 
   lint-examples:
     runs-on: ubuntu-latest
