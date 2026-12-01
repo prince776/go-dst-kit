@@ -387,7 +387,7 @@ connected socket that sends to and receives from one peer):
   ICMP error (a connected socket's next read doesn't fail with
   ECONNREFUSED), and addresses are `host:port` names, not `*net.UDPAddr`:
   compare them with `String()`. A machine named by an IP literal
-  (`h.Machine("10.0.0.1", ...)`) has `*net.TCPAddr` and `*net.UDPAddr`
+  (`h.Host("10.0.0.1", ...)`) has `*net.TCPAddr` and `*net.UDPAddr`
   addresses instead, for code that stores IPs or type-asserts addresses.
 
 Not modelled yet: bandwidth limits.
@@ -440,10 +440,13 @@ call starts means the request is never sent.
 - A test enables faults by name in a `fault.Mix` (`Options.Faults`):
   `fault.Enable("host.crash", "link.cut").Enable(faults.Gray...)`. A name
   enables its family ("disk.errors" is every `disk.errors.*`).
-  `dsttest.AllFaults` is the default Mix. Its opt-ins are
-  `process.kill`, `process.terminate`, `host.crash`,
-  `host.mass-restart`, `host.lose`, `disk.corrupt`, `clock.step` and
-  `clock.boot-step`.
+  `Options.Faults` defaults to none; `dsttest.AllFaults` is a broad Mix
+  to start from. The faults it leaves out (opt-ins) are
+  `process.kill`, `process.terminate`, `process.pause`, `host.crash`,
+  `host.mass-restart`, `host.lose`, `disk.corrupt`, `clock.step`,
+  `clock.boot-step`, `link.cut-one-way` (`link.cut`'s own cuts are one
+  way in half the runs) and `points.latency` (for a Mix without
+  `points`).
 - `Set(name, params...)` overrides a fault's settings (`fault.Every`,
   `Lasting`, `Size`, `Level`, `Chance`, `OffShare`), `Off(names...)`
   turns faults off, and `Limit(fault.MaxDown(n), fault.MaxCut(n),
