@@ -44,7 +44,11 @@ jobs:
       - working-directory: dstlint
         run: go build -o "$RUNNER_TEMP/dstlint" ./cmd/dstlint
       - working-directory: examples
-        run: '"$RUNNER_TEMP/dstlint" ./...'
+        # escapes holds planted escapes: every other package must be clean,
+        # and escapes must keep being caught.
+        run: |
+          "$RUNNER_TEMP/dstlint" $(go list ./... | grep -v '/escapes$')
+          ! "$RUNNER_TEMP/dstlint" ./escapes
 
   nightly-sweep:
     if: github.event_name == 'schedule'
