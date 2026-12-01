@@ -42,7 +42,7 @@ func TestRunnerNamesNoBuiltin(t *testing.T) {
 			return true
 		case filepath.Base(file) == "settings.go" && decl == "AllFaults":
 			return true
-		case filepath.Base(file) == "dsttest.go" && fn == "newRegistry" && what == "faults.PointsLatency": // E1
+		case filepath.Base(file) == "harness.go" && fn == "newRegistry" && what == "faults.PointsLatency": // E1
 			return true
 		}
 		return false
