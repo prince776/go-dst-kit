@@ -90,6 +90,11 @@
 //     deadline (it returns what it wrote, and a timeout), or a reset (a
 //     peer that rebooted answers the window probe); a Write the window
 //     holds never blocks.
+//   - [conns-forgotten] A connection that is over (reset, or closed at
+//     both ends, with nothing in flight) is forgotten by the next Heal,
+//     Unblock, power loss or kill (and as connections double), and a
+//     dial when it is done: the network holds what lives, however many
+//     came before.
 //   - [syn-retransmits] A dial to a powered-off host retransmits its SYN
 //     (after 1s, 2s, 4s, ...): it connects, or is refused, once the host
 //     is back; to a host that stays off it fails with ETIMEDOUT after
@@ -237,6 +242,7 @@ type Network struct {
 	udpRng  *rand.Rand    // lossy links' datagram losses (its own stream: other draws stay put)
 	calmAt  time.Duration // when StopFaults made it calm
 	spike   bool          // link.latency-spike: the mean latency x20
+	pruneAt int           // newConn prunes once pipes reach this many
 }
 
 // New returns a network with no machines. Its streams are env's: Rand("")
@@ -290,6 +296,7 @@ func (n *Network) ProcessGone(p string) {
 		n.deaths = map[string]int{}
 	}
 	n.deaths[p]++
+	n.prune()
 	for _, d := range slices.Clone(n.dials) {
 		if d.owner == p {
 			d.drop()
@@ -323,6 +330,7 @@ func (n *Network) ProcessGone(p string) {
 // is gone with it ([power-loss-drops-held]); what is on an uncut link is
 // on the wire, and still arrives.
 func (n *Network) HostDown(host string) {
+	n.prune()
 	h := n.hosts[host]
 	for _, d := range slices.Clone(n.dials) {
 		if d.h == h {
@@ -369,6 +377,7 @@ func (n *Network) Partition(a, b []string) {
 // Heal removes every block; held traffic flows again, in order, except on
 // connections link.heal-reset resets.
 func (n *Network) Heal() {
+	n.prune()
 	{
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
@@ -407,6 +416,7 @@ func (n *Network) Unblock(from, to string) {
 		return
 	}
 	delete(n.blocked, k)
+	n.prune()
 	if !n.blocked[[2]string{to, from}] {
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
@@ -864,8 +874,23 @@ func newConn(n *Network, ha *Host, aa addr, oa string, hb *Host, ab addr, ob str
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
+	if len(n.pipes) >= n.pruneAt {
+		n.prune()
+		n.pruneAt = max(64, 2*len(n.pipes))
+	}
 	n.pipes = append(n.pipes, a.out, b.out)
 	return a, b
+}
+
+// prune forgets the connections that are over: reset at an end, or
+// closed at both, with nothing in flight either way. Heal and Unblock
+// skip exactly those before drawing, so forgetting them changes no draw;
+// nothing else of them is reachable ([conns-forgotten]).
+func (n *Network) prune() {
+	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
+		a, b := p.from, p.to
+		return (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+	})
 }
 
 func (p *pipe) push(seg segment) {

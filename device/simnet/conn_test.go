@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -369,5 +370,84 @@ func TestWriteWindow(t *testing.T) {
 	}
 	if len(seen) < 2 {
 		t.Errorf("the drawn window was the same in 10 seeds: %v", seen)
+	}
+}
+
+// Verifies: [conns-forgotten]
+// Fails if: after 400 connections each closed at both ends, plus a dial
+// that a crash cut short, the network still holds more than the one live
+// connection, or the dial; or (the negatives) a connection is forgotten
+// while it lives or has bytes in flight (closed, its byte held by a
+// partition): the server doesn't read every closed connection's byte
+// after Heal, and then the live one's.
+func TestConnsForgotten(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	srv, cli := sim.Machine("srv"), sim.Machine("cli")
+	var got []byte
+	srv.Start = func(w *dst.World) {
+		ln, _ := w.Net().Listen("tcp", "srv:7")
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			w.Go(func() {
+				b, _ := io.ReadAll(c)
+				got = append(got, b...)
+				c.Close()
+			})
+		}
+	}
+	cli.Start = func(w *dst.World) { w.Net().Dial("tcp", "srv:7") } // held by a partition, then crashed
+	var pipes, dials int
+	res := sim.Run(func(w *dst.World) {
+		srv.Boot()
+		w.Sleep(time.Millisecond)
+		live, err := w.Net().Dial("tcp", "srv:7")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 400 {
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Write([]byte("x"))
+			c.Close()
+		}
+		var held []net.Conn
+		for range 10 {
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, c)
+		}
+		sim.Net.Block("main", "srv")
+		for _, c := range held {
+			c.Write([]byte("y")) // held by the partition, closed: not over yet
+			c.Close()
+		}
+		sim.Net.Block("cli", "srv")
+		cli.Boot()
+		w.Sleep(10 * time.Millisecond)
+		cli.Crash()
+		w.Sleep(time.Second)
+		sim.Net.Heal()
+		live.Write([]byte("live"))
+		w.Sleep(time.Second)
+		sim.Net.Heal() // the held ones are over now: the next Heal forgets them
+		pipes, dials = sim.SimNet().Held()
+		live.Close()
+		w.Sleep(time.Second)
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if pipes > 2 || dials > 0 {
+		t.Errorf("after 400 finished connections and a crashed dial: %d pipes and %d dials held, want the live connection's 2 and none", pipes, dials)
+	}
+	if want := strings.Repeat("x", 400) + strings.Repeat("y", 10) + "live"; string(got) != want {
+		t.Errorf("the server read %d bytes ending %q; want 400 x's and 10 y's (one per closed connection, the y's held by a partition until Heal), then the live one's %q", len(got), got[max(0, len(got)-20):], "live")
 	}
 }
