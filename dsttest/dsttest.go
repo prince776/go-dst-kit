@@ -64,7 +64,7 @@
 //   - [killed-defers-dont-write] A process killed (or its host powered
 //     off) runs none of its deferred functions mid-run: a deferred write
 //     and sync is never on disk for its restart, or for a Final check.
-//     (They run at the end-of-run Shutdown, after the Final checks.)
+//     They never run at all: sched's [killed-runs-no-defers].
 //   - [kill-mid-io] A process killed while blocked in a disk call (a
 //     stalled disk) never completes it: nothing of that call is on the
 //     disk afterwards, when the stall ends.

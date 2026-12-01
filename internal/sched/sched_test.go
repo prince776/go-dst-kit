@@ -1,6 +1,7 @@
 package sched_test
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"slices"
@@ -153,30 +154,66 @@ func TestCrashIsFinal(t *testing.T) {
 }
 
 // Verifies: [nothing-leaks]
-// Fails if: goroutines of a finished run (blocked, crashed, or never
-// started) are still alive.
+// Fails if: a goroutine of a finished run (blocked, crashed, never
+// started, or one whose deferred cancel would fire an AfterDone) runs
+// again after Run and Shutdown return, or is still registered (Active);
+// or the goroutines left behind aren't exactly the ones Parked counts
+// (the process's goroutines grow by other than Parked's growth, or by
+// fewer than the 11 each run leaves for sure), or Parked's runs don't
+// count each run; or, the negative case, a run whose goroutines all return leaves a
+// goroutine, or counts in Parked.
 func TestNothingLeaks(t *testing.T) {
+	settle := func(want func(n int) bool) int { // the loops' watchdog goroutines exit on their own
+		deadline := time.Now().Add(2 * time.Second)
+		for !want(runtime.NumGoroutine()) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		return runtime.NumGoroutine()
+	}
+	runtime.GC()
 	before := runtime.NumGoroutine()
-	for seed := uint64(1); seed <= 20; seed++ {
+	g0, r0 := sched.Parked()
+	var ran atomic.Int32
+	const seeds, each = 20, 11
+	for seed := uint64(1); seed <= seeds; seed++ {
 		s := simworld.New(simworld.Options{Seed: seed})
 		a := s.Machine("a")
 		s.Run(func(w *dst.World) {
 			c := dst.MakeChan[int](w, 0)
 			for range 5 {
-				w.Go(func() { c.Recv() }) // blocked forever
-				a.World.Go(func() { a.World.Sleep(time.Hour) })
+				w.Go(func() { c.Recv(); ran.Add(1) }) // blocked forever
+				a.World.Go(func() { a.World.Sleep(time.Hour); ran.Add(1) })
 			}
+			w.Go(func() {
+				ctx, cancel := dst.WithCancel(w, context.Background())
+				defer cancel() // would fire the AfterDone
+				dst.AfterDone(ctx, func() { ran.Add(1) })
+				c.Recv()
+			})
 			w.Sleep(time.Millisecond)
 			s.S.Crash(a.M)
-			w.Go(func() {}) // never runs: main returns first
+			w.Go(func() {}) // runs or not, as the seed decides
 		})
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	g1, r1 := sched.Parked()
+	if got := settle(func(n int) bool { return n-before == int(g1-g0) }); got-before != int(g1-g0) || g1-g0 < seeds*each || r1-r0 != seeds {
+		t.Fatalf("goroutines grew by %d, Parked by %d (want %d or more) in %d runs (want %d)", got-before, g1-g0, seeds*each, r1-r0, seeds)
 	}
-	if n := runtime.NumGoroutine(); n > before {
-		t.Fatalf("%d goroutines before, %d after", before, n)
+	time.Sleep(50 * time.Millisecond)
+	if ran.Load() != 0 || sched.Active() {
+		t.Fatalf("after the runs: %d statements of their goroutines ran; a simulation is active: %v", ran.Load(), sched.Active())
+	}
+	// Negative: goroutines that return leave nothing.
+	base := runtime.NumGoroutine()
+	simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+		var wg dst.WaitGroup
+		for range 5 {
+			wg.Go(w, func() { w.Sleep(time.Millisecond) })
+		}
+		wg.Wait()
+	})
+	if g2, r2 := sched.Parked(); g2 != g1 || r2 != r1 || settle(func(n int) bool { return n == base }) != base {
+		t.Fatalf("a run whose goroutines returned: Parked %d/%d -> %d/%d, goroutines %d -> %d", g1, r1, g2, r2, base, runtime.NumGoroutine())
 	}
 }
 

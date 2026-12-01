@@ -142,6 +142,23 @@ each one.
     machine's, or the simulation's own), never the process-wide
     sync.Pool, so parallel seeds can't exchange objects through it.
 
+- **No defers without a return (fix/halt, 2026-12-02; Prince's call).**
+  Kill, crash and power loss never run defers, and neither does the end
+  of the run: Shutdown leaves every goroutine that hasn't returned parked
+  for good instead of unwinding it with Goexit. The unwind ran program
+  code against state the run had already torn down (pebble: a killed
+  iterator's deferred Close released a cache block a second time, a
+  use-after-free in C memory). A goroutine that returns, SIGTERM
+  shutdowns included, runs its defers as before; a misuse in a task now
+  stops it the same way (no defers). The cost: parked goroutines and all
+  they reference stay until the process ends (dsttest's own tests went
+  from 174MB to 1.1GB peak; a goroutine profile, which the stall watcher
+  takes, is O(every goroutine)), so `sched.Parked()` counts them and their
+  runs for a runner's worker budget. Laws: [nothing-leaks] reworded,
+  [killed-runs-no-defers] replaces [kill-unwind-is-silent];
+  [kill-cant-be-recovered] and [shutdown-watchdog] retired (nothing is
+  unwound or waited for); ShutdownError and `Unwinding` are gone.
+
 ## Findings
 
 - **Uniform random scheduling makes "one goroutine delayed for many steps"

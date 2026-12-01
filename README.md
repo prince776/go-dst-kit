@@ -197,8 +197,9 @@ picks the next runnable goroutine using the seed. Virtual time advances
 only when every goroutine is blocked, straight to the next timer. Machines
 group goroutines with a disk and a network host; crashing one kills its
 goroutines without running defers and drops what its disk hadn't made
-durable. At the end of the run every goroutine still alive ends with
-`runtime.Goexit`: its defers run then, and `recover` can't stop it.
+durable. At the end of the run every goroutine that hasn't returned stays
+parked for good: no goroutine that doesn't return ever runs its defers,
+as no killed process does.
 
 Faults are named and declared with package `fault`'s public API:
 scheduled ones (`host.crash`, `link.cut`, `process.terminate`,

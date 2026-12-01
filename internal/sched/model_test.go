@@ -496,6 +496,9 @@ func runSimWith(p program, opts simworld.Options) string {
 // Fails if: the scheduler produces an outcome Go can't (unsound), or misses
 // one Go can produce (incomplete), for any of the generated programs.
 func TestChanMatchesGo(t *testing.T) {
+	if inChild(t) { // its runs leave goroutines parked
+		return
+	}
 	r := rand.New(rand.NewPCG(1, 2))
 	programs, explored := 0, 0
 	for range 400 {

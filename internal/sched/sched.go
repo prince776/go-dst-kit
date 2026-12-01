@@ -28,31 +28,28 @@
 //     it waits for: it is demoted after 100 steps.
 //   - [misuse-reported] A World operation from a goroutine the World
 //     didn't start, or from an invariant, fails the run with its stack.
-//   - [nothing-leaks] After Shutdown, no task goroutine is left running.
-//   - [kill-unwind-is-silent] A killed task's deferred functions can't
-//     crash the process: a dst mutex they unlock, held or not, is left
-//     as it is (Go's defer Unlock, Unlock, wait, Lock, killed in the wait).
-//     Mid-run, a crashed or killed machine's goroutines stop where they
-//     are and run none of their defers, as in a real crash: a lock one of
-//     them held stays held. That is invisible only to state the dead
-//     process owned; state shared with something that outlives it (a
+//   - [nothing-leaks] No goroutine of a run runs again once Run and
+//     Shutdown return, and none is woken to end: one that hadn't returned
+//     (blocked, crashed or killed, never started) stays parked for good,
+//     forgotten by the registry and counted by Parked, and a worker
+//     reclaims it (its process ends; a runner reads Parked to budget
+//     one).
+//   - [killed-runs-no-defers] A goroutine that doesn't return never runs
+//     its deferred functions, during the run or after Run and Shutdown
+//     return: one a crash, a kill or a power loss stops, and one still
+//     running when the run ends, as a killed process runs none. A lock it
+//     held stays held. That is invisible only to state the dead process
+//     owned; state shared with something that outlives it (a
 //     package-level variable another process uses, dsttest's
 //     [globals-outlive-processes]; a device's lock taken on the process's
 //     goroutine) sees it, which a real process boundary wouldn't allow
 //     ([wakeup-survives-kill] and dst's [dead-holder-reported] make that
-//     a reported failure rather than a hang).
-//     Defers run only at the end-of-simulation Shutdown, and this law is
-//     about that unwind.
-//   - [kill-cant-be-recovered] Shutdown ends a goroutine with
-//     runtime.Goexit, which runs its deferred functions and which recover
-//     can't stop: a loop that recovers and retries a World operation ends
-//     instead of spinning, and Shutdown returns.
-//   - [shutdown-watchdog] A goroutine whose end-of-run unwind doesn't hand
-//     back within the watchdog (a deferred function blocked outside the
-//     World) is abandoned: Shutdown returns, and the run fails with a
-//     ShutdownError naming it, with its stack.
+//     a reported failure rather than a hang). A goroutine that returns (a
+//     SIGTERM handler's own shutdown included) runs its defers, as Go
+//     does.
 //   - [kill-in-run-unchanged] Mid-run, a kill stops goroutines exactly as
-//     it did when the end-of-run unwind was a panic: every fingerprint is
+//     it did when the end of the run unwound them (with a panic, later
+//     with Goexit), before they were left parked: every fingerprint is
 //     the same (checked by comparing the adopters' sweeps, not by a test
 //     here).
 //   - [dead-runs-nothing] Nothing of a dead incarnation runs: a goroutine
@@ -73,15 +70,14 @@
 //     a waiter of another machine isn't left parked on a free lock.
 //   - [run-owns-its-goroutines] Once Run returns, no goroutine of the run
 //     executes another statement of the program. A run that fails stops
-//     at the next step and Shutdown unwinds the rest; a misuse from a
-//     foreign goroutine no longer cuts the loop off from the task
-//     holding the baton. A run the watchdog stops gives that task another
+//     at the next step and Shutdown parks the rest ([nothing-leaks]); a
+//     misuse from a foreign goroutine no longer cuts the loop off from
+//     the task holding the baton. A run the watchdog stops gives that task another
 //     Watchdog to reach its next World operation, where it halts for
 //     good (its defers don't run). The one exception is reported: a
 //     goroutine still blocked or busy outside the World then (the
-//     watchdog's failure names it), or one Shutdown abandoned (a
-//     ShutdownError), runs on only until its next World operation, where
-//     it halts the same way.
+//     watchdog's failure names it) runs on only until its next World
+//     operation, where it halts the same way.
 //   - [hooks-dont-wait] A crash hook (OnCrash) that makes a World
 //     operation that waits or yields fails the run as misuse; it doesn't
 //     unwind the crashing goroutine silently or skip the other hooks
@@ -103,7 +99,6 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,11 +237,10 @@ type Scheduler struct {
 
 	opts Options
 	rng  *rand.Rand
-	// shuttingDown: Shutdown is killing tasks one at a time.
+	// shuttingDown: Shutdown has begun (nothing starts any more).
 	shuttingDown bool
-	st           stalls         // the stall watcher's
-	shutdownErr  *ShutdownError // the task Shutdown abandoned
-	abandoned    chan struct{}  // closed when Shutdown abandons a task
+	st           stalls // the stall watcher's
+	parkedN      int    // goroutines Shutdown left parked (Parked counts them once)
 	streams      []*stream
 	locals       map[any]any       // Local's values
 	curSeed      uint64            // the seed streams are drawn from now (the last fork's)
@@ -618,7 +612,6 @@ type Task struct {
 	sleepTimer Timer  // the wake-up of the current Sleep (Interrupt stops it)
 	steps      uint64 // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
-	unwindID   atomic.Uint64 // the runtime's goroutine id, set when Shutdown unwinds it
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
 	sleepUntil time.Duration // with blocked == sleeping
@@ -643,16 +636,16 @@ func (t *Task) awaitBaton() {
 	t.s.stepGen.Add(1)
 }
 
-// end ends a killed task's goroutine: runtime.Goexit, which runs its
-// deferred functions and which recover can't stop, so a recover-and-retry
-// loop can't keep it running ([kill-cant-be-recovered]). A deferred
-// function's World operation ends it the same way (Goexit inside Goexit
-// goes on with the remaining defers).
+// end stops a killed task's goroutine for good, holding the baton: it
+// hands the baton back and blocks forever, running nothing more, not even
+// its deferred functions ([killed-runs-no-defers]). (A killed task is
+// never woken, so a goroutine gets here only by a wake-up sent before
+// the kill.)
 func (t *Task) end() {
-	if t.s.shuttingDown {
-		t.unwindID.Store(goid.ID()) // for the Shutdown watchdog's report
-	}
-	runtime.Goexit()
+	t.state = parked
+	t.blocked = "killed"
+	t.s.handOff(t)
+	select {}
 }
 
 // New returns a scheduler for one run.
@@ -670,17 +663,16 @@ func New(opts Options) *Scheduler {
 		opts.BusyAfter = 2 * time.Second
 	}
 	s := &Scheduler{
-		opts:      opts,
-		handoff:   make(chan struct{}),
-		abandoned: make(chan struct{}),
-		abort:     make(chan struct{}),
-		halted:    make(chan struct{}, 1),
-		hash:      14695981039346656037,
-		queues:    map[any][]*Task{},
-		curSeed:   opts.Seed,
-		marks:     map[string]int{},
-		firstAt:   map[string]uint64{},
-		pairs:     map[uint64]uint64{},
+		opts:    opts,
+		handoff: make(chan struct{}),
+		abort:   make(chan struct{}),
+		halted:  make(chan struct{}, 1),
+		hash:    14695981039346656037,
+		queues:  map[any][]*Task{},
+		curSeed: opts.Seed,
+		marks:   map[string]int{},
+		firstAt: map[string]uint64{},
+		pairs:   map[uint64]uint64{},
 	}
 	s.initStalls()
 	s.rng = s.Rand("sched")
@@ -1121,14 +1113,6 @@ func (s *Scheduler) Current() *Task {
 
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
-	if s.shuttingDown {
-		select {
-		case s.handoff <- struct{}{}:
-		case <-s.abandoned: // Shutdown gave up on this task: it runs nothing more
-			s.halt(t)
-		}
-		return
-	}
 	select {
 	case s.handoff <- struct{}{}:
 	case <-s.abort: // the watchdog stopped the run
@@ -1137,7 +1121,7 @@ func (s *Scheduler) handOff(t *Task) {
 }
 
 // halt stops, for good, a goroutine of a run that is over (stopped by the
-// watchdog, or abandoned by Shutdown's): it tells the loop, which may be
+// watchdog): it tells the loop, which may be
 // waiting for it, forgets the goroutine, and blocks forever, running
 // nothing more of the program, not even its defers
 // ([run-owns-its-goroutines]).
@@ -1161,17 +1145,24 @@ func (s *Scheduler) halt(t *Task) {
 }
 
 // forgetParked unregisters the run's goroutines left parked for good
-// when it can't unwind them (the watchdog stopped it, or Shutdown
-// abandoned one), all but except (which halts, and unregisters, at its
-// next World operation): they never run again, and while registered they
-// would make every process-wide check (Active) think a simulation runs.
-func (s *Scheduler) forgetParked(except *Task) {
+// (at Shutdown, or when the watchdog stopped the run), all but except
+// (which halts, and unregisters, at its next World operation): they never
+// run again, and while registered they would make every process-wide
+// check (Active) think a simulation runs. It returns how many goroutines
+// it left parked, except aside (those never started included).
+func (s *Scheduler) forgetParked(except *Task) int {
+	n := 0
 	for _, t := range s.tasks {
-		if t != except && t.state != finished && t.goidShared.Load() != 0 {
+		if t == except || t.state == finished {
+			continue
+		}
+		n++
+		if t.goidShared.Load() != 0 {
 			unregister(t)
 			t.goidShared.Store(0)
 		}
 	}
+	return n
 }
 
 // abortRun stops the run at once (the watchdog: a step holds the baton
@@ -1243,14 +1234,19 @@ func (s *Scheduler) Misuse(msg string) {
 // it fails the run with err, then stops the caller. On the loop goroutine
 // (a callback between steps) it panics with err, which the loop's guard
 // (callback) recovers: the loop goes on to stop the run, and Run returns
-// ([callbacks-fail-the-run]). Anywhere else (a task, a foreign
-// goroutine) it is runtime.Goexit, which recover can't catch; a task's
-// end hands the baton back, so the run stops at the next step and
-// Shutdown unwinds the rest. It doesn't return.
+// ([callbacks-fail-the-run]). The task holding the baton hands it back
+// and stops there for good, running none of its defers
+// ([killed-runs-no-defers]): the run stops at the next step and Shutdown
+// parks the rest. Anywhere else (a foreign goroutine, not the run's) it
+// is runtime.Goexit, which recover can't catch. It doesn't return.
 func (s *Scheduler) raise(err error) {
 	s.Fail(err)
-	if goid.Cheap() == s.loopGoid.Load() {
+	g := goid.Cheap()
+	if g == s.loopGoid.Load() {
 		panic(err)
+	}
+	if t := CurrentTask(); t != nil && t.s == s && s.running.Load() == t && t.state == running {
+		t.end()
 	}
 	runtime.Goexit()
 }
@@ -1306,10 +1302,6 @@ func (s *Scheduler) Escape(msg string) {
 	}
 	s.raise(&EscapeError{msg: msg, Stack: callerStack()})
 }
-
-// Unwinding reports whether the task holding the baton is a killed one
-// running its deferred functions.
-func (s *Scheduler) Unwinding() bool { return s.cur != nil && s.cur.killed }
 
 // InTask reports whether a task holds the baton (false inside timer
 // callbacks).
@@ -1537,8 +1529,8 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 	}
 	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {
-		// Stop here without unwinding; Shutdown releases the goroutine.
-		// (A finished task is a panic killing its own process: it
+		// Stop here for good, running none of its defers
+		// ([killed-runs-no-defers]). (A finished task is a panic killing its own process: it
 		// returns to its deferred cleanup.)
 		t := s.cur
 		t.state = parked
@@ -1663,8 +1655,8 @@ func (s *Scheduler) Run(done func() bool) error {
 				// for good. Past that it is the reported exception (blocked
 				// or busy outside the World, named by the watchdog's
 				// failure), and halts whenever it gets there
-				// ([run-owns-its-goroutines]). Shutdown then does nothing:
-				// unwinding the rest beside it would run two at once.
+				// ([run-owns-its-goroutines]). Run forgets the rest, parked
+				// for good, and Shutdown has nothing left to do.
 				grace := time.NewTimer(s.opts.Watchdog)
 				still := (*Task)(nil) // the holder, past the grace
 				select {
@@ -1674,7 +1666,10 @@ func (s *Scheduler) Run(done func() bool) error {
 					still = t
 				}
 				grace.Stop()
-				s.forgetParked(still)
+				s.parkedN = s.forgetParked(still)
+				if still != nil {
+					s.parkedN++
+				}
 				s.running.Store(nil)
 				s.stopped, s.cur = true, nil
 				return s.Err()
@@ -1837,84 +1832,43 @@ type DeadlockError struct{ msg string }
 
 func (e *DeadlockError) Error() string { return e.msg }
 
-// Shutdown ends every task that hasn't finished, so no goroutine outlives
-// the run: each ends with runtime.Goexit, which runs its deferred
-// functions and which recover can't stop; a World operation one of them
-// makes ends it the same way. A task whose unwind doesn't hand back
-// within the watchdog (a deferred function blocked outside the World, or
-// looping) is abandoned with the rest still unwound: the run fails with
-// a ShutdownError carrying its stack ([shutdown-watchdog]).
+// Shutdown ends the run: every goroutine of it that hasn't returned
+// (blocked, crashed or killed, never started) stays parked for good and is
+// never woken, so none runs its deferred functions
+// ([killed-runs-no-defers]) or anything else ([nothing-leaks]), as a
+// process that is killed runs none. They are forgotten (no process-wide
+// check thinks a simulation still runs) and counted in Parked: their
+// stacks, and whatever they reference, the run's state included, stay in
+// memory until the process ends.
 func (s *Scheduler) Shutdown() {
-	if s.stopped {
-		return // a task escaped the World; we can't safely wake anything
+	if s.shuttingDown {
+		return
 	}
-	s.stopped = true
-	s.shuttingDown = true // read by the woken task after the wake send
-	// By index: a deferred function may spawn (it is born finished then,
-	// [nothing-leaks]), and nothing appended may be missed.
-	for i := 0; i < len(s.tasks); i++ {
-		t := s.tasks[i]
-		if t.state == finished {
-			continue
+	s.shuttingDown = true // nothing starts any more ([dead-runs-nothing])
+	if !s.stopped {       // stopped: Run counted and forgot them, the holder aside
+		s.stopped = true
+		for _, t := range s.tasks {
+			if t.state != finished {
+				t.killed = true
+			}
 		}
-		t.killed = true
-		if t.state == running {
-			continue
-		}
-		s.cur = t
-		t.wake <- struct{}{}
-		timer := time.NewTimer(s.opts.Watchdog)
-		select {
-		case <-s.handoff:
-			timer.Stop()
-		case <-timer.C:
-			s.over.Store(true) // it halts at its next World operation
-			close(s.abandoned)
-			s.shutdownErr = &ShutdownError{Task: t.String(), Limit: s.opts.Watchdog, Stack: goroutineStack(t.unwindID.Load())}
-			s.forgetParked(t)
-			s.cur = nil
-			return // it holds the baton for good: wake no one else
-		}
-		s.cur = nil
+		s.parkedN = s.forgetParked(nil)
+	}
+	if s.parkedN > 0 {
+		parkedGoroutines.Add(int64(s.parkedN))
+		parkedRuns.Add(1)
 	}
 }
 
-// ShutdownError is a task Shutdown abandoned: its unwind (its deferred
-// functions) didn't hand back within the watchdog.
-type ShutdownError struct {
-	Task  string
-	Limit time.Duration
-	Stack string
-}
+// parkedGoroutines and parkedRuns are Parked's counts.
+var parkedGoroutines, parkedRuns atomic.Int64
 
-func (e *ShutdownError) Error() string {
-	return fmt.Sprintf("goroutine %s didn't finish unwinding at the end of the run within %v of real time: a deferred function blocked outside the World or looping (abandoned, still running)\n%s", e.Task, e.Limit, e.Stack)
-}
-
-// ShutdownErr is the task Shutdown abandoned, or nil.
-func (s *Scheduler) ShutdownErr() error {
-	if s.shutdownErr == nil {
-		return nil
-	}
-	return s.shutdownErr
-}
-
-// goroutineStack is the stack of the goroutine with the runtime id id,
-// from a dump of every goroutine ("" if id is 0 or it isn't there).
-func goroutineStack(id uint64) string {
-	if id == 0 {
-		return ""
-	}
-	buf := make([]byte, 1<<20)
-	buf = buf[:runtime.Stack(buf, true)]
-	head := "goroutine " + strconv.FormatUint(id, 10) + " ["
-	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.HasPrefix(g, head) {
-			return g
-		}
-	}
-	return ""
-}
+// Parked reports how many goroutines the runs in this process have left
+// parked for good at their end ([nothing-leaks]), and how many runs left
+// any. Nothing reclaims them but the end of the process: a runner that
+// sweeps seeds in a worker process reads these to decide when to replace
+// the worker.
+func Parked() (goroutines, runs int64) { return parkedGoroutines.Load(), parkedRuns.Load() }
 
 type event struct {
 	at    time.Duration
@@ -1950,7 +1904,7 @@ func (h *eventHeap) Pop() any {
 func (t *Task) Done() bool { return t.state == finished }
 
 // Killed reports whether its machine's crash or kill ended t (it stays
-// parked, not finished, until Shutdown releases its goroutine).
+// parked for good, not finished: [killed-runs-no-defers]).
 func (t *Task) Killed() bool { return t.killed }
 
 // Choose returns a seeded choice in [0, n), for nondeterminism the World

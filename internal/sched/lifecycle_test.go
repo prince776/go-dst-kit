@@ -3,7 +3,6 @@ package sched_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,45 +54,6 @@ func TestDeadRunsNothing(t *testing.T) {
 	ran, end, err = run(false)
 	if strings.Join(ran, ",") != "late,afterfunc,afterdone" || end != 4*time.Hour || !errors.As(err, &dl) {
 		t.Fatalf("live machine: ran %v, clock %v, err %v", ran, end, err)
-	}
-}
-
-// Verifies: [nothing-leaks] with goroutines started during the unwind
-// Fails if: a goroutine a deferred function starts at Shutdown (a cancel
-// that fires an AfterDone) is left parked after the run; or, the
-// negative case, the same AfterDone mid-run doesn't start its goroutine.
-func TestShutdownStartsNothing(t *testing.T) {
-	runtime.GC()
-	before := runtime.NumGoroutine()
-	for seed := uint64(1); seed <= 5; seed++ {
-		s := simworld.New(simworld.Options{Seed: seed})
-		s.Run(func(w *dst.World) {
-			w.Go(func() {
-				ctx, cancel := dst.WithCancel(w, context.Background())
-				defer cancel() // at Shutdown: fires the AfterDone
-				dst.AfterDone(ctx, func() {})
-				dst.MakeChan[int](w, 0).Recv() // blocked when the run ends
-			})
-			w.Sleep(time.Millisecond)
-		})
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := runtime.NumGoroutine(); n > before {
-		t.Fatalf("%d goroutines before, %d after the runs", before, n)
-	}
-	// Negative: canceled mid-run, the AfterDone goroutine starts.
-	started := false
-	simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
-		ctx, cancel := dst.WithCancel(w, context.Background())
-		dst.AfterDone(ctx, func() { started = true })
-		cancel()
-		w.Sleep(time.Millisecond)
-	})
-	if !started {
-		t.Fatal("AfterDone's goroutine didn't start mid-run")
 	}
 }
 

@@ -1623,9 +1623,8 @@ func TestWorldsNot(t *testing.T) {
 type poolMark struct{ seed int }
 
 // Verifies: [pools-dont-cross-seeds]
-// Fails if: an object Put in one simulation, by a live goroutine or by a
-// killed one's deferred Put at the end-of-run unwind, is returned by Get
-// in the next simulation in the same process, or real code after them;
+// Fails if: an object Put in one simulation is returned by Get in the
+// next simulation in the same process, or real code after them;
 // one real code Put is returned in a simulation; or a simulated Get of an
 // empty pool doesn't call New (or doesn't return nil without one).
 // (Reuse within a simulation is [pools-reuse].)
@@ -1633,11 +1632,9 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 	pool := &dst.Pool{New: func() any { return &poolMark{seed: 0} }}
 	var bare dst.Pool
 	gets := map[int][]int{}
-	unwound := 0 // killed goroutines' deferred Puts that ran
 	run := func(seed int) {
 		r := dsttest.RunSeed(uint64(seed), dsttest.Options{FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
-			var m *dsttest.Machine
-			m = h.Machine("m", func(w *dst.World) {
+			h.Machine("m", func(w *dst.World) {
 				for i := 0; i < 20; i++ {
 					gets[seed] = append(gets[seed], pool.Get().(*poolMark).seed)
 					pool.Put(&poolMark{seed: seed})
@@ -1645,18 +1642,6 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 				if x := bare.Get(); x != nil {
 					h.Failf("a Pool without New: Get = %v in a simulation, want nil", x)
 				}
-				// Killed while holding one: its deferred Put runs only at
-				// the end-of-run unwind.
-				w.Go(func() {
-					x := &poolMark{seed: seed}
-					defer func() {
-						unwound++
-						pool.Put(x)
-					}()
-					w.Sleep(time.Hour)
-				})
-				w.Sleep(10 * time.Millisecond)
-				m.Kill()
 			}, dsttest.NeverCrash)
 		}, nil)
 		if r.Err != nil {
@@ -1669,9 +1654,6 @@ func TestPoolsDontCrossSeeds(t *testing.T) {
 	}
 	run(1)
 	run(2)
-	if unwound < 2 { // a run may be repeated (determinism check)
-		t.Fatalf("%d killed goroutines' deferred Puts ran, want one or more per seed (the case would be vacuous)", unwound)
-	}
 	// Nor does real code in the process get a simulation's.
 	for i := 0; i < 100; i++ {
 		if x := pool.Get().(*poolMark); x.seed > 0 {

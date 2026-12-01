@@ -530,8 +530,9 @@ type Result struct {
 }
 
 // Run runs main as the first goroutine of machine "main" until it returns
-// (like a Go program's main), a goroutine panics, or the run deadlocks,
-// then ends every remaining goroutine.
+// (like a Go program's main), a goroutine panics, or the run deadlocks;
+// every goroutine that hasn't returned then stays parked for good, running
+// none of its defers (sched's [killed-runs-no-defers]).
 func (s *Sim) Run(main func(w *dst.World)) Result { return s.RunOn(s.Machine("main"), main) }
 
 // RunOn is Run with main on machine m.
@@ -539,9 +540,6 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 	t := s.S.Spawn(m.M, "main", func() { main(m.World) })
 	err := s.S.Run(t.Done)
 	s.S.Shutdown()
-	if err == nil {
-		err = s.S.ShutdownErr()
-	}
 	return Result{
 		Seed:        s.S.Seed(),
 		Err:         err,
