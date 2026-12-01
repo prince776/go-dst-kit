@@ -160,15 +160,29 @@ func (c *simCtx) link() {
 	panic(fmt.Sprintf("dst: in a simulated World, a context can't be derived from a %T; derive contexts with dst.WithCancel, WithTimeout or WithDeadline", p))
 }
 
+// foreign fails the run if a goroutine started outside the World asks c
+// anything that waits or decides ([foreign-ctx-fails]): its wake-up would
+// come from the simulator's cancel at a real moment no seed controls,
+// and it would run beside the simulation's goroutines. A
+// database/sql or pgx cancel watcher (go func() { <-ctx.Done(); ... })
+// is the usual one; dst.AfterDone is the World's way. Value isn't
+// checked: reading an immutable value decides nothing.
+func (c *simCtx) foreign(method string) {
+	if sched.Foreign() {
+		c.w.s.Escape("a goroutine started outside the World (a raw go statement: a library's cancel watcher?) called " + method + " on a simulated context; it would wake at a real moment, beside the simulation. Use dst.AfterDone, or start it with dst.Go")
+	}
+}
+
 func (c *simCtx) Deadline() (time.Time, bool) {
+	c.foreign("Deadline")
 	if c.hasDeadline {
 		return c.deadline, true
 	}
 	return c.parent.Deadline()
 }
 
-func (c *simCtx) Done() <-chan struct{} { return c.inner.Done() }
-func (c *simCtx) Err() error            { return c.err }
+func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
+func (c *simCtx) Err() error            { c.foreign("Err"); return c.err }
 
 func (c *simCtx) Value(key any) any {
 	if key == (simCtxKey{}) {

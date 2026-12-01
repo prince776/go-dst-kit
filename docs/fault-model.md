@@ -93,11 +93,19 @@ a law in the package that implements it, with a test.
 - Reported as failures: every goroutine blocked (deadlock); workload
   goroutines, or goroutines they started, never finishing (deadlock, leak,
   or lost liveness); a panic in any goroutine (with your stack); a
-  goroutine blocked outside the World for 10s of wall time (watchdog); a
+  goroutine blocked outside the World for 10s of wall time (watchdog),
+  or for `StallWarn` (250ms) under `StrictEscapes`; a goroutine started
+  outside the World calling `Done`, `Err` or `Deadline` on a simulated
+  context; a dead process's file, socket or listener used; a
   run exceeding its step or time limit; a World operation from a goroutine
   the World didn't start, or from an `Always` invariant (checked on every
   World operation on amd64 and arm64, where reading the goroutine's
   identity costs a few nanoseconds; on every 256th elsewhere).
+- Reported as warnings (the run passes; `Report.Escapes`, logged once per
+  site): a goroutine blocked outside the World for `StallWarn`, with what
+  it waits in and where (an escape: `-dst.strict` fails it); one busy
+  computing for `BusyAfter` (a slow step: never a failure, since it
+  depends on the machine's speed).
 
 - `w.GOMAXPROCS()` and `w.NumCPU()` report the seed's draw: GOMAXPROCS
   1, 2, 4 or 8, NumCPU the same or twice it, on every machine (in the

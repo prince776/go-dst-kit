@@ -120,6 +120,9 @@ func (e *Env) Rand(label string) *rand.Rand {
 
 func (e *Env) ConfigRand(label string) *rand.Rand { return e.s.ConfigRand(e.config + label) }
 
+// Misuse is sim.Env.Misuse: an EscapeError.
+func (e *Env) Misuse(msg string) { e.s.Escape(e.name + ": " + msg) }
+
 func (e *Env) Logf(format string, args ...any) { e.s.Logf(format, args...) }
 
 func (e *Env) Mark(marker string) {

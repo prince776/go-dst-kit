@@ -346,6 +346,7 @@ var (
 	flagFirst    = flag.String("dst.first", "", `first seed of the sweep: a number, or "random" for a fresh one (printed)`)
 	flagVerbose  = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
 	flagParallel = flag.Int("dst.parallel", 0, "seeds run at once (default GOMAXPROCS)")
+	flagStrict   = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep     = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON     = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
 	flagXProcess = flag.Bool("dst.xprocess", true, "rerun a seed in a new process of the test binary and check it replays the same")
@@ -392,6 +393,17 @@ type Options struct {
 	FaultPhase, RecoveryPhase time.Duration
 	// MaxSteps bounds each run (default 10 million).
 	MaxSteps uint64
+	// StallWarn is how long (wall time) a goroutine may run without a
+	// World operation before the run looks at it: blocked outside the
+	// World (time.Sleep, a real timer or channel, a raw lock, I/O) is a
+	// warning, an escape the seed doesn't control; BusyAfter, still
+	// computing, a "busy" warning (a slow step, no escape). Defaults 250ms
+	// and 2s; raise them on a slow machine; negative turns the watch off.
+	// A shorter real wait slips under StallWarn: dstlint flags those.
+	StallWarn, BusyAfter time.Duration
+	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
+	// at a busy one, which depends on the machine's speed.
+	StrictEscapes bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
@@ -1440,10 +1452,26 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 
 // ---- running ----
 
+// Warning is a possible escape a run went on past (see Options.StallWarn).
+type Warning = sched.Warning
+
+// The escapes that fail a run. EscapeError: a goroutine started outside
+// the World called a simulated context's Done, Err or Deadline, or code
+// used a handle, socket or session of a dead process. StallError: under
+// StrictEscapes, a goroutine blocked outside the World for StallWarn.
+type (
+	EscapeError = sched.EscapeError
+	StallError  = sched.StallError
+)
+
 // Result is one seed's run.
 type Result struct {
 	Seed uint64
 	Err  error
+	// Warnings are possible escapes the run went on past: a goroutine
+	// blocked outside the World, or busy, for StallWarn or BusyAfter of
+	// wall time (each site once).
+	Warnings []Warning
 	// Faults are the enabled faults, each on or off in this run, with its
 	// settings; Settings the run's other settings.
 	Faults      []FaultState
@@ -1561,23 +1589,26 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
 	}
 	h.sim = simworld.New(simworld.Options{
-		Hooks:       hooks,
-		NewNet:      newNet,
-		Seed:        seed,
-		Logf:        logf,
-		MaxTime:     opts.FaultPhase + opts.RecoveryPhase + time.Hour,
-		MaxSteps:    opts.MaxSteps,
-		Net:         settings.net(),
-		Faults:      opts.Faults,
-		FaultRun:    fault.Run{FaultPhase: opts.FaultPhase},
-		PCTDepth:    settings.PCTDepth,
-		PCTHorizon:  settings.PCTHorizon,
-		Start:       settings.Start,
-		Procs:       settings.GOMAXPROCS,
-		CPUs:        settings.NumCPU,
-		Forks:       path.schedForks(),
-		Pairs:       opts.recordPairs,
-		RecordSteps: opts.recordSteps,
+		Hooks:         hooks,
+		NewNet:        newNet,
+		Seed:          seed,
+		Logf:          logf,
+		MaxTime:       opts.FaultPhase + opts.RecoveryPhase + time.Hour,
+		MaxSteps:      opts.MaxSteps,
+		StallWarn:     opts.StallWarn,
+		BusyAfter:     opts.BusyAfter,
+		StrictEscapes: opts.StrictEscapes || *flagStrict,
+		Net:           settings.net(),
+		Faults:        opts.Faults,
+		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
+		PCTDepth:      settings.PCTDepth,
+		PCTHorizon:    settings.PCTHorizon,
+		Start:         settings.Start,
+		Procs:         settings.GOMAXPROCS,
+		CPUs:          settings.NumCPU,
+		Forks:         path.schedForks(),
+		Pairs:         opts.recordPairs,
+		RecordSteps:   opts.recordSteps,
 		AfterStep: func() error {
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
@@ -1686,7 +1717,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			}
 		}
 	})
-	return Result{Seed: seed, Err: r.Err, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
+	return Result{Seed: seed, Err: r.Err, Warnings: r.Warnings, Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
@@ -1861,10 +1892,19 @@ type Report struct {
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
+	Escapes       []Escape         // every run's stall warnings, by kind and site
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
 	Results       []Result // every seed run, in seed order
+}
+
+// Escape is a stall warning (Options.StallWarn) the runs of a sweep had
+// at one site: Seeds how many runs, First the first of them.
+type Escape struct {
+	Warning
+	Seeds int
+	First uint64
 }
 
 // OK reports whether the sweep found nothing wrong.
@@ -2058,6 +2098,13 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.Results = append(rep.Results, r)
 		rep.SimTime += r.SimTime
 		rep.Steps += r.Steps
+		for _, w := range r.Warnings {
+			if i := slices.IndexFunc(rep.Escapes, func(e Escape) bool { return e.Kind == w.Kind && e.Site == w.Site }); i >= 0 {
+				rep.Escapes[i].Seeds++
+			} else {
+				rep.Escapes = append(rep.Escapes, Escape{Warning: w, Seeds: 1, First: r.Seed})
+			}
+		}
 		for _, n := range r.NilWorlds {
 			if i := slices.IndexFunc(rep.NilWorlds, func(x NilWorld) bool { return x.Site == n.Site }); i >= 0 {
 				rep.NilWorlds[i].Seeds++
@@ -2302,6 +2349,13 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	}
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
+	}
+	for _, e := range rep.Escapes {
+		hint := "a blocked goroutine waits in real time: replace the wait with the World's (w.Sleep, a World timer or channel), or -dst.strict fails it"
+		if e.Kind == "busy" {
+			hint = "a slow step, not an escape; raise BusyAfter on a slow machine"
+		}
+		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
 	for i, r := range rep.Failed {
 		if i == 3 && !opts.KeepGoing {
