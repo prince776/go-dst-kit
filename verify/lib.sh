@@ -75,6 +75,10 @@ throttle() {
 	# test binaries by executable name (pgrep -lf printed a multi-line
 	# command a line per line, so a queued script's text counted as a job)
 	while [ "$(ps -axo comm= | grep -c '[.]test$' || true)" -ge 2 ]; do sleep 20; done
+	# a yield file holds new verification jobs back (another queue has the
+	# next slot); remove it to go on
+	while [ -e "$WT/YIELD" ]; do sleep 20; done
+	while [ "$(ps -axo comm= | grep -c '[.]test$' || true)" -ge 2 ]; do sleep 20; done
 	local avail
 	avail=$(df -g / | awk 'NR==2 {print $4}')
 	if [ "$avail" -lt 3 ]; then

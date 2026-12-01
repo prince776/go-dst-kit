@@ -1,0 +1,4 @@
+22:08:16 job memberlist-1: env CHUNK=1/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh 5fa7b688ef33ad5b3e4efa87339d62c68a5d01c7 final plants
+22:08:16 memberlist cells (1/4): none,pushpull-skips-new,late-silent-suspicion,suspicion-early,pushpull-no-userstate,ack-any-seq,fallback-never,fix-off:fix-node-state,fix-off:fix-retry-self-inc, 200 seeds each
+22:30:29 memberlist: 10 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/final/memberlist/summary.tsv
+22:30:29 job memberlist-1 took 1333s

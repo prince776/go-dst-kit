@@ -1,0 +1,10 @@
+baseline	memberlist.none	200	2			first=5
+plant	memberlist.ack-any-seq	200	65			first=4
+plant	memberlist.fallback-never	200	145			first=1
+plant	memberlist.fix-off:fix-node-state	200	177			first=1
+plant	memberlist.fix-off:fix-retry-self-inc	200	1			first=26
+plant	memberlist.late-silent-suspicion	200	72			first=5
+plant	memberlist.pushpull-no-userstate	200	55			first=2
+plant	memberlist.pushpull-skips-new	200	84			first=8
+plant	memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it	200	3			
+plant	memberlist.suspicion-early	200	138			first=1

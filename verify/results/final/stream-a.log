@@ -1,0 +1,6 @@
+    zz_verify_gray_test.go:81: GRAY wrote 1000 rows
+ok  	github.com/hashicorp/raft	28.926s
+22:08:47 job raft-1: env CHUNK=1/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh 5fa7b688ef33ad5b3e4efa87339d62c68a5d01c7 final plants
+22:08:47 dstbench raft.dstbench.json -seeds 1000 
+22:18:29 raft: 9 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/final/raft/summary.tsv
+22:18:29 job raft-1 took 582s

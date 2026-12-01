@@ -19,6 +19,9 @@
 #          expected (the torn-tail controls pass both ways by design, and F8's
 #          second test fails both: it has no fix).
 source "$(dirname "$0")/lib.sh"
+# cgo off: pebble's manual (C) memory plus the kit's unwinding of crashed tasks lets
+# one seed write into another's freed block in parallel sweeps (verify/INVENTORY.md)
+export CGO_ENABLED=0
 COMMIT=$1 LABEL=$2
 shift 2
 PARTS=" ${*:-plants guided rare regress} "

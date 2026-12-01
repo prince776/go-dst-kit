@@ -1,0 +1,35 @@
+//go:build dstbugs
+
+package rosedb
+
+import (
+	"os"
+	"testing"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
+)
+
+// TestVerifyFindingSweep: rosedb's crash, kill or disk-error sweep with the
+// fixes VERIFY_DSTFIX (knownFixes minus a finding's fix, for its fix-off
+// rate), so a finding with no test of its own can be measured.
+func TestVerifyFindingSweep(t *testing.T) {
+	t.Setenv("DSTFIX", os.Getenv("VERIFY_DSTFIX"))
+	switch os.Getenv("VERIFY_MIX") {
+	case "crashes":
+		dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
+			contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+		})
+	case "kills":
+		dsttest.Run(t, contractOpts(fault.Enable("host.crash", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
+			contract(h, scenario{finalPowerLoss: true}, "restarted after a crash", "restarted after a kill")
+		})
+	case "diskerrors":
+		dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
+			contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+		})
+	default:
+		t.Fatal("VERIFY_MIX: crashes, kills or diskerrors")
+	}
+}

@@ -88,7 +88,7 @@ if want rare; then
 	for cell in ${RARE//,/ }; do
 		rows=$OUT/raw/guided-rare-${cell//:/_}.rows
 		rm -f "$rows"
-		for root in 1 1001 2001; do
+		for root in ${MROOTS:-1 1001 2001}; do
 			t=$OUT/raw/guided-rare-${cell//:/_}-$root.txt
 			throttle
 			log "memberlist guided $cell from $root, up to ${BUDGET:-1000} runs"

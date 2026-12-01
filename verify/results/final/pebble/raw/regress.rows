@@ -1,0 +1,4 @@
+regression	pebble.TestOpenAfterFailedManifestSyncLosesNothing			on=pass off=fail		
+regression	pebble.TestIngestAndExciseIsAtomicToReaders			on=pass off=fail		
+regression	pebble.TestCheckpointAfterFailedOpen			on=pass off=pass		
+regression	pebble.TestCheckpointAfterFailedOpen(off=empty)			on=pass off=fail		

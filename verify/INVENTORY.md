@@ -589,6 +589,54 @@ suspect-self settled (1000 seeds, one cell; results/ss-base, results/ss-s3):
 one-sided p=0.10: no significant drop; difference 2.7 points, 95% CI about
 -1.3 to +6.7. Off the watch list.
 
+## Pebble nondeterminism in parallel sweeps (cgo builds; 2026-12-01/02)
+
+Found in step 3: pebble W1's F7 fix-off cell (5fa7b68, pebble edf2ffef)
+died once with SIGSEGV and, in 1 of 9 repeats, ran seed 119 on another
+trace ("inconsistent reference count: -1"). Arms, 300 seeds x 20 reps
+(new side, F7 cell; raw counts; scripts and records in the scratchpad's
+vt/f7/):
+
+| arm | reps | seeds with more than one trace |
+|---|---|---|
+| -dst.parallel=1 | 20 | 0 |
+| parallel 4 | 20 | 4 (5 seed-runs) |
+| parallel 4, entry.go's finalizer removed | 20 | 2 (3) |
+| parallel 4, kit fix/core ae59d96 | 20 | 2 (3) |
+| parallel 4, dst.Current() traced (0 hits) | 7 | 2 |
+| parallel 4, CGO_ENABLED=0 | 20 | 0 |
+| parallel 1 under a 4-way load process | 20 | 0 |
+| parallel 1, MallocScribble | 3 | 0 |
+
+Every divergence is a pebble cache refcount assertion (refcount +-1/-2,
+"Value has already been added to the cache: refs=0", "Release called on a
+Buf"). Ruled out: dst.Pool hand-off (traced, 0 events), dst.Current()
+resolution (traced, 0 hits), tasks blocked outside the World (-dst.strict
+at StallWarn 20ms: only the kit's own wake receive, sched.go:913), the
+entryAllocCache finalizer, invariants.SetFinalizer (off in the dstbugs
+build and a no-op when simulated). Guard Malloc (libgmalloc) at
+parallel 1, seeds 1-300, faults every time (3/3, about 80-93s in; also
+seeds 151-300 and 101-300; no 30-seed chunk alone): a write to freed
+C memory from a killed task's unwinding:
+
+    cache.(*refcnt).release <- cache.(*Value).Release <- block.BufferHandle.Release
+    <- blob.(*cachedReader).Close <- blob.(*ValueFetcher).Close <- pebble.(*Iterator).Close
+    <- pebble.checkRanges.deferwrap1 <- runtime.Goexit <- sched.(*Task).end
+    <- sched.(*Scheduler).Park <- dst.Select <- cache.(*readEntry).waitForReadPermissionOrHandle
+    ... <- pebble.checkRanges <- pebble.w1Run.func7
+
+A W1 task parked in the cache's read wait when its process was killed;
+unwound later (Goexit runs its defers), its deferred iterator Close
+releases a cache Value whose manual (C) memory was already freed. In one
+seed the write lands on dead memory; with seeds in parallel, on another
+seed's live Value. With cgo off, manual memory is Go-allocated and per
+World: no divergence in 20 reps. Owner: the kit's unwinding of crashed
+tasks (running a dead process's deferred code) together with pebble or
+its harness freeing the Value first; reported to the coordinator.
+From here on pebble cells run with CGO_ENABLED=0 (pebble.sh,
+findings.sh); earlier pebble numbers from 4-way cgo sweeps carry about
+5 spurious failures per 6000 seed-runs.
+
 ## Original findings: every bug the kit found in the adopters, and how it reproduces today
 
 Sources: raft DST.md 6, rosedb DST.md 12-13 (+ GUIDED.md), memberlist DST.md
