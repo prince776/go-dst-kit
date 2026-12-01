@@ -96,6 +96,12 @@ type Reporter interface {
 	Report(fault string, v any)
 }
 
+// Skipper is implemented by the runner's targets: an Injection's Skip
+// reaches the runner through it.
+type Skipper interface {
+	Skip(fault, reason string)
+}
+
 // System is everything a fault can see.
 type System interface {
 	Hosts() []Host // machines, in creation order (services aside)

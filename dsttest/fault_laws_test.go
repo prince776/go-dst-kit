@@ -389,3 +389,172 @@ func TestBuiltinCopyRunsTheSame(t *testing.T) {
 		t.Fatal("vacuous: no seed injected anything")
 	}
 }
+
+// Verifies: [user-fault-facilities]
+// One test's own fault, a freeze declared with package fault's API (and
+// the default OffShare), checked for each facility a built-in gets:
+//   - swarm: over 40 seeds it is on in some and off in others, and when
+//     off it injects nothing;
+//   - numbering and markers: in the seeds it is on, each injection is a
+//     FaultLog entry of its class, numbered in order, and the marker
+//     "fault: test.freeze" counts them;
+//   - timeline: each injection is a Paused entry on its host, under the
+//     fault's name and the entry's number;
+//   - limits: under fault.MaxDown(1) no two hosts are frozen at once, and
+//     some turn was refused ("skipped (MaxDown)") so the limit was tested;
+//   - strikes: with its schedule an hour away, a strike fork fires it.
+//
+// Fails if any facility is missing for a fault the test declared, or
+// (against vacuity) it never injects, is never off, or is never refused.
+func TestUserFaultFacilities(t *testing.T) {
+	freeze := func(every time.Duration, params ...fault.Param) *fault.ScheduledFault {
+		return fault.Scheduled("test.freeze", fault.Every(every, every), fault.AnyHost(), func(t fault.Host, inj *fault.Injection) fault.Undo {
+			if !t.Freeze() {
+				return fault.Undo{}
+			}
+			return fault.Undo{After: 80 * time.Millisecond, Do: t.Thaw}
+		}, params...)
+	}
+	o := dsttest.Options{FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1,
+		Faults: fault.Mix{}.With(freeze(15 * time.Millisecond)).Limit(fault.MaxDown(1))}
+	on, off, refused := 0, 0, 0
+	for seed := uint64(1); seed <= 40; seed++ {
+		var log []string
+		var tl dsttest.Timeline
+		r := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
+			idle(h, "a", "b", "c")
+			h.Final("timeline", func(*dst.World) error { tl = h.Timeline(); return nil })
+		}, func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) })
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		i := slices.IndexFunc(r.Faults, func(f dsttest.FaultState) bool { return f.Name == "test.freeze" })
+		if i < 0 {
+			t.Fatalf("seed %d: test.freeze isn't in the run's faults %+v", seed, r.Faults)
+		}
+		if !r.Faults[i].On {
+			off++
+			if len(r.FaultLog) > 0 {
+				t.Fatalf("seed %d: test.freeze is off, yet the FaultLog has %+v", seed, r.FaultLog)
+			}
+			continue
+		}
+		on++
+		// Numbering and markers.
+		if len(r.FaultLog) == 0 {
+			t.Fatalf("seed %d: test.freeze is on and injected nothing", seed)
+		}
+		for j, e := range r.FaultLog {
+			if e.Class != "test.freeze" || j > 0 && e.N <= r.FaultLog[j-1].N {
+				t.Fatalf("seed %d: FaultLog %+v", seed, r.FaultLog)
+			}
+		}
+		if n := r.Coverage["fault: test.freeze"]; n != len(r.FaultLog) {
+			t.Fatalf("seed %d: the marker counts %d of %d injections", seed, n, len(r.FaultLog))
+		}
+		// The timeline: one Paused entry per injection, under its name and number.
+		paused := tl.Of(dsttest.Paused).By("test.freeze")
+		if len(paused) != len(r.FaultLog) {
+			t.Fatalf("seed %d: %d Paused entries of test.freeze on the timeline, %d injections", seed, len(paused), len(r.FaultLog))
+		}
+		for j, e := range paused {
+			if e.N != r.FaultLog[j].N || e.Target == "" {
+				t.Fatalf("seed %d: timeline entry %+v, FaultLog entry %+v", seed, e, r.FaultLog[j])
+			}
+		}
+		// The limit: never two hosts frozen at once.
+		for j, a := range paused {
+			for _, b := range paused[j+1:] {
+				aEnd, bEnd := a.To, b.To
+				if aEnd.IsZero() || bEnd.IsZero() {
+					t.Fatalf("seed %d: a freeze never ended: %+v %+v", seed, a, b)
+				}
+				if a.From.Before(bEnd) && b.From.Before(aEnd) {
+					t.Fatalf("seed %d: under MaxDown(1), %s and %s frozen at once", seed, a.Target, b.Target)
+				}
+			}
+		}
+		if slices.ContainsFunc(log, func(l string) bool { return strings.HasSuffix(l, "test.freeze: skipped (MaxDown)") }) {
+			refused++
+		}
+	}
+	if on == 0 || off == 0 || refused == 0 {
+		t.Fatalf("vacuous: on in %d seeds, off in %d, refused by the limit in %d", on, off, refused)
+	}
+	// Strikes: an hourly schedule never comes; a strike fork fires it.
+	so := dsttest.Options{FaultPhase: 500 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1,
+		Faults: fault.Mix{}.With(freeze(time.Hour, fault.OffShare(0)))}
+	for _, strike := range []bool{false, true} {
+		p := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Marker: "half way", N: 1, Seed: 9, Strike: strike}}}
+		r := dsttest.RunPath(p, so, func(h *dsttest.Harness) {
+			idle(h, "a", "b")
+			h.Go(func(w *dst.World) { w.Sleep(200 * time.Millisecond); h.Sometimes("half way") })
+		}, nil)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		if got := len(r.FaultLog); strike && got != 1 || !strike && got != 0 {
+			t.Fatalf("strike %v: %d injections, want %d", strike, got, map[bool]int{true: 1}[strike])
+		}
+	}
+}
+
+// Verifies: [skip-is-a-refusal]
+// A test's own fault whose action skips every other turn
+// (Injection.Skip("busy")) and freezes a host on the rest: each skipped
+// turn is logged "test.busy: skipped (busy)", isn't in the FaultLog, and
+// isn't counted by the marker, and the FaultLog's numbers have a gap for
+// each (the turn kept its number). An action that froze a host and then
+// skipped is an injection. Fails if a skip is injected, numbered away, or
+// unlogged, or (against vacuity) nothing skips or nothing injects.
+func TestSkipIsARefusal(t *testing.T) {
+	for _, alsoAct := range []bool{false, true} {
+		turn := 0
+		busy := fault.Scheduled("test.busy", fault.Every(20*time.Millisecond, 20*time.Millisecond), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
+			turn++
+			if turn%2 == 0 {
+				if alsoAct && h.Freeze() {
+					inj.Skip("busy")
+					return fault.Undo{After: time.Millisecond, Do: h.Thaw}
+				}
+				inj.Skip("busy")
+				return fault.Undo{}
+			}
+			if !h.Freeze() {
+				return fault.Undo{}
+			}
+			return fault.Undo{After: time.Millisecond, Do: h.Thaw}
+		}, fault.OffShare(0))
+		o := dsttest.Options{FaultPhase: 400 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1,
+			Faults: fault.Mix{}.With(busy)}
+		var log []string
+		r := dsttest.RunSeed(1, o, func(h *dsttest.Harness) { idle(h, "a", "b", "c") },
+			func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) })
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		skipped := 0
+		for _, l := range log {
+			if strings.HasSuffix(l, "nemesis: test.busy: skipped (busy)") {
+				skipped++
+			}
+		}
+		if alsoAct {
+			if skipped != 0 || len(r.FaultLog) != turn {
+				t.Fatalf("an action that froze a host and skipped: %d skipped lines, %d of %d turns injected", skipped, len(r.FaultLog), turn)
+			}
+			continue
+		}
+		if skipped == 0 || len(r.FaultLog) == 0 || skipped+len(r.FaultLog) != turn {
+			t.Fatalf("%d turns: %d skipped, %d injected", turn, skipped, len(r.FaultLog))
+		}
+		if n := r.Coverage["fault: test.busy"]; n != len(r.FaultLog) {
+			t.Fatalf("the marker counts %d, %d injected", n, len(r.FaultLog))
+		}
+		for i, e := range r.FaultLog {
+			if e.N != 2*i+1 { // every other turn skipped: 1, 3, 5, ...
+				t.Fatalf("FaultLog %+v: the skipped turns didn't keep their numbers", r.FaultLog)
+			}
+		}
+	}
+}

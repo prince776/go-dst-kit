@@ -199,6 +199,27 @@
 //     the marker "fault: NAME" (coverage, and an anchor for forks), is
 //     an entry of Result.FaultLog with its event line in the log, and the
 //     fault, with its run's settings, is on the report's faults line.
+//   - [globals-outlive-processes] A package-level variable is not per
+//     process: a simulation is one Go process, so every simulated process
+//     of a run shares it, and a restarted process sees what its dead
+//     incarnation left in it (a sweep's parallel seeds share it too).
+//     Only what a process builds in its start function is fresh at a
+//     restart. State that must die with a process belongs to an instance
+//     the start function makes (dstlint's [flags-mutable-global] reports
+//     the package-level kind).
+//   - [user-fault-facilities] A test's own fault (declared with package
+//     fault's API) gets every facility the runner gives a built-in one:
+//     its injections are numbered, marked and in the FaultLog; what it
+//     does to a target is on the timeline, under its name and event
+//     number; fault.MaxDown refuses it as it refuses a built-in; the
+//     swarm turns it off in some seeds (its OffShare, a third by
+//     default); and a strike fork can fire it.
+//   - [skip-is-a-refusal] An injection whose action calls
+//     Injection.Skip(reason), and did nothing else through the runner, is
+//     refused as a limit refuses a built-in fault: the log says "NAME:
+//     skipped (reason)", it is no entry of the FaultLog, its marker isn't
+//     counted, and its turn keeps its number (the next event's number is
+//     one more). One that also acted (froze a host) is an injection.
 //   - [timeline-periods] What a device reports of itself (device.Period)
 //     is on the timeline, on that device: each disk stall (a Stalled
 //     entry exactly in the runs disk.stall fired, inside the fault phase,

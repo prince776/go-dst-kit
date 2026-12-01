@@ -547,6 +547,25 @@ func (h *Harness) mayGoDown(m *Host) bool {
 	return n < h.maxDown
 }
 
+// skip is a test's own fault refusing its injection (fault.Injection.Skip),
+// as a limit refuses a built-in one.
+func (h *Harness) skip(reason string) {
+	h.refused = true
+	if h.refusedBy == "" {
+		h.refusedBy = reason
+	}
+}
+
+func (t hostT) Skip(_, reason string)  { t.m.h.skip(reason) }
+func (c compT) Skip(_, reason string)  { c.m.h.skip(reason) }
+func (t procT) Skip(_, reason string)  { t.p.host.h.skip(reason) }
+func (t clockT) Skip(_, reason string) { t.m.h.skip(reason) }
+func (d devT) Skip(_, reason string)   { d.m.h.skip(reason) }
+func (l linkT) Skip(_, reason string)  { l.h.skip(reason) }
+func (s svcT) Skip(_, reason string)   { s.h.skip(reason) }
+
+var _ = []fault.Skipper{hostT{}, compT{}, procT{}, clockT{}, devT{}, linkT{}, svcT{}}
+
 // limitDown is mayGoDown for an action, noting a refusal's limit.
 func (h *Harness) limitDown(m *Host) bool {
 	if h.mayGoDown(m) {

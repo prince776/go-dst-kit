@@ -312,6 +312,23 @@ func (inj *Injection) Report(v any) {
 	}
 }
 
+// Skip reports that the injection does nothing this time, and why
+// ("already failing", "nothing to corrupt"): the runner treats it as a
+// built-in fault's refusal (a limit's, a crash of a host already down).
+// It logs "skipped (reason)", records no fault event in the FaultLog and
+// counts no marker; the turn keeps its number, so Path.Drop's numbering
+// stays the same. Return a zero Undo with it. An action that also acted
+// on a target through the runner (powered a host off, cut a link) isn't
+// skipped: what it did stands ([skip-is-a-refusal]).
+func (inj *Injection) Skip(reason string) {
+	for _, t := range inj.on {
+		if s, ok := t.(Skipper); ok {
+			s.Skip(inj.fault, reason)
+			return
+		}
+	}
+}
+
 // Settable is a Fault whose settings can be overridden by Param (what
 // Mix.Set and Cap use).
 type Settable interface {
