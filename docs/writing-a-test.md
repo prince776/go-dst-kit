@@ -366,19 +366,24 @@ Model the service's documented failure modes, not only its happy path:
 
 ### Which tool for which fault
 
-| What goes wrong | Use | You write |
+| What goes wrong | Enable | You write |
 |---|---|---|
-| Your machine loses power | machine crashes (`Faults.Crash`) | nothing: the code must recover on restart |
-| Your process dies (SIGKILL, a panic, OOM), the host stays up | process kills (`Faults.Kill`): the disk keeps unsynced writes | nothing: the code must recover on restart |
-| Most of your machines restart at once (a power event, a fast rolling deploy) | mass restarts (`Faults.MassRestart`; not in `AllFaults`) | nothing: the code must recover when few or none of its peers kept their state |
-| Your disk loses or tears unsynced writes | `w.FS()` (`Faults.Disk`) | nothing |
-| Your disk fills up, or fsyncs, writes and reads fail | `w.FS()` (`Faults.DiskErrors`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
-| The network between your own machines | `w.Net()` (`Faults.Partition`, `Network`) | nothing |
-| Your process stalls (GC pause, VM freeze) | `Faults.Pause` | nothing |
-| A service you don't run fails, times out or is slow | fault points in a wrapper around its fake (`Faults.Points`) | one `dst.Call` per method |
-| That whole service goes down | outages (`Faults.Services`) | nothing beyond `service.op` names |
+| Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: the code must recover on restart |
+| Your process dies (SIGKILL, a panic, OOM), the host stays up | `process.kill`: the disk keeps unsynced writes | nothing: the code must recover on restart |
+| It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
+| Most of your hosts restart at once (a power event, a fast rolling deploy) | `host.mass-restart` (not in `AllFaults`) | nothing: the code must recover when few or none of its peers kept their state |
+| Your disk loses or tears unsynced writes | `faults.Disk...` | nothing |
+| Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
+| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network...` | nothing |
+| Your process or host stalls (GC pause, VM freeze) | `process.pause`, `host.pause` | nothing |
+| A service you don't run fails, times out or is slow | `points`: the fault points in a wrapper around its fake | one `dst.Call` per method |
+| That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
 | A service answers, with an error (503 overloaded, 429, a 5xx) | `dst.Inject` in the fake, returning that response | the error response |
 | Your own code should sometimes take a rare legal path | `w.Buggify` | the other path |
+
+Enable them with `fault.Enable(...)` in `Options.Faults` (which defaults
+to none); the full list, and which are in `AllFaults`, is in [the fault
+model](fault-model.md#faults-fault-faults).
 
 `dst.Call` models the request failing or its reply being lost; it can't
 make the service *answer* with an error. Real services do both, and code
@@ -454,9 +459,9 @@ ambiguous.
 
 ### Names, rates and coverage
 
-- **Names** are `service.operation`. With `Faults.Services` on, the runner
-  takes a whole service down for a while (every point of it fails), as a
-  real outage would.
+- **Names** are `service.operation`. With `service.outage` on and a
+  service host (`h.Service`), the runner takes a whole service down for a
+  while (every point of it fails), as a real outage would.
 - **Rates** are drawn per seed from a stream named after the point: quiet
   in a third of seeds, else failing 0.1% to 20% of calls (a random share
   of them after acting), sometimes slowed by 1ms to 1s. Adding a point
@@ -653,8 +658,9 @@ that matters. Each of these made a real sweep pass while bugs were there.
 
 - **Crashes with nothing slow.** If your fakes answer instantly, a request
   takes no simulated time: crashes can only land between requests, never
-  between a request's steps. Pair `Faults.Crash` with latency on your
-  fault points (`Options.Points` with `Slow`), so crashes land mid-request.
+  between a request's steps. Pair `host.power-loss` with latency on your
+  fault points (`points.latency`, or `Options.Points` with `Slow`), so
+  crashes land mid-request.
   One service passed 1,000 crash-only seeds and failed most seeds once its
   calls were slow.
 - **Clients that don't behave like the real ones.** A test client that
