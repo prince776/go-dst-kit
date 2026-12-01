@@ -6,6 +6,8 @@
 #
 # Rerunning resumes: jobs that finished, the diagnostic and the pebble cell
 # are kept (SKIP_DONE).
+# LEAN_SERIAL=1 runs the two streams one after the other (one heavy slot);
+# LEAN_RAFT_JOBS replaces raft's job list (default chunks 1-4 and compact).
 #
 # Two streams: examples then memberlist's chunks; the fault-count diagnostic
 # then raft's chunks, then pebble's corrupt-mode cell (the one that guards
@@ -20,7 +22,8 @@ L=$V/results/$LABEL.log
 mkdir -p "$V/results/$LABEL"
 {
 	echo "lean $LABEL: kit $KITC, raft ${REF_RAFT:-pin}, memberlist ${REF_MEMBERLIST:-pin} ($(date +%T))"
-	$V/all.sh "$KITC" "$LABEL" examples memberlist-1 memberlist-2 memberlist-3 memberlist-4 >"$V/results/$LABEL/stream-b.log" 2>&1 &
+	streamb() { $V/all.sh "$KITC" "$LABEL" examples memberlist-1 memberlist-2 memberlist-3 memberlist-4 >"$V/results/$LABEL/stream-b.log" 2>&1; }
+	if [ -n "${LEAN_SERIAL:-}" ]; then streamb; else streamb & fi
 	(
 		KIT=$(kit_at "$KITC")
 		RAFT=$(worktree "$HOME/projects/raft" "${REF_RAFT:-$PIN_RAFT}" raft)
@@ -30,7 +33,7 @@ mkdir -p "$V/results/$LABEL"
 		VERIFY_DIAG_OUT=$V/results/$LABEL/diag "$V/diag/run-new.sh" "$KIT" "$RAFT" "raft-phase3"
 		python3 "$V/diag/analyze.py" "$V/results/stage1-diag/raft-phase3-ae764e5.tsv" "$V/results/$LABEL/diag/raft-phase3.tsv" >"$V/results/$LABEL/diag/summary.txt"
 		}
-		$V/all.sh "$KITC" "$LABEL" raft-1 raft-2 raft-3 raft-4 raft-compact
+		$V/all.sh "$KITC" "$LABEL" ${LEAN_RAFT_JOBS:-raft-1 raft-2 raft-3 raft-4 raft-compact}
 		[ -s "$V/results/$LABEL-pebble/pebble/summary.tsv" ] || ONLY=wal-ignore-sync-offset SEEDS=1500 "$V/pebble.sh" "$KITC" "$LABEL-pebble" plants
 	) >"$V/results/$LABEL/stream-a.log" 2>&1 &
 	wait
