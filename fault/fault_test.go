@@ -43,14 +43,11 @@ type link struct {
 	cut      bool
 }
 
-func (l *link) Name() string            { return l.from + ">" + l.to }
-func (l *link) From() string            { return l.from }
-func (l *link) To() string              { return l.to }
-func (l *link) Cut() bool               { l.cut = true; return true }
-func (l *link) Heal()                   { l.cut = false }
-func (l *link) Slow(time.Duration) bool { return true }
-func (l *link) Lossy(float64) bool      { return true }
-func (l *link) Reset()                  {}
+func (l *link) Name() string { return l.from + ">" + l.to }
+func (l *link) From() string { return l.from }
+func (l *link) To() string   { return l.to }
+func (l *link) Cut() bool    { l.cut = true; return true }
+func (l *link) Heal()        { l.cut = false }
 
 type system struct {
 	hosts, services []*host

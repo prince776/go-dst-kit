@@ -10,7 +10,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 )
 
-// everyFault turns on every fault class the nemesis injects: crashes and
+// everyFault turns on every fault class the injector injects: crashes and
 // kills, partitions, pauses, losses, disk fills and errors, corruption,
 // gray failure (slow machines, links, disks), with machines that write and
 // sync files so the disk faults have something to act on.

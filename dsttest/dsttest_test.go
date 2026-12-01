@@ -714,13 +714,13 @@ func TestFaultsIndependent(t *testing.T) {
 			h.OnLoss(func(*dsttest.Machine) bool { return false }, func(*dsttest.Machine) {})
 		}, func(format string, args ...any) {
 			line := fmt.Sprintf(format, args...)
-			if strings.Contains(line, "nemesis: power o") || strings.Contains(line, "network: block") || strings.Contains(line, "network: unblock") {
+			if strings.Contains(line, "inject: power o") || strings.Contains(line, "network: block") || strings.Contains(line, "network: unblock") {
 				a.WriteString(line + "\n")
 			}
-			// "T nemesis: fault event N at E: NAME": the numbering counts
+			// "T inject: fault event N at E: NAME": the numbering counts
 			// every fault's turns, so it moves with the faults on; the
 			// time and the name don't.
-			if _, ev, ok := strings.Cut(line, "nemesis: fault event "); ok {
+			if _, ev, ok := strings.Cut(line, "inject: fault event "); ok {
 				_, rest, _ := strings.Cut(ev, " at ")
 				if strings.HasSuffix(rest, ": host.power-loss") || strings.HasSuffix(rest, ": link.cut") {
 					b.WriteString(rest + "\n")
@@ -735,7 +735,7 @@ func TestFaultsIndependent(t *testing.T) {
 	compared := 0
 	for seed := uint64(1); seed <= 10; seed++ {
 		a, at := run(seed, base)
-		if !strings.Contains(a, "nemesis: power off") {
+		if !strings.Contains(a, "inject: power off") {
 			continue
 		}
 		if b, _ := run(seed, more); a != b {
@@ -1457,9 +1457,9 @@ func TestKillKeepsWrites(t *testing.T) {
 		}, func(format string, args ...any) {
 			line := fmt.Sprintf(format, args...)
 			switch {
-			case strings.Contains(line, "nemesis: kill"):
+			case strings.Contains(line, "inject: kill"):
 				o.kills++
-			case strings.Contains(line, "nemesis: power off"):
+			case strings.Contains(line, "inject: power off"):
 				o.crashes++
 			}
 		})
@@ -1751,7 +1751,7 @@ func TestGrayDiskStalls(t *testing.T) {
 // with Mount("wal") never sees its mounted disk full while the root disk
 // has room, or the root full while the mounted disk has room, or a write
 // to one disk wait out a stall while the other's writes don't: the
-// nemesis treats the machine's disks as one.
+// injector treats the machine's disks as one.
 func TestMountOption(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]int{}

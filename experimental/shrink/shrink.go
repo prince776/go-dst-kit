@@ -4,7 +4,7 @@
 // Experimental: shrinking is deferred to a later version of go-dst-kit.
 // This package has no compatibility promise; its API and what it does may
 // change or go away in any release. dsttest's pieces it builds on
-// (Path.Drop, the nemesis's fault-event numbering, Result.FaultEvents and
+// (Path.Drop, the injector's fault-event numbering, Result.FaultEvents and
 // Result.FaultLog) are part of dsttest.
 //
 // What it does: switches faults off, drops forks, drops fault
@@ -28,7 +28,7 @@
 //     run, whose length the test's phases and final checks fix.
 //
 // Compared with DEMi: Run is DEMi's first phase (delta debugging over
-// external events) over the nemesis's fault events, with forks and fault
+// external events) over the injector's fault events, with forks and fault
 // classes as further external choices; docs/research.md ("Shrinking a
 // failing run") compares it with delta debugging, DEMi, Hypothesis and
 // Antithesis.
@@ -89,8 +89,8 @@ func (r Result) String() string {
 //     time (the last first), until neither changes anything;
 //  2. the fault events of one class at a time dropped (Path.Drop), kept
 //     only if the run gets smaller (fewer fault events, or as many in
-//     fewer steps): the nemesis keeps their turns and draws, so unlike
-//     switching the class off (which removes the nemesis's turns,
+//     fewer steps): the injector keeps their turns and draws, so unlike
+//     switching the class off (which removes the injector's turns,
 //     scheduling steps, and so moves the rest of the run) nothing else of
 //     the run moves before the system's response to the missing faults;
 //  3. single fault events dropped, ddmin's way (halves, then quarters,
@@ -101,7 +101,7 @@ func (r Result) String() string {
 // If p passes, Run returns it as it is.
 //
 // Why step 2 and not only step 1: a fault class that is on gives the
-// nemesis turns even where it finds nothing to hit (outages in a system
+// injector turns even where it finds nothing to hit (outages in a system
 // with no services, disk fills where nothing writes), and each turn is a
 // scheduling step, so switching the class off changes every later
 // scheduling draw and can lose a failure the class plays no part in

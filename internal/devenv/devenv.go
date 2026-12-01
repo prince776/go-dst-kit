@@ -183,7 +183,11 @@ func (e *Env) CrashSelf() {
 	if e.host == "" || e.h == nil || e.h.PowerOff == nil {
 		return
 	}
-	if e.h.PowerLoss != nil && !e.h.PowerLoss(e.host, e.fired) {
+	// The cause is the per-call fault that fired last in this Env, once:
+	// a later CrashSelf without one isn't blamed on it.
+	cause := e.fired
+	e.fired = ""
+	if e.h.PowerLoss != nil && !e.h.PowerLoss(e.host, cause) {
 		return
 	}
 	e.h.PowerOff(e.host)

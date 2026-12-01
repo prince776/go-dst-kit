@@ -38,6 +38,10 @@ type Range struct {
 	uniform bool
 	per     Spread
 	size    bool // Size's (else Lasting's)
+	// pinned fixes the run's value (Either's shared draw), keeping lo and
+	// hi for each injection's spread.
+	pinned    bool
+	pinnedRun time.Duration
 }
 
 // Uniform draws the run's value uniformly in [lo, hi].
@@ -60,6 +64,9 @@ func (r Range) apply(p *params) {
 
 // run draws the run's value.
 func (r Range) run(settings *rand.Rand) time.Duration {
+	if r.pinned {
+		return r.pinnedRun
+	}
 	if r.uniform {
 		return time.Duration(uniform(settings, float64(r.lo), float64(r.hi)))
 	}
@@ -427,6 +434,11 @@ func (t *triggeredRun) Trigger() Event {
 	return Event{Boot: t.sched.kind == schedAtBoot, Marker: t.sched.marker}
 }
 
+// Join is one Undo for several, ending when the last would: each's Do runs
+// then, and each's Next is followed. An action that acts on several
+// targets (every process of a host) returns Join of their Undos.
+func Join(us ...Undo) Undo { return joinUndos(us) }
+
 // joinUndos ends several Undos together, when the last would.
 func joinUndos(us []Undo) Undo {
 	switch len(us) {
@@ -475,6 +487,16 @@ func PerCall(name string, chance Param, opts ...Param) *CallFault {
 
 func (f *CallFault) Name() string { return f.name }
 
+// Ignores: a per-call fault is asked inside a call; it has no schedule
+// and no length.
+func (f *CallFault) Ignores(p Param) bool {
+	switch ParamKind(p) {
+	case "schedule", "lasting":
+		return true
+	}
+	return false
+}
+
 func (f *CallFault) With(p ...Param) Fault {
 	g := *f
 	g.p = f.p.with(p)
@@ -500,6 +522,15 @@ type CallInjector interface {
 	// AvoidsSpared is whether the fault stays off spared hosts' devices
 	// (the AvoidsSpared Param).
 	AvoidsSpared() bool
+}
+
+// PropertyInjector is a CallInjector of a property (Property): it holds
+// for a share of targets for the whole run, rather than per call. The
+// runner tells the two apart by this, through Capability, so a wrapper of
+// a property is still one ([property-by-injector]).
+type PropertyInjector interface {
+	CallInjector
+	Property()
 }
 
 type callRun struct {
@@ -538,6 +569,16 @@ func Property(name string, share Param, opts ...Param) *PropertyFault {
 
 func (f *PropertyFault) Name() string { return f.name }
 
+// Ignores: a property holds for the whole run; it has no schedule and no
+// length (its Chance is its share of targets).
+func (f *PropertyFault) Ignores(p Param) bool {
+	switch ParamKind(p) {
+	case "schedule", "lasting":
+		return true
+	}
+	return false
+}
+
 func (f *PropertyFault) With(p ...Param) Fault {
 	g := *f
 	g.p = f.p.with(p)
@@ -552,6 +593,8 @@ func (f *PropertyFault) ForRun(settings *rand.Rand, run Run) Injector {
 }
 
 type propRun struct{ callRun }
+
+func (p *propRun) Property() {}
 
 func (p *propRun) Summary() string {
 	return strings.Join(append([]string{percent(p.rp.chance) + " of targets"}, p.rp.describe()...), ", ")

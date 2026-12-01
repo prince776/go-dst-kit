@@ -81,7 +81,7 @@ func TestTerminateExits(t *testing.T) {
 				}
 			}
 			down := m.m.M.Downtime()
-			end := h0.faultStart + 4*time.Second // every undo runs by the fault phase's end
+			end := h0.inject.Start() + 4*time.Second // every undo runs by the fault phase's end
 			for i, d := range down {
 				var want time.Duration
 				switch kind {
@@ -196,7 +196,7 @@ func TestTerminateEndsWithPhase(t *testing.T) {
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
-	end := h0.faultStart + 3*time.Second
+	end := h0.inject.Start() + 3*time.Second
 	down := h0.machines[0].m.M.Downtime()
 	if len(down) != 1 || down[0].Open || down[0].From != end || down[0].To != end {
 		t.Fatalf("downtime %+v, want one instant at the phase's end %v", down, end)

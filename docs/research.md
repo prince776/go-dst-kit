@@ -166,7 +166,7 @@ to a later version, and the package has no compatibility promise.
 | Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns from each with fresh fault patterns, and plots the bug's probability over time: the jumps are the moments that decided it. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
 | TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
 
-`shrink.Run` is DEMi's first phase over the nemesis's fault events.
+`shrink.Run` is DEMi's first phase over the injector's fault events.
 It switches classes off, drops forks, drops fault events (ddmin, each
 dropped event keeping its turn and draws so the rest of the schedule stays
 put), and cuts the fault phase. On raft, rosedb and memberlist it finds

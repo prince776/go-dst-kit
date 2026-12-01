@@ -622,7 +622,7 @@ func TestStrikeLosesAServer(t *testing.T) {
 }
 
 // Verifies: [faults-numbered] (the built-ins' markers)
-// Each built-in fault the nemesis injects marks "fault: NAME": a sweep
+// Each built-in fault the injector injects marks "fault: NAME": a sweep
 // with power losses, losses, pauses and cuts on covers all four, and one
 // with only power losses covers only its marker. Fails if a fault's
 // marker is missing, or present when the fault is off.
