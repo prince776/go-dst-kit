@@ -140,6 +140,8 @@ type World struct {
 	procs, cpus int
 	// osNet: net is the operating system's network (worldhook.Spec.OSNet).
 	osNet bool
+	// process is a real World's ProcessName (worldhook.Spec.Process).
+	process string
 }
 
 func init() {
@@ -152,7 +154,7 @@ func init() {
 
 // newWorld is the World sp describes.
 func newWorld(sp worldhook.Spec) *World {
-	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet}
+	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet, process: sp.Process}
 	w.cpus = max(sp.CPUs, w.procs)
 	if w.s != nil {
 		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)

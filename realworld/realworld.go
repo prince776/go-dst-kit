@@ -58,6 +58,9 @@ type Options struct {
 	// ones a simulation gives its hosts as fakes ("hsm-a": the HSM's
 	// client). Each is returned as it is given.
 	Devices Named
+	// Process names the program for dst.ProcessName (a log handler's
+	// "process" attribute: dstslog). Empty by default.
+	Process string
 }
 
 // Named are devices by name (Options.Devices).
@@ -75,7 +78,7 @@ func New(opts Options) *dst.World {
 	if network == nil {
 		network = worldhook.OSNetwork().(dst.Net)
 	}
-	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network, OSNet: opts.Net == nil, Devices: opts.Devices}).(*dst.World)
+	return worldhook.NewWorld(worldhook.Spec{FS: fsys, Net: network, OSNet: opts.Net == nil, Devices: opts.Devices, Process: opts.Process}).(*dst.World)
 }
 
 // Default returns the process's real World: what New(Options{}) makes,

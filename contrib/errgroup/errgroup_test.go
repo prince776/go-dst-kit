@@ -1,0 +1,120 @@
+package errgroup_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/contrib/errgroup"
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var errA, errB = errors.New("a"), errors.New("b")
+
+// firstError: five functions, the second failing at 2u, the fourth at
+// 4u, the rest waiting for the context. Wait returns errA after all
+// returned; the context ended at errA. With no failure, the context ends
+// when Wait returns.
+func firstError(w *dst.World, u time.Duration) error {
+	g, ctx := errgroup.WithContext(w, context.Background())
+	var mu dst.Mutex
+	returned := 0
+	var doneAtFirst bool
+	for i := range 5 {
+		g.Go(func() error {
+			defer func() { mu.Lock(); returned++; mu.Unlock() }()
+			switch i {
+			case 1:
+				w.Sleep(2 * u)
+				return errA
+			case 3:
+				w.Sleep(4 * u)
+				doneAtFirst = ctx.Err() != nil
+				return errB
+			}
+			dst.Done(ctx).Recv()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != errA || returned != 5 {
+		return fmt.Errorf("Wait: %v after %d returned, want a after 5", err, returned)
+	}
+	if !doneAtFirst || context.Cause(ctx) != errA {
+		return fmt.Errorf("the context: ended by the second error %v, cause %v", doneAtFirst, context.Cause(ctx))
+	}
+	g, ctx = errgroup.WithContext(w, context.Background())
+	g.Go(func() error { w.Sleep(u); return nil })
+	if err := g.Wait(); err != nil || ctx.Err() == nil {
+		return fmt.Errorf("no failure: Wait %v, context %v (want nil, ended)", err, ctx.Err())
+	}
+	return nil
+}
+
+// limit: SetLimit(2), six functions; never more than two at once, all
+// six run; TryGo refuses at the limit and succeeds after Wait; SetLimit
+// panics while functions run.
+func limit(w *dst.World, u time.Duration) error {
+	g := errgroup.New(w)
+	g.SetLimit(2)
+	var mu dst.Mutex
+	running, most, ran := 0, 0, 0
+	for range 6 {
+		g.Go(func() error {
+			mu.Lock()
+			running++
+			most = max(most, running)
+			mu.Unlock()
+			w.Sleep(u)
+			mu.Lock()
+			running--
+			ran++
+			mu.Unlock()
+			return nil
+		})
+	}
+	refused := !g.TryGo(func() error { return nil })
+	panicked := func() (p any) {
+		defer func() { p = recover() }()
+		g.SetLimit(3)
+		return nil
+	}()
+	g.Wait()
+	if most > 2 || ran != 6 || !refused || panicked == nil || !strings.Contains(fmt.Sprint(panicked), "modify limit") {
+		return fmt.Errorf("at most %d at once (want 2), %d ran (want 6), TryGo refused at the limit: %v, SetLimit while running panicked: %v", most, ran, refused, panicked)
+	}
+	if !g.TryGo(func() error { return nil }) {
+		return fmt.Errorf("TryGo refused with no function running")
+	}
+	g.Wait()
+	return nil
+}
+
+func both(t *testing.T, scenario func(*dst.World, time.Duration) error) {
+	t.Helper()
+	if err := scenario(realworld.New(realworld.Options{}), 10*time.Millisecond); err != nil {
+		t.Fatalf("real: %v", err)
+	}
+	dsttest.Run(t, dsttest.Options{Seeds: 30, Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		var err error
+		h.Go(func(w *dst.World) { err = scenario(w, 10*time.Millisecond) })
+		h.Final("the scenario", func(*dst.World) error { return err })
+	})
+}
+
+// Verifies: [first-error-cancels] [real-is-errgroup]
+// Fails if: in either World, Wait doesn't return the first error after
+// every function returned, the context doesn't end at the first error
+// with it as the cause, or (no failure) doesn't end when Wait returns.
+func TestFirstErrorCancels(t *testing.T) { both(t, firstError) }
+
+// Verifies: [limit-holds] [real-is-errgroup]
+// Fails if: in either World, more than the limit run at once, a function
+// doesn't run, TryGo doesn't refuse at the limit (or refuses below it),
+// or SetLimit doesn't panic while functions run.
+func TestLimitHolds(t *testing.T) { both(t, limit) }

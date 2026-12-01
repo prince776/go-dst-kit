@@ -65,13 +65,20 @@ func Serve(w *dst.World, ln net.Listener, h http.Handler) error {
 	}
 }
 
-func serveConn(w *dst.World, c net.Conn, h http.Handler) {
+func serveConn(w *dst.World, c net.Conn, h http.Handler) { serveConnHooked(w, c, h, nil) }
+
+// serveConnHooked is serveConn telling a Server when a request starts
+// (busy) and ends (idle), the end asking whether to go on.
+func serveConnHooked(w *dst.World, c net.Conn, h http.Handler, state func(busy bool) bool) {
 	defer c.Close()
 	br := bufio.NewReader(c)
 	for {
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			return
+		}
+		if state != nil {
+			state(true)
 		}
 		req.RemoteAddr = c.RemoteAddr().String()
 		ctx, cancel := dst.WithCancel(w, context.Background())
@@ -87,6 +94,9 @@ func serveConn(w *dst.World, c net.Conn, h http.Handler) {
 		resp := rw.response()
 		if err := resp.Write(c); err != nil || req.Close || resp.Close {
 			return
+		}
+		if state != nil && !state(false) {
+			return // shutting down: answered, now closed
 		}
 	}
 }
