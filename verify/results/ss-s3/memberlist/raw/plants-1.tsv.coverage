@@ -1,0 +1,184 @@
+suspect-self	#312: a lost node held alive again by a process that had held it dead or forgotten it	6	1000	8
+suspect-self	C13 relaxed: an UpdateNode whose process died mid-call	15	1000	16
+suspect-self	C16: a refused join returned an error	117	1000	644
+suspect-self	C19 not required: state sent before the detection arrived after it	2	1000	2
+suspect-self	C19: still converged at the end	303	1000	303
+suspect-self	C20: Join after Leave returned an error	341	1000	4024
+suspect-self	C5 not required: isolated too long without the agent	2	1000	2
+suspect-self	C5 weakened: push-pull off, a member not held at all	2	1000	22
+suspect-self	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	1000	8
+suspect-self	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	2	1000	84
+suspect-self	C6 excused for a process paused, slow or stalled since the loss	49	1000	551
+suspect-self	Leave succeeded	391	1000	8071
+suspect-self	N4: a message delivered to the node now at the target's old address	2	1000	6
+suspect-self	N6: Create refused a meta no gossip packet holds (the fix)	88	1000	357
+suspect-self	UpdateNode succeeded	460	1000	5717
+suspect-self	a TCP fallback ping started	698	1000	19026
+suspect-self	a declaration excused: a link of the accused or the suspecter was cut	1	1000	3
+suspect-self	a declaration excused: a machine was down	6	1000	23
+suspect-self	a declaration excused: the accused had left	2	1000	4
+suspect-self	a declaration excused: the accused's process was young	16	1000	74
+suspect-self	a join across the alive gate succeeded	128	1000	434
+suspect-self	a left node came back as a new process	229	1000	2476
+suspect-self	a link blocks UDP	159	1000	997
+suspect-self	a link is slow	449	1000	4118
+suspect-self	a lost machine detected by every process within D	195	1000	447
+suspect-self	a machine has a slow disk	367	1000	820
+suspect-self	a member left or failed	556	1000	18370
+suspect-self	a member refused a foreign join	127	1000	1477
+suspect-self	a message sent to a stale address	23	1000	139
+suspect-self	a name reclaimed at a new address	11	1000	28
+suspect-self	a node alone rejoined the seeds	1	1000	1
+suspect-self	a node moved to another address	99	1000	195
+suspect-self	a node re-tagged after refuting	170	1000	590
+suspect-self	a node refuted an accusation	412	1000	2181
+suspect-self	a node removed the old key	27	1000	80
+suspect-self	a periodic rejoin reached a seed	142	1000	6992
+suspect-self	a probe failed after its TCP fallback	866	1000	5176
+suspect-self	a process left below an earlier process's incarnation	193	1000	2869
+suspect-self	a shut-down process's suspicion timed out	146	1000	542
+suspect-self	a slow delegate call	304	1000	46929
+suspect-self	a stale death outlived a push-pull interval	2	1000	21
+suspect-self	a suspicion timed out	333	1000	1347
+suspect-self	a suspicion timed out fully confirmed	122	1000	433
+suspect-self	agent reconnected a failed member	3	1000	5
+suspect-self	an AliveDelegate refused a node of the other datacenter	144	1000	7198
+suspect-self	an address conflict	49	1000	612
+suspect-self	cluster converged	316	1000	316
+suspect-self	config: DeadNodeReclaimTime	120	1000	120
+suspect-self	config: ProbeTimeout ≥ ProbeInterval	248	1000	248
+suspect-self	config: TCP-only transport	173	1000	173
+suspect-self	config: alive gate	146	1000	146
+suspect-self	config: big state	261	1000	261
+suspect-self	config: encryption enabled live	156	1000	156
+suspect-self	config: join storm	96	1000	96
+suspect-self	config: key rotation	79	1000	79
+suspect-self	config: periodic rejoin	479	1000	479
+suspect-self	config: push-pull off	70	1000	70
+suspect-self	config: slow delegate	328	1000	328
+suspect-self	connection reset at heal	72	1000	779
+suspect-self	fault: disk.full	394	1000	880
+suspect-self	fault: disk.stall	303	1000	1304
+suspect-self	fault: host.crash	438	1000	1536
+suspect-self	fault: host.lose	230	1000	505
+suspect-self	fault: host.mass-restart	303	1000	2250
+suspect-self	fault: host.pause	438	1000	1504
+suspect-self	fault: host.slow	336	1000	28229
+suspect-self	fault: link.cut	459	1000	1527
+suspect-self	fault: link.heal-reset	72	1000	779
+suspect-self	fault: link.reset	74	1000	99
+suspect-self	fault: link.udp-dup	440	1000	5129
+suspect-self	fault: link.udp-loss	500	1000	16769
+suspect-self	key rollout: enable done	78	1000	78
+suspect-self	key rollout: rotate done	31	1000	31
+suspect-self	link blocked a datagram	115	1000	6197
+suspect-self	link lost a datagram	294	1000	2894
+suspect-self	link lost a segment	381	1000	4270
+suspect-self	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	49	1000	451
+suspect-self	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	43	1000	161
+suspect-self	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	2	1000	3
+suspect-self	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	2	1000	14
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: EOF	19	1000	32
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	13	1000	14
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	1000	1
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	344	1000	845
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	5	1000	5
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	1000	2
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	5	1000	5
+suspect-self	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	2	1000	2
+suspect-self	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	24	1000	54
+suspect-self	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	3	1000	3
+suspect-self	log: ERR memberlist: Failed to forward ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	1000	1
+suspect-self	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	17	1000	21
+suspect-self	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	1000	3
+suspect-self	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	3	1000	7
+suspect-self	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	29	1000	65
+suspect-self	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	35	1000	119
+suspect-self	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	1	1000	1
+suspect-self	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	63	1000	164
+suspect-self	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	69	1000	385
+suspect-self	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	6	1000	8
+suspect-self	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	4	1000	4
+suspect-self	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	50	1000	71
+suspect-self	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	45	1000	144
+suspect-self	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	12	1000	19
+suspect-self	log: ERR memberlist: Failed to send ack: dial tcp: i/o timeout from=ADDR	1	1000	1
+suspect-self	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	14	1000	15
+suspect-self	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	17	1000	20
+suspect-self	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: connection reset by peer from=ADDR	7	1000	7
+suspect-self	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	37	1000	80
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	73	1000	1092
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	71	1000	850
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	10	1000	10
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	11	1000	12
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	208	1000	1219
+suspect-self	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	27	1000	79
+suspect-self	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	39	1000	165
+suspect-self	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	2	1000	2
+suspect-self	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	110	1000	580
+suspect-self	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	34	1000	183
+suspect-self	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	29	1000	234
+suspect-self	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	2	1000	2
+suspect-self	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	1000	2
+suspect-self	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	5	1000	5
+suspect-self	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	20	1000	47
+suspect-self	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	10	1000	25
+suspect-self	log: ERR memberlist: Failed to send nack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	1000	1
+suspect-self	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	51	1000	87
+suspect-self	log: ERR memberlist: Push/Pull with ADDR failed: EOF	2	1000	2
+suspect-self	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	1000	1
+suspect-self	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	1000	16
+suspect-self	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	3	1000	3
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: EOF	3	1000	3
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	9	1000	10
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	28	1000	41
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	1	1000	1
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	8	1000	8
+suspect-self	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	1000	1
+suspect-self	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	29	1000	422
+suspect-self	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	98	1000	1055
+suspect-self	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	7	1000	39
+suspect-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	39	1000	92
+suspect-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	350	1000	3410
+suspect-self	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	78	1000	26075
+suspect-self	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	30	1000	12316
+suspect-self	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: connection reset by peer from=ADDR	3	1000	3
+suspect-self	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	37	1000	80
+suspect-self	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	2	1000	3
+suspect-self	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	58	1000	257
+suspect-self	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	275	1000	1090
+suspect-self	log: INFO memberlist: Suspect ADDR has failed, no acks received	166	1000	985
+suspect-self	log: INFO memberlist: Suspect NODE has failed, no acks received	700	1000	4191
+suspect-self	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	11	1000	28
+suspect-self	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	4	1000	16
+suspect-self	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	4	1000	6
+suspect-self	log: WARN memberlist: Refuting a dead message (from: ADDR)	3	1000	4
+suspect-self	log: WARN memberlist: Refuting a dead message (from: NODE)	16	1000	16
+suspect-self	log: WARN memberlist: Refuting a dead message (from: SELF)	237	1000	1179
+suspect-self	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	268	1000	982
+suspect-self	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	96	1000	970
+suspect-self	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	422	1000	3549
+suspect-self	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	17	1000	161
+suspect-self	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	47	1000	2373
+suspect-self	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	97	1000	4825
+suspect-self	machine crashed	481	1000	2392
+suspect-self	machine killed	193	1000	871
+suspect-self	machine lost	230	1000	505
+suspect-self	machine lost for good	230	1000	505
+suspect-self	message delivered	415	1000	11003
+suspect-self	node joined at boot	891	1000	10146
+suspect-self	node left and shut down	391	1000	8109
+suspect-self	probe completed	882	1000	269177
+suspect-self	probe timeout raised to the network's p99 RTT	239	1000	239
+suspect-self	scenario: foreign nodes	273	1000	273
+suspect-self	scenario: join seeds	321	1000	321
+suspect-self	scenario: moving nodes	242	1000	242
+suspect-self	scenario: no agent	156	1000	156
+suspect-self	scenario: plain	485	1000	485
+suspect-self	seed inside the accuracy envelope	133	1000	133
+suspect-self	seed outside the accuracy envelope	173	1000	173
+suspect-self	the intruder was refused	102	1000	16595
+suspect-self	user state converged	306	1000	306
+suspect-self	user state convergence not required: slow links break push-pull	10	1000	10
+suspect-self	user write learned by push-pull	361	1000	14469
+suspect-self	user write received by gossip	327	1000	21867

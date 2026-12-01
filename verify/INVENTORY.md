@@ -583,3 +583,8 @@ memberlist's no-bug cell fails seeds 5 and 26 as at stage 2 (excluded).
 suspect-self (watch list): 153 -> 134/198, p=0.021, the same as stage 2;
 stages 2 and 3 run the same seeds identically, so this is one observation,
 not two: stage 1's 154 -> 137/200 is the other.
+
+suspect-self settled (1000 seeds, one cell; results/ss-base, results/ss-s3):
+722/1000 at ae764e5 (memberlist 243971a) -> 695/1000 at e823b61 (b24ef0a),
+one-sided p=0.10: no significant drop; difference 2.7 points, 95% CI about
+-1.3 to +6.7. Off the watch list.

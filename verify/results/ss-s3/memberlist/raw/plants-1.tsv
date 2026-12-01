@@ -1,0 +1,2 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+suspect-self	1000	695	1	C18=1; C2=694	0	58s	
