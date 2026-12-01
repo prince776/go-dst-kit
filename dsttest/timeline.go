@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/internal/injector"
 )
 
 // What a timeline Entry says went wrong. The runner records Down, Paused
@@ -165,7 +166,7 @@ func (h *Harness) Timeline() Timeline {
 	}
 	tagged := func(what, target string, sp device.Span) {
 		c := h.tags[tagKey{target, sp.From}]
-		add(c.n, c.fault, what, target, sp)
+		add(c.N, c.Fault, what, target, sp)
 	}
 	for _, m := range h.machines {
 		for _, sp := range m.m.M.Downtime() {
@@ -206,7 +207,7 @@ func (h *Harness) Timeline() Timeline {
 	}
 	for _, name := range slices.Sorted(maps.Keys(h.svcSpans)) {
 		for _, sp := range h.svcSpans[name] {
-			add(sp.c.n, sp.c.fault, Down, name, sp.Span)
+			add(sp.c.N, sp.c.Fault, Down, name, sp.Span)
 		}
 	}
 	for _, k := range slices.SortedFunc(maps.Keys(h.cuts), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
@@ -265,12 +266,6 @@ func (h *Harness) Quiet(ms ...*Host) []Interval {
 
 // The runner's records behind the timeline.
 type (
-	// cause is what a fault action is done for: the fault and its event's
-	// number (0: a per-call fault's).
-	cause struct {
-		fault string
-		n     int
-	}
 	// tagKey is a target and the true time something on it began.
 	tagKey struct {
 		target string
@@ -286,12 +281,10 @@ type (
 	}
 	svcSpan struct {
 		device.Span
-		c cause
+		c injector.Cause
 	}
 )
 
-// tag records that what begins on target now is the current cause's (a
-// fault's action; nothing while the test acts).
 // tagHost tags m and each of its other processes: a host-wide action
 // (power off, freeze, lose) begins a span on every one of them.
 func (h *Harness) tagHost(m *Host) {
@@ -301,12 +294,15 @@ func (h *Harness) tagHost(m *Host) {
 	}
 }
 
+// tag records that what begins on target now is the current cause's (a
+// fault's action; nothing while the test acts).
 func (h *Harness) tag(target string) {
-	if h.cause == nil {
+	c, ok := h.inject.Cause()
+	if !ok {
 		return
 	}
 	if h.tags == nil {
-		h.tags = map[tagKey]cause{}
+		h.tags = map[tagKey]injector.Cause{}
 	}
-	h.tags[tagKey{target, h.sim.S.Now()}] = *h.cause
+	h.tags[tagKey{target, h.sim.S.Now()}] = c
 }

@@ -248,9 +248,9 @@
 //     named disk.stall with its event's number), a full disk, a slow or
 //     lossy link.
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
-//     to the fork exactly, as any fork does: the nemesis learns of the
+//     to the fork exactly, as any fork does: the injector learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.
-//   - [drop-keeps-draws] The nemesis numbers its fault events (each
+//   - [drop-keeps-draws] The injector numbers its fault events (each
 //     fault's turn, and each strike, in firing order) and leaves out the
 //     effects of those a path's Drop lists, and nothing else of its own:
 //     every other fault event fires at the same time, with the same
@@ -393,6 +393,7 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -657,20 +658,14 @@ type Harness struct {
 	lost       func(*Host)
 	onPanic    func(v any) bool // OnPanic
 	settings   Settings
-	faults     *faultrun.Run // the run's faults (the Mix resolved, each configured)
-	faultStart time.Duration // when the fault phase's faults started, in true time
-	// acted and refused: whether an injection's actions did something, or
-	// were refused (system.go), and refusedBy the limit that refused one
-	// ("MaxDown", "MaxCut"; "" none).
-	acted, refused bool
-	refusedBy      string
+	faults     *faultrun.Run  // the run's faults (the Mix resolved, each configured)
+	inject     *injector.Loop // injects them; each injection's outcome and cause
 	// maxDown and maxCut are the Mix's limits (-1: none).
 	maxDown, maxCut int
-	// The timeline's records (timeline.go): the cause of the fault action
-	// in progress (nil: none), what each began, every injection that did
-	// something, and the services' outages.
-	cause      *cause
-	tags       map[tagKey]cause
+	// The timeline's records (timeline.go): what each fault action began
+	// (h.inject.Cause), every injection that did something, and the
+	// services' outages.
+	tags       map[tagKey]injector.Cause
 	injections []injection
 	svcSpans   map[string][]svcSpan
 	lossAsked  bool                       // a fault asked Losable with no OnLoss
@@ -678,10 +673,6 @@ type Harness struct {
 	svcDown    map[string]bool            // services in an outage
 	hit        map[string]map[string]bool // fault -> hosts it has hit (Machine.Faulted)
 	spared     map[string]bool            // NeverCrash machines, by name (for their disks)
-	triggers   []trigger                  // the Triggered faults that are on
-	fired      []trigger                  // their events, for the nemesis
-	nemTask    *sched.Task                // the nemesis, while it runs
-	bootInject func(m *Host)              // injects the AtBoot faults as m boots (the fault phase only)
 	phase      Phase
 	machines   []*Host
 	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
@@ -689,10 +680,8 @@ type Harness struct {
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
-	path Path // the run's path (its forks' strikes and its drops: nemesis)
-	// faultsFired numbers the nemesis's fault events (Path.Drop);
-	// faultsDone are those that injected a fault.
-	faultsFired int
+	path Path // the run's path (its forks' strikes and its drops: the injector's)
+	// faultsDone are the fault events that injected a fault.
 	faultsDone  []FaultEvent
 	states      []func() uint64
 	firstStates map[uint64]uint64
@@ -932,18 +921,18 @@ func (h *Harness) restartAfterPowerLoss(m *Host) {
 		return
 	}
 	if h.ioLossRand == nil {
-		h.ioLossRand = h.sim.S.Rand("nemesis/ioloss")
+		h.ioLossRand = h.sim.S.Rand("inject/ioloss")
 	}
 	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.settings.SelfCrashRestart))
 	inc := m.m.M.Incarnation
-	h.Logf("nemesis: %s lost power inside an I/O call; restart in %v", m.Name(), down)
-	// On the test machine, as the nemesis's own work: not a workload
+	h.Logf("inject: %s lost power inside an I/O call; restart in %v", m.Name(), down)
+	// On the test machine, as the injector's own work: not a workload
 	// goroutine (the recovery phase doesn't wait for it).
 	w := h.test.World
-	h.sim.S.Spawn(h.test.M, "nemesis/ioloss", func() {
+	h.sim.S.Spawn(h.test.M, "inject/ioloss", func() {
 		w.Sleep(down)
 		if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
-			h.Logf("nemesis: restart %s", m.Name())
+			h.Logf("inject: restart %s", m.Name())
 			m.Restart()
 		}
 	})
@@ -1102,8 +1091,8 @@ func (m *Host) Restart() {
 		m.m.Restart()
 		// fault.AtBoot means a host boot, a power-on: not a killed process
 		// started again on a host that stayed up ([at-boot-is-power-on]).
-		if boot && m.h.bootInject != nil {
-			m.h.bootInject(m)
+		if boot && m.h.inject != nil {
+			m.h.inject.Boot(hostT{m})
 		}
 	}
 }
@@ -1421,8 +1410,8 @@ func (h *Harness) Feature(name string) bool {
 func (h *Harness) Sometimes(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
-	if h.triggers != nil {
-		h.fireTriggers(name)
+	if h.inject != nil {
+		h.inject.Marker(name)
 	}
 }
 
@@ -1608,7 +1597,7 @@ type Result struct {
 	// for a fresh seed or a sweep's run.
 	Via         string
 	ProgressMax map[string]int64
-	// FaultEvents is how many fault events the nemesis injected (a fault
+	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
 	// out), and FaultLog those events, in order: what a shrinker drops
 	// (experimental/shrink).
@@ -1623,7 +1612,7 @@ type Result struct {
 	stepLog   []sched.StepRecord // every step, when recorded (pinpoint)
 }
 
-// FaultEvent is one fault the nemesis injected: its number N (as
+// FaultEvent is one fault the injector injected: its number N (as
 // Path.Drop counts), its class (the fault's name, or "strike"), and when,
 // from the fault phase's start.
 type FaultEvent struct {
@@ -1676,16 +1665,14 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			// nor once the fault phase is over ([never-crash]), whatever the
 			// device's per-call fault declares.
 			if m.neverCrash || h.faults == nil || !h.faults.Active {
-				h.Logf("nemesis: %s would lose power inside an I/O call: refused (%s)", m.Name(), map[bool]string{true: "NeverCrash", false: "the fault phase is over"}[m.neverCrash])
+				h.Logf("inject: %s would lose power inside an I/O call: refused (%s)", m.Name(), map[bool]string{true: "NeverCrash", false: "the fault phase is over"}[m.neverCrash])
 				return false
 			}
 			if !h.mayGoDown(m) {
-				h.Logf("nemesis: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
+				h.Logf("inject: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
 				return false
 			}
-			h.cause = &cause{fault: fault}
-			h.tagHost(m)
-			h.cause = nil
+			h.inject.As(injector.Cause{Fault: fault}, func() { h.tagHost(m) })
 			h.restartAfterPowerLoss(m)
 			return true
 		},
@@ -1767,6 +1754,11 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	// look rare (the swarm turns points off) and forking from them rarely
 	// leads anywhere; exploration guides on the test's own Sometimes.
 	h.faults = h.sim.Faults
+	strikes := make([]bool, len(h.path.Forks))
+	for i, f := range h.path.Forks {
+		strikes[i] = f.Strike
+	}
+	h.inject = injector.New(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
 	if l, ok := h.sim.Net.(interface {
 		Latency() (time.Duration, time.Duration)
 	}); ok {
@@ -1795,7 +1787,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 		h.phase = Faulty
 		setup(h)
 		h.points.SetActive(true)
-		h.nemesis(w)
+		h.inject.Run(w.Sleep)
 		h.points.SetActive(false) // and every outage with it
 		h.faults.Active = false   // no per-call fault fires from now on
 		h.phase = Recovery

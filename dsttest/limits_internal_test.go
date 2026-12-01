@@ -201,7 +201,7 @@ func TestLimitsHold(t *testing.T) {
 						logged[k]++
 					}
 				}
-				if _, rest, ok := strings.Cut(l, "nemesis: fault event "); ok {
+				if _, rest, ok := strings.Cut(l, "inject: fault event "); ok {
 					fmt.Sscanf(rest, "%d", &last)
 				}
 				if strings.Contains(l, ": skipped (") {
@@ -310,7 +310,7 @@ func TestTimelinePeriods(t *testing.T) {
 			}
 			h.Final("periods", func(*dst.World) error {
 				base := h.World().Now().Add(-h.sim.S.Now())
-				phaseEnd := base.Add(h.faultStart + opts.FaultPhase)
+				phaseEnd := base.Add(h.inject.Start() + opts.FaultPhase)
 				tl := h.Timeline()
 				events := map[int]FaultEvent{}
 				for _, e := range h.faultsDone {
@@ -318,7 +318,7 @@ func TestTimelinePeriods(t *testing.T) {
 				}
 				for _, e := range tl.Of(Full) {
 					ev, ok := events[e.N]
-					if e.Fault != "disk.full" || !ok || ev.Class != "disk.full" || !e.From.Equal(base.Add(h.faultStart+ev.At)) || !e.To.Equal(phaseEnd) {
+					if e.Fault != "disk.full" || !ok || ev.Class != "disk.full" || !e.From.Equal(base.Add(h.inject.Start()+ev.At)) || !e.To.Equal(phaseEnd) {
 						return fmt.Errorf("full entry %+v (event %+v, the phase ends %v)", e, ev, phaseEnd)
 					}
 					seen["full"]++

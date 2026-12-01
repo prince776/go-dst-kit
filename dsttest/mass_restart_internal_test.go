@@ -12,7 +12,7 @@ import (
 
 // Verifies: [mass-restart]
 // Fails if: (60 seeds of five crashable machines and a NeverCrash one,
-// read from the machines' Downtime, not the nemesis's own counts) a seed
+// read from the machines' Downtime, not the injector's own counts) a seed
 // whose machines go down never has at least half of them (3 of 5) go down
 // within 10s (an event's longest spread); a machine goes down in the recovery phase, or isn't back by the
 // end; the NeverCrash machine ever goes down; with the kill share set to

@@ -128,7 +128,7 @@ func TestFaultsNumbered(t *testing.T) {
 			if e.Class != "test.freeze" || i > 0 && e.N <= r.FaultLog[i-1].N || e.At != fr.acts[i] {
 				t.Fatalf("seed %d: FaultLog entry %+v (act at %v)", seed, e, fr.acts[i])
 			}
-			line := fmt.Sprintf("nemesis: fault event %d at %v: test.freeze", e.N, e.At)
+			line := fmt.Sprintf("inject: fault event %d at %v: test.freeze", e.N, e.At)
 			if !slices.ContainsFunc(log, func(l string) bool { return strings.HasSuffix(l, line) }) {
 				t.Fatalf("seed %d: no log line %q", seed, line)
 			}
@@ -535,7 +535,7 @@ func TestSkipIsARefusal(t *testing.T) {
 		}
 		skipped := 0
 		for _, l := range log {
-			if strings.HasSuffix(l, "nemesis: test.busy: skipped (busy)") {
+			if strings.HasSuffix(l, "inject: test.busy: skipped (busy)") {
 				skipped++
 			}
 		}

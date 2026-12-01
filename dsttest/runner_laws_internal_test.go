@@ -9,6 +9,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -96,9 +97,7 @@ func TestSidecarOnTimeline(t *testing.T) {
 		side := h.Process(b, "side", spin)
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond)
-			h.cause = &cause{fault: "process.kill", n: 1}
-			(procT{side}).Kill()
-			h.cause = nil
+			h.inject.As(injector.Cause{Fault: "process.kill", N: 1}, func() { (procT{side}).Kill() })
 			w.Sleep(300 * time.Millisecond)
 			(procT{side}).Restart()
 			(procT{side}).Pause()

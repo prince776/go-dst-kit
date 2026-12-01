@@ -20,8 +20,8 @@ import (
 // its main process is down, or it is frozen or lost. A freeze holds its
 // processes as it found them ([freeze-holds]).
 //
-// Every action that changes something sets h.acted, so the nemesis can
-// tell an injection that did nothing (every action refused: the host was
+// Every action that changes something says so (h.inject.Acted), so the
+// injector can tell an injection that did nothing (every action refused: the host was
 // spared, already down, or a limit said no) from one that did. The limits
 // (fault.MaxDown, MaxCut) are enforced here, at the action, so no
 // injector, a test's own included, can break them; the test's own calls
@@ -132,7 +132,7 @@ func (g gate) Delay(back bool) time.Duration {
 	return g.h.Link(from, to).Extra
 }
 
-func (s system) Elapsed() time.Duration { return s.h.sim.S.Now() - s.h.faultStart }
+func (s system) Elapsed() time.Duration { return s.h.inject.Elapsed() }
 
 // hostT is a machine as a fault.Host.
 type hostT struct{ m *Host }
@@ -195,11 +195,11 @@ func (t hostT) PowerOff() bool {
 	// A service host's outage isn't a machine going down: MaxDown leaves
 	// it out ([limits-hold]).
 	if m.neverCrash || m.lost || m.Dead() || !m.service && !m.h.limitDown(m) {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: power off %s", m.Name())
+	m.h.inject.Acted()
+	m.h.Logf("inject: power off %s", m.Name())
 	m.Crash()
 	m.h.tagHost(m)
 	return true
@@ -208,8 +208,8 @@ func (t hostT) PowerOff() bool {
 func (t hostT) PowerOn() {
 	m := t.m
 	if m.Dead() && !m.lost {
-		m.h.acted = true
-		m.h.Logf("nemesis: power on %s", m.Name())
+		m.h.inject.Acted()
+		m.h.Logf("inject: power on %s", m.Name())
 		m.Restart()
 	}
 }
@@ -217,11 +217,11 @@ func (t hostT) PowerOn() {
 func (t hostT) Freeze() bool {
 	m := t.m
 	if m.Dead() || m.frozen || !m.h.limitDown(m) {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: freeze %s", m.Name())
+	m.h.inject.Acted()
+	m.h.Logf("inject: freeze %s", m.Name())
 	m.freeze()
 	m.h.tagHost(m)
 	return true
@@ -230,7 +230,7 @@ func (t hostT) Freeze() bool {
 func (t hostT) Thaw() {
 	m := t.m
 	if m.frozen && !m.lost && !m.Dead() {
-		m.h.Logf("nemesis: thaw %s", m.Name())
+		m.h.Logf("inject: thaw %s", m.Name())
 		m.Resume()
 	}
 }
@@ -238,11 +238,11 @@ func (t hostT) Thaw() {
 func (t hostT) Lose() bool {
 	m := t.m
 	if m.lost || m.neverCrash || !m.h.limitDown(m) || !t.Losable() {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: lose %s for good", m.Name())
+	m.h.inject.Acted()
+	m.h.Logf("inject: lose %s for good", m.Name())
 	m.Lose()
 	m.h.tagHost(m)
 	if m.h.lost != nil {
@@ -271,11 +271,11 @@ func (t procT) Kill() bool {
 	// A frozen host's processes can't be signalled: a freeze holds them
 	// ([freeze-holds]).
 	if m.neverCrash || m.lost || m.frozen || p.Dead() || !m.limitProc(p) {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: kill %s", p.Name())
+	m.h.inject.Acted()
+	m.h.Logf("inject: kill %s", p.Name())
 	p.p.Kill()
 	m.h.tag(p.Name())
 	return true
@@ -290,36 +290,32 @@ func (t procT) Kill() bool {
 func (t procT) Terminate(grace time.Duration) bool {
 	p, m := t.p, t.p.host
 	if m.neverCrash || m.lost || m.frozen || p.Dead() || p.terminating() || !m.limitProc(p) {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
+	m.h.inject.Acted()
 	sm := p.p.M
 	if !sm.Signal(syscall.SIGTERM) {
-		m.h.Logf("nemesis: terminate %s: no SIGTERM handler, it dies", p.Name())
+		m.h.Logf("inject: terminate %s: no SIGTERM handler, it dies", p.Name())
 		p.p.Kill()
 		m.h.tag(p.Name())
 		return true
 	}
-	m.h.Logf("nemesis: terminate %s, grace %v", p.Name(), grace)
+	m.h.Logf("inject: terminate %s, grace %v", p.Name(), grace)
 	m.h.Sometimes("machine terminated")
 	inc := sm.Incarnation
 	p.term = inc + 1
-	var c cause
-	if m.h.cause != nil {
-		c = *m.h.cause
-	}
+	c, _ := m.h.inject.Cause() // its end is the termination's
 	p.endTerm = func(how string) {
 		if !sm.Alive(inc) {
 			return
 		}
 		sm.OnDrain(nil)
-		prev := m.h.cause
-		m.h.cause = &c
-		m.h.Logf("nemesis: %s %s", p.Name(), how)
-		p.p.Kill()
-		m.h.tag(p.Name())
-		m.h.cause = prev
+		m.h.inject.As(c, func() {
+			m.h.Logf("inject: %s %s", p.Name(), how)
+			p.p.Kill()
+			m.h.tag(p.Name())
+		})
 	}
 	if len(sm.Live()) == 0 {
 		p.endTerm("exited")
@@ -335,11 +331,11 @@ func (t procT) Terminate(grace time.Duration) bool {
 func (t procT) Pause() bool {
 	p, m := t.p, t.p.host
 	if m.frozen || p.Dead() || p.Paused() || !m.limitProc(p) {
-		m.h.refused = true
+		m.h.inject.Refused("")
 		return false
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: pause %s", p.Name())
+	m.h.inject.Acted()
+	m.h.Logf("inject: pause %s", p.Name())
 	p.h.sim.S.Pause(p.p.M)
 	m.h.tag(p.Name())
 	return true
@@ -358,7 +354,7 @@ func (t procT) Resume() {
 		}
 		return
 	}
-	p.h.Logf("nemesis: resume %s", p.Name())
+	p.h.Logf("inject: resume %s", p.Name())
 	p.Resume()
 }
 
@@ -368,8 +364,8 @@ func (t procT) Restart() {
 		p.endTerm("killed: restarted while terminating")
 	}
 	if p.Dead() && !m.lost {
-		m.h.acted = true
-		m.h.Logf("nemesis: restart %s", p.Name())
+		m.h.inject.Acted()
+		m.h.Logf("inject: restart %s", p.Name())
 		if p == m.procs[0] {
 			m.Restart() // the main process: a host that is off powers on
 		} else {
@@ -393,8 +389,8 @@ func (c clockT) Step(d time.Duration) {
 		}
 		return
 	}
-	m.h.acted = true
-	m.h.Logf("nemesis: step the clock of %s by %v", m.Name(), d)
+	m.h.inject.Acted()
+	m.h.Logf("inject: step the clock of %s by %v", m.Name(), d)
 }
 
 func (c clockT) Steps() time.Duration  { return c.m.m.M.Era().Steps }
@@ -430,10 +426,10 @@ func (l linkT) To() string   { return l.to }
 
 func (l linkT) Cut() bool {
 	if l.h.blocked(l.from, l.to) || !l.h.limitCut() {
-		l.h.refused = true
+		l.h.inject.Refused("")
 		return false
 	}
-	l.h.acted = true
+	l.h.inject.Acted()
 	l.h.block(l.from, l.to)
 	l.h.tag(l.Name())
 	return true
@@ -464,10 +460,10 @@ func (s svcT) Lose() bool                 { return false }
 
 func (s svcT) PowerOff() bool {
 	if s.h.svcDown[s.name] {
-		s.h.refused = true
+		s.h.inject.Refused("")
 		return false
 	}
-	s.h.acted = true
+	s.h.inject.Acted()
 	if s.h.svcDown == nil {
 		s.h.svcDown = map[string]bool{}
 	}
@@ -475,12 +471,9 @@ func (s svcT) PowerOff() bool {
 	if s.h.svcSpans == nil {
 		s.h.svcSpans = map[string][]svcSpan{}
 	}
-	var c cause
-	if s.h.cause != nil {
-		c = *s.h.cause
-	}
+	c, _ := s.h.inject.Cause()
 	s.h.svcSpans[s.name] = append(s.h.svcSpans[s.name], svcSpan{device.Span{From: s.h.sim.S.Now(), Open: true}, c})
-	s.h.Logf("nemesis: outage of %s", s.name)
+	s.h.Logf("inject: outage of %s", s.name)
 	s.h.points.SetDown(s.name, true)
 	return true
 }
@@ -491,7 +484,7 @@ func (s svcT) PowerOn() {
 		if sp := s.h.svcSpans[s.name]; len(sp) > 0 && sp[len(sp)-1].Open {
 			sp[len(sp)-1].To, sp[len(sp)-1].Open = s.h.sim.S.Now(), false
 		}
-		s.h.Logf("nemesis: %s is back", s.name)
+		s.h.Logf("inject: %s is back", s.name)
 		s.h.points.SetDown(s.name, false)
 	}
 }
@@ -499,7 +492,7 @@ func (s svcT) PowerOn() {
 // report hands an Injection's Report to the test.
 func (h *Harness) report(m *Host, name string, v any) {
 	if c, ok := v.(device.Corruption); ok {
-		h.Logf("nemesis: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
+		h.Logf("inject: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
 		h.Sometimes("silent corruption (" + c.Kind + ")")
 		if h.onCorrupt != nil {
 			h.onCorrupt(m, Corruption(c))
@@ -566,12 +559,7 @@ func (h *Harness) mayGoDown(m *Host) bool {
 
 // skip is a test's own fault refusing its injection (fault.Injection.Skip),
 // as a limit refuses a built-in one.
-func (h *Harness) skip(reason string) {
-	h.refused = true
-	if h.refusedBy == "" {
-		h.refusedBy = reason
-	}
-}
+func (h *Harness) skip(reason string) { h.inject.Refused(reason) }
 
 func (t hostT) Skip(_, reason string) { t.m.h.skip(reason) }
 func (c compT) Skip(_, reason string) { c.m.h.skip(reason) }
@@ -587,7 +575,7 @@ func (h *Harness) limitDown(m *Host) bool {
 	if h.mayGoDown(m) {
 		return true
 	}
-	h.refusedBy = "MaxDown"
+	h.inject.Refused("MaxDown")
 	return false
 }
 
@@ -606,6 +594,6 @@ func (h *Harness) limitCut() bool {
 	if n < h.maxCut {
 		return true
 	}
-	h.refusedBy = "MaxCut"
+	h.inject.Refused("MaxCut")
 	return false
 }

@@ -30,13 +30,13 @@ import (
 type Path struct {
 	Seed  uint64
 	Forks []Fork
-	// Drop leaves fault events out, by number: the nemesis numbers each
+	// Drop leaves fault events out, by number: the injector numbers each
 	// fault event it fires during the fault phase (a fault class's turn,
 	// whether or not it finds a target, and a strike), from 1, in firing
 	// order, and skips the effect of those listed, drawing as it would
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
-	// "nemesis: fault event 3: crash"). experimental/shrink fills it in.
+	// "inject: fault event 3: crash"). experimental/shrink fills it in.
 	Drop []int
 }
 

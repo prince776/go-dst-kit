@@ -110,7 +110,7 @@ func TestSkipEveryTargetKind(t *testing.T) {
 			}
 			skipped := 0
 			for _, l := range log {
-				if strings.HasSuffix(l, "nemesis: "+k.Name()+": skipped (busy)") {
+				if strings.HasSuffix(l, "inject: "+k.Name()+": skipped (busy)") {
 					skipped++
 				}
 			}
