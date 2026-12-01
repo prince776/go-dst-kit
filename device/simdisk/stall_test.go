@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Verifies: [disk-stall], [fill-stall-report] (Stall)
@@ -20,15 +20,15 @@ import (
 // shorter Stall cuts a longer one short; a power loss leaves the disk
 // stalled; or a kill ends the stall.
 func TestDiskStall(t *testing.T) {
-	sim := simworld.New(simworld.Options{Seed: 1})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{})
+	sw := simworld.New(simworld.Options{Seed: 1})
+	disk := sw.AddMachine("disk", simworld.MachineOptions{})
 	var failure string
 	fail := func(format string, args ...any) {
 		if failure == "" {
 			failure = fmt.Sprintf(format, args...)
 		}
 	}
-	res := sim.Run(func(w *dst.World) {
+	res := sw.Run(func(w *dst.World) {
 		fsys := disk.World.FS()
 		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
 		if err != nil {
@@ -102,10 +102,10 @@ func TestDiskStall(t *testing.T) {
 // by a power loss 100ms in (3s to 3.1s), and an ongoing one Open. Fails on
 // any other list.
 func TestDiskStallsReported(t *testing.T) {
-	sim := simworld.New(simworld.Options{Seed: 1})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{})
-	var got, ongoing []device.Span
-	res := sim.Run(func(w *dst.World) {
+	sw := simworld.New(simworld.Options{Seed: 1})
+	disk := sw.AddMachine("disk", simworld.MachineOptions{})
+	var got, ongoing []sim.Span
+	res := sw.Run(func(w *dst.World) {
 		disk.SimDisk(0).Stall(time.Second)
 		w.Sleep(500 * time.Millisecond)
 		disk.SimDisk(0).Stall(2 * time.Second)
@@ -121,7 +121,7 @@ func TestDiskStallsReported(t *testing.T) {
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
-	want := []device.Span{{From: 0, To: 2500 * time.Millisecond}, {From: 3 * time.Second, To: 3100 * time.Millisecond}}
+	want := []sim.Span{{From: 0, To: 2500 * time.Millisecond}, {From: 3 * time.Second, To: 3100 * time.Millisecond}}
 	if !slices.Equal(got, want) {
 		t.Errorf("stalls %v, want %v", got, want)
 	}
@@ -131,8 +131,8 @@ func TestDiskStallsReported(t *testing.T) {
 }
 
 // stalls is the disk's "stalled" periods' spans.
-func stalls(f *simdisk.FS) []device.Span {
-	var out []device.Span
+func stalls(f *simdisk.FS) []sim.Span {
+	var out []sim.Span
 	for _, sp := range f.Timeline() {
 		if sp.What == "stalled" {
 			out = append(out, sp.Span)
@@ -148,12 +148,12 @@ func stalls(f *simdisk.FS) []device.Span {
 // vacuity, the same stall without StopFaults holds an operation its full
 // length.
 func TestStopFaultsEndsStall(t *testing.T) {
-	sim := simworld.New(simworld.Options{Seed: 1})
-	disk := sim.AddMachine("disk", simworld.MachineOptions{})
-	other := sim.AddMachine("other", simworld.MachineOptions{})
+	sw := simworld.New(simworld.Options{Seed: 1})
+	disk := sw.AddMachine("disk", simworld.MachineOptions{})
+	other := sw.AddMachine("other", simworld.MachineOptions{})
 	var blocked, after, unstopped time.Duration
-	var spans []device.Span
-	res := sim.Run(func(w *dst.World) {
+	var spans []sim.Span
+	res := sw.Run(func(w *dst.World) {
 		took := func(fsys dst.FS) time.Duration {
 			start := w.Now()
 			if _, err := fsys.Stat("."); err != nil {
@@ -186,7 +186,7 @@ func TestStopFaultsEndsStall(t *testing.T) {
 	if after != 0 {
 		t.Errorf("an operation after StopFaults took %v", after)
 	}
-	if want := []device.Span{{From: time.Second, To: time.Second + 10*time.Millisecond}}; !slices.Equal(spans, want) {
+	if want := []sim.Span{{From: time.Second, To: time.Second + 10*time.Millisecond}}; !slices.Equal(spans, want) {
 		t.Errorf("stall spans %v, want %v", spans, want)
 	}
 }

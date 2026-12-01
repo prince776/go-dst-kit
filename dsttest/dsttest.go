@@ -186,6 +186,10 @@
 //     states and both before markers and pairs: a bug behind gates a run
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
+//   - [intervals-covered] Harness.Now is the timeline's clock (the test
+//     machine's, true time) at every moment; Intervals.Covered is the
+//     length of the window the intervals' union covers (one still lasting
+//     to the window's end), and Overlaps whether any meets it.
 //   - [mount-in-tree] Mount takes a directory inside the host's tree:
 //     it panics, naming the directory, on an absolute one, "", "." or
 //     one outside the tree; a clean relative one ("wal", "data/wal/")

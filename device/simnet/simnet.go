@@ -461,16 +461,16 @@ func (n *Network) Timeline() []device.Period {
 		}
 	}
 	if n.spike {
-		out = append(out, device.Period{What: "slow", Fault: faults.LinkLatencySpike().Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.LinkLatencySpike().Name(), Span: sim.Span{Open: true}})
 	}
-	calm := device.Span{Open: true}
+	calm := sim.Span{Open: true}
 	if n.calm {
-		calm = device.Span{To: n.calmAt}
+		calm = sim.Span{To: n.calmAt}
 	}
 	for _, k := range slices.SortedFunc(maps.Keys(n.links), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
 		l, key := n.links[k], k[0]+">"+k[1]
 		if l.extra > 0 {
-			out = append(out, device.Period{What: "slow", Target: key, Fault: faults.LinkSlow().Name(), Span: device.Span{Open: true}})
+			out = append(out, device.Period{What: "slow", Target: key, Fault: faults.LinkSlow().Name(), Span: sim.Span{Open: true}})
 		}
 		if l.loss > 0 {
 			out = append(out, device.Period{What: "lossy", Target: key, Fault: faults.LinkLossy().Name(), Span: calm})

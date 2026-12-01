@@ -91,7 +91,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		// client have been quiet together for FailoverBound, a grant came
 		// within FailoverBound of the quiet's start.
 		h.Final("a lease is granted when quiet", func(*dst.World) error {
-			start := h.World().Now().Add(-h.Elapsed())
+			start := h.Now().Add(-h.Elapsed()) // the run's start, in true time
 			for _, m := range machines {
 				for _, q := range h.Quiet(lock, m) {
 					from, to := q.From.Sub(start), q.To.Sub(start)

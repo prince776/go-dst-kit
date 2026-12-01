@@ -51,13 +51,6 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// Span is an interval of true time since the run's start, To unset while
-// Open: a Period's.
-type Span struct {
-	From, To time.Duration
-	Open     bool
-}
-
 // Disk is one host's disk (or one mount): the processes' Worlds use it as
 // their dst.FS. It keeps its contents across the host's power losses,
 // losing only what its own rules say a power loss may lose (Crash), and
@@ -158,7 +151,7 @@ type TimelineReporter interface{ Timeline() []Period }
 // lasts).
 type Period struct {
 	What, Target, Fault string
-	Span
+	sim.Span
 }
 
 // What the runner reports about a network, from the network itself when

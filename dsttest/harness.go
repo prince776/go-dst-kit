@@ -14,6 +14,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Corruption is device.Corruption: what a silent corruption did (the
@@ -63,11 +64,11 @@ type hooks struct {
 // hostState is the system: its hosts and the links between them.
 type hostState struct {
 	machines   []*Host
-	spared     map[string]bool             // NeverCrash machines, by name (for their disks)
-	svcDown    map[string]bool             // services in an outage
-	ioLossRand *rand.Rand                  // restartAfterPowerLoss's downtimes
-	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
-	cutOwners  map[[2]string]int           // how many hold each cut link (a fault's cut, the test's Partition): it heals when the last lets go
+	spared     map[string]bool          // NeverCrash machines, by name (for their disks)
+	svcDown    map[string]bool          // services in an outage
+	ioLossRand *rand.Rand               // restartAfterPowerLoss's downtimes
+	cuts       map[[2]string][]sim.Span // every block the runner made, to its heal (the timeline's Cut entries)
+	cutOwners  map[[2]string]int        // how many hold each cut link (a fault's cut, the test's Partition): it heals when the last lets go
 }
 
 // faultState is the run's faults and what they did.
@@ -336,9 +337,9 @@ func (h *Harness) block(from, to string) {
 	h.cutOwners[k]++
 	if c := h.cuts[k]; len(c) == 0 || !c[len(c)-1].Open {
 		if h.cuts == nil {
-			h.cuts = map[[2]string][]device.Span{}
+			h.cuts = map[[2]string][]sim.Span{}
 		}
-		h.cuts[k] = append(c, device.Span{From: h.sim.S.Now(), Open: true})
+		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
 	h.sim.Net.Block(from, to)
 }
@@ -354,9 +355,73 @@ func (h *Harness) Heal() {
 	h.sim.Net.Heal()
 }
 
-// Interval is a stretch of a run in true time, as h.World().Now() reads
-// it. To is zero while it lasts.
+// Interval is a stretch of a run in true time, as Harness.Now reads it.
+// To is zero while it lasts.
 type Interval struct{ From, To time.Time }
+
+// Intervals are timeline intervals (Timeline.Intervals, Quiet), in true
+// time.
+type Intervals []Interval
+
+// Covered is how much of [from, to] the intervals cover, overlaps counted
+// once; one still lasting covers up to to. from and to are true times
+// (Harness.Now): a host World's clock is skewed by its offset and rate,
+// and would window the timeline wrongly ([intervals-covered]).
+func (iv Intervals) Covered(from, to time.Time) time.Duration {
+	type span struct{ a, b time.Time }
+	var spans []span
+	for _, i := range iv {
+		a, b := i.From, i.To
+		if b.IsZero() || b.After(to) {
+			b = to
+		}
+		if a.Before(from) {
+			a = from
+		}
+		if b.After(a) {
+			spans = append(spans, span{a, b})
+		}
+	}
+	slices.SortFunc(spans, func(x, y span) int { return x.a.Compare(y.a) })
+	var total time.Duration
+	var end time.Time
+	for _, s := range spans {
+		if s.a.Before(end) {
+			s.a = end
+		}
+		if s.b.After(s.a) {
+			total += s.b.Sub(s.a)
+			end = s.b
+		}
+	}
+	return total
+}
+
+// Overlaps reports whether any interval meets [from, to] (one still
+// lasting reaches past to). from and to are true times (Harness.Now).
+func (iv Intervals) Overlaps(from, to time.Time) bool {
+	for _, i := range iv {
+		if !i.From.After(to) && (i.To.IsZero() || !i.To.Before(from)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Now is the run's true time, the clock the timeline is in: a check that
+// windows the timeline (Intervals.Covered, Overlaps, Timeline.Quiet)
+// takes its times from here, never from a host's World, whose clock is
+// skewed by its offset and rate. It is not a World operation.
+func (h *Harness) Now() time.Time { return h.start().Add(h.sim.S.Now()) }
+
+// start is the run's start in true time (the test machine's clock reads
+// it at time zero).
+func (h *Harness) start() time.Time {
+	if h.settings.Start.IsZero() {
+		return simworld.Epoch
+	}
+	return h.settings.Start
+}
 
 // LinkInfo is device.LinkInfo: how a link behaves in this run.
 type LinkInfo = device.LinkInfo
@@ -373,9 +438,9 @@ func (h *Harness) Link(from, to string) LinkInfo {
 
 // intervals converts the scheduler's spans (true durations) to times on
 // the test machine's clock, which is true time.
-func (h *Harness) intervals(ss []device.Span) []Interval {
-	base := h.World().Now().Add(-h.sim.S.Now()) // true time zero
-	out := make([]Interval, len(ss))
+func (h *Harness) intervals(ss []sim.Span) Intervals {
+	base := h.start() // true time zero
+	out := make(Intervals, len(ss))
 	for i, sp := range ss {
 		out[i].From = base.Add(sp.From)
 		if !sp.Open {

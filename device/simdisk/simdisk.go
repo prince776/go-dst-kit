@@ -306,10 +306,10 @@ type FS struct {
 	temps    int // names MkdirTemp and CreateTemp have tried
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
-	stallWake  *dst.Cond     // operations waiting out a stall (endStall wakes them)
-	stalls     []device.Span // each stall, merged with the ones it overlaps
-	fulls      []device.Span // each time it was full (Fill to StopFaults)
-	slow       bool          // faults.DiskSlow(): fsync slower all run
+	stallWake  *dst.Cond  // operations waiting out a stall (endStall wakes them)
+	stalls     []sim.Span // each stall, merged with the ones it overlaps
+	fulls      []sim.Span // each time it was full (Fill to StopFaults)
+	slow       bool       // faults.DiskSlow(): fsync slower all run
 	// open: the handles opened and not closed, since the last crash.
 	open map[*file]struct{}
 }
@@ -574,7 +574,7 @@ func (f *FS) Fill() bool {
 	if f.full {
 		return false
 	}
-	f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
+	f.fulls = append(f.fulls, sim.Span{From: f.env.Now(), Open: true})
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk %s is full (%d bytes)", f.name, f.capacity)
 	return true
@@ -665,7 +665,7 @@ func (f *FS) Stall(d time.Duration) bool {
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To >= now {
 		f.stalls[n-1].To = max(f.stalls[n-1].To, now+d)
 	} else {
-		f.stalls = append(f.stalls, device.Span{From: now, To: now + d})
+		f.stalls = append(f.stalls, sim.Span{From: now, To: now + d})
 	}
 	f.stallUntil = now + d
 	f.env.Logf("disk %s stalls for %v", f.name, d)
@@ -679,7 +679,7 @@ func (f *FS) Stall(d time.Duration) bool {
 func (f *FS) Timeline() []device.Period {
 	var out []device.Period
 	if f.slow {
-		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow().Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow().Name(), Span: sim.Span{Open: true}})
 	}
 	for _, sp := range f.stalls {
 		if sp.To > f.env.Now() {

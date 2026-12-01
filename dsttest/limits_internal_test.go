@@ -89,7 +89,7 @@ func TestQuietIsComplement(t *testing.T) {
 }
 
 // bruteQuiet reads tl a millisecond at a time.
-func bruteQuiet(tl Timeline, hosts []string, end int, at func(int) time.Time) []Interval {
+func bruteQuiet(tl Timeline, hosts []string, end int, at func(int) time.Time) Intervals {
 	in := func(h string) bool {
 		for _, x := range hosts {
 			if x == h {

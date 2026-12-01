@@ -2,13 +2,15 @@ package dsttest
 
 import (
 	"errors"
-	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"path"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/sim"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/fault"
@@ -472,7 +474,7 @@ func (s svcT) PowerOff() bool {
 		s.h.svcSpans = map[string][]svcSpan{}
 	}
 	c, _ := s.h.inject.Cause()
-	s.h.svcSpans[s.name] = append(s.h.svcSpans[s.name], svcSpan{device.Span{From: s.h.sim.S.Now(), Open: true}, c})
+	s.h.svcSpans[s.name] = append(s.h.svcSpans[s.name], svcSpan{sim.Span{From: s.h.sim.S.Now(), Open: true}, c})
 	s.h.Logf("inject: outage of %s", s.name)
 	s.h.points.SetDown(s.name, true)
 	return true

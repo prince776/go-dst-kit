@@ -65,6 +65,19 @@ state the run uses must be created inside it.
   runs over), `m.Faulted("host.slow")` and `h.Link(from, to)` (the link's
   added latency, loss and UDP block for this run). The timeline records
   what happened, whoever caused it.
+- The timeline is in true time. A check that windows it takes its times
+  from `h.Now()`, never from a host's `w.Now()` (each host's clock has its
+  own offset and rate). `Intervals.Covered(from, to)` is how long the
+  intervals cover of a window, overlaps counted once (a bound that allows
+  for the time a host was paused or its disk stalled), and
+  `Intervals.Overlaps(from, to)` whether any meets it:
+
+  ```go
+  start := h.Now()
+  // ... the operation ...
+  held := m.Timeline().Of(dsttest.Paused, dsttest.Stalled).Intervals().Covered(start, h.Now())
+  if h.Now().Sub(start)-held > bound { ... }
+  ```
 
 ## Phases
 
