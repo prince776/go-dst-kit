@@ -36,7 +36,10 @@ type Op[T any] struct {
 func OnRecv[T any](c Chan[T], fn func(v T, ok bool)) Op[T] { return Op[T]{c: c, recv: fn} }
 
 // OnSend is `case c <- v: fn()`. fn may be nil.
-func OnSend[T any](c Chan[T], v T, fn func()) Op[T] { return Op[T]{c: c, send: true, v: v, sent: fn} }
+func OnSend[T any](c Chan[T], v T, fn func()) Op[T] {
+	c.sendable("send on")
+	return Op[T]{c: c, send: true, v: v, sent: fn}
+}
 
 // OnDone is `case <-ctx.Done(): fn()`. fn may be nil.
 func OnDone(ctx context.Context, fn func()) Op[struct{}] {

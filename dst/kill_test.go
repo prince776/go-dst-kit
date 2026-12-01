@@ -130,7 +130,10 @@ func blockOutsideWorld(c chan struct{}) { <-c }
 // with deferred World operations and recovers) take different scheduling
 // steps than when the end-of-run unwind was a panic. The want hash was
 // main 95c7e6a's, before the change; re-pinned at stage 2, whose hosts
-// have a devices machine (an ID of its own, crashed with its host).
+// have a devices machine (an ID of its own, crashed with its host); and
+// re-pinned at fix/core, where a dead incarnation's timers no longer fire
+// or enter the fingerprint ([dead-runs-nothing]): every seed's step
+// count is what it was (checked by diffing them), only the hash moved.
 func TestKillInRunUnchanged(t *testing.T) {
 	h := fnv.New64a()
 	for seed := uint64(1); seed <= 30; seed++ {
@@ -177,7 +180,7 @@ func TestKillInRunUnchanged(t *testing.T) {
 		}
 		fmt.Fprintf(h, "%d %x %d\n", seed, res.Fingerprint, res.Steps)
 	}
-	const want uint64 = 0xf290bc1c5513f2e5
+	const want uint64 = 0xaa64f3ef9390523e
 	if got := h.Sum64(); got != want {
 		t.Fatalf("fingerprints hash %#x, want %#x", got, want)
 	}

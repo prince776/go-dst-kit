@@ -407,7 +407,10 @@ func (m *Machine) Crash() {
 	m.down = true
 	s := m.sim.S
 	var self *sched.Machine
-	cur := s.Current()
+	var cur *sched.Task
+	if s.InTask() { // else a callback between steps (a timer of the runner's)
+		cur = s.Current()
+	}
 	for _, sm := range append([]*sched.Machine{m.Dev}, m.procMachines()...) {
 		if cur != nil && cur.Machine == sm && !cur.Done() {
 			self = sm

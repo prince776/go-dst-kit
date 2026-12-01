@@ -25,7 +25,10 @@ import (
 // Verified:
 //   - [pools-dont-cross-seeds] An object Put in one simulation is never
 //     returned by Get in another, nor on another machine, nor on the same
-//     machine after it crashed. In the real World, Put then Get can
+//     machine after it crashed; from a goroutine or from a callback the
+//     scheduler runs between steps (a timer), which uses its machine's
+//     pool (the simulation's own for its own callbacks), never the
+//     process-wide one. In the real World, Put then Get can
 //     return the same object.
 //   - [pools-reuse] Inside a simulation, Get returns an object Put
 //     earlier on the same machine on some seeds and New's on others, and
@@ -38,8 +41,22 @@ type Pool struct {
 	p sync.Pool
 }
 
-// simulated reports whether the calling goroutine is a simulated one.
-func simulated() bool { return sched.Active() && sched.CurrentTask() != nil }
+// simPlace is where a simulated caller's pool lives: its scheduler and
+// machine (a goroutine's, or for a callback the loop runs between steps,
+// the machine that set it, nil for the simulation's own); ok false
+// outside every simulation, where the process-wide sync.Pool serves.
+func simPlace() (s *sched.Scheduler, m *sched.Machine, ok bool) {
+	if !sched.Active() {
+		return nil, nil, false
+	}
+	if t := sched.CurrentTask(); t != nil {
+		return t.Sched(), t.Machine, true
+	}
+	if s := sched.CurrentLoop(); s != nil {
+		return s, s.CallbackMachine(), true
+	}
+	return nil, nil, false
+}
 
 // simPool is one Pool's objects on one machine incarnation.
 type simPool struct{ items []any }
@@ -57,8 +74,7 @@ type poolRandKey struct {
 
 // local is the calling task's machine's pool for p, and the stream its
 // choices draw from: one per machine incarnation, shared by its Pools.
-func (p *Pool) local(t *sched.Task) (*simPool, *rand.Rand) {
-	s, m := t.Sched(), t.Machine
+func (p *Pool) local(s *sched.Scheduler, m *sched.Machine) (*simPool, *rand.Rand) {
 	name, inc := "", 0
 	if m != nil {
 		name, inc = m.Name, m.Incarnation
@@ -70,8 +86,8 @@ func (p *Pool) local(t *sched.Task) (*simPool, *rand.Rand) {
 
 // Get is (*sync.Pool).Get.
 func (p *Pool) Get() any {
-	if simulated() {
-		sp, r := p.local(sched.CurrentTask())
+	if s, m, ok := simPlace(); ok {
+		sp, r := p.local(s, m)
 		if n := len(sp.items); n > 0 && r.IntN(4) != 0 {
 			i := r.IntN(n)
 			x := sp.items[i]
@@ -99,8 +115,8 @@ func (p *Pool) Put(x any) {
 	if x == nil {
 		return // as sync.Pool
 	}
-	if simulated() {
-		sp, r := p.local(sched.CurrentTask())
+	if s, m, ok := simPlace(); ok {
+		sp, r := p.local(s, m)
 		sp.items = append(sp.items, x)
 		if n := len(sp.items); n > 32 {
 			i := r.IntN(n)

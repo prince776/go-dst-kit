@@ -88,6 +88,9 @@
 //   - [call-latency-honours-ctx] Injected latency ends when the caller's
 //     context does: Call returns its error then, having run the operation
 //     unless the request was refused.
+//   - [call-done-ctx-never-runs] In a simulation, Call with a context
+//     already done doesn't run its operation and returns the context's
+//     error, whether or not the run has fault points.
 //   - [real-is-std] In the real World every primitive is its std
 //     counterpart plus at most one branch on a process-wide flag (is any
 //     simulation running?): no shadow state is read or written there, and
