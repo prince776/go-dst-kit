@@ -38,7 +38,8 @@ func firstError(w *dst.World, u time.Duration) error {
 				doneAtFirst = ctx.Err() != nil
 				return errB
 			}
-			dst.Done(ctx).Recv()
+			// bounded, so a context that never ends fails the check, not hangs
+			dst.Select2(w, dst.OnDone(ctx, nil), dst.OnRecv(w.After(50*u), nil))
 			return nil
 		})
 	}
