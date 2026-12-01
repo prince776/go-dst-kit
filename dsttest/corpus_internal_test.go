@@ -3,6 +3,8 @@ package dsttest
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -74,4 +76,16 @@ func TestCorpus(t *testing.T) {
 	check("fixed", false, true, false, "", "passes, but drifted")
 	check("refreshed", false, true, true, "", "")
 	check("after refresh", false, true, false, "", "passes, an exact replay")
+
+	// Saved by another Go release: a drift says so (replay is exact only on
+	// the same Go and kit), and an entry that says nothing is read as before.
+	for _, f := range files {
+		file := filepath.Join(corpusDir(opts, "TestX/sub"), f.Name())
+		data, err := os.ReadFile(file)
+		if err != nil || !strings.Contains(string(data), `"go": "`+runtime.Version()+`"`) {
+			t.Fatalf("%s doesn't record the Go release (%v):\n%s", f.Name(), err, data)
+		}
+		os.WriteFile(file, []byte(strings.Replace(string(data), `"go": "`+runtime.Version()+`"`, `"go": "go1.0"`, 1)), 0o644)
+	}
+	check("upgraded", true, false, false, "drifted: Go go1.0 -> "+runtime.Version()+" since it was saved", "")
 }

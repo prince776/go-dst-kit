@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +38,32 @@ type corpusEntry struct {
 	Saved       string   `json:"saved"` // the date it was saved or refreshed
 	Trace       string   `json:"trace"` // the run's trace then: the same trace now is an exact replay
 	Checkpoints []string `json:"checkpoints,omitempty"`
+	// Go and Kit are the Go release and go-dst-kit version that saved it:
+	// replay is exact only on the same ones (docs/compatibility.md), so a
+	// drift after an upgrade says which changed.
+	Go  string `json:"go,omitempty"`
+	Kit string `json:"kit,omitempty"`
+}
+
+// kitVersion is the go-dst-kit module's version in this binary: "(devel)"
+// in the kit's own tests or under a replace, "" if unknown.
+func kitVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	if bi.Main.Path == "github.com/prince776/go-dst-kit" {
+		return bi.Main.Version
+	}
+	for _, d := range bi.Deps {
+		if d.Path == "github.com/prince776/go-dst-kit" {
+			if d.Replace != nil {
+				return "(devel)"
+			}
+			return d.Version
+		}
+	}
+	return ""
 }
 
 // corpusDir is where test's entries live: testdata/dst/<test name>, a
@@ -81,7 +109,7 @@ func loadCorpus(dir string) (map[string]corpusEntry, error) {
 }
 
 func newEntry(r Result) corpusEntry {
-	e := corpusEntry{Path: r.Path.String(), Saved: time.Now().Format("2006-01-02"), Trace: fmt.Sprintf("%016x", r.Fingerprint)}
+	e := corpusEntry{Path: r.Path.String(), Saved: time.Now().Format("2006-01-02"), Trace: fmt.Sprintf("%016x", r.Fingerprint), Go: runtime.Version(), Kit: kitVersion()}
 	if r.Err != nil {
 		e.Kept = "failed: " + strings.SplitN(r.Err.Error(), "\n", 2)[0]
 	}
@@ -97,6 +125,19 @@ func writeEntry(file string, e corpusEntry) error {
 	}
 	data, _ := json.MarshalIndent(e, "", "  ")
 	return os.WriteFile(file, append(data, '\n'), 0o644)
+}
+
+// upgraded says what of Go and the kit differs from the entry's ("Go
+// go1.25.0 -> go1.26.1"), "" if neither (or the entry doesn't say).
+func upgraded(e corpusEntry) string {
+	var ch []string
+	if e.Go != "" && e.Go != runtime.Version() {
+		ch = append(ch, "Go "+e.Go+" -> "+runtime.Version())
+	}
+	if k := kitVersion(); e.Kit != "" && k != "" && e.Kit != k {
+		ch = append(ch, "go-dst-kit "+e.Kit+" -> "+k)
+	}
+	return strings.Join(ch, " and ")
 }
 
 // diverged is the first checkpoint step where r's run left the entry's,
@@ -136,6 +177,9 @@ func replayCorpus(t logger, test string, opts Options, setup func(h *Harness), s
 		how := "an exact replay"
 		if !exact {
 			how = "drifted: the code changed since it was saved " + e.Saved
+			if up := upgraded(e); up != "" {
+				how = "drifted: " + up + " since it was saved " + e.Saved + " (replay is exact only on the same ones), or the code changed"
+			}
 			if d := diverged(e, r, 1000); d != "" {
 				how += ", and the run left it " + d
 			}
