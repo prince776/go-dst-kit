@@ -82,7 +82,7 @@ func TestSwarmJoints(t *testing.T) {
 		want[key] = p
 	}
 	byCount, kind := oldGray()
-	mix := AllFaults.Enable("host.crash", "host.mass-restart").Off("host.power-loss")
+	mix := DefaultFaults().Enable("host.crash", "host.mass-restart").Off("host.power-loss")
 	lat := fault.Enable("host.crash", "points.latency")
 	for seed := uint64(1); seed <= n; seed++ {
 		for i, m := range []fault.Mix{mix, lat} {

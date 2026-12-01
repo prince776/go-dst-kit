@@ -45,7 +45,7 @@ type HostOption func(*Host)
 // inject no errors and never lose power inside an I/O call. It can still
 // be partitioned and paused, and the test can still crash it with
 // m.Crash.
-var NeverCrash HostOption = func(m *Host) { m.neverCrash = true }
+func NeverCrash() HostOption { return func(m *Host) { m.neverCrash = true } }
 
 // Labels labels the machine's host (fault.Labeled picks hosts by label:
 // "role": "leader-candidate").

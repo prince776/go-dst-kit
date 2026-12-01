@@ -38,7 +38,7 @@ a law in the package that implements it, with a test.
   context deadlines and connection deadlines all follow that clock;
   network latency and disk speed are in true time. Invariants, and the
   test machine, use true time.
-- Wall-clock steps are opt-in faults (neither is in `AllFaults`):
+- Wall-clock steps are opt-in faults (neither is in `DefaultFaults()`):
   `clock.step` steps a running host's wall clock, forward or back (an
   NTP step), and `clock.boot-step` steps it as the host boots, mostly
   forward, before its code runs (NTP's first sync, a VM restored from a
@@ -186,7 +186,7 @@ a law in the package that implements it, with a test.
   and which machine a crash takes, not the other classes' picks: pauses
   (and slow machines' stalls) pick among the machines that are up, so a
   mass restart changes which machine a pause takes, as ordinary crashes
-  already do. It isn't in `AllFaults`. A machine already down when its turn comes counts as taken.
+  already do. It isn't in `DefaultFaults()`. A machine already down when its turn comes counts as taken.
 - A machine can also lose power inside an I/O call (below). During the
   fault phase it is restarted after a downtime drawn like a crash's, as
   a supervisor would; it used to stay down until the phase ended.
@@ -250,7 +250,7 @@ journaling filesystems allow, chosen by the seed:
   own. A crash or kill reaches every disk. A rename or link between disks
   fails with EXDEV, and removing or renaming a mount point with EBUSY, as
   on Linux.
-- With gray failure on (`faults.Gray`), half the seeds have **stalling
+- With gray failure on (`faults.Gray()`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
   seeds) has a disk that now and then stops answering, every quarter to
   whole fault phase on average, for up to the fault phase (at most 30s;
@@ -321,7 +321,7 @@ process, but acknowledged data must stay durable and nothing
 unacknowledged may appear half-written. Startup steps that hit the disk
 should retry: the errors pass.
 
-**Silent corruption** (`disk.corrupt`, not in `AllFaults`): now and
+**Silent corruption** (`disk.corrupt`, not in `DefaultFaults()`): now and
 then during the fault phase (every quarter to whole fault phase on
 average, per seed), a crashable machine's disk corrupts one file with
 no error. Either a byte flips (bit rot) or one page takes another page's
@@ -363,13 +363,13 @@ connected socket that sends to and receives from one peer):
 - Each datagram arrives whole or not at all, after its own latency, so
   datagrams reorder. With network faults on, a seed loses up to 20% of
   them and duplicates up to 5%.
-- With gray failure on (`faults.Gray`), datagrams take their link's
+- With gray failure on (`faults.Gray()`), datagrams take their link's
   behaviour: a slow link delays them, a lossy link loses them (UDP has no
   retransmission, so a loss is a loss), and in a quarter of the seeds up
   to 30% of links **block UDP** while TCP on them still flows (a firewall
   or security group). Losses and blocks stop in the recovery phase; slow
   links stay slow.
-- About a third of the runs are **mild** (`faults.GrayMild`, a
+- About a third of the runs are **mild** (`faults.GrayMild()`, a
   `fault.Group` with `Subset`): of the gray kinds on in the run (slow
   links, lossy links, resets at heal, slow hosts, slow disks, UDP
   blocks), only one or two stay on. That makes runs with survivable gray
@@ -436,9 +436,9 @@ call starts means the request is never sent.
 ## Faults (`fault`, `faults`)
 
 - A test enables faults by name in a `fault.Mix` (`Options.Faults`):
-  `fault.Enable("host.crash", "link.cut").Enable(faults.Gray...)`. A name
+  `fault.Enable("host.crash", "link.cut").Enable(faults.Gray()...)`. A name
   enables its family ("disk.errors" is every `disk.errors.*`).
-  `Options.Faults` defaults to none; `dsttest.AllFaults` is a broad Mix
+  `Options.Faults` defaults to none; `dsttest.DefaultFaults()` is a broad Mix
   to start from. The faults it leaves out (opt-ins) are
   `process.kill`, `process.terminate`, `process.pause`, `host.crash`,
   `host.mass-restart`, `host.lose`, `disk.corrupt`, `clock.step`,
@@ -462,7 +462,7 @@ call starts means the request is never sent.
   another on the same targets) and `Either` (one schedule, each turn one
   of two parts by a per-run share, as `host.crash` does).
   `fault.Group(...).Subset` correlates on/off draws across faults, as
-  `faults.GrayMild` does.
+  `faults.GrayMild()` does.
 - **The swarm.** Each enabled fault is off in a share of runs (a third
   by default, `OffShare`). Its settings are drawn per run from its own
   stream ("fault/NAME"), so enabling one more fault moves no other

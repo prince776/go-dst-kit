@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// Fault is what a fault point decided for one call.
-type Fault int
+// Decision is what a fault point decided for one call.
+type Decision int
 
 const (
 	// None: proceed normally.
-	None Fault = iota
+	None Decision = iota
 	// Fail: the operation must not happen, and the caller sees an error
 	// (an unavailable service, a rejected request).
 	Fail
@@ -21,7 +21,7 @@ const (
 	FailAfter
 )
 
-func (f Fault) String() string {
+func (f Decision) String() string {
 	switch f {
 	case Fail:
 		return "Fail"
@@ -63,7 +63,7 @@ var ErrInjected = errors.New("dst: injected fault")
 //		}
 //		return nil
 //	}
-func Inject(w *World, name string) Fault {
+func Inject(w *World, name string) Decision {
 	f, lat := decide(w, name)
 	if lat > 0 {
 		w.Sleep(lat)
@@ -72,12 +72,12 @@ func Inject(w *World, name string) Fault {
 }
 
 // decide asks the runner for one call's decision and latency.
-func decide(w *World, name string) (Fault, time.Duration) {
+func decide(w *World, name string) (Decision, time.Duration) {
 	if w.s == nil || w.s.Points == nil {
 		return None, 0
 	}
 	k, lat := w.s.Points.Inject(name)
-	return Fault(k), lat
+	return Decision(k), lat
 }
 
 // Errors are what a fault point's caller sees, as the real client would

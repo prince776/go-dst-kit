@@ -760,7 +760,7 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 // starting in the fault phase. Fails otherwise, or if no seed stalled a
 // disk (vacuous).
 func TestTimelineDiskStalls(t *testing.T) {
-	o := dsttest.Options{Faults: fault.Enable(faults.Gray...), FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{Faults: fault.Enable(faults.Gray()...), FaultPhase: 20 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	stalledSeeds := 0
 	for seed := uint64(1); seed <= 40; seed++ {
 		var stalls []dsttest.Interval

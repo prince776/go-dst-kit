@@ -15,7 +15,7 @@ import (
 // gray failure (slow machines, links, disks), with machines that write and
 // sync files so the disk faults have something to act on.
 func everyFault() (dsttest.Options, func(h *dsttest.Harness)) {
-	f := dsttest.AllFaults.Enable("process.kill", "host.lose", "disk.corrupt")
+	f := dsttest.DefaultFaults().Enable("process.kill", "host.lose", "disk.corrupt")
 	o := dsttest.Options{Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
 		h.OnLoss(func(*dsttest.Host) bool { return true }, func(*dsttest.Host) {})

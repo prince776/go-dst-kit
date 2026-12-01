@@ -149,7 +149,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 func opts() dsttest.Options {
 	return dsttest.Options{
 		Seeds:      300,
-		Faults:     dsttest.AllFaults,
+		Faults:     dsttest.DefaultFaults(),
 		FaultPhase: 5 * time.Second,
 		// A worker leaves leaveAfter (up to 3s) after its process starts,
 		// so one restarted late in the fault phase leaves up to 3s into the

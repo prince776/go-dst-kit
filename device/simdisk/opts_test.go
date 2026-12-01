@@ -35,10 +35,10 @@ func (o testOpts) disk() simdisk.Options {
 // rates are o's per-call faults and their rates.
 func (o testOpts) rates() map[*fault.CallFault]float64 {
 	return map[*fault.CallFault]float64{
-		faults.DiskTorn: o.TornWriteProb, faults.DiskPowerLossInIO: o.IOCrashProb, faults.DiskHoles: o.HoleProb,
-		faults.DiskErrorsFsync: o.SyncErrProb, faults.DiskErrorsWrite: o.WriteErrProb, faults.DiskErrorsRead: o.ReadErrProb,
-		faults.DiskErrorsMeta: o.MetaErrProb, faults.DiskErrorsNoSpace: o.MetaNoSpaceProb,
-		faults.DiskErrorsDirFsync: o.DirSyncErrProb, faults.DiskErrorsClose: o.CloseErrProb,
+		faults.DiskTorn(): o.TornWriteProb, faults.DiskPowerLossInIO(): o.IOCrashProb, faults.DiskHoles(): o.HoleProb,
+		faults.DiskErrorsFsync(): o.SyncErrProb, faults.DiskErrorsWrite(): o.WriteErrProb, faults.DiskErrorsRead(): o.ReadErrProb,
+		faults.DiskErrorsMeta(): o.MetaErrProb, faults.DiskErrorsNoSpace(): o.MetaNoSpaceProb,
+		faults.DiskErrorsDirFsync(): o.DirSyncErrProb, faults.DiskErrorsClose(): o.CloseErrProb,
 	}
 }
 
@@ -62,7 +62,7 @@ func mix(opts ...testOpts) fault.Mix {
 		m = m.Enable(c.Name()).Set(c.Name(), fault.Chance(rate[c], rate[c]), fault.OffShare(0))
 	}
 	if dirs {
-		m = m.Enable(faults.DiskDirsUnordered.Name()).Set(faults.DiskDirsUnordered.Name(), fault.Chance(1, 1), fault.OffShare(0))
+		m = m.Enable(faults.DiskDirsUnordered().Name()).Set(faults.DiskDirsUnordered().Name(), fault.Chance(1, 1), fault.OffShare(0))
 	}
 	return m
 }

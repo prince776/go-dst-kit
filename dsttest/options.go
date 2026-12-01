@@ -29,7 +29,7 @@ type Options struct {
 	// Faults are the faults the runner injects (default none): built-in
 	// ones (package faults) a Mix enables by name, and the test's own
 	// (Mix.With). Each fault is off in some seeds, its settings drawn per
-	// seed from its declared ranges (swarm testing). AllFaults is a Mix to
+	// seed from its declared ranges (swarm testing). DefaultFaults() is a Mix to
 	// start from.
 	Faults fault.Mix
 	// FaultPhase is how long faults are injected, in simulated time

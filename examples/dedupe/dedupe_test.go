@@ -81,7 +81,7 @@ func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:      200,
-	Faults:     dsttest.AllFaults,
+	Faults:     dsttest.DefaultFaults(),
 	FaultPhase: 5 * time.Second,
 	// Retries back off up to ~2s, and on a slow network an attempt can
 	// time out even without faults: give the workload room to finish.

@@ -182,8 +182,8 @@ func For(r *rand.Rand, lo, hi time.Duration, do func()) Undo {
 	return Undo{After: logUniform(r, lo, hi), Do: do}
 }
 
-// Span is a duration drawn uniformly in [lo, hi) (lo may be negative).
-func Span(r *rand.Rand, lo, hi time.Duration) time.Duration {
+// Uniform is a duration drawn uniformly in [lo, hi) (lo may be negative).
+func Uniform(r *rand.Rand, lo, hi time.Duration) time.Duration {
 	if hi <= lo {
 		return lo
 	}

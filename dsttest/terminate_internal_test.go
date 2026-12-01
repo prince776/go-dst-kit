@@ -26,7 +26,7 @@ func TestTerminateExits(t *testing.T) {
 	const grace, downtime, drain = 300 * time.Millisecond, 200 * time.Millisecond, 100 * time.Millisecond
 	mix := fault.Enable("process.terminate").Set("process.terminate", fault.OffShare(0),
 		fault.Every(700*time.Millisecond, 700*time.Millisecond),
-		fault.Size(grace, grace).PerEvent(fault.Fixed), fault.Lasting(downtime, downtime).PerEvent(fault.Fixed))
+		fault.Size(grace, grace).PerEvent(fault.Fixed()), fault.Lasting(downtime, downtime).PerEvent(fault.Fixed()))
 	type obs struct{ signaled []time.Duration }
 	seen := map[string]int{}
 	for seed := uint64(1); seed <= 10; seed++ {
@@ -126,7 +126,7 @@ func TestTerminateExits(t *testing.T) {
 func TestTerminateCountsAsDown(t *testing.T) {
 	mix := fault.Enable("process.terminate").Set("process.terminate", fault.OffShare(0),
 		fault.Every(100*time.Millisecond, 100*time.Millisecond),
-		fault.Size(300*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Fixed)).Limit(fault.MaxDown(1))
+		fault.Size(300*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Fixed())).Limit(fault.MaxDown(1))
 	total := 0
 	for seed := uint64(1); seed <= 10; seed++ {
 		type span struct{ from, to time.Duration }
@@ -181,7 +181,7 @@ func TestTerminateCountsAsDown(t *testing.T) {
 func TestTerminateEndsWithPhase(t *testing.T) {
 	mix := fault.Enable("process.terminate").Set("process.terminate", fault.OffShare(0),
 		fault.Once(2950*time.Millisecond, 2951*time.Millisecond),
-		fault.Size(300*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Fixed))
+		fault.Size(300*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Fixed()))
 	var h0 *Harness
 	res := runSeed(1, Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}}, func(h *Harness) {
 		h0 = h

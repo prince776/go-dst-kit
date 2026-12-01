@@ -31,7 +31,7 @@ func harness(bugs consumer.Bugs) func(h *dsttest.Harness) {
 				return
 			}
 			b.Serve(ln)
-		}, dsttest.NeverCrash)
+		}, dsttest.NeverCrash())
 		h.Host("worker", func(w *dst.World) {
 			consumer.NewWorker(w, "broker:1", bugs).Start()
 		})

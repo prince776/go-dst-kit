@@ -70,7 +70,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 func opts() dsttest.Options {
 	return dsttest.Options{
 		Seeds:         300,
-		Faults:        dsttest.AllFaults,
+		Faults:        dsttest.DefaultFaults(),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 	}
@@ -121,7 +121,7 @@ func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 		o := opts()
 		o.Seeds, o.DeterminismChecks = 100, -1
 		all := o.Faults
-		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in AllFaults
+		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in DefaultFaults()
 		rep := dsttest.Sweep(o, harness(bugs))                                // (its coverage expectations go unmet: no points)
 		if len(rep.Failed) > 0 {
 			t.Errorf("%s caught without fault points or latency: %v", name, rep.Failed[0].Err)

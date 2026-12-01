@@ -38,7 +38,7 @@ func TestTimelineIsFaithful(t *testing.T) {
 			}}
 		}, fault.OffShare(0))
 	plain := alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "host.lose").With(later)
-	opts := Options{Faults: plain.Enable(faults.Gray...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
+	opts := Options{Faults: plain.Enable(faults.Gray()...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
 	var downs, pauses, oneWay, lost, own int
 	named := map[string]int{}
 	for seed := uint64(1); seed <= 60; seed++ {

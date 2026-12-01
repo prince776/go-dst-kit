@@ -128,7 +128,7 @@ func TestEitherSpread(t *testing.T) {
 	}
 	lo, hi := time.Millisecond, time.Second
 	e := on(fault.Either("e", fault.Every(time.Second, time.Second), fault.Level(0.5, 0.5), part(0), part(1),
-		fault.Size(lo, hi).PerEvent(fault.UpTo)))
+		fault.Size(lo, hi).PerEvent(fault.UpTo())))
 	inj := e.ForRun(settings(5), fault.Run{})
 	run := inj.(fault.SettingsReporter).Settings().Size
 	r := rand.New(rand.NewPCG(9, 9))
@@ -147,7 +147,7 @@ func TestEitherSpread(t *testing.T) {
 			distinct[s] = true
 		}
 		if len(distinct) < 10 {
-			t.Fatalf("part %d: %d distinct sizes in %d injections: UpTo's spread lost (run's value %v)", i, len(distinct), len(ss), run)
+			t.Fatalf("part %d: %d distinct sizes in %d injections: UpTo()'s spread lost (run's value %v)", i, len(distinct), len(ss), run)
 		}
 	}
 }

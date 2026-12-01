@@ -24,7 +24,7 @@ type Host interface {
 	Up() bool     // powered and not lost
 	Paused() bool // frozen
 	Lost() bool   // gone for good
-	// Spared is a host faults never take down (dsttest.NeverCrash): its
+	// Spared is a host faults never take down (dsttest.NeverCrash()): its
 	// PowerOff, Kill and Lose are refused.
 	Spared() bool
 	// Losable is whether the test lets it be lost now (Harness.OnLoss).

@@ -84,7 +84,7 @@ func TestPanicFailStop(t *testing.T) {
 	}{
 		{"rejected", "nil map", failStop, nil},
 		{"no OnPanic", "disk died", nil, nil},
-		{"NeverCrash", "disk died", failStop, []dsttest.HostOption{dsttest.NeverCrash}},
+		{"NeverCrash", "disk died", failStop, []dsttest.HostOption{dsttest.NeverCrash()}},
 	} {
 		var p panicky
 		rep := dsttest.Sweep(opts, func(h *dsttest.Harness) { p = panicky{}; p.setup(h, c.msg, c.isFailStop, c.opts...) })

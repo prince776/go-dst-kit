@@ -4,7 +4,7 @@
 // Their names are the dotted families a test enables (fault.Enable):
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
-//	process.kill process.terminate                            (process.terminate: not in dsttest.AllFaults)
+//	process.kill process.terminate                            (process.terminate: not in dsttest.DefaultFaults())
 //	host.crash (process.kill or host.power-loss, mixed per run: one schedule)
 //	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
@@ -14,7 +14,7 @@
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
-//	clock.step clock.boot-step                                (not in dsttest.AllFaults)
+//	clock.step clock.boot-step                                (not in dsttest.DefaultFaults())
 //	points.latency                                            (fault points' latency alone)
 //
 // A device honours the per-call and property faults it asks about
@@ -44,7 +44,9 @@ import (
 
 // HostPowerLoss powers a host off (its disk loses what it hadn't made
 // durable) and back on after a downtime.
-var HostPowerLoss = fault.Scheduled("host.power-loss", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+func HostPowerLoss() *fault.ScheduledFault { return hostPowerLoss }
+
+var hostPowerLoss *fault.ScheduledFault = fault.Scheduled("host.power-loss", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyHost().Where(func(h fault.Host) bool { return !h.Spared() }),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		if !h.PowerOff() {
@@ -56,7 +58,9 @@ var HostPowerLoss = fault.Scheduled("host.power-loss", fault.Every(500*time.Mill
 // ProcessKill kills a process (kill -9, a panic, the OOM killer): the
 // host stays up, so its disk keeps everything written; it restarts after
 // a downtime.
-var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+func ProcessKill() *fault.ScheduledFault { return processKill }
+
+var processKill *fault.ScheduledFault = fault.Scheduled("process.kill", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyProcess().Where(func(p fault.Process) bool { return !p.Host().Spared() }),
 	func(p fault.Process, inj *fault.Injection) fault.Undo {
 		if !p.Kill() {
@@ -70,8 +74,10 @@ var ProcessKill = fault.Scheduled("process.kill", fault.Every(500*time.Milliseco
 // then a grace period fixed for the run, after which the process is
 // killed unless it has exited (every goroutine returned); it restarts a
 // downtime after the grace period ends. A process with no SIGTERM
-// registration dies at once, as a Go process does (not in AllFaults).
-var ProcessTerminate = fault.Scheduled("process.terminate", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+// registration dies at once, as a Go process does (not in DefaultFaults()).
+func ProcessTerminate() *fault.ScheduledFault { return processTerminate }
+
+var processTerminate *fault.ScheduledFault = fault.Scheduled("process.terminate", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyProcess().Where(func(p fault.Process) bool { return !p.Host().Spared() }),
 	func(p fault.Process, inj *fault.Injection) fault.Undo {
 		grace := inj.Size()
@@ -79,7 +85,7 @@ var ProcessTerminate = fault.Scheduled("process.terminate", fault.Every(500*time
 			return fault.Undo{}
 		}
 		return fault.Undo{After: grace, Next: func() fault.Undo { return inj.For(p.Restart) }}
-	}, fault.Size(100*time.Millisecond, 5*time.Second).PerEvent(fault.Fixed),
+	}, fault.Size(100*time.Millisecond, 5*time.Second).PerEvent(fault.Fixed()),
 	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // HostCrash takes a machine down, by a process kill or a power loss, mixed
@@ -89,12 +95,16 @@ var ProcessTerminate = fault.Scheduled("process.terminate", fault.Every(500*time
 // one Lasting. It is the union of process.kill and host.power-loss, for
 // a test that wants both kinds: enabling those two instead runs two
 // schedules, twice the machine-taking.
-var HostCrash = fault.Either("host.crash", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
-	fault.Level(0, 1).Ends(0.25), ProcessKill, HostPowerLoss,
+func HostCrash() fault.Fault { return hostCrash }
+
+var hostCrash fault.Fault = fault.Either("host.crash", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+	fault.Level(0, 1).Ends(0.25), processKill, hostPowerLoss,
 	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
 // HostPause freezes a host (a VM stall, a long GC pause) and thaws it.
-var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+func HostPause() *fault.ScheduledFault { return hostPause }
+
+var hostPause *fault.ScheduledFault = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyHost().Where(func(h fault.Host) bool { return !h.Paused() }),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		if !h.Freeze() {
@@ -105,8 +115,10 @@ var HostPause = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 
 
 // ProcessPause freezes one process alone (SIGSTOP, a long GC pause in it)
 // and thaws it; the other processes of its host carry on (not in
-// dsttest.AllFaults).
-var ProcessPause = fault.Scheduled("process.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
+// dsttest.DefaultFaults()).
+func ProcessPause() *fault.ScheduledFault { return processPause }
+
+var processPause *fault.ScheduledFault = fault.Scheduled("process.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyProcess(),
 	func(p fault.Process, inj *fault.Injection) fault.Undo {
 		if !p.Pause() {
@@ -117,7 +129,9 @@ var ProcessPause = fault.Scheduled("process.pause", fault.Every(500*time.Millise
 
 // HostLose loses a host for good, with its disk: only one the test's
 // OnLoss accepts at that moment.
-var HostLose = fault.Scheduled("host.lose", fault.Every(time.Second, 6*time.Second),
+func HostLose() *fault.ScheduledFault { return hostLose }
+
+var hostLose *fault.ScheduledFault = fault.Scheduled("host.lose", fault.Every(time.Second, 6*time.Second),
 	fault.AllHosts().Where(func(h fault.Host) bool { return !h.Lost() && !h.Spared() && h.Losable() }),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		h.Lose()
@@ -126,7 +140,9 @@ var HostLose = fault.Scheduled("host.lose", fault.Every(time.Second, 6*time.Seco
 
 // HostSlow makes some hosts slow, fixed for the run: each stalls for
 // short spells now and then, on its own rhythm (a starved CPU).
-var HostSlow fault.Fault = &rhythm[fault.Host]{
+func HostSlow() fault.Fault { return hostSlow }
+
+var hostSlow fault.Fault = &rhythm[fault.Host]{
 	name: "host.slow", every: [2]time.Duration{10 * time.Millisecond, 100 * time.Millisecond},
 	where: fault.AnyHost().Some(fault.Chance(0, 0.4)),
 	act: func(h fault.Host, d time.Duration) fault.Undo {
@@ -149,13 +165,15 @@ var HostSlow fault.Fault = &rhythm[fault.Host]{
 // run as host.crash's (a quarter of runs all kills, a quarter none, the
 // rest uniform); one that wouldn't
 // finish within the fault phase is skipped.
-var HostMassRestart fault.Fault = massRestart{massKills}
+func HostMassRestart() fault.Fault { return hostMassRestart }
+
+var hostMassRestart fault.Fault = massRestart{massKills}
 
 // ---- clocks ----
 
 // ClockStep steps a running host's wall clock, forward or back (an NTP
 // step): w.Now jumps, while timers, deadlines and w.Since and w.Until, on
-// the local clock, don't (not in dsttest.AllFaults). A bug that needs a
+// the local clock, don't (not in dsttest.DefaultFaults()). A bug that needs a
 // step between a write and a reboot (an expiry persisted as a wall time)
 // is ClockBootStep's.
 //
@@ -165,7 +183,9 @@ var HostMassRestart fault.Fault = massRestart{massKills}
 // measure with w.Since and w.Until. dstlint reports the comparisons it can
 // see, but not one made through an interface: give an app-level clock an
 // adapter whose monotonic half comes from w.Since (docs/fault-model.md).
-var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),
+func ClockStep() *fault.ScheduledFault { return clockStep }
+
+var clockStep *fault.ScheduledFault = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),
 	fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		d := inj.Size()
@@ -186,8 +206,10 @@ var ClockStep = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 
 // mostly forward, since a stopped or restored clock lags. Timers,
 // deadlines and w.Since don't move; w.Now does, and so does every wall
 // time the host compares with one it persisted before the crash (not in
-// dsttest.AllFaults).
-var ClockBootStep = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
+// dsttest.DefaultFaults()).
+func ClockBootStep() *fault.ScheduledFault { return clockBootStep }
+
+var clockBootStep *fault.ScheduledFault = fault.Scheduled("clock.boot-step", fault.AtBoot(), fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		d := inj.Size()
 		if inj.Rand().Float64() >= inj.Level() {
@@ -208,7 +230,9 @@ const (
 // LinkCut partitions the nodes: every link across a random split, both
 // ways, until it heals; in half the runs half the cuts are one way
 // (traffic flows from one side only).
-var LinkCut fault.Fault = cutFault{linkCutBoth}
+func LinkCut() fault.Fault { return linkCut }
+
+var linkCut fault.Fault = cutFault{linkCutBoth}
 
 // linkCutBoth is LinkCut's schedule, lengths and action; cutFault adds
 // the one-way cuts.
@@ -222,8 +246,10 @@ var linkCutBoth = fault.Scheduled("link.cut", fault.Every(500*time.Millisecond, 
 	}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 
 // LinkCutOneWay cuts one way only, every time, on a schedule of its own
-// (not in dsttest.AllFaults: LinkCut's one-way cuts are).
-var LinkCutOneWay = fault.Scheduled("link.cut-one-way", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.SplitOneWay(),
+// (not in dsttest.DefaultFaults(): LinkCut's one-way cuts are).
+func LinkCutOneWay() *fault.ScheduledFault { return linkCutOneWay }
+
+var linkCutOneWay *fault.ScheduledFault = fault.Scheduled("link.cut-one-way", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.SplitOneWay(),
 	func(l fault.Link, inj *fault.Injection) fault.Undo {
 		if !l.Cut() {
 			return fault.Undo{}
@@ -232,26 +258,52 @@ var LinkCutOneWay = fault.Scheduled("link.cut-one-way", fault.Every(500*time.Mil
 	}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 
 // Per-call faults a network asks about.
+// a connection reset, per segment written
+func LinkReset() *fault.CallFault { return linkReset }
+
+// a datagram lost
+func LinkUDPLoss() *fault.CallFault { return linkUDPLoss }
+
+// a datagram delivered twice
+func LinkUDPDup() *fault.CallFault { return linkUDPDup }
+
+// a connection across a partition reset at its heal
+func LinkHealReset() *fault.CallFault { return linkHealReset }
+
 var (
-	LinkReset     = fault.PerCall("link.reset", fault.Chance(0, 0.002))  // a connection reset, per segment written
-	LinkUDPLoss   = fault.PerCall("link.udp-loss", fault.Chance(0, 0.2)) // a datagram lost
-	LinkUDPDup    = fault.PerCall("link.udp-dup", fault.Chance(0, 0.05)) // a datagram delivered twice
-	LinkHealReset = fault.PerCall("link.heal-reset", fault.Chance(0, 1)) // a connection across a partition reset at its heal
+	linkReset     = fault.PerCall("link.reset", fault.Chance(0, 0.002))
+	linkUDPLoss   = fault.PerCall("link.udp-loss", fault.Chance(0, 0.2))
+	linkUDPDup    = fault.PerCall("link.udp-dup", fault.Chance(0, 0.05))
+	linkHealReset = fault.PerCall("link.heal-reset", fault.Chance(0, 1))
 )
 
 // Properties a network asks about, per link ("a>b") or once ("").
+// added latency
+func LinkSlow() *fault.PropertyFault { return linkSlow }
+
+// segment loss
+func LinkLossy() *fault.PropertyFault { return linkLossy }
+
+// every datagram dropped, TCP flows
+func LinkUDPBlock() *fault.PropertyFault { return linkUDPBlock }
+
+// the network's mean latency x20
+func LinkLatencySpike() *fault.PropertyFault { return linkLatencySpike }
+
 var (
-	LinkSlow         = fault.Property("link.slow", fault.Chance(0, 0.5), fault.Size(5*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Around(0.5, 1.5))) // added latency
-	LinkLossy        = fault.Property("link.lossy", fault.Chance(0, 0.5), fault.Level(0.01, 0.2))                                                               // segment loss
-	LinkUDPBlock     = fault.Property("link.udp-block", fault.Chance(0, 0.3), fault.OffShare(0.75))                                                             // every datagram dropped, TCP flows
-	LinkLatencySpike = fault.Property("link.latency-spike", fault.Chance(1, 1), fault.OffShare(0.75))                                                           // the network's mean latency x20
+	linkSlow         = fault.Property("link.slow", fault.Chance(0, 0.5), fault.Size(5*time.Millisecond, 300*time.Millisecond).PerEvent(fault.Around(0.5, 1.5)))
+	linkLossy        = fault.Property("link.lossy", fault.Chance(0, 0.5), fault.Level(0.01, 0.2))
+	linkUDPBlock     = fault.Property("link.udp-block", fault.Chance(0, 0.3), fault.OffShare(0.75))
+	linkLatencySpike = fault.Property("link.latency-spike", fault.Chance(1, 1), fault.OffShare(0.75))
 )
 
 // ---- disks ----
 
 // DiskFull fills a disk: it holds no more than it does now until the
 // faults stop.
-var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Second),
+func DiskFull() *fault.ScheduledFault { return diskFull }
+
+var diskFull *fault.ScheduledFault = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Second),
 	fault.Devices[device.Filler]("").Where(func(d fault.Device) bool {
 		f, ok := fault.As[interface{ Full() bool }](d.Value())
 		return !d.Host().Spared() && !(ok && f.Full())
@@ -268,7 +320,9 @@ var DiskFull = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Seco
 // 1x of the fault phase on average, on a disk of a host that is up or
 // down (data at rest: a crashed host's disk too, before its recovery
 // reads it).
-var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.Every(time.Second, time.Second),
+func DiskCorrupt() fault.Fault { return diskCorrupt }
+
+var diskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.Every(time.Second, time.Second),
 	fault.DevicesAtRest[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
 		cr, _ := fault.As[device.Corrupter](d.Value()) // the chooser's: one it found
@@ -285,7 +339,9 @@ var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.
 // rhythm: every 1/4 to 1x of the fault phase on average, each stall up to
 // the fault phase (at most 30s), log-uniformly from a tenth of that (at
 // most 100ms); a stall ends by the end of the phase.
-var DiskStall fault.Fault = &rhythm[fault.Device]{
+func DiskStall() fault.Fault { return diskStall }
+
+var diskStall fault.Fault = &rhythm[fault.Device]{
 	name: "disk.stall", phaseEvery: [2]float64{0.25, 1}, off: 0.5, allShare: 1.0 / 3,
 	where: fault.Devices[device.Staller]("").Some(fault.Chance(0, 1)),
 	act: func(d fault.Device, l time.Duration) fault.Undo {
@@ -298,31 +354,63 @@ var DiskStall fault.Fault = &rhythm[fault.Device]{
 }
 
 // Per-call faults a disk asks about.
-var (
-	DiskPowerLossInIO = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.AvoidsSpared()) // the runner restarts the machine (Settings.SelfCrashRestart)
-	DiskTorn          = fault.PerCall("disk.torn", fault.Chance(0, 1))                                       // the first lost write survives in part, per crash and file
-	DiskHoles         = fault.PerCall("disk.holes", fault.Chance(0, 1))                                      // a file written back out of order, per crash and file
+// the runner restarts the machine (Settings.SelfCrashRestart)
+func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 
-	DiskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
-	DiskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005), fault.AvoidsSpared())
-	DiskErrorsRead     = fault.PerCall("disk.errors.read", fault.Chance(0, 0.005), fault.AvoidsSpared())
-	DiskErrorsMeta     = fault.PerCall("disk.errors.meta", fault.Chance(0, 0.005), fault.AvoidsSpared())     // create, mkdir, link, rename, remove, stat, readdir: EIO
-	DiskErrorsNoSpace  = fault.PerCall("disk.errors.no-space", fault.Chance(0, 0.005), fault.AvoidsSpared()) // create, mkdir, link: ENOSPC with bytes free
-	DiskErrorsDirFsync = fault.PerCall("disk.errors.dir-fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
-	DiskErrorsClose    = fault.PerCall("disk.errors.close", fault.Chance(0, 0.005), fault.AvoidsSpared())
+// the first lost write survives in part, per crash and file
+func DiskTorn() *fault.CallFault { return diskTorn }
+
+// a file written back out of order, per crash and file
+func DiskHoles() *fault.CallFault { return diskHoles }
+
+func DiskErrorsFsync() *fault.CallFault { return diskErrorsFsync }
+
+func DiskErrorsWrite() *fault.CallFault { return diskErrorsWrite }
+
+func DiskErrorsRead() *fault.CallFault { return diskErrorsRead }
+
+// create, mkdir, link, rename, remove, stat, readdir: EIO
+func DiskErrorsMeta() *fault.CallFault { return diskErrorsMeta }
+
+// create, mkdir, link: ENOSPC with bytes free
+func DiskErrorsNoSpace() *fault.CallFault { return diskErrorsNoSpace }
+
+func DiskErrorsDirFsync() *fault.CallFault { return diskErrorsDirFsync }
+
+func DiskErrorsClose() *fault.CallFault { return diskErrorsClose }
+
+var (
+	diskPowerLossInIO  = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.AvoidsSpared())
+	diskTorn           = fault.PerCall("disk.torn", fault.Chance(0, 1))
+	diskHoles          = fault.PerCall("disk.holes", fault.Chance(0, 1))
+	diskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
+	diskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	diskErrorsRead     = fault.PerCall("disk.errors.read", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	diskErrorsMeta     = fault.PerCall("disk.errors.meta", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	diskErrorsNoSpace  = fault.PerCall("disk.errors.no-space", fault.Chance(0, 0.005), fault.AvoidsSpared())
+	diskErrorsDirFsync = fault.PerCall("disk.errors.dir-fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
+	diskErrorsClose    = fault.PerCall("disk.errors.close", fault.Chance(0, 0.005), fault.AvoidsSpared())
 )
 
 // Properties a disk asks about, once per disk.
+// directory changes survive per name, not as one journal
+func DiskDirsUnordered() *fault.PropertyFault { return diskDirsUnordered }
+
+// fsync this many times slower
+func DiskSlow() *fault.PropertyFault { return diskSlow }
+
 var (
-	DiskDirsUnordered = fault.Property("disk.dirs-unordered", fault.Chance(1, 1), fault.OffShare(0.5)) // directory changes survive per name, not as one journal
-	DiskSlow          = fault.Property("disk.slow", fault.Chance(0, 0.4), fault.Level(10, 100))        // fsync this many times slower
+	diskDirsUnordered = fault.Property("disk.dirs-unordered", fault.Chance(1, 1), fault.OffShare(0.5))
+	diskSlow          = fault.Property("disk.slow", fault.Chance(0, 0.4), fault.Level(10, 100))
 )
 
 // ---- services and points ----
 
 // ServiceOutage takes a whole service down: every point of it fails until
 // it is back.
-var ServiceOutage = fault.Scheduled("service.outage", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.AnyService(),
+func ServiceOutage() *fault.ScheduledFault { return serviceOutage }
+
+var serviceOutage *fault.ScheduledFault = fault.Scheduled("service.outage", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.AnyService(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		if !h.PowerOff() {
 			return fault.Undo{}
@@ -332,45 +420,57 @@ var ServiceOutage = fault.Scheduled("service.outage", fault.Every(500*time.Milli
 
 // PointsLatency slows fault points without ever failing them, for points
 // the test doesn't enable: so crashes land between a request's steps.
-var PointsLatency = fault.PerCall("points.latency", fault.Chance(1, 1))
+func PointsLatency() *fault.CallFault { return pointsLatency }
+
+var pointsLatency *fault.CallFault = fault.PerCall("points.latency", fault.Chance(1, 1))
 
 // All is every built-in fault, the runner's catalog, in a fixed order.
 func All() []fault.Fault {
 	return []fault.Fault{
-		HostPowerLoss, ProcessKill, ProcessTerminate, LinkCut, LinkCutOneWay, HostPause, ServiceOutage, HostLose, HostMassRestart,
-		HostSlow, DiskFull, DiskCorrupt, DiskStall,
-		DiskPowerLossInIO, DiskTorn, DiskHoles,
-		DiskErrorsFsync, DiskErrorsWrite, DiskErrorsRead, DiskErrorsMeta, DiskErrorsNoSpace, DiskErrorsDirFsync, DiskErrorsClose,
-		DiskDirsUnordered, DiskSlow,
-		LinkReset, LinkUDPLoss, LinkUDPDup, LinkHealReset,
-		LinkSlow, LinkLossy, LinkUDPBlock, LinkLatencySpike,
-		PointsLatency, ClockStep, ClockBootStep, HostCrash, ProcessPause,
+		hostPowerLoss, processKill, processTerminate, linkCut, linkCutOneWay, hostPause, serviceOutage, hostLose, hostMassRestart,
+		hostSlow, diskFull, diskCorrupt, diskStall,
+		diskPowerLossInIO, diskTorn, diskHoles,
+		diskErrorsFsync, diskErrorsWrite, diskErrorsRead, diskErrorsMeta, diskErrorsNoSpace, diskErrorsDirFsync, diskErrorsClose,
+		diskDirsUnordered, diskSlow,
+		linkReset, linkUDPLoss, linkUDPDup, linkHealReset,
+		linkSlow, linkLossy, linkUDPBlock, linkLatencySpike,
+		pointsLatency, clockStep, clockBootStep, hostCrash, processPause,
 	}
 }
 
 // Groups are the catalog's swarm rules over its faults, which the runner
 // applies in every run (a Mix adds its own with Mix.Group).
-func Groups() []fault.FaultGroup { return []fault.FaultGroup{GrayMild} }
+func Groups() []fault.FaultGroup { return []fault.FaultGroup{grayMild} }
 
 // GrayMild keeps gray failure survivable in a third of runs: of the gray
 // kinds on in the run (all of Gray but disk.stall), only one or two stay
 // on ([gray-mild]).
-var GrayMild = fault.Group("gray", "link.slow", "link.lossy", "link.heal-reset", "host.slow", "disk.slow", "link.udp-block").
+func GrayMild() fault.FaultGroup { return grayMild }
+
+var grayMild fault.FaultGroup = fault.Group("gray", "link.slow", "link.lossy", "link.heal-reset", "host.slow", "disk.slow", "link.udp-block").
 	Subset(1.0/3, 1, 2)
 
-// Families, by name, for a Mix (fault.Enable(faults.Gray...)).
-var (
-	// Gray is gray failure: slow or flaky rather than down. In a third of
-	// runs only one or two of its kinds are on (GrayMild).
-	Gray = []string{"link.slow", "link.lossy", "link.heal-reset", "link.udp-block", "host.slow", "disk.slow", "disk.stall"}
-	// Disk is what a power loss does to a disk: torn writes, power lost
-	// inside an I/O call, pages and directory changes written back out of
-	// order.
-	Disk = []string{"disk.torn", "disk.power-loss-in-io", "disk.holes", "disk.dirs-unordered"}
-	// Network is the network's own faults: connection resets, datagrams
-	// lost and duplicated, latency spikes.
-	Network = []string{"link.reset", "link.udp-loss", "link.udp-dup", "link.latency-spike"}
-)
+// Families, by name, for a Mix (fault.Enable(faults.Gray()...)). Each
+// call returns a new slice.
+
+// Gray is gray failure: slow or flaky rather than down. In a third of
+// runs only one or two of its kinds are on (GrayMild).
+func Gray() []string {
+	return []string{"link.slow", "link.lossy", "link.heal-reset", "link.udp-block", "host.slow", "disk.slow", "disk.stall"}
+}
+
+// Disk is what a power loss does to a disk: torn writes, power lost
+// inside an I/O call, pages and directory changes written back out of
+// order.
+func Disk() []string {
+	return []string{"disk.torn", "disk.power-loss-in-io", "disk.holes", "disk.dirs-unordered"}
+}
+
+// Network is the network's own faults: connection resets, datagrams lost
+// and duplicated, latency spikes.
+func Network() []string {
+	return []string{"link.reset", "link.udp-loss", "link.udp-dup", "link.latency-spike"}
+}
 
 // ---- helpers, on the public API ----
 

@@ -145,13 +145,13 @@ func TestFaultsNumbered(t *testing.T) {
 }
 
 // Verifies: [swarm-turns-off]
-// Over 60 seeds of AllFaults and the opt-in faults, every enabled fault is
+// Over 60 seeds of DefaultFaults() and the opt-in faults, every enabled fault is
 // on in some seeds and off in others (disk.corrupt, declared OffShare 0,
 // in every one); the report line names exactly the
 // faults on, each with its settings, then how many are off. Fails if a
 // fault is always on or always off, or the line misreports a run.
 func TestSwarmTurnsEachOff(t *testing.T) {
-	o := dsttest.Options{Faults: dsttest.AllFaults.Enable("host.lose", "host.mass-restart", "disk.corrupt", "process.kill"),
+	o := dsttest.Options{Faults: dsttest.DefaultFaults().Enable("host.lose", "host.mass-restart", "disk.corrupt", "process.kill"),
 		FaultPhase: 100 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
 	on, off := map[string]int{}, map[string]int{}
 	for seed := uint64(1); seed <= 60; seed++ {
@@ -222,15 +222,15 @@ func TestSetOffOverride(t *testing.T) {
 		return r.Faults[i], true
 	}
 	for seed := uint64(1); seed <= 30; seed++ {
-		r := run(seed, dsttest.AllFaults.Set("host.pause", fault.OffShare(0), fault.Lasting(7*time.Millisecond, 7*time.Millisecond)))
+		r := run(seed, dsttest.DefaultFaults().Set("host.pause", fault.OffShare(0), fault.Lasting(7*time.Millisecond, 7*time.Millisecond)))
 		if st, ok := state(r, "host.pause"); !ok || !st.On || !strings.Contains(st.Settings, "for ~7ms") {
 			t.Fatalf("seed %d: host.pause %+v, want on with Lasting 7ms", seed, st)
 		}
-		if _, ok := state(run(seed, dsttest.AllFaults.Off("host.pause")), "host.pause"); ok {
+		if _, ok := state(run(seed, dsttest.DefaultFaults().Off("host.pause")), "host.pause"); ok {
 			t.Fatalf("seed %d: Off left host.pause in the run", seed)
 		}
 	}
-	if r := run(1, dsttest.AllFaults.Set("no.such.fault", fault.OffShare(0))); r.Err == nil || !strings.Contains(r.Err.Error(), "no.such.fault") {
+	if r := run(1, dsttest.DefaultFaults().Set("no.such.fault", fault.OffShare(0))); r.Err == nil || !strings.Contains(r.Err.Error(), "no.such.fault") {
 		t.Fatalf("a Set naming no fault ran: %v", r.Err)
 	}
 }
@@ -294,7 +294,7 @@ func TestHappensGated(t *testing.T) {
 						}
 						w.Sleep(time.Millisecond)
 					}
-				}, dsttest.NeverCrash, dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
+				}, dsttest.NeverCrash(), dsttest.WithDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)

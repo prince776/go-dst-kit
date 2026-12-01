@@ -94,7 +94,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:      200,
-	Faults:     dsttest.AllFaults,
+	Faults:     dsttest.DefaultFaults(),
 	FaultPhase: 5 * time.Second,
 	// Gray failure outlasts the fault phase: slow disks (fsync up to 100x
 	// slower) and slow links stay slow after it (stalls don't: they end

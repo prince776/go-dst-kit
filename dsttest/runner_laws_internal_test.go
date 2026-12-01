@@ -349,7 +349,7 @@ func TestSetHonoured(t *testing.T) {
 	part := fault.Scheduled("part", fault.Every(time.Hour, time.Hour), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
 		sizes = append(sizes, inj.Size())
 		return fault.Undo{}
-	}, fault.Size(time.Second, time.Second).PerEvent(fault.Fixed), fault.OffShare(0))
+	}, fault.Size(time.Second, time.Second).PerEvent(fault.Fixed()), fault.OffShare(0))
 	tog := fault.Together("tog", fault.Every(50*time.Millisecond, 50*time.Millisecond), part)
 	runOK(t, Options{Faults: fault.Mix{}.With(tog).Set("tog", fault.OffShare(0)).Limit(fault.Cap("tog", time.Millisecond)),
 		FaultPhase: 300 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) { h.Host("a", spin) })
@@ -388,7 +388,7 @@ func TestCrashSelfRefused(t *testing.T) {
 				}
 				w.Sleep(time.Millisecond)
 			}
-		}, NeverCrash, mk)
+		}, NeverCrash(), mk)
 		late := h.Host("late", func(w *dst.World) {
 			b := dst.Device[*brown](w, "brown")
 			for {

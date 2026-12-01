@@ -161,7 +161,7 @@ func TestBootFaultsFirst(t *testing.T) {
 		func(h fault.Host, inj *fault.Injection) fault.Undo {
 			h.PowerOff()
 			return inj.For(h.PowerOn)
-		}, fault.OffShare(0), fault.Lasting(50*time.Millisecond, 50*time.Millisecond).PerEvent(fault.Fixed))
+		}, fault.OffShare(0), fault.Lasting(50*time.Millisecond, 50*time.Millisecond).PerEvent(fault.Fixed()))
 	boots := 0
 	res := runSeed(1, Options{Faults: fault.Mix{}.With(stepper, crash), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 		var a *Host

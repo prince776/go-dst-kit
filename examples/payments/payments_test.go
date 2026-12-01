@@ -23,7 +23,7 @@ func harness(bugs payments.Bugs) func(h *dsttest.Harness) {
 				p.Pay(payments.Order(orders))
 				w.Sleep(20 * time.Millisecond)
 			}
-		}, dsttest.NeverCrash)
+		}, dsttest.NeverCrash())
 		h.Final("every order paid once", func(*dst.World) error {
 			for i := range orders {
 				if n := bank.Paid(payments.Order(i)); n != 1 {

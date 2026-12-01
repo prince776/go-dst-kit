@@ -426,7 +426,7 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 	if !opts.Faults.Enables(fault.Points) {
 		// E1: points are the registry's until stage 2, which makes them
 		// faults of their own and removes this name.
-		if run.Call(faults.PointsLatency.Name()) != nil {
+		if run.Call(faults.PointsLatency().Name()) != nil {
 			slowOnly, ov = true, nil // latency only: no overrides
 		} else {
 			ov = map[string]points.Config{"": {}}

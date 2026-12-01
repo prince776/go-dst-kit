@@ -31,7 +31,7 @@ func Match(pattern, name string) bool {
 
 // A Mix is the faults a test enables, with overrides and limits: what
 // Options.Faults holds. Its methods return a changed copy, so a Mix (such
-// as dsttest.AllFaults) can be extended without being changed.
+// as dsttest.DefaultFaults()) can be extended without being changed.
 type Mix struct {
 	patterns []string
 	with     []Fault

@@ -168,7 +168,7 @@ type link struct {
 }
 
 // link returns the link from one host to another, decided on first use by
-// the link properties (faults.LinkSlow, LinkLossy, LinkUDPBlock), each
+// the link properties (faults.LinkSlow(), LinkLossy, LinkUDPBlock), each
 // from a stream of its own and the link's (so the decision doesn't depend
 // on traffic order, and stays put when a run is forked).
 func (n *Network) link(from, to string) *link {
@@ -197,13 +197,13 @@ func (n *Network) decide(from, to string) *link {
 	}
 	key := from + ">" + to
 	l := &link{}
-	if inj, ok := n.env.Has(faults.LinkSlow, key); ok {
+	if inj, ok := n.env.Has(faults.LinkSlow(), key); ok {
 		l.extra = inj.Size()
 	}
-	if inj, ok := n.env.Has(faults.LinkLossy, key); ok {
+	if inj, ok := n.env.Has(faults.LinkLossy(), key); ok {
 		l.loss = inj.Level()
 	}
-	if _, ok := n.env.Has(faults.LinkUDPBlock, key); ok {
+	if _, ok := n.env.Has(faults.LinkUDPBlock(), key); ok {
 		l.udpBlocked = true
 	}
 	n.links[k] = l
@@ -249,7 +249,7 @@ type Network struct {
 // for its own draws, "udp-links" for lossy links' datagrams, and
 // ConfigRand("link/A>B") for each link's behaviour.
 func New(env sim.Env, opts Options) *Network {
-	_, spike := env.Has(faults.LinkLatencySpike, "")
+	_, spike := env.Has(faults.LinkLatencySpike(), "")
 	if spike {
 		opts.MeanLatency *= 20
 	}
@@ -258,7 +258,7 @@ func New(env sim.Env, opts Options) *Network {
 	}
 	n := &Network{env: env, w: env.World(), rng: env.Rand(""), opts: opts,
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, spike: spike}
-	n.linky = env.On(faults.LinkSlow) || env.On(faults.LinkLossy) || env.On(faults.LinkUDPBlock)
+	n.linky = env.On(faults.LinkSlow()) || env.On(faults.LinkLossy()) || env.On(faults.LinkUDPBlock())
 	return n
 }
 
@@ -390,7 +390,7 @@ func (n *Network) Heal() {
 			if !n.blocked[[2]string{a.h.name, b.h.name}] && !n.blocked[[2]string{b.h.name, a.h.name}] {
 				continue
 			}
-			if n.env.Happens(faults.LinkHealReset) {
+			if n.env.Happens(faults.LinkHealReset()) {
 				a.abort()
 				b.abort()
 				n.note("connection reset at heal")
@@ -409,7 +409,7 @@ func (n *Network) Heal() {
 
 // Unblock lets traffic from one machine to another flow again (one
 // way), held traffic first; a connection between them that is then
-// blocked neither way may be reset (faults.LinkHealReset), as at Heal.
+// blocked neither way may be reset (faults.LinkHealReset()), as at Heal.
 func (n *Network) Unblock(from, to string) {
 	k := [2]string{from, to}
 	if !n.blocked[k] {
@@ -426,7 +426,7 @@ func (n *Network) Unblock(from, to string) {
 			if a.err != nil || b.err != nil || (a.closed && b.closed) {
 				continue
 			}
-			if n.env.Happens(faults.LinkHealReset) {
+			if n.env.Happens(faults.LinkHealReset()) {
 				a.abort()
 				b.abort()
 				n.note("connection reset at heal")
@@ -461,7 +461,7 @@ func (n *Network) Timeline() []device.Period {
 		}
 	}
 	if n.spike {
-		out = append(out, device.Period{What: "slow", Fault: faults.LinkLatencySpike.Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.LinkLatencySpike().Name(), Span: device.Span{Open: true}})
 	}
 	calm := device.Span{Open: true}
 	if n.calm {
@@ -470,13 +470,13 @@ func (n *Network) Timeline() []device.Period {
 	for _, k := range slices.SortedFunc(maps.Keys(n.links), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
 		l, key := n.links[k], k[0]+">"+k[1]
 		if l.extra > 0 {
-			out = append(out, device.Period{What: "slow", Target: key, Fault: faults.LinkSlow.Name(), Span: device.Span{Open: true}})
+			out = append(out, device.Period{What: "slow", Target: key, Fault: faults.LinkSlow().Name(), Span: device.Span{Open: true}})
 		}
 		if l.loss > 0 {
-			out = append(out, device.Period{What: "lossy", Target: key, Fault: faults.LinkLossy.Name(), Span: calm})
+			out = append(out, device.Period{What: "lossy", Target: key, Fault: faults.LinkLossy().Name(), Span: calm})
 		}
 		if l.udpBlocked {
-			out = append(out, device.Period{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock.Name(), Span: calm})
+			out = append(out, device.Period{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock().Name(), Span: calm})
 		}
 	}
 	return out
@@ -1071,7 +1071,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		if n.env.Happens(faults.LinkReset) {
+		if n.env.Happens(faults.LinkReset()) {
 			n.env.Logf("network: reset %s -> %s", e.local, e.rem)
 			e.reset()
 			return written, e.opErr("write", e.err)

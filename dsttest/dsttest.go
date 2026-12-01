@@ -4,7 +4,7 @@
 // them exactly.
 //
 //	func TestStore(t *testing.T) {
-//		dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+//		dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 //			for _, name := range []string{"db1", "db2", "db3"} {
 //				h.Host(name, func(w *dst.World) { store.Serve(w, name) })
 //			}
@@ -98,7 +98,7 @@
 //   - [gray-mild] In a third of runs, of the gray kinds on in the run
 //     (link.slow, link.lossy, link.heal-reset, host.slow, disk.slow,
 //     link.udp-block), only one or two stay on, and the rest are off
-//     (faults.GrayMild); disk.stall is drawn on its own, and every other
+//     (faults.GrayMild()); disk.stall is drawn on its own, and every other
 //     fault's draws are what the seed draws without it.
 //   - [failures-replay] A failing seed fails again, identically, when
 //     replayed.
@@ -274,7 +274,7 @@
 //     with forks, and doesn't dig into one root seed for long: forks of a
 //     root that find nothing new are capped (ExploreRootBudget), and a
 //     feature's carriers come from distinct roots.
-//   - [gray-explores] With the gray faults (faults.Gray), across seeds:
+//   - [gray-explores] With the gray faults (faults.Gray()), across seeds:
 //     slow links, lossy links losing segments, connections reset at a
 //     heal, slow hosts stalling, and slow disks all occur; none of the
 //     stalls, losses or resets happen after the fault phase.

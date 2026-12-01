@@ -113,16 +113,16 @@ const (
 	spreadUpTo
 )
 
-var (
-	// Exponential: exponential around the run's value, its mean (Lasting's
-	// default).
-	Exponential = Spread{kind: spreadExp}
-	// Fixed: the run's value itself, every time.
-	Fixed = Spread{kind: spreadFixed}
-	// UpTo: log-uniform from the range's lo up to the run's value, its
-	// maximum (Size's default).
-	UpTo = Spread{kind: spreadUpTo}
-)
+// Exponential is exponential around the run's value, its mean (Lasting's
+// default).
+func Exponential() Spread { return Spread{kind: spreadExp} }
+
+// Fixed is the run's value itself, every time.
+func Fixed() Spread { return Spread{kind: spreadFixed} }
+
+// UpTo is log-uniform from the range's lo up to the run's value, its
+// maximum (Size's default).
+func UpTo() Spread { return Spread{kind: spreadUpTo} }
 
 // Around is the run's value times a factor drawn uniformly in [a, b]
 // (Around(0.5, 1.5): half to one and a half times it).
@@ -131,13 +131,13 @@ func Around(a, b float64) Spread { return Spread{kind: spreadAround, a: a, b: b}
 // Lasting is how long an injection lasts (Injection.For): a mean drawn per
 // run in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // length exponential around it (unless .PerEvent).
-func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential} }
+func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential()} }
 
 // Size is how strong an injection is (Injection.Size): a per-run maximum
 // drawn in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // size log-uniform in [lo, that maximum] (unless .PerEvent); Cap bounds
 // it.
-func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo, size: true} }
+func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo(), size: true} }
 
 // Level is a ratio fixed for the run (Injection.Level), drawn uniformly in
 // [lo, hi]: a lossy link's loss, a slow disk's factor. Ends makes a share
@@ -188,7 +188,7 @@ func OffShare(share float64) Param {
 }
 
 // AvoidsSpared keeps a per-call fault off a spared host's devices
-// (Host.Spared, dsttest.NeverCrash): an error or a power loss a device
+// (Host.Spared, dsttest.NeverCrash()): an error or a power loss a device
 // would inject in its own calls. A fault without it (a torn write at a
 // crash) still applies there.
 func AvoidsSpared() Param { return paramFunc(func(p *params) { p.avoidSpared = true }) }

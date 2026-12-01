@@ -7,7 +7,7 @@ prints a replay command for any failure.
 
 ```go
 func TestKV(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 		servers := map[string]*kv.Server{} // the current incarnation of each
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
 			h.Host(name, func(w *dst.World) {
@@ -36,7 +36,7 @@ state the run uses must be created inside it.
 
 - `h.Host(name, start)` adds a host and boots it. `start` runs on every boot, again after each restart, with
   a World whose disk keeps what was durable and whose network host is
-  `name`. Other hosts reach it at `name:port`. Pass `dsttest.NeverCrash` to keep the runner from crashing
+  `name`. Other hosts reach it at `name:port`. Pass `dsttest.NeverCrash()` to keep the runner from crashing
   it (it can still be partitioned).
 - `h.Go(fn)` starts a **workload** goroutine on the `test` machine, which
   never crashes. Workload goroutines, and any goroutines they start, must
@@ -111,7 +111,7 @@ they stop, then check the end state, with invariants checked throughout:
 
 ```go
 func TestIngestAndGC(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Faults: dsttest.AllFaults, FaultPhase: 10 * time.Second, RecoveryPhase: 30 * time.Second},
+	dsttest.Run(t, dsttest.Options{Faults: dsttest.DefaultFaults(), FaultPhase: 10 * time.Second, RecoveryPhase: 30 * time.Second},
 		func(h *dsttest.Harness) {
 			store := fakestore.NewService() // a service you don't run: survives crashes
 			model := newModel()             // what should exist: survives crashes
@@ -370,10 +370,10 @@ Model the service's documented failure modes, not only its happy path:
 | Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: the code must recover on restart |
 | Your process dies (SIGKILL, a panic, OOM), the host stays up | `process.kill`: the disk keeps unsynced writes | nothing: the code must recover on restart |
 | It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
-| Most of your hosts restart at once (a power event, a fast rolling deploy) | `host.mass-restart` (not in `AllFaults`) | nothing: the code must recover when few or none of its peers kept their state |
-| Your disk loses or tears unsynced writes | `faults.Disk...` | nothing |
+| Most of your hosts restart at once (a power event, a fast rolling deploy) | `host.mass-restart` (not in `DefaultFaults()`) | nothing: the code must recover when few or none of its peers kept their state |
+| Your disk loses or tears unsynced writes | `faults.Disk()...` | nothing |
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
-| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network...` | nothing |
+| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()...` | nothing |
 | Your process or host stalls (GC pause, VM freeze) | `process.pause`, `host.pause` | nothing |
 | A service you don't run fails, times out or is slow | `points`: the fault points in a wrapper around its fake | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
@@ -381,7 +381,7 @@ Model the service's documented failure modes, not only its happy path:
 | Your own code should sometimes take a rare legal path | `dst.Buggify` | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults` (which defaults
-to none); the full list, and which are in `AllFaults`, is in [the fault
+to none); the full list, and which are in `DefaultFaults()`, is in [the fault
 model](fault-model.md#faults-fault-faults).
 
 `dst.Call` models the request failing or its reply being lost; it can't
@@ -527,7 +527,7 @@ it, and only it:
 //go:build dstbugs
 
 func TestChecksCatchTheirBugs(t *testing.T) {
-	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.AllFaults}, cluster, []dsttest.Plant{
+	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.DefaultFaults()}, cluster, []dsttest.Plant{
 		{Bug: "vote-twice", Checks: []string{"one vote per term"}, Why: "a node votes twice in a term"},
 		{Bug: "ack-before-fsync", Checks: []string{"acknowledged writes survive"}, Seeds: 300},
 	})

@@ -53,7 +53,7 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 // the fault phase aren't shrunk, the shrunk run replays differently, or
 // nothing shrank (vacuous).
 func TestRun(t *testing.T) {
-	all := fault.Enable("host.power-loss", "link.cut", "host.pause", "disk.full", "disk.errors").Enable(faults.Network...)
+	all := fault.Enable("host.power-loss", "link.cut", "host.pause", "disk.full", "disk.errors").Enable(faults.Network()...)
 	o := dsttest.Options{Faults: all, FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	for _, tc := range []struct {
 		name         string

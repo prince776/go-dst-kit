@@ -175,11 +175,11 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 	}
 	copies := 1
-	if n.env.Happens(faults.LinkUDPDup) {
+	if n.env.Happens(faults.LinkUDPDup()) {
 		copies = 2
 	}
 	for range copies {
-		if n.env.Happens(faults.LinkUDPLoss) {
+		if n.env.Happens(faults.LinkUDPLoss()) {
 			n.env.Logf("network: lost a datagram %s -> %s", pc.a, dst)
 			continue
 		}

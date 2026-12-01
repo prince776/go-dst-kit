@@ -128,7 +128,7 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:         300,
-	Faults:        dsttest.AllFaults,
+	Faults:        dsttest.DefaultFaults(),
 	FaultPhase:    5 * time.Second,
 	RecoveryPhase: 3 * time.Second,
 }

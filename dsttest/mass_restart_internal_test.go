@@ -32,7 +32,7 @@ func TestMassRestart(t *testing.T) {
 			for _, n := range append(crashable, "z") {
 				var o []HostOption
 				if n == "z" {
-					o = append(o, NeverCrash)
+					o = append(o, NeverCrash())
 				}
 				h.Host(n, func(w *dst.World) {
 					for {

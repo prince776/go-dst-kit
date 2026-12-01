@@ -89,7 +89,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 	}
 }
 
-var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...).Enable(faults.Gray...).With(blobfs.Faults...), DeterminismChecks: -1}
+var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...).Enable(faults.Gray()...).With(blobfs.Faults...), DeterminismChecks: -1}
 
 // Verifies: [behaves-like-os]
 // Fails if: blobfs fails the FS suite; or (negative) NoDelimiter, a
