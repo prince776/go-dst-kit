@@ -112,8 +112,9 @@
 //     site it handed off at).
 //   - [always-checked] An Always invariant that breaks at any step fails
 //     the seed at that step.
-//   - [recovery-phase] After the fault phase, every machine is running and
-//     the network is whole until the run ends.
+//   - [recovery-phase] After the fault phase, every process of every
+//     host that isn't lost (sidecars included) is running, none paused,
+//     and the network is whole until the run ends.
 //   - [workload-never-sees-setup] A goroutine setup starts (h.Go, a
 //     machine), whenever it first runs, reads Faulty until the fault phase
 //     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
@@ -136,7 +137,10 @@
 //     machine it then crashes).
 //   - [slow-is-not-stuck] Unfinished workload is reported as slow if it
 //     finishes during one more fault-free recovery phase, else stuck.
-//   - [never-crash] The runner never crashes a NeverCrash machine.
+//   - [never-crash] The runner never crashes a NeverCrash machine: no
+//     fault powers it off, kills or loses it, and a device's CrashSelf on
+//     it is refused (whatever its per-call fault declares), as is any
+//     CrashSelf once the fault phase is over.
 //   - [fresh-seeds] -dst.first=random starts each sweep from a new seed,
 //     and -dst.first=N from N.
 //   - [skew-explores] Machine clocks stay within the Clock bounds; fast,
@@ -153,14 +157,19 @@
 //   - [faults-in-phase] A fault (a built-in or the test's own) is
 //     injected only in the fault phase, and every injection's Undo (and
 //     each Next after it) runs by the phase's end: what lasts longer is
-//     ended then, before the recovery phase.
+//     ended then, before the recovery phase. Then's later part starts
+//     only inside the phase: one still due at its end isn't injected.
 //   - [swarm-turns-off] Across seeds every enabled fault is on in some
 //     runs and off in others (each its own draw, OffShare of the runs
 //     off, a third by default; one declared OffShare 0 is on in all); the report's faults line names exactly
 //     the faults on, each with its settings, then how many are off.
 //   - [set-off-override] In a run, a Mix's Set overrides a fault's
 //     declared settings (OffShare 0 keeps it on in every run), Off removes
-//     it, and a Set, Off or Cap naming no fault fails the run.
+//     it, and a Set, Off or Cap naming no fault fails the run, as does a
+//     Set of a Param the fault can't honour (fault.ParamReporter: a
+//     Schedule on a property, an Every on host.mass-restart). A Together
+//     passes Lasting, Size, Cap, Level and Chance to its parts; host.mass-
+//     restart honours OffShare and Level.
 //   - [happens-gated] A device's Happens is true only for a per-call
 //     fault the Mix enables and the swarm left on, in the fault phase,
 //     at its run's rate, and never on a NeverCrash machine's devices for
@@ -207,6 +216,19 @@
 //     restart. State that must die with a process belongs to an instance
 //     the start function makes (dstlint's [flags-mutable-global] reports
 //     the package-level kind).
+//   - [freeze-holds] A host freeze holds the host's processes as it found
+//     them: its thaw resumes only those it paused (one a process.pause
+//     holds stays paused until that ends), a process's own pause, kill or
+//     termination is refused while the host is frozen, and a process
+//     restarted then starts frozen.
+//   - [cut-owners] A cut link stays cut while anything holds it: a
+//     fault's heal doesn't lift the test's own Partition of the same link
+//     (Harness.Heal ends every cut).
+//   - [at-boot-is-power-on] fault.AtBoot fires when a host powers on, not
+//     when a killed process starts again on a host that stayed up.
+//   - [nested-injection] An injection made inside another (a boot during
+//     a test's own reboot action) has its own outcome: the outer one is an
+//     injection if it acted, whatever the inner one did.
 //   - [user-fault-facilities] A test's own fault (declared with package
 //     fault's API) gets every facility the runner gives a built-in one:
 //     its injections are numbered, marked and in the FaultLog; what it
@@ -259,8 +281,9 @@
 //   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries
 //     are exactly the crashes and kills to their restarts, the pauses to
 //     their resumes (or the crash that ended them), and the blocks to
-//     their heal, at the true times they happened, whoever caused them;
-//     no machine runs inside one of its Down or Paused entries; each
+//     their heal, at the true times they happened, whoever caused them,
+//     for every process (a sidecar's on its own target, "b/side"); no
+//     process runs inside one of its Down or Paused entries; each
 //     entry a fault began names it and its event (Result.FaultLog's N),
 //     and one the test began names none.
 //   - [rate-is-the-runs] Harness.Rate is the rate a device's Happens
@@ -277,7 +300,10 @@
 //   - [limits-hold] With fault.MaxDown(n), no fault ever has more than n
 //     machines down at once (crashed, killed, lost or frozen; the test's
 //     own actions aren't limited, but count), a power loss inside an I/O
-//     call included; with MaxCut(n), no fault leaves more than n links
+//     call included. Only a host's main process counts, so an action on
+//     another process is never refused by MaxDown, and service hosts are
+//     neither counted nor limited (an outage isn't a machine down). With
+//     MaxCut(n), no fault leaves more than n links
 //     cut at once (one way each). A refused injection is logged as
 //     skipped, with the limit, and isn't a fault event of the FaultLog.
 //   - [cap-holds] With fault.Cap(name, max), every size the named fault
@@ -313,7 +339,8 @@
 //     the World's own types (package dst's), and it ends on cycles.
 //   - [mass-restart] With host.mass-restart, across seeds: an event takes
 //     at least half the crashable machines (not NeverCrash, not lost)
-//     down within its spread (at most 10s), and every one comes back; it
+//     down within its spread (at most 10s), and every one comes back,
+//     every process of it in a kill event; it
 //     takes no NeverCrash machine, and no machine goes down in the
 //     recovery phase; its kill share (a Level, Set to 0 or 1) decides
 //     kills or power loss. Without the fault none happens.
@@ -658,6 +685,7 @@ type Harness struct {
 	phase      Phase
 	machines   []*Host
 	cuts       map[[2]string][]device.Span // every block the runner made, to its heal (the timeline's Cut entries)
+	cutOwners  map[[2]string]int           // how many hold each cut link (a fault's cut, the test's Partition): it heals when the last lets go
 	always     []named[func() error]
 	// states are the abstract-state functions (State); firstStates is the
 	// step at which this run first reached each state.
@@ -711,6 +739,8 @@ type Host struct {
 	lost       bool
 	service    bool       // Harness.Service
 	procs      []*Process // its main process first
+	frozen     bool       // a host freeze (host.pause, Host.Pause) holds it
+	held       []*Process // the processes the freeze paused: Resume resumes these alone
 	devices    []simworld.DeviceSpec
 	labels     map[string]string // Labels
 	mounts     []string
@@ -1024,24 +1054,55 @@ func (m *Host) Killed() bool { return m.m.M.Killed() }
 
 // Pause stops the machine without crashing it: its goroutines don't run,
 // its timers fire late, while its clock and the network carry on.
+//
+// A freeze holds the host's processes as it found them: one a fault had
+// already paused (process.pause) stays paused when the host resumes, and
+// one restarted while the host is frozen starts frozen ([freeze-holds]).
 func (m *Host) Pause() {
-	if !m.m.Dead() && !m.m.Paused() {
+	if !m.m.Dead() && !m.frozen {
 		m.h.Sometimes("machine paused")
-		m.m.Pause()
+		m.freeze()
 	}
 }
 
-// Resume lets a paused machine run again.
-func (m *Host) Resume() { m.m.Resume() }
+func (m *Host) freeze() {
+	m.frozen, m.held = true, nil
+	for _, p := range m.procs {
+		if !p.Dead() && !p.Paused() {
+			m.h.sim.S.Pause(p.p.M)
+			m.held = append(m.held, p)
+		}
+	}
+}
 
-// Paused reports whether the machine is paused.
-func (m *Host) Paused() bool { return m.m.Paused() }
+// Resume lets a paused machine run again: the processes its freeze
+// paused, not one a fault paused on its own.
+func (m *Host) Resume() {
+	if !m.frozen {
+		return
+	}
+	m.frozen = false
+	for _, p := range m.held {
+		if !p.Dead() {
+			m.h.sim.S.Resume(p.p.M)
+		}
+	}
+	m.held = nil
+}
+
+// Paused reports whether the machine is paused: frozen, or its main
+// process paused.
+func (m *Host) Paused() bool { return !m.m.Dead() && (m.frozen || m.procs[0].Paused()) }
 
 // Restart restarts a crashed machine.
 func (m *Host) Restart() {
 	if m.m.Dead() && !m.lost {
+		m.frozen, m.held = false, nil // a power loss ended the freeze
+		boot := m.m.Down()            // powered off: this is a boot, not a process restart
 		m.m.Restart()
-		if m.h.bootInject != nil {
+		// fault.AtBoot means a host boot, a power-on: not a killed process
+		// started again on a host that stayed up ([at-boot-is-power-on]).
+		if boot && m.h.bootInject != nil {
 			m.h.bootInject(m)
 		}
 	}
@@ -1200,7 +1261,7 @@ func (h *Harness) Rate(name string) float64 {
 // zero if it is off this run or doesn't report them
 // ([fault-settings-are-the-runs]).
 func (h *Harness) FaultSettings(name string) fault.RunSettings {
-	if sr, ok := h.faults.On(name).(fault.SettingsReporter); ok {
+	if sr, ok := fault.Capability[fault.SettingsReporter](h.faults.On(name)); ok {
 		return sr.Settings()
 	}
 	return fault.RunSettings{}
@@ -1399,6 +1460,10 @@ func (h *Harness) Partition(a, b []string) {
 // network that doesn't report its own cuts.
 func (h *Harness) block(from, to string) {
 	k := [2]string{from, to}
+	if h.cutOwners == nil {
+		h.cutOwners = map[[2]string]int{}
+	}
+	h.cutOwners[k]++
 	if c := h.cuts[k]; len(c) == 0 || !c[len(c)-1].Open {
 		if h.cuts == nil {
 			h.cuts = map[[2]string][]device.Span{}
@@ -1410,6 +1475,7 @@ func (h *Harness) block(from, to string) {
 
 // Heal ends every partition.
 func (h *Harness) Heal() {
+	clear(h.cutOwners)
 	for _, c := range h.cuts { // closing each: order doesn't matter
 		if len(c) > 0 && c[len(c)-1].Open {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
@@ -1606,12 +1672,19 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			if m == nil {
 				return true
 			}
+			// A device's CrashSelf is a fault's: never on a NeverCrash host,
+			// nor once the fault phase is over ([never-crash]), whatever the
+			// device's per-call fault declares.
+			if m.neverCrash || h.faults == nil || !h.faults.Active {
+				h.Logf("nemesis: %s would lose power inside an I/O call: refused (%s)", m.Name(), map[bool]string{true: "NeverCrash", false: "the fault phase is over"}[m.neverCrash])
+				return false
+			}
 			if !h.mayGoDown(m) {
 				h.Logf("nemesis: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
 				return false
 			}
 			h.cause = &cause{fault: fault}
-			h.tag(m.Name())
+			h.tagHost(m)
 			h.cause = nil
 			h.restartAfterPowerLoss(m)
 			return true
@@ -1732,8 +1805,22 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 			for _, d := range m.m.Disks {
 				d.StopFaults() // no more power loss inside I/O
 			}
+			// Every process of every host that isn't lost runs again:
+			// thawed, then restarted if dead, sidecars included
+			// ([recovery-phase]).
 			m.Resume()
 			m.Restart()
+			for _, p := range m.procs {
+				if m.lost {
+					break
+				}
+				if p.Paused() {
+					p.Resume()
+				}
+				if p.Dead() {
+					p.Restart()
+				}
+			}
 		}
 		w.Sleep(opts.RecoveryPhase)
 		// The workload had the recovery phase to finish; Final checks then

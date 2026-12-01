@@ -15,10 +15,10 @@ import (
 )
 
 // The runner's side of package fault: the System a fault sees, and its
-// targets. In this version a host is a machine with exactly one process,
-// so a host is up exactly when its process is; Host and Process stay
-// separate types so that a host with several processes needs no change to
-// the fault API.
+// targets. A host runs one or more processes (Harness.Process); it is up
+// when it has power and isn't lost, and counts as down for MaxDown when
+// its main process is down, or it is frozen or lost. A freeze holds its
+// processes as it found them ([freeze-holds]).
 //
 // Every action that changes something sets h.acted, so the nemesis can
 // tell an injection that did nothing (every action refused: the host was
@@ -192,14 +192,16 @@ func (t hostT) Clock() fault.Clock { return clockT(t) }
 
 func (t hostT) PowerOff() bool {
 	m := t.m
-	if m.neverCrash || m.lost || m.Dead() || !m.h.limitDown(m) {
+	// A service host's outage isn't a machine going down: MaxDown leaves
+	// it out ([limits-hold]).
+	if m.neverCrash || m.lost || m.Dead() || !m.service && !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: power off %s", m.Name())
 	m.Crash()
-	m.h.tag(m.Name())
+	m.h.tagHost(m)
 	return true
 }
 
@@ -214,20 +216,20 @@ func (t hostT) PowerOn() {
 
 func (t hostT) Freeze() bool {
 	m := t.m
-	if m.Dead() || m.Paused() || !m.h.limitDown(m) {
+	if m.Dead() || m.frozen || !m.h.limitDown(m) {
 		m.h.refused = true
 		return false
 	}
 	m.h.acted = true
 	m.h.Logf("nemesis: freeze %s", m.Name())
-	m.m.Pause()
-	m.h.tag(m.Name())
+	m.freeze()
+	m.h.tagHost(m)
 	return true
 }
 
 func (t hostT) Thaw() {
 	m := t.m
-	if m.Paused() && !m.lost {
+	if m.frozen && !m.lost && !m.Dead() {
 		m.h.Logf("nemesis: thaw %s", m.Name())
 		m.Resume()
 	}
@@ -242,7 +244,7 @@ func (t hostT) Lose() bool {
 	m.h.acted = true
 	m.h.Logf("nemesis: lose %s for good", m.Name())
 	m.Lose()
-	m.h.tag(m.Name())
+	m.h.tagHost(m)
 	if m.h.lost != nil {
 		m.h.lost(m)
 	}
@@ -260,9 +262,15 @@ func (t procT) Name() string     { return t.p.Name() }
 func (t procT) Host() fault.Host { return hostT{t.p.host} }
 func (t procT) Up() bool         { return !t.p.Dead() && !t.p.host.lost }
 
+// limitProc is MaxDown for an action on p: only the main process's state
+// counts (a killed sidecar leaves its host up), so only it is limited.
+func (m *Host) limitProc(p *Process) bool { return p != m.procs[0] || m.h.limitDown(m) }
+
 func (t procT) Kill() bool {
 	p, m := t.p, t.p.host
-	if m.neverCrash || m.lost || p.Dead() || !m.h.limitDown(m) {
+	// A frozen host's processes can't be signalled: a freeze holds them
+	// ([freeze-holds]).
+	if m.neverCrash || m.lost || m.frozen || p.Dead() || !m.limitProc(p) {
 		m.h.refused = true
 		return false
 	}
@@ -281,7 +289,7 @@ func (t procT) Kill() bool {
 // which also ends a termination still under way ([terminate-exits]).
 func (t procT) Terminate(grace time.Duration) bool {
 	p, m := t.p, t.p.host
-	if m.neverCrash || m.lost || p.Dead() || p.terminating() || !m.h.limitDown(m) {
+	if m.neverCrash || m.lost || m.frozen || p.Dead() || p.terminating() || !m.limitProc(p) {
 		m.h.refused = true
 		return false
 	}
@@ -326,7 +334,7 @@ func (t procT) Terminate(grace time.Duration) bool {
 // Pause freezes the process alone (process.pause); Resume thaws it.
 func (t procT) Pause() bool {
 	p, m := t.p, t.p.host
-	if p.Dead() || p.Paused() || !m.h.limitDown(m) {
+	if m.frozen || p.Dead() || p.Paused() || !m.limitProc(p) {
 		m.h.refused = true
 		return false
 	}
@@ -337,11 +345,21 @@ func (t procT) Pause() bool {
 	return true
 }
 
+// Resume ends process.pause; on a frozen host the process stays paused,
+// now held by the freeze, until the host resumes ([freeze-holds]).
 func (t procT) Resume() {
-	if p := t.p; p.Paused() && !p.host.lost {
-		p.h.Logf("nemesis: resume %s", p.Name())
-		p.Resume()
+	p, m := t.p, t.p.host
+	if !p.Paused() || m.lost {
+		return
 	}
+	if m.frozen {
+		if !slices.Contains(m.held, p) {
+			m.held = append(m.held, p)
+		}
+		return
+	}
+	p.h.Logf("nemesis: resume %s", p.Name())
+	p.Resume()
 }
 
 func (t procT) Restart() {
@@ -423,12 +441,6 @@ func (l linkT) Cut() bool {
 
 func (l linkT) Heal() { l.h.unblock(l.from, l.to) }
 
-// Slow, Lossy and Reset on a link are for faults of a later version:
-// refused for now.
-func (l linkT) Slow(d time.Duration) bool { return false }
-func (l linkT) Lossy(p float64) bool      { return false }
-func (l linkT) Reset()                    {}
-
 // svcT is a service (fault points named "svc.op") as a host: powering it
 // off fails every point of it until it is back.
 type svcT struct {
@@ -509,6 +521,11 @@ func (h *Harness) unblock(from, to string) {
 	if len(c) == 0 || !c[len(c)-1].Open {
 		return
 	}
+	// Another still holds it (the test's Partition under a fault's cut):
+	// it stays cut ([cut-owners]).
+	if h.cutOwners[k]--; h.cutOwners[k] > 0 {
+		return
+	}
 	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 	if u, ok := dst.As[device.Unblocker](h.sim.Net); ok {
 		u.Unblock(from, to)
@@ -540,7 +557,7 @@ func (h *Harness) mayGoDown(m *Host) bool {
 	}
 	n := 0
 	for _, o := range h.machines {
-		if o.down() {
+		if !o.service && o.down() { // services aside, as MaxDown's doc says
 			n++
 		}
 	}
@@ -556,15 +573,14 @@ func (h *Harness) skip(reason string) {
 	}
 }
 
-func (t hostT) Skip(_, reason string)  { t.m.h.skip(reason) }
-func (c compT) Skip(_, reason string)  { c.m.h.skip(reason) }
-func (t procT) Skip(_, reason string)  { t.p.host.h.skip(reason) }
-func (t clockT) Skip(_, reason string) { t.m.h.skip(reason) }
-func (d devT) Skip(_, reason string)   { d.m.h.skip(reason) }
-func (l linkT) Skip(_, reason string)  { l.h.skip(reason) }
-func (s svcT) Skip(_, reason string)   { s.h.skip(reason) }
+func (t hostT) Skip(_, reason string) { t.m.h.skip(reason) }
+func (c compT) Skip(_, reason string) { c.m.h.skip(reason) }
+func (t procT) Skip(_, reason string) { t.p.host.h.skip(reason) }
+func (d devT) Skip(_, reason string)  { d.m.h.skip(reason) }
+func (l linkT) Skip(_, reason string) { l.h.skip(reason) }
+func (s svcT) Skip(_, reason string)  { s.h.skip(reason) }
 
-var _ = []fault.Skipper{hostT{}, compT{}, procT{}, clockT{}, devT{}, linkT{}, svcT{}}
+var _ = []fault.Skipper{hostT{}, compT{}, procT{}, devT{}, linkT{}, svcT{}}
 
 // limitDown is mayGoDown for an action, noting a refusal's limit.
 func (h *Harness) limitDown(m *Host) bool {

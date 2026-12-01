@@ -77,14 +77,13 @@ func New(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, groups []faul
 	}
 	for _, e := range r.Entries {
 		f, inj := e.Fault, e.Inj
-		ci, ok := inj.(fault.CallInjector)
-		if !ok {
+		// By the injector, through any wrapper, not by the Fault's type: a
+		// wrapped property is still one ([property-by-injector]).
+		if pi, ok := fault.Capability[fault.PropertyInjector](inj); ok {
+			r.props[f.Name()] = &Prop{Name: f.Name(), Share: pi.Rate(), Inj: pi}
 			continue
 		}
-		switch f.(type) {
-		case *fault.PropertyFault:
-			r.props[f.Name()] = &Prop{Name: f.Name(), Share: ci.Rate(), Inj: ci}
-		default:
+		if ci, ok := fault.Capability[fault.CallInjector](inj); ok {
 			r.calls[f.Name()] = &Call{Name: f.Name(), Marker: "fault: " + f.Name(), Rate: ci.Rate(), Inj: ci, AvoidsSpared: ci.AvoidsSpared()}
 		}
 	}
@@ -131,7 +130,7 @@ func (r *Run) On(name string) fault.Injector {
 // (fault.ClockStepper).
 func (r *Run) StepsClocks() bool {
 	for _, e := range r.Entries {
-		if cs, ok := e.Inj.(fault.ClockStepper); ok && cs.StepsClocks() {
+		if cs, ok := fault.Capability[fault.ClockStepper](e.Inj); ok && cs.StepsClocks() {
 			return true
 		}
 	}

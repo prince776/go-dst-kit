@@ -2,6 +2,7 @@ package fault
 
 import (
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,10 +23,34 @@ type together struct {
 
 func (t *together) Name() string { return t.name }
 
+// With applies a Schedule or OffShare to Together itself; any other
+// Param (Lasting, Size, Cap, Level, Chance) to each part that is
+// Settable, since the parts are what inject.
 func (t *together) With(p ...Param) Fault {
 	g := *t
-	g.p = t.p.with(p)
+	g.parts = slices.Clone(t.parts)
+	for _, x := range p {
+		switch ParamKind(x) {
+		case "schedule", "offshare":
+			g.p = g.p.with([]Param{x})
+		default:
+			for i, f := range g.parts {
+				if s, ok := f.(Settable); ok {
+					g.parts[i] = s.With(x)
+				}
+			}
+		}
+	}
 	return &g
+}
+
+// Ignores: a Param for the parts when none of them is Settable.
+func (t *together) Ignores(p Param) bool {
+	switch ParamKind(p) {
+	case "schedule", "offshare":
+		return false
+	}
+	return !slices.ContainsFunc(t.parts, func(f Fault) bool { _, ok := f.(Settable); return ok })
 }
 
 func (t *together) ForRun(settings *rand.Rand, run Run) Injector {
@@ -41,6 +66,9 @@ func (t *together) ForRun(settings *rand.Rand, run Run) Injector {
 	}
 	if len(in.parts) == 0 {
 		return nil
+	}
+	if in.sched.kind == schedAtBoot || in.sched.kind == schedAfter {
+		return &togetherTriggered{in}
 	}
 	return in
 }
@@ -84,6 +112,18 @@ func (t *togetherRun) Inject(on []Target, r *rand.Rand) Undo {
 	return joinUndos(undos)
 }
 
+func (t *togetherRun) StepsClocks() bool { return stepsClocks(t.parts...) }
+
+func (t *togetherRun) Settings() RunSettings { return RunSettings{Every: t.sched.mean} }
+
+// togetherTriggered is a Together whose schedule is an event (AtBoot,
+// After): the runner fires it on the event, not by Wait.
+type togetherTriggered struct{ *togetherRun }
+
+func (t *togetherTriggered) Trigger() Event {
+	return Event{Boot: t.sched.kind == schedAtBoot, Marker: t.sched.marker}
+}
+
 func (t *togetherRun) Summary() string {
 	var parts []string
 	for i, p := range t.parts {
@@ -115,19 +155,29 @@ func (t *thenFault) ForRun(settings *rand.Rand, run Run) Injector {
 	if a == nil {
 		return nil
 	}
-	return &thenRun{first: a, then: b, after: t.after, names: [2]string{t.first.Name(), t.then.Name()}}
+	// Triggered, or reporting settings, through Unwrap: as its first part.
+	return &thenRun{first: a, then: b, after: t.after, phase: run.FaultPhase, names: [2]string{t.first.Name(), t.then.Name()}}
 }
 
 type thenRun struct {
 	first, then Injector
 	after       time.Duration
+	phase       time.Duration
+	sys         System // the last Choose's, to read the phase's time
 	names       [2]string
 }
 
 func (t *thenRun) Wait(r *rand.Rand) (time.Duration, bool) { return t.first.Wait(r) }
 func (t *thenRun) Choose(sys System, r *rand.Rand) []Target {
+	t.sys = sys
 	return t.first.Choose(sys, r)
 }
+
+func (t *thenRun) StepsClocks() bool { return stepsClocks(t.first, t.then) }
+
+// Unwrap is first: a Then is triggered, or reports settings, as its first
+// part does.
+func (t *thenRun) Unwrap() Injector { return t.first }
 
 func (t *thenRun) Inject(on []Target, r *rand.Rand) Undo {
 	u1 := t.first.Inject(on, r)
@@ -135,7 +185,14 @@ func (t *thenRun) Inject(on []Target, r *rand.Rand) Undo {
 		return u1
 	}
 	var u2 Undo
-	inject := func() { u2 = t.then.Inject(on, r) }
+	inject := func() {
+		// then starts only inside the fault phase: an Undo still pending
+		// when it ends runs then, and must not inject ([faults-in-phase]).
+		if t.sys != nil && t.phase > 0 && t.sys.Elapsed() >= t.phase {
+			return
+		}
+		u2 = t.then.Inject(on, r)
+	}
 	if (u1.Do != nil || u1.Next != nil) && u1.After <= t.after {
 		// first ends on its own, then then starts.
 		return Undo{After: u1.After, Do: u1.Do, Next: func() Undo {
@@ -198,14 +255,16 @@ func (e *either) ForRun(settings *rand.Rand, run Run) Injector {
 	for i, f := range e.parts {
 		if s, ok := f.(Settable); ok {
 			ps := []Param{OffShare(0)}
+			// The shared draws, pinned: each part's run value is the
+			// shared one, while its injections spread as declared.
 			if in.rp.hasLast {
 				r := e.p.lasting
-				r.lo, r.hi = in.rp.lastRun, in.rp.lastRun
+				r.pinned, r.pinnedRun = true, in.rp.lastRun
 				ps = append(ps, r)
 			}
 			if in.rp.hasSize {
 				r := e.p.size
-				r.lo, r.hi = in.rp.sizeRun, in.rp.sizeRun
+				r.pinned, r.pinnedRun = true, in.rp.sizeRun
 				ps = append(ps, r)
 			}
 			f = s.With(ps...)
@@ -253,14 +312,7 @@ func (e *eitherRun) Settings() RunSettings {
 	return RunSettings{Every: e.sched.mean, Lasting: e.rp.lastRun, Size: e.rp.sizeRun, Level: e.rp.level}
 }
 
-func (e *eitherRun) StepsClocks() bool {
-	for _, p := range e.parts {
-		if cs, ok := p.(ClockStepper); ok && cs.StepsClocks() {
-			return true
-		}
-	}
-	return false
-}
+func (e *eitherRun) StepsClocks() bool { return stepsClocks(e.parts[0], e.parts[1]) }
 
 func (e *eitherRun) Summary() string {
 	parts := []string{e.sched.describe()}

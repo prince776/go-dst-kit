@@ -174,6 +174,17 @@ func (h *Harness) Timeline() Timeline {
 		for _, sp := range m.m.M.Pauses() {
 			tagged(Paused, m.Name(), device.Span(sp))
 		}
+		// The other processes, on targets of their own ("b/side"): a
+		// sidecar's kill or pause is on the timeline, and Quiet(b) sees it
+		// ([timeline-is-faithful]).
+		for _, p := range m.procs[1:] {
+			for _, sp := range p.p.M.Downtime() {
+				tagged(Down, p.Name(), device.Span(sp))
+			}
+			for _, sp := range p.p.M.Pauses() {
+				tagged(Paused, p.Name(), device.Span(sp))
+			}
+		}
 		for i, d := range m.m.Disks {
 			sr, ok := dst.As[device.TimelineReporter](d)
 			if !ok {
@@ -281,6 +292,15 @@ type (
 
 // tag records that what begins on target now is the current cause's (a
 // fault's action; nothing while the test acts).
+// tagHost tags m and each of its other processes: a host-wide action
+// (power off, freeze, lose) begins a span on every one of them.
+func (h *Harness) tagHost(m *Host) {
+	h.tag(m.Name())
+	for _, p := range m.procs[1:] {
+		h.tag(p.Name())
+	}
+}
+
 func (h *Harness) tag(target string) {
 	if h.cause == nil {
 		return

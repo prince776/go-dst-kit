@@ -269,6 +269,13 @@ func (m Mix) Resolve(catalog []Fault) Resolved {
 				continue
 			}
 			res.On[i], hit = s.With(p...), true
+			if pr, ok := res.On[i].(ParamReporter); ok {
+				for _, x := range p {
+					if pr.Ignores(x) {
+						res.Problems = append(res.Problems, what+"("+quote(name)+"): "+f.Name()+" has no "+ParamKind(x)+" to set")
+					}
+				}
+			}
 		}
 		if !hit {
 			res.Problems = append(res.Problems, what+"("+quote(name)+"): no enabled fault by that name")

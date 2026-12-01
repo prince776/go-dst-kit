@@ -94,7 +94,11 @@ func (h *Harness) nemesis(w *dst.World) {
 			return false
 		}
 		c := cause{fault: f.name, n: h.faultsFired}
-		prevCause := h.cause // a boot inside an Undo: its cause resumes after
+		// An injection inside another (a boot during a test's own reboot
+		// action) has its own outcome: the outer one's acted, refused and
+		// cause resume after it.
+		prevCause, prevActed, prevRefused, prevBy := h.cause, h.acted, h.refused, h.refusedBy
+		defer func() { h.acted, h.refused, h.refusedBy = prevActed, prevRefused, prevBy }()
 		h.acted, h.refused, h.refusedBy, h.cause = false, false, "", &c
 		u := f.inj.Inject(on, r)
 		h.cause = prevCause
@@ -134,11 +138,11 @@ func (h *Harness) nemesis(w *dst.World) {
 		if e.Inj == nil {
 			continue
 		}
-		if _, ok := e.Inj.(fault.CallInjector); ok {
+		if _, ok := fault.Capability[fault.CallInjector](e.Inj); ok {
 			continue // asked by the devices
 		}
 		f := &nemFault{name: e.Fault.Name(), marker: "fault: " + e.Fault.Name(), inj: e.Inj, loop: s.Rand("fault/" + e.Fault.Name())}
-		if tr, ok := e.Inj.(fault.Triggered); ok {
+		if tr, ok := fault.Capability[fault.Triggered](e.Inj); ok {
 			h.triggers = append(h.triggers, trigger{f, tr.Trigger()})
 			continue
 		}

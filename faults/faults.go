@@ -272,9 +272,12 @@ var DiskCorrupt fault.Fault = phaseScaled{fault.Scheduled("disk.corrupt", fault.
 	fault.DevicesAtRest[device.Corrupter]("").Where(func(d fault.Device) bool { return !d.Host().Spared() }),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
 		cr, _ := fault.As[device.Corrupter](d.Value()) // the chooser's: one it found
-		if c, ok := cr.Corrupt(); ok {
-			inj.Report(c)
+		c, ok := cr.Corrupt()
+		if !ok {
+			inj.Skip("nothing to corrupt") // not an injection ([skip-is-a-refusal])
+			return fault.Undo{}
 		}
+		inj.Report(c)
 		return fault.Undo{}
 	}, fault.OffShare(0)), 0.25, 1}
 
@@ -394,6 +397,10 @@ type cutRun struct {
 	oneWay bool
 }
 
+// Unwrap is the declared fault's run: its Trigger (a Set(AtBoot)) and
+// settings, which embedding hides.
+func (c *cutRun) Unwrap() fault.Injector { return c.Injector }
+
 var oneWay = fault.SplitOneWay()
 
 func (c *cutRun) Choose(sys fault.System, r *rand.Rand) []fault.Target {
@@ -404,7 +411,7 @@ func (c *cutRun) Choose(sys fault.System, r *rand.Rand) []fault.Target {
 }
 
 func (c *cutRun) Settings() fault.RunSettings {
-	if sr, ok := c.Injector.(fault.SettingsReporter); ok {
+	if sr, ok := fault.Capability[fault.SettingsReporter](c.Injector); ok {
 		return sr.Settings()
 	}
 	return fault.RunSettings{}
@@ -578,10 +585,7 @@ func (r *rhythmRun[T]) Inject(on []fault.Target, rr *rand.Rand) fault.Undo {
 			undos = append(undos, u)
 		}
 	}
-	if len(undos) == 0 {
-		return fault.Undo{}
-	}
-	return undos[0]
+	return fault.Join(undos...)
 }
 
 // Settings: a target's mean gap between injections, and a spell's mean

@@ -17,7 +17,12 @@ import (
 // fault.Level overrides it: Level(0, 0) for power loss alone).
 type massRestart struct{ kills *fault.CallFault }
 
-var massKills = fault.PerCall("host.mass-restart", fault.Chance(1, 1), fault.Level(0, 1).Ends(0.25), fault.OffShare(0))
+// massKills declares host.mass-restart's Params: its on/off share (the
+// swarm's default, OffShare overrides it) and its kill share (Level). Its
+// timing is drawn by massRestart itself, so it takes no Schedule,
+// Lasting, Size, Chance or Cap (Ignores says so, and a Set of one fails
+// the run).
+var massKills = fault.PerCall("host.mass-restart", fault.Chance(1, 1), fault.Level(0, 1).Ends(0.25))
 
 func (massRestart) Name() string { return "host.mass-restart" }
 
@@ -25,11 +30,20 @@ func (m massRestart) With(p ...fault.Param) fault.Fault {
 	return massRestart{m.kills.With(p...).(*fault.CallFault)}
 }
 
+// Ignores: everything but OffShare and Level.
+func (massRestart) Ignores(p fault.Param) bool {
+	switch fault.ParamKind(p) {
+	case "offshare", "level":
+		return false
+	}
+	return true
+}
+
 func (m massRestart) ForRun(settings *rand.Rand, run fault.Run) fault.Injector {
-	if settings.Float64() < 1.0/3 {
+	kin := m.kills.ForRun(settings, run) // the on/off draw: the settings stream's first, as every fault's
+	if kin == nil {
 		return nil
 	}
-	k := m.kills
 	mr := &massRun{
 		every:  time.Duration(2000+settings.IntN(6000)) * time.Millisecond,
 		share:  0.5 + 0.5*settings.Float64(),
@@ -43,7 +57,7 @@ func (m massRestart) ForRun(settings *rand.Rand, run fault.Run) fault.Injector {
 	if settings.IntN(4) == 0 {
 		mr.spread = 0
 	}
-	mr.killShare = k.ForRun(settings, run).(fault.CallInjector).Injection(settings).Level()
+	mr.killShare = kin.(fault.CallInjector).Injection(settings).Level()
 	return mr
 }
 
@@ -156,10 +170,7 @@ func (m *massRun) Inject(on []fault.Target, r *rand.Rand) fault.Undo {
 			undos = append(undos, fault.Undo{After: down, Do: h.PowerOn})
 		}
 	}
-	if len(undos) == 0 {
-		return fault.Undo{}
-	}
-	return undos[0]
+	return fault.Join(undos...) // every process taken comes back ([mass-restart])
 }
 
 func (m *massRun) Summary() string {

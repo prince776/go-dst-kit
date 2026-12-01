@@ -74,9 +74,15 @@ func TestKillMidIO(t *testing.T) {
 	var wrote bool
 	var data string
 	var readErr error
+	starts := 0
 	err := escapeRun(func(h *Harness) {
 		a := h.Host("db1", func(w *dst.World) { w.Sleep(time.Hour) })
 		side := h.Process(a, "side", func(w *dst.World) {
+			// The recovery phase restarts the sidecar ([recovery-phase]):
+			// only the killed incarnation's Write is in question.
+			if starts++; starts > 1 {
+				return
+			}
 			f, err := w.FS().OpenFile("data", os.O_CREATE|os.O_WRONLY, 0o644)
 			if err != nil {
 				return

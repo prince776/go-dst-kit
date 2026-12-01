@@ -16,8 +16,8 @@ type Target interface {
 	Name() string
 }
 
-// Host is a box with an address, devices and a clock: a machine (in this
-// version, with exactly one process), or a service's node.
+// Host is a box with an address, devices and a clock, running one or
+// more processes (Processes, the main one first), or a service's node.
 type Host interface {
 	Target
 	Labels() map[string]string
@@ -66,9 +66,6 @@ type Link interface {
 	To() string
 	Cut() bool // traffic from From to To stops until Heal
 	Heal()
-	Slow(d time.Duration) bool // adds d to every segment, until Heal
-	Lossy(p float64) bool      // loses a share p of segments, until Heal
-	Reset()                    // resets the connections on it
 }
 
 // Device is one named device on a host ("db1/disk", "db1/disk@/wal").

@@ -64,9 +64,14 @@ func (p *Process) Kill() {
 }
 
 // Restart starts a dead process again, if its host is up.
+// On a frozen host it starts frozen, held by the freeze ([freeze-holds]).
 func (p *Process) Restart() {
 	if p.Dead() && !p.host.m.Down() {
 		p.p.Restart()
+		if m := p.host; m.frozen {
+			m.h.sim.S.Pause(p.p.M)
+			m.held = append(m.held, p)
+		}
 	}
 }
 
