@@ -145,3 +145,39 @@ func TestSuiteCatches(t *testing.T) {
 		})
 	}, []string{"net/dial-timeout", "net/refused"})
 }
+
+// healsNothing is simnet whose Heal lifts no partition.
+type healsNothing struct{ *simnet.Network }
+
+func (healsNothing) Heal() {}
+
+// keepsSockets is simnet that ignores a host's power loss.
+type keepsSockets struct{ *simnet.Network }
+
+func (keepsSockets) HostDown(string) {}
+
+// Verifies: [lifecycle-catches]
+// Fails if: NetLifecycle reports a failure for simnet, or (negative)
+// misses a network whose Heal lifts nothing or whose HostDown keeps a
+// host's sockets, or blames checks that these breaks don't touch.
+func TestLifecycleCatches(t *testing.T) {
+	expect := func(name string, run func(r *recorder), want []string) {
+		t.Helper()
+		r := &recorder{TB: t}
+		run(r)
+		if got := r.checks(); !slices.Equal(got, want) {
+			t.Errorf("%s: failed checks %v, want %v; errors:\n%s", name, got, want, strings.Join(r.errs, "\n"))
+		}
+	}
+	expect("simnet", func(r *recorder) { devicetest.NetLifecycle(r, dsttest.DefaultNetwork) }, nil)
+	expect("simnet, Heal lifts nothing", func(r *recorder) {
+		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
+			return healsNothing{dsttest.DefaultNetwork(env).(*simnet.Network)}
+		})
+	}, []string{"lifecycle/nothing-crosses-boots", "lifecycle/partition-holds"})
+	expect("simnet, HostDown keeps sockets", func(r *recorder) {
+		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
+			return keepsSockets{dsttest.DefaultNetwork(env).(*simnet.Network)}
+		})
+	}, []string{"lifecycle/nothing-crosses-boots", "lifecycle/power-loss-is-silent", "lifecycle/senders-power-loss-drops-held"})
+}
