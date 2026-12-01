@@ -7,6 +7,11 @@
 //
 //   - Bytes on a connection arrive in order, exactly once, each write
 //     after a seeded latency.
+//   - Each direction of a connection holds a window of bytes written and
+//     not yet read (Options.Window, drawn per run): a Write blocks while
+//     it is full, as a send buffer does against a peer that doesn't
+//     read or a partition, until the peer reads, the write deadline, or
+//     a reset.
 //   - A partition stalls a connection (like TCP retransmitting): nothing
 //     crosses it, and after Heal everything held arrives, in order.
 //   - A crashed machine is silent (power loss sends nothing): its peers'
@@ -78,6 +83,13 @@
 //     connection again.
 //   - [dial-dies-with-boot] A dial whose host lost power before it
 //     connected never connects, after a Heal or the host's reboot.
+//   - [write-window] A direction of a connection holds at most
+//     Options.Window bytes written and not yet read: a Write to a peer
+//     that doesn't read, or across a partition, blocks once the window
+//     is full, until the peer reads (then it completes), its write
+//     deadline (it returns what it wrote, and a timeout), or a reset (a
+//     peer that rebooted answers the window probe); a Write the window
+//     holds never blocks.
 //   - [syn-retransmits] A dial to a powered-off host retransmits its SYN
 //     (after 1s, 2s, 4s, ...): it connects, or is refused, once the host
 //     is back; to a host that stays off it fails with ETIMEDOUT after
@@ -113,6 +125,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -133,6 +146,12 @@ type Options struct {
 	// MinLatency plus an exponential tail with mean MeanLatency (capped at
 	// 10x) is each write's delay.
 	MinLatency, MeanLatency time.Duration
+	// Window is how many bytes one direction of a connection holds that
+	// were written and not yet read: the sender's buffer, the wire and the
+	// receiver's buffer together. A Write blocks while the window is full
+	// ([write-window]). 0 draws one per run, log-uniformly from 64KiB to
+	// 4MiB, from the configuration stream "window" (Describe names it).
+	Window int
 }
 
 // link is one direction between two hosts.
@@ -227,6 +246,9 @@ func New(env sim.Env, opts Options) *Network {
 	_, spike := env.Has(faults.LinkLatencySpike, "")
 	if spike {
 		opts.MeanLatency *= 20
+	}
+	if opts.Window <= 0 {
+		opts.Window = int(64 << 10 * math.Pow(64, env.ConfigRand("window").Float64()))
 	}
 	n := &Network{env: env, w: env.World(), rng: env.Rand(""), opts: opts,
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, spike: spike}
@@ -448,6 +470,12 @@ func (n *Network) Timeline() []device.Period {
 		}
 	}
 	return out
+}
+
+// Describe is the run's draws, for the failure report: each
+// connection's window.
+func (n *Network) Describe() string {
+	return fmt.Sprintf("window %dKiB", n.opts.Window>>10)
 }
 
 // Latency is the network's latency: the floor and the tail's mean
@@ -807,6 +835,8 @@ type pipe struct {
 	lastDue  time.Duration
 	armed    bool
 	rto      time.Duration // the retransmission timeout while losses repeat (lossy links)
+	unread   int           // bytes written and not yet read (Options.Window bounds it)
+	waiting  int           // Writes blocked on a full window
 }
 
 type endpoint struct {
@@ -971,6 +1001,12 @@ func (e *endpoint) Read(p []byte) (int, error) {
 		case len(e.buf) > 0:
 			k := copy(p, e.buf)
 			e.buf = e.buf[k:]
+			if o := e.peer.out; o.unread > 0 {
+				o.unread = max(o.unread-k, 0)
+				if o.waiting > 0 {
+					e.peer.w.Broadcast() // room in the window
+				}
+			}
 			return k, nil
 		case e.err != nil:
 			return 0, e.opErr("read", e.err)
@@ -989,24 +1025,70 @@ func (e *endpoint) Write(p []byte) (int, error) {
 	e.live("write")
 	n := e.n
 	n.w.Gosched()
+	written := 0
+	var rto, probe time.Duration // a full window's probe timer
+	for {
+		switch {
+		case e.closed:
+			return written, e.opErr("write", net.ErrClosed)
+		case e.err != nil:
+			return written, e.opErr("write", e.err)
+		case !e.wdl.IsZero() && e.h.passed(e.wdl):
+			return written, e.opErr("write", os.ErrDeadlineExceeded)
+		}
+		if len(p) == 0 {
+			return written, nil
+		}
+		o := e.out
+		if room := n.opts.Window - o.unread; room <= 0 {
+			if !e.windowWait(&rto, &probe) {
+				return written, e.opErr("write", e.err)
+			}
+			continue
+		}
+		if n.env.Happens(faults.LinkReset) {
+			n.env.Logf("network: reset %s -> %s", e.local, e.rem)
+			e.reset()
+			return written, e.opErr("write", e.err)
+		}
+		k := min(n.opts.Window-o.unread, len(p))
+		o.push(segment{data: slices.Clone(p[:k])})
+		o.unread += k
+		p, written = p[k:], written+k
+		if len(p) == 0 {
+			return written, nil
+		}
+	}
+}
+
+// windowWait parks a Write on a full window until the peer reads, the
+// write deadline, or the next probe: a window probe, as TCP's persist
+// timer sends (after 200ms, doubling up to 3.2s), which a peer that has
+// rebooted since answers with a reset. It reports false if the
+// connection was reset.
+func (e *endpoint) windowWait(rto, probe *time.Duration) bool {
+	n := e.n
+	now := n.env.Now()
 	switch {
-	case e.closed:
-		return 0, e.opErr("write", net.ErrClosed)
-	case e.err != nil:
-		return 0, e.opErr("write", e.err)
-	case !e.wdl.IsZero() && e.h.passed(e.wdl):
-		return 0, e.opErr("write", os.ErrDeadlineExceeded)
+	case *probe == 0:
+		*rto = 200 * time.Millisecond
+		*probe = now + *rto
+	case now >= *probe:
+		if pe := e.peer; pe.h.m.Up() && pe.h.m.Boots() != pe.inc {
+			e.abort() // the probe draws the rebooted peer's reset
+			return false
+		}
+		*rto = min(2**rto, 3200*time.Millisecond)
+		*probe = now + *rto
 	}
-	if len(p) == 0 {
-		return 0, nil
+	d := *probe - now
+	if !e.wdl.IsZero() {
+		d = min(d, e.h.left(e.wdl))
 	}
-	if n.env.Happens(faults.LinkReset) {
-		n.env.Logf("network: reset %s -> %s", e.local, e.rem)
-		e.reset()
-		return 0, e.opErr("write", e.err)
-	}
-	e.out.push(segment{data: slices.Clone(p)})
-	return len(p), nil
+	e.out.waiting++
+	e.w.WaitAsFor("write to "+e.rem.String()+" (window full)", d)
+	e.out.waiting--
+	return true
 }
 
 func (e *endpoint) Close() error {

@@ -1,13 +1,18 @@
 package simnet_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"os"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -271,5 +276,98 @@ func TestSYNRetransmits(t *testing.T) {
 	}
 	if err, took := run(false, true); !errors.Is(err, syscall.ETIMEDOUT) || took < 127*time.Second || took > 128*time.Second {
 		t.Errorf("a host that stays off: dial %v after %v; want ETIMEDOUT at 127s", err, took)
+	}
+}
+
+// Verifies: [write-window]
+// Fails if: a Write to a peer across a partition that never reads takes
+// more than the window, or doesn't time out at its write deadline; one
+// to a peer that reads doesn't complete, or what arrives isn't exactly
+// what was written; a Write blocked on a full window isn't reset when the
+// peer reboots; a Write the window holds blocks; or a run's drawn window
+// is outside 64KiB..4MiB, the same in every seed, or not in Describe.
+func TestWriteWindow(t *testing.T) {
+	const win = 64 << 10
+	type out struct {
+		n    int
+		err  error
+		took time.Duration
+		got  []byte
+	}
+	run := func(seed uint64, window int, how string) (o out, desc string) {
+		sim := simworld.New(simworld.Options{Seed: seed, Net: simnet.Options{MinLatency: 50 * time.Microsecond, MeanLatency: time.Millisecond, Window: window}})
+		srv := sim.Machine("srv")
+		srv.Start = func(w *dst.World) {
+			ln, _ := w.Net().Listen("tcp", "srv:7")
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if how == "reads" {
+				o.got, _ = io.ReadAll(c)
+				return
+			}
+			w.Sleep(time.Hour) // never reads
+		}
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			w.Sleep(time.Millisecond)
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := bytes.Repeat([]byte("0123456789abcdef"), 1<<19) // 8MiB
+			start := w.Now()
+			switch how {
+			case "partition":
+				sim.SimNet().Partition([]string{"main"}, []string{"srv"})
+				c.SetWriteDeadline(w.Now().Add(time.Second))
+			case "fits":
+				sim.SimNet().Partition([]string{"main"}, []string{"srv"})
+				data = data[:win]
+			case "reboot":
+				c.SetWriteDeadline(w.Now().Add(30 * time.Second)) // a missed reset times out, not hangs
+				w.Go(func() {
+					w.Sleep(500 * time.Millisecond)
+					srv.Crash()
+					srv.Start = func(w *dst.World) { w.Sleep(time.Hour) }
+					srv.Restart()
+				})
+			}
+			o.n, o.err = c.Write(data)
+			o.took = w.Since(start)
+			c.Close()
+			w.Sleep(time.Second)
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		return o, sim.SimNet().Describe()
+	}
+	if o, _ := run(1, win, "partition"); o.n != win || !errors.Is(o.err, os.ErrDeadlineExceeded) {
+		t.Errorf("8MiB across a partition: wrote %d, %v; want the window (%d), then a timeout", o.n, o.err, win)
+	}
+	if o, _ := run(1, win, "fits"); o.n != win || o.err != nil || o.took != 0 {
+		t.Errorf("a Write the window holds: %d, %v after %v; want it at once", o.n, o.err, o.took)
+	}
+	o, _ := run(1, win, "reads")
+	if o.n != 8<<20 || o.err != nil || !bytes.Equal(o.got, bytes.Repeat([]byte("0123456789abcdef"), 1<<19)) {
+		t.Errorf("8MiB to a reading peer: wrote %d, %v; it read %d bytes; want all of it, exactly", o.n, o.err, len(o.got))
+	}
+	var ne net.Error
+	if o, _ := run(1, win, "reboot"); !errors.Is(o.err, syscall.ECONNRESET) || errors.As(o.err, &ne) && ne.Timeout() {
+		t.Errorf("a Write blocked on a peer that rebooted: %d, %v after %v; want a reset", o.n, o.err, o.took)
+	}
+	seen := map[string]bool{}
+	for seed := uint64(1); seed <= 10; seed++ {
+		_, desc := run(seed, 0, "fits")
+		var kib int
+		if _, err := fmt.Sscanf(desc, "window %dKiB", &kib); err != nil || kib < 64 || kib > 4096 {
+			t.Fatalf("seed %d: Describe %q: want a window in 64KiB..4MiB", seed, desc)
+		}
+		seen[desc] = true
+	}
+	if len(seen) < 2 {
+		t.Errorf("the drawn window was the same in 10 seeds: %v", seen)
 	}
 }
