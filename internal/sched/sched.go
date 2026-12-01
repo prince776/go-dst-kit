@@ -1127,15 +1127,22 @@ func (s *Scheduler) handOff(t *Task) {
 // watchdog, or abandoned by Shutdown's): it tells the loop, which may be
 // waiting for it, forgets the goroutine, and blocks forever, running
 // nothing more of the program, not even its defers
-// ([run-owns-its-goroutines]). It doesn't return.
+// ([run-owns-its-goroutines]).
+//
+// From a task's finish (it has forgotten itself already, and has nothing
+// left to run) it returns instead, and the goroutine ends.
 func (s *Scheduler) halt(t *Task) {
-	if t != nil && t.goidShared.Load() != 0 {
+	ending := t == nil || t.goidShared.Load() == 0
+	if !ending {
 		unregister(t)
 		t.goidShared.Store(0)
 	}
 	select {
 	case s.halted <- struct{}{}:
 	default:
+	}
+	if ending {
+		return
 	}
 	select {}
 }
