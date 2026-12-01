@@ -1,0 +1,7 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+alive-equal-inc	200	159	1	C1=159	0	1m12s	
+dead-as-left	200	35	5	C18=1; C19=1; C27=1; C4=32	0	1m41s	
+merge-ignores-dead-self	200	3	5	C18=1; C19=1; C5=1	0	5m54s	push-pull handlers at one node reached 16
+false-deaths	200	43	5	C18=13; C19=2; C8=28	0	13m12s	
+leave-stale-inc	200	87	1	C12=86; C19=1	0	6m0s	
+join-counts-failures	200	24	5	C16=21; C18=1; C5=2	0	18m44s	push-pull handlers at one node reached 16; the intruder was refused

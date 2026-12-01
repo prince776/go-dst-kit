@@ -1,0 +1,21 @@
+01:12:21 job raft-1: done already, skipped
+01:12:21 job raft-2: env CHUNK=2/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+01:12:21 dstbench raft.dstbench.json -seeds 1000 
+01:19:37 raft: 17 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/raft/summary.tsv
+01:19:37 job raft-2 took 436s
+01:19:37 job raft-3: env CHUNK=3/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+01:19:37 dstbench raft.dstbench.json -seeds 1000 
+01:25:34 raft: 24 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/raft/summary.tsv
+01:25:34 job raft-3 took 357s
+01:25:34 job raft-4: env CHUNK=4/4 EXCEPT=compact-past-snapshot /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+01:25:35 dstbench raft.dstbench.json -seeds 1000 
+01:30:56 raft: 30 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/raft/summary.tsv
+01:30:56 job raft-4 took 322s
+01:30:56 job raft-compact: env ONLY=compact-past-snapshot SEEDS=500 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/raft.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+01:30:56 dstbench raft.dstbench.json -seeds 500 
+03:31:04 dstbench failed: FAIL	github.com/hashicorp/raft	7206.058s
+FAIL
+03:31:04 job raft-compact exited 1
+03:31:04 job raft-compact took 7208s
+03:31:05 sweep pebble.wal-ignore-sync-offset@TestDSTW1Corrupt: TestDSTW1Corrupt, 1500 seeds from 1
+03:38:38 pebble: 1 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2-pebble/pebble/summary.tsv

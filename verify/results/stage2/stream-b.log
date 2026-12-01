@@ -1,0 +1,26 @@
+01:12:21 job examples: /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/examples.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants regress
+01:12:21 examples/wal: NoFsync,NoDirSync,NoTruncateTornTail,ChecksumDataOnly,NoRepairAfterError (3000 seeds each, and the baseline)
+01:12:45 examples/dedupe: InMemorySeen,SeparateSeenFile (3000 seeds each, and the baseline)
+01:12:59 examples/gcounter: MergeSum,NoFsyncBeforeRename (3000 seeds each, and the baseline)
+01:16:41 examples/twophase: DecideAlone,SendBeforeLog,NoPrepareLog (3000 seeds each, and the baseline)
+01:17:23 examples/heartbeat: NoSeq,NoIncarnation,LearnsMembers (3000 seeds each, and the baseline)
+01:20:12 examples/objstore: BlindRetry,TimeoutAsFailure,NoConditional (3000 seeds each, and the baseline)
+01:25:24 examples/lease: ClockFromReply,NoStepDown,ServerForgets,NoDriftMargin,AbsoluteExpiry,NoFencing (3000 seeds each, and the baseline)
+01:27:06 examples/workerpool: AddInWorker,ReturnOnError,CloseEarly (3000 seeds each, and the baseline)
+01:27:20 examples/blobfs: SwallowUploadError (3000 seeds each, and the baseline)
+01:27:28 examples: the whole suite
+01:27:59 examples:       74 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/examples/summary.tsv
+01:27:59 job examples took 938s
+01:27:59 job memberlist-1: done already, skipped
+01:27:59 job memberlist-2: env CHUNK=2/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+01:27:59 memberlist cells (2/4): alive-equal-inc,dead-as-left,merge-ignores-dead-self,false-deaths,leave-stale-inc,join-counts-failures,alive-delegate-ignored,fix-off:fix-merge-refusal,fix-off:fix-user-msg-target, 200 seeds each
+02:28:09 memberlist: 16 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/memberlist/summary.tsv
+02:28:09 job memberlist-2 took 3610s
+02:28:09 job memberlist-3: env CHUNK=3/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+02:28:09 memberlist cells (3/4): suspect-self,confirm-stops-timer,meta-truncated,join-on-suspect,update-stale-inc,merge-ignores-refusal,keyring-keeps-removed,fix-off:fix-fallback-deadline,fix-off:fix-meta-fits-packet, 200 seeds each
+03:28:30 memberlist: 22 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/memberlist/summary.tsv
+03:28:30 job memberlist-3 took 3621s
+03:28:30 job memberlist-4: env CHUNK=4/4 /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/memberlist.sh 6684db59e75769dcdffea6650ddf3cca9b6c6baf stage2 plants
+03:30:11 memberlist cells (4/4): refute-no-bump,pushpull-revives-dead,reclaim-ignores-state,merge-bumps-inc,reliable-acks-undelivered,pushpull-handler-leaks,fix-off:fix-random-seq,fix-off:fix-join-after-leave,fix-off:fix-join-in-flight, 200 seeds each
+04:09:46 memberlist: 31 rows in /private/tmp/claude-501/-Users-prince-projects/28e7dd8e-5f73-4020-992e-e1ad7c0aa47a/scratchpad/verify/verify/results/stage2/memberlist/summary.tsv
+04:09:46 job memberlist-4 took 2476s

@@ -1,0 +1,1224 @@
+none	C19: still converged at the end	1	1	1
+none	C20: Join after Leave returned an error	1	1	51
+none	Leave succeeded	1	1	91
+none	a TCP fallback ping started	1	1	15
+none	a disk filled up	1	1	1
+none	a member left or failed	1	1	122
+none	a node moved to another address	1	1	2
+none	a probe failed after its TCP fallback	1	1	8
+none	a shut-down process's suspicion timed out	1	1	5
+none	a suspicion timed out	1	1	5
+none	cluster converged	1	1	1
+none	config: DeadNodeReclaimTime	1	1	1
+none	fault: a machine crashed	1	1	3
+none	fault: a machine paused	1	1	3
+none	fault: the network partitioned	1	1	6
+none	link lost a datagram	1	1	11
+none	link lost a segment	1	1	10
+none	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+none	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+none	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+none	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+none	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+none	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+none	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+none	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+none	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+none	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+none	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+none	machine crashed	1	1	3
+none	machine killed	1	1	2
+none	machine paused	1	1	3
+none	network partitioned	1	1	6
+none	node joined at boot	1	1	25
+none	node left and shut down	1	1	91
+none	probe completed	1	1	2307
+none	scenario: join seeds	1	1	1
+none	scenario: moving nodes	1	1	1
+none	scenario: no agent	1	1	1
+none	seed outside the accuracy envelope	1	1	1
+none	user state converged	1	1	1
+alive-equal-inc	C20: Join after Leave returned an error	1	1	1
+alive-equal-inc	Leave succeeded	1	1	1
+alive-equal-inc	a left node came back as a new process	1	1	1
+alive-equal-inc	a member left or failed	1	1	2
+alive-equal-inc	config: DeadNodeReclaimTime	1	1	1
+alive-equal-inc	fault: the network partitioned	1	1	1
+alive-equal-inc	link lost a datagram	1	1	9
+alive-equal-inc	network partitioned	1	1	1
+alive-equal-inc	node joined at boot	1	1	7
+alive-equal-inc	node left and shut down	1	1	1
+alive-equal-inc	scenario: join seeds	1	1	1
+alive-equal-inc	scenario: moving nodes	1	1	1
+alive-equal-inc	scenario: no agent	1	1	1
+suspect-self	C19: still converged at the end	1	1	1
+suspect-self	C20: Join after Leave returned an error	1	1	51
+suspect-self	Leave succeeded	1	1	91
+suspect-self	a TCP fallback ping started	1	1	15
+suspect-self	a disk filled up	1	1	1
+suspect-self	a member left or failed	1	1	122
+suspect-self	a node moved to another address	1	1	2
+suspect-self	a probe failed after its TCP fallback	1	1	8
+suspect-self	a shut-down process's suspicion timed out	1	1	5
+suspect-self	a suspicion timed out	1	1	5
+suspect-self	cluster converged	1	1	1
+suspect-self	config: DeadNodeReclaimTime	1	1	1
+suspect-self	fault: a machine crashed	1	1	3
+suspect-self	fault: a machine paused	1	1	3
+suspect-self	fault: the network partitioned	1	1	6
+suspect-self	link lost a datagram	1	1	11
+suspect-self	link lost a segment	1	1	10
+suspect-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+suspect-self	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+suspect-self	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+suspect-self	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+suspect-self	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+suspect-self	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+suspect-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+suspect-self	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+suspect-self	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+suspect-self	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+suspect-self	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+suspect-self	machine crashed	1	1	3
+suspect-self	machine killed	1	1	2
+suspect-self	machine paused	1	1	3
+suspect-self	network partitioned	1	1	6
+suspect-self	node joined at boot	1	1	25
+suspect-self	node left and shut down	1	1	91
+suspect-self	probe completed	1	1	2307
+suspect-self	scenario: join seeds	1	1	1
+suspect-self	scenario: moving nodes	1	1	1
+suspect-self	scenario: no agent	1	1	1
+suspect-self	seed outside the accuracy envelope	1	1	1
+suspect-self	user state converged	1	1	1
+refute-no-bump	C19: still converged at the end	1	1	1
+refute-no-bump	C20: Join after Leave returned an error	1	1	51
+refute-no-bump	Leave succeeded	1	1	91
+refute-no-bump	a TCP fallback ping started	1	1	15
+refute-no-bump	a disk filled up	1	1	1
+refute-no-bump	a member left or failed	1	1	122
+refute-no-bump	a node moved to another address	1	1	2
+refute-no-bump	a probe failed after its TCP fallback	1	1	8
+refute-no-bump	a shut-down process's suspicion timed out	1	1	5
+refute-no-bump	a suspicion timed out	1	1	5
+refute-no-bump	cluster converged	1	1	1
+refute-no-bump	config: DeadNodeReclaimTime	1	1	1
+refute-no-bump	fault: a machine crashed	1	1	3
+refute-no-bump	fault: a machine paused	1	1	3
+refute-no-bump	fault: the network partitioned	1	1	6
+refute-no-bump	link lost a datagram	1	1	11
+refute-no-bump	link lost a segment	1	1	10
+refute-no-bump	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+refute-no-bump	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+refute-no-bump	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+refute-no-bump	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+refute-no-bump	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+refute-no-bump	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+refute-no-bump	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+refute-no-bump	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+refute-no-bump	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+refute-no-bump	machine crashed	1	1	3
+refute-no-bump	machine killed	1	1	2
+refute-no-bump	machine paused	1	1	3
+refute-no-bump	network partitioned	1	1	6
+refute-no-bump	node joined at boot	1	1	25
+refute-no-bump	node left and shut down	1	1	91
+refute-no-bump	probe completed	1	1	2307
+refute-no-bump	scenario: join seeds	1	1	1
+refute-no-bump	scenario: moving nodes	1	1	1
+refute-no-bump	scenario: no agent	1	1	1
+refute-no-bump	seed outside the accuracy envelope	1	1	1
+refute-no-bump	user state converged	1	1	1
+pushpull-skips-new	C20: Join after Leave returned an error	1	1	37
+pushpull-skips-new	C5 not required: isolated too long without the agent	1	1	1
+pushpull-skips-new	Leave succeeded	1	1	91
+pushpull-skips-new	a disk filled up	1	1	1
+pushpull-skips-new	a member left or failed	1	1	91
+pushpull-skips-new	a node moved to another address	1	1	2
+pushpull-skips-new	config: DeadNodeReclaimTime	1	1	1
+pushpull-skips-new	fault: a machine crashed	1	1	3
+pushpull-skips-new	fault: a machine paused	1	1	3
+pushpull-skips-new	fault: the network partitioned	1	1	6
+pushpull-skips-new	link lost a segment	1	1	3
+pushpull-skips-new	machine crashed	1	1	3
+pushpull-skips-new	machine killed	1	1	2
+pushpull-skips-new	machine paused	1	1	3
+pushpull-skips-new	network partitioned	1	1	6
+pushpull-skips-new	node joined at boot	1	1	37
+pushpull-skips-new	node left and shut down	1	1	91
+pushpull-skips-new	scenario: join seeds	1	1	1
+pushpull-skips-new	scenario: moving nodes	1	1	1
+pushpull-skips-new	scenario: no agent	1	1	1
+pushpull-skips-new	seed outside the accuracy envelope	1	1	1
+dead-as-left	C19: still converged at the end	1	1	1
+dead-as-left	C20: Join after Leave returned an error	1	1	51
+dead-as-left	Leave succeeded	1	1	91
+dead-as-left	a TCP fallback ping started	1	1	15
+dead-as-left	a disk filled up	1	1	1
+dead-as-left	a member left or failed	1	1	122
+dead-as-left	a node moved to another address	1	1	2
+dead-as-left	a probe failed after its TCP fallback	1	1	8
+dead-as-left	a shut-down process's suspicion timed out	1	1	5
+dead-as-left	a suspicion timed out	1	1	5
+dead-as-left	cluster converged	1	1	1
+dead-as-left	config: DeadNodeReclaimTime	1	1	1
+dead-as-left	fault: a machine crashed	1	1	3
+dead-as-left	fault: a machine paused	1	1	3
+dead-as-left	fault: the network partitioned	1	1	6
+dead-as-left	link lost a datagram	1	1	11
+dead-as-left	link lost a segment	1	1	10
+dead-as-left	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+dead-as-left	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+dead-as-left	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+dead-as-left	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+dead-as-left	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+dead-as-left	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+dead-as-left	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+dead-as-left	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+dead-as-left	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+dead-as-left	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+dead-as-left	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+dead-as-left	machine crashed	1	1	3
+dead-as-left	machine killed	1	1	2
+dead-as-left	machine paused	1	1	3
+dead-as-left	network partitioned	1	1	6
+dead-as-left	node joined at boot	1	1	25
+dead-as-left	node left and shut down	1	1	91
+dead-as-left	probe completed	1	1	2307
+dead-as-left	scenario: join seeds	1	1	1
+dead-as-left	scenario: moving nodes	1	1	1
+dead-as-left	scenario: no agent	1	1	1
+dead-as-left	seed outside the accuracy envelope	1	1	1
+dead-as-left	user state converged	1	1	1
+confirm-stops-timer	C19: still converged at the end	1	1	1
+confirm-stops-timer	C20: Join after Leave returned an error	1	1	51
+confirm-stops-timer	Leave succeeded	1	1	91
+confirm-stops-timer	a TCP fallback ping started	1	1	15
+confirm-stops-timer	a disk filled up	1	1	1
+confirm-stops-timer	a member left or failed	1	1	122
+confirm-stops-timer	a node moved to another address	1	1	2
+confirm-stops-timer	a probe failed after its TCP fallback	1	1	8
+confirm-stops-timer	a shut-down process's suspicion timed out	1	1	5
+confirm-stops-timer	a suspicion timed out	1	1	5
+confirm-stops-timer	cluster converged	1	1	1
+confirm-stops-timer	config: DeadNodeReclaimTime	1	1	1
+confirm-stops-timer	fault: a machine crashed	1	1	3
+confirm-stops-timer	fault: a machine paused	1	1	3
+confirm-stops-timer	fault: the network partitioned	1	1	6
+confirm-stops-timer	link lost a datagram	1	1	11
+confirm-stops-timer	link lost a segment	1	1	10
+confirm-stops-timer	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+confirm-stops-timer	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+confirm-stops-timer	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+confirm-stops-timer	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+confirm-stops-timer	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+confirm-stops-timer	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+confirm-stops-timer	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+confirm-stops-timer	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+confirm-stops-timer	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+confirm-stops-timer	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+confirm-stops-timer	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+confirm-stops-timer	machine crashed	1	1	3
+confirm-stops-timer	machine killed	1	1	2
+confirm-stops-timer	machine paused	1	1	3
+confirm-stops-timer	network partitioned	1	1	6
+confirm-stops-timer	node joined at boot	1	1	25
+confirm-stops-timer	node left and shut down	1	1	91
+confirm-stops-timer	probe completed	1	1	2307
+confirm-stops-timer	scenario: join seeds	1	1	1
+confirm-stops-timer	scenario: moving nodes	1	1	1
+confirm-stops-timer	scenario: no agent	1	1	1
+confirm-stops-timer	seed outside the accuracy envelope	1	1	1
+confirm-stops-timer	user state converged	1	1	1
+pushpull-revives-dead	C19: still converged at the end	1	1	1
+pushpull-revives-dead	C20: Join after Leave returned an error	1	1	51
+pushpull-revives-dead	Leave succeeded	1	1	91
+pushpull-revives-dead	a TCP fallback ping started	1	1	15
+pushpull-revives-dead	a disk filled up	1	1	1
+pushpull-revives-dead	a member left or failed	1	1	122
+pushpull-revives-dead	a node moved to another address	1	1	2
+pushpull-revives-dead	a probe failed after its TCP fallback	1	1	8
+pushpull-revives-dead	a shut-down process's suspicion timed out	1	1	5
+pushpull-revives-dead	a suspicion timed out	1	1	5
+pushpull-revives-dead	cluster converged	1	1	1
+pushpull-revives-dead	config: DeadNodeReclaimTime	1	1	1
+pushpull-revives-dead	fault: a machine crashed	1	1	3
+pushpull-revives-dead	fault: a machine paused	1	1	3
+pushpull-revives-dead	fault: the network partitioned	1	1	6
+pushpull-revives-dead	link lost a datagram	1	1	11
+pushpull-revives-dead	link lost a segment	1	1	10
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+pushpull-revives-dead	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+pushpull-revives-dead	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+pushpull-revives-dead	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+pushpull-revives-dead	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-revives-dead	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+pushpull-revives-dead	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+pushpull-revives-dead	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+pushpull-revives-dead	machine crashed	1	1	3
+pushpull-revives-dead	machine killed	1	1	2
+pushpull-revives-dead	machine paused	1	1	3
+pushpull-revives-dead	network partitioned	1	1	6
+pushpull-revives-dead	node joined at boot	1	1	25
+pushpull-revives-dead	node left and shut down	1	1	91
+pushpull-revives-dead	probe completed	1	1	2307
+pushpull-revives-dead	scenario: join seeds	1	1	1
+pushpull-revives-dead	scenario: moving nodes	1	1	1
+pushpull-revives-dead	scenario: no agent	1	1	1
+pushpull-revives-dead	seed outside the accuracy envelope	1	1	1
+pushpull-revives-dead	user state converged	1	1	1
+late-silent-suspicion	C20: Join after Leave returned an error	1	1	46
+late-silent-suspicion	Leave succeeded	1	1	90
+late-silent-suspicion	a TCP fallback ping started	1	1	12
+late-silent-suspicion	a disk filled up	1	1	1
+late-silent-suspicion	a left node came back as a new process	1	1	4
+late-silent-suspicion	a member left or failed	1	1	134
+late-silent-suspicion	a node moved to another address	1	1	2
+late-silent-suspicion	a node refuted an accusation	1	1	3
+late-silent-suspicion	a probe failed after its TCP fallback	1	1	7
+late-silent-suspicion	a process left below an earlier process's incarnation	1	1	8
+late-silent-suspicion	a shut-down process's suspicion timed out	1	1	5
+late-silent-suspicion	a suspicion timed out	1	1	5
+late-silent-suspicion	cluster converged	1	1	1
+late-silent-suspicion	config: DeadNodeReclaimTime	1	1	1
+late-silent-suspicion	fault: a machine crashed	1	1	3
+late-silent-suspicion	fault: a machine paused	1	1	3
+late-silent-suspicion	fault: the network partitioned	1	1	6
+late-silent-suspicion	link lost a datagram	1	1	11
+late-silent-suspicion	link lost a segment	1	1	1
+late-silent-suspicion	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	2
+late-silent-suspicion	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+late-silent-suspicion	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	4
+late-silent-suspicion	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+late-silent-suspicion	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	7
+late-silent-suspicion	log: WARN memberlist: Refuting a dead message (from: SELF)	1	1	3
+late-silent-suspicion	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	3
+late-silent-suspicion	machine crashed	1	1	3
+late-silent-suspicion	machine killed	1	1	2
+late-silent-suspicion	machine paused	1	1	3
+late-silent-suspicion	network partitioned	1	1	6
+late-silent-suspicion	node joined at boot	1	1	32
+late-silent-suspicion	node left and shut down	1	1	90
+late-silent-suspicion	probe completed	1	1	2317
+late-silent-suspicion	scenario: join seeds	1	1	1
+late-silent-suspicion	scenario: moving nodes	1	1	1
+late-silent-suspicion	scenario: no agent	1	1	1
+late-silent-suspicion	seed outside the accuracy envelope	1	1	1
+late-silent-suspicion	user state converged	1	1	1
+merge-ignores-dead-self	C19: still converged at the end	1	1	1
+merge-ignores-dead-self	C20: Join after Leave returned an error	1	1	51
+merge-ignores-dead-self	Leave succeeded	1	1	91
+merge-ignores-dead-self	a TCP fallback ping started	1	1	15
+merge-ignores-dead-self	a disk filled up	1	1	1
+merge-ignores-dead-self	a member left or failed	1	1	122
+merge-ignores-dead-self	a node moved to another address	1	1	2
+merge-ignores-dead-self	a probe failed after its TCP fallback	1	1	8
+merge-ignores-dead-self	a shut-down process's suspicion timed out	1	1	5
+merge-ignores-dead-self	a suspicion timed out	1	1	5
+merge-ignores-dead-self	cluster converged	1	1	1
+merge-ignores-dead-self	config: DeadNodeReclaimTime	1	1	1
+merge-ignores-dead-self	fault: a machine crashed	1	1	3
+merge-ignores-dead-self	fault: a machine paused	1	1	3
+merge-ignores-dead-self	fault: the network partitioned	1	1	6
+merge-ignores-dead-self	link lost a datagram	1	1	11
+merge-ignores-dead-self	link lost a segment	1	1	10
+merge-ignores-dead-self	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+merge-ignores-dead-self	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+merge-ignores-dead-self	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+merge-ignores-dead-self	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+merge-ignores-dead-self	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+merge-ignores-dead-self	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+merge-ignores-dead-self	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+merge-ignores-dead-self	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+merge-ignores-dead-self	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+merge-ignores-dead-self	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+merge-ignores-dead-self	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+merge-ignores-dead-self	machine crashed	1	1	3
+merge-ignores-dead-self	machine killed	1	1	2
+merge-ignores-dead-self	machine paused	1	1	3
+merge-ignores-dead-self	network partitioned	1	1	6
+merge-ignores-dead-self	node joined at boot	1	1	25
+merge-ignores-dead-self	node left and shut down	1	1	91
+merge-ignores-dead-self	probe completed	1	1	2307
+merge-ignores-dead-self	scenario: join seeds	1	1	1
+merge-ignores-dead-self	scenario: moving nodes	1	1	1
+merge-ignores-dead-self	scenario: no agent	1	1	1
+merge-ignores-dead-self	seed outside the accuracy envelope	1	1	1
+merge-ignores-dead-self	user state converged	1	1	1
+meta-truncated	C19: still converged at the end	1	1	1
+meta-truncated	C20: Join after Leave returned an error	1	1	51
+meta-truncated	Leave succeeded	1	1	91
+meta-truncated	a TCP fallback ping started	1	1	15
+meta-truncated	a disk filled up	1	1	1
+meta-truncated	a member left or failed	1	1	122
+meta-truncated	a node moved to another address	1	1	2
+meta-truncated	a probe failed after its TCP fallback	1	1	8
+meta-truncated	a shut-down process's suspicion timed out	1	1	5
+meta-truncated	a suspicion timed out	1	1	5
+meta-truncated	cluster converged	1	1	1
+meta-truncated	config: DeadNodeReclaimTime	1	1	1
+meta-truncated	fault: a machine crashed	1	1	3
+meta-truncated	fault: a machine paused	1	1	3
+meta-truncated	fault: the network partitioned	1	1	6
+meta-truncated	link lost a datagram	1	1	11
+meta-truncated	link lost a segment	1	1	10
+meta-truncated	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+meta-truncated	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+meta-truncated	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+meta-truncated	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+meta-truncated	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+meta-truncated	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+meta-truncated	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+meta-truncated	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+meta-truncated	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+meta-truncated	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+meta-truncated	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+meta-truncated	machine crashed	1	1	3
+meta-truncated	machine killed	1	1	2
+meta-truncated	machine paused	1	1	3
+meta-truncated	network partitioned	1	1	6
+meta-truncated	node joined at boot	1	1	25
+meta-truncated	node left and shut down	1	1	91
+meta-truncated	probe completed	1	1	2307
+meta-truncated	scenario: join seeds	1	1	1
+meta-truncated	scenario: moving nodes	1	1	1
+meta-truncated	scenario: no agent	1	1	1
+meta-truncated	seed outside the accuracy envelope	1	1	1
+meta-truncated	user state converged	1	1	1
+reclaim-ignores-state	C19: still converged at the end	1	1	1
+reclaim-ignores-state	C20: Join after Leave returned an error	1	1	51
+reclaim-ignores-state	Leave succeeded	1	1	91
+reclaim-ignores-state	a TCP fallback ping started	1	1	15
+reclaim-ignores-state	a disk filled up	1	1	1
+reclaim-ignores-state	a member left or failed	1	1	122
+reclaim-ignores-state	a node moved to another address	1	1	2
+reclaim-ignores-state	a probe failed after its TCP fallback	1	1	8
+reclaim-ignores-state	a shut-down process's suspicion timed out	1	1	5
+reclaim-ignores-state	a suspicion timed out	1	1	5
+reclaim-ignores-state	cluster converged	1	1	1
+reclaim-ignores-state	config: DeadNodeReclaimTime	1	1	1
+reclaim-ignores-state	fault: a machine crashed	1	1	3
+reclaim-ignores-state	fault: a machine paused	1	1	3
+reclaim-ignores-state	fault: the network partitioned	1	1	6
+reclaim-ignores-state	link lost a datagram	1	1	11
+reclaim-ignores-state	link lost a segment	1	1	10
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+reclaim-ignores-state	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+reclaim-ignores-state	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+reclaim-ignores-state	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+reclaim-ignores-state	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+reclaim-ignores-state	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+reclaim-ignores-state	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+reclaim-ignores-state	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+reclaim-ignores-state	machine crashed	1	1	3
+reclaim-ignores-state	machine killed	1	1	2
+reclaim-ignores-state	machine paused	1	1	3
+reclaim-ignores-state	network partitioned	1	1	6
+reclaim-ignores-state	node joined at boot	1	1	25
+reclaim-ignores-state	node left and shut down	1	1	91
+reclaim-ignores-state	probe completed	1	1	2307
+reclaim-ignores-state	scenario: join seeds	1	1	1
+reclaim-ignores-state	scenario: moving nodes	1	1	1
+reclaim-ignores-state	scenario: no agent	1	1	1
+reclaim-ignores-state	seed outside the accuracy envelope	1	1	1
+reclaim-ignores-state	user state converged	1	1	1
+suspicion-early	C20: Join after Leave returned an error	1	1	7
+suspicion-early	Leave succeeded	1	1	14
+suspicion-early	a TCP fallback ping started	1	1	7
+suspicion-early	a member left or failed	1	1	34
+suspicion-early	a probe failed after its TCP fallback	1	1	4
+suspicion-early	a shut-down process's suspicion timed out	1	1	1
+suspicion-early	a suspicion timed out	1	1	1
+suspicion-early	config: DeadNodeReclaimTime	1	1	1
+suspicion-early	fault: the network partitioned	1	1	1
+suspicion-early	link lost a datagram	1	1	8
+suspicion-early	link lost a segment	1	1	1
+suspicion-early	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+suspicion-early	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	2
+suspicion-early	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	3
+suspicion-early	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	1
+suspicion-early	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	4
+suspicion-early	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	2
+suspicion-early	network partitioned	1	1	1
+suspicion-early	node joined at boot	1	1	10
+suspicion-early	node left and shut down	1	1	14
+suspicion-early	probe completed	1	1	3
+suspicion-early	scenario: join seeds	1	1	1
+suspicion-early	scenario: moving nodes	1	1	1
+suspicion-early	scenario: no agent	1	1	1
+false-deaths	C20: Join after Leave returned an error	1	1	48
+false-deaths	Leave succeeded	1	1	99
+false-deaths	a TCP fallback ping started	1	1	18
+false-deaths	a disk filled up	1	1	1
+false-deaths	a member left or failed	1	1	961
+false-deaths	a node moved to another address	1	1	2
+false-deaths	a node refuted an accusation	1	1	230
+false-deaths	a probe failed after its TCP fallback	1	1	8
+false-deaths	a shut-down process's suspicion timed out	1	1	4
+false-deaths	a suspicion timed out	1	1	375
+false-deaths	a suspicion timed out fully confirmed	1	1	1
+false-deaths	cluster converged	1	1	1
+false-deaths	config: DeadNodeReclaimTime	1	1	1
+false-deaths	fault: a machine crashed	1	1	3
+false-deaths	fault: a machine paused	1	1	3
+false-deaths	fault: the network partitioned	1	1	6
+false-deaths	link lost a datagram	1	1	11
+false-deaths	link lost a segment	1	1	2
+false-deaths	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+false-deaths	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	9
+false-deaths	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+false-deaths	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	375
+false-deaths	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+false-deaths	log: WARN memberlist: Refuting a dead message (from: NODE)	1	1	124
+false-deaths	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	103
+false-deaths	log: WARN memberlist: Refuting a suspect message (from: SELF)	1	1	3
+false-deaths	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	7
+false-deaths	machine crashed	1	1	3
+false-deaths	machine killed	1	1	2
+false-deaths	machine paused	1	1	3
+false-deaths	network partitioned	1	1	6
+false-deaths	node joined at boot	1	1	34
+false-deaths	node left and shut down	1	1	99
+false-deaths	probe completed	1	1	2263
+false-deaths	scenario: join seeds	1	1	1
+false-deaths	scenario: moving nodes	1	1	1
+false-deaths	scenario: no agent	1	1	1
+false-deaths	seed outside the accuracy envelope	1	1	1
+false-deaths	user state converged	1	1	1
+join-on-suspect	C19: still converged at the end	1	1	1
+join-on-suspect	C20: Join after Leave returned an error	1	1	51
+join-on-suspect	Leave succeeded	1	1	91
+join-on-suspect	a TCP fallback ping started	1	1	15
+join-on-suspect	a disk filled up	1	1	1
+join-on-suspect	a member left or failed	1	1	122
+join-on-suspect	a node moved to another address	1	1	2
+join-on-suspect	a probe failed after its TCP fallback	1	1	8
+join-on-suspect	a shut-down process's suspicion timed out	1	1	5
+join-on-suspect	a suspicion timed out	1	1	5
+join-on-suspect	cluster converged	1	1	1
+join-on-suspect	config: DeadNodeReclaimTime	1	1	1
+join-on-suspect	fault: a machine crashed	1	1	3
+join-on-suspect	fault: a machine paused	1	1	3
+join-on-suspect	fault: the network partitioned	1	1	6
+join-on-suspect	link lost a datagram	1	1	11
+join-on-suspect	link lost a segment	1	1	10
+join-on-suspect	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+join-on-suspect	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+join-on-suspect	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+join-on-suspect	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+join-on-suspect	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+join-on-suspect	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+join-on-suspect	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+join-on-suspect	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+join-on-suspect	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+join-on-suspect	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+join-on-suspect	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+join-on-suspect	machine crashed	1	1	3
+join-on-suspect	machine killed	1	1	2
+join-on-suspect	machine paused	1	1	3
+join-on-suspect	network partitioned	1	1	6
+join-on-suspect	node joined at boot	1	1	25
+join-on-suspect	node left and shut down	1	1	91
+join-on-suspect	probe completed	1	1	2307
+join-on-suspect	scenario: join seeds	1	1	1
+join-on-suspect	scenario: moving nodes	1	1	1
+join-on-suspect	scenario: no agent	1	1	1
+join-on-suspect	seed outside the accuracy envelope	1	1	1
+join-on-suspect	user state converged	1	1	1
+merge-bumps-inc	C20: Join after Leave returned an error	1	1	48
+merge-bumps-inc	Leave succeeded	1	1	93
+merge-bumps-inc	a TCP fallback ping started	1	1	11
+merge-bumps-inc	a disk filled up	1	1	1
+merge-bumps-inc	a member left or failed	1	1	119
+merge-bumps-inc	a node moved to another address	1	1	2
+merge-bumps-inc	a node refuted an accusation	1	1	1113
+merge-bumps-inc	a probe failed after its TCP fallback	1	1	7
+merge-bumps-inc	a process left below an earlier process's incarnation	1	1	76
+merge-bumps-inc	a shut-down process's suspicion timed out	1	1	6
+merge-bumps-inc	a suspicion timed out	1	1	6
+merge-bumps-inc	cluster converged	1	1	1
+merge-bumps-inc	config: DeadNodeReclaimTime	1	1	1
+merge-bumps-inc	fault: a machine crashed	1	1	3
+merge-bumps-inc	fault: a machine paused	1	1	3
+merge-bumps-inc	fault: the network partitioned	1	1	6
+merge-bumps-inc	link lost a datagram	1	1	10
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	8
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	7
+merge-bumps-inc	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	6
+merge-bumps-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	7
+merge-bumps-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	1	1	1113
+merge-bumps-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	2
+merge-bumps-inc	machine crashed	1	1	3
+merge-bumps-inc	machine killed	1	1	2
+merge-bumps-inc	machine paused	1	1	3
+merge-bumps-inc	network partitioned	1	1	6
+merge-bumps-inc	node joined at boot	1	1	25
+merge-bumps-inc	node left and shut down	1	1	93
+merge-bumps-inc	probe completed	1	1	2275
+merge-bumps-inc	scenario: join seeds	1	1	1
+merge-bumps-inc	scenario: moving nodes	1	1	1
+merge-bumps-inc	scenario: no agent	1	1	1
+merge-bumps-inc	seed outside the accuracy envelope	1	1	1
+merge-bumps-inc	user state converged	1	1	1
+pushpull-no-userstate	C19: still converged at the end	1	1	1
+pushpull-no-userstate	C20: Join after Leave returned an error	1	1	51
+pushpull-no-userstate	Leave succeeded	1	1	91
+pushpull-no-userstate	a TCP fallback ping started	1	1	15
+pushpull-no-userstate	a disk filled up	1	1	1
+pushpull-no-userstate	a member left or failed	1	1	122
+pushpull-no-userstate	a node moved to another address	1	1	2
+pushpull-no-userstate	a probe failed after its TCP fallback	1	1	8
+pushpull-no-userstate	a shut-down process's suspicion timed out	1	1	5
+pushpull-no-userstate	a suspicion timed out	1	1	5
+pushpull-no-userstate	cluster converged	1	1	1
+pushpull-no-userstate	config: DeadNodeReclaimTime	1	1	1
+pushpull-no-userstate	fault: a machine crashed	1	1	3
+pushpull-no-userstate	fault: a machine paused	1	1	3
+pushpull-no-userstate	fault: the network partitioned	1	1	6
+pushpull-no-userstate	link lost a datagram	1	1	11
+pushpull-no-userstate	link lost a segment	1	1	10
+pushpull-no-userstate	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+pushpull-no-userstate	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+pushpull-no-userstate	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-no-userstate	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+pushpull-no-userstate	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+pushpull-no-userstate	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+pushpull-no-userstate	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+pushpull-no-userstate	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-no-userstate	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+pushpull-no-userstate	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+pushpull-no-userstate	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+pushpull-no-userstate	machine crashed	1	1	3
+pushpull-no-userstate	machine killed	1	1	2
+pushpull-no-userstate	machine paused	1	1	3
+pushpull-no-userstate	network partitioned	1	1	6
+pushpull-no-userstate	node joined at boot	1	1	25
+pushpull-no-userstate	node left and shut down	1	1	91
+pushpull-no-userstate	probe completed	1	1	2307
+pushpull-no-userstate	scenario: join seeds	1	1	1
+pushpull-no-userstate	scenario: moving nodes	1	1	1
+pushpull-no-userstate	scenario: no agent	1	1	1
+pushpull-no-userstate	seed outside the accuracy envelope	1	1	1
+pushpull-no-userstate	user state converged	1	1	1
+leave-stale-inc	a TCP fallback ping started	1	1	16
+leave-stale-inc	a node refuted an accusation	1	1	1
+leave-stale-inc	a probe failed after its TCP fallback	1	1	3
+leave-stale-inc	config: DeadNodeReclaimTime	1	1	1
+leave-stale-inc	fault: the network partitioned	1	1	1
+leave-stale-inc	link lost a datagram	1	1	10
+leave-stale-inc	link lost a segment	1	1	2
+leave-stale-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	2
+leave-stale-inc	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+leave-stale-inc	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+leave-stale-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	3
+leave-stale-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	1	1	1
+leave-stale-inc	network partitioned	1	1	1
+leave-stale-inc	node joined at boot	1	1	7
+leave-stale-inc	probe completed	1	1	18
+leave-stale-inc	scenario: join seeds	1	1	1
+leave-stale-inc	scenario: moving nodes	1	1	1
+leave-stale-inc	scenario: no agent	1	1	1
+update-stale-inc	C19: still converged at the end	1	1	1
+update-stale-inc	C20: Join after Leave returned an error	1	1	44
+update-stale-inc	Leave succeeded	1	1	89
+update-stale-inc	a TCP fallback ping started	1	1	13
+update-stale-inc	a disk filled up	1	1	1
+update-stale-inc	a member left or failed	1	1	122
+update-stale-inc	a node moved to another address	1	1	2
+update-stale-inc	a probe failed after its TCP fallback	1	1	4
+update-stale-inc	a shut-down process's suspicion timed out	1	1	2
+update-stale-inc	a suspicion timed out	1	1	2
+update-stale-inc	cluster converged	1	1	1
+update-stale-inc	config: DeadNodeReclaimTime	1	1	1
+update-stale-inc	fault: a machine crashed	1	1	3
+update-stale-inc	fault: a machine paused	1	1	3
+update-stale-inc	fault: the network partitioned	1	1	6
+update-stale-inc	link lost a datagram	1	1	10
+update-stale-inc	link lost a segment	1	1	1
+update-stale-inc	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	11
+update-stale-inc	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	7
+update-stale-inc	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	2
+update-stale-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	4
+update-stale-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+update-stale-inc	machine crashed	1	1	3
+update-stale-inc	machine killed	1	1	2
+update-stale-inc	machine paused	1	1	3
+update-stale-inc	network partitioned	1	1	6
+update-stale-inc	node joined at boot	1	1	27
+update-stale-inc	node left and shut down	1	1	89
+update-stale-inc	probe completed	1	1	2374
+update-stale-inc	scenario: join seeds	1	1	1
+update-stale-inc	scenario: moving nodes	1	1	1
+update-stale-inc	scenario: no agent	1	1	1
+update-stale-inc	seed outside the accuracy envelope	1	1	1
+update-stale-inc	user state converged	1	1	1
+reliable-acks-undelivered	C19: still converged at the end	1	1	1
+reliable-acks-undelivered	C20: Join after Leave returned an error	1	1	51
+reliable-acks-undelivered	Leave succeeded	1	1	91
+reliable-acks-undelivered	a TCP fallback ping started	1	1	15
+reliable-acks-undelivered	a disk filled up	1	1	1
+reliable-acks-undelivered	a member left or failed	1	1	122
+reliable-acks-undelivered	a node moved to another address	1	1	2
+reliable-acks-undelivered	a probe failed after its TCP fallback	1	1	8
+reliable-acks-undelivered	a shut-down process's suspicion timed out	1	1	5
+reliable-acks-undelivered	a suspicion timed out	1	1	5
+reliable-acks-undelivered	cluster converged	1	1	1
+reliable-acks-undelivered	config: DeadNodeReclaimTime	1	1	1
+reliable-acks-undelivered	fault: a machine crashed	1	1	3
+reliable-acks-undelivered	fault: a machine paused	1	1	3
+reliable-acks-undelivered	fault: the network partitioned	1	1	6
+reliable-acks-undelivered	link lost a datagram	1	1	11
+reliable-acks-undelivered	link lost a segment	1	1	10
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+reliable-acks-undelivered	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+reliable-acks-undelivered	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+reliable-acks-undelivered	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+reliable-acks-undelivered	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+reliable-acks-undelivered	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+reliable-acks-undelivered	machine crashed	1	1	3
+reliable-acks-undelivered	machine killed	1	1	2
+reliable-acks-undelivered	machine paused	1	1	3
+reliable-acks-undelivered	network partitioned	1	1	6
+reliable-acks-undelivered	node joined at boot	1	1	25
+reliable-acks-undelivered	node left and shut down	1	1	91
+reliable-acks-undelivered	probe completed	1	1	2307
+reliable-acks-undelivered	scenario: join seeds	1	1	1
+reliable-acks-undelivered	scenario: moving nodes	1	1	1
+reliable-acks-undelivered	scenario: no agent	1	1	1
+reliable-acks-undelivered	seed outside the accuracy envelope	1	1	1
+reliable-acks-undelivered	user state converged	1	1	1
+ack-any-seq	C19: still converged at the end	1	1	1
+ack-any-seq	C20: Join after Leave returned an error	1	1	42
+ack-any-seq	Leave succeeded	1	1	88
+ack-any-seq	a TCP fallback ping started	1	1	17
+ack-any-seq	a disk filled up	1	1	1
+ack-any-seq	a member left or failed	1	1	133
+ack-any-seq	a node moved to another address	1	1	2
+ack-any-seq	a probe failed after its TCP fallback	1	1	6
+ack-any-seq	a shut-down process's suspicion timed out	1	1	3
+ack-any-seq	a suspicion timed out	1	1	3
+ack-any-seq	cluster converged	1	1	1
+ack-any-seq	config: DeadNodeReclaimTime	1	1	1
+ack-any-seq	fault: a machine crashed	1	1	3
+ack-any-seq	fault: a machine paused	1	1	3
+ack-any-seq	fault: the network partitioned	1	1	6
+ack-any-seq	link lost a datagram	1	1	13
+ack-any-seq	link lost a segment	1	1	9
+ack-any-seq	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+ack-any-seq	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+ack-any-seq	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+ack-any-seq	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	12
+ack-any-seq	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	5
+ack-any-seq	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+ack-any-seq	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+ack-any-seq	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+ack-any-seq	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	3
+ack-any-seq	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	6
+ack-any-seq	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	8
+ack-any-seq	machine crashed	1	1	3
+ack-any-seq	machine killed	1	1	2
+ack-any-seq	machine paused	1	1	3
+ack-any-seq	network partitioned	1	1	6
+ack-any-seq	node joined at boot	1	1	31
+ack-any-seq	node left and shut down	1	1	89
+ack-any-seq	probe completed	1	1	2397
+ack-any-seq	scenario: join seeds	1	1	1
+ack-any-seq	scenario: moving nodes	1	1	1
+ack-any-seq	scenario: no agent	1	1	1
+ack-any-seq	seed outside the accuracy envelope	1	1	1
+ack-any-seq	user state converged	1	1	1
+join-counts-failures	C19: still converged at the end	1	1	1
+join-counts-failures	C20: Join after Leave returned an error	1	1	48
+join-counts-failures	Leave succeeded	1	1	91
+join-counts-failures	a TCP fallback ping started	1	1	17
+join-counts-failures	a disk filled up	1	1	1
+join-counts-failures	a member left or failed	1	1	126
+join-counts-failures	a node moved to another address	1	1	2
+join-counts-failures	a probe failed after its TCP fallback	1	1	10
+join-counts-failures	a shut-down process's suspicion timed out	1	1	7
+join-counts-failures	a suspicion timed out	1	1	7
+join-counts-failures	cluster converged	1	1	1
+join-counts-failures	config: DeadNodeReclaimTime	1	1	1
+join-counts-failures	fault: a machine crashed	1	1	3
+join-counts-failures	fault: a machine paused	1	1	3
+join-counts-failures	fault: the network partitioned	1	1	6
+join-counts-failures	link lost a datagram	1	1	11
+join-counts-failures	link lost a segment	1	1	10
+join-counts-failures	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	4
+join-counts-failures	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+join-counts-failures	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+join-counts-failures	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	8
+join-counts-failures	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	7
+join-counts-failures	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+join-counts-failures	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+join-counts-failures	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+join-counts-failures	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	7
+join-counts-failures	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	10
+join-counts-failures	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+join-counts-failures	machine crashed	1	1	3
+join-counts-failures	machine killed	1	1	2
+join-counts-failures	machine paused	1	1	3
+join-counts-failures	network partitioned	1	1	6
+join-counts-failures	node joined at boot	1	1	90
+join-counts-failures	node left and shut down	1	1	91
+join-counts-failures	probe completed	1	1	2396
+join-counts-failures	scenario: join seeds	1	1	1
+join-counts-failures	scenario: moving nodes	1	1	1
+join-counts-failures	scenario: no agent	1	1	1
+join-counts-failures	seed outside the accuracy envelope	1	1	1
+join-counts-failures	user state converged	1	1	1
+merge-ignores-refusal	C19: still converged at the end	1	1	1
+merge-ignores-refusal	C20: Join after Leave returned an error	1	1	51
+merge-ignores-refusal	Leave succeeded	1	1	91
+merge-ignores-refusal	a TCP fallback ping started	1	1	15
+merge-ignores-refusal	a disk filled up	1	1	1
+merge-ignores-refusal	a member left or failed	1	1	122
+merge-ignores-refusal	a node moved to another address	1	1	2
+merge-ignores-refusal	a probe failed after its TCP fallback	1	1	8
+merge-ignores-refusal	a shut-down process's suspicion timed out	1	1	5
+merge-ignores-refusal	a suspicion timed out	1	1	5
+merge-ignores-refusal	cluster converged	1	1	1
+merge-ignores-refusal	config: DeadNodeReclaimTime	1	1	1
+merge-ignores-refusal	fault: a machine crashed	1	1	3
+merge-ignores-refusal	fault: a machine paused	1	1	3
+merge-ignores-refusal	fault: the network partitioned	1	1	6
+merge-ignores-refusal	link lost a datagram	1	1	11
+merge-ignores-refusal	link lost a segment	1	1	10
+merge-ignores-refusal	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+merge-ignores-refusal	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+merge-ignores-refusal	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+merge-ignores-refusal	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+merge-ignores-refusal	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+merge-ignores-refusal	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+merge-ignores-refusal	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+merge-ignores-refusal	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+merge-ignores-refusal	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+merge-ignores-refusal	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+merge-ignores-refusal	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+merge-ignores-refusal	machine crashed	1	1	3
+merge-ignores-refusal	machine killed	1	1	2
+merge-ignores-refusal	machine paused	1	1	3
+merge-ignores-refusal	network partitioned	1	1	6
+merge-ignores-refusal	node joined at boot	1	1	25
+merge-ignores-refusal	node left and shut down	1	1	91
+merge-ignores-refusal	probe completed	1	1	2307
+merge-ignores-refusal	scenario: join seeds	1	1	1
+merge-ignores-refusal	scenario: moving nodes	1	1	1
+merge-ignores-refusal	scenario: no agent	1	1	1
+merge-ignores-refusal	seed outside the accuracy envelope	1	1	1
+merge-ignores-refusal	user state converged	1	1	1
+pushpull-handler-leaks	C19: still converged at the end	1	1	1
+pushpull-handler-leaks	C20: Join after Leave returned an error	1	1	51
+pushpull-handler-leaks	Leave succeeded	1	1	91
+pushpull-handler-leaks	a TCP fallback ping started	1	1	15
+pushpull-handler-leaks	a disk filled up	1	1	1
+pushpull-handler-leaks	a member left or failed	1	1	122
+pushpull-handler-leaks	a node moved to another address	1	1	2
+pushpull-handler-leaks	a probe failed after its TCP fallback	1	1	8
+pushpull-handler-leaks	a shut-down process's suspicion timed out	1	1	5
+pushpull-handler-leaks	a suspicion timed out	1	1	5
+pushpull-handler-leaks	cluster converged	1	1	1
+pushpull-handler-leaks	config: DeadNodeReclaimTime	1	1	1
+pushpull-handler-leaks	fault: a machine crashed	1	1	3
+pushpull-handler-leaks	fault: a machine paused	1	1	3
+pushpull-handler-leaks	fault: the network partitioned	1	1	6
+pushpull-handler-leaks	link lost a datagram	1	1	11
+pushpull-handler-leaks	link lost a segment	1	1	10
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+pushpull-handler-leaks	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+pushpull-handler-leaks	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+pushpull-handler-leaks	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+pushpull-handler-leaks	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+pushpull-handler-leaks	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+pushpull-handler-leaks	machine crashed	1	1	3
+pushpull-handler-leaks	machine killed	1	1	2
+pushpull-handler-leaks	machine paused	1	1	3
+pushpull-handler-leaks	network partitioned	1	1	6
+pushpull-handler-leaks	node joined at boot	1	1	25
+pushpull-handler-leaks	node left and shut down	1	1	91
+pushpull-handler-leaks	probe completed	1	1	2307
+pushpull-handler-leaks	scenario: join seeds	1	1	1
+pushpull-handler-leaks	scenario: moving nodes	1	1	1
+pushpull-handler-leaks	scenario: no agent	1	1	1
+pushpull-handler-leaks	seed outside the accuracy envelope	1	1	1
+pushpull-handler-leaks	user state converged	1	1	1
+fallback-never	Leave succeeded	1	1	6
+fallback-never	a member left or failed	1	1	20
+fallback-never	a probe failed after its TCP fallback	1	1	1
+fallback-never	config: DeadNodeReclaimTime	1	1	1
+fallback-never	fault: the network partitioned	1	1	1
+fallback-never	link lost a datagram	1	1	6
+fallback-never	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	1
+fallback-never	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	3
+fallback-never	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+fallback-never	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	1
+fallback-never	network partitioned	1	1	1
+fallback-never	node joined at boot	1	1	7
+fallback-never	node left and shut down	1	1	6
+fallback-never	probe completed	1	1	2
+fallback-never	scenario: join seeds	1	1	1
+fallback-never	scenario: moving nodes	1	1	1
+fallback-never	scenario: no agent	1	1	1
+alive-delegate-ignored	C19: still converged at the end	1	1	1
+alive-delegate-ignored	C20: Join after Leave returned an error	1	1	51
+alive-delegate-ignored	Leave succeeded	1	1	91
+alive-delegate-ignored	a TCP fallback ping started	1	1	15
+alive-delegate-ignored	a disk filled up	1	1	1
+alive-delegate-ignored	a member left or failed	1	1	122
+alive-delegate-ignored	a node moved to another address	1	1	2
+alive-delegate-ignored	a probe failed after its TCP fallback	1	1	8
+alive-delegate-ignored	a shut-down process's suspicion timed out	1	1	5
+alive-delegate-ignored	a suspicion timed out	1	1	5
+alive-delegate-ignored	cluster converged	1	1	1
+alive-delegate-ignored	config: DeadNodeReclaimTime	1	1	1
+alive-delegate-ignored	fault: a machine crashed	1	1	3
+alive-delegate-ignored	fault: a machine paused	1	1	3
+alive-delegate-ignored	fault: the network partitioned	1	1	6
+alive-delegate-ignored	link lost a datagram	1	1	11
+alive-delegate-ignored	link lost a segment	1	1	10
+alive-delegate-ignored	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+alive-delegate-ignored	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+alive-delegate-ignored	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+alive-delegate-ignored	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+alive-delegate-ignored	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+alive-delegate-ignored	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+alive-delegate-ignored	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+alive-delegate-ignored	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+alive-delegate-ignored	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+alive-delegate-ignored	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+alive-delegate-ignored	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+alive-delegate-ignored	machine crashed	1	1	3
+alive-delegate-ignored	machine killed	1	1	2
+alive-delegate-ignored	machine paused	1	1	3
+alive-delegate-ignored	network partitioned	1	1	6
+alive-delegate-ignored	node joined at boot	1	1	25
+alive-delegate-ignored	node left and shut down	1	1	91
+alive-delegate-ignored	probe completed	1	1	2307
+alive-delegate-ignored	scenario: join seeds	1	1	1
+alive-delegate-ignored	scenario: moving nodes	1	1	1
+alive-delegate-ignored	scenario: no agent	1	1	1
+alive-delegate-ignored	seed outside the accuracy envelope	1	1	1
+alive-delegate-ignored	user state converged	1	1	1
+keyring-keeps-removed	C19: still converged at the end	1	1	1
+keyring-keeps-removed	C20: Join after Leave returned an error	1	1	51
+keyring-keeps-removed	Leave succeeded	1	1	91
+keyring-keeps-removed	a TCP fallback ping started	1	1	15
+keyring-keeps-removed	a disk filled up	1	1	1
+keyring-keeps-removed	a member left or failed	1	1	122
+keyring-keeps-removed	a node moved to another address	1	1	2
+keyring-keeps-removed	a probe failed after its TCP fallback	1	1	8
+keyring-keeps-removed	a shut-down process's suspicion timed out	1	1	5
+keyring-keeps-removed	a suspicion timed out	1	1	5
+keyring-keeps-removed	cluster converged	1	1	1
+keyring-keeps-removed	config: DeadNodeReclaimTime	1	1	1
+keyring-keeps-removed	fault: a machine crashed	1	1	3
+keyring-keeps-removed	fault: a machine paused	1	1	3
+keyring-keeps-removed	fault: the network partitioned	1	1	6
+keyring-keeps-removed	link lost a datagram	1	1	11
+keyring-keeps-removed	link lost a segment	1	1	10
+keyring-keeps-removed	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+keyring-keeps-removed	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+keyring-keeps-removed	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+keyring-keeps-removed	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+keyring-keeps-removed	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+keyring-keeps-removed	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+keyring-keeps-removed	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+keyring-keeps-removed	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+keyring-keeps-removed	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+keyring-keeps-removed	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+keyring-keeps-removed	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+keyring-keeps-removed	machine crashed	1	1	3
+keyring-keeps-removed	machine killed	1	1	2
+keyring-keeps-removed	machine paused	1	1	3
+keyring-keeps-removed	network partitioned	1	1	6
+keyring-keeps-removed	node joined at boot	1	1	25
+keyring-keeps-removed	node left and shut down	1	1	91
+keyring-keeps-removed	probe completed	1	1	2307
+keyring-keeps-removed	scenario: join seeds	1	1	1
+keyring-keeps-removed	scenario: moving nodes	1	1	1
+keyring-keeps-removed	scenario: no agent	1	1	1
+keyring-keeps-removed	seed outside the accuracy envelope	1	1	1
+keyring-keeps-removed	user state converged	1	1	1
+fix-off:fix-random-seq	C19: still converged at the end	1	1	1
+fix-off:fix-random-seq	C20: Join after Leave returned an error	1	1	46
+fix-off:fix-random-seq	Leave succeeded	1	1	96
+fix-off:fix-random-seq	a TCP fallback ping started	1	1	11
+fix-off:fix-random-seq	a disk filled up	1	1	1
+fix-off:fix-random-seq	a member left or failed	1	1	137
+fix-off:fix-random-seq	a node moved to another address	1	1	2
+fix-off:fix-random-seq	a probe failed after its TCP fallback	1	1	7
+fix-off:fix-random-seq	a shut-down process's suspicion timed out	1	1	6
+fix-off:fix-random-seq	a suspicion timed out	1	1	6
+fix-off:fix-random-seq	cluster converged	1	1	1
+fix-off:fix-random-seq	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-random-seq	fault: a machine crashed	1	1	3
+fix-off:fix-random-seq	fault: a machine paused	1	1	3
+fix-off:fix-random-seq	fault: the network partitioned	1	1	6
+fix-off:fix-random-seq	link lost a datagram	1	1	10
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	12
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	5
+fix-off:fix-random-seq	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	6
+fix-off:fix-random-seq	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	7
+fix-off:fix-random-seq	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	3
+fix-off:fix-random-seq	machine crashed	1	1	3
+fix-off:fix-random-seq	machine killed	1	1	2
+fix-off:fix-random-seq	machine paused	1	1	3
+fix-off:fix-random-seq	network partitioned	1	1	6
+fix-off:fix-random-seq	node joined at boot	1	1	33
+fix-off:fix-random-seq	node left and shut down	1	1	96
+fix-off:fix-random-seq	probe completed	1	1	2246
+fix-off:fix-random-seq	scenario: join seeds	1	1	1
+fix-off:fix-random-seq	scenario: moving nodes	1	1	1
+fix-off:fix-random-seq	scenario: no agent	1	1	1
+fix-off:fix-random-seq	seed outside the accuracy envelope	1	1	1
+fix-off:fix-random-seq	user state converged	1	1	1
+fix-off:fix-node-state	S1: a Node handed out with another state than the node map's	1	1	1
+fix-off:fix-node-state	a member left or failed	1	1	1
+fix-off:fix-node-state	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-node-state	link lost a datagram	1	1	2
+fix-off:fix-node-state	node joined at boot	1	1	7
+fix-off:fix-node-state	scenario: join seeds	1	1	1
+fix-off:fix-node-state	scenario: moving nodes	1	1	1
+fix-off:fix-node-state	scenario: no agent	1	1	1
+fix-off:fix-merge-refusal	C19: still converged at the end	1	1	1
+fix-off:fix-merge-refusal	C20: Join after Leave returned an error	1	1	36
+fix-off:fix-merge-refusal	Leave succeeded	1	1	89
+fix-off:fix-merge-refusal	a TCP fallback ping started	1	1	14
+fix-off:fix-merge-refusal	a disk filled up	1	1	1
+fix-off:fix-merge-refusal	a member left or failed	1	1	123
+fix-off:fix-merge-refusal	a node moved to another address	1	1	2
+fix-off:fix-merge-refusal	a probe failed after its TCP fallback	1	1	9
+fix-off:fix-merge-refusal	a shut-down process's suspicion timed out	1	1	5
+fix-off:fix-merge-refusal	a suspicion timed out	1	1	5
+fix-off:fix-merge-refusal	cluster converged	1	1	1
+fix-off:fix-merge-refusal	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-merge-refusal	fault: a machine crashed	1	1	3
+fix-off:fix-merge-refusal	fault: a machine paused	1	1	3
+fix-off:fix-merge-refusal	fault: the network partitioned	1	1	6
+fix-off:fix-merge-refusal	link lost a datagram	1	1	11
+fix-off:fix-merge-refusal	link lost a segment	1	1	3
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed fallback TCP ping: EOF	1	1	1
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	1
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	8
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	8
+fix-off:fix-merge-refusal	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+fix-off:fix-merge-refusal	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-merge-refusal	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-merge-refusal	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+fix-off:fix-merge-refusal	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	9
+fix-off:fix-merge-refusal	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	3
+fix-off:fix-merge-refusal	machine crashed	1	1	3
+fix-off:fix-merge-refusal	machine killed	1	1	2
+fix-off:fix-merge-refusal	machine paused	1	1	3
+fix-off:fix-merge-refusal	network partitioned	1	1	6
+fix-off:fix-merge-refusal	node joined at boot	1	1	26
+fix-off:fix-merge-refusal	node left and shut down	1	1	90
+fix-off:fix-merge-refusal	probe completed	1	1	2241
+fix-off:fix-merge-refusal	scenario: join seeds	1	1	1
+fix-off:fix-merge-refusal	scenario: moving nodes	1	1	1
+fix-off:fix-merge-refusal	scenario: no agent	1	1	1
+fix-off:fix-merge-refusal	seed outside the accuracy envelope	1	1	1
+fix-off:fix-merge-refusal	user state converged	1	1	1
+fix-off:fix-fallback-deadline	#149: a TCP fallback started with less than ProbeInterval left	1	1	1
+fix-off:fix-fallback-deadline	Leave succeeded	1	1	3
+fix-off:fix-fallback-deadline	a TCP fallback ping started	1	1	1
+fix-off:fix-fallback-deadline	a member left or failed	1	1	11
+fix-off:fix-fallback-deadline	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-fallback-deadline	fault: the network partitioned	1	1	1
+fix-off:fix-fallback-deadline	link lost a datagram	1	1	2
+fix-off:fix-fallback-deadline	network partitioned	1	1	1
+fix-off:fix-fallback-deadline	node joined at boot	1	1	7
+fix-off:fix-fallback-deadline	node left and shut down	1	1	3
+fix-off:fix-fallback-deadline	probe completed	1	1	2
+fix-off:fix-fallback-deadline	scenario: join seeds	1	1	1
+fix-off:fix-fallback-deadline	scenario: moving nodes	1	1	1
+fix-off:fix-fallback-deadline	scenario: no agent	1	1	1
+fix-off:fix-join-after-leave	#217: Join after Leave returned nil	1	1	1
+fix-off:fix-join-after-leave	C20: Join after Leave returned an error	1	1	1
+fix-off:fix-join-after-leave	Leave succeeded	1	1	9
+fix-off:fix-join-after-leave	a TCP fallback ping started	1	1	7
+fix-off:fix-join-after-leave	a member left or failed	1	1	26
+fix-off:fix-join-after-leave	a probe failed after its TCP fallback	1	1	4
+fix-off:fix-join-after-leave	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-join-after-leave	fault: the network partitioned	1	1	1
+fix-off:fix-join-after-leave	link lost a datagram	1	1	7
+fix-off:fix-join-after-leave	link lost a segment	1	1	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	3
+fix-off:fix-join-after-leave	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	4
+fix-off:fix-join-after-leave	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	1
+fix-off:fix-join-after-leave	network partitioned	1	1	1
+fix-off:fix-join-after-leave	node joined at boot	1	1	7
+fix-off:fix-join-after-leave	node left and shut down	1	1	8
+fix-off:fix-join-after-leave	probe completed	1	1	2
+fix-off:fix-join-after-leave	scenario: join seeds	1	1	1
+fix-off:fix-join-after-leave	scenario: moving nodes	1	1	1
+fix-off:fix-join-after-leave	scenario: no agent	1	1	1
+fix-off:fix-retry-self-inc	C19: still converged at the end	1	1	1
+fix-off:fix-retry-self-inc	C20: Join after Leave returned an error	1	1	44
+fix-off:fix-retry-self-inc	Leave succeeded	1	1	89
+fix-off:fix-retry-self-inc	a TCP fallback ping started	1	1	13
+fix-off:fix-retry-self-inc	a disk filled up	1	1	1
+fix-off:fix-retry-self-inc	a member left or failed	1	1	122
+fix-off:fix-retry-self-inc	a node moved to another address	1	1	2
+fix-off:fix-retry-self-inc	a probe failed after its TCP fallback	1	1	4
+fix-off:fix-retry-self-inc	a shut-down process's suspicion timed out	1	1	2
+fix-off:fix-retry-self-inc	a suspicion timed out	1	1	2
+fix-off:fix-retry-self-inc	cluster converged	1	1	1
+fix-off:fix-retry-self-inc	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-retry-self-inc	fault: a machine crashed	1	1	3
+fix-off:fix-retry-self-inc	fault: a machine paused	1	1	3
+fix-off:fix-retry-self-inc	fault: the network partitioned	1	1	6
+fix-off:fix-retry-self-inc	link lost a datagram	1	1	10
+fix-off:fix-retry-self-inc	link lost a segment	1	1	1
+fix-off:fix-retry-self-inc	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	11
+fix-off:fix-retry-self-inc	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	7
+fix-off:fix-retry-self-inc	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	2
+fix-off:fix-retry-self-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	4
+fix-off:fix-retry-self-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	6
+fix-off:fix-retry-self-inc	machine crashed	1	1	3
+fix-off:fix-retry-self-inc	machine killed	1	1	2
+fix-off:fix-retry-self-inc	machine paused	1	1	3
+fix-off:fix-retry-self-inc	network partitioned	1	1	6
+fix-off:fix-retry-self-inc	node joined at boot	1	1	27
+fix-off:fix-retry-self-inc	node left and shut down	1	1	89
+fix-off:fix-retry-self-inc	probe completed	1	1	2374
+fix-off:fix-retry-self-inc	scenario: join seeds	1	1	1
+fix-off:fix-retry-self-inc	scenario: moving nodes	1	1	1
+fix-off:fix-retry-self-inc	scenario: no agent	1	1	1
+fix-off:fix-retry-self-inc	seed outside the accuracy envelope	1	1	1
+fix-off:fix-retry-self-inc	user state converged	1	1	1
+fix-off:fix-user-msg-target	C19: still converged at the end	1	1	1
+fix-off:fix-user-msg-target	C20: Join after Leave returned an error	1	1	51
+fix-off:fix-user-msg-target	Leave succeeded	1	1	91
+fix-off:fix-user-msg-target	a TCP fallback ping started	1	1	15
+fix-off:fix-user-msg-target	a disk filled up	1	1	1
+fix-off:fix-user-msg-target	a member left or failed	1	1	122
+fix-off:fix-user-msg-target	a node moved to another address	1	1	2
+fix-off:fix-user-msg-target	a probe failed after its TCP fallback	1	1	8
+fix-off:fix-user-msg-target	a shut-down process's suspicion timed out	1	1	5
+fix-off:fix-user-msg-target	a suspicion timed out	1	1	5
+fix-off:fix-user-msg-target	cluster converged	1	1	1
+fix-off:fix-user-msg-target	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-user-msg-target	fault: a machine crashed	1	1	3
+fix-off:fix-user-msg-target	fault: a machine paused	1	1	3
+fix-off:fix-user-msg-target	fault: the network partitioned	1	1	6
+fix-off:fix-user-msg-target	link lost a datagram	1	1	11
+fix-off:fix-user-msg-target	link lost a segment	1	1	10
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+fix-off:fix-user-msg-target	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+fix-off:fix-user-msg-target	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-user-msg-target	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+fix-off:fix-user-msg-target	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+fix-off:fix-user-msg-target	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+fix-off:fix-user-msg-target	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+fix-off:fix-user-msg-target	machine crashed	1	1	3
+fix-off:fix-user-msg-target	machine killed	1	1	2
+fix-off:fix-user-msg-target	machine paused	1	1	3
+fix-off:fix-user-msg-target	network partitioned	1	1	6
+fix-off:fix-user-msg-target	node joined at boot	1	1	25
+fix-off:fix-user-msg-target	node left and shut down	1	1	91
+fix-off:fix-user-msg-target	probe completed	1	1	2307
+fix-off:fix-user-msg-target	scenario: join seeds	1	1	1
+fix-off:fix-user-msg-target	scenario: moving nodes	1	1	1
+fix-off:fix-user-msg-target	scenario: no agent	1	1	1
+fix-off:fix-user-msg-target	seed outside the accuracy envelope	1	1	1
+fix-off:fix-user-msg-target	user state converged	1	1	1
+fix-off:fix-meta-fits-packet	C19: still converged at the end	1	1	1
+fix-off:fix-meta-fits-packet	C20: Join after Leave returned an error	1	1	43
+fix-off:fix-meta-fits-packet	Leave succeeded	1	1	88
+fix-off:fix-meta-fits-packet	a TCP fallback ping started	1	1	15
+fix-off:fix-meta-fits-packet	a disk filled up	1	1	1
+fix-off:fix-meta-fits-packet	a member left or failed	1	1	126
+fix-off:fix-meta-fits-packet	a node moved to another address	1	1	2
+fix-off:fix-meta-fits-packet	a probe failed after its TCP fallback	1	1	5
+fix-off:fix-meta-fits-packet	a shut-down process's suspicion timed out	1	1	2
+fix-off:fix-meta-fits-packet	a suspicion timed out	1	1	2
+fix-off:fix-meta-fits-packet	cluster converged	1	1	1
+fix-off:fix-meta-fits-packet	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-meta-fits-packet	fault: a machine crashed	1	1	3
+fix-off:fix-meta-fits-packet	fault: a machine paused	1	1	3
+fix-off:fix-meta-fits-packet	fault: the network partitioned	1	1	6
+fix-off:fix-meta-fits-packet	link lost a datagram	1	1	11
+fix-off:fix-meta-fits-packet	link lost a segment	1	1	3
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	1
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	5
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	9
+fix-off:fix-meta-fits-packet	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	5
+fix-off:fix-meta-fits-packet	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	2
+fix-off:fix-meta-fits-packet	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	5
+fix-off:fix-meta-fits-packet	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	8
+fix-off:fix-meta-fits-packet	machine crashed	1	1	3
+fix-off:fix-meta-fits-packet	machine killed	1	1	2
+fix-off:fix-meta-fits-packet	machine paused	1	1	3
+fix-off:fix-meta-fits-packet	network partitioned	1	1	6
+fix-off:fix-meta-fits-packet	node joined at boot	1	1	25
+fix-off:fix-meta-fits-packet	node left and shut down	1	1	88
+fix-off:fix-meta-fits-packet	probe completed	1	1	2315
+fix-off:fix-meta-fits-packet	scenario: join seeds	1	1	1
+fix-off:fix-meta-fits-packet	scenario: moving nodes	1	1	1
+fix-off:fix-meta-fits-packet	scenario: no agent	1	1	1
+fix-off:fix-meta-fits-packet	seed outside the accuracy envelope	1	1	1
+fix-off:fix-meta-fits-packet	user state converged	1	1	1
+fix-off:fix-join-in-flight	C19: still converged at the end	1	1	1
+fix-off:fix-join-in-flight	C20: Join after Leave returned an error	1	1	51
+fix-off:fix-join-in-flight	Leave succeeded	1	1	91
+fix-off:fix-join-in-flight	a TCP fallback ping started	1	1	15
+fix-off:fix-join-in-flight	a disk filled up	1	1	1
+fix-off:fix-join-in-flight	a member left or failed	1	1	122
+fix-off:fix-join-in-flight	a node moved to another address	1	1	2
+fix-off:fix-join-in-flight	a probe failed after its TCP fallback	1	1	8
+fix-off:fix-join-in-flight	a shut-down process's suspicion timed out	1	1	5
+fix-off:fix-join-in-flight	a suspicion timed out	1	1	5
+fix-off:fix-join-in-flight	cluster converged	1	1	1
+fix-off:fix-join-in-flight	config: DeadNodeReclaimTime	1	1	1
+fix-off:fix-join-in-flight	fault: a machine crashed	1	1	3
+fix-off:fix-join-in-flight	fault: a machine paused	1	1	3
+fix-off:fix-join-in-flight	fault: the network partitioned	1	1	6
+fix-off:fix-join-in-flight	link lost a datagram	1	1	11
+fix-off:fix-join-in-flight	link lost a segment	1	1	10
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	1	1	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	1	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	1	1	7
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	1	1	6
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	1	1	1
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	1
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	1	2
+fix-off:fix-join-in-flight	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	1	1	5
+fix-off:fix-join-in-flight	log: INFO memberlist: Suspect NODE has failed, no acks received	1	1	8
+fix-off:fix-join-in-flight	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	1	1	4
+fix-off:fix-join-in-flight	machine crashed	1	1	3
+fix-off:fix-join-in-flight	machine killed	1	1	2
+fix-off:fix-join-in-flight	machine paused	1	1	3
+fix-off:fix-join-in-flight	network partitioned	1	1	6
+fix-off:fix-join-in-flight	node joined at boot	1	1	25
+fix-off:fix-join-in-flight	node left and shut down	1	1	91
+fix-off:fix-join-in-flight	probe completed	1	1	2307
+fix-off:fix-join-in-flight	scenario: join seeds	1	1	1
+fix-off:fix-join-in-flight	scenario: moving nodes	1	1	1
+fix-off:fix-join-in-flight	scenario: no agent	1	1	1
+fix-off:fix-join-in-flight	seed outside the accuracy envelope	1	1	1
+fix-off:fix-join-in-flight	user state converged	1	1	1

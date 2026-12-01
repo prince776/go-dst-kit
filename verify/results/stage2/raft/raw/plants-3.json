@@ -1,0 +1,226 @@
+[
+  {
+    "Bug": "commit-previous-term",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 31.834251292,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "forget-term-on-restart",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 773,
+    "Rate": 0.773,
+    "Low": 0.746020700386552,
+    "High": 0.797889812985279,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.020332334,
+    "Reached": -1,
+    "FirstError": "invariant \"terms never go back\" broken: n1's term went back from 1 to 0",
+    "Roots": 773,
+    "Signatures": 1,
+    "Wall": 29.90695,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 362,
+        "On": 454,
+        "FailOff": 411,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 388,
+        "On": 488,
+        "FailOff": 385,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "readindex-without-barrier",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 53,
+    "Rate": 0.053,
+    "Low": 0.040746308422339304,
+    "High": 0.06867493891389383,
+    "FirstFailure": 7,
+    "CPUToFirst": 1.314492251,
+    "Reached": -1,
+    "FirstError": "final check \"the clients' history is linearizable\" failed: not linearizable (partition \"b\"):",
+    "Roots": 53,
+    "Signatures": 1,
+    "Wall": 42.492986166,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 37,
+        "On": 454,
+        "FailOff": 16,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 29,
+        "On": 488,
+        "FailOff": 24,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "vote-ignores-log",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 140,
+    "Rate": 0.14,
+    "Low": 0.11986822971832733,
+    "High": 0.16288713726387388,
+    "FirstFailure": 7,
+    "CPUToFirst": 1.2120802899999998,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 20.24s after the faults ended, [n2] haven't applied the leader's commit index 72:",
+    "Roots": 140,
+    "Signatures": 2,
+    "Wall": 39.639621541,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 48,
+        "On": 454,
+        "FailOff": 92,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 62,
+        "On": 488,
+        "FailOff": 78,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-boundary-fix",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 339,
+    "CPUToFirst": 45.469629008,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 20.24s after the faults ended, [n0] haven't applied the leader's commit index 92:",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 40.097322541,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 1,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:pipeline-close-on-abort",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 32,
+    "Rate": 0.032,
+    "Low": 0.02275696612786701,
+    "High": 0.04482501094899452,
+    "FirstFailure": 44,
+    "CPUToFirst": 7.096908872,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 20.24s after the faults ended, [n1] haven't applied the leader's commit index 62:",
+    "Roots": 32,
+    "Signatures": 12,
+    "Wall": 137.188155625,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 12,
+        "On": 454,
+        "FailOff": 20,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 14,
+        "On": 488,
+        "FailOff": 18,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:truncate-sets-last-log",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 36.004149542,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  }
+]

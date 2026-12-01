@@ -544,3 +544,23 @@ unchanged: wal-ignore-sync-offset@TestDSTW1Corrupt 23/1492 (baseline 25/1492,
 one-sided p=0.44); corruption markers back on the baseline's (fault fired
 1182 vs 1110, bit flip 1086 vs 1110, misdirected 254 vs 253, a WAL corrupted
 418 vs 449, a silent corruption 1151 vs 1175, of 1500).
+
+## Stage 2 (go-dst-kit 6684db5; raft 718a4a4, memberlist b24ef0a, pebble edf2ffef; lean; results/stage2/compare.txt)
+
+| adopter | rate cells | flags | warns | all plants summed, baseline -> stage 2 |
+|---|---|---|---|---|
+| examples | 28 | 0 | 1 | 27501 -> 27459 / 84000, p=0.42 |
+| raft | 29 (compact incomplete) | 0 | 0 | 3394 -> 3421 / 28971, p=0.64 (369 excluded) |
+| memberlist | 30 (6 incomplete) | 0 | 1 | 2046 -> 1991 / 5942, p=0.15 (5, 26 excluded) |
+| pebble corrupt cell | 1 | 0 | 0 | 25 -> 23 / 1492, p=0.44 |
+
+Flag: memberlist's no-bug cell 0/200 -> 2/200 (seed 5 C18 stale death at the
+end, seed 26 C19 not converged at the end); excluded both sides by the rule.
+Raft's diagnostic is identical to c464a03's; seed 369 passes at stage 2 (still
+excluded). Incomplete: raft compact-past-snapshot (2h go test timeout under
+contention), memberlist alive-delegate-ignored, keyring-keeps-removed and
+fix-off:{fix-fallback-deadline, fix-merge-refusal, fix-meta-fits-packet,
+fix-user-msg-target} (1h timeout; rerun after the builder's gate, 3h).
+CPU check (alive-delegate-ignored, 20 seeds, prebuilt, /usr/bin/time):
+48.5s at c464a03/6a00468, 50.0s at 6684db5/b24ef0a: 1.03x, no slowdown; the
+long walls were contention.

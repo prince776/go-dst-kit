@@ -1,0 +1,14 @@
+seeds                    1000     1000
+failed                      0        0
+actions mean             3.59     3.54
+median                    2.0      2.0
+p90                         9        9
+none                      372      351
+kill-only                 235      232
+power-only                225      230
+both                      168      187
+gray on                   951      946
+disk.slow on              526      554
+host.slow on              540      529
+link.lossy on             533      545
+link.slow on              518      540

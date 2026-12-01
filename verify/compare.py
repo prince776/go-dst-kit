@@ -178,6 +178,11 @@ def main():
             if kind == "plant":
                 for seed in excluded.get(a, []):
                     fb, fn = xb[a][seed].get(ident), xn[a][seed].get(ident)
+                    if fb is None and fn is None:
+                        # a row the one-seed runs don't make (memberlist's
+                        # reach rows, counted off the no-bug cell's coverage)
+                        notes.append(f"excluded?   {name}: seed {seed} not measured for this row: not adjusted")
+                        continue
                     if fb is None or fn is None:
                         flags.append(f"EXCLUSION   {name}: seed {seed}'s outcome not measured on both sides")
                         continue

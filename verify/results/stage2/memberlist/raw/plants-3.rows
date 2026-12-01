@@ -1,0 +1,6 @@
+plant	memberlist.suspect-self	200	136			first=1
+plant	memberlist.confirm-stops-timer	200	29			first=1
+plant	memberlist.meta-truncated	200	24			first=5
+plant	memberlist.join-on-suspect	200	131			first=1
+plant	memberlist.update-stale-inc	200	105			first=1
+plant	memberlist.merge-ignores-refusal	200	6			first=5

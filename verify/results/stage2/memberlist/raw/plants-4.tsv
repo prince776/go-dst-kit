@@ -1,0 +1,10 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+refute-no-bump	200	167	1	C18=1; C3=166	0	11s	
+pushpull-revives-dead	200	25	5	C18=1; C19=24	0	3m8s	
+reclaim-ignores-state	200	5	5	C18=1; C19=1; C1=1; C23=2	0	3m18s	push-pull handlers at one node reached 16
+merge-bumps-inc	200	57	1	C10=29; C19=24; C5=2; C6=1; other: workload goroutines too slow (finished only after =1	0	4m59s	
+reliable-acks-undelivered	200	100	5	C14=98; C18=1; C19=1	0	7m4s	
+pushpull-handler-leaks	200	30	4	C18=1; C19=1; C24=28	0	7m33s	
+fix-off:fix-random-seq	200	0	0		0	5m35s	push-pull handlers at one node reached 16
+fix-off:fix-join-after-leave	200	82	1	C19=1; C20=81	0	3m21s	
+fix-off:fix-join-in-flight	200	51	1	C18=1; C19=1; C27=49	0	4m22s	

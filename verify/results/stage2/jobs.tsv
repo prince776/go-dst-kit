@@ -1,0 +1,18 @@
+examples	0
+raft-1	1204
+raft-2	1
+raft-3	0
+raft-4	1
+raft-compact	0
+memberlist-1	1646
+memberlist-2	0
+memberlist-3	0
+memberlist-4	1
+raft-2	436	ok
+raft-3	357	ok
+examples	938	ok
+raft-4	322	ok
+memberlist-2	3610	ok
+memberlist-3	3621	ok
+raft-compact	7208	exit 1
+memberlist-4	2476	ok
