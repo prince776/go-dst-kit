@@ -46,7 +46,7 @@ func readAll(fsys dst.FS, name string) string {
 	return string(b)
 }
 
-// Verifies: [full-stays-full]
+// Verifies: [full-stays-full], [fill-stall-report] (Fill)
 // Fails if: after Fill a write grows the disk, writes other than exactly
 // the bytes that fit, or fails without ENOSPC; a create succeeds with no
 // byte free, or fails once space was freed; freed space can't be written;
@@ -61,7 +61,8 @@ func TestFullStaysFull(t *testing.T) {
 		check(a.Sync() == nil, "sync")
 		check(dst.SyncDir(fsys, ".") == nil, "sync dir")
 
-		disk.SimDisk(0).Fill()
+		check(disk.SimDisk(0).Fill(), "Fill on a disk not full reported nothing done")
+		check(!disk.SimDisk(0).Fill(), "Fill on a full disk reported something done ([fill-stall-report])")
 		n, err := a.Write([]byte("more"))
 		check(n == 0 && errors.Is(err, syscall.ENOSPC), "append to a full disk: %d, %v; want 0, ENOSPC", n, err)
 		n, err = a.WriteAt([]byte(strings.Repeat("A", 50)), 0)

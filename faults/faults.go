@@ -309,8 +309,8 @@ var diskFull *fault.ScheduledFault = fault.Scheduled("disk.full", fault.Every(ti
 		return !d.Host().Spared() && !(ok && f.Full())
 	}),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
-		if f, ok := fault.As[device.Filler](d.Value()); ok {
-			f.Fill()
+		if f, ok := fault.As[device.Filler](d.Value()); ok && !f.Fill() {
+			inj.Skip("full already") // not an injection ([skip-is-a-refusal])
 		}
 		return fault.Undo{}
 	})
@@ -345,8 +345,10 @@ var diskStall fault.Fault = &rhythm[fault.Device]{
 	name: "disk.stall", phaseEvery: [2]float64{0.25, 1}, off: 0.5, allShare: 1.0 / 3,
 	where: fault.Devices[device.Staller]("").Some(fault.Chance(0, 1)),
 	act: func(d fault.Device, l time.Duration) fault.Undo {
-		if s, ok := fault.As[device.Staller](d.Value()); ok {
-			s.Stall(l)
+		if s, ok := fault.As[device.Staller](d.Value()); ok && !s.Stall(l) {
+			if sk, ok := d.(fault.Skipper); ok {
+				sk.Skip("disk.stall", "stalled already") // not an injection ([skip-is-a-refusal])
+			}
 		}
 		return fault.Undo{}
 	},

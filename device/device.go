@@ -73,16 +73,19 @@ type Disk interface {
 	StopFaults()
 }
 
-// The nemesis drives these on disks that have them (Faults.Disk,
+// The injector drives these on disks that have them (Faults.Disk,
 // Faults.Gray, Faults.Corrupt); a disk without one never gets that fault.
 type (
 	// Filler can fill up: from Fill on it holds no more than it does now,
-	// until StopFaults.
-	Filler interface{ Fill() }
+	// until StopFaults. Fill reports whether it did anything: false if
+	// the disk was full already (disk.full then skips: no injection).
+	Filler interface{ Fill() bool }
 	// Staller can stop answering: every call reaching it blocks for d
 	// from now (or until a later stall's end); a power loss ends it. It
 	// reports its stalls on its Timeline ("stalled"), for the timeline.
-	Staller interface{ Stall(d time.Duration) }
+	// Stall reports whether it did anything: false if the disk was
+	// stalled already until at least then (disk.stall then skips).
+	Staller interface{ Stall(d time.Duration) bool }
 	// Corrupter can corrupt data at rest, silently: ok is false if it
 	// holds nothing it could corrupt.
 	Corrupter interface {

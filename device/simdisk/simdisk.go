@@ -103,6 +103,10 @@
 // old data).
 //
 // Verified:
+//   - [fill-stall-report] Fill and Stall report whether they changed
+//     anything: Fill is false on a full disk, Stall false when the disk is
+//     stalled until at least the asked end already; a false one changes
+//     nothing.
 //   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
 //     operation a crash lost (dsttest marks each, "a crash lost an
 //     unsynced truncate" and so on, as guidance features).
@@ -564,13 +568,16 @@ func (f *FS) createErr(opName string) error {
 }
 
 // Fill makes the disk full from now on: it holds no more bytes than it
-// does now, until StopFaults (see the package doc).
-func (f *FS) Fill() {
-	if !f.full {
-		f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
+// does now, until StopFaults (see the package doc). It reports false,
+// changing nothing, if the disk is full already.
+func (f *FS) Fill() bool {
+	if f.full {
+		return false
 	}
+	f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk %s is full (%d bytes)", f.name, f.capacity)
+	return true
 }
 
 // Full reports whether the disk is full (Fill, until StopFaults).
@@ -648,16 +655,21 @@ func (f *FS) enter() {
 
 // Stall makes the disk stop answering for d from now (or until a later
 // stall's end): every operation that reaches it blocks until then. A
-// power loss ends it.
-func (f *FS) Stall(d time.Duration) {
+// power loss ends it. It reports false, changing nothing, if the disk is
+// stalled until now+d or later already.
+func (f *FS) Stall(d time.Duration) bool {
 	now := f.env.Now()
+	if now+d <= f.stallUntil {
+		return false
+	}
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To >= now {
 		f.stalls[n-1].To = max(f.stalls[n-1].To, now+d)
 	} else {
 		f.stalls = append(f.stalls, device.Span{From: now, To: now + d})
 	}
-	f.stallUntil = max(f.stallUntil, now+d)
+	f.stallUntil = now + d
 	f.env.Logf("disk %s stalls for %v", f.name, d)
+	return true
 }
 
 // Timeline is when the disk misbehaved, for the runner's timeline: each

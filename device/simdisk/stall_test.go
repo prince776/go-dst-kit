@@ -13,7 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
-// Verifies: [disk-stall]
+// Verifies: [disk-stall], [fill-stall-report] (Stall)
 // Fails if: an operation reaching a stalled disk (a write, a Sync, a
 // create, a directory Sync, a read) completes before the stall ends; one
 // after the end, or on a disk never stalled, waits at all; a later,
@@ -59,8 +59,12 @@ func TestDiskStall(t *testing.T) {
 			if d := took(name, ops[name]); d != 0 {
 				fail("%s on a disk never stalled took %v", name, d)
 			}
-			disk.SimDisk(0).Stall(time.Second)
-			disk.SimDisk(0).Stall(10 * time.Millisecond) // shorter: must not cut it short
+			if !disk.SimDisk(0).Stall(time.Second) {
+				fail("a stall of a disk not stalled reported nothing done")
+			}
+			if disk.SimDisk(0).Stall(10 * time.Millisecond) { // shorter: must not cut it short, and is nothing
+				fail("a stall inside a longer one reported something done")
+			}
 			if d := took(name, ops[name]); d < time.Second {
 				fail("%s on a disk stalled for 1s returned after %v", name, d)
 			}
