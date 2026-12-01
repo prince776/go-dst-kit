@@ -714,3 +714,68 @@ func TestCapabilities(t *testing.T) {
 		}
 	})
 }
+
+// Verifies: [holes-report-exact] [crash-lost-kinds]
+// A file written back with holes reports what its pages lost: after a
+// synced "aaaaaaaa" and two unsynced writes ("bbbb" at 0, "cccc" at 4,
+// pages of 4 bytes), a crash with holes and tears always on reports no
+// tear, "write" lost exactly when a write's bytes aren't all on the disk,
+// and that many writes lost. Fails on a tear reported, a write reported
+// lost whose bytes survived or kept whose didn't, or a wrong count, in
+// either mode; or (vacuous) if over the seeds holes never applied, or
+// every write always survived or never did.
+func TestHolesReportExact(t *testing.T) {
+	seen := map[string]int{}
+	for _, ordered := range []bool{false, true} {
+		for seed := uint64(1); seed <= 40; seed++ {
+			o := testOpts{Ordered: ordered, HoleProb: 1, TornWriteProb: 1, PageSize: 4}
+			sim := newSim(seed, o)
+			disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: o.disk()})
+			kinds := map[string]bool{}
+			lost, torn, holes := 0, false, false
+			disk.SimDisk(0).OnCrashLost = func(k string) { kinds[k] = true }
+			disk.SimDisk(0).OnCrashLoss = func(n int, tr bool) { lost, torn = n, tr }
+			disk.SimDisk(0).OnHoles = func() { holes = true }
+			var after string
+			res := sim.Run(func(*dst.World) {
+				fsys := disk.World.FS()
+				f, _ := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+				f.Write([]byte("aaaaaaaa"))
+				f.Sync()
+				dst.SyncDir(fsys, ".")
+				f.WriteAt([]byte("bbbb"), 0)
+				f.WriteAt([]byte("cccc"), 4)
+				disk.Crash()
+				disk.PowerOn()
+				b, _ := dst.ReadFile(disk.World.FS(), "f")
+				after = string(b)
+			})
+			if res.Err != nil {
+				t.Fatal(res.Err)
+			}
+			want := 0
+			for _, w := range []struct {
+				off  int
+				data string
+			}{{0, "bbbb"}, {4, "cccc"}} {
+				if len(after) < w.off+4 || after[w.off:w.off+4] != w.data {
+					want++
+				}
+			}
+			if holes {
+				seen["holes"]++
+			}
+			seen[fmt.Sprintf("lost %d", want)]++
+			if torn {
+				t.Errorf("ordered=%v seed %d: a tear reported on a file its holes decided (%q)", ordered, seed, after)
+			}
+			if kinds["write"] != (want > 0) || lost != want {
+				t.Errorf("ordered=%v seed %d: %q: reported %d lost (write lost=%v), want %d", ordered, seed, after, lost, kinds["write"], want)
+			}
+		}
+	}
+	if seen["holes"] == 0 || seen["lost 0"] == 0 || seen["lost 1"] == 0 || seen["lost 2"] == 0 {
+		t.Errorf("vacuous: %v", seen)
+	}
+	t.Logf("%v", seen)
+}

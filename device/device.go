@@ -19,7 +19,7 @@
 //
 //	h.Host(name, start, dsttest.WithDisk(func(env sim.Env) device.Disk {
 //		return myfs.New(env, ...)          // the host's root disk
-//	}), dsttest.WithMount("/data", func(env sim.Env) device.Disk { ... }))
+//	}), dsttest.WithMount("data", func(env sim.Env) device.Disk { ... }))
 //
 //	dsttest.Options{Network: func(env sim.Env) device.Network { ... }}
 //

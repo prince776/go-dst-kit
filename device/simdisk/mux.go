@@ -1,6 +1,7 @@
 package simdisk
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -18,8 +19,8 @@ import (
 // mounted at directories of it, like a server with its WAL on a disk of
 // its own. Every operation on a name at or under a mount's directory goes
 // to that disk, the rest to the root ([mounts]). A rename or link between
-// disks fails with EXDEV, and removing or renaming a mount point fails
-// with EBUSY, as on Linux. The disks may be any device.Disk; the root
+// disks fails with EXDEV, and removing or renaming a mount point (or
+// renaming a directory holding one) fails with EBUSY. The disks may be any device.Disk; the root
 // must be a device.Mounter. An error the Mux gives itself reaches the
 // disk it names as an operation would on a simdisk (waiting out a stall),
 // and is a scheduling point (Yield) on any other.
@@ -44,9 +45,7 @@ func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) 
 	}
 	m := &Mux{env: env, root: root}
 	for i, d := range mounts {
-		if dirs[i] == "" {
-			panic("simdisk: a mounted disk needs a directory")
-		}
+		checkMountDir(dirs[i])
 		m.mounts = append(m.mounts, mount{path.Clean(dirs[i]), d})
 	}
 	slices.SortFunc(m.mounts, func(a, b mount) int { return len(b.dir) - len(a.dir) })
@@ -57,6 +56,18 @@ func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) 
 }
 
 func (f *FS) mountDir() string { return path.Clean(f.opts.Dir) }
+
+// checkMountDir panics unless dir names a directory inside the machine's
+// tree as its processes name files: relative, not the tree itself, not
+// escaping it ([mount-dir-checked]). A name like "/wal" could never match
+// a name the processes use ("wal/x"), so the disk mounted there would
+// silently hold nothing.
+func checkMountDir(dir string) {
+	c := path.Clean(dir)
+	if dir == "" || path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+		panic(fmt.Sprintf("simdisk: mount directory %q: want a directory of the machine's tree as its processes name it, relative and inside it (\"wal\", not \"/wal\")", dir))
+	}
+}
 
 // PrepareMount creates dir and its parents, durably (device.Mounter).
 func (f *FS) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
@@ -196,7 +207,9 @@ func (m *Mux) RemoveAll(name string) error {
 
 func (m *Mux) Rename(oldpath, newpath string) error {
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
-	if m.isMount(oldpath) || m.isMount(newpath) {
+	if len(m.mountsUnder(oldpath)) > 0 || len(m.mountsUnder(newpath)) > 0 {
+		// A mount point, or a directory holding one: Linux moves the
+		// mount with it or refuses; the Mux refuses ([mounts]).
 		m.enter(m.root)
 		return linkErr(syscall.EBUSY)
 	}

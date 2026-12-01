@@ -7,6 +7,11 @@
 //
 //   - Bytes on a connection arrive in order, exactly once, each write
 //     after a seeded latency.
+//   - Each direction of a connection holds a window of bytes written and
+//     not yet read (Options.Window, drawn per run): a Write blocks while
+//     it is full, as a send buffer does against a peer that doesn't
+//     read or a partition, until the peer reads, the write deadline, or
+//     a reset.
 //   - A partition stalls a connection (like TCP retransmitting): nothing
 //     crosses it, and after Heal everything held arrives, in order.
 //   - A crashed machine is silent (power loss sends nothing): its peers'
@@ -14,14 +19,20 @@
 //     answers their next packet with a reset.
 //   - A killed process's host stays up, and its kernel closes the
 //     process's sockets: what was written is still delivered, then a FIN
-//     (peers read EOF at once); data sent to it afterwards draws a reset;
+//     (peers read EOF at once), or a reset where it left input unread;
+//     data sent to it afterwards draws a reset;
 //     dials to its ports are refused until it listens again.
 //   - Data sent to a closed connection is answered with a reset, which
 //     arrives after anything sent before it and discards what the
-//     receiver hasn't read yet (so closing with unread input can destroy
-//     a response in flight, as RFC 7230 §6.6 warns).
+//     receiver hasn't read yet; closing a connection (or a kill closing
+//     it) with input still unread sends that reset at once, instead of a
+//     FIN, as Linux does (so closing with unread input can destroy a
+//     response in flight, as RFC 7230 §6.6 warns).
 //   - Dialing an address with no listener is refused; dialing across a
-//     partition waits for Heal or the deadline.
+//     partition waits for Heal or the deadline; dialing a powered-off
+//     host retransmits the SYN (after 1s, 2s, 4s, ...), so the dial
+//     connects or is refused once the host is back, or fails with
+//     ETIMEDOUT after 127s. One Dial makes at most one connection.
 //   - link.reset resets connections at random, as middleboxes and kernels do.
 //   - Links are each direction between two hosts, with their own
 //     behaviour decided once per run (link.slow, link.lossy,
@@ -57,12 +68,44 @@
 //     everything held arrives in order.
 //   - [crash-is-silent] A crashed machine's peers see no EOF; after it
 //     restarts, their next write leads to a reset.
+//   - [power-loss-drops-held] What a partition holds of a host's writes
+//     dies with the host's power: after Heal its peer receives none of
+//     it; what the host wrote on an uncut link before the loss still
+//     arrives.
 //   - [kill-closes-sockets] A killed process's peers read what it wrote,
-//     then EOF, at once; their next write is reset; dials to it are
+//     then EOF (a reset where it left input unread: [close-unread-resets]),
+//     at once; their next write is reset; dials to it are
 //     refused. Peers of a powered-off machine meanwhile see silence. A
 //     dial its process didn't live to see connect never connects.
+//   - [dial-arrives-once] One Dial makes at most one connection: a Heal
+//     or Unblock sends again only a SYN (or reply) the partition dropped,
+//     and a SYN of a dial the listener already answered gets the same
+//     connection again.
+//   - [dial-dies-with-boot] A dial whose host lost power before it
+//     connected never connects, after a Heal or the host's reboot.
+//   - [write-window] A direction of a connection holds at most
+//     Options.Window bytes written and not yet read: a Write to a peer
+//     that doesn't read, or across a partition, blocks once the window
+//     is full, until the peer reads (then it completes), its write
+//     deadline (it returns what it wrote, and a timeout), or a reset (a
+//     peer that rebooted answers the window probe); a Write the window
+//     holds never blocks.
+//   - [conns-forgotten] A connection that is over (reset, or closed at
+//     both ends, with nothing in flight) is forgotten by the next Heal,
+//     Unblock, power loss or kill (and as connections double), and a
+//     dial when it is done: the network holds what lives, however many
+//     came before.
+//   - [syn-retransmits] A dial to a powered-off host retransmits its SYN
+//     (after 1s, 2s, 4s, ...): it connects, or is refused, once the host
+//     is back; to a host that stays off it fails with ETIMEDOUT after
+//     127s.
 //   - [reset-discards-unread] Data sent to a closed connection resets it,
 //     and the reset discards what the other end hasn't read.
+//   - [close-unread-resets] Closing a connection with input unread (by
+//     Close, or by the kill of its process) resets it instead of sending
+//     a FIN: the peer reads what was written before, unless the reset
+//     overtakes it unread, then ECONNRESET, never EOF; a close with
+//     nothing unread sends a FIN.
 //   - [ip-hosts] A machine named by an IP literal in canonical form has
 //     *net.TCPAddr addresses (listener, both ends of a connection) and
 //     *net.UDPAddr ones (a socket's local address, a datagram's source, a
@@ -87,6 +130,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -107,6 +151,12 @@ type Options struct {
 	// MinLatency plus an exponential tail with mean MeanLatency (capped at
 	// 10x) is each write's delay.
 	MinLatency, MeanLatency time.Duration
+	// Window is how many bytes one direction of a connection holds that
+	// were written and not yet read: the sender's buffer, the wire and the
+	// receiver's buffer together. A Write blocks while the window is full
+	// ([write-window]). 0 draws one per run, log-uniformly from 64KiB to
+	// 4MiB, from the configuration stream "window" (Describe names it).
+	Window int
 }
 
 // link is one direction between two hosts.
@@ -192,6 +242,7 @@ type Network struct {
 	udpRng  *rand.Rand    // lossy links' datagram losses (its own stream: other draws stay put)
 	calmAt  time.Duration // when StopFaults made it calm
 	spike   bool          // link.latency-spike: the mean latency x20
+	pruneAt int           // newConn prunes once pipes reach this many
 }
 
 // New returns a network with no machines. Its streams are env's: Rand("")
@@ -201,6 +252,9 @@ func New(env sim.Env, opts Options) *Network {
 	_, spike := env.Has(faults.LinkLatencySpike, "")
 	if spike {
 		opts.MeanLatency *= 20
+	}
+	if opts.Window <= 0 {
+		opts.Window = int(64 << 10 * math.Pow(64, env.ConfigRand("window").Float64()))
 	}
 	n := &Network{env: env, w: env.World(), rng: env.Rand(""), opts: opts,
 		hosts: map[string]*Host{}, blocked: map[[2]string]bool{}, links: map[[2]string]*link{}, spike: spike}
@@ -242,12 +296,16 @@ func (n *Network) ProcessGone(p string) {
 		n.deaths = map[string]int{}
 	}
 	n.deaths[p]++
+	n.prune()
+	for _, d := range slices.Clone(n.dials) {
+		if d.owner == p {
+			d.drop()
+		}
+	}
 	for _, pp := range n.pipes {
 		if e := pp.from; e.owner == p && e.inc == e.h.m.Boots() && !e.closed {
 			e.closed = true
-			if e.err == nil {
-				e.out.push(segment{fin: true})
-			}
+			e.shut()
 			e.w.Broadcast()
 		}
 	}
@@ -266,9 +324,24 @@ func (n *Network) ProcessGone(p string) {
 }
 
 // HostDown closes a host's sockets at a power loss, sending nothing: its
-// peers hear silence, and nothing of this boot reaches the next.
+// peers hear silence, and nothing of this boot reaches the next. What a
+// partition holds of what it sent was never on the far side's wire: it
+// sat in the lost kernel's send queue, waiting to be retransmitted, and
+// is gone with it ([power-loss-drops-held]); what is on an uncut link is
+// on the wire, and still arrives.
 func (n *Network) HostDown(host string) {
+	n.prune()
 	h := n.hosts[host]
+	for _, d := range slices.Clone(n.dials) {
+		if d.h == h {
+			d.drop()
+		}
+	}
+	for _, p := range n.pipes {
+		if e := p.from; e.h == h && e.inc == h.m.Boots() && n.cut(host, p.to.h.name) {
+			p.segs = nil
+		}
+	}
 	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
 		h.listeners[port].closeNow()
 	}
@@ -304,6 +377,7 @@ func (n *Network) Partition(a, b []string) {
 // Heal removes every block; held traffic flows again, in order, except on
 // connections link.heal-reset resets.
 func (n *Network) Heal() {
+	n.prune()
 	{
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
@@ -342,6 +416,7 @@ func (n *Network) Unblock(from, to string) {
 		return
 	}
 	delete(n.blocked, k)
+	n.prune()
 	if !n.blocked[[2]string{to, from}] {
 		for _, p := range n.pipes {
 			a, b := p.from, p.to
@@ -405,6 +480,12 @@ func (n *Network) Timeline() []device.Period {
 		}
 	}
 	return out
+}
+
+// Describe is the run's draws, for the failure report: each
+// connection's window.
+func (n *Network) Describe() string {
+	return fmt.Sprintf("window %dKiB", n.opts.Window>>10)
 }
 
 // Latency is the network's latency: the floor and the tail's mean
@@ -572,12 +653,27 @@ type dial struct {
 	h     *Host
 	w     *dst.Cond // DialContext's
 	owner string    // the process dialing
-	life  int       // its deaths when it dialed (a later one drops the dial)
 	to    addr
 	done  bool
 	conn  *endpoint
 	err   error
+	// lost: the last SYN, or the reply to it, was dropped (by a partition,
+	// or a powered-off host), so Heal and Unblock send it again; a SYN in
+	// flight is never sent twice ([dial-arrives-once]).
+	lost bool
+	gen  int // the SYN's attempt: a retransmission timer of an earlier one does nothing
+	// tries counts the SYNs a powered-off host dropped (retransmitted
+	// after 1s, 2s, 4s, ...: synRetries, as Linux's tcp_syn_retries).
+	tries int
+	// a and b are the connection's ends, once a SYN reached the listener:
+	// a later SYN of the same dial is answered with it again.
+	a, b *endpoint
 }
+
+// synRetries is how many times a SYN a powered-off host dropped is
+// retransmitted before the dial fails with ETIMEDOUT (Linux's default
+// tcp_syn_retries: 127s in all).
+const synRetries = 6
 
 // Dial is net.Dial.
 func (h *Host) Dial(network, address string) (net.Conn, error) {
@@ -607,7 +703,6 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(err)
 	}
 	d := &dial{h: h, to: to, w: newCond(), owner: h.owner()}
-	d.life = n.deaths[d.owner]
 	n.dials = append(n.dials, d)
 	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
@@ -631,28 +726,48 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
 	return d.conn, nil
 }
 
-// send delivers the connection request after a latency, unless a partition
-// holds it (retried on Heal).
+// send delivers the connection request (a SYN) after a latency. A
+// partition drops it (Heal and Unblock send it again); a powered-off host
+// drops it too, and it is retransmitted on a timer, as TCP does, until
+// the host answers or synRetries run out ([syn-retransmits]). A dial
+// whose process dies, or whose host loses power, is dropped then
+// (ProcessGone, HostDown: [dial-dies-with-boot]).
 func (d *dial) send() {
 	n := d.h.n
+	d.lost = false
+	d.gen++
+	gen := d.gen
 	n.at(n.env.Now()+n.latency(), func() {
-		if d.done || n.cut(d.h.name, d.to.host) {
-			return // lost in the partition; Heal retries
+		if d.done {
+			return
 		}
-		if n.deaths[d.owner] != d.life {
-			return // the process dialing died: no socket to connect
+		if n.cut(d.h.name, d.to.host) {
+			d.lost = true // lost in the partition; Heal retries
+			return
 		}
 		dst := n.hosts[d.to.host]
 		reply := func(fn func()) {
 			n.at(n.env.Now()+n.latency(), func() {
-				if d.done || n.cut(d.to.host, d.h.name) {
+				if d.done {
+					return
+				}
+				if n.cut(d.to.host, d.h.name) {
+					d.lost = true
 					return
 				}
 				fn()
 			})
 		}
 		if !dst.m.Up() {
-			return // power loss is silence: the dialer waits for its deadline
+			d.lost = true // power loss is silence: the SYN is retransmitted
+			d.retransmit(gen)
+			return
+		}
+		if d.b != nil && d.b.inc == dst.m.Boots() && d.b.err == nil {
+			// A SYN of a connection the listener already has (its reply
+			// was lost): answered again, never a second connection.
+			reply(func() { d.finish(d.a, nil) })
+			return
 		}
 		l := dst.listeners[d.to.port]
 		if l == nil {
@@ -661,25 +776,56 @@ func (d *dial) send() {
 		}
 		local := addr{d.h.name, d.h.nextPort}
 		d.h.nextPort++
-		a, b := newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
-		l.queue = append(l.queue, b)
+		d.a, d.b = newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
+		l.queue = append(l.queue, d.b)
 		l.w.Signal()
-		reply(func() { d.finish(a, nil) })
+		reply(func() { d.finish(d.a, nil) })
 	})
 }
 
+// retransmit sends SYN attempt gen again after its backoff, or fails the
+// dial once synRetries are spent.
+func (d *dial) retransmit(gen int) {
+	n := d.h.n
+	rto := time.Second << d.tries
+	d.tries++
+	n.at(n.env.Now()+rto, func() {
+		if d.done || d.gen != gen {
+			return
+		}
+		if d.tries > synRetries {
+			d.finish(nil, syscall.ETIMEDOUT)
+			return
+		}
+		d.send()
+	})
+}
+
+// retry sends a dial's lost SYN again (at Heal or Unblock).
 func (d *dial) retry() {
-	if !d.done {
+	if !d.done && d.lost {
 		d.send()
 	}
 }
 
+// finish ends the dial. One that fails after its SYN reached the listener
+// (a deadline, the context) resets the connection the listener has.
 func (d *dial) finish(c *endpoint, err error) {
 	if d.done {
 		return
 	}
 	d.done, d.conn, d.err = true, c, err
+	if c == nil && d.a != nil {
+		d.a.reset()
+	}
 	d.w.Broadcast()
+}
+
+// drop ends a dial whose process or boot died: nobody waits for it.
+func (d *dial) drop() {
+	d.done = true
+	n := d.h.n
+	n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d })
 }
 
 // ---- connections ----
@@ -699,6 +845,8 @@ type pipe struct {
 	lastDue  time.Duration
 	armed    bool
 	rto      time.Duration // the retransmission timeout while losses repeat (lossy links)
+	unread   int           // bytes written and not yet read (Options.Window bounds it)
+	waiting  int           // Writes blocked on a full window
 }
 
 type endpoint struct {
@@ -726,8 +874,23 @@ func newConn(n *Network, ha *Host, aa addr, oa string, hb *Host, ab addr, ob str
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
+	if len(n.pipes) >= n.pruneAt {
+		n.prune()
+		n.pruneAt = max(64, 2*len(n.pipes))
+	}
 	n.pipes = append(n.pipes, a.out, b.out)
 	return a, b
+}
+
+// prune forgets the connections that are over: reset at an end, or
+// closed at both, with nothing in flight either way. Heal and Unblock
+// skip exactly those before drawing, so forgetting them changes no draw;
+// nothing else of them is reachable ([conns-forgotten]).
+func (n *Network) prune() {
+	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
+		a, b := p.from, p.to
+		return (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+	})
 }
 
 func (p *pipe) push(seg segment) {
@@ -863,6 +1026,12 @@ func (e *endpoint) Read(p []byte) (int, error) {
 		case len(e.buf) > 0:
 			k := copy(p, e.buf)
 			e.buf = e.buf[k:]
+			if o := e.peer.out; o.unread > 0 {
+				o.unread = max(o.unread-k, 0)
+				if o.waiting > 0 {
+					e.peer.w.Broadcast() // room in the window
+				}
+			}
 			return k, nil
 		case e.err != nil:
 			return 0, e.opErr("read", e.err)
@@ -881,24 +1050,70 @@ func (e *endpoint) Write(p []byte) (int, error) {
 	e.live("write")
 	n := e.n
 	n.w.Gosched()
+	written := 0
+	var rto, probe time.Duration // a full window's probe timer
+	for {
+		switch {
+		case e.closed:
+			return written, e.opErr("write", net.ErrClosed)
+		case e.err != nil:
+			return written, e.opErr("write", e.err)
+		case !e.wdl.IsZero() && e.h.passed(e.wdl):
+			return written, e.opErr("write", os.ErrDeadlineExceeded)
+		}
+		if len(p) == 0 {
+			return written, nil
+		}
+		o := e.out
+		if room := n.opts.Window - o.unread; room <= 0 {
+			if !e.windowWait(&rto, &probe) {
+				return written, e.opErr("write", e.err)
+			}
+			continue
+		}
+		if n.env.Happens(faults.LinkReset) {
+			n.env.Logf("network: reset %s -> %s", e.local, e.rem)
+			e.reset()
+			return written, e.opErr("write", e.err)
+		}
+		k := min(n.opts.Window-o.unread, len(p))
+		o.push(segment{data: slices.Clone(p[:k])})
+		o.unread += k
+		p, written = p[k:], written+k
+		if len(p) == 0 {
+			return written, nil
+		}
+	}
+}
+
+// windowWait parks a Write on a full window until the peer reads, the
+// write deadline, or the next probe: a window probe, as TCP's persist
+// timer sends (after 200ms, doubling up to 3.2s), which a peer that has
+// rebooted since answers with a reset. It reports false if the
+// connection was reset.
+func (e *endpoint) windowWait(rto, probe *time.Duration) bool {
+	n := e.n
+	now := n.env.Now()
 	switch {
-	case e.closed:
-		return 0, e.opErr("write", net.ErrClosed)
-	case e.err != nil:
-		return 0, e.opErr("write", e.err)
-	case !e.wdl.IsZero() && e.h.passed(e.wdl):
-		return 0, e.opErr("write", os.ErrDeadlineExceeded)
+	case *probe == 0:
+		*rto = 200 * time.Millisecond
+		*probe = now + *rto
+	case now >= *probe:
+		if pe := e.peer; pe.h.m.Up() && pe.h.m.Boots() != pe.inc {
+			e.abort() // the probe draws the rebooted peer's reset
+			return false
+		}
+		*rto = min(2**rto, 3200*time.Millisecond)
+		*probe = now + *rto
 	}
-	if len(p) == 0 {
-		return 0, nil
+	d := *probe - now
+	if !e.wdl.IsZero() {
+		d = min(d, e.h.left(e.wdl))
 	}
-	if n.env.Happens(faults.LinkReset) {
-		n.env.Logf("network: reset %s -> %s", e.local, e.rem)
-		e.reset()
-		return 0, e.opErr("write", e.err)
-	}
-	e.out.push(segment{data: slices.Clone(p)})
-	return len(p), nil
+	e.out.waiting++
+	e.w.WaitAsFor("write to "+e.rem.String()+" (window full)", d)
+	e.out.waiting--
+	return true
 }
 
 func (e *endpoint) Close() error {
@@ -908,11 +1123,27 @@ func (e *endpoint) Close() error {
 		return e.opErr("close", net.ErrClosed)
 	}
 	e.closed = true
-	if e.err == nil {
-		e.out.push(segment{fin: true})
-	}
+	e.shut()
 	e.w.Broadcast()
 	return nil
+}
+
+// shut is the kernel's close of a socket (a Close, or the process's
+// death): a FIN behind what was written; but with input the process
+// never read, a reset instead, as Linux sends ([close-unread-resets]):
+// what was written still goes first, and the reset discards what the
+// peer hasn't read yet.
+func (e *endpoint) shut() {
+	if e.err != nil {
+		return
+	}
+	if len(e.buf) > 0 {
+		e.buf = nil
+		e.err = syscall.ECONNRESET
+		e.out.push(segment{rst: true})
+		return
+	}
+	e.out.push(segment{fin: true})
 }
 
 func (e *endpoint) LocalAddr() net.Addr  { return e.local.tcp() }
