@@ -46,9 +46,14 @@ if [ -n "$ref" ]; then
   git -C "$root" worktree add -q --detach "$wt" "$ref"
   build "$wt" "$out/ref.test"
 fi
+# Each tier runs in a process of its own (on both sides, for the gate):
+# after the Sim benchmarks a process's heap is bigger, and an allocating
+# op (Select) measures 25% slower for it.
 for i in $(seq "$count"); do
-  once "$out/now.test" 'Raw$|Real$|Sim$' "$out/now.txt"
+  once "$out/now.test" 'Real$' "$out/now-real.txt"
   [ -z "$ref" ] || once "$out/ref.test" 'Real$' "$out/old-all.txt"
+  once "$out/now.test" 'Raw$' "$out/now.txt"
+  once "$out/now.test" 'Sim$' "$out/now.txt"
 done
 echo "CPU (user+sys) of every run: $(awk '/^user/{u+=$2}/^sys/{s+=$2}END{printf "%.1fs", u+s}' "$out/time")"
 go version
@@ -56,7 +61,7 @@ echo "commit $(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --qui
 
 echo; echo "== the real World against std (per op, -cpu 1)"
 keep "$out/now.txt" Raw >"$out/std"
-keep "$out/now.txt" Real >"$out/real-world"
+keep "$out/now-real.txt" Real >"$out/real-world"
 (cd "$out" && "$bs" std real-world)
 
 echo; echo "== the simulation (per op, -cpu 1)"
@@ -67,7 +72,7 @@ if [ -n "$ref" ]; then
   echo; echo "== the gate: the real World at $ref against now"
   keep "$out/old-all.txt" Real >"$out/before"
   cp "$out/real-world" "$out/now"
-  (cd "$out" && "$bs" -format csv before now >gate.csv && "$bs" before now)
+  (cd "$out" && "$bs" -format csv before now >gate.csv 2>/dev/null && "$bs" before now)
   # The csv has a table per unit: sec/op, B/op, allocs/op. A row: name,
   # old, ±, new, ±, vs base, P. Fail on sec/op over +5% at p<0.05, or any
   # allocs/op growth.
