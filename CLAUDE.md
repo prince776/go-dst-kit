@@ -2,9 +2,9 @@
 
 Deterministic simulation testing for ordinary Go: code takes a
 `*dst.World` (real in production, simulated in tests) for everything that
-waits or is nondeterministic. The design and its approved decisions:
-`PROPOSAL.md`. Status, decisions made while building, and findings:
-`PLAN.md`. User docs: `README.md`, `docs/`.
+waits or is nondeterministic. User docs: the site (`site/`), `README.md`,
+`docs/`. Changes: `CHANGELOG.md`; releasing: `RELEASING.md`. (The old
+`PLAN.md`/`PROPOSAL.md` are in git history.)
 
 ## Map
 
@@ -40,7 +40,7 @@ that way. Public APIs must not expose `internal/` types.
   uses the World for goroutines, channels, select, time, locks that wait,
   contexts with timers, randomness, files and the network, and never lets
   map iteration order reach anything observable (sort keys). `dstlint`
-  checks the World substitutions (not map order yet: see PLAN.md Todo).
+  checks the World substitutions, map order included (its map-order rule).
 - **Library internals** that the simulation drives (`internal/sched`,
   `device/simdisk`, `device/simnet`) must be deterministic given the seed: no wall clock,
   no global rand, sorted iteration.

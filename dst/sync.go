@@ -1,3 +1,6 @@
+// Once.Do is adapted from Go's sync/once.go: Copyright 2009 The Go
+// Authors, under the BSD-style license in third_party/go/LICENSE.
+
 package dst
 
 import (

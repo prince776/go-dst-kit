@@ -1,0 +1,16 @@
+go-dst-kit
+Copyright 2026 Prince Gupta
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes code adapted from the Go project
+(https://go.dev), Copyright 2009 The Go Authors, under the BSD-style
+license in third_party/go/LICENSE:
+
+  dst/pipe.go      Pipe, NetPipe       from io/pipe.go, net/pipe.go
+  dst/oncefunc.go  OnceFunc, OnceValue, OnceValues
+                                       from sync/oncefunc.go
+  dst/fsmore.go    WalkDir, Walk, Glob from path/filepath/path.go,
+                                       path/filepath/match.go
+  dst/sync.go      Once.Do             from sync/once.go
+  dst/fsutil.go    WriteFile           from os/file.go
