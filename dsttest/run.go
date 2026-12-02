@@ -172,7 +172,7 @@ type Result struct {
 	// draws (sim.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
 	// NilWorlds are the sites where a nil World fell back to the
-	// machine's (dst.Or), and how often (Seeds is 1), sorted by site.
+	// host's (dst.Or), and how often (Seeds is 1), sorted by site.
 	NilWorlds []NilWorld
 	// Notes are the observations the run recorded (Harness.Note), in order.
 	Notes []Note
@@ -388,7 +388,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	})
 	r := h.sim.RunOn(h.test, func(w *dst.World) {
 		// Faulty before setup runs: a goroutine setup starts (h.Go, a
-		// machine's) may run before setup returns, and must find the
+		// host's) may run before setup returns, and must find the
 		// phase its loop waits for ([workload-never-sees-setup]). The
 		// faults themselves start when setup returns.
 		h.phase = Faulty

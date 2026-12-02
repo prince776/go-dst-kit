@@ -34,8 +34,8 @@ const (
 // An Entry is a stretch of the run when one thing in it misbehaved: What
 // went wrong, on what (Target), because of which fault, and when.
 //
-// Target is a machine ("db1"), one of its disks ("db1/disk",
-// "db1/disk@/wal"), a link one way ("db1>db2"; the test machine is
+// Target is a host ("db1"), one of its disks ("db1/disk",
+// "db1/disk@/wal"), a link one way ("db1>db2"; the test's host is
 // "test"), a service, or "" for every link (a network-wide latency
 // spike). Fault is the fault that began it, and N its fault event (as
 // Result.FaultLog and Path.Drop number them); Fault "" is the test's own
@@ -55,7 +55,7 @@ type Entry struct {
 // then What).
 type Timeline []Entry
 
-// For is the entries on the named targets; a machine's name also takes
+// For is the entries on the named targets; a host's name also takes
 // its disks' entries ("db1" takes "db1/disk").
 func (t Timeline) For(targets ...string) Timeline {
 	return t.filter(func(e Entry) bool {
@@ -246,18 +246,18 @@ func (h *Harness) Timeline() Timeline {
 	return out
 }
 
-// Timeline is the run's timeline on the machine and its disks
+// Timeline is the run's timeline on the host and its disks
 // (Harness.Timeline().For(m.Name())): m.Timeline().Of(dsttest.Down) is
 // when it was down.
 func (m *Host) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
 
-// Quiet is when nothing on the timeline touched the machines (Timeline's
+// Quiet is when nothing on the timeline touched the hosts (Timeline's
 // Quiet, from the run's start until now): none of them down, paused, stalled, full or slow,
 // no link between two of them cut, slow or lossy. A bounded check (a
 // leader within a second of the cluster being quiet) runs over these
 // windows; a check that allows for some of it filters the Timeline first
 // (h.Timeline().Without(dsttest.Slow).Quiet(start, now, "db1", "db2")),
-// and one that counts the test machine's links passes "test" there.
+// and one that counts the test's host's links passes "test" there.
 func (h *Harness) Quiet(ms ...*Host) Intervals {
 	names := make([]string, len(ms))
 	for i, m := range ms {

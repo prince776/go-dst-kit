@@ -66,7 +66,7 @@ type hooks struct {
 // hostState is the system: its hosts and the links between them.
 type hostState struct {
 	machines   []*Host
-	spared     map[string]bool          // NeverCrash machines, by name (for their disks)
+	spared     map[string]bool          // NeverCrash hosts, by name (for their disks)
 	svcDown    map[string]bool          // services in an outage
 	ioLossRand *rand.Rand               // restartAfterPowerLoss's downtimes
 	exitRand   *rand.Rand               // the exit supervisor's downtimes
@@ -129,14 +129,14 @@ type named[T any] struct {
 }
 
 // OnLoss enables permanent losses (host.lose) for this test. At each loss
-// the runner picks, among machines canLose accepts at that moment (lost
+// the runner picks, among hosts canLose accepts at that moment (lost
 // ones aside, crashed ones included: a server that died and never came
 // back), one to Lose, and then calls lost with it, on the runner's own
 // goroutine: lost should hand the news to the system (an operator's
 // ticket, say) rather than wait. canLose is where the test keeps losses
 // survivable (a raft cluster: only while a majority of voters would
 // remain). With host.lose on and no OnLoss, the seed fails: nothing says
-// which machines a loss may take.
+// which hosts a loss may take.
 //
 // A nil canLose is no OnLoss; a nil lost tells the system nothing.
 func (h *Harness) OnLoss(canLose func(m *Host) bool, lost func(m *Host)) {
@@ -151,11 +151,11 @@ func (h *Harness) OnCorrupt(fn func(m *Host, c Corruption)) { h.onCorrupt = fn }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
 // system that panics when its disk fails, say, as hashicorp/raft does when
-// it can't save its term. A panic in a machine's goroutine for which
-// isFailStop returns true kills that machine's process (as a real panic
+// it can't save its term. A panic in a host's goroutine for which
+// isFailStop returns true kills that host's process (as a real panic
 // kills a Go process; its disk keeps the page cache) and restarts it after
 // a downtime, as a supervisor would. Any other panic, and any panic on a
-// NeverCrash machine, fails the run as before: keep isFailStop narrow, so
+// NeverCrash host, fails the run as before: keep isFailStop narrow, so
 // a real bug (a nil dereference) still fails. A nil isFailStop is none:
 // every panic fails the run.
 func (h *Harness) OnPanic(isFailStop func(v any) bool) { h.onPanic = isFailStop }
@@ -183,11 +183,11 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 // Hosts lists the hosts, in the order they were added.
 func (h *Harness) Hosts() []*Host { return h.machines }
 
-// World is the World of the test machine, which never crashes and is
+// World is the World of the test's host, which never crashes and is
 // where workload goroutines run.
 func (h *Harness) World() *dst.World { return h.test.World }
 
-// Go starts a workload goroutine on the test machine. Workload goroutines,
+// Go starts a workload goroutine on the test's host. Workload goroutines,
 // and every goroutine they start, must return by the end of the recovery
 // phase: one still running then fails the seed, with what it waits for (a
 // deadlock, or a leaked goroutine), and the Final checks run only
@@ -357,8 +357,8 @@ func (h *Harness) Failf(format string, args ...any) { h.Fail(fmt.Errorf(format, 
 // Logf writes to the event log.
 func (h *Harness) Logf(format string, args ...any) { h.sim.S.Logf(format, args...) }
 
-// Partition cuts the network between two groups of machines (by name; the
-// test machine is "test").
+// Partition cuts the network between two groups of hosts (by name; the
+// test's host is "test").
 func (h *Harness) Partition(a, b []string) {
 	h.Sometimes("network partitioned")
 	for _, x := range a {
@@ -369,7 +369,7 @@ func (h *Harness) Partition(a, b []string) {
 	}
 }
 
-// block stops traffic from one machine to another, and notes when, for a
+// block stops traffic from one host to another, and notes when, for a
 // network that doesn't report its own cuts.
 func (h *Harness) block(from, to string) {
 	k := [2]string{from, to}
@@ -456,7 +456,7 @@ func (iv Intervals) Overlaps(from, to time.Time) bool {
 // skewed by its offset and rate. It is not a World operation.
 func (h *Harness) Now() time.Time { return h.start().Add(h.sim.S.Now()) }
 
-// start is the run's start in true time (the test machine's clock reads
+// start is the run's start in true time (the test's host's clock reads
 // it at time zero).
 func (h *Harness) start() time.Time {
 	if h.settings.Start.IsZero() {
@@ -468,7 +468,7 @@ func (h *Harness) start() time.Time {
 // LinkInfo is device.LinkInfo: how a link behaves in this run.
 type LinkInfo = device.LinkInfo
 
-// Link reports how the link from one machine to another behaves.
+// Link reports how the link from one host to another behaves.
 // A network without a device.LinkReporter has links that add nothing.
 func (h *Harness) Link(from, to string) LinkInfo {
 	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
@@ -479,7 +479,7 @@ func (h *Harness) Link(from, to string) LinkInfo {
 }
 
 // intervals converts the scheduler's spans (true durations) to times on
-// the test machine's clock, which is true time.
+// the test's host's clock, which is true time.
 func (h *Harness) intervals(ss []sim.Span) Intervals {
 	base := h.start() // true time zero
 	out := make(Intervals, len(ss))

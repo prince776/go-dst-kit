@@ -36,7 +36,7 @@ func (e injEnv) Injected(in injector.Injection) {
 	h.injections = append(h.injections, rec)
 }
 
-// noteHit records that fault name hit target's machine (Host.Faulted).
+// noteHit records that fault name hit target's host (Host.Faulted).
 func (h *Harness) noteHit(name string, t fault.Target) {
 	var m *Host
 	switch x := t.(type) {

@@ -104,9 +104,9 @@
 //     and Process.LastExit's. A process whose start function returns
 //     stays up: a start function is an init, not main. A World.Exit from
 //     the test's own goroutines fails the run.
-//   - [boot-faults-first] An AtBoot fault injects as a machine restarts in
-//     the fault phase, before the machine's own code runs, and its chooser
-//     sees that machine alone (its host, process and devices).
+//   - [boot-faults-first] An AtBoot fault injects as a process restarts
+//     in the fault phase, before its own code runs, and its chooser sees
+//     that process alone (its host, the process and the host's devices).
 //   - [crash-mix] host.crash is the old swarm's Crash with Kill: off in a
 //     third of runs; of the rest, a quarter kill at every turn, a quarter
 //     never, and the rest kill in a uniform share of turns, all on one
@@ -135,10 +135,10 @@
 //     host that isn't lost (sidecars included) is running, none paused,
 //     and the network is whole until the run ends.
 //   - [workload-never-sees-setup] A goroutine setup starts (h.Go, a
-//     machine), whenever it first runs, reads Faulty until the fault phase
+//     host), whenever it first runs, reads Faulty until the fault phase
 //     ends: a loop `for h.Phase() == dsttest.Faulty` always does the
 //     work.
-//   - [io-power-loss-restarts] A machine that loses power inside an I/O
+//   - [io-power-loss-restarts] A host that loses power inside an I/O
 //     call (sim.Env.CrashSelf: disk.power-loss-in-io, or a test's own
 //     device) during the fault phase is restarted after a downtime
 //     exponential around the run's Settings.SelfCrashRestart (from a
@@ -151,12 +151,12 @@
 //   - [workload-finishes] Workload goroutines still running when recovery
 //     ends fail the seed. That covers h.Go goroutines and those they
 //     started; the report names what each waits for, and Final checks run
-//     only after the workload is done. A goroutine its machine's crash or
+//     only after the workload is done. A goroutine its host's crash or
 //     kill ended is done (a workload goroutine may start goroutines on a
-//     machine it then crashes).
+//     host it then crashes).
 //   - [slow-is-not-stuck] Unfinished workload is reported as slow if it
 //     finishes during one more fault-free recovery phase, else stuck.
-//   - [never-crash] The runner never crashes a NeverCrash machine: no
+//   - [never-crash] The runner never crashes a NeverCrash host: no
 //     fault powers it off, kills or loses it, and a device's CrashSelf on
 //     it is refused (whatever its per-call fault declares), as is any
 //     CrashSelf once the fault phase is over.
@@ -164,7 +164,7 @@
 //     and -dst.first=N from N.
 //   - [keepgoing-lists-all] With KeepGoing, the option or -dst.keepgoing,
 //     Run lists every failing seed; without it, the first three.
-//   - [skew-explores] Machine clocks stay within the Clock bounds; fast,
+//   - [skew-explores] Host clocks stay within the Clock bounds; fast,
 //     slow and at-bound clocks all occur.
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
 //     fire only during the fault phase, and never with fault.Points and
@@ -193,7 +193,7 @@
 //     restart honours OffShare and Level.
 //   - [happens-gated] A device's Happens is true only for a per-call
 //     fault the Mix enables and the swarm left on, in the fault phase,
-//     at its run's rate, and never on a NeverCrash machine's devices for
+//     at its run's rate, and never on a NeverCrash host's devices for
 //     a fault that AvoidsSpared; Has holds a property for the whole run.
 //   - [states-explored] Each run records where it first reached each
 //     abstract state (Harness.State), a sweep counts the distinct states
@@ -208,7 +208,7 @@
 //     is doomed by failing is found where a sweep and exploring by states
 //     find nothing.
 //   - [intervals-covered] Harness.Now is the timeline's clock (the test
-//     machine's, true time) at every moment; Intervals.Covered is the
+//     host's, true time) at every moment; Intervals.Covered is the
 //     length of the window the intervals' union covers (one still lasting
 //     to the window's end), and Overlaps whether any meets it.
 //   - [mount-in-tree] Mount takes a directory inside the host's tree:
@@ -375,11 +375,11 @@
 //     their disks, or on a link between two of them; an instant splits a
 //     window.
 //   - [limits-hold] With fault.MaxDown(n), no fault ever has more than n
-//     machines down at once (crashed, killed, lost or frozen; the test's
+//     hosts down at once (crashed, killed, lost or frozen; the test's
 //     own actions aren't limited, but count), a power loss inside an I/O
 //     call included. Only a host's main process counts, so an action on
 //     another process is never refused by MaxDown, and service hosts are
-//     neither counted nor limited (an outage isn't a machine down). With
+//     neither counted nor limited (an outage isn't a host down). With
 //     MaxCut(n), no fault leaves more than n links
 //     cut at once (one way each). A refused injection is logged as
 //     skipped, with the limit, and isn't a fault event of the FaultLog.
@@ -387,44 +387,44 @@
 //     draws (a property's included: a slow link's added latency) is at
 //     most max.
 //   - [corrupt-reported] With disk.corrupt, files are silently corrupted
-//     on crashable machines, running or down (data at rest), during the
+//     on crashable hosts, running or down (data at rest), during the
 //     fault phase only, and
 //     Harness.OnCorrupt is told of each, the file reading otherwise than
 //     written; without it nothing is corrupted.
 //   - [gray-udp] With the gray faults, across seeds, lossy links lose
 //     datagrams and some links drop all UDP while TCP flows; neither
 //     happens after the fault phase, nor without them.
-//   - [losses-are-final] A lost machine never boots again, even when a
-//     restart was already scheduled; the runner loses only machines the
+//   - [losses-are-final] A lost host never boots again, even when a
+//     restart was already scheduled; the runner loses only hosts the
 //     test's OnLoss accepts at that moment, and reports each loss once.
-//     A fault that asks whether a machine may be lost (host.lose), with
+//     A fault that asks whether a host may be lost (host.lose), with
 //     no OnLoss, fails the seed.
-//   - [boots-are-no-ones-work] A machine restarted from a workload
+//   - [boots-are-no-ones-work] A host restarted from a workload
 //     goroutine doesn't count as that goroutine's work.
 //   - [kill-keeps-writes] process.kill kills a process and never powers
 //     its host off: Host.Killed says so at the next boot, and the
 //     process finds everything it wrote (synced or not), where a power
 //     loss may lose what wasn't synced.
-//   - [goroutines-are-the-live-ones] A machine's Goroutines are exactly
+//   - [goroutines-are-the-live-ones] A host's Goroutines are exactly
 //     its current incarnation's goroutines that haven't returned: a
 //     returned one isn't listed, a parked one is, a crashed incarnation's
-//     aren't after a restart, and another machine's never are.
+//     aren't after a restart, and another host's never are.
 //   - [worlds-not-finds-strays] WorldsNot reports every *dst.World in
 //     v's graph that isn't w, with its path, wherever it sits: behind a
 //     pointer, an interface, an unexported field, in an array, a slice,
 //     a map's key or value; it reports none that is w, none inside
 //     the World's own types (package dst's), and it ends on cycles.
 //   - [mass-restart] With host.mass-restart, across seeds: an event takes
-//     at least half the crashable machines (not NeverCrash, not lost)
+//     at least half the crashable hosts (not NeverCrash, not lost)
 //     down within its spread (at most 10s), and every one comes back,
 //     every process of it in a kill event; it
-//     takes no NeverCrash machine, and no machine goes down in the
+//     takes no NeverCrash host, and no host goes down in the
 //     recovery phase; its kill share (a Level, Set to 0 or 1) decides
 //     kills or power loss. Without the fault none happens.
 //   - [panic-fail-stop] With OnPanic, a panic it accepts kills only its
-//     machine's process (its other goroutines stop; its disk keeps the
-//     page cache) and the machine restarts; a panic it rejects, any panic
-//     without OnPanic, and any panic on a NeverCrash machine fails the run.
+//     host's process (its other goroutines stop; its disk keeps the
+//     page cache) and the host restarts; a panic it rejects, any panic
+//     without OnPanic, and any panic on a NeverCrash host fails the run.
 //   - [plants-caught-by-their-checks] Plants passes only if the sweep
 //     with no plant passes, and each plant's sweep fails with every
 //     failing seed failing one of the plant's named Always or Final

@@ -12,7 +12,7 @@ import (
 // Path names a run: a root seed and, optionally, forks. The root seed
 // decides the run's configuration (fault mix, features, fault-point
 // settings, clocks) and its choices until the first fork; each fork
-// reseeds every stream of choices (scheduling, fault timing, machine
+// reseeds every stream of choices (scheduling, fault timing, host
 // randomness, disk, network, fault-point calls) from its own seed.
 //
 // A path replays exactly against the same code. After the code changes
