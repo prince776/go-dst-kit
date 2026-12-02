@@ -325,6 +325,7 @@ type Scheduler struct {
 	nilWorlds map[string]int // NoteNilWorld's sites, and how often each fell back
 	ids       int
 	stopped   bool
+	pids      pidState // Pid's draws
 	// The watchdog (a goroutine per Run) reads these: the task holding the
 	// baton (nil between steps) and a count, raised by the loop when it
 	// hands the baton over (odd) and by the goroutine when it takes it
@@ -361,6 +362,14 @@ type Machine struct {
 	// runs when its last live task returns (OnDrain). A crash clears both.
 	sigs    []*sigReg
 	onDrain func()
+	// EnvInit is the environment each incarnation starts with ("KEY=value"
+	// entries): its host's setup sets it. pid, env and exit are this
+	// incarnation's (process.go), valid while their *Inc is Incarnation+1.
+	EnvInit        []string
+	env            []string
+	pid, exit      int
+	pidInc, envInc int
+	exitInc        int
 }
 
 type sigReg struct {

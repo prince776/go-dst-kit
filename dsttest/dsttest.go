@@ -87,6 +87,13 @@
 //     termination still under way at the fault phase's end ends there,
 //     the process killed and restarted. MaxDown counts a terminating
 //     process as down.
+//   - [exit-restarts] A host process that calls World.Exit is down as
+//     after a kill, and its supervisor restarts it after a downtime
+//     around SelfCrashRestart; its code is logged, counted (markers
+//     "process exited (code 0)" and "process exited (non-zero code)")
+//     and Process.LastExit's. A process whose start function returns
+//     stays up: a start function is an init, not main. A World.Exit from
+//     the test's own goroutines fails the run.
 //   - [boot-faults-first] An AtBoot fault injects as a machine restarts in
 //     the fault phase, before the machine's own code runs, and its chooser
 //     sees that machine alone (its host, process and devices).

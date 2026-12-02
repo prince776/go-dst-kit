@@ -34,6 +34,7 @@ type Host struct {
 	devices    []simworld.DeviceSpec
 	labels     map[string]string // Labels
 	mounts     []string
+	env        []string                                 // Env
 	disk       func(env sim.Env) device.Disk            // RootDisk
 	mountDisks map[string]func(env sim.Env) device.Disk // Mount's Disk
 }
@@ -47,6 +48,14 @@ type HostOption func(*Host)
 // be partitioned and paused, and the test can still crash it with
 // m.Crash.
 func NeverCrash() HostOption { return func(m *Host) { m.neverCrash = true } }
+
+// Env gives each of the host's processes an environment ("KEY=value"
+// entries, as os.Environ lists them), which it starts with at every boot
+// and restart: what dst's Getenv, LookupEnv and Environ read, per
+// process, where os's environment is one for every simulated process.
+func Env(kv ...string) HostOption {
+	return func(m *Host) { m.env = append(m.env, kv...) }
+}
 
 // Labels labels the machine's host (fault.Labeled picks hosts by label:
 // "role": "leader-candidate").
@@ -218,6 +227,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 	sm.Start = start
 	m.m = sm
 	m.procs = []*Process{{h: h, host: m, p: sm.Procs[0]}}
+	h.supervise(m.procs[0])
 	h.machines = append(h.machines, m)
 	sm.Boot()
 	return m

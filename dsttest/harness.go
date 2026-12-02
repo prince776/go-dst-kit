@@ -67,6 +67,7 @@ type hostState struct {
 	spared     map[string]bool          // NeverCrash machines, by name (for their disks)
 	svcDown    map[string]bool          // services in an outage
 	ioLossRand *rand.Rand               // restartAfterPowerLoss's downtimes
+	exitRand   *rand.Rand               // the exit supervisor's downtimes
 	cuts       map[[2]string][]sim.Span // every block the runner made, to its heal (the timeline's Cut entries)
 	cutOwners  map[[2]string]int        // how many hold each cut link (a fault's cut, the test's Partition): it heals when the last lets go
 }
