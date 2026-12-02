@@ -49,7 +49,7 @@ type SeedRecord struct {
 // check: Check names it), stuck, unfinished, deadlock, escape, panic,
 // race, ended (the process ended), misuse, limit, or fail (h.Fail, and
 // any other error).
-// Message is the error's first line, as the report prints it.
+// Message is the error, as the report prints it (lines and all).
 type JSONFailure struct {
 	Kind    string `json:"kind"`
 	Check   string `json:"check,omitempty"`
@@ -108,7 +108,7 @@ func writeJSON(path, test string, call int, rep Report, bundles map[string]strin
 		if r.Err != nil {
 			f := failureOf(r.Err)
 			rec.Outcome = "fail"
-			rec.Failure = &JSONFailure{Kind: f.Kind, Check: f.Check, Message: strings.SplitN(r.Err.Error(), "\n", 2)[0]}
+			rec.Failure = &JSONFailure{Kind: f.Kind, Check: f.Check, Message: r.Err.Error()}
 			sum.Failures++
 		}
 		sum.Steps += r.Steps

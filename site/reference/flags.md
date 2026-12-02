@@ -57,7 +57,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the error's first line |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `trace`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |

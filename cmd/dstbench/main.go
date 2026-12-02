@@ -76,7 +76,7 @@ type record struct {
 	Seed     uint64
 	Index    int
 	Failed   bool
-	Error    string // the failure's message
+	Error    string // the failure message's first line
 	WallNS   int64
 	Path     string
 	Coverage map[string]int
@@ -102,7 +102,7 @@ func parseRecords(r io.Reader) ([]record, error) {
 		}
 		rec := record{Seed: s.Seed, Index: s.Index, WallNS: s.WallNS, Path: s.Path, Coverage: s.Coverage, Features: s.Features}
 		if s.Failure != nil {
-			rec.Failed, rec.Error = true, s.Failure.Message
+			rec.Failed, rec.Error = true, strings.SplitN(s.Failure.Message, "\n", 2)[0]
 		}
 		recs = append(recs, rec)
 	}
