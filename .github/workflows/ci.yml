@@ -19,7 +19,9 @@ jobs:
           go-version: ${{ matrix.go }}
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
-      - run: go test -race ./...
+      # dsttest's sweeps take 6 to 9 minutes under -race on CI's runners,
+      # near go test's 10m default.
+      - run: go test -race -timeout 20m ./...
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
