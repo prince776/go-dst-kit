@@ -83,7 +83,7 @@ func TestRawGoroutineWaitGroupMisuse(t *testing.T) {
 // A sweep catches a leftover raw goroutine on its strictly checked seeds,
 // though most seeds only sample the check.
 func TestSweepCatchesRawGoroutine(t *testing.T) {
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 20, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 20, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		h.Go(func(w *dst.World) {
 			ch := dst.MakeChan[int](w, 1)
 			done := dst.MakeChan[int](w, 1)
@@ -94,7 +94,7 @@ func TestSweepCatchesRawGoroutine(t *testing.T) {
 	})
 	found := false
 	for _, f := range rep.Failed {
-		var m *sched.MisuseError
+		var m *dsttest.MisuseError
 		found = found || errors.As(f.Err, &m)
 	}
 	if !found {

@@ -7,10 +7,10 @@ prints a replay command for any failure.
 
 ```go
 func TestKV(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 		servers := map[string]*kv.Server{} // the current incarnation of each
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				s := kv.Start(w, name, peers(name)) // recovers from w.FS()
 				servers[name] = s
 				s.Serve()
@@ -34,10 +34,9 @@ func TestKV(t *testing.T) {
 It runs **once per seed**, possibly in parallel with other seeds, so all
 state the run uses must be created inside it.
 
-- `h.Machine(name, start)` adds a machine and boots it. `start` runs on
-  every boot, again after each restart, with a World whose disk keeps what
-  was durable and whose network host is `name`. Other machines reach it at
-  `name:port`. Pass `dsttest.NeverCrash` to keep the runner from crashing
+- `h.Host(name, start)` adds a host and boots it. `start` runs on every boot, again after each restart, with
+  a World whose disk keeps what was durable and whose network host is
+  `name`. Other hosts reach it at `name:port`. Pass `dsttest.NeverCrash()` to keep the runner from crashing
   it (it can still be partitioned).
 - `h.Go(fn)` starts a **workload** goroutine on the `test` machine, which
   never crashes. Workload goroutines, and any goroutines they start, must
@@ -66,6 +65,19 @@ state the run uses must be created inside it.
   runs over), `m.Faulted("host.slow")` and `h.Link(from, to)` (the link's
   added latency, loss and UDP block for this run). The timeline records
   what happened, whoever caused it.
+- The timeline is in true time. A check that windows it takes its times
+  from `h.Now()`, never from a host's `w.Now()` (each host's clock has its
+  own offset and rate). `Intervals.Covered(from, to)` is how long the
+  intervals cover of a window, overlaps counted once (a bound that allows
+  for the time a host was paused or its disk stalled), and
+  `Intervals.Overlaps(from, to)` whether any meets it:
+
+  ```go
+  start := h.Now()
+  // ... the operation ...
+  held := m.Timeline().Of(dsttest.Paused, dsttest.Stalled).Intervals().Covered(start, h.Now())
+  if h.Now().Sub(start)-held > bound { ... }
+  ```
 
 ## Phases
 
@@ -112,12 +124,12 @@ they stop, then check the end state, with invariants checked throughout:
 
 ```go
 func TestIngestAndGC(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Faults: dsttest.AllFaults, FaultPhase: 10 * time.Second, RecoveryPhase: 30 * time.Second},
+	dsttest.Run(t, dsttest.Options{Faults: dsttest.DefaultFaults(), FaultPhase: 10 * time.Second, RecoveryPhase: 30 * time.Second},
 		func(h *dsttest.Harness) {
 			store := fakestore.NewService() // a service you don't run: survives crashes
 			model := newModel()             // what should exist: survives crashes
 			quietRunDone := false
-			h.Machine("client", func(w *dst.World) { // runs again after every restart
+			h.Host("client", func(w *dst.World) { // runs again after every restart
 				db := Open(w, store.Bucket(w)) // recover from durable state
 				for h.Phase() == dsttest.Faulty {
 					RunIngestAndGC(w, db, model)
@@ -193,7 +205,7 @@ each class goes on.
 - Draw sizes, orders and ratios from `w.Rand()`, so seeds vary the data,
   not just the timing.
 - For a narrow window (between copying a pack and deleting its source),
-  put a fault point or `w.Buggify` there: random crashes rarely land in
+  put a fault point or `dst.Buggify` there: random crashes rarely land in
   it.
 - `h.Expect` both outcomes (completed and interrupted) so a sweep where
   every cycle was interrupted, or none was, doesn't pass quietly.
@@ -284,12 +296,12 @@ prefix the recovered state is.
 
 ```go
 m := check.NewPrefix(make([]uint32, keys), applyBatch, slices.Equal[[]uint32])
-i := m.Invoke("put k07", batch) // in the order the store commits
+id := m.Invoke("put k07", batch) // in the order the store commits; the id stays the write's
 switch err := db.Apply(batch, sync); {
 case err == nil:
-	m.Ack(i, sync) // a synced write makes every write up to it durable
+	m.Ack(id, sync) // a synced write makes every write up to it durable
 case refusedBeforeTheLog(err):
-	m.Refused(i)
+	m.Refused(id)
 }
 // ... a crash, a restart:
 floor := m.Durable() // a power loss; after a kill, m.Acknowledged()
@@ -366,19 +378,24 @@ Model the service's documented failure modes, not only its happy path:
 
 ### Which tool for which fault
 
-| What goes wrong | Use | You write |
+| What goes wrong | Enable | You write |
 |---|---|---|
-| Your machine loses power | machine crashes (`Faults.Crash`) | nothing: the code must recover on restart |
-| Your process dies (SIGKILL, a panic, OOM), the host stays up | process kills (`Faults.Kill`): the disk keeps unsynced writes | nothing: the code must recover on restart |
-| Most of your machines restart at once (a power event, a fast rolling deploy) | mass restarts (`Faults.MassRestart`; not in `AllFaults`) | nothing: the code must recover when few or none of its peers kept their state |
-| Your disk loses or tears unsynced writes | `w.FS()` (`Faults.Disk`) | nothing |
-| Your disk fills up, or fsyncs, writes and reads fail | `w.FS()` (`Faults.DiskErrors`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
-| The network between your own machines | `w.Net()` (`Faults.Partition`, `Network`) | nothing |
-| Your process stalls (GC pause, VM freeze) | `Faults.Pause` | nothing |
-| A service you don't run fails, times out or is slow | fault points in a wrapper around its fake (`Faults.Points`) | one `dst.Call` per method |
-| That whole service goes down | outages (`Faults.Services`) | nothing beyond `service.op` names |
+| Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: the code must recover on restart |
+| Your process dies (SIGKILL, a panic, OOM), the host stays up | `process.kill`: the disk keeps unsynced writes | nothing: the code must recover on restart |
+| It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
+| Most of your hosts restart at once (a power event, a fast rolling deploy) | `host.mass-restart` (not in `DefaultFaults()`) | nothing: the code must recover when few or none of its peers kept their state |
+| Your disk loses or tears unsynced writes | `faults.Disk()...` | nothing |
+| Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
+| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()...` | nothing |
+| Your process or host stalls (GC pause, VM freeze) | `process.pause`, `host.pause` | nothing |
+| A service you don't run fails, times out or is slow | `points`: the fault points in a wrapper around its fake | one `dst.Call` per method |
+| That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
 | A service answers, with an error (503 overloaded, 429, a 5xx) | `dst.Inject` in the fake, returning that response | the error response |
-| Your own code should sometimes take a rare legal path | `w.Buggify` | the other path |
+| Your own code should sometimes take a rare legal path | `dst.Buggify` | the other path |
+
+Enable them with `fault.Enable(...)` in `Options.Faults` (which defaults
+to none); the full list, and which are in `DefaultFaults()`, is in [the fault
+model](fault-model.md#faults-fault-faults).
 
 `dst.Call` models the request failing or its reply being lost; it can't
 make the service *answer* with an error. Real services do both, and code
@@ -405,7 +422,7 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(ctx, f.w, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(f.w, ctx, "objstore.put", writeErrs, func() (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }
@@ -454,9 +471,9 @@ ambiguous.
 
 ### Names, rates and coverage
 
-- **Names** are `service.operation`. With `Faults.Services` on, the runner
-  takes a whole service down for a while (every point of it fails), as a
-  real outage would.
+- **Names** are `service.operation`. With `service.outage` on and a
+  service host (`h.Service`), the runner takes a whole service down for a
+  while (every point of it fails), as a real outage would.
 - **Rates** are drawn per seed from a stream named after the point: quiet
   in a third of seeds, else failing 0.1% to 20% of calls (a random share
   of them after acting), sometimes slowed by 1ms to 1s. Adding a point
@@ -476,7 +493,7 @@ only an error.
 
 ### Buggify
 
-`w.Buggify(name)` (after FoundationDB's BUGGIFY) is a point in your own
+`dst.Buggify(w, name)` (after FoundationDB's BUGGIFY) is a point in your own
 code: it returns true now and then in a simulation, so code can take a
 legal but rare path (a tiny buffer, an early flush, a spurious retry) to
 shake out bugs that path hides. Each point is active in about a quarter
@@ -491,9 +508,82 @@ go test -run TestKV -dst.seeds=20000 -dst.first=random   # a long sweep from fre
 go test -run TestKV -dst.seed=2891 -dst.v    # replay one seed with its event log
 ```
 
-The first 5 seeds, and every failing seed, run twice to check that the
-system is deterministic (`Options.DeterminismChecks`). `-dst.parallel`
-sets how many seeds run at once (default GOMAXPROCS).
+The first 5 seeds, and every failing seed, run twice, the second time in
+another process, to check that the system is deterministic
+(`Options.DeterminismChecks`).
+
+### Where the seeds run: worker processes
+
+A sweep's seeds run in worker processes of the test binary, not in the
+test's own: `-dst.parallel` of them (default GOMAXPROCS), each running
+one seed at a time. The test's process keeps everything across seeds
+(which seeds to run, exploring's state, the report); a worker keeps
+nothing between seeds. Results are the same as in one process. What
+workers add:
+
+- **A seed that ends the process fails alone.** `os.Exit` (`os.Exit(0)`
+  too), `log.Fatal`, or a fatal runtime error (stack overflow, out of
+  memory, concurrent map writes, a signal) ends its worker: the seed
+  fails as "seed N ended the process (exit status 1)", with what it
+  printed and its replay line, and the sweep goes on in a new worker.
+- **Goroutines a run leaves behind are freed.** A goroutine that hasn't
+  returned at the end of a run stays parked for good, in the process it
+  ran in. A worker is replaced once its runs have left 4000 such
+  goroutines, or its heap reaches 1 GiB, or after 1000 seeds
+  (`-dst.budget=parked:4000,heap:1g,runs:1000`).
+
+A worker gets there by running the test function again from the start,
+up to the `Run` call it serves, and exits there: the test's code after
+it never runs in a worker. So:
+
+- **Code before the call runs once per worker.** Keep expensive setup
+  in the setup function (it runs per seed, where the seed runs) or
+  behind a `sync.Once`.
+- **Earlier `Run` calls in the same test return empty reports** in a
+  worker serving a later one, without failing the test. Don't fail the
+  test on an earlier call's report (one `Run` per test or subtest keeps
+  it simple). A test that can't reach the call the same way in a new
+  process fails, saying so.
+- **The setup function runs in the worker**: state it writes outside the
+  simulation (a variable of the test's, counting seeds) stays there.
+  Report through the harness (`h.Sometimes`, `h.Count`, checks), whose
+  results come back.
+- **A Result's `Err` keeps the kit's error types** (`InvariantError`,
+  `FinalError`, ...: `errors.As` works, and `Result.Kind` names the
+  kind), but an error of your own comes back as its text: `errors.Is`
+  against your sentinel doesn't match it.
+
+`-dst.seed`, `-dst.path`, `RunSeed` and `RunPath` run one seed in the
+test's own process (that is what a debugger attaches to).
+`-dst.inprocess` runs a sweep's seeds there too: for debugging only (a
+debugger on a sweep), not for correctness. It drops the isolation, the
+recycling and the determinism rerun in another process, and a test that
+passes only with it is reading state the workers keep (use `h.Note`).
+
+**Report what the runs saw with `h.Note`.** `h.Note(key, value)` records
+an observation of the run; after the sweep, `rep.Notes(key)`,
+`dsttest.NotesOf[T](rep, key)` and `dsttest.SumNotes[N](rep, key)` read
+every run's, in seed order. A value must cross processes (gob): a basic
+value, `time.Duration` or `time.Time`, or a type you `gob.Register`.
+
+```go
+rep := dsttest.Run(t, opts, func(h *dsttest.Harness) {
+	boots := 0
+	h.Host("a", func(w *dst.World) { boots++; serve(w) })
+	h.Final("restarts", func(*dst.World) error { h.Note("restarts", boots-1); return nil })
+})
+if dsttest.SumNotes[int](rep, "restarts") == 0 {
+	t.Fatal("no seed restarted a")
+}
+```
+
+**Make every `Run`, `Sweep` and `Explore` call first, then check the
+reports**, in a fixed order: not inside a range over a map, and not only
+when an earlier report says so. A worker numbers the calls as the test
+did; one that reaches a call with other options fails the sweep, saying
+so. A worker runs with its share of the cores (GOMAXPROCS max(1, P/n),
+unless you set GOMAXPROCS or -test.cpu): don't derive a call's options,
+or whether the test runs, from `runtime.GOMAXPROCS` or `runtime.NumCPU`.
 
 ## Workload features
 
@@ -523,7 +613,7 @@ it, and only it:
 //go:build dstbugs
 
 func TestChecksCatchTheirBugs(t *testing.T) {
-	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.AllFaults}, cluster, []dsttest.Plant{
+	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.DefaultFaults()}, cluster, []dsttest.Plant{
 		{Bug: "vote-twice", Checks: []string{"one vote per term"}, Why: "a node votes twice in a term"},
 		{Bug: "ack-before-fsync", Checks: []string{"acknowledged writes survive"}, Seeds: 300},
 	})
@@ -606,9 +696,37 @@ explored.
 
 The report says which check failed and the seed's fault mix. Replay it
 with `-dst.v` to get every scheduling decision, message, crash and
-partition, with simulated timestamps; add `w.Logf` calls to your code to
+partition, with simulated timestamps; add `dst.Logf` calls to your code to
 see your own state in the same log. The seed fails the same way every
 time, so a debugger or extra logging doesn't make it go away.
+
+The first failing seed also gets a **bundle**, named under its replay
+line (`bundle: DIR`). The runner reruns that seed once with a recorder
+(nothing is recorded while seeds pass) and writes, in a directory under
+the temp dir (`-dst.bundle=DIR` elsewhere, `-dst.bundle=off` for none):
+
+- `manifest.json`: the path, seed and fingerprint, the failure (the
+  check, its kind, the step, the goroutine that took the failing step),
+  the faults, settings, coverage, and the Go, kit and platform;
+- `events.jsonl`: every logged event with its step, time, host, process
+  and goroutine;
+- `timeline.json`, `stacks.txt` (every goroutine when it failed, with
+  what it waits on), and `index.html`, the timeline as a page that opens
+  from disk.
+
+The `dst` command reads it (`go install
+github.com/prince776/go-dst-kit/cmd/dst@latest`):
+
+| Command | What it does |
+|---|---|
+| `dst explain DIR` (`-json` for an agent) | the check that failed, the faults active around it, the goroutines involved and their last events, and the places in your code to look first |
+| `dst trace DIR -host db1 -kind fault,net -around 50` | the events, filtered |
+| `dst diff A B` | two bundles (a fix and no fix, two seeds of a bug): how their runs differ, then the first event where they diverge |
+| `dst replay DIR` | reruns it with `go test` and checks it replays the same run (the same fingerprint) |
+| `dst debug DIR -at STEP` | the `dlv` command that stops at that step |
+| `dst open DIR` | the page's path |
+
+The bundle's format and the command's output are experimental in v1.
 
 A seed is entropy, not an input: once the code or the workload changes,
 the same seed explores a different run. So a pinned seed (`dsttest.RunSeed`)
@@ -653,8 +771,9 @@ that matters. Each of these made a real sweep pass while bugs were there.
 
 - **Crashes with nothing slow.** If your fakes answer instantly, a request
   takes no simulated time: crashes can only land between requests, never
-  between a request's steps. Pair `Faults.Crash` with latency on your
-  fault points (`Options.Points` with `Slow`), so crashes land mid-request.
+  between a request's steps. Pair `host.power-loss` with latency on your
+  fault points (`points.latency`, or `Options.Points` with `Slow`), so
+  crashes land mid-request.
   One service passed 1,000 crash-only seeds and failed most seeds once its
   calls were slow.
 - **Clients that don't behave like the real ones.** A test client that
@@ -667,6 +786,29 @@ that matters. Each of these made a real sweep pass while bugs were there.
   state is written (a lost update, say), find every other writer of that
   state and make the workload call them too. Fixing two writers and not
   the third passes the sweep.
+- **Assertions on what the setup wrote.** A sweep runs its seeds in
+  worker processes, so a setup that writes a variable of the test
+  function (`runs++`, `seen = append(seen, ...)`) writes the worker's
+  copy, and an assertion on it after the sweep checks the value it
+  started with. Report per-run observations with `h.Note(key, value)`
+  and read them from the report (`rep.Notes(key)`,
+  `dsttest.NotesOf[T](rep, key)`, `dsttest.SumNotes[N](rep, key)`), or
+  use `h.Count`, or check inside the run. dstlint reports such writes
+  when the test reads the variable after the run, including writes a
+  helper makes through a pointer the setup hands it, and setups a
+  factory returns (`[setup-state]`).
+- **Runs that depend on earlier runs.** A worker finds its Runner by
+  the test's full name (subtest included) and the order of its `Run`,
+  `Sweep` and `Explore` calls, so make every call unconditionally and in
+  a fixed order first, then assert: not inside an `if rep.Failed()` or a
+  range over a map, and no `t.Fatal` on an earlier report before a later
+  call (in a worker the earlier reports are empty, so the test would
+  stop before the call the worker is for). A subtest per map entry is
+  fine: each subtest counts its calls on its own. dstlint reports the
+  rest (`[run-order]`). What dstlint can't see fails loudly: a parent
+  that decides its subtests from something that differs per process,
+  and any mismatch the worker's options digest catches
+  (`[worker-same-call]`).
 - **Coverage you didn't check.** `h.Sometimes` the things that must happen
   (a payment credited, a token redeemed, a crash mid-request) and
   `h.Expect` them, so a workload that quietly stops doing them fails.
@@ -692,5 +834,5 @@ With `Options.KeepGoing`, a sweep reports every failing seed. Group them
 by which guarantee failed, and by direction where there is one (credited
 more or less than paid, charged more or less than delivered): each group
 is usually one bug, and its first seed is the one to trace. Replay it with
-`-dst.v` and enough `w.Logf` in your fakes (the writes to the state the
+`-dst.v` and enough `dst.Logf` in your fakes (the writes to the state the
 check is about) to see the interleaving.

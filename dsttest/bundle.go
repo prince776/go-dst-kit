@@ -1,0 +1,366 @@
+package dsttest
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/internal/bundle/htmlpage"
+	"github.com/prince776/go-dst-kit/internal/sched"
+)
+
+// A failure bundle is written for a sweep's first failing seed: Run
+// reruns its path once with a recorder and writes what the rerun logged,
+// its timeline and its goroutines (internal/bundle). Nothing is recorded
+// while seeds pass ([bundle-zero-cost]); the rerun must reproduce the
+// sweep's fingerprint, or no bundle is written and the test says why
+// ([bundle-replays]).
+
+// recorder collects a run's events (its logf) and what was running when
+// it failed.
+type recorder struct {
+	h        *Harness
+	events   []bundle.Event
+	stacks   string
+	failStep uint64
+	failTime time.Duration
+	failed   bool
+	site     string // the failed check's file:line
+	timeline Timeline
+	start    time.Time // the run's start, in the World's time
+	hosts    []string
+	calls    int // logf calls (a passing sweep makes none: [bundle-zero-cost])
+}
+
+// recorders counts the recorders made in this process, for
+// [bundle-zero-cost]'s test.
+var recorders atomic.Int64
+
+func newRecorder() *recorder {
+	recorders.Add(1)
+	return &recorder{}
+}
+
+// logf is the run's logf: each line an Event, with the step, the time and
+// the goroutine (its host and process) that logged it.
+func (r *recorder) logf(format string, args ...any) {
+	r.calls++
+	var msg string
+	if format == "%12v %s" && len(args) == 2 { // sched.Logf's: the time, then the message
+		msg, _ = args[1].(string)
+	} else {
+		msg = fmt.Sprintf(format, args...)
+	}
+	h := r.h
+	e := bundle.Event{Kind: bundle.Kind(msg), Msg: msg}
+	if h != nil && h.sim != nil {
+		s := h.sim.S
+		e.Step, e.Time = s.Steps(), int64(s.Now())
+		// The task logging, if any (none in a timer callback). Running is
+		// passive: Current would count a World operation and check the
+		// caller, which a log line isn't.
+		if t := s.Running(); t != nil {
+			e.Goroutine = t.Name
+			e.Host, e.Process = h.whereIs(t.Machine)
+		}
+	}
+	r.events = append(r.events, e)
+}
+
+// whereIs names the host and process a scheduler machine is.
+func (h *Harness) whereIs(sm *sched.Machine) (host, process string) {
+	if sm == nil {
+		return "", ""
+	}
+	if h.test != nil && sm == h.test.M {
+		return "test", ""
+	}
+	for _, m := range h.machines {
+		for _, p := range m.procs {
+			if p.p.M == sm {
+				return m.Name(), p.Name()
+			}
+		}
+	}
+	return sm.Name, ""
+}
+
+// The sections of stacks.txt (dst explain reads them).
+const (
+	stacksFailing = "== the failing goroutine (Go stack) =="
+	stacksHosts   = "== goroutines by host and process, with what each waits on =="
+	stacksAll     = "== every goroutine (Go stacks) =="
+)
+
+// failing records the moment of the run's first failure (h.Fail, a
+// broken Always): the step, the time, the check's site (file:line of an
+// Always or Final function; "" else), the failing goroutine's own stack,
+// every live goroutine by host and process with what it waits on, and
+// every goroutine's Go stack (a simulated goroutine's is where it waits).
+func (r *recorder) failing(h *Harness, site string) {
+	if r.failed {
+		return
+	}
+	r.failed = true
+	r.failStep, r.failTime, r.site = h.sim.S.Steps(), h.sim.S.Now(), site
+	var b strings.Builder
+	fmt.Fprintf(&b, "failed at step %d, %v\n\n%s\n%s\n%s\n", r.failStep, r.failTime, stacksFailing, debug.Stack(), stacksHosts)
+	for _, m := range h.machines {
+		for _, p := range m.procs {
+			state := "running"
+			switch {
+			case p.Dead():
+				state = "dead"
+			case p.Paused():
+				state = "paused"
+			}
+			fmt.Fprintf(&b, "\n%s (%s):\n", p.Name(), state)
+			for _, g := range p.p.M.Waiting() { // "name: what it waits on", or "name"
+				fmt.Fprintf(&b, "  %s\n", g)
+			}
+		}
+	}
+	all := make([]byte, 4<<20)
+	all = all[:runtime.Stack(all, true)]
+	fmt.Fprintf(&b, "\n%s\n%s\n", stacksAll, runStacks(string(all), h.sim.S.Tasks()))
+	r.stacks = b.String()
+}
+
+// funcSite is fn's file:line.
+func funcSite(fn any) string {
+	f := runtime.FuncForPC(reflect.ValueOf(fn).Pointer())
+	if f == nil {
+		return ""
+	}
+	file, line := f.FileLine(f.Entry())
+	return fmt.Sprintf("%s:%d", file, line)
+}
+
+// done collects what the run left: its timeline and hosts.
+func (r *recorder) done(h *Harness) {
+	r.timeline = h.Timeline()
+	r.start = h.World().Now().Add(-h.sim.S.Now())
+	r.hosts = []string{"test"}
+	for _, m := range h.machines {
+		r.hosts = append(r.hosts, m.Name())
+	}
+}
+
+// failureOf classifies a run's error.
+func failureOf(err error) bundle.Failure {
+	f := bundle.Failure{Error: err.Error(), Kind: "other"}
+	var inv *InvariantError
+	var fin *FinalError
+	var stuck *StuckError
+	var dl *DeadlockError
+	var esc *EscapeError
+	var stall *StallError
+	var end *EndedError
+	var mis *MisuseError
+	var lim *LimitError
+	var pe *PanicError
+	var race *RaceError
+	switch {
+	case errors.As(err, &race):
+		f.Kind = "race"
+	case errors.As(err, &inv):
+		f.Kind, f.Check = "always", inv.Name
+	case errors.As(err, &fin):
+		f.Kind, f.Check = "final", fin.Name
+	case errors.As(err, &stuck):
+		f.Kind = "stuck"
+		if len(stuck.Stuck) == 0 {
+			f.Kind = "unfinished"
+		}
+	case errors.As(err, &dl):
+		f.Kind = "deadlock"
+	case errors.As(err, &esc), errors.As(err, &stall):
+		f.Kind = "escape"
+	case errors.As(err, &pe):
+		f.Kind = "panic"
+	case errors.As(err, &end):
+		f.Kind = "ended"
+	case errors.As(err, &mis):
+		f.Kind = "misuse"
+	case errors.As(err, &lim):
+		f.Kind = "limit"
+	default:
+		f.Kind = "fail"
+	}
+	return f
+}
+
+// bundleDir is where a failing seed's bundle goes: -dst.bundle's
+// directory, else the temp dir's dst-bundles/PKG/TEST/PATH ("" for off).
+func bundleDir(test string, p Path) string {
+	base := *flagBundle
+	if base == "off" {
+		return ""
+	}
+	pkg := "pkg"
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		pkg = strings.TrimSuffix(bi.Path, ".test")
+	}
+	safe := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_"), safe.ReplaceAllString(p.String(), "_"))
+	if base == "" {
+		return filepath.Join(os.TempDir(), "dst-bundles", rel)
+	}
+	return filepath.Join(base, rel)
+}
+
+// writeBundle reruns r's path with a recorder, here, and writes its
+// bundle: its directory, or why there is none. (Run writes bundles with
+// its Runner, where its runs run: Runner.bundle.)
+func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (string, error) {
+	dir := bundleDir(test, r.Path)
+	if dir == "" {
+		return "", nil
+	}
+	if _, err := bundleAt(test, opts, setup, r.Path, r.Fingerprint, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// bundleAt reruns path with a recorder and, if the rerun reproduces the
+// run whose fingerprint was fp, writes its bundle in dir. It returns the
+// rerun's Result, and why there is no bundle.
+func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string) (Result, error) {
+	rec := newRecorder()
+	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
+	rr := runPathRec(path, opts, setup, nil, rec)
+	if rr.Fingerprint != fp {
+		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
+	}
+	b := buildBundle(test, rr, rec)
+	if err := os.RemoveAll(dir); err != nil {
+		return rr, err
+	}
+	if err := bundle.Write(dir, b, htmlpage.Render(b)); err != nil {
+		return rr, err
+	}
+	return rr, nil
+}
+
+// buildBundle is a recorded run's bundle.
+func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
+	m := bundle.Manifest{
+		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		Test: test, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
+		Replay: replayCommand(test, r.Path), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
+		Hosts: rec.hosts,
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		m.Package = strings.TrimSuffix(bi.Path, ".test")
+		for _, s := range bi.Settings {
+			if s.Key == "-tags" {
+				m.Tags = s.Value
+			}
+		}
+		for _, d := range bi.Deps {
+			if d.Path == "github.com/prince776/go-dst-kit" {
+				m.Kit = d.Version
+			}
+		}
+	}
+	for _, f := range r.Faults {
+		m.Faults = append(m.Faults, bundle.Fault{Name: f.Name, On: f.On, Settings: f.Settings})
+	}
+	if r.Err != nil {
+		m.Failure = failureOf(r.Err)
+		m.Failure.Step, m.Failure.Time = r.Steps, int64(r.SimTime)
+		if rec.failed {
+			m.Failure.Step, m.Failure.Time, m.Failure.Site = rec.failStep, int64(rec.failTime), rec.site
+		}
+		if k := m.Failure.Step; k >= 1 && k <= uint64(len(r.stepLog)) {
+			s := r.stepLog[k-1]
+			m.Failure.Task, m.Failure.Resumed, m.Failure.ResumedAt = s.Task, sched.SiteName(s.Resume), sched.SiteFile(s.Resume)
+		}
+	}
+	events := slices.Clone(rec.events)
+	if r.Err != nil {
+		host, name := bundle.SplitTask(m.Failure.Task) // the goroutine that took the failing step
+		events = append(events, bundle.Event{Step: m.Failure.Step, Time: m.Failure.Time, Host: host, Goroutine: name, Kind: "check", Msg: "failed: " + r.Err.Error(),
+			Attrs: map[string]string{"kind": m.Failure.Kind, "check": m.Failure.Check}})
+	}
+	var tl []bundle.Entry
+	for _, e := range rec.timeline {
+		x := bundle.Entry{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(rec.start)), To: -1}
+		if !e.To.IsZero() {
+			x.To = int64(e.To.Sub(rec.start))
+		}
+		tl = append(tl, x)
+	}
+	stacks := rec.stacks
+	var pe *PanicError
+	switch {
+	case stacks != "":
+	case errors.As(r.Err, &pe):
+		stacks = fmt.Sprintf("%s\npanic: %v\n\n%s\n", stacksFailing, pe.Value, pe.Stack)
+	default:
+		stacks = "the run failed outside a check (the runner's own report):\n" + errString(r.Err) + "\n"
+	}
+	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks}
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// maxStacks bounds the goroutines stacks.txt lists in full.
+const maxStacks = 500
+
+// runStacks is the stacks of the run's goroutines among all (a Go stack
+// dump: "goroutine N [state]:" blocks; a task's goroutine is the one whose
+// stack has its sched.(*Task).main, with the task as receiver), the first
+// maxStacks of them: a process that ran other seeds holds their halted
+// goroutines too, and a large system's run holds thousands. A note says
+// what was left out.
+func runStacks(all string, tasks []*sched.Task) string {
+	ours := map[string]bool{}
+	for _, t := range tasks {
+		ours[fmt.Sprintf("%p", t)] = true
+	}
+	var kept []string
+	other, over := 0, 0
+	for i, g := range strings.Split(all, "\n\ngoroutine ") {
+		if i > 0 {
+			g = "goroutine " + g
+		}
+		m := taskMain.FindStringSubmatch(g)
+		switch {
+		case m == nil || !ours[m[1]]:
+			other++
+		case len(kept) >= maxStacks:
+			over++
+		default:
+			kept = append(kept, strings.TrimRight(g, "\n"))
+		}
+	}
+	out := strings.Join(kept, "\n\n")
+	if over > 0 {
+		out += fmt.Sprintf("\n\n(%d more of the run's goroutines: only the first %d are listed)", over, maxStacks)
+	}
+	if other > 0 {
+		out += fmt.Sprintf("\n\n(%d goroutines not the run's left out: the runner's, the test's, other seeds' halted ones)", other)
+	}
+	return out
+}
+
+// taskMain finds a task's goroutine's bottom frame, and the task.
+var taskMain = regexp.MustCompile(`internal/sched\.\(\*Task\)\.main\((0x[0-9a-f]+)`)

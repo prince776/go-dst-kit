@@ -21,7 +21,7 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 	setup := func(got map[string][2]int) func(h *Harness) {
 		return func(h *Harness) {
 			for _, name := range []string{"a", "b"} {
-				h.Machine(name, func(w *dst.World) {
+				h.Host(name, func(w *dst.World) {
 					got[name] = [2]int{w.GOMAXPROCS(), w.NumCPU()}
 				})
 			}

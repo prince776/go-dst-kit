@@ -10,17 +10,17 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 )
 
-// everyFault turns on every fault class the nemesis injects: crashes and
+// everyFault turns on every fault class the injector injects: crashes and
 // kills, partitions, pauses, losses, disk fills and errors, corruption,
 // gray failure (slow machines, links, disks), with machines that write and
 // sync files so the disk faults have something to act on.
 func everyFault() (dsttest.Options, func(h *dsttest.Harness)) {
-	f := dsttest.AllFaults.Enable("process.kill", "host.lose", "disk.corrupt")
+	f := dsttest.DefaultFaults().Enable("process.kill", "host.lose", "disk.corrupt")
 	o := dsttest.Options{Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *dsttest.Harness) {
-		h.OnLoss(func(*dsttest.Machine) bool { return true }, func(*dsttest.Machine) {})
+		h.OnLoss(func(*dsttest.Host) bool { return true }, func(*dsttest.Host) {})
 		for _, n := range []string{"a", "b", "c", "d"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for i := 0; ; i++ {
 					if f, err := w.FS().OpenFile(fmt.Sprintf("f%d", i%3), os.O_RDWR|os.O_CREATE, 0o644); err == nil {
 						f.Write([]byte("some bytes to write"))

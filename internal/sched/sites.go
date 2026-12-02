@@ -105,6 +105,7 @@ func siteAt(pc uintptr) uint64 {
 			name := f.Function + ":" + strconv.Itoa(f.Line)
 			h := hashSite(name)
 			siteNames.Store(h, name)
+			siteFiles.Store(h, f.File+":"+strconv.Itoa(f.Line))
 			return h
 		}
 		if !more {
@@ -128,8 +129,20 @@ func startSite(name string) uint64 {
 	return h
 }
 
-// siteNames maps a site to its function and line (SiteName).
-var siteNames sync.Map
+// siteNames maps a site to its function and line (SiteName), siteFiles
+// to its file and line (SiteFile): a site's hash is of the name alone, so
+// it is the same wherever the module sits.
+var siteNames, siteFiles sync.Map
+
+// SiteFile is a code site's file and line ("/path/x.go:12"), when this
+// process met it at a line of code ("" for a goroutine's start, or a site
+// it didn't meet).
+func SiteFile(site uint64) string {
+	if v, ok := siteFiles.Load(site); ok {
+		return v.(string)
+	}
+	return ""
+}
 
 func hashSite(s string) uint64 {
 	h := fnv.New64a()

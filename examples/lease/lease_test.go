@@ -26,7 +26,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		var lastHolder string
 		var grantsInRecovery int
 		var grants []time.Duration // true times, since the run's start
-		lock := h.Machine("lock", func(w *dst.World) {
+		lock := h.Host("lock", func(w *dst.World) {
 			s := lease.NewServer(w, bugs)
 			s.OnGrant = func(client string) {
 				if client != lastHolder && lastHolder != "" {
@@ -48,7 +48,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		// The store plays a reliable storage service: never crashed (it can
 		// still be paused and partitioned).
 		var store *lease.Store
-		h.Machine("store", func(w *dst.World) {
+		h.Host("store", func(w *dst.World) {
 			store = lease.NewStore(w, bugs)
 			ln, err := w.Net().Listen("tcp", "store:2")
 			if err != nil {
@@ -56,7 +56,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 				return
 			}
 			store.Serve(ln)
-		}, dsttest.NeverCrash)
+		}, dsttest.NeverCrash())
 		h.Always("the store never accepts a stale holder's write", func() error {
 			if store != nil && store.Regressed != "" {
 				return fmt.Errorf("%s", store.Regressed)
@@ -64,10 +64,10 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 			return nil
 		})
 		clients := map[string]*lease.Client{}
-		var machines []*dsttest.Machine
+		var machines []*dsttest.Host
 		for i := range 3 {
 			name := fmt.Sprintf("c%d", i)
-			machines = append(machines, h.Machine(name, func(w *dst.World) {
+			machines = append(machines, h.Host(name, func(w *dst.World) {
 				c := lease.NewClient(w, name, "lock:1", bugs)
 				c.MaxDrift = drift
 				c.Store = "store:2"
@@ -91,7 +91,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 		// client have been quiet together for FailoverBound, a grant came
 		// within FailoverBound of the quiet's start.
 		h.Final("a lease is granted when quiet", func(*dst.World) error {
-			start := h.World().Now().Add(-h.Elapsed())
+			start := h.Now().Add(-h.Elapsed()) // the run's start, in true time
 			for _, m := range machines {
 				for _, q := range h.Quiet(lock, m) {
 					from, to := q.From.Sub(start), q.To.Sub(start)
@@ -121,7 +121,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 func optsFor(drift float64) dsttest.Options {
 	return dsttest.Options{
 		Seeds:         300,
-		Faults:        fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency").Enable(faults.Network...),
+		Faults:        fault.Enable("host.power-loss", "link.cut", "host.pause", "points.latency").Enable(faults.Network()...),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 		Clock:         dsttest.ClockOptions{MaxDrift: drift},
@@ -167,7 +167,7 @@ func TestPlantedBugs(t *testing.T) {
 			if name == "ClockFromReply" {
 				o.Seeds = 1000 // caught in about 1% of seeds: 300 miss it 5% of the time
 			}
-			rep := dsttest.Sweep(o, harness(c.bugs, c.drift))
+			rep := dsttest.Sweep(t, o, harness(c.bugs, c.drift))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}
@@ -192,22 +192,25 @@ func TestLeaseClockSteps(t *testing.T) {
 func TestWallClockLeaseNeedsSteps(t *testing.T) {
 	o := optsFor(realistic)
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
 		t.Fatalf("WallClockLease failed without clock steps: %v", rep.Failed[0].Err)
 	}
 }
 
 // The clock bugs need skew: with synchronized clocks they pass.
 func TestClockBugsNeedSkew(t *testing.T) {
-	for name, bugs := range map[string]lease.Bugs{
-		"NoDriftMargin":  {NoDriftMargin: true},
-		"AbsoluteExpiry": {AbsoluteExpiry: true},
-	} {
+	// In a fixed order: a sweep's worker finds its sweep by the order of
+	// the test's calls (see dsttest.Runner).
+	for _, c := range []struct {
+		name string
+		bugs lease.Bugs
+	}{{"NoDriftMargin", lease.Bugs{NoDriftMargin: true}}, {"AbsoluteExpiry", lease.Bugs{AbsoluteExpiry: true}}} {
+		name, bugs := c.name, c.bugs
 		o := optsFor(exaggerated)
 		o.DeterminismChecks = -1
 		o.Clock = dsttest.ClockOptions{Synchronized: true}
-		if rep := dsttest.Sweep(o, harness(bugs, exaggerated)); len(rep.Failed) > 0 {
-			t.Fatalf("%s failed with synchronized clocks: %v", name, rep.Failed[0].Err)
+		if rep := dsttest.Sweep(t, o, harness(bugs, exaggerated)); len(rep.Failed) > 0 {
+			t.Errorf("%s failed with synchronized clocks: %v", name, rep.Failed[0].Err)
 		}
 	}
 }

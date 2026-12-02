@@ -5,6 +5,13 @@ description: Triage a failing go-dst-kit simulation seed - replay it, read its e
 
 # Triage a failing seed
 
+**Never make a failure go away by weakening the test.** Don't loosen an
+invariant, drop or skip an assertion, narrow the faults, lower the seed
+count, shorten the phases, or pin a passing seed to get a green run. A
+check may change only when it promised more than the system documents
+(step 3), and then the change says so and cites the guarantee. If
+you're unsure, stop and report the failure as it is.
+
 The report names the failed check, the seed (or path) and its fault mix,
 and prints a replay command. `docs/writing-a-test.md`, "When a seed
 fails" and "Paths and the corpus", is the reference.
@@ -16,10 +23,12 @@ fails" and "Paths and the corpus", is the reference.
    (`docs/compatibility.md`); if it doesn't, that is a determinism bug:
    the determinism check's report says where the runs differed.
 2. **Read the log.** `-dst.v` prints every scheduling decision, message,
-   crash and partition with simulated timestamps. Add `w.Logf` calls to
+   crash and partition with simulated timestamps. Add `dst.Logf` calls to
    see your own state in the same log. Find the first event after which
    the state is wrong, not the check that noticed.
-3. **Bug or test?** Before calling it a bug, rule out the test: a client
+3. **Bug or test?** Before calling it a bug, rule out the test (and
+   only this way: by showing the check is wrong, never by making it
+   quieter): a client
    that doesn't do what the real one does, a fake that answers what the
    real service never would, a check stronger than the real guarantee.
    See "Sweeps that pass for the wrong reason" for the opposite mistakes.

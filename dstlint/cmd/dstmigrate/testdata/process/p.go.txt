@@ -1,0 +1,50 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var __w = realworld.New(realworld.Options{})
+
+type env struct {
+	get    func(string) string
+	lookup func(string) (string, bool)
+}
+
+func main() {
+	defer fmt.Println("deferred: Exit skips it")
+	if err := os.Setenv("DSTMIG_X", "1"); err != nil {
+		panic(err)
+	}
+	fmt.Println("pid", os.Getpid() > 0, "ppid", os.Getppid() > 0)
+	h, err := os.Hostname()
+	fmt.Println("host", h != "", err)
+	fmt.Println("x", os.Getenv("DSTMIG_X"))
+	v, ok := os.LookupEnv("DSTMIG_X")
+	fmt.Println("lookup", v, ok)
+	fmt.Println(os.ExpandEnv("expand $DSTMIG_X"))
+	os.Unsetenv("DSTMIG_X")
+	n := 0
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DSTMIG_") {
+			n++
+		}
+	}
+	fmt.Println("left", n)
+	e := env{get: os.Getenv, lookup: os.LookupEnv}
+	os.Setenv("DSTMIG_Y", "2")
+	fmt.Println("value", e.get("DSTMIG_Y"))
+	pid := os.Getpid
+	fmt.Println("pid value", pid() > 0)
+	if len(os.Args) > 5 {
+		os.Exit(3)
+	}
+	os.Clearenv()
+	fmt.Println("cleared", len(os.Environ()))
+	exit := os.Exit
+	exit(0)
+}

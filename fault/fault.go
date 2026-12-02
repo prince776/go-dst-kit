@@ -25,6 +25,18 @@
 // the failure report, and a timeline entry.
 //
 // Verified:
+//   - [capability-walk] Capability finds an optional interface on an
+//     Injector or along its Unwrap chain; Together and Then keep their
+//     parts' and their own capabilities: one with an AtBoot or After
+//     schedule (Then: its first part's) is Triggered, and one with a part
+//     that steps clocks is a ClockStepper. A Set(AtBoot) on link.cut
+//     fires.
+//   - [property-by-injector] The runner tells a property from a per-call
+//     fault by its Injector (PropertyInjector, through Capability), so a
+//     wrapped Property holds.
+//   - [either-spread] Either gives both parts the run's shared Lasting
+//     and Size, and each injection still spreads as declared (an UpTo
+//     Size from its declared lower bound).
 //   - [match-patterns] Match: a name matches itself; "a.b" matches its
 //     family "a.b.x"; "a.*" matches every name under "a."; "*" matches
 //     everything; Points names the fault points alone (not
@@ -170,8 +182,8 @@ func For(r *rand.Rand, lo, hi time.Duration, do func()) Undo {
 	return Undo{After: logUniform(r, lo, hi), Do: do}
 }
 
-// Span is a duration drawn uniformly in [lo, hi) (lo may be negative).
-func Span(r *rand.Rand, lo, hi time.Duration) time.Duration {
+// Uniform is a duration drawn uniformly in [lo, hi) (lo may be negative).
+func Uniform(r *rand.Rand, lo, hi time.Duration) time.Duration {
 	if hi <= lo {
 		return lo
 	}

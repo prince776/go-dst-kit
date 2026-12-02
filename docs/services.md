@@ -14,9 +14,15 @@ The examples are `examples/payments` (a payer and a bank) and
 
 ```go
 ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
-_, err := dst.Call(ctx, p.w, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
+_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
 	func() (struct{}, error) {
+		if err := dst.Step(p.w, "received"); err != nil {
+			return struct{}{}, err
+		}
 		p.bank.transfer(order, key)
+		if err := dst.Step(p.w, "paid"); err != nil {
+			return struct{}{}, err
+		}
 		return struct{}{}, nil
 	})
 cancel()
@@ -27,6 +33,29 @@ method in a test, the real client's in production. `dst.Errors` says
 what the caller sees when the call fails before the operation happened
 (`Before`) or after it (`After`): the two failures a client can't tell
 apart, and the reason for idempotency keys.
+
+## Stopping partway: `dst.Step`
+
+A real service can fail in the middle of a request: debited, not yet
+credited; paid, not yet replied. `dst.Step(w, name)` marks such a point
+inside `op`. Once a point's calls have taken a Step, some seeds stop some
+of its calls (`dsttest.Point.Stop`, drawn per seed during the fault phase,
+with fault points on): each Step of a stopping call stops it with chance
+1/2, the steps before it having taken effect, and `Call` returns
+`Errors.Before` (the client hears "unavailable" though something
+happened). If no Step stops it, it ends as `FailAfter`. Some stops also
+crash a service host (`Point.StopCrash`): its process dies there, and
+the caller gets no reply, only its context's error.
+
+The stop is cooperative: `op` must return when `Step` returns an error.
+One that ignores it runs on, and its later effects happen though the
+call stopped. A Step outside a `Call`, or in a call not chosen to stop,
+does nothing and draws nothing; in production it returns nil.
+
+`examples/payments` plants `NewKeyOnUnavailable`, a payer that treats
+"unavailable" as "nothing happened" and retries under a new idempotency
+key: only a transfer that stopped after paying (or a reply lost before an
+outage) shows it pays twice.
 
 ## The service host
 

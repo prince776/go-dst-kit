@@ -43,12 +43,12 @@ func TestPathDropText(t *testing.T) {
 	}
 }
 
-// faultLines are the nemesis's fault-event lines of a run's log (each
+// faultLines are the injector's fault-event lines of a run's log (each
 // after the time the event log stamps it with).
 func faultLines(log []string) []string {
 	var out []string
 	for _, l := range log {
-		if strings.Contains(l, " nemesis: fault event ") {
+		if strings.Contains(l, " inject: fault event ") {
 			out = append(out, l)
 		}
 	}
@@ -70,7 +70,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 	o := Options{Faults: alwaysOn("host.power-loss", "process.kill", "link.cut", "host.pause"), FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	setup := func(h *Harness) {
 		for _, n := range []string{"a", "b", "c"} {
-			h.Machine(n, func(w *dst.World) {
+			h.Host(n, func(w *dst.World) {
 				for {
 					h.Logf("draw %s %d", n, w.Rand().Uint64())
 					w.Sleep(time.Millisecond)
@@ -89,7 +89,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 		e0 := faultLines(l0)
 		// FaultLog: each event that injected a fault, as its log line has it.
 		for _, e := range r0.FaultLog {
-			line := fmt.Sprintf(" nemesis: fault event %d at %v: %s", e.N, e.At, e.Class)
+			line := fmt.Sprintf(" inject: fault event %d at %v: %s", e.N, e.At, e.Class)
 			if !slices.ContainsFunc(l0, func(l string) bool { return strings.HasSuffix(l, line) }) {
 				t.Errorf("seed %d: FaultLog has event %d (%s at %v), with no such log line", seed, e.N, e.Class, e.At)
 			}
@@ -121,7 +121,7 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 			if slices.ContainsFunc(r1.FaultLog, func(e FaultEvent) bool { return e.N == k }) {
 				t.Errorf("seed %d: event %d was dropped but injected", seed, k)
 			}
-			at := slices.IndexFunc(l0, func(l string) bool { return strings.Contains(l, fmt.Sprintf(" nemesis: fault event %d ", k)) })
+			at := slices.IndexFunc(l0, func(l string) bool { return strings.Contains(l, fmt.Sprintf(" inject: fault event %d ", k)) })
 			if !slices.Equal(l0[:at], l1[:at]) {
 				t.Errorf("seed %d: the run differs before event %d", seed, k)
 			}

@@ -26,10 +26,21 @@ const records = 300
 // logOn is a test whose machine "db" appends records to a log on a
 // blobfs, syncing each before it counts as acknowledged (a failed Sync is
 // retried: blobfs keeps the data dirty), and checks at each boot and at
-// the end that every acknowledged record is there. disks collects the
-// run's blobfs.
-func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
+// the end that every acknowledged record is there. With report, the run
+// notes (Harness.Note) its blobfs's injected faults ("injected") and how
+// it describes them ("described").
+func logOn(bugs blobfs.Bugs, report bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		var disks []*blobfs.FS
+		if report {
+			h.Final("report the disks", func(*dst.World) error {
+				for _, d := range disks {
+					h.Note("injected", d.Injected)
+					h.Note("described", d.Describe())
+				}
+				return nil
+			})
+		}
 		acked := 0
 		check := func(fsys dst.FS, when string) error {
 			b, err := dst.ReadFile(fsys, "log")
@@ -53,7 +64,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 			}
 			return nil
 		}
-		db := h.Machine("db", func(w *dst.World) {
+		db := h.Host("db", func(w *dst.World) {
 			fsys := w.FS()
 			if err := check(fsys, "after a restart"); err != nil {
 				h.Fail(err)
@@ -76,11 +87,9 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 				acked = i + 1
 				w.Sleep(20 * time.Millisecond)
 			}
-		}, dsttest.WithDisk(func(env sim.Env) device.Disk {
+		}, dsttest.RootDisk(func(env sim.Env) device.Disk {
 			d := blobfs.New(env, bugs)
-			if disks != nil {
-				*disks = append(*disks, d)
-			}
+			disks = append(disks, d)
 			return d
 		}))
 		h.Final("every acknowledged record is in the log", func(*dst.World) error {
@@ -89,7 +98,7 @@ func logOn(bugs blobfs.Bugs, disks *[]*blobfs.FS) func(h *dsttest.Harness) {
 	}
 }
 
-var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...).Enable(faults.Gray...).With(blobfs.Faults...), DeterminismChecks: -1}
+var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...).Enable(faults.Gray()...).With(blobfs.Faults...), DeterminismChecks: -1}
 
 // Verifies: [behaves-like-os]
 // Fails if: blobfs fails the FS suite; or (negative) NoDelimiter, a
@@ -111,7 +120,7 @@ func TestFSContract(t *testing.T) {
 func TestSyncedSurvives(t *testing.T) {
 	o := crashes
 	o.Seeds = 100
-	rep := dsttest.Sweep(o, logOn(blobfs.Bugs{}, nil))
+	rep := dsttest.Sweep(t, o, logOn(blobfs.Bugs{}, false))
 	for _, f := range rep.Failed {
 		t.Errorf("seed %d: %v", f.Seed, f.Err)
 	}
@@ -128,13 +137,11 @@ func TestSyncedSurvives(t *testing.T) {
 // which fails uploads anyway, isn't caught.
 func TestHonoursFaults(t *testing.T) {
 	injected := func(bugs blobfs.Bugs) (n int, marks []string, desc string) {
-		var disks []*blobfs.FS
-		// One seed at a time: every seed appends to disks.
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 30, Parallel: 1, DeterminismChecks: -1}, logOn(bugs, &disks))
-		for _, d := range disks {
-			n += d.Injected
-			if d.Describe() != "no faults" {
-				desc = d.Describe()
+		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 30, DeterminismChecks: -1}, logOn(bugs, true))
+		n = dsttest.SumNotes[int](rep, "injected")
+		for _, d := range dsttest.NotesOf[string](rep, "described") {
+			if d != "no faults" {
+				desc = d
 			}
 		}
 		for m := range rep.Coverage {
@@ -162,17 +169,33 @@ func TestHonoursFaults(t *testing.T) {
 // a lost acknowledged record; if the report doesn't carry blobfs's
 // description of the seed's faults; or if a failing path doesn't replay.
 func TestMarksSteer(t *testing.T) {
-	bug := logOn(blobfs.Bugs{SwallowUploadError: true}, nil)
+	bug := logOn(blobfs.Bugs{SwallowUploadError: true}, false)
 	o := crashes
 	o.FaultPhase, o.RecoveryPhase = 3*time.Second, 3*time.Second
-	runs := map[string]int{}
+	// Every sweep and exploration first, then the checks: the seeds run in
+	// workers that run this test up to each, and a call made only when an
+	// earlier one's report says so would move the rest (see dsttest.Runner).
+	type round struct {
+		first                  uint64
+		sweep, guided, keeping dsttest.Report
+	}
+	var rounds []round
 	for k := range uint64(4) {
 		o.FirstSeed = 1 + 1000*k
 		o.Seeds, o.Explore = 400, 0
-		sweep := dsttest.Sweep(o, bug)
-		runs["sweep"] += sweep.Runs
+		r := round{first: o.FirstSeed, sweep: dsttest.Sweep(t, o, bug)}
 		o.Explore, o.ExploreBy = 400, "markers"
-		guided := dsttest.Explore(o, bug)
+		r.guided = dsttest.Explore(t, o, bug)
+		k := o
+		k.KeepGoing = true
+		r.keeping = dsttest.Explore(t, k, bug)
+		rounds = append(rounds, r)
+	}
+	runs := map[string]int{}
+	for _, r := range rounds {
+		o.FirstSeed = r.first
+		sweep, guided := r.sweep, r.guided
+		runs["sweep"] += sweep.Runs
 		runs["guided"] += guided.Runs
 		if len(guided.Failed) == 0 {
 			t.Errorf("from seed %d: exploration found nothing in %d runs", o.FirstSeed, guided.Runs)
@@ -185,9 +208,7 @@ func TestMarksSteer(t *testing.T) {
 		}
 		failed := guided.Failed
 		if !slices.ContainsFunc(failed, fromMark) {
-			k := o
-			k.KeepGoing = true
-			failed = dsttest.Explore(k, bug).Failed
+			failed = r.keeping.Failed
 		}
 		i := slices.IndexFunc(failed, fromMark)
 		if i < 0 {

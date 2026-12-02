@@ -7,16 +7,17 @@ Write your service as normal goroutine-and-channel Go, but take a
 goroutines, channels, `select`, time, locks, contexts, randomness, files
 and the network. In production the World is real and every call is the
 plain Go one. In tests the World is simulated: a whole cluster runs in one
-process, one seed decides every goroutine interleaving, delay and fault,
-and a failing seed replays exactly.
+process, one seed decides every goroutine interleaving, delay and fault
+that goes through the World, and a failing seed replays exactly on the
+same code, kit and Go release ([compatibility](docs/compatibility.md)).
 
 ```go
 func TestStore(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+	dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 		for _, name := range []string{"db1", "db2", "db3"} {
-			h.Machine(name, func(w *dst.World) { store.Serve(w, name) }) // rerun after each restart
+			h.Host(name, func(w *dst.World) { store.Serve(w, name) }) // rerun after each restart
 		}
-		h.Go(func(w *dst.World) { workload(w, h) })  // clients, on a machine that never fails
+		h.Go(func(w *dst.World) { workload(w, h) })  // clients, on a host that never fails
 		h.Always("one leader per term", checkLeaders) // after every scheduling step
 		h.Final("converged", checkConverged)          // once faults stop and the workload is done
 	})
@@ -26,9 +27,14 @@ func TestStore(t *testing.T) {
 ```
 --- FAIL: TestStore
     seed 2891 failed: final check "converged" failed: db2 is missing key k17
-    faults: crash every ~672ms (down ~480ms), partition every ~2.7s (for ~2.9s, one-way false), disk{ordered false, torn 0.22, power-loss-in-io 0.0018}, ...
+    faults: host.power-loss (every ~672ms, for ~480ms, any host); link.cut (every ~2.7s, ...); disk.torn (rate 22%); ...
     replay: go test -run '^TestStore$' -v example.com/store -dst.seed=2891 -dst.v
+    bundle: /tmp/dst-bundles/example.com_store/TestStore/2891 (dst explain ...)
 ```
+
+`dst explain` on the bundle says what failed, the faults around it, the
+goroutines involved and where in your code to look; `index.html` in it
+is the run's timeline ([When a seed fails](docs/writing-a-test.md#when-a-seed-fails)).
 
 ## Why
 
@@ -43,7 +49,7 @@ can't reproduce it. Under simulation:
   them, full disks and I/O errors (a failed fsync losing its data, as on
   Linux), process kills that keep the page cache, clock skew between
   machines, and failures, timeouts and outages of the services you fake
-  (`dst.Call`), and rare paths in your own code (`w.Buggify`). Each seed
+  (`dst.Call`), and rare paths in your own code (`dst.Buggify`). Each seed
   draws its own mix of faults (swarm testing).
 - **Everything replays**: same seed, same run, step for step, with an
   event log (`-dst.v`).
@@ -60,11 +66,13 @@ can't reproduce it. Under simulation:
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-It's a mechanical substitution, and it can be done one package at a time
-([docs/migrating.md](docs/migrating.md)). `dstmigrate` does it for you:
+The substitutions in your own code are mechanical, and can be done one
+package at a time ([docs/migrating.md](docs/migrating.md)); libraries that
+start goroutines or do I/O of their own need an adapter or a fake, which
+the guide covers. `dstmigrate` makes the substitutions for you:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world 'Server=$.w' ./pkg
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
 rewrites the package in place by this table (`-tests` does its tests
@@ -79,7 +87,7 @@ too; the flags are in migrating.md):
 | `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool` | `dst.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool` (zero values work) |
 | `sync.OnceFunc`, `OnceValue`, `OnceValues` | `dst.OnceFunc`, `OnceValue`, `OnceValues` |
 | `context.WithTimeout`, `WithCancel`, their `Cause` variants, `AfterFunc` | `dst.WithTimeout(w, ctx, d)`, `dst.WithCancel(w, ctx)`, `dst.WithTimeoutCause`, ..., `dst.AfterDone` |
-| `runtime.Gosched` | `w.Yield()` |
+| `runtime.Gosched` | `w.Yield()` in a spin waiting for another goroutine, `w.Gosched()` in a loop that makes its own progress (`-gosched`) |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` (drawn per seed in a simulation) |
 | `math/rand/v2`, `math/rand` | `w.Rand()`, `w.MathRand()` (same names; `rand.N` is `dst.N(w.Rand(), n)`) |
 | `crypto/rand.Read`, `Reader`, `Text` | `w.Rand().CryptoRead`, `dst.CryptoReader(w)`, `dst.CryptoText(w)` |
@@ -93,8 +101,8 @@ too; the flags are in migrating.md):
 over:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
-wal/log.go:42:9: time.Now escapes the World; use w.Now()
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
+wal/log.go:42:9: time.Now escapes the World; use w.Now() [escape]
 ```
 
 ## Documentation
@@ -194,8 +202,9 @@ picks the next runnable goroutine using the seed. Virtual time advances
 only when every goroutine is blocked, straight to the next timer. Machines
 group goroutines with a disk and a network host; crashing one kills its
 goroutines without running defers and drops what its disk hadn't made
-durable. At the end of the run every goroutine still alive ends with
-`runtime.Goexit`: its defers run then, and `recover` can't stop it.
+durable. At the end of the run every goroutine that hasn't returned stays
+parked for good: no goroutine that doesn't return ever runs its defers,
+as no killed process does.
 
 Faults are named and declared with package `fault`'s public API:
 scheduled ones (`host.crash`, `link.cut`, `process.terminate`,
@@ -218,6 +227,11 @@ both Worlds to keep them honest.
   notices a goroutine that blocks outside it (a watchdog) and runs that
   differ (the determinism check), and `dstlint` flags escapes in your own
   code; libraries need an adapter like `dsthttp`.
+- **Package-level variables aren't per process.** A simulation is one Go
+  process: every simulated process shares them, and a restarted process
+  sees what the dead one left. Keep state in instances the process
+  makes; `dstlint` reports package-level variables written outside
+  `init`.
 - **Map iteration order** can't be controlled. If it decides behaviour,
   the determinism check reports the seed; sort the keys.
 - **Exploration is random**, not exhaustive: rare interleavings need many

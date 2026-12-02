@@ -79,7 +79,7 @@ func (l *Limiter) Wait(ctx context.Context) error { return l.WaitN(ctx, 1) }
 // wait would pass ctx's deadline (an error, at once). It fails if n
 // exceeds the burst. Tokens a failed wait reserved are given back.
 func (l *Limiter) WaitN(ctx context.Context, n int) error {
-	if !l.w.Simulated() {
+	if !dst.Simulated(l.w) {
 		return l.l.WaitN(ctx, n)
 	}
 	// x/time's wait, with the World's clock and timer.

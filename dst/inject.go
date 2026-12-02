@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// Fault is what a fault point decided for one call.
-type Fault int
+// Decision is what a fault point decided for one call.
+type Decision int
 
 const (
 	// None: proceed normally.
-	None Fault = iota
+	None Decision = iota
 	// Fail: the operation must not happen, and the caller sees an error
 	// (an unavailable service, a rejected request).
 	Fail
@@ -21,7 +21,7 @@ const (
 	FailAfter
 )
 
-func (f Fault) String() string {
+func (f Decision) String() string {
 	switch f {
 	case Fail:
 		return "Fail"
@@ -63,7 +63,7 @@ var ErrInjected = errors.New("dst: injected fault")
 //		}
 //		return nil
 //	}
-func Inject(w *World, name string) Fault {
+func Inject(w *World, name string) Decision {
 	f, lat := decide(w, name)
 	if lat > 0 {
 		w.Sleep(lat)
@@ -72,12 +72,12 @@ func Inject(w *World, name string) Fault {
 }
 
 // decide asks the runner for one call's decision and latency.
-func decide(w *World, name string) (Fault, time.Duration) {
+func decide(w *World, name string) (Decision, time.Duration) {
 	if w.s == nil || w.s.Points == nil {
 		return None, 0
 	}
 	k, lat := w.s.Points.Inject(name)
-	return Fault(k), lat
+	return Decision(k), lat
 }
 
 // Errors are what a fault point's caller sees, as the real client would
@@ -111,6 +111,9 @@ func (e Errors) after() error {
 //   - Fail: op doesn't run; Call returns errs.Before().
 //   - FailAfter: op runs (its effects stay); Call returns errs.After(),
 //     discarding op's result.
+//   - Stop (an op that takes Steps): op runs up to a Step that stops it;
+//     Call returns errs.Before() though the steps before took effect, or
+//     errs.After() if no Step stopped it. See Step.
 //
 // Injected latency is waited first, and is cut short if ctx is done: Call
 // then returns ctx.Err(), and op still runs unless the decision was Fail
@@ -130,7 +133,7 @@ func (e Errors) after() error {
 // ([call-crosses-to-services]).
 //
 // In the real World Call just returns op().
-func Call[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
+func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func() (T, error)) (T, error) {
 	if w.s == nil { // the real World: small enough to inline, so op() is the call
 		return op()
 	}
@@ -139,10 +142,10 @@ func Call[T any](ctx context.Context, w *World, name string, errs Errors, op fun
 
 func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
 	var zero T
-	if w.s != nil && w.s.Points != nil {
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
+	if err := ctx.Err(); err != nil {
+		return zero, err // never sent ([call-done-ctx-never-runs])
+	}
+	if w.s.Points != nil {
 		if g := w.s.Points.Gate; g != nil {
 			if gate := g(w.m.Host().Name, points.Service(name)); gate != nil {
 				return callService(ctx, w, name, errs, op, gate)
@@ -152,7 +155,7 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 	f, lat := decide(w, name)
 	if lat > 0 && !waitOrDone(ctx, w, lat) {
 		if f != Fail {
-			op()
+			runOp(w, &stepping{point: name}, op)
 		}
 		return zero, ctx.Err()
 	}
@@ -160,10 +163,28 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 	case Fail:
 		return zero, errs.before()
 	case FailAfter:
-		op()
+		runOp(w, &stepping{point: name}, op)
 		return zero, errs.after()
 	}
-	return op()
+	c := chooseStop(w, name)
+	res, err := runOp(w, c, op)
+	switch {
+	case c.stopped: // no service host to crash: a stop either way
+		return zero, errs.before()
+	case c.stop: // no Step stopped it: it all happened
+		return zero, errs.after()
+	}
+	return res, err
+}
+
+// chooseStop is a call's stepping state: whether it stops at a Step
+// (and crashes the service there).
+func chooseStop(w *World, name string) *stepping {
+	c := &stepping{point: name}
+	if w.s.Points != nil {
+		c.stop, c.crash = w.s.Points.StopCall(name)
+	}
+	return c
 }
 
 // callService is Call to a service host (Harness.Service): the request
@@ -199,8 +220,21 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 	if f == Fail {
 		return zero, errs.before()
 	}
-	res, err := op()
-	if f == FailAfter {
+	c := &stepping{point: name}
+	if f != FailAfter {
+		c = chooseStop(w, name)
+	}
+	res, err := runOp(w, c, op)
+	if c.stopped {
+		if c.crash { // the service died there: no reply comes
+			gate.Crash()
+			for waitOrDone(ctx, w, serviceRetry) {
+			}
+			return zero, ctx.Err()
+		}
+		return zero, errs.before()
+	}
+	if f == FailAfter || c.stop {
 		return zero, errs.after()
 	}
 	if !cross(true) {
@@ -225,13 +259,99 @@ func waitOrDone(ctx context.Context, w *World, d time.Duration) bool {
 	return slept
 }
 
+// ErrStopped is what Step returns where a call stops partway: the
+// operation must return at once (returning the error), as the service
+// would have stopped there. Call then reports the stop to its caller
+// (Errors.Before), not this error.
+var ErrStopped = errors.New("dst: the call stopped at this step")
+
+// Step marks a point inside a Call's operation where the service could
+// stop partway: a request half-applied when the service fails (written
+// to one table, not the other; debited, not credited). Put one between
+// the operation's effects, and return at once if it returns an error:
+//
+//	dst.Call(w, ctx, "bank.transfer", errs, func() (struct{}, error) {
+//		b.debit(from, amount)
+//		if err := dst.Step(w, "debited"); err != nil {
+//			return struct{}{}, err // stopped here: the credit never happens
+//		}
+//		b.credit(to, amount)
+//		return struct{}{}, nil
+//	})
+//
+// In a simulation, a call of a point whose calls take Steps may be
+// chosen to stop (Point.Stop: drawn per seed, during the fault phase):
+// each of its Steps then stops it with chance 1/2, returning ErrStopped,
+// and Call returns errs.Before() though the steps before took effect;
+// if none stops it, it ends as FailAfter (all of it took effect, the
+// caller sees errs.After()). A stop may also crash the service host
+// (Point.StopCrash, Harness.Service): its process dies there, and the
+// caller sees no reply (ctx.Err(), once ctx is done).
+//
+// The stop is cooperative: an operation that ignores Step's error runs
+// on, and its later effects happen though the call stopped
+// ([steps-stop-there] holds only for an operation that returns). Step
+// outside a Call's operation, and a Step of a call not chosen to stop,
+// returns nil and draws nothing ([step-quiet]). In the real World it
+// returns nil ([step-real]).
+func Step(w *World, name string) error {
+	if w.s == nil {
+		return nil
+	}
+	return stepSim(w, name)
+}
+
+// stepping is a Call's state while its operation runs, for Step.
+type stepping struct {
+	point       string
+	stop, crash bool // chosen to stop, and to crash the service there
+	stopped     bool // a Step stopped it
+	where       string
+}
+
+func stepSim(w *World, name string) error {
+	t := w.s.Running()
+	if t == nil || w.s.Points == nil {
+		return nil
+	}
+	c, _ := t.Call().(*stepping)
+	if c == nil {
+		return nil // not inside a Call's operation
+	}
+	w.s.Points.Stepped(c.point)
+	if !c.stop {
+		return nil
+	}
+	if c.stopped {
+		return ErrStopped // an operation that ran on past its stop
+	}
+	if !w.s.Points.StepStops(c.point) {
+		return nil
+	}
+	c.stopped, c.where = true, name
+	w.s.Logf("point %s: stopped at step %s", c.point, name)
+	return ErrStopped
+}
+
+// runOp runs a Call's operation with its stepping state on the task, so
+// its Steps find it: chosen to stop or not, the point learns it steps.
+func runOp[T any](w *World, c *stepping, op func() (T, error)) (T, error) {
+	t := w.s.Running()
+	if t == nil {
+		return op()
+	}
+	prev := t.SetCall(c)
+	defer t.SetCall(prev)
+	return op()
+}
+
 // Do is Call for an operation that returns only an error, with no
 // context and ErrInjected for both faults.
 func Do(w *World, name string, op func() error) error {
 	if w.s == nil {
 		return op()
 	}
-	_, err := Call(context.Background(), w, name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
+	_, err := Call(w, context.Background(), name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
 	return err
 }
 
@@ -241,7 +361,7 @@ func Do(w *World, name string, op func() error) error {
 // otherwise. It is always false in the real World. In a simulation, each
 // point is active in about a quarter of seeds and then fires on about a
 // quarter of calls, only during the fault phase.
-func (w *World) Buggify(name string) bool {
+func Buggify(w *World, name string) bool {
 	if w.s == nil || w.s.Points == nil {
 		return false
 	}

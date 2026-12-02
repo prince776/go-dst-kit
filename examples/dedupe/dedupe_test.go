@@ -20,7 +20,7 @@ func diskErr(err error) bool { return errors.Is(err, syscall.EIO) || errors.Is(e
 
 func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		consumer := h.Machine("consumer", func(w *dst.World) {
+		consumer := h.Host("consumer", func(w *dst.World) {
 			c, err := dedupe.NewConsumer(w, bugs)
 			// A disk error while recovering (an EIO reading the log, a
 			// failed directory sync) fails this attempt, not the system:
@@ -81,7 +81,7 @@ func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:      200,
-	Faults:     dsttest.AllFaults,
+	Faults:     dsttest.DefaultFaults(),
 	FaultPhase: 5 * time.Second,
 	// Retries back off up to ~2s, and on a slow network an attempt can
 	// time out even without faults: give the workload room to finish.
@@ -108,7 +108,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(bugs))
+			rep := dsttest.Sweep(t, o, harness(bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}

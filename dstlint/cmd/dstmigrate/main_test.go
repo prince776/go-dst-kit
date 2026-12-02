@@ -554,6 +554,65 @@ func TestMigrateGosched(t *testing.T) {
 	if !strings.Contains(stderr, "-gosched names shard.evcit, which no migrated package has") {
 		t.Errorf("the typo wasn't reported; stderr:\n%s", stderr)
 	}
+	// [gosched-advice]: each Gosched made a Yield is reported, naming
+	// both choices; one kept a Gosched isn't.
+	if n := strings.Count(stderr, "runtime.Gosched became w.Yield, right for a spin waiting on another goroutine; in a loop that makes its own progress it should be w.Gosched"); n != 1 {
+		t.Errorf("want 1 Yield advice (wait's), got %d:\n%s", n, stderr)
+	}
+}
+
+// Verifies: [dot-imports-reported]
+// A dot import of a package whose names the migration rewrites is
+// reported: its unqualified names (Sleep, Now) stay as they are.
+// Fails if it isn't reported.
+func TestMigrateDotImport(t *testing.T) {
+	_, stderr := migrateSample(t, "dotimport", "")
+	if !strings.Contains(stderr, "a dot import of time: dstmigrate rewrites its names only when they are qualified") {
+		t.Errorf("the dot import wasn't reported:\n%s", stderr)
+	}
+}
+
+// Verifies: [recv-helper-per-package]
+// With -tests, a package and its external test package (p_test) that both
+// use a receive as a value each get dstRecv, in a file of their own, and
+// the result builds and its test passes.
+// Fails if p_test's helper replaces the package's (found packages p_test
+// and p), or either package lacks dstRecv.
+func TestMigrateRecvHelperPerPackage(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	bin := filepath.Join(t.TempDir(), "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":    "module example.com/rh\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n",
+		"p.go":      "package rh\n\nimport \"github.com/prince776/go-dst-kit/dst\"\n\ntype S struct {\n\tw  *dst.World\n\tch chan int\n}\n\nfunc New(w *dst.World) *S { s := &S{w: w}; s.init(); return s }\n\nfunc (s *S) init() { s.ch = make(chan int, 1) }\n\nfunc (s *S) Put(v int) { s.ch <- v }\n\nfunc (s *S) Next() int { return 1 + <-s.ch }\n",
+		"p_test.go": "package rh_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/rh\"\n\t\"github.com/prince776/go-dst-kit/realworld\"\n)\n\nfunc TestNext(t *testing.T) {\n\tch := make(chan int, 1)\n\tch <- 2\n\ts := rh.New(realworld.Default())\n\ts.Put(3)\n\tif got := s.Next() + <-ch; got != 6 {\n\t\tt.Fatal(got)\n\t}\n}\n",
+	}
+	for name, body := range files {
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+	cmd := exec.Command(bin, "-tests", "-world", "S=$.w", "-test-world", "realworld.Default()", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dstmigrate: %v\n%s", err, out)
+	}
+	for _, f := range []string{"dst_recv.go", "dst_recv_x_test.go"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("no %s: %v", f, err)
+		}
+	}
+	test := exec.Command("go", "test", "-count=1", ".")
+	test.Dir = dir
+	if out, err := test.CombinedOutput(); err != nil {
+		p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+		pt, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
+		t.Fatalf("the migrated package doesn't pass its test: %v\n%s\n%s\n%s", err, out, p, pt)
+	}
 }
 
 // -world-param gives the named functions the World as w and passes the
@@ -691,125 +750,120 @@ func TestMigrateWorldPositionalReported(t *testing.T) {
 	}
 }
 
-// -faults moves a package's tests from the old fault struct to package
-// fault: the sample (written for the old API: Faults literals and their
-// type, fields set and read, AllFaults changed in a function literal,
-// Swarm reads through a variable, a tuple and directly, the interval
-// methods, Cut, Slow, the renamed markers, a local named faults) migrates
-// to code that vets against the kit. Fails if it doesn't, if any old
-// construct survives, if a rewrite isn't the one expected, if strings.Cut
-// is touched, or if a marker mapping isn't reported.
-func TestMigrateFaults(t *testing.T) {
-	_, here, _, _ := runtime.Caller(0)
-	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
-	dir := t.TempDir()
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "faults", "p_test.go.txt"))
-	if err != nil {
-		t.Fatal(err)
+// Verifies: [try-select-keeps-names], [recv-in-any-assignment],
+// [labeled-select], [foreign-select], [foreign-by-type], [ctx-done-recv],
+// [renamed-imports]
+// The program prints the same before and after migration, and the
+// migrated source builds: a one-case select whose body sets an outer
+// got, and one whose default returns an outer variable the case
+// redeclares; a receive in x += <-c and in a, b := <-c, 2; a break out
+// of a labeled select; a select on another package's channel (a
+// request's Cancel) and on a local holding ctx.Done(); a plain
+// <-ctx.Done(); a channel handed to signal.Notify; a gosync.Mutex.
+// Fails if the shortcut's flag or case variables hide the outer ones
+// (got returned false, the default returned 0), a receive in either
+// assignment stays raw or becomes `x, _ +=` (doesn't build), the label
+// stays on a block (`invalid break label`), another package's channel
+// goes to dst.OnRecv unadapted or is taken for the package's own (doesn't
+// build), <-ctx.Done() isn't dst.Done(ctx).Recv(), the signal channel
+// becomes a dst.Chan, or the renamed sync import's Mutex is left.
+func TestMigrateRegressions(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "regress")
+	if !strings.Contains(want, "gotFlag: true") || !strings.Contains(want, "shadow: 5") || !strings.Contains(want, "labeled: 0") {
+		t.Fatalf("the original program printed %q", want)
 	}
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fm\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "p_test.go"), src, 0o644)
-	bin := filepath.Join(dir, "dstmigrate")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = filepath.Dir(here)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
-	run := func(name string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command(name, args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
-		}
-		return string(out)
-	}
-	notes := run(bin, "-faults", ".")
-	run("go", "vet", ".")
-	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
-	for _, bad := range []string{`if f\.Enables\("host\.power-loss"\)`, `dsttest\.Faults`, `Swarm`, `\.Downtime\(\)`, `\.Pauses\(\)`, `\.DiskStalls\(\)`, `\.Slow\(\)`, `h\.Cut\(`, `"mass restart"`, `Kill: true`} {
-		if regexp.MustCompile(bad).Match(got) {
-			t.Errorf("%s survived:\n%s", bad, got)
-		}
-	}
-	for _, want := range []string{
-		`{"crash", fault.Enable("host.power-loss", "points.latency").Enable(dstfaults.Disk...)}`,
-		`fault.Enable("process.kill", "host.mass-restart", "points.latency").Set("host.mass-restart", fault.Level(1, 1))`,
-		`{"none", fault.Mix{}}`,
-		`f = f.Off(dstfaults.Gray...)`,
-		`o.Faults = o.Faults.Enable("disk.full", "disk.errors")`,
-		`more = more.Enable("host.pause")`, // a copy of a Faults is one too
-		`// opts adds disk errors (disk.full and disk.errors) to f.`,
-		`gray := h.Rate("link.slow") > 0 || h.On("host.slow")`,
-		`rtt := 2 * (h.Settings().MinLatency + h.Settings().MeanLatency)`,
-		`duty := float64(h.FaultSettings("host.slow").Lasting) / float64(h.FaultSettings("host.slow").Lasting+h.FaultSettings("host.slow").Every)`,
-		`if h.Rate("disk.errors.read") > 0 && !h.On("disk.full") && h2 != nil {`,
-		`if o.Faults.Enables("host.lose") {`,
-		`h.Timeline().For(a.Name() + ">" + b.Name()).Of(dsttest.Cut).Intervals()`,
-		`a.Timeline().Of(dsttest.Paused).Intervals(), a.Timeline().Of(dsttest.Stalled).Intervals()...`,
-		`strings.Cut("x:y", ":")`,
-		`a.Faulted("host.slow")`,
-		`h.Expect("fault: host.mass-restart", "fault: link.cut", "fault: host.slow", "fault: host.crash")`,
-		`h.Sometimes("network partitioned")`, // not an Expect: the test's own
-		`dstfaults "github.com/prince776/go-dst-kit/faults"`,
-		"\t\tif !h.On(\"disk.dirs-unordered\") || h.Rate(\"disk.power-loss-in-io\") > 0 {", // the if's init dropped
-		"\t\tif h.On(\"disk.dirs-unordered\") {",
-		`{"both", fault.Enable("host.crash", "link.cut", "points.latency")}`,  // Crash with Kill: one schedule
-		`f = f.Off("host.power-loss").Enable("host.crash", "points.latency")`, // Kill on a copy of AllFaults
-		"if o.Faults.Enables(\"host.power-loss\") {\n\t\to.Faults = o.Faults.Off(\"host.power-loss\").Enable(\"host.crash\", \"points.latency\")\n\t} else {\n\t\to.Faults = o.Faults.Enable(\"process.kill\", \"points.latency\")\n\t}",
-		"if more.Enables(\"host.crash\") {\n\t\tmore = more.Enable(\"process.kill\")\n\t}\n\tmore = more.Off(\"host.power-loss\", \"host.crash\")",
-		`if o.Faults.Enables("process.kill") || o.Faults.Enables("host.crash") {`,
+	for _, re := range []string{
+		`if _, _, got1 := s\.ch\.TryRecv\(\); got1 \{`, // fresh flag name, not got
+		`x \+= dstRecv\(s\.ch\)`,
+		`a, b := dstRecv\(s\.ch\), 2`,
+		`(?m)^\s*Sel:\s*\n\s*switch sel\d+ \{`,
+		`dst\.OnRecv\(dst\.RecvOnly\[struct\{\}\]\(req\.Cancel\)`,
+		`dst\.OnRecv\(dst\.RecvOnly\[struct\{\}\]\(done\)`,
+		`dst\.Done\(ctx\)\.Recv\(\)`,
+		`c := make\(chan os\.Signal, 1\)`,
+		`mu\s+dst\.Mutex`,
 	} {
-		if !strings.Contains(string(got), want) {
-			t.Errorf("want %s in:\n%s", want, got)
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
 		}
 	}
-	if !strings.Contains(notes, `marker "network partitioned" is now "fault: link.cut"`) || strings.Contains(notes, "Swarm") {
-		t.Errorf("notes:\n%s", notes)
+	if strings.Contains(migrated, "if v, _, got := s.ch.TryRecv()") {
+		t.Errorf("the select whose default uses the outer v took the shortcut:\n%s", migrated)
+	}
+	if !strings.Contains(warnings, "c is handed to signal.Notify, which takes a raw channel") {
+		t.Errorf("the signal channel wasn't reported:\n%s", warnings)
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }
 
-// -hosts renames stage 2's deprecated dsttest names by type.
-// Fails if h.Machine, h.Machines, *dsttest.Machine or
-// dsttest.MachineOption survives, the result doesn't vet, or the
-// project's own Machine method, another package's Machine type, or a
-// local named Machine, is renamed.
-func TestMigrateHosts(t *testing.T) {
-	_, here, _, _ := runtime.Caller(0)
-	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
-	dir := t.TempDir()
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "hosts", "p_test.go.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hostsmig\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "p_test.go"), src, 0o644)
-	os.MkdirAll(filepath.Join(dir, "other"), 0o755)
-	os.WriteFile(filepath.Join(dir, "other", "other.go"), []byte("package other\n\ntype Machine struct{}\n\ntype MachineOption int\n"), 0o644)
-	bin := filepath.Join(dir, "dstmigrate")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = filepath.Dir(here)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
-	for _, c := range [][]string{{"go", "mod", "tidy"}, {bin, "-hosts", "."}, {"go", "vet", "."}} {
-		cmd := exec.Command(c[0], c[1:]...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v\n%s", c, err, out)
+// Verifies: [named-chan-types], [own-world-param], [func-values]
+// Fails if: a named channel type, plain or generic, isn't an alias of
+// dst.Chan made by dst.MakeChan, or one with methods doesn't stay a raw
+// channel (reported); a function or literal taking a *dst.World doesn't
+// use it (the migration writes __w there); a function value with a World
+// equivalent (time.Now, time.Sleep, rand.Intn, net.Dial) isn't bound to
+// the World's, or one without (os.ReadFile, context.WithCancel) isn't
+// reported; or the migrated program doesn't build or prints otherwise.
+func TestMigrateLeftovers(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "leftovers")
+	for _, re := range []string{
+		`type Events = dst\.Chan\[int\]`,
+		`type Pipe\[T any\] = dst\.Chan\[T\]`,
+		`type Stream chan int`,
+		`e := dst\.MakeChan\[int\]\(__w, 2\)`,
+		`p := dst\.MakeChan\[string\]\(__w, 1\)`,
+		`s := make\(Stream, 1\)`,
+		`start := w\.Now\(\)`,
+		`w\.Sleep\(d\)`,
+		`t := w2\.Now\(\)`,
+		`w\.Since\(start\)`,
+		`clock\{now: w\.Now, sleep: w\.Sleep\}`,
+		`intn := w\.MathRand\(\)\.Intn`,
+		`dial := w\.Net\(\)\.Dial`,
+		`read := os\.ReadFile`,
+	} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
 		}
 	}
-	got, _ := os.ReadFile(filepath.Join(dir, "p_test.go"))
-	for _, want := range []string{"[]dsttest.HostOption", "var m *dsttest.Host = h.Host(\"db1\"", "range h.Hosts()", "fleet{}.Machine(\"own\")", "func (fleet) Machine(", "var Machine = \"a local\"", "other.Machine{}", "other.MachineOption(1)"} {
-		if !strings.Contains(string(got), want) {
-			t.Errorf("missing %q in\n%s", want, got)
+	if regexp.MustCompile(`__w\.(Now|Sleep|Since)`).MatchString(migrated) {
+		t.Errorf("a function taking a World got __w:\n%s", migrated)
+	}
+	for _, w := range []string{"named channel type Stream stays a raw channel: it has methods", "os.ReadFile used as a value", "context.WithCancel used as a value"} {
+		if !strings.Contains(warnings, w) {
+			t.Errorf("not reported: %q in\n%s", w, warnings)
 		}
 	}
-	for _, gone := range []string{"h.Machine(", "h.Machines()", "dsttest.Machine", "dsttest.MachineOption"} {
-		if strings.Contains(string(got), gone) {
-			t.Errorf("%q survived in\n%s", gone, got)
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+}
+
+// Verifies: [process-calls]
+// Fails if: an os process identity, environment or exit call (Getpid,
+// Getppid, Hostname, Getenv, LookupEnv, Setenv, Unsetenv, Clearenv,
+// Environ, ExpandEnv, Exit), or one used as a value, stays os's or
+// becomes something other than the World's method of the same name; or
+// the migrated program prints differently (Exit's skipped defer
+// included).
+func TestMigrateProcess(t *testing.T) {
+	want, got, migrated, _ := beforeAndAfter(t, "process")
+	if !strings.Contains(want, "cleared 0") || strings.Contains(want, "deferred") {
+		t.Fatalf("the original program printed %q", want)
+	}
+	for _, re := range []string{`__w\.Setenv\("DSTMIG_X", "1"\)`, `__w\.Getpid\(\) > 0, "ppid", __w\.Getppid\(\)`, `__w\.Hostname\(\)`,
+		`__w\.Getenv\("DSTMIG_X"\)`, `__w\.LookupEnv\(`, `__w\.ExpandEnv\(`, `__w\.Unsetenv\(`, `range __w\.Environ\(\)`, `__w\.Clearenv\(\)`,
+		`__w\.Exit\(3\)`, `env\{get: __w\.Getenv, lookup: __w\.LookupEnv\}`, `pid := __w\.Getpid\n`, `exit := __w\.Exit\n`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
 		}
+	}
+	if regexp.MustCompile(`\bos\.(Getpid|Getppid|Hostname|Getenv|LookupEnv|Setenv|Unsetenv|Clearenv|Environ|ExpandEnv|Exit)\b`).MatchString(migrated) {
+		t.Errorf("an os process call survived:\n%s", migrated)
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }

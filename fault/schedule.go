@@ -89,14 +89,14 @@ func (s *Schedule) next(r *rand.Rand) (time.Duration, bool) {
 			return 0, false
 		}
 		s.fired = true
-		d = Span(r, s.lo, s.hi)
+		d = Uniform(r, s.lo, s.hi)
 	default:
 		return 0, false
 	}
 	if s.burstN > 1 {
 		offs := make([]time.Duration, s.burstN-1)
 		for i := range offs {
-			offs[i] = Span(r, 0, s.within)
+			offs[i] = Uniform(r, 0, s.within)
 		}
 		slices.Sort(offs)
 		last := time.Duration(0)

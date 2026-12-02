@@ -17,9 +17,9 @@ import (
 // partitionToo, the network has also been partitioned.
 func needs(partitionToo bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		var ms []*dsttest.Machine
+		var ms []*dsttest.Host
 		for _, n := range []string{"a", "b", "c"} {
-			ms = append(ms, h.Machine(n, func(w *dst.World) {
+			ms = append(ms, h.Host(n, func(w *dst.World) {
 				for {
 					w.Rand().Uint64()
 					w.Sleep(time.Millisecond)
@@ -53,7 +53,7 @@ func needs(partitionToo bool) func(h *dsttest.Harness) {
 // the fault phase aren't shrunk, the shrunk run replays differently, or
 // nothing shrank (vacuous).
 func TestRun(t *testing.T) {
-	all := fault.Enable("host.power-loss", "link.cut", "host.pause", "disk.full", "disk.errors").Enable(faults.Network...)
+	all := fault.Enable("host.power-loss", "link.cut", "host.pause", "disk.full", "disk.errors").Enable(faults.Network()...)
 	o := dsttest.Options{Faults: all, FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	for _, tc := range []struct {
 		name         string
@@ -73,7 +73,7 @@ func TestRun(t *testing.T) {
 		if p.Seed == 0 {
 			t.Fatalf("%s: no failing path in 50 seeds", tc.name)
 		}
-		s := shrink.Run(o, setup, p, 200)
+		s := shrink.Run(t, o, setup, p, 200)
 		t.Logf("%s: %v", tc.name, s)
 		if got := s.String(); !strings.Contains(got, "faults "+tc.want+",") {
 			t.Errorf("%s: shrunk to %s, want faults %s", tc.name, got, tc.want)
@@ -100,9 +100,9 @@ func TestRun(t *testing.T) {
 // aNeverCrashes is a setup whose Final check fails if machine a ever
 // crashed: the failure shows only at the end of the run.
 func aNeverCrashes(h *dsttest.Harness) {
-	var a *dsttest.Machine
+	var a *dsttest.Host
 	for _, n := range []string{"a", "b", "c"} {
-		m := h.Machine(n, func(w *dst.World) {
+		m := h.Host(n, func(w *dst.World) {
 			for {
 				w.Rand().Uint64()
 				w.Sleep(time.Millisecond)
@@ -140,7 +140,7 @@ func TestRunDropsEvents(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no seed of 100 failed with 6 fault events or more")
 	}
-	s := shrink.Run(o, setup, p, 200)
+	s := shrink.Run(t, o, setup, p, 200)
 	t.Logf("%v", s)
 	if s.Shrunk.FaultEvents != 1 || s.Shrunk.Steps >= from.Steps || s.FaultPhase >= o.FaultPhase {
 		t.Errorf("shrunk to %d fault events (from %d), %d steps (from %d), fault phase %v: want 1, fewer, shorter", s.Shrunk.FaultEvents, from.FaultEvents, s.Shrunk.Steps, from.Steps, s.FaultPhase)
@@ -173,11 +173,60 @@ func TestDefaultFaultPhase(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no failing seed in 50")
 	}
-	s := shrink.Run(o, setup, p, 50)
+	s := shrink.Run(t, o, setup, p, 50)
 	if s.From.Fingerprint != want.Fingerprint || s.From.Steps != want.Steps {
 		t.Errorf("with FaultPhase zero, Run's original run is %#x in %d steps, dsttest's %#x in %d: not dsttest's default phase", s.From.Fingerprint, s.From.Steps, want.Fingerprint, want.Steps)
 	}
 	if s.FaultPhase <= 0 || s.FaultPhase >= 10*time.Second {
 		t.Errorf("shrunk fault phase %v: want cut below dsttest's default 10s", s.FaultPhase)
+	}
+}
+
+// Verifies: [no-change-grows-the-run], [drops-carry]
+// A failing path whose last fork, dropped, gives a run that fails the
+// same way with more fault events: with the budget for just that try,
+// Run doesn't take it. A path with a Drop list keeps it when a fork is
+// dropped.
+// Fails if: dropping a fork (or switching a fault off) is kept although
+// the run grew, or a fork drop loses the path's Drop list.
+func TestNoChangeGrowsTheRun(t *testing.T) {
+	o := dsttest.Options{Faults: fault.Enable("host.power-loss"), FaultPhase: 4 * time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	setup := aNeverCrashes // fails at the end, so every fault event fires
+	var p dsttest.Path
+	var from dsttest.Result
+	for seed := uint64(1); seed < 300 && p.Seed == 0; seed++ {
+		q := dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Step: 50, Seed: 3}, {Step: 120, Seed: 4}}}
+		r := dsttest.RunPath(q, o, setup, nil)
+		if r.Err == nil {
+			continue
+		}
+		d := dsttest.RunPath(dsttest.Path{Seed: seed, Forks: q.Forks[:1]}, o, setup, nil)
+		if d.Err != nil && dsttest.Signature(d.Err) == dsttest.Signature(r.Err) && d.FaultEvents > r.FaultEvents {
+			p, from = q, r
+		}
+	}
+	if p.Seed == 0 {
+		t.Fatal("no path in 300 seeds whose last fork, dropped, fails with more fault events")
+	}
+	// A Drop list survives a fork drop that is kept: the always-failing
+	// path below drops nothing it needs.
+	always := func(h *dsttest.Harness) {
+		h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Final("always", func(*dst.World) error { return errors.New("fails") })
+	}
+	o2 := dsttest.Options{Faults: fault.Enable("host.pause"), FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
+	q := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Step: 30, Seed: 5}}, Drop: []int{1}}
+	// Both shrinks first, then the checks (each runs in workers that run
+	// this test up to it: see dsttest.Runner).
+	s := shrink.Run(t, o, setup, p, 3)    // the original, host.power-loss off (no failure), the last fork dropped
+	s2 := shrink.Run(t, o2, always, q, 3) // the original, host.pause off, the fork dropped
+	if s.Tries != 3 {
+		t.Fatalf("%d tries, want 3 (the fork drop wasn't tried)", s.Tries)
+	}
+	if s.Shrunk.FaultEvents > from.FaultEvents || len(s.Path.Forks) != 2 {
+		t.Errorf("kept a fork drop that grew the run: %v", s)
+	}
+	if len(s2.Path.Forks) != 0 || len(s2.Path.Drop) != 1 || s2.Path.Drop[0] != 1 {
+		t.Errorf("after a fork drop the path is %v, want the Drop list [1] kept and no forks", s2.Path)
 	}
 }

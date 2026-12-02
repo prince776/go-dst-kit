@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing/fstest"
 	"time"
 
@@ -22,6 +23,7 @@ var FSChecks = []Check{
 	{"fs/append", fsAppend},
 	{"fs/seek-readat-writeat", fsSeekAt},
 	{"fs/truncate", fsTruncate},
+	{"fs/handle-refusals", fsHandleRefusals},
 	{"fs/dirs", fsDirs},
 	{"fs/rename", fsRename},
 	{"fs/remove", fsRemove},
@@ -136,6 +138,44 @@ func fsTruncate(w *dst.World) {
 	f.Close()
 	if got := read(fsys, "f"); got != "he\x00\x00" {
 		failf("after truncates %q", got)
+	}
+}
+
+// fsHandleRefusals: what os's handle methods refuse, each changing
+// nothing: ReadAt through a write-only handle (EBADF) and of a directory
+// (EISDIR), as Read does; WriteAt at a negative offset (an error, through
+// any handle: os's text is "negative offset", Linux's pwrite says EINVAL,
+// and either will do); Truncate to a negative size (EINVAL).
+func fsHandleRefusals(w *dst.World) {
+	fsys := w.FS()
+	must(dst.WriteFile(fsys, "f", []byte("hello"), 0o644))
+	wo, err := fsys.OpenFile("f", os.O_WRONLY, 0)
+	must(err)
+	if n, err := wo.ReadAt(make([]byte, 5), 0); n != 0 || !errors.Is(err, syscall.EBADF) {
+		failf("ReadAt through a write-only handle: %d, %v; want EBADF", n, err)
+	}
+	if n, err := wo.WriteAt([]byte("x"), -1); n != 0 || err == nil {
+		failf("WriteAt at -1: %d, %v; want an error", n, err)
+	}
+	if err := wo.Truncate(-1); !errors.Is(err, syscall.EINVAL) {
+		failf("Truncate(-1): %v; want EINVAL", err)
+	}
+	wo.Close()
+	ro, err := dst.Open(fsys, "f")
+	must(err)
+	if n, err := ro.WriteAt([]byte("x"), -1); n != 0 || err == nil {
+		failf("WriteAt at -1 through a read-only handle: %d, %v; want an error", n, err)
+	}
+	ro.Close()
+	if got := read(fsys, "f"); got != "hello" {
+		failf("after refused calls the file holds %q", got)
+	}
+	must(fsys.Mkdir("d", 0o755))
+	d, err := dst.Open(fsys, "d")
+	must(err)
+	defer d.Close()
+	if n, err := d.ReadAt(make([]byte, 5), 0); n != 0 || !errors.Is(err, syscall.EISDIR) {
+		failf("ReadAt of a directory: %d, %v; want EISDIR", n, err)
 	}
 }
 

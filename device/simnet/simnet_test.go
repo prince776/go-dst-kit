@@ -16,7 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/devenv"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -52,7 +52,7 @@ func TestStreamIsExact(t *testing.T) {
 		reset := seed%2 == 0
 		opts := simworld.Options{Seed: seed, Net: simnet.Options{MinLatency: time.Microsecond, MeanLatency: 5 * time.Millisecond}}
 		if reset {
-			opts.Faults = faultrun.Exactly(fault.Mix{}, "link.reset", 0.02)
+			opts.Faults = injector.Exactly(fault.Mix{}, "link.reset", 0.02)
 		}
 		sim := simworld.New(opts)
 		var got, sent []byte
@@ -358,7 +358,7 @@ func TestLossDelays(t *testing.T) {
 	for seed := uint64(1); seed <= 100; seed++ {
 		base := simworld.Options{Seed: seed, Net: simnet.Options{MinLatency: time.Millisecond, MeanLatency: time.Millisecond}}
 		lossy := base
-		lossy.Faults = faultrun.Exactly(fault.Mix{}, "link.lossy", 1, fault.Level(0.2, 0.2))
+		lossy.Faults = injector.Exactly(fault.Mix{}, "link.lossy", 1, fault.Level(0.2, 0.2))
 		lossy.Hooks = &devenv.Hooks{Mark: func(e string) {
 			if e == "link lost a segment" {
 				losses++
@@ -383,8 +383,8 @@ func TestLossDelays(t *testing.T) {
 // (negative) all seeds draw the same links; or Links unset changes a run.
 func TestLinksPerSeed(t *testing.T) {
 	opts := func(seed uint64) simworld.Options {
-		m := faultrun.Exactly(fault.Mix{}, "link.slow", 0.5, fault.Size(25*time.Millisecond, 75*time.Millisecond))
-		return simworld.Options{Seed: seed, Faults: faultrun.Exactly(m, "link.lossy", 0.5, fault.Level(0.1, 0.1))}
+		m := injector.Exactly(fault.Mix{}, "link.slow", 0.5, fault.Size(25*time.Millisecond, 75*time.Millisecond))
+		return simworld.Options{Seed: seed, Faults: injector.Exactly(m, "link.lossy", 0.5, fault.Level(0.1, 0.1))}
 	}
 	draw := func(seed uint64, warm bool) []time.Duration {
 		sim := simworld.New(opts(seed))
@@ -428,7 +428,7 @@ func TestLinksPerSeed(t *testing.T) {
 	for seed := uint64(1); seed <= 20; seed++ {
 		plain := simworld.Options{Seed: seed, Net: simnet.Options{MinLatency: time.Millisecond, MeanLatency: time.Millisecond}}
 		zeroLinks := plain
-		zeroLinks.Faults = faultrun.Exactly(fault.Mix{}, "link.slow", 0, fault.Size(time.Second, time.Second)) // no link has it
+		zeroLinks.Faults = injector.Exactly(fault.Mix{}, "link.slow", 0, fault.Size(time.Second, time.Second)) // no link has it
 		_, _, _, a := sendAll(t, plain, 50)
 		_, _, _, b := sendAll(t, zeroLinks, 50)
 		if a != b {
@@ -443,7 +443,7 @@ func TestLinksPerSeed(t *testing.T) {
 // reset.
 func TestHealMayReset(t *testing.T) {
 	run := func(prob float64) (crossErr, sameSideErr error) {
-		sim := simworld.New(simworld.Options{Seed: 1, Faults: faultrun.Exactly(fault.Mix{}, "link.heal-reset", prob)})
+		sim := simworld.New(simworld.Options{Seed: 1, Faults: injector.Exactly(fault.Mix{}, "link.heal-reset", prob)})
 		sim.Run(func(w *dst.World) {
 			srv := sim.Machine("srv")
 			ln, _ := srv.World.Net().Listen("tcp", "srv:7")

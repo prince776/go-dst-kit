@@ -2,12 +2,14 @@ package sched_test
 
 import (
 	"errors"
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/cthread"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -166,4 +168,76 @@ func TestStallFindsItsOwnRun(t *testing.T) {
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "blocked outside the World, in chan receive at") {
 		t.Errorf("the watchdog: %v", r.Err)
 	}
+}
+
+// Verifies: [in-c-is-escape]
+// Fails if: a task in a C call for longer than StallWarn gets no "in C"
+// warning (or a "busy" one), or doesn't fail the run under
+// StrictEscapes with a StallError of that kind; or, the negative case
+// (a short C call), it is warned of.
+func TestInCIsEscape(t *testing.T) {
+	if !cthread.Available {
+		t.Skip("cgo is off")
+	}
+	for _, strict := range []bool{false, true} {
+		r := simworld.Run(stallOpts(strict), func(w *dst.World) {
+			cthread.Usleep(int(stallFor / time.Microsecond))
+			w.Sleep(time.Millisecond)
+		})
+		var se *sched.StallError
+		switch {
+		case strict && (!errors.As(r.Err, &se) || se.Warning.Kind != "in C"):
+			t.Fatalf("strict: got %v, want a StallError in C", r.Err)
+		case !strict && (r.Err != nil || len(r.Warnings) != 1 || r.Warnings[0].Kind != "in C"):
+			t.Fatalf("not strict: err %v, warnings %+v; want one in C", r.Err, r.Warnings)
+		}
+	}
+	r := simworld.Run(stallOpts(true), func(w *dst.World) {
+		cthread.Usleep(1000)
+		w.Sleep(time.Millisecond)
+	})
+	if r.Err != nil || len(r.Warnings) != 0 {
+		t.Fatalf("a short C call: err %v, warnings %+v", r.Err, r.Warnings)
+	}
+}
+
+var rawLock, rawLockAlone sync.Mutex
+
+// Verifies: [dead-lock-hinted]
+// Fails if: a watchdog failure whose holder waits on a raw lock a killed
+// process's goroutine holds doesn't say it is possibly a lock a dead
+// process holds; or, the negative case (the lock held by a live raw
+// goroutine, in a process where no goroutine was ever killed or left
+// parked), it says so.
+func TestDeadLockHinted(t *testing.T) {
+	if execution.Isolate(t) { // Parked must be 0 for the negative case
+		return
+	}
+	opts := simworld.Options{Seed: 1, Watchdog: 300 * time.Millisecond, StallWarn: -1}
+	const hint = "possibly a lock a dead process holds"
+	rawLockAlone.Lock()
+	r := simworld.Run(opts, func(w *dst.World) {
+		rawLockAlone.Lock() // held by the test's goroutine: no one died
+		rawLockAlone.Unlock()
+	})
+	rawLockAlone.Unlock()
+	if r.Err == nil || strings.Contains(r.Err.Error(), hint) {
+		t.Fatalf("no dead process: got %v", r.Err)
+	}
+	s := simworld.New(opts)
+	a := s.Machine("a")
+	r = s.Run(func(w *dst.World) {
+		a.World.Go(func() {
+			rawLock.Lock()
+			dst.MakeChan[int](a.World, 0).Recv() // holds it, parked
+		})
+		w.Sleep(time.Millisecond)
+		s.S.Kill(a.M)
+		rawLock.Lock() // a package-level lock the dead process holds
+		rawLock.Unlock()
+	})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), hint) {
+		t.Fatalf("a lock a killed process holds: got %v, want the hint", r.Err)
+	}
+	rawLock.Unlock() // let the stuck main go on to its next World operation, where it halts
 }

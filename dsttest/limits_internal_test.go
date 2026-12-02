@@ -2,8 +2,11 @@ package dsttest
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,8 +70,8 @@ func TestQuietIsComplement(t *testing.T) {
 	windows := 0
 	for seed := uint64(1); seed <= 10; seed++ {
 		res := runSeed(seed, opts, func(h *Harness) {
-			a := h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
-			b := h.Machine("b", func(w *dst.World) { w.Sleep(time.Hour) })
+			a := h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
+			b := h.Host("b", func(w *dst.World) { w.Sleep(time.Hour) })
 			h.Final("quiet", func(*dst.World) error {
 				start := h.World().Now().Add(-h.Elapsed())
 				got, want := h.Quiet(a, b), h.Timeline().Quiet(start, h.World().Now(), "a", "b")
@@ -89,7 +92,7 @@ func TestQuietIsComplement(t *testing.T) {
 }
 
 // bruteQuiet reads tl a millisecond at a time.
-func bruteQuiet(tl Timeline, hosts []string, end int, at func(int) time.Time) []Interval {
+func bruteQuiet(tl Timeline, hosts []string, end int, at func(int) time.Time) Intervals {
 	in := func(h string) bool {
 		for _, x := range hosts {
 			if x == h {
@@ -167,17 +170,17 @@ func TestLimitsHold(t *testing.T) {
 			var log []string
 			res := runSeed(seed, opts, func(h *Harness) {
 				for _, n := range []string{"a", "b", "c", "d"} {
-					h.Machine(n, func(w *dst.World) {
+					h.Host(n, func(w *dst.World) {
 						for {
 							dst.WriteFile(w.FS(), "f", []byte("x"), 0o644)
 							w.Sleep(5 * time.Millisecond)
 						}
 					})
 				}
-				h.OnLoss(func(m *Machine) bool { return m.Name() == "d" }, func(*Machine) {})
+				h.OnLoss(func(m *Host) bool { return m.Name() == "d" }, func(*Host) {})
 				h.Always("count", func() error {
 					down, cut := 0, 0
-					for _, m := range h.Machines() {
+					for _, m := range h.Hosts() {
 						if m.Dead() || m.Lost() || m.Paused() {
 							down++
 						}
@@ -201,7 +204,7 @@ func TestLimitsHold(t *testing.T) {
 						logged[k]++
 					}
 				}
-				if _, rest, ok := strings.Cut(l, "nemesis: fault event "); ok {
+				if _, rest, ok := strings.Cut(l, "inject: fault event "); ok {
 					fmt.Sscanf(rest, "%d", &last)
 				}
 				if strings.Contains(l, ": skipped (") {
@@ -248,7 +251,7 @@ func TestCapHolds(t *testing.T) {
 			res := runSeed(seed, opts, func(h *Harness) {
 				names := []string{"a", "b", "c"}
 				for _, n := range names {
-					h.Machine(n, func(w *dst.World) { w.Sleep(time.Hour) })
+					h.Host(n, func(w *dst.World) { w.Sleep(time.Hour) })
 				}
 				h.Final("links", func(*dst.World) error {
 					for _, x := range names {
@@ -289,28 +292,49 @@ func TestCapHolds(t *testing.T) {
 // does; a link is Slow, Lossy or UDPBlocked on the timeline other than
 // exactly when h.Link says it adds latency, loses, or drops datagrams
 // (Slow all run, the other two ending with the fault phase), each named
-// by its property; a slow disk has no Slow entry (or one that isn't
-// disk.slow's); or (against vacuity) none of these is ever on it.
+// by its property; a disk is Slow on the timeline (one entry, all run,
+// named disk.slow) other than exactly when its fsyncs, timed by its
+// host, show it slow (those outside its stalls averaging over 3x the
+// run's SyncLatency, or 1ms); a latency spike isn't one Slow entry on every link
+// (target "") from the start, open, exactly when the network's latency is
+// the run's x20; a disk's Stalled entries aren't exactly the stalls the
+// event log shows ("disk D stalls for d"), merged when one begins before
+// the last ends, cut short by the disk's power loss ("disk D crashed")
+// or the fault phase's end, open while one lasts; or (against vacuity)
+// none of these is ever on it, or no stall is ever merged or cut short
+// by a crash.
 func TestTimelinePeriods(t *testing.T) {
-	mix := alwaysOn("disk.full", "disk.slow", "link.slow", "link.lossy", "link.udp-block").
-		Set("disk.slow", fault.Chance(0.5, 0.5)).Set("link.udp-block", fault.Chance(0.5, 0.5))
+	mix := alwaysOn("disk.full", "disk.slow", "host.power-loss", "link.slow", "link.lossy", "link.udp-block", "link.latency-spike").
+		Set("disk.slow", fault.Chance(0.5, 0.5)).Set("link.udp-block", fault.Chance(0.5, 0.5)).Set("link.latency-spike", fault.Chance(0.5, 0.5)).
+		Enable("disk.stall") // on in half the runs (not Settable)
 	opts := Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 500 * time.Millisecond}
 	seen := map[string]int{}
+	lo, hi := math.Inf(1), 0.0 // the margins of the slow-disk verdicts
 	for seed := uint64(1); seed <= 30; seed++ {
 		var failure error
+		var log []string
+		syncs := map[string][]span{} // each host's fsyncs that returned (true time), across its boots
 		res := runSeed(seed, opts, func(h *Harness) {
 			names := []string{"a", "b", "c"}
 			for _, n := range names {
-				h.Machine(n, func(w *dst.World) {
+				h.Host(n, func(w *dst.World) {
 					for i := 0; ; i++ {
-						dst.WriteFile(w.FS(), fmt.Sprint("f", i%5), make([]byte, 100), 0o644)
+						name := fmt.Sprint("f", i%5)
+						dst.WriteFile(w.FS(), name, make([]byte, 100), 0o644)
+						if f, err := w.FS().OpenFile(name, os.O_WRONLY, 0); err == nil {
+							start := h.sim.S.Now()
+							if f.Sync() == nil {
+								syncs[n] = append(syncs[n], span{from: start, to: h.sim.S.Now()})
+							}
+							f.Close()
+						}
 						w.Sleep(20 * time.Millisecond)
 					}
 				})
 			}
 			h.Final("periods", func(*dst.World) error {
 				base := h.World().Now().Add(-h.sim.S.Now())
-				phaseEnd := base.Add(h.faultStart + opts.FaultPhase)
+				phaseEnd := base.Add(h.inject.Start() + opts.FaultPhase)
 				tl := h.Timeline()
 				events := map[int]FaultEvent{}
 				for _, e := range h.faultsDone {
@@ -318,24 +342,68 @@ func TestTimelinePeriods(t *testing.T) {
 				}
 				for _, e := range tl.Of(Full) {
 					ev, ok := events[e.N]
-					if e.Fault != "disk.full" || !ok || ev.Class != "disk.full" || !e.From.Equal(base.Add(h.faultStart+ev.At)) || !e.To.Equal(phaseEnd) {
+					if e.Fault != "disk.full" || !ok || ev.Class != "disk.full" || !e.From.Equal(base.Add(h.inject.Start()+ev.At)) || !e.To.Equal(phaseEnd) {
 						return fmt.Errorf("full entry %+v (event %+v, the phase ends %v)", e, ev, phaseEnd)
 					}
 					seen["full"]++
 				}
-				for _, m := range h.Machines() {
+				for _, m := range h.Hosts() {
+					var got []span
+					for _, e := range tl.For(m.Name() + "/disk").Of(Stalled) {
+						s := span{from: e.From.Sub(base), open: e.To.IsZero()}
+						if !s.open {
+							s.to = e.To.Sub(base)
+						}
+						got = append(got, s)
+					}
+					// The log names the main disk by its device, "HOST/root".
+					want2 := stallsFromLog(log, m.Name()+"/root", h.inject.Start()+opts.FaultPhase, h.sim.S.Now(), seen)
+					if !reflect.DeepEqual(got, want2) {
+						return fmt.Errorf("%s: stalled entries %v, the log's stalls %v", m.Name(), got, want2)
+					}
+					seen[Stalled] += len(got)
+					// A slow disk, as its fsyncs show it: a Sync sleeps an
+					// exponential time of mean SyncLatency (capped at 10x),
+					// and disk.slow makes that mean max(SyncLatency, 1ms)
+					// times 10 to 100. The fsyncs outside its stalls (which
+					// lengthen them) average under 1x that floor on a disk
+					// that isn't slow, and about 10x or more on one that is.
 					slow := tl.For(m.Name() + "/disk").Of(Slow)
-					sd := m.m.SimDisk(0)
-					want := 0
-					for _, sp := range sd.Timeline() {
-						if sp.What == Slow {
-							want++
+					var total time.Duration
+					n := 0
+					for _, sy := range syncs[m.Name()] {
+						if !slices.ContainsFunc(got, func(st span) bool { return sy.to >= st.from && (st.open || sy.from <= st.to) }) {
+							total += sy.to - sy.from
+							n++
 						}
 					}
-					if len(slow) != want || want > 0 && slow[0].Fault != "disk.slow" {
-						return fmt.Errorf("%s: slow disk entries %v, the disk says %d", m.Name(), slow, want)
+					if n < 5 {
+						return fmt.Errorf("%s: %d fsyncs returned outside stalls, too few to tell a slow disk", m.Name(), n)
 					}
-					seen["slow disk"] += want
+					mean, floor := total/time.Duration(n), max(h.Settings().SyncLatency, time.Millisecond)
+					want := mean > 3*floor
+					if want != (len(slow) == 1) || len(slow) > 1 || want && (slow[0].Fault != "disk.slow" || !slow[0].From.Equal(base) || !slow[0].To.IsZero()) {
+						return fmt.Errorf("%s: slow disk entries %v, but its %d fsyncs average %v (SyncLatency %v): slow %v", m.Name(), slow, n, mean, h.Settings().SyncLatency, want)
+					}
+					if want {
+						seen["slow disk"]++
+						lo = min(lo, float64(mean)/float64(floor))
+					} else {
+						hi = max(hi, float64(mean)/float64(floor))
+					}
+				}
+				var spikes Timeline
+				for _, e := range tl {
+					if e.Target == "" && e.Fault == "link.latency-spike" {
+						spikes = append(spikes, e)
+					}
+				}
+				spiked := h.Settings().MeanLatency == 20*time.Duration(100+runRand(seed, "run/net").IntN(2000))*time.Microsecond
+				if spiked != (len(spikes) == 1) || len(spikes) > 1 || spiked && (spikes[0].What != Slow || !spikes[0].From.Equal(base) || !spikes[0].To.IsZero()) {
+					return fmt.Errorf("latency spike entries %v, the network's mean latency %v (spiked %v)", spikes, h.Settings().MeanLatency, spiked)
+				}
+				if spiked {
+					seen["spike"]++
 				}
 				for _, x := range append([]string{"test"}, names...) {
 					for _, y := range append([]string{"test"}, names...) {
@@ -365,7 +433,7 @@ func TestTimelinePeriods(t *testing.T) {
 				}
 				return nil
 			})
-		}, nil)
+		}, func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) })
 		if res.Err != nil {
 			failure = res.Err
 		}
@@ -373,11 +441,12 @@ func TestTimelinePeriods(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, failure)
 		}
 	}
-	for _, k := range []string{"full", "slow disk", Slow, Lossy, UDPBlocked} {
+	for _, k := range []string{"full", "slow disk", Slow, Lossy, UDPBlocked, Stalled, "spike", "merged stall", "stall cut by a crash"} {
 		if seen[k] == 0 {
 			t.Errorf("vacuous: no %s on the timeline (%v)", k, seen)
 		}
 	}
+	t.Logf("over 30 seeds: %v; fsyncs' mean over the floor: slow disks %.1fx at least, others %.1fx at most", seen, lo, hi)
 }
 
 func cmpOr(errs ...error) error {
@@ -398,7 +467,7 @@ func TestRateIsTheRuns(t *testing.T) {
 	mix := alwaysOn("link.reset", "link.slow", "host.pause").Set("link.reset", fault.Chance(0.3, 0.3)).Set("link.slow", fault.Chance(0.4, 0.4)).
 		Enable("disk.errors.fsync").Set("disk.errors.fsync", fault.OffShare(1))
 	res := runSeed(1, Options{Faults: mix, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-		m := h.Machine("a", func(w *dst.World) { w.Sleep(time.Hour) })
+		m := h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
 		h.Final("rates", func(*dst.World) error {
 			for name, want := range map[string]float64{"link.reset": 0.3, "link.slow": 0.4, "disk.errors.fsync": 0, "host.pause": 0, "disk.torn": 0} {
 				if got := h.Rate(name); got != want {
@@ -440,7 +509,7 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 		var failure error
 		res := runSeed(seed, Options{Faults: mix, FaultPhase: ph, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 			for _, n := range []string{"a", "b"} {
-				h.Machine(n, func(w *dst.World) { w.Sleep(time.Hour) })
+				h.Host(n, func(w *dst.World) { w.Sleep(time.Hour) })
 			}
 			h.Final("settings", func(*dst.World) error {
 				near := func(what string, got, want time.Duration) error {
@@ -451,7 +520,7 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 				}
 				tl := h.Timeline()
 				if s := h.FaultSettings("host.slow"); h.On("host.slow") {
-					for _, m := range h.Machines() {
+					for _, m := range h.Hosts() {
 						st := tl.For(m.Name()).By("host.slow")
 						if len(st) < 100 {
 							continue // not one of the slow hosts (or few stalls)
@@ -498,4 +567,57 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 	if slowSeeds < 3 || pauseSeeds == 0 {
 		t.Fatalf("vacuous: %d seeds with a slow host, %d with enough pauses", slowSeeds, pauseSeeds)
 	}
+}
+
+// stallsFromLog is disk's stalls as the event log shows them: each
+// "disk D stalls for d" from then for d, joining the last one when it
+// hasn't ended (a merge); a "disk D crashed" or the fault phase's end
+// (phaseEnd) ends the one under way; one still going at now is open.
+// Times are true time since the run's start. It counts merges and stalls
+// cut by a crash in seen.
+func stallsFromLog(log []string, disk string, phaseEnd, now time.Duration, seen map[string]int) []span {
+	var out []span
+	cut := func(at time.Duration) bool {
+		if n := len(out); n > 0 && out[n-1].to > at {
+			out[n-1].to = at
+			return true
+		}
+		return false
+	}
+	ended := false
+	for _, l := range log {
+		ts, ev, _ := strings.Cut(strings.TrimSpace(l), " ")
+		at, err := time.ParseDuration(ts)
+		if err != nil {
+			continue
+		}
+		if !ended && at > phaseEnd {
+			cut(phaseEnd)
+			ended = true
+		}
+		if d, ok := strings.CutPrefix(ev, "disk "+disk+" stalls for "); ok {
+			dur, err := time.ParseDuration(d)
+			if err != nil {
+				continue
+			}
+			if n := len(out); n > 0 && out[n-1].to >= at {
+				out[n-1].to = max(out[n-1].to, at+dur)
+				seen["merged stall"]++
+			} else {
+				out = append(out, span{from: at, to: at + dur})
+			}
+		}
+		if strings.HasPrefix(ev, "disk "+disk+" crashed") && cut(at) {
+			seen["stall cut by a crash"]++
+		}
+	}
+	if !ended && now >= phaseEnd {
+		cut(phaseEnd)
+	}
+	for i := range out {
+		if out[i].to > now {
+			out[i].to, out[i].open = 0, true
+		}
+	}
+	return out
 }

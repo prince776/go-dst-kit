@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/dstbugs"
@@ -63,7 +62,12 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	}
 	t.Run("none", func(t *testing.T) {
 		t.Setenv("DSTBUG", "")
-		rep := sweepOrExplore(opts, setup)
+		r := NewRunner(t, opts, setup)
+		defer r.Close()
+		if r.skip {
+			return
+		}
+		rep := r.sweepOrExplore()
 		if !rep.OK() {
 			for _, f := range rep.Failed {
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
@@ -89,22 +93,25 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			if p.Setup != nil {
 				su = p.Setup
 			}
-			var mu sync.Mutex
-			registered := map[string]bool{WorkloadFinishes: true}
 			names := strings.Split(p.Bug, ",")
-			before := hitsOf(names)
-			rep := sweepOrExplore(o, func(h *Harness) {
-				su(h)
-				mu.Lock()
-				defer mu.Unlock()
-				for _, a := range h.always {
-					registered[a.name] = true
+			for i := range names {
+				names[i] = strings.TrimSpace(names[i])
+			}
+			r := NewRunner(t, o, su)
+			defer r.Close()
+			if r.skip {
+				return
+			}
+			before := r.reached(names)
+			rep := r.sweepOrExplore()
+			after := r.reached(names)
+			// The checks the setup registers, as its runs reported them.
+			registered := map[string]bool{WorkloadFinishes: true}
+			for _, res := range rep.Results {
+				for _, c := range res.checks {
+					registered[c] = true
 				}
-				for _, f := range h.final {
-					registered[f.name] = true
-				}
-			})
-			after := hitsOf(names)
+			}
 			for _, problem := range plantProblems(p, rep, registered, before, after) {
 				t.Error(problem)
 			}
@@ -116,15 +123,6 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			}
 		})
 	}
-}
-
-// hitsOf reads each switch's reach count.
-func hitsOf(names []string) []int64 {
-	hits := make([]int64, len(names))
-	for i, n := range names {
-		hits[i] = dstbugs.Hits(strings.TrimSpace(n))
-	}
-	return hits
 }
 
 // plantProblems says what is wrong with plant p's sweep rep: registered
@@ -234,9 +232,9 @@ func firstLine(err error) string {
 
 // sweepOrExplore is Explore with Options.Explore or -dst.explore, else
 // Sweep, as Run decides.
-func sweepOrExplore(opts Options, setup func(h *Harness)) Report {
-	if opts.Explore > 0 || *flagExplore > 0 {
-		return Explore(opts, setup)
+func (r *Runner) sweepOrExplore() Report {
+	if r.opts.Explore > 0 || *flagExplore > 0 {
+		return r.explore()
 	}
-	return Sweep(opts, setup)
+	return r.sweep()
 }

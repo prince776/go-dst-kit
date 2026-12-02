@@ -49,13 +49,16 @@
 //   - Stall makes the disk stop answering for a while: every operation
 //     that reaches it (an open, a read, a write, a Sync, a directory
 //     operation) blocks until the stall ends, then goes on as usual. A
-//     power loss ends a stall (the disk resets); a kill doesn't.
+//     power loss ends a stall (the disk resets), and so does StopFaults;
+//     a kill doesn't.
 //   - Open files go stale after a crash.
 //   - A machine may have several disks (Mux): a root disk, and disks
 //     mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
-//     removing or renaming a mount point with EBUSY.
+//     removing or renaming a mount point (or a directory holding one)
+//     with EBUSY. A mount's directory is relative, as the processes name
+//     files ("wal").
 //   - A kill (the process dies, the host stays up) keeps the page cache:
 //     every completed write and directory change is still there after
 //     restart, and still unsynced.
@@ -100,6 +103,10 @@
 // old data).
 //
 // Verified:
+//   - [fill-stall-report] Fill and Stall report whether they changed
+//     anything: Fill is false on a full disk, Stall false when the disk is
+//     stalled until at least the asked end already; a false one changes
+//     nothing.
 //   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
 //     operation a crash lost (dsttest marks each, "a crash lost an
 //     unsynced truncate" and so on, as guidance features).
@@ -146,6 +153,19 @@
 //     in files, entries and errors are the machine-tree names; each disk
 //     draws from streams of its own, so adding one changes no other's
 //     crashes.
+//   - [mount-dir-checked] New and NewMux refuse (panic, naming it) a
+//     mount directory the processes couldn't name: absolute ("/wal"),
+//     empty, the tree itself, or escaping it; a relative one inside the
+//     tree mounts there.
+//   - [mount-ancestor-busy] Renaming a directory that holds a mount
+//     point, or renaming onto one, fails with EBUSY and changes nothing.
+//   - [stop-faults-ends-stall] After StopFaults no operation waits for a
+//     stall: one blocked by it goes on then, and its "stalled" span ends
+//     then.
+//   - [holes-report-exact] When a crash writes a file back with holes,
+//     its pages decide what it lost: no tear is reported for it, and each
+//     of its unsynced writes counts as lost exactly when some of its
+//     bytes, as the writes leave them, aren't on the disk.
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
@@ -190,6 +210,7 @@
 package simdisk
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -229,7 +250,9 @@ type Options struct {
 	PageSize int
 	// Dir, if set, is the directory of the machine's tree this disk holds
 	// (a mount point, see Mux): its names are that directory's, and its
-	// root is it. Empty: the disk holds the whole tree.
+	// root is it. Empty: the disk holds the whole tree. It is relative,
+	// as the processes name files ("wal", not "/wal"): New and NewMux
+	// panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
 
@@ -244,7 +267,7 @@ type FS struct {
 	rng   *rand.Rand
 	holes *rand.Rand // hole page choices only ([holes-own-stream])
 	// unordered: directory changes survive a crash per name
-	// (faults.DiskDirsUnordered, on an unordered disk).
+	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
 	dirs      *rand.Rand // unordered directory changes' decisions only
 	meta      *rand.Rand // directory operation, directory Sync and Close errors only
@@ -283,9 +306,10 @@ type FS struct {
 	temps    int // names MkdirTemp and CreateTemp have tried
 	// stallUntil: Stall's end, in the scheduler's true time (0: none).
 	stallUntil time.Duration
-	stalls     []device.Span // each stall, merged with the ones it overlaps
-	fulls      []device.Span // each time it was full (Fill to StopFaults)
-	slow       bool          // faults.DiskSlow: fsync slower all run
+	stallWake  *dst.Cond  // operations waiting out a stall (endStall wakes them)
+	stalls     []sim.Span // each stall, merged with the ones it overlaps
+	fulls      []sim.Span // each time it was full (Fill to StopFaults)
+	slow       bool       // faults.DiskSlow(): fsync slower all run
 	// open: the handles opened and not closed, since the last crash.
 	open map[*file]struct{}
 }
@@ -452,13 +476,16 @@ func (o *op) touches(x *inode) bool {
 // durable. Its streams are env's: Rand("") for its own draws, "holes",
 // "dirs", "meta" and "corrupt" for those that must not move them.
 func New(env sim.Env, opts Options) *FS {
+	if opts.Dir != "" {
+		checkMountDir(opts.Dir)
+	}
 	f := &FS{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
 		dirs: env.Rand("dirs"), meta: env.Rand("meta"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
-	if _, ok := env.Has(faults.DiskDirsUnordered, ""); ok && !opts.Ordered {
+	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
 		f.unordered = true
 	}
-	if inj, ok := env.Has(faults.DiskSlow, ""); ok {
+	if inj, ok := env.Has(faults.DiskSlow(), ""); ok {
 		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
 		f.slow = true
 		env.Mark("a machine has a slow disk")
@@ -494,7 +521,7 @@ func (f *FS) issue(o *op) {
 
 // powerLoss may crash the machine (never returning) inside an I/O call.
 func (f *FS) powerLoss() {
-	if f.env.Happens(faults.DiskPowerLossInIO) {
+	if f.env.Happens(faults.DiskPowerLossInIO()) {
 		f.env.Logf("power loss at disk %s inside an I/O call", f.name)
 		f.env.CrashSelf()
 	}
@@ -531,23 +558,26 @@ func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
 
 // createErr is the injected error, if any, of a create or Link.
 func (f *FS) createErr(opName string) error {
-	if f.metaError(faults.DiskErrorsMeta, "meta", opName) {
+	if f.metaError(faults.DiskErrorsMeta(), "meta", opName) {
 		return syscall.EIO
 	}
-	if f.metaError(faults.DiskErrorsNoSpace, "nospace", opName) {
+	if f.metaError(faults.DiskErrorsNoSpace(), "nospace", opName) {
 		return syscall.ENOSPC
 	}
 	return nil
 }
 
 // Fill makes the disk full from now on: it holds no more bytes than it
-// does now, until StopFaults (see the package doc).
-func (f *FS) Fill() {
-	if !f.full {
-		f.fulls = append(f.fulls, device.Span{From: f.env.Now(), Open: true})
+// does now, until StopFaults (see the package doc). It reports false,
+// changing nothing, if the disk is full already.
+func (f *FS) Fill() bool {
+	if f.full {
+		return false
 	}
+	f.fulls = append(f.fulls, sim.Span{From: f.env.Now(), Open: true})
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk %s is full (%d bytes)", f.name, f.capacity)
+	return true
 }
 
 // Full reports whether the disk is full (Fill, until StopFaults).
@@ -614,32 +644,42 @@ func (f *FS) used() int64 {
 func (f *FS) enter() {
 	f.env.World().Gosched()
 	for f.env.Now() < f.stallUntil {
-		f.env.World().Sleep(f.stallUntil - f.env.Now())
+		if f.stallWake == nil {
+			f.stallWake = dst.NewCond(sim.NoLock{})
+		}
+		// A timed wait, not a Sleep: a stall ended early (a power loss,
+		// StopFaults) lets the operation go on then.
+		f.stallWake.WaitAsFor("disk "+f.name+" stalled", f.stallUntil-f.env.Now())
 	}
 }
 
 // Stall makes the disk stop answering for d from now (or until a later
 // stall's end): every operation that reaches it blocks until then. A
-// power loss ends it.
-func (f *FS) Stall(d time.Duration) {
+// power loss ends it. It reports false, changing nothing, if the disk is
+// stalled until now+d or later already.
+func (f *FS) Stall(d time.Duration) bool {
 	now := f.env.Now()
+	if now+d <= f.stallUntil {
+		return false
+	}
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To >= now {
 		f.stalls[n-1].To = max(f.stalls[n-1].To, now+d)
 	} else {
-		f.stalls = append(f.stalls, device.Span{From: now, To: now + d})
+		f.stalls = append(f.stalls, sim.Span{From: now, To: now + d})
 	}
-	f.stallUntil = max(f.stallUntil, now+d)
+	f.stallUntil = now + d
 	f.env.Logf("disk %s stalls for %v", f.name, d)
+	return true
 }
 
 // Timeline is when the disk misbehaved, for the runner's timeline: each
 // stall ("stalled", overlapping stalls merged, Open while it lasts), each
 // time it was full ("full": Fill to StopFaults), and, for a slow disk
-// (faults.DiskSlow), the whole run ("slow").
+// (faults.DiskSlow()), the whole run ("slow").
 func (f *FS) Timeline() []device.Period {
 	var out []device.Period
 	if f.slow {
-		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow.Name(), Span: device.Span{Open: true}})
+		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow().Name(), Span: sim.Span{Open: true}})
 	}
 	for _, sp := range f.stalls {
 		if sp.To > f.env.Now() {
@@ -858,7 +898,7 @@ func (f *FS) Remove(name string) error {
 	if err != nil {
 		return pathErr("remove", name, err)
 	}
-	if f.metaError(faults.DiskErrorsMeta, "meta", "remove") {
+	if f.metaError(faults.DiskErrorsMeta(), "meta", "remove") {
 		return pathErr("remove", name, syscall.EIO)
 	}
 	delete(d.liveDents, base)
@@ -931,7 +971,7 @@ func (f *FS) Rename(oldpath, newpath string) error {
 	if ino.dir && strings.HasPrefix(op2+"/", op1+"/") {
 		return linkErr(syscall.EINVAL)
 	}
-	if f.metaError(faults.DiskErrorsMeta, "meta", "rename") {
+	if f.metaError(faults.DiskErrorsMeta(), "meta", "rename") {
 		return linkErr(syscall.EIO)
 	}
 	delete(d1.liveDents, b1)
@@ -1136,7 +1176,7 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	if err != nil {
 		return nil, pathErr("stat", name, err)
 	}
-	if f.metaError(faults.DiskErrorsMeta, "meta", "stat") {
+	if f.metaError(faults.DiskErrorsMeta(), "meta", "stat") {
 		return nil, pathErr("stat", name, syscall.EIO)
 	}
 	return info{name: path.Base(path.Clean(name)), ino: ino}, nil
@@ -1156,7 +1196,7 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if !ino.dir {
 		return nil, pathErr("readdirent", name, syscall.ENOTDIR)
 	}
-	if f.metaError(faults.DiskErrorsMeta, "meta", "readdir") {
+	if f.metaError(faults.DiskErrorsMeta(), "meta", "readdir") {
 		return nil, pathErr("readdirent", name, syscall.EIO)
 	}
 	return dirEntries(ino), nil
@@ -1198,14 +1238,14 @@ func (f *FS) sync(x *inode) error {
 		f.env.World().Sleep(d)
 	}
 	if !x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
-		f.ioError(faults.DiskErrorsFsync, "sync") {
+		f.ioError(faults.DiskErrorsFsync(), "sync") {
 		// A writeback error: the file's unsynced writes are dropped from
 		// the page cache's dirty set, never to be durable.
 		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x })
 		return syscall.EIO
 	}
 	if x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
-		f.metaError(faults.DiskErrorsDirFsync, "dirsync", "directory sync") {
+		f.metaError(faults.DiskErrorsDirFsync(), "dirsync", "directory sync") {
 		return syscall.EIO // nothing made durable; the changes stay pending
 	}
 	last := -1
@@ -1407,27 +1447,45 @@ func (f *FS) Crash() {
 	f.gen++
 	f.open = nil
 	f.locks = nil
-	f.stallUntil = 0 // a power loss resets the disk
-	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
-		f.stalls[n-1].To = f.env.Now()
-	}
-	lost, torn, holed, reordered := 0, false, 0, false
+	f.endStall() // a power loss resets the disk
+	lost, holed, reordered := 0, 0, false
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost
-	var tornOp *op
+	var tornOps []*op // the writes torn, one per file at most
 	tear := func(o *op) {
-		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn) {
+		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn()) {
 			n := 1 + f.rng.IntN(len(o.data)-1)
 			o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
-			torn, tornOp = true, o
+			tornOps = append(tornOps, o)
 		}
+	}
+	// holes writes a file's unsynced writes (ops) back out of order: it
+	// holds, page by page, base or what the writes would leave. That
+	// replaces any tear of the file, and a write is lost exactly when
+	// some byte of it, as the writes leave it, isn't on the disk
+	// ([crash-lost-kinds]).
+	holes := func(ino *inode, base []byte, ops []*op) (lostHere []*op) {
+		full := slices.Clone(base)
+		for _, o := range ops {
+			full = writeAt(full, o.off, o.data)
+		}
+		ino.durable = f.punch(base, full)
+		holed++
+		tornOps = slices.DeleteFunc(tornOps, func(o *op) bool { return o.ino == ino })
+		for _, o := range ops {
+			end := o.off + int64(len(o.data))
+			if end > int64(len(ino.durable)) || !bytes.Equal(ino.durable[o.off:end], full[o.off:end]) {
+				lostHere = append(lostHere, o)
+			}
+		}
+		return lostHere
 	}
 	if f.opts.Ordered {
 		// The content before this crash of each file with unsynced data,
 		// for holes ([holes-ordered]).
 		var holeFiles []*inode
 		base := map[*inode][]byte{}
-		{ // whether a file gets holes is decided below (faults.DiskHoles)
+		{ // whether a file gets holes is decided below (faults.DiskHoles())
 			for _, o := range f.pending {
 				if o.isData() && base[o.ino] == nil {
 					base[o.ino] = slices.Clone(o.ino.durable)
@@ -1442,8 +1500,7 @@ func (f *FS) Crash() {
 		if k < len(f.pending) {
 			tear(f.pending[k])
 		}
-		lost = len(f.pending) - k
-		lostOps = f.pending[k:]
+		lostOps = slices.Clone(f.pending[k:])
 		// One queue for directory changes and across files, but a file's
 		// own unsynced pages may be written back in any order (ext4's
 		// data=ordered orders data before the journal commit that names
@@ -1459,16 +1516,16 @@ func (f *FS) Crash() {
 					ops = append(ops, o)
 				}
 			}
-			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles) {
+			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles()) {
 				continue
 			}
-			full := slices.Clone(base[ino])
-			for _, o := range ops {
-				full = writeAt(full, o.off, o.data)
-			}
-			ino.durable = f.punch(base[ino], full)
-			holed++
+			// The queue's cut no longer decides this file's writes: the
+			// pages do.
+			lostOps = slices.DeleteFunc(lostOps, func(o *op) bool { return o.isData() && o.ino == ino })
+			lostHere := holes(ino, base[ino], ops)
+			lostOps = append(lostOps, lostHere...)
 		}
+		lost = len(lostOps)
 	} else {
 		// Directory journal: a prefix.
 		var meta []*op
@@ -1528,22 +1585,22 @@ func (f *FS) Crash() {
 			if k < len(ops) {
 				tear(ops[k])
 			}
-			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && f.env.Happens(faults.DiskHoles) {
+			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && f.env.Happens(faults.DiskHoles()) {
 				// The content the pending writes would leave: not the live
 				// content, which also holds writes a failed fsync dropped
 				// ([fsync-error-forgets]).
-				full := slices.Clone(base)
-				for _, o := range ops {
-					full = writeAt(full, o.off, o.data)
-				}
-				ino.durable = f.punch(base, full)
-				holed++
-				lost, lostOps = lost+len(ops), append(lostOps, ops...)
+				lostHere := holes(ino, base, ops)
+				lost, lostOps = lost+len(lostHere), append(lostOps, lostHere...)
 				continue
 			}
 			lost += len(ops) - k
 			lostOps = append(lostOps, ops[k:]...)
 		}
+	}
+	torn := len(tornOps) > 0
+	var tornOp *op
+	if torn {
+		tornOp = tornOps[len(tornOps)-1]
 	}
 	var lossLine string
 	if f.env.Verbose() && (lost > 0 || torn) {
@@ -1700,7 +1757,7 @@ func (h *file) Read(p []byte) (int, error) {
 	if h.flag&(os.O_WRONLY) != 0 {
 		return 0, pathErr("read", h.name, syscall.EBADF)
 	}
-	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead, "read") {
+	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead(), "read") {
 		return 0, pathErr("read", h.name, syscall.EIO)
 	}
 	if h.off >= int64(len(h.ino.live)) {
@@ -1722,7 +1779,13 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, pathErr("readat", h.name, errors.New("negative offset"))
 	}
-	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead, "read") {
+	if h.ino.dir { // as Read: what pread(2) says ([behaves-like-os])
+		return 0, pathErr("read", h.name, syscall.EISDIR)
+	}
+	if h.flag&(os.O_WRONLY) != 0 {
+		return 0, pathErr("read", h.name, syscall.EBADF)
+	}
+	if len(p) > 0 && h.fs.ioError(faults.DiskErrorsRead(), "read") {
 		return 0, pathErr("read", h.name, syscall.EIO)
 	}
 	if off >= int64(len(h.ino.live)) {
@@ -1749,6 +1812,13 @@ func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	if h.flag&os.O_APPEND != 0 {
 		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
 	}
+	if off < 0 { // as os, before any I/O ([behaves-like-os])
+		h.fs.enter()
+		if err := h.check("write"); err != nil {
+			return 0, err
+		}
+		return 0, pathErr("writeat", h.name, errors.New("negative offset"))
+	}
 	n, _, err := h.writeAt(p, off, "write")
 	return n, err
 }
@@ -1769,7 +1839,7 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	if len(p) == 0 {
 		return 0, 0, nil
 	}
-	if h.fs.ioError(faults.DiskErrorsWrite, "write") {
+	if h.fs.ioError(faults.DiskErrorsWrite(), "write") {
 		return 0, 0, pathErr(opName, h.name, syscall.EIO)
 	}
 	n := len(p)
@@ -1823,7 +1893,7 @@ func (h *file) Truncate(size int64) error {
 	if err := h.check("truncate"); err != nil {
 		return err
 	}
-	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 {
+	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 || size < 0 { // ftruncate(2): EINVAL
 		return pathErr("truncate", h.name, syscall.EINVAL)
 	}
 	if room := h.fs.room(); room >= 0 && size-int64(len(h.ino.live)) > room {
@@ -1873,7 +1943,7 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 	if !h.ino.dir {
 		return nil, pathErr("readdirent", h.name, syscall.ENOTDIR)
 	}
-	if h.fs.metaError(faults.DiskErrorsMeta, "meta", "readdir") {
+	if h.fs.metaError(faults.DiskErrorsMeta(), "meta", "readdir") {
 		return nil, pathErr("readdirent", h.name, syscall.EIO)
 	}
 	if h.dirOrder == nil {
@@ -1904,21 +1974,35 @@ func (h *file) Close() error {
 	}
 	h.closed = true
 	delete(h.fs.open, h)
-	if h.fs.metaError(faults.DiskErrorsClose, "close", "close") {
+	if h.fs.metaError(faults.DiskErrorsClose(), "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}
 	return nil
 }
 
-// StopFaults lifts a full disk's cap (the runner's recovery phase; the
-// runner itself stops the per-call faults, power loss inside I/O calls
-// and injected errors, as the fault phase ends). Crashes the runner still
+// StopFaults lifts a full disk's cap and ends a stall at once
+// ([stop-faults-ends-stall]; the runner's recovery phase; the runner
+// itself stops the per-call faults, power loss inside I/O calls and
+// injected errors, as the fault phase ends). Crashes the runner still
 // causes keep their usual effect.
 func (f *FS) StopFaults() {
 	if n := len(f.fulls); n > 0 && f.fulls[n-1].Open {
 		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Now(), false
 	}
 	f.full = false
+	f.endStall()
+}
+
+// endStall ends a stall now (a power loss, StopFaults): operations
+// blocked by it go on, and its span on the timeline ends here.
+func (f *FS) endStall() {
+	if f.stallUntil > f.env.Now() && f.stallWake != nil {
+		f.stallWake.Broadcast()
+	}
+	f.stallUntil = 0
+	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
+		f.stalls[n-1].To = f.env.Now()
+	}
 }
 
 // lockRec is a LockFile lock: which, and the process holding it.

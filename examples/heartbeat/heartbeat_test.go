@@ -21,7 +21,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		now := func() time.Time { return h.World().Now() } // true time
 		var mon *heartbeat.Monitor
 		var monRunning time.Time // since when the monitor has run unpaused
-		monM := h.Machine("monitor", func(w *dst.World) {
+		monM := h.Host("monitor", func(w *dst.World) {
 			m := heartbeat.NewMonitor(w, workers, bugs)
 			m.OnStatus = func(name string, from, to heartbeat.Status) {
 				if from == heartbeat.Leaving && to == heartbeat.Active {
@@ -40,10 +40,10 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 			m.Serve(pc)
 		})
 		live := map[string]*heartbeat.Worker{}
-		machines := map[string]*dsttest.Machine{}
+		machines := map[string]*dsttest.Host{}
 		sent := map[string][]time.Time{} // each worker's heartbeats sent in the recovery phase, in true time
 		for _, name := range workers {
-			machines[name] = h.Machine(name, func(w *dst.World) {
+			machines[name] = h.Host(name, func(w *dst.World) {
 				wk := heartbeat.NewWorker(w, name, "monitor:9", bugs)
 				wk.OnSend = func(uint64, heartbeat.Status) {
 					if h.Phase() == dsttest.Recovery {
@@ -149,7 +149,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 func opts() dsttest.Options {
 	return dsttest.Options{
 		Seeds:      300,
-		Faults:     dsttest.AllFaults,
+		Faults:     dsttest.DefaultFaults(),
 		FaultPhase: 5 * time.Second,
 		// A worker leaves leaveAfter (up to 3s) after its process starts,
 		// so one restarted late in the fault phase leaves up to 3s into the
@@ -180,7 +180,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts()
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(c.bugs))
+			rep := dsttest.Sweep(t, o, harness(c.bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%s not caught in %d seeds", name, rep.Runs)
 			}

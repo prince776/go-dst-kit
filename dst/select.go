@@ -36,7 +36,10 @@ type Op[T any] struct {
 func OnRecv[T any](c Chan[T], fn func(v T, ok bool)) Op[T] { return Op[T]{c: c, recv: fn} }
 
 // OnSend is `case c <- v: fn()`. fn may be nil.
-func OnSend[T any](c Chan[T], v T, fn func()) Op[T] { return Op[T]{c: c, send: true, v: v, sent: fn} }
+func OnSend[T any](c Chan[T], v T, fn func()) Op[T] {
+	c.sendable("send on")
+	return Op[T]{c: c, send: true, v: v, sent: fn}
+}
 
 // OnDone is `case <-ctx.Done(): fn()`. fn may be nil.
 func OnDone(ctx context.Context, fn func()) Op[struct{}] {
@@ -63,7 +66,9 @@ func Select(w *World, cases ...Case) {
 		return
 	}
 	s := w.s
-	s.Yield()
+	if !s.Yield() {
+		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
 	var def Case
 	for _, i := range s.Perm(len(cases)) {
 		c := cases[i]
@@ -144,7 +149,7 @@ func (o Op[T]) enqueue(sel *sched.SelState, idx int) func() {
 		w := o.c.sim.EnqueueSend(sel, idx, o.v)
 		return func() {
 			if w.ClosedPanic {
-				panic("send on closed channel")
+				panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])
 			}
 			o.fire(o.v, true)
 		}

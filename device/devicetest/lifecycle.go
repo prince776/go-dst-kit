@@ -1,0 +1,232 @@
+package devicetest
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/sim"
+)
+
+// A LifecycleCheck holds a simulated network to what the runner tells it
+// (device.Network): partitions and their heal, a host's power loss, a
+// process's death. Fn runs in the fault phase of a run with hosts it
+// adds itself, from a workload goroutine of the test's machine ("test",
+// which never crashes); it fails by panicking with a Failure.
+type LifecycleCheck struct {
+	Name  string
+	Setup func(h *dsttest.Harness) func(w *dst.World)
+}
+
+// NetLifecycle runs NetLifecycleChecks against a simulated network, each
+// in a run whose network newNet makes, with no faults, for 20 seeds.
+// Failures are reported as Net's are.
+func NetLifecycle(t testing.TB, newNet func(env sim.Env) device.Network) {
+	t.Helper()
+	for _, c := range NetLifecycleChecks {
+		opts := dsttest.Options{Network: newNet, Seeds: netSeeds, FirstSeed: 1, FaultPhase: time.Minute, RecoveryPhase: time.Second, KeepGoing: true}
+		rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
+			fn := c.Setup(h)
+			done := false
+			h.Go(func(w *dst.World) {
+				fn(w)
+				done = true
+			})
+			h.Final("the check finished", func(*dst.World) error {
+				if !done {
+					return errors.New("it never returned")
+				}
+				return nil
+			})
+		})
+		for _, r := range rep.Failed {
+			t.Errorf("%s (seed %d): %v", c.Name, r.Seed, r.Err)
+		}
+	}
+}
+
+// server is a host "b" listening on b:7 whose connections' input is
+// appended to *got (each boot listens anew); greet, if set, is written
+// to each connection first.
+func server(h *dsttest.Harness, got *[]byte, greet string) *dsttest.Host {
+	return h.Host("b", func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "b:7")
+		if err != nil {
+			panic(err)
+		}
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			w.Go(func() {
+				if greet != "" {
+					c.Write([]byte(greet))
+				}
+				buf := make([]byte, 256)
+				for {
+					n, err := c.Read(buf)
+					*got = append(*got, buf[:n]...)
+					if err != nil {
+						return
+					}
+				}
+			})
+		}
+	})
+}
+
+func dialB(w *dst.World) net.Conn {
+	ctx, cancel := dst.WithTimeout(w, context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := w.Net().DialContext(ctx, "tcp", "b:7")
+	if err != nil {
+		failf("dial b:7: %v", err)
+	}
+	return c
+}
+
+// readErr is the error a Read gets within d (nil: it read something).
+func readErr(w *dst.World, c net.Conn, d time.Duration) error {
+	c.SetReadDeadline(w.Now().Add(d))
+	_, err := c.Read(make([]byte, 64))
+	return err
+}
+
+// NetLifecycleChecks are the checks of the runner's side of a network.
+var NetLifecycleChecks = []LifecycleCheck{
+	{"lifecycle/partition-holds", partitionHolds},
+	{"lifecycle/power-loss-is-silent", powerLossIsSilent},
+	{"lifecycle/kill-sends-fin", killSendsFIN},
+	{"lifecycle/nothing-crosses-boots", nothingCrossesBoots},
+	{"lifecycle/senders-power-loss-drops-held", sendersPowerLossDropsHeld},
+}
+
+// A partition holds what is written across it, and Heal delivers it, in
+// order.
+func partitionHolds(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	server(h, &got, "")
+	return func(w *dst.World) {
+		c := dialB(w)
+		h.Partition([]string{"test"}, []string{"b"})
+		c.Write([]byte("held, "))
+		c.Write([]byte("in order"))
+		w.Sleep(time.Second)
+		if len(got) > 0 {
+			failf("%q crossed a partition", got)
+		}
+		h.Heal()
+		w.Sleep(time.Second)
+		if string(got) != "held, in order" {
+			failf("after Heal the peer read %q, want %q", got, "held, in order")
+		}
+	}
+}
+
+// A powered-off host is silent: its peer's read times out (no EOF, no
+// reset) until the host is back, when its next write draws a reset.
+func powerLossIsSilent(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	b := server(h, &got, "")
+	return func(w *dst.World) {
+		c := dialB(w)
+		w.Sleep(100 * time.Millisecond)
+		b.Crash()
+		if err := readErr(w, c, time.Second); !errors.Is(err, os.ErrDeadlineExceeded) {
+			failf("a read from a powered-off host: %v, want silence until the deadline", err)
+		}
+		b.Restart()
+		w.Sleep(100 * time.Millisecond)
+		c.Write([]byte("are you there?"))
+		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
+			failf("a write to a host that lost power and came back: then %v, want a reset", err)
+		}
+	}
+}
+
+// A killed process's peer reads what it wrote, then EOF, at once, and a
+// dial to its port is refused.
+func killSendsFIN(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	b := server(h, &got, "bye")
+	return func(w *dst.World) {
+		c := dialB(w)
+		w.Sleep(100 * time.Millisecond)
+		b.Kill()
+		c.SetReadDeadline(w.Now().Add(time.Second))
+		all, err := io.ReadAll(c)
+		if err != nil || string(all) != "bye" {
+			failf("after the peer's kill: read %q, %v; want %q, then EOF", all, err, "bye")
+		}
+		ctx, cancel := dst.WithTimeout(w, context.Background(), time.Second)
+		defer cancel()
+		if _, err := w.Net().DialContext(ctx, "tcp", "b:7"); !errors.Is(err, syscall.ECONNREFUSED) {
+			failf("a dial to a killed process's port: %v, want connection refused", err)
+		}
+	}
+}
+
+// What a partition held for a host's boot never reaches its next boot:
+// the connection is reset instead.
+func nothingCrossesBoots(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	b := server(h, &got, "")
+	return func(w *dst.World) {
+		c := dialB(w)
+		h.Partition([]string{"test"}, []string{"b"})
+		c.Write([]byte("for the old boot"))
+		w.Sleep(100 * time.Millisecond)
+		b.Crash()
+		b.Restart()
+		w.Sleep(100 * time.Millisecond)
+		h.Heal()
+		w.Sleep(time.Second)
+		if len(got) > 0 {
+			failf("%q, written to a boot that lost power, reached the next", got)
+		}
+		c.Write([]byte("again"))
+		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
+			failf("a connection to a boot that lost power: then %v, want a reset", err)
+		}
+	}
+}
+
+// What a partition held of a host's writes dies with the host's power.
+func sendersPowerLossDropsHeld(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	server(h, &got, "")
+	wrote := false
+	cut := false
+	a := h.Host("a", func(w *dst.World) {
+		c := dialB(w)
+		for !cut {
+			w.Sleep(time.Millisecond)
+		}
+		c.Write([]byte("held"))
+		wrote = true
+		w.Sleep(time.Hour)
+	})
+	return func(w *dst.World) {
+		w.Sleep(100 * time.Millisecond)
+		h.Partition([]string{"a"}, []string{"b"})
+		cut = true
+		for !wrote {
+			w.Sleep(time.Millisecond)
+		}
+		a.Crash()
+		h.Heal()
+		w.Sleep(time.Second)
+		if len(got) > 0 {
+			failf("%q, held by a partition, arrived after its sender lost power", got)
+		}
+	}
+}

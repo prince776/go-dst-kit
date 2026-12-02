@@ -11,7 +11,6 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // escapeRun runs one seed of setup with no faults, returning its error.
@@ -21,7 +20,7 @@ func escapeRun(setup func(h *Harness)) error {
 
 func wantEscape(t *testing.T, name string, err error, words string) {
 	t.Helper()
-	var esc *sched.EscapeError
+	var esc *EscapeError
 	if !errors.As(err, &esc) || !strings.Contains(esc.Error(), words) {
 		t.Errorf("%s: %v; want an EscapeError saying %q", name, err, words)
 	}

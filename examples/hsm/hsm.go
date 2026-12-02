@@ -141,7 +141,7 @@ func (s *Service) handle(msg string) error {
 	}
 	for {
 		ctx, cancel := dst.WithTimeout(s.w, context.Background(), 200*time.Millisecond)
-		_, err := dst.Call(ctx, s.w, "azuretable.put", dst.Errors{}, func() (struct{}, error) {
+		_, err := dst.Call(s.w, ctx, "azuretable.put", dst.Errors{}, func() (struct{}, error) {
 			s.store.Put(msg, sig)
 			return struct{}{}, nil
 		})

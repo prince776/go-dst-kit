@@ -182,7 +182,7 @@ func udpBoundaries(w *dst.World) {
 	cl := listenUDP(w)
 	defer cl.Close()
 	sizes := map[int]bool{1: true, 100: true, 1200: true}
-	for n := range sizes {
+	for _, n := range []int{1, 100, 1200} { // in a fixed order: a check is simulated code
 		_, err := cl.WriteTo(bytes.Repeat([]byte{byte(n)}, n), srv.LocalAddr())
 		must(err)
 	}

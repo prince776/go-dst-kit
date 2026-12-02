@@ -43,14 +43,11 @@ type link struct {
 	cut      bool
 }
 
-func (l *link) Name() string            { return l.from + ">" + l.to }
-func (l *link) From() string            { return l.from }
-func (l *link) To() string              { return l.to }
-func (l *link) Cut() bool               { l.cut = true; return true }
-func (l *link) Heal()                   { l.cut = false }
-func (l *link) Slow(time.Duration) bool { return true }
-func (l *link) Lossy(float64) bool      { return true }
-func (l *link) Reset()                  {}
+func (l *link) Name() string { return l.from + ">" + l.to }
+func (l *link) From() string { return l.from }
+func (l *link) To() string   { return l.to }
+func (l *link) Cut() bool    { l.cut = true; return true }
+func (l *link) Heal()        { l.cut = false }
 
 type system struct {
 	hosts, services []*host
@@ -461,7 +458,7 @@ func TestRangeShapes(t *testing.T) {
 			fn := fault.Scheduled("y", fault.Every(time.Second, time.Second), fault.AnyHost(), func(h fault.Host, i *fault.Injection) fault.Undo {
 				v = i.For(nil).After
 				return fault.Undo{}
-			}, r.PerEvent(fault.Fixed), fault.OffShare(0)).ForRun(settings(seed), fault.Run{})
+			}, r.PerEvent(fault.Fixed()), fault.OffShare(0)).ForRun(settings(seed), fault.Run{})
 			fn.Inject(fn.Choose(sys, settings(seed)), settings(seed))
 			if v < lo || v > hi {
 				t.Fatalf("run value %v outside [%v, %v]", v, lo, hi)
@@ -493,7 +490,7 @@ func TestRangeShapes(t *testing.T) {
 				run = i.For(nil).After
 			}
 			return fault.Undo{}
-		}, r.PerEvent(fault.Fixed), fault.OffShare(0))
+		}, r.PerEvent(fault.Fixed()), fault.OffShare(0))
 		in, fin := f.ForRun(settings(3), fault.Run{}), fixed.ForRun(settings(3), fault.Run{})
 		fin.Inject(fin.Choose(sys, settings(1)), settings(1))
 		rr := rand.New(rand.NewPCG(1, 2))
@@ -508,7 +505,7 @@ func TestRangeShapes(t *testing.T) {
 		sum += v
 	}
 	if m := sum / time.Duration(len(vs)); m < run*9/10 || m > run*11/10 {
-		t.Errorf("Exponential: mean %v, the run's value %v", m, run)
+		t.Errorf("Exponential(): mean %v, the run's value %v", m, run)
 	}
 	run, vs = events(fault.Size(lo, hi).PerEvent(fault.Around(0.5, 1.5)), true)
 	for _, v := range vs {
@@ -519,7 +516,7 @@ func TestRangeShapes(t *testing.T) {
 	run, vs = events(fault.Size(lo, hi), true)
 	for _, v := range vs {
 		if v < lo || v > run {
-			t.Fatalf("UpTo: %v outside [%v, %v]", v, lo, run)
+			t.Fatalf("UpTo(): %v outside [%v, %v]", v, lo, run)
 		}
 	}
 }
@@ -586,10 +583,10 @@ func TestEitherPicks(t *testing.T) {
 	part := func(name string, last time.Duration) fault.Fault {
 		return fault.Scheduled(name, fault.Every(time.Hour, time.Hour), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
 			return inj.For(func() {})
-		}, fault.Lasting(last, last).PerEvent(fault.Fixed), fault.OffShare(0.99))
+		}, fault.Lasting(last, last).PerEvent(fault.Fixed()), fault.OffShare(0.99))
 	}
 	e := fault.Either("e", fault.Every(time.Second, time.Second), fault.Level(0.3, 0.3), part("pa", time.Second), part("pb", time.Minute),
-		fault.Lasting(100*time.Millisecond, 100*time.Millisecond).PerEvent(fault.Fixed)).(fault.Settable).With(fault.OffShare(0))
+		fault.Lasting(100*time.Millisecond, 100*time.Millisecond).PerEvent(fault.Fixed())).(fault.Settable).With(fault.OffShare(0))
 	inj := e.ForRun(settings(1), fault.Run{})
 	if inj == nil {
 		t.Fatal("Either off with OffShare(0), or its parts' own off draws applied")

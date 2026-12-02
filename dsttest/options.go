@@ -1,0 +1,214 @@
+package dsttest
+
+import (
+	"github.com/prince776/go-dst-kit/internal/execution"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/sim"
+)
+
+// Point sets a fault point's behaviour for every seed, replacing the
+// per-seed draw (see Options.Points). The zero Point never fires.
+type Point struct {
+	Fail      float64       // chance a call fails without the operation happening
+	FailAfter float64       // chance a call fails after the operation happened
+	Slow      float64       // chance a call is slowed
+	Latency   time.Duration // mean added latency of a slowed call
+	Fire      float64       // for Buggify points: chance a call returns true
+	// Stop is the chance a call whose operation takes Steps (dst.Step)
+	// stops at one of them (Call returns its Errors.Before: the steps
+	// before took effect); StopCrash the share of those stops that crash
+	// a service host (Harness.Service) too, the caller then waiting for
+	// its context. Unless set here, a point's are drawn per seed once one
+	// of its calls took a Step.
+	Stop, StopCrash float64
+}
+
+// Options configure a sweep.
+type Options struct {
+	// Seeds is the number of seeds to run (default 100; 10 with -short).
+	Seeds int
+	// FirstSeed is the first seed (default 1).
+	FirstSeed uint64
+	// Faults are the faults the runner injects (default none): built-in
+	// ones (package faults) a Mix enables by name, and the test's own
+	// (Mix.With). Each fault is off in some seeds, its settings drawn per
+	// seed from its declared ranges (swarm testing). DefaultFaults() is a Mix to
+	// start from.
+	Faults fault.Mix
+	// FaultPhase is how long faults are injected, in simulated time
+	// (default 10s). RecoveryPhase follows, with no faults (default 10s).
+	FaultPhase, RecoveryPhase time.Duration
+	// MaxSteps bounds each run (default 10 million).
+	MaxSteps uint64
+	// StallWarn is how long (wall time) a goroutine may run without a
+	// World operation before the run looks at it: blocked outside the
+	// World (time.Sleep, a real timer or channel, a raw lock, I/O) is a
+	// warning, an escape the seed doesn't control; BusyAfter, still
+	// computing, a "busy" warning (a slow step, no escape). Defaults 250ms
+	// and 2s; raise them on a slow machine; negative turns the watch off.
+	// A shorter real wait slips under StallWarn: dstlint flags those.
+	StallWarn, BusyAfter time.Duration
+	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
+	// at a busy one, which depends on the machine's speed.
+	StrictEscapes bool
+	// DeterminismChecks is how many seeds (the first ones) are run twice to
+	// check that the system is deterministic; failing seeds always are.
+	// Default 5; -1 checks none.
+	DeterminismChecks int
+	// Parallel is how many seeds run at once (default GOMAXPROCS).
+	Parallel int
+	// KeepGoing reports every failing seed instead of stopping after the
+	// first few.
+	KeepGoing bool
+	// Clock bounds the machines' clocks (see ClockOptions).
+	Clock ClockOptions
+	// Points overrides fault points by name prefix, the longest matching
+	// prefix winning: {"objstore.": {}} silences the objstore points,
+	// {"objstore.put": {FailAfter: 0.1}} makes 10% of puts lose their
+	// reply. Points no prefix matches keep their per-seed draw: quiet in a
+	// third of seeds, else failing 0.1% to 20% of calls (a random share of
+	// those after acting), sometimes slowed by 1ms to 1s.
+	Points map[string]Point
+	// Features pins workload features (Harness.Feature) on or off for
+	// every seed; the others are drawn per seed. The key "*" pins every
+	// feature not named: a sweep of the fixed, original workload.
+	Features map[string]bool
+	// Explore, if positive, makes Run explore with this many guided runs
+	// instead of sweeping Seeds (see Explore; -dst.explore).
+	Explore int
+	// ExploreFresh is the share of guided runs that are fresh seeds
+	// (default 0.5); ExploreBudget caps the runs forked from one feature
+	// (default max(8, Explore/10)); ExploreRootBudget caps the forks of
+	// one root seed that find nothing new (default 8); ExploreBatch is the
+	// generation size
+	// (default 32; fixed, so an exploration replays on any machine).
+	ExploreFresh      float64
+	ExploreBudget     int
+	ExploreRootBudget int
+	// ExploreStrike is the share of forks that strike (Fork.Strike: a
+	// fault injected just after the fork); default 0.5, negative for none.
+	ExploreStrike float64
+	ExploreBatch  int
+	// ExploreBy is what guided runs steer by, a comma-separated set of
+	// "markers" (Sometimes), "order" (pairs of markers in the order runs
+	// first reached them), "pairs" (interleaving pairs: see
+	// Result.FirstPairs), "states" (abstract states: Harness.State) and
+	// "progress" (high-water marks: Harness.Progress). Default all five
+	// (-dst.explore.by).
+	ExploreBy string
+	// recordPairs makes runs record interleaving pairs (set by Explore).
+	recordPairs bool
+	// recordSteps makes runs record every step (Result.stepLog), to locate
+	// a divergence (pinpoint).
+	recordSteps bool
+	// breakAt stops the run at the start of that step, calling onBreak
+	// (default runtime.Breakpoint) on the task taking it, with the
+	// watchdog and stall warnings off: a debugger's pause isn't an escape
+	// (-dst.breakat).
+	breakAt uint64
+	onBreak func()
+	// watchdog replaces the scheduler's (tests only; zero: its default).
+	watchdog time.Duration
+	// inProcess makes a Runner run in this process (the kit's tests of
+	// other things that chain sweeps: see Runner).
+	inProcess bool
+	// budget replaces the workers' budget (tests only).
+	budget *execution.Budget
+	// Corpus is the directory of saved failing paths, replayed by Run
+	// before it sweeps (default testdata/dst, one directory per test).
+	Corpus string
+	// Start pins what clocks read at the start of every run (default:
+	// drawn per seed, see Settings.Start).
+	Start time.Time
+	// Network makes the run's network (default DefaultNetwork): a test's
+	// own device, or a wrapper of ours (package device).
+	Network func(env sim.Env) device.Network
+}
+
+// ClockOptions bound the machines' clocks. Each machine's clock starts
+// within MaxOffset of true time and runs at a rate within MaxDrift of 1,
+// drawn per machine and seed (a quarter of the draws sit exactly at a
+// bound); it keeps going across restarts. The test machine, and with it
+// every invariant, uses true time.
+//
+// The defaults are close to NTP-synced servers: 10ms and 100ppm. Set
+// MaxDrift to the bound your protocol assumes to test right up to it.
+type ClockOptions struct {
+	MaxOffset    time.Duration
+	MaxDrift     float64
+	Synchronized bool // every machine reads true time
+}
+
+func (o *Options) defaults() {
+	if o.Seeds == 0 {
+		o.Seeds = 100
+		if testing.Testing() && testing.Short() {
+			o.Seeds = 10
+		}
+	}
+	if *flagSeeds > 0 {
+		o.Seeds = *flagSeeds
+	}
+	if *flagFirst != "" {
+		o.FirstSeed = firstSeedFlag()
+	}
+	if o.FirstSeed == 0 {
+		o.FirstSeed = 1
+	}
+	if o.FaultPhase == 0 {
+		o.FaultPhase = 10 * time.Second
+	}
+	if o.RecoveryPhase == 0 {
+		o.RecoveryPhase = 10 * time.Second
+	}
+	if o.MaxSteps == 0 {
+		o.MaxSteps = 10_000_000
+	}
+	if o.Clock.MaxOffset == 0 {
+		o.Clock.MaxOffset = 10 * time.Millisecond
+	}
+	if o.Clock.MaxDrift == 0 {
+		o.Clock.MaxDrift = 100e-6
+	}
+	if o.DeterminismChecks == 0 {
+		o.DeterminismChecks = 5
+	}
+	if *flagExplore > 0 {
+		o.Explore = *flagExplore
+	}
+	if o.ExploreStrike == 0 {
+		o.ExploreStrike = 0.5
+	}
+	if o.ExploreRootBudget == 0 {
+		o.ExploreRootBudget = 8
+	}
+	if o.ExploreFresh == 0 {
+		o.ExploreFresh = 0.5
+	}
+	if o.ExploreBudget == 0 {
+		o.ExploreBudget = max(8, max(o.Explore, o.Seeds)/10)
+	}
+	if o.ExploreBatch == 0 {
+		o.ExploreBatch = 32
+	}
+	if *flagExploreBy != "" {
+		o.ExploreBy = *flagExploreBy
+	}
+	if o.ExploreBy == "" {
+		o.ExploreBy = "markers,order,pairs,states,progress"
+	}
+	if o.Parallel == 0 {
+		o.Parallel = runtime.GOMAXPROCS(0)
+	}
+	if *flagParallel > 0 {
+		o.Parallel = *flagParallel
+	}
+	if *flagKeep {
+		o.KeepGoing = true
+	}
+}

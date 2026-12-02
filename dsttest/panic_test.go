@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,12 +22,12 @@ type panicky struct {
 	sawUnsynced bool // the second boot read the first's unsynced write
 }
 
-func (p *panicky) setup(h *dsttest.Harness, msg string, isFailStop func(any) bool, opts ...dsttest.MachineOption) {
+func (p *panicky) setup(h *dsttest.Harness, msg string, isFailStop func(any) bool, opts ...dsttest.HostOption) {
 	if isFailStop != nil {
 		h.OnPanic(isFailStop)
 	}
 	panicked := false
-	h.Machine("svc", func(w *dst.World) {
+	h.Host("svc", func(w *dst.World) {
 		p.boots++
 		boot := p.boots
 		if boot == 2 {
@@ -61,11 +62,35 @@ func TestPanicFailStop(t *testing.T) {
 	opts := dsttest.Options{Seeds: 1, FaultPhase: time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}
 	failStop := func(v any) bool { return strings.Contains(fmt.Sprint(v), "disk died") }
 
-	var p panicky
-	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) { p = panicky{}; p.setup(h, "disk died", failStop) })
+	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
+		var p panicky
+		p.setup(h, "disk died", failStop)
+		h.Final("report", func(*dst.World) error { // what the run saw, for the test
+			h.Note("boots", p.boots)
+			h.Note("ticks after", p.ticksAfter)
+			h.Note("saw unsynced", p.sawUnsynced)
+			return nil
+		})
+	})
+	// Every sweep first, then the checks (see dsttest.Runner).
+	cases := []struct {
+		name       string
+		msg        string
+		isFailStop func(any) bool
+		opts       []dsttest.HostOption
+	}{
+		{"rejected", "nil map", failStop, nil},
+		{"no OnPanic", "disk died", nil, nil},
+		{"NeverCrash", "disk died", failStop, []dsttest.HostOption{dsttest.NeverCrash()}},
+	}
+	reps := make([]dsttest.Report, len(cases))
+	for i, c := range cases {
+		reps[i] = dsttest.Sweep(t, opts, func(h *dsttest.Harness) { var p panicky; p.setup(h, c.msg, c.isFailStop, c.opts...) })
+	}
 	if !rep.OK() {
 		t.Fatalf("an accepted panic failed the run: %v", rep.Failed[0].Err)
 	}
+	p := panicky{boots: dsttest.SumNotes[int](rep, "boots"), ticksAfter: dsttest.SumNotes[int](rep, "ticks after"), sawUnsynced: slices.Contains(dsttest.NotesOf[bool](rep, "saw unsynced"), true)}
 	if p.boots < 2 {
 		t.Errorf("the machine wasn't restarted after its process died (%d boots)", p.boots)
 	}
@@ -76,18 +101,8 @@ func TestPanicFailStop(t *testing.T) {
 		t.Errorf("the restarted process didn't see its predecessor's unsynced write: a panic must keep the page cache")
 	}
 
-	for _, c := range []struct {
-		name       string
-		msg        string
-		isFailStop func(any) bool
-		opts       []dsttest.MachineOption
-	}{
-		{"rejected", "nil map", failStop, nil},
-		{"no OnPanic", "disk died", nil, nil},
-		{"NeverCrash", "disk died", failStop, []dsttest.MachineOption{dsttest.NeverCrash}},
-	} {
-		var p panicky
-		rep := dsttest.Sweep(opts, func(h *dsttest.Harness) { p = panicky{}; p.setup(h, c.msg, c.isFailStop, c.opts...) })
+	for i, c := range cases {
+		rep := reps[i]
 		var pe interface{ Error() string }
 		if rep.OK() || !errors.As(rep.Failed[0].Err, &pe) || !strings.Contains(rep.Failed[0].Err.Error(), "panicked: "+c.msg) {
 			t.Errorf("%s: the panic didn't fail the run: %+v", c.name, rep.Failed)

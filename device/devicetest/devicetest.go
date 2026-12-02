@@ -22,6 +22,17 @@
 //   - [suite-catches] A filesystem that breaks os semantics fails FS and
 //     RealFS, naming the check it breaks, and one that keeps them passes;
 //     likewise a network that breaks net semantics fails Net and RealNet.
+//   - [lifecycle-catches] A simulated network that breaks what the runner
+//     tells it (device.Network: a Heal that delivers nothing held, a
+//     HostDown that keeps a host's sockets) fails NetLifecycle, naming
+//     the checks it breaks; simnet passes it.
+//
+// NetLifecycle holds a simulated network to the runner's side of its
+// contract, which the net package's semantics don't cover: a partition
+// holds and Heal delivers in order; a powered-off host is silent, and a
+// reset answers its peer after it is back; a killed process's peer reads
+// what it wrote, then EOF; nothing of a boot reaches the next; what a
+// partition held of a host's writes dies with its power.
 //
 // Depends on: device, dst, dsttest, realworld
 package devicetest
@@ -63,7 +74,7 @@ const (
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
 	for _, c := range FSChecks {
-		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.WithDisk(newDisk))
+		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.RootDisk(newDisk))
 	}
 }
 
@@ -78,14 +89,14 @@ func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 }
 
 // simCheck runs c on machine "dut" for seeds 1..n.
-func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.MachineOption) {
+func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.HostOption) {
 	t.Helper()
 	opts.Seeds, opts.FirstSeed = n, 1
 	opts.FaultPhase, opts.RecoveryPhase = time.Second, time.Minute
 	opts.KeepGoing = true
-	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
 		done := false
-		h.Machine("dut", func(w *dst.World) {
+		h.Host("dut", func(w *dst.World) {
 			if done {
 				return // a restart: the check ran
 			}

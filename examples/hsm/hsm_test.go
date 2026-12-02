@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,10 +31,11 @@ func (l logged) Unwrap() any { return l.Disk }
 
 // #endregion logged
 
-func harness(bugs hsm.Bugs) func(h *dsttest.Harness) { return harnessSaw(bugs, nil) }
+func harness(bugs hsm.Bugs) func(h *dsttest.Harness) { return harnessSaw(bugs, false) }
 
-// harnessSaw is harness, adding to stalls the wal disk's stalled periods.
-func harnessSaw(bugs hsm.Bugs, stalls *atomic.Int64) func(h *dsttest.Harness) {
+// harnessSaw is harness; with stalls, each run notes (Harness.Note) the
+// wal disk's stalled periods ("wal stalls").
+func harnessSaw(bugs hsm.Bugs, stalls bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		table := NewTable()
 		h.Service("azuretable", func(w *dst.World) {})
@@ -49,7 +49,7 @@ func harnessSaw(bugs hsm.Bugs, stalls *atomic.Int64) func(h *dsttest.Harness) {
 			}
 		},
 			dsttest.Device("hsm-a", func(env sim.Env) *Fake { return NewFake(env) }),
-			dsttest.Device("wal", func(env sim.Env) logged { return logged{dsttest.DefaultDisk(env), env} }, dsttest.MountAt("wal")))
+			dsttest.Mount("wal", dsttest.Disk(func(env sim.Env) device.Disk { return logged{dsttest.DefaultDisk(env), env} }), dsttest.Named("wal")))
 		h.Process(db1, "sidecar", func(w *dst.World) {
 			hsm.Health(w, dst.Device[hsm.Module](w, "hsm-a"), 100*time.Millisecond)
 		})
@@ -69,12 +69,14 @@ func harnessSaw(bugs hsm.Bugs, stalls *atomic.Int64) func(h *dsttest.Harness) {
 			}
 		})
 		h.Final("every request signed", func(*dst.World) error {
-			if stalls != nil {
+			if stalls {
+				n := 0
 				for _, e := range h.Timeline().For("db1") {
 					if e.What == dsttest.Stalled && strings.Contains(e.Target, "wal") {
-						stalls.Add(1)
+						n++
 					}
 				}
+				h.Note("wal stalls", n)
 			}
 			if len(unsigned) > 0 {
 				return fmt.Errorf("%d requests never signed", len(unsigned))
@@ -116,7 +118,7 @@ func TestHSM(t *testing.T) {
 func TestPlantedReuseSession(t *testing.T) {
 	o := opts(fault.Enable("process.terminate", "points.latency"))
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(hsm.Bugs{ReuseSession: true}))
+	rep := dsttest.Sweep(t, o, harness(hsm.Bugs{ReuseSession: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught ReuseSession", rep.Runs)
 	}
@@ -129,7 +131,7 @@ func TestPlantedReuseSession(t *testing.T) {
 func TestReuseSessionNeedsCrashes(t *testing.T) {
 	o := opts(fault.Enable("link.cut", "clock.step", "disk.stall", "hsm.fail", "points.latency"))
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(hsm.Bugs{ReuseSession: true})); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(hsm.Bugs{ReuseSession: true})); len(rep.Failed) > 0 {
 		t.Fatalf("ReuseSession failed without crashes: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }
@@ -138,13 +140,13 @@ func TestReuseSessionNeedsCrashes(t *testing.T) {
 // finds the simdisk's through Unwrap (else NewService fails, every seed),
 // and so does disk.stall, which this shows strikes the wal disk itself.
 func TestWrappedWalStalls(t *testing.T) {
-	var stalls atomic.Int64
 	o := opts(fault.Enable("disk.stall"))
 	o.Seeds, o.DeterminismChecks = 20, -1
-	if rep := dsttest.Sweep(o, harnessSaw(hsm.Bugs{}, &stalls)); len(rep.Failed) > 0 {
+	rep := dsttest.Sweep(t, o, harnessSaw(hsm.Bugs{}, true))
+	if len(rep.Failed) > 0 {
 		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
-	if stalls.Load() == 0 {
+	if dsttest.SumNotes[int](rep, "wal stalls") == 0 {
 		t.Fatal("20 seeds of disk.stall never stalled the wrapped wal disk")
 	}
 }

@@ -5,8 +5,8 @@ package dstbugs
 import (
 	"os"
 	"strings"
-	"sync"
-	"sync/atomic"
+
+	"github.com/prince776/go-dst-kit/internal/plantcount"
 )
 
 // Tagged reports whether this build has the dstbugs tag, without which
@@ -22,22 +22,10 @@ func Fix(name string) bool { return on("DSTFIX", name) }
 // Hits reports how often code has reached the switch name (Bug or Fix,
 // on or off) in this process so far: a switch a workload never reaches
 // can't matter to it.
-func Hits(name string) int64 {
-	if c, ok := hits.Load(name); ok {
-		return c.(*atomic.Int64).Load()
-	}
-	return 0
-}
-
-// hits counts each switch's reaches, process-wide.
-var hits sync.Map // name -> *atomic.Int64
+func Hits(name string) int64 { return plantcount.Get(name) }
 
 func on(env, name string) bool {
-	c, ok := hits.Load(name)
-	if !ok {
-		c, _ = hits.LoadOrStore(name, new(atomic.Int64))
-	}
-	c.(*atomic.Int64).Add(1)
+	plantcount.Add(name)
 	if name == "" {
 		return false
 	}

@@ -2,13 +2,16 @@ package dsttest
 
 import (
 	"cmp"
-	"github.com/prince776/go-dst-kit/dst"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/sim"
+
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/internal/injector"
 )
 
 // What a timeline Entry says went wrong. The runner records Down, Paused
@@ -36,7 +39,7 @@ const (
 // "test"), a service, or "" for every link (a network-wide latency
 // spike). Fault is the fault that began it, and N its fault event (as
 // Result.FaultLog and Path.Drop number them); Fault "" is the test's own
-// action (Machine.Crash, Partition) or the code's (a panic's restart),
+// action (Host.Crash, Partition) or the code's (a panic's restart),
 // and N 0 is no numbered event (a property, all run; a per-call fault,
 // such as a power loss inside an I/O call). To is zero while it lasts; an
 // Injected entry is an instant (To equals From).
@@ -83,8 +86,8 @@ func (t Timeline) By(faults ...string) Timeline {
 }
 
 // Intervals is the entries' times, in order.
-func (t Timeline) Intervals() []Interval {
-	out := make([]Interval, len(t))
+func (t Timeline) Intervals() Intervals {
+	out := make(Intervals, len(t))
 	for i, e := range t {
 		out[i] = Interval{e.From, e.To}
 	}
@@ -108,7 +111,7 @@ func (t Timeline) filter(keep func(Entry) bool) Timeline {
 // entry splits a window in two. Per-call faults (an injected disk error)
 // are not on the timeline: a check that needs every call to succeed asks
 // Harness.On.
-func (t Timeline) Quiet(from, until time.Time, hosts ...string) []Interval {
+func (t Timeline) Quiet(from, until time.Time, hosts ...string) Intervals {
 	touches := func(e Entry) bool {
 		if e.Target == "" {
 			return len(hosts) >= 2
@@ -157,22 +160,33 @@ func (t Timeline) Quiet(from, until time.Time, hosts ...string) []Interval {
 // Final check it is the whole run's.
 func (h *Harness) Timeline() Timeline {
 	var out Timeline
-	add := func(n int, fault, what, target string, sp device.Span) {
+	add := func(n int, fault, what, target string, sp sim.Span) {
 		e := Entry{N: n, Fault: fault, What: what, Target: target}
-		iv := h.intervals([]device.Span{sp})[0]
+		iv := h.intervals([]sim.Span{sp})[0]
 		e.From, e.To = iv.From, iv.To
 		out = append(out, e)
 	}
-	tagged := func(what, target string, sp device.Span) {
+	tagged := func(what, target string, sp sim.Span) {
 		c := h.tags[tagKey{target, sp.From}]
-		add(c.n, c.fault, what, target, sp)
+		add(c.N, c.Fault, what, target, sp)
 	}
 	for _, m := range h.machines {
 		for _, sp := range m.m.M.Downtime() {
-			tagged(Down, m.Name(), device.Span(sp))
+			tagged(Down, m.Name(), sim.Span(sp))
 		}
 		for _, sp := range m.m.M.Pauses() {
-			tagged(Paused, m.Name(), device.Span(sp))
+			tagged(Paused, m.Name(), sim.Span(sp))
+		}
+		// The other processes, on targets of their own ("b/side"): a
+		// sidecar's kill or pause is on the timeline, and Quiet(b) sees it
+		// ([timeline-is-faithful]).
+		for _, p := range m.procs[1:] {
+			for _, sp := range p.p.M.Downtime() {
+				tagged(Down, p.Name(), sim.Span(sp))
+			}
+			for _, sp := range p.p.M.Pauses() {
+				tagged(Paused, p.Name(), sim.Span(sp))
+			}
 		}
 		for i, d := range m.m.Disks {
 			sr, ok := dst.As[device.TimelineReporter](d)
@@ -195,7 +209,7 @@ func (h *Harness) Timeline() Timeline {
 	}
 	for _, name := range slices.Sorted(maps.Keys(h.svcSpans)) {
 		for _, sp := range h.svcSpans[name] {
-			add(sp.c.n, sp.c.fault, Down, name, sp.Span)
+			add(sp.c.N, sp.c.Fault, Down, name, sp.Span)
 		}
 	}
 	for _, k := range slices.SortedFunc(maps.Keys(h.cuts), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
@@ -223,7 +237,7 @@ func (h *Harness) Timeline() Timeline {
 			continue
 		}
 		for _, t := range in.targets {
-			add(in.n, in.fault, Injected, t, device.Span{From: in.at, To: in.at})
+			add(in.n, in.fault, Injected, t, sim.Span{From: in.at, To: in.at})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Entry) int {
@@ -244,22 +258,16 @@ func (m *Host) Timeline() Timeline { return m.h.Timeline().For(m.Name()) }
 // windows; a check that allows for some of it filters the Timeline first
 // (h.Timeline().Without(dsttest.Slow).Quiet(start, now, "db1", "db2")),
 // and one that counts the test machine's links passes "test" there.
-func (h *Harness) Quiet(ms ...*Host) []Interval {
+func (h *Harness) Quiet(ms ...*Host) Intervals {
 	names := make([]string, len(ms))
 	for i, m := range ms {
 		names[i] = m.Name()
 	}
-	return h.Timeline().Quiet(h.World().Now().Add(-h.sim.S.Now()), h.World().Now(), names...)
+	return h.Timeline().Quiet(h.start(), h.Now(), names...)
 }
 
 // The runner's records behind the timeline.
 type (
-	// cause is what a fault action is done for: the fault and its event's
-	// number (0: a per-call fault's).
-	cause struct {
-		fault string
-		n     int
-	}
 	// tagKey is a target and the true time something on it began.
 	tagKey struct {
 		target string
@@ -274,19 +282,29 @@ type (
 		targets []string
 	}
 	svcSpan struct {
-		device.Span
-		c cause
+		sim.Span
+		c injector.Cause
 	}
 )
+
+// tagHost tags m and each of its other processes: a host-wide action
+// (power off, freeze, lose) begins a span on every one of them.
+func (h *Harness) tagHost(m *Host) {
+	h.tag(m.Name())
+	for _, p := range m.procs[1:] {
+		h.tag(p.Name())
+	}
+}
 
 // tag records that what begins on target now is the current cause's (a
 // fault's action; nothing while the test acts).
 func (h *Harness) tag(target string) {
-	if h.cause == nil {
+	c, ok := h.inject.Cause()
+	if !ok {
 		return
 	}
 	if h.tags == nil {
-		h.tags = map[tagKey]cause{}
+		h.tags = map[tagKey]injector.Cause{}
 	}
-	h.tags[tagKey{target, h.sim.S.Now()}] = *h.cause
+	h.tags[tagKey{target, h.sim.S.Now()}] = c
 }

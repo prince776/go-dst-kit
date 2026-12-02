@@ -473,6 +473,6 @@ func BenchmarkCallReal(b *testing.B) {
 	w := realworld.New(realworld.Options{})
 	ctx := context.Background()
 	for i := 0; i < b.N; i++ {
-		dst.Call(ctx, w, "svc.op", dst.Errors{}, serviceOp)
+		dst.Call(w, ctx, "svc.op", dst.Errors{}, serviceOp)
 	}
 }

@@ -16,7 +16,7 @@ What go-dst-kit promises from v1.0.0 on, and what it doesn't.
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `experimental/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
@@ -27,10 +27,6 @@ What go-dst-kit promises from v1.0.0 on, and what it doesn't.
 builds against v1.y for y > x, except where it relied on a bug, on
 something documented as unspecified, or on unkeyed struct literals of
 the kit's types.
-
-**Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
-`Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-they keep working, and `dstmigrate -hosts` renames them for you.
 
 ## Behaviour: the laws
 
@@ -66,6 +62,60 @@ entry was saved with. When an entry drifts and either differs, the
 report names it (`drifted: Go go1.25.0 -> go1.26.1 since it was saved
 ...`), so an upgrade isn't mistaken for a code change. `-dst.save`
 refreshes the entries.
+
+## Fidelity: how close the simulation is to the real thing
+
+Each facility of a simulated World, and each device, sits in one of
+three tiers. The real World is always the first: it *is* the standard
+library.
+
+- **API-equivalent**: the same calls, types and results as the standard
+  library; code can't tell the difference.
+- **Behaviourally equivalent, for the documented cases**: it behaves as
+  the real thing does in every case a law or a contract suite states
+  (and only those are promised); the cases are listed in the package
+  docs and [the fault model](fault-model.md).
+- **Deliberately abstracted**: a model, chosen to reach bugs, not to
+  emulate. Its rules are documented; production differs from them on
+  purpose (usually by being kinder).
+
+| Facility (simulated World) | Tier | What that means |
+|---|---|---|
+| Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations, so plain memory and `sync/atomic` accesses are never interleaved. `-race` can't find a race between simulated goroutines: the hand-off orders every step before the next, so it sees none (nor does a map ever report concurrent writes). Run the code's ordinary tests, in the real World, under `-race` for those; under a simulation it still finds races between parallel seeds and with raw goroutines. `t.Fatal` or `runtime.Goexit` in a simulated goroutine ends only that goroutine, with no seed to replay: fail the run with `h.Fail` |
+| Channels, `Select` | behavioural | checked against a brute-force enumeration of Go's channel and select semantics, both ways |
+| `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond` | behavioural | Go's semantics; every `Lock` is a scheduling point |
+| `Pool` | behavioural | per process; `Get` returns a kept item three times in four and otherwise calls `New`, as `sync.Pool` may after a collection |
+| Contexts | behavioural | Go's semantics on the World's clock |
+| Time: `Now`, `Sleep`, timers, tickers, deadlines | behavioural | virtual time, advancing only when nothing can run; monotonic and wall readings as Go keeps them; wall-clock steps only from `clock.step`/`clock.boot-step`. The wall clock is UTC (production's is `time.Local`): code that computes day boundaries or compares `t.Location()` behaves as on a UTC host |
+| Per-host clocks (offset, drift) | abstracted | drawn per seed within `Options.Clock` |
+| `Rand`, `MathRand` | abstracted | `math/rand/v2`'s methods, on streams seeded from the run |
+| `CryptoReader`, `CryptoText` | abstracted | deterministic, from the seed: not secret |
+| `GOMAXPROCS`, `NumCPU` | abstracted | drawn per seed (1, 2, 4 or 8) |
+| Signals (`NotifyContext`) | behavioural | SIGTERM from `process.terminate`, only through `dst.NotifyContext`; a process with no registration dies at once; other signals are never sent. A raw `signal.Notify`, `Ignore`, `Reset` or `Stop` isn't seen (dstlint reports them) |
+| Fault points (`Call`, `Do`, `Inject`) | abstracted | each call: none, fail before, fail after (the lost reply), and latency |
+| Package-level variables | not simulated | shared by every simulated process, and kept across restarts ([globals-outlive-processes]). So are a library's package-level raw `sync.Mutex`/`RWMutex`: one a killed process held stays locked, and the next to take it blocks outside the World (a stall warning, then the watchdog) |
+| Process identity, environment, registries | not simulated | `os.Getpid`, `os.Hostname` and the environment are the test process's, the same for every host; `expvar`, `flag`, `http.DefaultServeMux` and Prometheus's default registry are one per test process, so registering at every boot panics on the second (dstlint reports them) |
+| Process exit (`os.Exit`, `log.Fatal`) | not simulated | it ends the test process, every parallel seed with it, and names no seed; `os.Exit(0)` under `go test` panics instead, so defers run and a `recover` can pass the run. dstlint reports it |
+| C code (cgo) | not simulated | its globals are one per test process (every simulated process and parallel seed, across restarts); its threads run in real time and survive kills; it reads the real clock and filesystem; a kill frees none of its memory; a blocking C call is classed as busy, not as an escape. dstlint reports `import "C"` in a simulated package |
+
+| Device | Tier | What that means |
+|---|---|---|
+| `simdisk`: files, directories, renames, links, locks | behavioural | `devicetest.FS` runs the same suite against it and (`RealFS`) against `os` |
+| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, leave holes, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
+| `simdisk`: errors and timing | abstracted | ENOSPC and EIO as Linux reports them, from faults; fsync latency drawn per seed |
+| `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
+| `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
+| Host names and addresses | abstracted | a host is reached by its name (or an IP literal it is named by); no DNS |
+| `dsthttp`, `dstgrpc` | API-equivalent | the real `net/http` and gRPC, over the World's network |
+| Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
+
+## Platforms
+
+Sweeps run their seeds in worker processes on Linux, macOS and the other
+Unixes. On Windows (where a child process can't be handed extra pipes)
+they run in the test's own process: the results are the same, but a seed
+that ends the process ends the test, and the goroutines runs leave
+parked accumulate until it ends.
 
 ## Go releases
 

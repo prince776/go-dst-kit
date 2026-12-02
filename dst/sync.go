@@ -28,10 +28,44 @@ import (
 //     primitive once they have released it, as sync's don't: whoever goes
 //     next (the next holder, the returning Wait) may reset or recycle the
 //     struct that holds it at once, and -race stays quiet.
+//   - [in-step-wakes] In a simulation, an Unlock (of a Mutex or RWMutex)
+//     or a WaitGroup's Done made within a step but not by a goroutine (a
+//     callback the scheduler runs between steps: a timer, a context's
+//     deadline) releasing what a goroutine took wakes the simulated
+//     waiters, as Cond's Signal does ([cond-wakes-within-step]). Such a
+//     callback (an invariant reading state under a lock) takes a free
+//     lock at once, with no scheduling point, and its own Unlock wakes
+//     no one, so it changes no schedule; a Lock of a held lock or a Wait
+//     there, which would wait, fails the run as misuse.
+//   - [double-unlock-panics] In a simulation, Unlock of an unlocked Mutex
+//     (or RWMutex) panics in the caller, a panic the run reports with its
+//     seed, where sync's fatal error would end the whole test process.
+//   - [dead-holder-reported] In a simulation, a goroutine about to wait
+//     for a Mutex (or an RWMutex's write lock) that a killed goroutine
+//     holds fails the run as misuse naming the holder: the lock is state
+//     shared with a dead process ([globals-outlive-processes]), which
+//     would otherwise hang as a deadlock. (Read locks a killed goroutine
+//     holds aren't tracked.)
 type Mutex struct {
 	mu      sync.Mutex
 	waiters atomic.Int32 // simulated goroutines parked on this mutex
 	s       atomic.Pointer[sched.Scheduler]
+	holder  atomic.Pointer[sched.Task] // a simulated holder ([dead-holder-reported]); nil for a callback
+}
+
+// loopLock is a lock a callback between steps takes ([in-step-wakes]):
+// no goroutine runs beside it, so a free lock is taken at once, and a
+// held one would wait forever, which is misuse.
+func loopLock(s *sched.Scheduler, what string, ok bool, holder *sched.Task) {
+	if ok {
+		return
+	}
+	by := "a goroutine"
+	if holder != nil {
+		by = "goroutine " + holder.String()
+	}
+	s.Misuse("a callback run between steps (an invariant, a timer) would wait for a " + what + " that " + by +
+		" holds: a callback may only read state, and nothing runs while it waits")
 }
 
 // Lock is (*sync.Mutex).Lock.
@@ -39,13 +73,20 @@ func (m *Mutex) Lock() {
 	if sched.Active() { // inlined: the real World's whole cost
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
+			if s.OnLoop() {
+				loopLock(s, "dst.Mutex", m.mu.TryLock(), m.holder.Load())
+				m.holder.Store(nil)
+				return
+			}
 			s.Yield() // another goroutine may get here first, as in real Go
 			for !m.mu.TryLock() {
 				checkShared(s, "dst.Mutex", true, prev, m.s.Load())
+				checkHolder(s, "dst.Mutex", m.holder.Load())
 				m.waiters.Add(1)
 				s.ParkOn(m, "lock")
 				m.waiters.Add(-1)
 			}
+			m.holder.Store(s.Running())
 			return
 		}
 	}
@@ -78,6 +119,19 @@ func checkShared(s *sched.Scheduler, what string, lock bool, seen ...*sched.Sche
 	}
 }
 
+// checkHolder is called by a goroutine of s about to wait for a lock that
+// holder (nil: unknown) holds: a killed holder never releases it, and
+// only state shared with a dead process can be in that state
+// ([dead-holder-reported]).
+func checkHolder(s *sched.Scheduler, what string, holder *sched.Task) {
+	if holder != nil && holder.Sched() == s && holder.Killed() {
+		s.Misuse(what + " is held by goroutine " + holder.String() + ", which was killed with its process: a lock that outlives " +
+			"the process holding it is state shared with a dead process (a package-level variable, which every simulated " +
+			"process shares [globals-outlive-processes], or a device's state locked on the process's goroutine). " +
+			"A real process's locks die with it: make the state per process (built in its start function)")
+	}
+}
+
 // simSched returns the scheduler of the simulated goroutine calling, or
 // nil in the real World (one inlined atomic load outside any simulation).
 // A primitive caches the scheduler it was used under: while the caller
@@ -94,11 +148,14 @@ func simSchedSlow(cache *atomic.Pointer[sched.Scheduler], what string) *sched.Sc
 	}
 	if t := sched.CurrentTask(); t != nil {
 		s := t.Sched()
-		if prev := cache.Swap(s); prev != nil && prev != s && prev.Live() && !s.Unwinding() {
+		if prev := cache.Swap(s); prev != nil && prev != s && prev.Live() {
 			// Goroutines of another simulation, still running, use it too.
 			checkShared(s, what, false, prev)
 		}
 		return s
+	}
+	if s := cache.Load(); s != nil && s.OnLoop() {
+		return s // a callback of the run whose goroutines use it ([in-step-wakes])
 	}
 	return nil
 }
@@ -107,7 +164,13 @@ func simSchedSlow(cache *atomic.Pointer[sched.Scheduler], what string) *sched.Sc
 // it was taken under, as Lock does (checkShared).
 func (m *Mutex) TryLock() bool {
 	if sched.Active() {
-		simSchedSlow(&m.s, "dst.Mutex")
+		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
+			if !m.mu.TryLock() {
+				return false
+			}
+			m.holder.Store(s.Running())
+			return true
+		}
 	}
 	return m.mu.TryLock()
 }
@@ -120,12 +183,18 @@ func (m *Mutex) TryLock() bool {
 // sync.Mutex allows.
 func (m *Mutex) Unlock() {
 	var s *sched.Scheduler
+	quiet := false // a callback's own lock: waking would change the schedule
 	if sched.Active() {
-		if s = simSchedSlow(&m.s, "dst.Mutex"); s != nil && s.Unwinding() {
-			return // a killed goroutine's deferred unlock: its process is gone
+		if s = simSchedSlow(&m.s, "dst.Mutex"); s != nil {
+			if m.mu.TryLock() { // it wasn't locked ([double-unlock-panics])
+				m.mu.Unlock()
+				panic("sync: unlock of unlocked mutex")
+			}
+			quiet = m.holder.Load() == nil && s.OnLoop()
+			m.holder.Store(nil)
 		}
 	}
-	wake := s != nil && m.waiters.Load() > 0 // the real World reads nothing here
+	wake := s != nil && !quiet && m.waiters.Load() > 0 // the real World reads nothing here
 	m.mu.Unlock()
 	if wake {
 		s.WakeOne(m) // m as a key only
@@ -139,6 +208,8 @@ type RWMutex struct {
 	waiters        atomic.Int32
 	writersWaiting atomic.Int32
 	s              atomic.Pointer[sched.Scheduler]
+	writer         atomic.Pointer[sched.Task] // a simulated writer ([dead-holder-reported]); nil for a callback
+	loopReaders    atomic.Int32               // read locks callbacks between steps hold ([in-step-wakes])
 }
 
 // Lock is (*sync.RWMutex).Lock.
@@ -146,15 +217,22 @@ func (m *RWMutex) Lock() {
 	if sched.Active() { // inlined: the real World's whole cost
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
+			if s.OnLoop() {
+				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.writer.Load())
+				m.writer.Store(nil)
+				return
+			}
 			s.Yield()
 			m.writersWaiting.Add(1)
 			for !m.mu.TryLock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
+				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
 				s.ParkOn(m, "lock (write)")
 				m.waiters.Add(-1)
 			}
 			m.writersWaiting.Add(-1)
+			m.writer.Store(s.Running())
 			return
 		}
 	}
@@ -163,9 +241,16 @@ func (m *RWMutex) Lock() {
 
 // Unlock is (*sync.RWMutex).Unlock.
 func (m *RWMutex) Unlock() {
-	s, wake, killed := m.beforeRelease()
-	if killed {
-		return // a killed goroutine's deferred unlock: its process is gone
+	s, wake := m.beforeRelease()
+	if s != nil {
+		if m.mu.TryLock() { // it wasn't locked ([double-unlock-panics])
+			m.mu.Unlock()
+			panic("sync: Unlock of unlocked RWMutex")
+		}
+		if m.writer.Load() == nil && s.OnLoop() {
+			wake = false // a callback's own lock
+		}
+		m.writer.Store(nil)
 	}
 	m.mu.Unlock()
 	if wake {
@@ -178,9 +263,15 @@ func (m *RWMutex) RLock() {
 	if sched.Active() { // inlined: the real World's whole cost
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
+			if s.OnLoop() {
+				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.writer.Load())
+				m.loopReaders.Add(1)
+				return
+			}
 			s.Yield()
 			for m.writersWaiting.Load() > 0 || !m.mu.TryRLock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
+				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
 				s.ParkOn(m, "lock (read)")
 				m.waiters.Add(-1)
@@ -193,9 +284,14 @@ func (m *RWMutex) RLock() {
 
 // RUnlock is (*sync.RWMutex).RUnlock.
 func (m *RWMutex) RUnlock() {
-	s, wake, killed := m.beforeRelease()
-	if killed {
-		return // a killed goroutine's deferred unlock: its process is gone
+	s, wake := m.beforeRelease()
+	if s != nil && m.mu.TryLock() { // nobody held it ([double-unlock-panics])
+		m.mu.Unlock()
+		panic("sync: RUnlock of unlocked RWMutex")
+	}
+	if s != nil && m.loopReaders.Load() > 0 && s.OnLoop() {
+		m.loopReaders.Add(-1)
+		wake = false // a callback's own read lock
 	}
 	m.mu.RUnlock()
 	if wake {
@@ -209,10 +305,17 @@ func (m *RWMutex) RUnlock() {
 func (m *RWMutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
-			s.Yield()
+			if !s.OnLoop() { // a callback between steps takes no scheduling point
+				s.Yield()
+			}
 			if m.writersWaiting.Load() > 0 {
 				return false // a parked writer: sync's would hold the lock's writer half
 			}
+			if !m.mu.TryLock() {
+				return false
+			}
+			m.writer.Store(s.Running())
+			return true
 		}
 	}
 	return m.mu.TryLock()
@@ -224,10 +327,20 @@ func (m *RWMutex) TryLock() bool {
 func (m *RWMutex) TryRLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
-			s.Yield()
+			loop := s.OnLoop()
+			if !loop { // a callback between steps takes no scheduling point
+				s.Yield()
+			}
 			if m.writersWaiting.Load() > 0 {
 				return false // a parked writer, which sync's would see
 			}
+			if !m.mu.TryRLock() {
+				return false
+			}
+			if loop {
+				m.loopReaders.Add(1)
+			}
+			return true
 		}
 	}
 	return m.mu.TryRLock()
@@ -243,15 +356,13 @@ func (r *rlocker) Lock()   { (*RWMutex)(r).RLock() }
 func (r *rlocker) Unlock() { (*RWMutex)(r).RUnlock() }
 
 // beforeRelease reads what an unlock needs before it releases m (see
-// Mutex.Unlock): the caller's scheduler, whether simulated goroutines wait,
-// and whether the caller is a killed goroutine unwinding.
-func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake, killed bool) {
+// Mutex.Unlock): the caller's scheduler, and whether simulated goroutines
+// wait.
+func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake bool) {
 	if sched.Active() {
-		if s = simSchedSlow(&m.s, "dst.RWMutex"); s != nil && s.Unwinding() {
-			return s, false, true
-		}
+		s = simSchedSlow(&m.s, "dst.RWMutex")
 	}
-	return s, s != nil && m.waiters.Load() > 0, false
+	return s, s != nil && m.waiters.Load() > 0
 }
 
 // WaitGroup is sync.WaitGroup for code that runs in a World. Outside a
@@ -277,13 +388,13 @@ type WaitGroup struct {
 // Add is (*sync.WaitGroup).Add.
 func (g *WaitGroup) Add(delta int) {
 	if sched.Active() {
-		if t := sched.CurrentTask(); t != nil {
+		if s := g.simSched(); s != nil {
 			n := g.n.Add(int64(delta))
 			if n < 0 {
 				panic("sync: negative WaitGroup counter")
 			}
 			if n == 0 && g.waiters.Load() > 0 {
-				t.Sched().WakeAll(g) // g as a key only
+				s.WakeAll(g) // g as a key only
 			}
 			return
 		}
@@ -291,12 +402,32 @@ func (g *WaitGroup) Add(delta int) {
 			if s := g.s.Load(); s != nil {
 				// Simulated goroutines wait on g, and this goroutine isn't
 				// one of theirs: their wake-up would be lost. Current
-				// reports the misuse and doesn't return here.
-				s.Current()
+				// reports the misuse; to a goroutine of no run it returns,
+				// and the Done is dropped ([foreign-caller-survives]).
+				if s.Current() == nil {
+					return
+				}
 			}
 		}
 	}
 	g.wg.Add(delta)
+}
+
+// simSched is the scheduler of a simulated caller of g: a goroutine's,
+// recorded in g.s, or the loop's of the run whose goroutines last used g,
+// for a callback between steps ([in-step-wakes]); nil otherwise.
+func (g *WaitGroup) simSched() *sched.Scheduler {
+	if t := sched.CurrentTask(); t != nil {
+		s := t.Sched()
+		if g.s.Load() != s {
+			g.s.Store(s)
+		}
+		return s
+	}
+	if s := g.s.Load(); s != nil && s.OnLoop() {
+		return s
+	}
+	return nil
 }
 
 // Done is (*sync.WaitGroup).Done.
@@ -320,6 +451,12 @@ func (g *WaitGroup) Go(w *World, fn func()) {
 // Wait is (*sync.WaitGroup).Wait.
 func (g *WaitGroup) Wait() {
 	if sched.Active() {
+		if s := g.s.Load(); s != nil && s.OnLoop() {
+			if g.n.Load() == 0 {
+				return // nothing to wait for
+			}
+			s.Current() // a callback can't wait: misuse ([in-step-wakes])
+		}
 		if t := sched.CurrentTask(); t != nil {
 			s := t.Sched()
 			prev := g.s.Swap(s)
@@ -333,9 +470,8 @@ func (g *WaitGroup) Wait() {
 	g.wg.Wait()
 }
 
-// park waits for a wake-up, counted as a waiter until it returns or the
-// goroutine is killed (a crash parks it for good; the end-of-run Goexit
-// runs its defers).
+// park waits for a wake-up, counted as a waiter until it returns. A
+// killed goroutine stays parked for good and counted (it runs no defers).
 func (g *WaitGroup) park(s *sched.Scheduler) {
 	g.waiters.Add(1)
 	defer g.waiters.Add(-1)

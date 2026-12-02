@@ -1,4 +1,4 @@
-// Package points is the registry behind dst.Inject and World.Buggify: the
+// Package points is the registry behind dst.Inject and dst.Buggify: the
 // per-simulation decisions of named fault points.
 //
 // Each point's configuration is drawn when it is first used, from a random
@@ -21,6 +21,10 @@
 //     point under it fails, and only those.
 //   - [overrides-by-prefix] An override applies to the points its prefix
 //     matches; the longest matching prefix wins.
+//   - [stops-only-stepped] A point's calls stop partway only once one of
+//     its calls took a Step (Stepped); until then, and while its Stop is
+//     0, deciding a call draws exactly what it drew before Steps existed,
+//     and its Stop setting comes from a stream of its own.
 //
 // Depends on: nothing
 package points
@@ -60,6 +64,11 @@ type Config struct {
 	Slow      float64       // chance a call is slowed
 	Latency   time.Duration // mean added latency of a slowed call (exponential, capped at 10x)
 	Fire      float64       // Buggify points: chance a call returns true
+	// Stop is the chance a call whose operation takes Steps (dst.Step)
+	// stops at one of them, StopCrash the share of those stops that crash
+	// the service host. Drawn for a point once one of its calls took a
+	// Step (Stepped), unless an override sets the point.
+	Stop, StopCrash float64
 }
 
 // Registry holds one simulation's fault points.
@@ -75,6 +84,9 @@ type Gate interface {
 	Held(back bool) bool
 	// Delay is a slow link's added latency, one way.
 	Delay(back bool) time.Duration
+	// Crash kills the service host's process: a call stopped partway
+	// that took the service down with it.
+	Crash()
 }
 
 type Registry struct {
@@ -100,8 +112,12 @@ type Registry struct {
 }
 
 type point struct {
-	cfg Config
-	rng *rand.Rand
+	cfg      Config
+	rng      *rand.Rand
+	k        uint64     // the name's hash
+	stepped  bool       // a call took a Step
+	override bool       // cfg is an override's
+	stopRng  *rand.Rand // stop decisions, made when first needed
 }
 
 // New returns a registry for the seed; overrides replace the drawn
@@ -156,10 +172,11 @@ func (r *Registry) get(name string, buggify bool) *point {
 	}
 	p := &point{
 		rng: rng,
+		k:   k,
 		cfg: draw(rand.New(rand.NewPCG(r.seed^0x9e3779b97f4a7c15, k)), buggify),
 	}
 	if c, ok := r.override(name); ok {
-		p.cfg = c
+		p.cfg, p.override = c, true
 	} else if r.SlowOnly {
 		p.cfg = slowOnly(rand.New(rand.NewPCG(r.seed^0x5bd1e995, k)), buggify)
 	}
@@ -242,6 +259,76 @@ func (r *Registry) Inject(name string) (Kind, time.Duration) {
 		}
 	}
 	return None, lat
+}
+
+// Stepped records that a call of point name took a Step: from now on its
+// calls may stop partway (StopCall). Its Stop setting is drawn now, from
+// a stream of its own (an override's stays): a point no call steps in
+// never draws one ([stops-only-stepped]).
+func (r *Registry) Stepped(name string) {
+	p := r.get(name, false)
+	if p.stepped {
+		return
+	}
+	p.stepped = true
+	if !p.override && !r.SlowOnly {
+		p.cfg.Stop, p.cfg.StopCrash = drawStop(rand.New(rand.NewPCG(r.seed^0x2545f4914f6cdd1d, p.k)))
+		if r.Logf != nil && p.cfg.Stop > 0 {
+			r.Logf("fault point %s: stops at a step %.3g, crashing %.3g", name, p.cfg.Stop, p.cfg.StopCrash)
+		}
+	}
+}
+
+// drawStop picks a stepped point's stops: none in half of seeds; else
+// 5% to 50% of calls stop, and in half of those seeds a share of the stops
+// crash the service host.
+func drawStop(r *rand.Rand) (stop, crash float64) {
+	if r.IntN(2) == 0 {
+		return 0, 0
+	}
+	stop = 0.05 + 0.45*r.Float64()
+	if r.IntN(2) == 0 {
+		crash = r.Float64()
+	}
+	return stop, crash
+}
+
+// StopCall decides whether a call of point name (one Inject let through)
+// stops at one of its Steps, and whether that stop crashes the service
+// host. It draws nothing while inactive, before the point stepped, or
+// while its Stop is 0.
+func (r *Registry) StopCall(name string) (stop, crash bool) {
+	p := r.get(name, false)
+	if !r.active || !p.stepped || p.cfg.Stop == 0 {
+		return false, false
+	}
+	rng := r.stopStream(name, p)
+	if rng.Float64() >= p.cfg.Stop {
+		return false, false
+	}
+	crash = p.cfg.StopCrash > 0 && rng.Float64() < p.cfg.StopCrash
+	return true, crash
+}
+
+// StepStops decides whether a stopping call of point name stops at this
+// Step: each Step does with chance 1/2.
+func (r *Registry) StepStops(name string) bool {
+	p := r.get(name, false)
+	if r.stopStream(name, p).IntN(2) != 0 {
+		return false
+	}
+	r.cover("point " + name + ": stopped")
+	return true
+}
+
+func (r *Registry) stopStream(name string, p *point) *rand.Rand {
+	if p.stopRng == nil {
+		p.stopRng = rand.New(rand.NewPCG(r.seed^0x61c8864680b583eb, p.k))
+		if r.NewRand != nil {
+			p.stopRng = r.NewRand("point-stop/" + name)
+		}
+	}
+	return p.stopRng
 }
 
 // Buggify decides one call of a Buggify point.

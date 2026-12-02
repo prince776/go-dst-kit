@@ -15,7 +15,7 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 )
 
-// AllFaults enables every built-in fault but host.lose (only a system
+// DefaultFaults is a new Mix of every built-in fault but host.lose (only a system
 // that replaces lost machines can take it: see Harness.OnLoss),
 // host.mass-restart and disk.corrupt (opt-in, for systems that expect
 // them), process.kill (opt-in), link.cut-one-way (link.cut's own cuts
@@ -23,11 +23,13 @@ import (
 // fault points). Gray failure
 // is in: a correct system's timeouts must outlast its slowest path, and
 // slow links and disks stay slow in the recovery phase. It is a Mix, so a
-// test extends it: AllFaults.Enable("host.lose").Off("link.slow").
-var AllFaults = fault.Enable(
-	"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",
-	"disk.full", "disk.errors").
-	Enable(faults.Disk...).Enable(faults.Network...).Enable(faults.Gray...)
+// test extends it: DefaultFaults().Enable("host.lose").Off("link.slow").
+func DefaultFaults() fault.Mix {
+	return fault.Enable(
+		"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",
+		"disk.full", "disk.errors").
+		Enable(faults.Disk()...).Enable(faults.Network()...).Enable(faults.Gray()...)
+}
 
 // Settings are a run's settings that aren't faults: the scheduler, the
 // clocks' start, what the machines report, the network's and the disks'

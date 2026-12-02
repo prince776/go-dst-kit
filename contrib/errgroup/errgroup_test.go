@@ -119,3 +119,40 @@ func TestFirstErrorCancels(t *testing.T) { both(t, firstError) }
 // doesn't run, TryGo doesn't refuse at the limit (or refuses below it),
 // or SetLimit doesn't panic while functions run.
 func TestLimitHolds(t *testing.T) { both(t, limit) }
+
+// zero: a zero Group, as errgroup's zero Group is used; with a limit of
+// one, a second TryGo is refused.
+func zero(w *dst.World, u time.Duration) error {
+	var g errgroup.Group
+	var mu dst.Mutex
+	ran := 0
+	for i := range 3 {
+		g.Go(func() error {
+			w.Sleep(u)
+			mu.Lock()
+			ran++
+			mu.Unlock()
+			if i == 1 {
+				return errA
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != errA || ran != 3 {
+		return fmt.Errorf("zero Group: Wait %v after %d ran, want a after 3", err, ran)
+	}
+	var lim errgroup.Group
+	lim.SetLimit(1)
+	first := lim.TryGo(func() error { w.Sleep(u); return nil })
+	second := lim.TryGo(func() error { return nil })
+	lim.Wait()
+	if !first || second {
+		return fmt.Errorf("zero Group with limit 1: TryGo %v then %v, want true then false", first, second)
+	}
+	return nil
+}
+
+// Verifies: [zero-group-works]
+// Fails if: in either World, a zero Group panics, doesn't run its
+// functions, doesn't return the first error, or ignores its limit.
+func TestZeroGroupWorks(t *testing.T) { both(t, zero) }

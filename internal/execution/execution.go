@@ -1,0 +1,723 @@
+// Package execution runs jobs: in this process, or in worker processes
+// of the test binary. One interface, two implementations; a caller picks
+// one and nothing above it knows which.
+//
+// A job is opaque bytes, handled by the same function either way (the
+// caller's handler: decode, run, encode), so a result in-process and from
+// a worker went through the same encoding. Workers add what one process
+// can't give:
+//   - a job that ends its process (os.Exit, a fatal runtime error, a
+//     signal) is one crashed job, with the output it printed, and the
+//     others go on in a replacement worker;
+//   - a worker is replaced once its budget is spent (jobs, goroutines its
+//     runs left parked, heap), which frees what those runs left behind;
+//   - a job can be kept off a given worker (Job.Avoid), so a rerun runs in
+//     another process.
+//
+// The coordinator (the process calling Do) holds all state across jobs;
+// a worker holds nothing but what its budget measures.
+//
+// Laws (tests in dsttest, which drives it):
+//   - [exec-same] A job's result is the same in-process and in a worker.
+//   - [worker-races-reported] In a -race build, a data race the race
+//     detector finds in a worker during a job is that job's
+//     (Outcome.Race, with the report), as the race fails a test that runs
+//     in this process.
+//   - [process-end-is-one-seed] A job that ends its worker is one crashed
+//     job, with its output; the rest run.
+//   - [worker-recycle] A worker past its budget is replaced.
+//   - [no-seed-in-coordinator] Under Workers, no job runs in the
+//     coordinator.
+//   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or the
+//     command line -test.cpu), each of n workers runs with GOMAXPROCS
+//     max(1, P/n), P this process's: a run is one goroutine at a time,
+//     and n workers of P each would contend for P cores.
+package execution
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/prince776/go-dst-kit/internal/execution/wire"
+)
+
+// Job is one unit of work. Avoid, if not 0, is a worker (Outcome.Worker)
+// the job must not run on: a rerun that has to run in another process.
+// In-process, every job runs in this process and Avoid is ignored.
+type Job struct {
+	ID    uint64
+	Body  []byte
+	Avoid int
+}
+
+// Outcome is a job's result: Body, the handler's answer; or Crash, when
+// the job ended its process. Worker is where it ran (1, 2, ...: a worker
+// that replaces one gets a new number).
+type Outcome struct {
+	ID     uint64
+	Body   []byte
+	Crash  *Crash
+	Worker int
+	// Race is the race detector's report of data races the job made (a
+	// -race build): what the worker printed during the job.
+	Race string
+}
+
+// Crash is how a job ended its worker: How ("exit status 3", "signal:
+// killed", with the fatal error's line when it printed one) and Output,
+// what the worker printed (stdout and stderr) from the job's start, the
+// last 64 KiB of it.
+type Crash struct {
+	How    string
+	Output string
+}
+
+// Handler answers one job's body.
+type Handler func(body []byte) []byte
+
+// Executor runs jobs.
+type Executor interface {
+	// Do runs jobs and calls out with each outcome, one at a time, in the
+	// order they finish. out may return follow-up jobs, which run before
+	// the jobs not yet started, and stop, which drops those (follow-ups
+	// still run). Do returns once every job it started is done; its error
+	// is a failure of the executor itself (a worker that never started),
+	// not of a job.
+	Do(jobs []Job, out func(Outcome) (more []Job, stop bool)) error
+	// Close ends the workers.
+	Close() error
+}
+
+// ---- in-process ----
+
+type inProcess struct {
+	n      int
+	handle Handler
+}
+
+// InProcess runs up to n jobs at once in goroutines of this process.
+func InProcess(n int, handle Handler) Executor { return &inProcess{n: max(n, 1), handle: handle} }
+
+func (e *inProcess) Close() error { return nil }
+
+func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
+	q := &queue{pending: jobs}
+	type done struct{ o Outcome }
+	results := make(chan done)
+	var mu sync.Mutex
+	cond := sync.NewCond(&mu)
+	running := 0
+	finished := false
+	for w := 1; w <= e.n; w++ {
+		go func() {
+			for {
+				mu.Lock()
+				for !finished && q.empty() {
+					cond.Wait()
+				}
+				if finished {
+					mu.Unlock()
+					return
+				}
+				j := q.next(func(Job) bool { return true })
+				running++
+				mu.Unlock()
+				results <- done{Outcome{ID: j.ID, Body: e.handle(j.Body), Worker: w}}
+			}
+		}()
+	}
+	for {
+		mu.Lock()
+		if q.empty() && running == 0 {
+			finished = true
+			cond.Broadcast()
+			mu.Unlock()
+			return nil
+		}
+		mu.Unlock()
+		d := <-results
+		more, stop := out(d.o)
+		mu.Lock()
+		running--
+		q.add(more, stop)
+		cond.Broadcast()
+		mu.Unlock()
+	}
+}
+
+// queue is the jobs to start: follow-ups first, in order, then the rest.
+type queue struct {
+	urgent, pending []Job
+}
+
+func (q *queue) empty() bool { return len(q.urgent) == 0 && len(q.pending) == 0 }
+
+func (q *queue) add(more []Job, stop bool) {
+	q.urgent = append(q.urgent, more...)
+	if stop {
+		q.pending = nil
+	}
+}
+
+// next takes the first job ok accepts, follow-ups first; ok(job) false
+// for every one leaves them all (a zero Job, with q unchanged: the caller
+// checked).
+func (q *queue) next(ok func(Job) bool) Job {
+	for _, l := range []*[]Job{&q.urgent, &q.pending} {
+		for i, j := range *l {
+			if ok(j) {
+				*l = append((*l)[:i:i], (*l)[i+1:]...)
+				return j
+			}
+		}
+	}
+	return Job{}
+}
+
+func (q *queue) find(ok func(Job) bool) bool {
+	for _, l := range [][]Job{q.urgent, q.pending} {
+		for _, j := range l {
+			if ok(j) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ---- workers ----
+
+// Budget is when a worker is replaced: after Jobs jobs, or once its runs
+// left Parked goroutines parked for good, or its heap reached Heap bytes
+// (each 0: no limit).
+type Budget struct {
+	Jobs   int
+	Parked int64
+	Heap   uint64
+}
+
+func (b Budget) spent(u wire.Usage) bool {
+	return b.Jobs > 0 && u.Jobs >= b.Jobs || b.Parked > 0 && u.Parked >= b.Parked || b.Heap > 0 && u.Heap >= b.Heap
+}
+
+// Spawn says how to start a worker: the test binary, rerunning Test (a
+// test's name, as t.Name() gives it) with Env added, and the flags this
+// process was given (but those that would make the worker run other
+// tests, or overwrite this one's profiles).
+type Spawn struct {
+	Test string
+	Env  []string
+	// Tag is what the worker must say it serves (Serve's tag): a worker
+	// that reached something else is refused, and Do fails.
+	Tag string
+}
+
+// Workers runs jobs in up to n worker processes (n+1 for a moment, when
+// every worker is one a job must avoid). Usage reports, after each job,
+// the run's usage of a worker with the worker's own Usage callback.
+func Workers(spawn Spawn, n int, budget Budget) Executor {
+	return &workers{spawn: spawn, n: max(n, 1), budget: budget, events: make(chan event)}
+}
+
+type workers struct {
+	spawn  Spawn
+	n      int
+	budget Budget
+	events chan event
+	live   []*worker
+	nextID int
+	// Usage is the last report of every worker that has reported (ended
+	// ones too): a caller sums their counters.
+	mu    sync.Mutex
+	usage map[int]wire.Usage
+}
+
+type worker struct {
+	id      int
+	cmd     *exec.Cmd
+	w       *wire.Writer
+	jobsW   *os.File
+	out     *ring
+	hello   bool
+	races   int  // the race detector's reports, at its last job's end
+	job     *Job // running
+	retired bool
+	exited  chan struct{}
+	waitErr error
+}
+
+type event struct {
+	w   *worker
+	m   wire.Msg
+	err error // the pipe ended (io.EOF) or broke
+}
+
+// UsageOf reports the last usage of every worker the executor started
+// (by worker), or nil for an executor without workers.
+func UsageOf(e Executor) map[int]wire.Usage {
+	w, ok := e.(*workers)
+	if !ok {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[int]wire.Usage, len(w.usage))
+	for k, v := range w.usage {
+		out[k] = v
+	}
+	return out
+}
+
+func (e *workers) start() (*worker, error) {
+	jobsR, jobsW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	resR, resW, err := os.Pipe()
+	if err != nil {
+		jobsR.Close()
+		jobsW.Close()
+		return nil, err
+	}
+	e.nextID++
+	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
+	w.cmd = command(e.spawn, workerEnv+"=1")
+	w.cmd.Env = append(w.cmd.Env, workerProcs(e.n)...)
+	w.cmd.Stdout, w.cmd.Stderr = w.out, w.out
+	w.cmd.ExtraFiles = []*os.File{jobsR, resW} // fd 3, fd 4
+	if err := w.cmd.Start(); err != nil {
+		jobsR.Close()
+		jobsW.Close()
+		resR.Close()
+		resW.Close()
+		return nil, err
+	}
+	jobsR.Close()
+	resW.Close()
+	go func() {
+		r := wire.NewReader(resR)
+		for {
+			m, err := r.Next()
+			if err != nil {
+				resR.Close()
+				w.waitErr = w.cmd.Wait()
+				close(w.exited)
+				e.events <- event{w: w, err: err}
+				return
+			}
+			e.events <- event{w: w, m: m}
+		}
+	}()
+	e.live = append(e.live, w)
+	return w, nil
+}
+
+func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
+	q := &queue{pending: jobs}
+	running := 0
+	var failure error
+	dispatch := func() error {
+		for !q.empty() {
+			var idle []*worker
+			for _, w := range e.live {
+				if w.job == nil && !w.retired {
+					idle = append(idle, w)
+				}
+			}
+			assigned := false
+			for _, w := range idle {
+				if !q.find(func(j Job) bool { return j.Avoid != w.id }) {
+					continue
+				}
+				j := q.next(func(j Job) bool { return j.Avoid != w.id })
+				if err := e.send(w, j); err != nil {
+					return err
+				}
+				running++
+				assigned = true
+				break
+			}
+			if assigned {
+				continue
+			}
+			active := 0
+			for _, w := range e.live {
+				if !w.retired {
+					active++
+				}
+			}
+			// A new worker: under n, or when every worker is one the
+			// next job must avoid (n of them, all avoided: one more).
+			allAvoided := len(idle) > 0 && active >= e.n && !q.find(func(j Job) bool {
+				for _, w := range e.live {
+					if !w.retired && j.Avoid != w.id {
+						return true
+					}
+				}
+				return false
+			})
+			if active < e.n || allAvoided && active < e.n+1 {
+				w, err := e.start()
+				if err != nil {
+					return fmt.Errorf("execution: starting a worker: %w", err)
+				}
+				j := q.next(func(j Job) bool { return j.Avoid != w.id })
+				if err := e.send(w, j); err != nil {
+					return err
+				}
+				running++
+				continue
+			}
+			return nil // wait for a worker
+		}
+		return nil
+	}
+	if err := dispatch(); err != nil {
+		return err
+	}
+	for running > 0 {
+		ev := <-e.events
+		w := ev.w
+		if ev.err == nil {
+			switch {
+			case ev.m.Type == wire.Hello:
+				if err := wire.CheckHello(ev.m); err != nil && failure == nil {
+					failure = err
+				}
+				if ev.m.Tag != e.spawn.Tag && failure == nil {
+					failure = fmt.Errorf("execution: a worker for %s reached a different call: it serves %q, this process %q", e.spawn.Test, ev.m.Tag, e.spawn.Tag)
+				}
+				w.hello = true
+				continue
+			case ev.m.Type != wire.Done || w.job == nil || ev.m.ID != w.job.ID:
+				if failure == nil {
+					failure = fmt.Errorf("execution: worker %d sent %q (id %d) out of turn", w.id, ev.m.Type, ev.m.ID)
+				}
+				continue
+			}
+			j := w.job
+			w.job = nil
+			running--
+			if ev.m.Usage != nil {
+				e.mu.Lock()
+				if e.usage == nil {
+					e.usage = map[int]wire.Usage{}
+				}
+				e.usage[w.id] = *ev.m.Usage
+				e.mu.Unlock()
+				if e.budget.spent(*ev.m.Usage) {
+					e.retire(w)
+				}
+			}
+			o := Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id}
+			if ev.m.Usage != nil && ev.m.Usage.Races > w.races { // [worker-races-reported]
+				w.races = ev.m.Usage.Races
+				o.Race = w.out.since()
+			}
+			more, stop := out(o)
+			q.add(more, stop)
+		} else {
+			// The worker ended.
+			e.remove(w)
+			if !w.hello && failure == nil {
+				failure = fmt.Errorf("execution: a worker (%s) ended before it was ready (%v):\n%s", e.spawn.Test, w.waitErr, tail(w.out.all(), 4000))
+			}
+			if j := w.job; j != nil {
+				w.job = nil
+				running--
+				if w.hello {
+					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: &Crash{How: how(w.waitErr, w.out.since()), Output: w.out.since()}})
+					q.add(more, stop)
+				} else {
+					q.add([]Job{*j}, false) // never started: put it back (Do fails below)
+				}
+			}
+		}
+		if failure != nil {
+			q.add(nil, true)
+			q.urgent = nil
+			continue
+		}
+		if err := dispatch(); err != nil {
+			return err
+		}
+	}
+	return failure
+}
+
+func (e *workers) send(w *worker, j Job) error {
+	w.job = &j
+	w.out.mark()
+	if err := w.w.Send(wire.Msg{Type: wire.Job, ID: j.ID, Body: j.Body}); err != nil {
+		// The worker is gone: its reader reports the end, and the job
+		// with it.
+		return nil
+	}
+	return nil
+}
+
+func (e *workers) retire(w *worker) {
+	w.retired = true
+	w.w.Send(wire.Msg{Type: wire.Bye})
+	w.jobsW.Close()
+}
+
+func (e *workers) remove(w *worker) {
+	for i, l := range e.live {
+		if l == w {
+			e.live = append(e.live[:i:i], e.live[i+1:]...)
+			break
+		}
+	}
+	w.jobsW.Close()
+}
+
+func (e *workers) Close() error {
+	for _, w := range e.live {
+		if !w.retired {
+			e.retire(w)
+		}
+	}
+	// Drain the ends (the readers send them).
+	for len(e.live) > 0 {
+		ev := <-e.events
+		if ev.err != nil {
+			e.remove(ev.w)
+		}
+	}
+	return nil
+}
+
+// how describes a worker's end: the process state, and the first line
+// of a Go fatal error or unrecovered panic in its output.
+func how(waitErr error, output string) string {
+	s := "exit status 0"
+	var ee *exec.ExitError
+	if errors.As(waitErr, &ee) {
+		s = ee.ProcessState.String()
+	} else if waitErr != nil {
+		s = waitErr.Error()
+	}
+	lines := strings.Split(output, "\n")
+	for _, prefixes := range [][]string{{"fatal error: ", "panic: ", "SIG"}, {"runtime: "}} {
+		for _, line := range lines {
+			for _, p := range prefixes {
+				if strings.HasPrefix(line, p) {
+					return s + ": " + strings.TrimSpace(line)
+				}
+			}
+		}
+	}
+	return s
+}
+
+// ---- the worker side ----
+
+const workerEnv = "DST_EXECUTION_WORKER"
+
+// IsWorker reports whether this process is a worker (Serve's).
+func IsWorker() bool { return os.Getenv(workerEnv) != "" }
+
+// Serve is a worker's loop: it says hello (with tag, what it serves),
+// then answers each job with
+// handle until bye or the end of the pipe, reporting after each job the
+// worker's usage (usage's Parked, ParkedRuns and Counters; Heap and Jobs
+// are filled in here). The caller exits after it.
+func Serve(tag string, handle Handler, usage func() wire.Usage) error {
+	in, out := os.NewFile(3, "jobs"), os.NewFile(4, "results")
+	if in == nil || out == nil {
+		return errors.New("execution: Serve outside a worker")
+	}
+	w := wire.NewWriter(out)
+	if err := w.Send(wire.Msg{Type: wire.Hello, V: wire.Version, PID: os.Getpid(), Tag: tag}); err != nil {
+		return err
+	}
+	r := wire.NewReader(in)
+	jobs := 0
+	for {
+		m, err := r.Next()
+		if err == io.EOF || err == nil && m.Type == wire.Bye {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if m.Type != wire.Job {
+			return fmt.Errorf("execution: the coordinator sent %q", m.Type)
+		}
+		body := handle(m.Body)
+		jobs++
+		u := wire.Usage{}
+		if usage != nil {
+			u = usage()
+		}
+		u.Jobs, u.Heap, u.Races = jobs, heapBytes(), raceErrors()
+		if err := w.Send(wire.Msg{Type: wire.Done, ID: m.ID, Body: body, Usage: &u}); err != nil {
+			return err
+		}
+	}
+}
+
+// heapBytes is the memory the Go runtime holds from the OS (heap, and the
+// goroutines' stacks: parked ones included), less what it gave back.
+func heapBytes() uint64 {
+	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 || s[1].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return s[0].Value.Uint64() - s[1].Value.Uint64()
+}
+
+// ---- spawning ----
+
+// Supported reports whether this platform runs workers (pipes passed as
+// extra files: not on Windows).
+func Supported() bool { return runtime.GOOS != "windows" }
+
+// RunPattern is the -test.run pattern that selects exactly the test (or
+// subtest) named name, as t.Name() gives it: each level anchored and
+// quoted.
+func RunPattern(name string) string {
+	parts := strings.Split(name, "/")
+	for i, p := range parts {
+		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
+	}
+	return strings.Join(parts, "/")
+}
+
+// command is the test binary rerunning sp.Test with sp.Env and env added,
+// and this process's flags but those that select tests, run benchmarks or
+// fuzzing, or write profiles and other output files. os.Exit really exits
+// in it (-test.paniconexit0=false): under go test the testing package
+// would make os.Exit(0) a panic a test could recover from.
+//
+// In a -race build, the race runtime's wait at exit (atexit_sleep_ms, a
+// second by default, for other threads' reports) is cut to 50ms: a worker
+// reports its jobs' races as each ends (Outcome.Race), and every Runner's
+// workers paid that second at their end (most of dsttest's time under
+// -race). GORACE's own settings come after, and win.
+func command(sp Spawn, env ...string) *exec.Cmd {
+	args := inherited()
+	args = append(args, "-test.run="+RunPattern(sp.Test), "-test.count=1", "-test.paniconexit0=false")
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
+	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
+	return cmd
+}
+
+// workerProcs is the GOMAXPROCS a worker of n gets, as an environment
+// entry ([worker-gomaxprocs]): none when the user chose it (the
+// environment's GOMAXPROCS, or -test.cpu, which the worker inherits).
+func workerProcs(n int) []string {
+	if _, set := os.LookupEnv("GOMAXPROCS"); set {
+		return nil
+	}
+	if f := flag.Lookup("test.cpu"); f != nil && f.Value.String() != "" {
+		return nil
+	}
+	return []string{"GOMAXPROCS=" + strconv.Itoa(max(1, runtime.GOMAXPROCS(0)/max(n, 1)))}
+}
+
+// dropped are the test binary's flags a child doesn't inherit.
+var dropped = regexp.MustCompile(`^test\.(run|skip|count|list|bench.*|fuzz.*|.*profile.*|outputdir|trace|coverprofile|testlogfile|gocoverdir|paniconexit0|shuffle|json|v)$`)
+
+// inherited is the flags set on this process's command line, as
+// -name=value, but the dropped ones.
+func inherited() []string {
+	var args []string
+	flagVisit(func(name, value string) {
+		if !dropped.MatchString(name) {
+			args = append(args, "-"+name+"="+value)
+		}
+	})
+	return args
+}
+
+// Isolate runs the calling test alone in a process of its own and
+// reports true (the caller returns); in that process it reports false
+// and the test runs its body. For tests whose runs leave many goroutines
+// parked for good: their memory and the time they add to the stall
+// watcher's samples don't reach the other tests.
+func Isolate(t interface {
+	Helper()
+	Name() string
+	Fatalf(string, ...any)
+}) bool {
+	t.Helper()
+	if os.Getenv(isolateEnv) == t.Name() {
+		return false
+	}
+	cmd := command(Spawn{Test: t.Name()}, isolateEnv+"="+t.Name())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s in a process of its own: %v\n%s", t.Name(), err, out)
+	}
+	return true
+}
+
+const isolateEnv = "DST_EXECUTION_ISOLATED"
+
+// ---- output ----
+
+// ring keeps the last n bytes written, and where the current job began.
+type ring struct {
+	mu    sync.Mutex
+	buf   []byte
+	n     int
+	total int64 // bytes ever written
+	at    int64 // total at mark
+}
+
+func newRing(n int) *ring { return &ring{n: n} }
+
+func (r *ring) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.buf = append(r.buf, p...)
+	if len(r.buf) > r.n {
+		r.buf = append(r.buf[:0:0], r.buf[len(r.buf)-r.n:]...)
+	}
+	r.total += int64(len(p))
+	return len(p), nil
+}
+
+func (r *ring) mark() {
+	r.mu.Lock()
+	r.at = r.total
+	r.mu.Unlock()
+}
+
+// since is what was written since the mark (what the ring still holds).
+func (r *ring) since() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := min(int64(len(r.buf)), r.total-r.at)
+	return string(r.buf[int64(len(r.buf))-k:])
+}
+
+func (r *ring) all() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return string(r.buf)
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
+}
+
+func flagVisit(fn func(name, value string)) {
+	flag.Visit(func(f *flag.Flag) { fn(f.Name, f.Value.String()) })
+}

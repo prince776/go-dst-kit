@@ -1,0 +1,376 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/prince776/go-dst-kit/internal/bundle"
+)
+
+// parse splits args into the positional ones (n of them, first) and the
+// flags of fs, in any order.
+func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			break
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+	if len(pos) != n {
+		return nil, fmt.Errorf("want %d bundle(s), got %d arguments: %q", n, len(pos), pos)
+	}
+	return pos, nil
+}
+
+func line(e bundle.Event) string {
+	where := e.Host
+	if e.Process != "" && e.Process != e.Host {
+		where = e.Process
+	}
+	return fmt.Sprintf("%8d %14v  %-10s %-20s %-6s %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Msg)
+}
+
+// failureIndex is the failure event's index (the last "check" event), or
+// len(events).
+func failureIndex(evs []bundle.Event) int {
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Kind == "check" {
+			return i
+		}
+	}
+	return len(evs)
+}
+
+// ---- trace ----
+
+func traceCmd(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
+	host := fs.String("host", "", "only this host's (or process's) events")
+	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
+	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,check,user)")
+	from := fs.Duration("from", 0, "from this simulated time")
+	to := fs.Duration("to", 0, "until this simulated time (0: the end)")
+	around := fs.Int("around", 0, "only the N events before and after the failure")
+	asJSON := fs.Bool("json", false, "JSONL, as events.jsonl")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := bundle.Read(pos[0])
+	if err != nil {
+		return err
+	}
+	evs := b.Events
+	if *around > 0 {
+		i := failureIndex(evs)
+		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
+	}
+	kinds := map[string]bool{}
+	for _, k := range strings.Split(*kind, ",") {
+		if k != "" {
+			kinds[k] = true
+		}
+	}
+	enc := json.NewEncoder(out)
+	for _, e := range evs {
+		switch {
+		case *host != "" && e.Host != *host && e.Process != *host:
+		case *g != "" && !strings.Contains(e.Goroutine, *g):
+		case len(kinds) > 0 && !kinds[e.Kind]:
+		case time.Duration(e.Time) < *from, *to > 0 && time.Duration(e.Time) > *to:
+		default:
+			if *asJSON {
+				enc.Encode(e)
+			} else {
+				fmt.Fprintln(out, line(e))
+			}
+		}
+	}
+	return nil
+}
+
+// ---- diff ----
+
+func diffCmd(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
+	ctx := fs.Int("context", 3, "events shown around the first divergence")
+	pos, err := parse(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	a, err := bundle.Read(pos[0])
+	if err != nil {
+		return err
+	}
+	b, err := bundle.Read(pos[1])
+	if err != nil {
+		return err
+	}
+	ma, mb := a.Manifest, b.Manifest
+	same := true
+	field := func(name, x, y string) {
+		if x != y {
+			same = false
+			fmt.Fprintf(out, "%-12s %s\n%-12s %s\n", name+" A:", x, name+" B:", y)
+		}
+	}
+	field("kit", ma.Kit, mb.Kit)
+	field("go", ma.Go, mb.Go)
+	field("platform", ma.GOOS+"/"+ma.GOARCH, mb.GOOS+"/"+mb.GOARCH)
+	field("tags", ma.Tags, mb.Tags)
+	field("test", ma.Package+" "+ma.Test, mb.Package+" "+mb.Test)
+	field("path", ma.Path, mb.Path)
+	field("fingerprint", ma.Fingerprint, mb.Fingerprint)
+	field("settings", ma.Settings, mb.Settings)
+	field("failure", ma.Failure.Kind+" "+ma.Failure.Check+": "+ma.Failure.Error, mb.Failure.Kind+" "+mb.Failure.Check+": "+mb.Failure.Error)
+	fa, fb := map[string]bundle.Fault{}, map[string]bundle.Fault{}
+	var names []string
+	for _, f := range ma.Faults {
+		fa[f.Name] = f
+		names = append(names, f.Name)
+	}
+	for _, f := range mb.Faults {
+		fb[f.Name] = f
+		if _, ok := fa[f.Name]; !ok {
+			names = append(names, f.Name)
+		}
+	}
+	for _, n := range names {
+		x, y := fa[n], fb[n]
+		if x != y {
+			same = false
+			fmt.Fprintf(out, "fault %s: A %s, B %s\n", n, faultState(x), faultState(y))
+		}
+	}
+	key := func(e bundle.Event) string {
+		return e.Kind + "\x00" + e.Host + "\x00" + e.Process + "\x00" + e.Goroutine + "\x00" + e.Msg
+	}
+	i := 0
+	for i < len(a.Events) && i < len(b.Events) && key(a.Events[i]) == key(b.Events[i]) {
+		i++
+	}
+	if i == len(a.Events) && i == len(b.Events) {
+		if same {
+			fmt.Fprintln(out, "the bundles are the same run")
+		} else {
+			fmt.Fprintf(out, "every one of the %d events is the same\n", i)
+		}
+		return nil
+	}
+	fmt.Fprintf(out, "first divergence at event %d (step %s in A, %s in B):\n", i, stepAt(a.Events, i), stepAt(b.Events, i))
+	for _, s := range []struct {
+		name string
+		evs  []bundle.Event
+	}{{"A", a.Events}, {"B", b.Events}} {
+		fmt.Fprintf(out, "%s:\n", s.name)
+		for j := max(0, i-*ctx); j < min(len(s.evs), i+*ctx+1); j++ {
+			mark := "  "
+			if j == i {
+				mark = "> "
+			}
+			fmt.Fprintln(out, mark+line(s.evs[j]))
+		}
+		if i >= len(s.evs) {
+			fmt.Fprintln(out, "> (ends)")
+		}
+	}
+	return nil
+}
+
+func faultState(f bundle.Fault) string {
+	switch {
+	case f.Name == "":
+		return "absent"
+	case !f.On:
+		return "off"
+	}
+	return "on (" + f.Settings + ")"
+}
+
+func stepAt(evs []bundle.Event, i int) string {
+	if i < len(evs) {
+		return strconv.FormatUint(evs[i].Step, 10)
+	}
+	return "end"
+}
+
+// ---- replay ----
+
+func replayCmd(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "run go test from here (in the module that has the test)")
+	dry := fs.Bool("n", false, "print the command, don't run it")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := bundle.Read(pos[0])
+	if err != nil {
+		return err
+	}
+	m := b.Manifest
+	for _, w := range mismatches(m) {
+		fmt.Fprintln(out, "warning: "+w+": replay is exact only on the same ones (docs/compatibility.md)")
+	}
+	argv, err := splitCommand(m.Replay)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, m.Replay)
+	if *dry {
+		return nil
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = *dir
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(out, &buf), io.MultiWriter(out, &buf)
+	runErr := cmd.Run() // a failing seed fails its test: expected
+	got := regexp.MustCompile(`(?m)trace: ([0-9a-f]{16})\s*$`).FindStringSubmatch(buf.String())
+	switch {
+	case got == nil && runErr != nil:
+		return fmt.Errorf("%v (no trace line: did the test run?)", runErr)
+	case got == nil:
+		return errors.New("no trace line in the output: did the test run?")
+	case got[1] != m.Fingerprint:
+		return fmt.Errorf("the replay's fingerprint %s isn't the bundle's %s: it didn't replay the same run (the code changed?)", got[1], m.Fingerprint)
+	}
+	fmt.Fprintf(out, "replayed: fingerprint %s, as the bundle's\n", got[1])
+	return nil
+}
+
+// mismatches are how this build differs from the bundle's (Go, platform,
+// kit).
+func mismatches(m bundle.Manifest) []string {
+	var out []string
+	if m.Go != runtime.Version() {
+		out = append(out, "the bundle's Go is "+m.Go+", this dst's "+runtime.Version())
+	}
+	if m.GOARCH != runtime.GOARCH || m.GOOS != runtime.GOOS {
+		out = append(out, "the bundle's platform is "+m.GOOS+"/"+m.GOARCH+", here "+runtime.GOOS+"/"+runtime.GOARCH)
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "(devel)" && m.Kit != "(devel)" && bi.Main.Version != m.Kit {
+		out = append(out, "the bundle's kit is "+m.Kit+", this dst's "+bi.Main.Version)
+	}
+	return out
+}
+
+// splitCommand splits a replay command into its words: spaces separate,
+// single quotes group.
+func splitCommand(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	in, any := false, false
+	for _, r := range s {
+		switch {
+		case r == '\'':
+			in, any = !in, true
+		case r == ' ' && !in:
+			if any {
+				out = append(out, cur.String())
+				cur.Reset()
+				any = false
+			}
+		default:
+			cur.WriteRune(r)
+			any = true
+		}
+	}
+	if in {
+		return nil, fmt.Errorf("unbalanced quote in %q", s)
+	}
+	if any {
+		out = append(out, cur.String())
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the bundle has no replay command")
+	}
+	return out, nil
+}
+
+// ---- debug ----
+
+func debugCmd(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("debug", flag.ContinueOnError)
+	at := fs.Uint64("at", 0, "the step to stop at (dst trace shows each event's)")
+	pos, err := parse(fs, args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := bundle.Read(pos[0])
+	if err != nil {
+		return err
+	}
+	if *at == 0 {
+		*at = b.Manifest.Failure.Step
+	}
+	fmt.Fprintln(out, debugCommand(b.Manifest, *at))
+	return nil
+}
+
+// debugCommand is the dlv command that replays m's run and stops at step
+// at ([breakat-stops-there]).
+func debugCommand(m bundle.Manifest, at uint64) string {
+	words, _ := splitCommand(m.Replay)
+	var path, run string
+	for i, w := range words {
+		switch {
+		case strings.HasPrefix(w, "-dst.seed="), strings.HasPrefix(w, "-dst.path="):
+			path = w
+		case w == "-run" && i+1 < len(words):
+			run = words[i+1]
+		}
+	}
+	cmd := "dlv test " + m.Package
+	if m.Tags != "" {
+		cmd += " --build-flags='-tags=" + m.Tags + "'"
+	}
+	return fmt.Sprintf("%s -- -test.run '%s' %s -dst.breakat=%d", cmd, run, quoteIf(path), at)
+}
+
+func quoteIf(s string) string {
+	if strings.ContainsAny(s, `"'# `) {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
+}
+
+// ---- open ----
+
+func openCmd(args []string, out io.Writer) error {
+	pos, err := parse(flag.NewFlagSet("open", flag.ContinueOnError), args, 1)
+	if err != nil {
+		return err
+	}
+	if _, err := bundle.Read(pos[0]); err != nil {
+		return err
+	}
+	p, err := filepath.Abs(filepath.Join(pos[0], "index.html"))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(p); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "file://"+filepath.ToSlash(p))
+	return nil
+}

@@ -152,7 +152,7 @@ func (f faulty) Get(ctx context.Context, key string) ([]byte, string, error) {
 		data []byte
 		etag string
 	}
-	r, err := dst.Call(ctx, f.w, "objstore.get", readErrs, func() (reply, error) {
+	r, err := dst.Call(f.w, ctx, "objstore.get", readErrs, func() (reply, error) {
 		data, etag, err := f.s.Get(ctx, key)
 		return reply{data, etag}, err
 	})
@@ -160,7 +160,7 @@ func (f faulty) Get(ctx context.Context, key string) ([]byte, string, error) {
 }
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(ctx, f.w, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(f.w, ctx, "objstore.put", writeErrs, func() (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }

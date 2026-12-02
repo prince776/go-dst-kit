@@ -40,7 +40,7 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		}
-		db := h.Machine("db", func(w *dst.World) {
+		db := h.Host("db", func(w *dst.World) {
 			boots++
 			// The directory must be durable too: create it and sync its
 			// parent. (The first version of this harness didn't, and the
@@ -100,7 +100,7 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:         300,
-	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...),
+	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...),
 	FaultPhase:    5 * time.Second,
 	RecoveryPhase: time.Second,
 }
@@ -123,7 +123,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(bugs))
+			rep := dsttest.Sweep(t, o, harness(bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}
@@ -156,7 +156,7 @@ func TestWALDiskErrors(t *testing.T) {
 	})
 	o := diskErrors
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(wal.Bugs{NoRepairAfterError: true}))
+	rep := dsttest.Sweep(t, o, harness(wal.Bugs{NoRepairAfterError: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught NoRepairAfterError", rep.Runs)
 	}

@@ -19,7 +19,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 		outcomes := map[string]objstore.Outcome{}
 		for _, name := range []string{"c0", "c1", "c2"} {
 			boots := 0
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				boots++
 				store := objstore.Faulty(w, svc.Bucket(w)) // the plain fake, with faults added
 				log := objstore.NewLog(w, store, "log", bugs)
@@ -70,7 +70,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 func opts() dsttest.Options {
 	return dsttest.Options{
 		Seeds:         300,
-		Faults:        dsttest.AllFaults,
+		Faults:        dsttest.DefaultFaults(),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 	}
@@ -96,7 +96,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts()
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(c.bugs))
+			rep := dsttest.Sweep(t, o, harness(c.bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%s not caught in %d seeds", name, rep.Runs)
 			}
@@ -114,20 +114,23 @@ func TestPlantedBugs(t *testing.T) {
 // slow down) a slow write lands after the caller gave up, and both are
 // caught.
 func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
-	for name, bugs := range map[string]objstore.Bugs{
-		"BlindRetry":       {BlindRetry: true},
-		"TimeoutAsFailure": {TimeoutAsFailure: true},
-	} {
+	// In a fixed order: a sweep's worker finds its sweep by the order of
+	// the test's calls (see dsttest.Runner).
+	for _, c := range []struct {
+		name string
+		bugs objstore.Bugs
+	}{{"BlindRetry", objstore.Bugs{BlindRetry: true}}, {"TimeoutAsFailure", objstore.Bugs{TimeoutAsFailure: true}}} {
+		name, bugs := c.name, c.bugs
 		o := opts()
 		o.Seeds, o.DeterminismChecks = 100, -1
 		all := o.Faults
-		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in AllFaults
-		rep := dsttest.Sweep(o, harness(bugs))                                // (its coverage expectations go unmet: no points)
+		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in DefaultFaults()
+		rep := dsttest.Sweep(t, o, harness(bugs))                             // (its coverage expectations go unmet: no points)
 		if len(rep.Failed) > 0 {
 			t.Errorf("%s caught without fault points or latency: %v", name, rep.Failed[0].Err)
 		}
 		o.Faults = all.Off(fault.Points, "service.outage").Enable("points.latency") // and latency on fault points, in two thirds of seeds
-		if rep := dsttest.Sweep(o, harness(bugs)); len(rep.Failed) == 0 {
+		if rep := dsttest.Sweep(t, o, harness(bugs)); len(rep.Failed) == 0 {
 			t.Errorf("%s not caught with latency alone in %d seeds", name, rep.Runs)
 		}
 	}

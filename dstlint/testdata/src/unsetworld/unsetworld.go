@@ -101,3 +101,48 @@ func nestedInOwn() *Sched {
 func excused(w *dst.World) *Store {
 	return &Store{name: "l"} //dst:ok a probe that never runs in a simulation
 }
+
+// A literal nested in another, each with its own World field.
+type Child struct{ w *dst.World }
+
+type Parent struct {
+	w     *dst.World
+	child *Child
+}
+
+// Only the child's World is set afterwards: the parent's stays nil.
+func childSetOnly(w *dst.World) *Parent {
+	p := &Parent{child: &Child{}} // want `Parent literal leaves w unset while w is at hand`
+	p.child.w = w
+	return p
+}
+
+// Both set afterwards, each on its own path: nothing to report.
+func bothSet(w *dst.World) *Parent {
+	p := &Parent{child: &Child{}}
+	p.child.w = w
+	p.w = w
+	return p
+}
+
+// The parent's set doesn't set the nested child's.
+func parentSetOnly(w *dst.World) *Parent {
+	p := &Parent{child: &Child{}} // want `Child literal leaves w unset while w is at hand`
+	p.w = w
+	return p
+}
+
+// A literal assigned to a field binds to that field's path.
+func assignedToField(w *dst.World, p *Parent) {
+	p.child = &Child{}
+	p.child.w = w
+}
+
+func (c *Child) setWorld(w *dst.World) { c.w = w }
+
+// A setter called on the nested path sets the nested literal's World.
+func setterOnChild(w *dst.World) *Parent {
+	p := &Parent{w: w, child: &Child{}}
+	p.child.setWorld(w)
+	return p
+}

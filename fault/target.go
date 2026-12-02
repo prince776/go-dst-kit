@@ -16,15 +16,15 @@ type Target interface {
 	Name() string
 }
 
-// Host is a box with an address, devices and a clock: a machine (in this
-// version, with exactly one process), or a service's node.
+// Host is a box with an address, devices and a clock, running one or
+// more processes (Processes, the main one first), or a service's node.
 type Host interface {
 	Target
 	Labels() map[string]string
 	Up() bool     // powered and not lost
 	Paused() bool // frozen
 	Lost() bool   // gone for good
-	// Spared is a host faults never take down (dsttest.NeverCrash): its
+	// Spared is a host faults never take down (dsttest.NeverCrash()): its
 	// PowerOff, Kill and Lose are refused.
 	Spared() bool
 	// Losable is whether the test lets it be lost now (Harness.OnLoss).
@@ -66,9 +66,6 @@ type Link interface {
 	To() string
 	Cut() bool // traffic from From to To stops until Heal
 	Heal()
-	Slow(d time.Duration) bool // adds d to every segment, until Heal
-	Lossy(p float64) bool      // loses a share p of segments, until Heal
-	Reset()                    // resets the connections on it
 }
 
 // Device is one named device on a host ("db1/disk", "db1/disk@/wal").
@@ -94,6 +91,12 @@ type Clock interface {
 // reaches the test through it (Harness.OnCorrupt).
 type Reporter interface {
 	Report(fault string, v any)
+}
+
+// Skipper is implemented by the runner's targets: an Injection's Skip
+// reaches the runner through it.
+type Skipper interface {
+	Skip(fault, reason string)
 }
 
 // System is everything a fault can see.

@@ -17,9 +17,9 @@
 //
 // # Plugging components in (dsttest)
 //
-//	h.Host(name, start, dsttest.WithDisk(func(env sim.Env) device.Disk {
+//	h.Host(name, start, dsttest.RootDisk(func(env sim.Env) device.Disk {
 //		return myfs.New(env, ...)          // the host's root disk
-//	}), dsttest.WithMount("/data", func(env sim.Env) device.Disk { ... }))
+//	}), dsttest.Mount("data", dsttest.Disk(func(env sim.Env) device.Disk { ... })))
 //
 //	dsttest.Options{Network: func(env sim.Env) device.Network { ... }}
 //
@@ -27,7 +27,7 @@
 // dsttest.DefaultNetwork(env): simdisk and simnet with this run's draws.
 // A wrapper takes ours and adds to it:
 //
-//	dsttest.WithDisk(func(env sim.Env) device.Disk {
+//	dsttest.RootDisk(func(env sim.Env) device.Disk {
 //		return &encrypting{Disk: dsttest.DefaultDisk(env)}
 //	})
 //
@@ -51,13 +51,6 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// Span is an interval of true time since the run's start, To unset while
-// Open: a Period's.
-type Span struct {
-	From, To time.Duration
-	Open     bool
-}
-
 // Disk is one host's disk (or one mount): the processes' Worlds use it as
 // their dst.FS. It keeps its contents across the host's power losses,
 // losing only what its own rules say a power loss may lose (Crash), and
@@ -73,23 +66,26 @@ type Disk interface {
 	StopFaults()
 }
 
-// The nemesis drives these on disks that have them (Faults.Disk,
+// The injector drives these on disks that have them (Faults.Disk,
 // Faults.Gray, Faults.Corrupt); a disk without one never gets that fault.
 type (
 	// Filler can fill up: from Fill on it holds no more than it does now,
-	// until StopFaults.
-	Filler interface{ Fill() }
+	// until StopFaults. Fill reports whether it did anything: false if
+	// the disk was full already (disk.full then skips: no injection).
+	Filler interface{ Fill() bool }
 	// Staller can stop answering: every call reaching it blocks for d
 	// from now (or until a later stall's end); a power loss ends it. It
 	// reports its stalls on its Timeline ("stalled"), for the timeline.
-	Staller interface{ Stall(d time.Duration) }
+	// Stall reports whether it did anything: false if the disk was
+	// stalled already until at least then (disk.stall then skips).
+	Staller interface{ Stall(d time.Duration) bool }
 	// Corrupter can corrupt data at rest, silently: ok is false if it
 	// holds nothing it could corrupt.
 	Corrupter interface {
 		Corrupt() (c Corruption, ok bool)
 	}
 	// OpenFileLister lists the names of the handles open on the disk, once
-	// per handle (Machine.OpenFiles).
+	// per handle (Host.OpenFiles).
 	OpenFileLister interface{ OpenFiles() []string }
 	// Mounter is a root disk that can hold other disks' mount points:
 	// before the machine boots, the runner calls PrepareMount for each
@@ -155,7 +151,7 @@ type TimelineReporter interface{ Timeline() []Period }
 // lasts).
 type Period struct {
 	What, Target, Fault string
-	Span
+	sim.Span
 }
 
 // What the runner reports about a network, from the network itself when
@@ -172,12 +168,11 @@ type (
 	}
 )
 
-// LinkInfo is LinkReporter's description of a link.
+// LinkInfo is how a link (one direction between two hosts) behaves in a
+// run, decided once per run (link.slow, link.lossy, link.udp-block):
+// LinkReporter's, and dsttest's Harness.Link.
 type LinkInfo struct {
-	Extra      time.Duration
-	Loss       float64
-	UDPBlocked bool
+	Extra      time.Duration // added latency: a slow link (stays slow in recovery)
+	Loss       float64       // chance a segment is lost (retransmitted) or a datagram lost, in the fault phase
+	UDPBlocked bool          // drops every datagram, TCP still flows, in the fault phase
 }
-
-// Describer is sim.Describer.
-type Describer = sim.Describer

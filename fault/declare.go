@@ -38,6 +38,10 @@ type Range struct {
 	uniform bool
 	per     Spread
 	size    bool // Size's (else Lasting's)
+	// pinned fixes the run's value (Either's shared draw), keeping lo and
+	// hi for each injection's spread.
+	pinned    bool
+	pinnedRun time.Duration
 }
 
 // Uniform draws the run's value uniformly in [lo, hi].
@@ -60,6 +64,9 @@ func (r Range) apply(p *params) {
 
 // run draws the run's value.
 func (r Range) run(settings *rand.Rand) time.Duration {
+	if r.pinned {
+		return r.pinnedRun
+	}
 	if r.uniform {
 		return time.Duration(uniform(settings, float64(r.lo), float64(r.hi)))
 	}
@@ -106,16 +113,16 @@ const (
 	spreadUpTo
 )
 
-var (
-	// Exponential: exponential around the run's value, its mean (Lasting's
-	// default).
-	Exponential = Spread{kind: spreadExp}
-	// Fixed: the run's value itself, every time.
-	Fixed = Spread{kind: spreadFixed}
-	// UpTo: log-uniform from the range's lo up to the run's value, its
-	// maximum (Size's default).
-	UpTo = Spread{kind: spreadUpTo}
-)
+// Exponential is exponential around the run's value, its mean (Lasting's
+// default).
+func Exponential() Spread { return Spread{kind: spreadExp} }
+
+// Fixed is the run's value itself, every time.
+func Fixed() Spread { return Spread{kind: spreadFixed} }
+
+// UpTo is log-uniform from the range's lo up to the run's value, its
+// maximum (Size's default).
+func UpTo() Spread { return Spread{kind: spreadUpTo} }
 
 // Around is the run's value times a factor drawn uniformly in [a, b]
 // (Around(0.5, 1.5): half to one and a half times it).
@@ -124,13 +131,13 @@ func Around(a, b float64) Spread { return Spread{kind: spreadAround, a: a, b: b}
 // Lasting is how long an injection lasts (Injection.For): a mean drawn per
 // run in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // length exponential around it (unless .PerEvent).
-func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential} }
+func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential()} }
 
 // Size is how strong an injection is (Injection.Size): a per-run maximum
 // drawn in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // size log-uniform in [lo, that maximum] (unless .PerEvent); Cap bounds
 // it.
-func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo, size: true} }
+func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo(), size: true} }
 
 // Level is a ratio fixed for the run (Injection.Level), drawn uniformly in
 // [lo, hi]: a lossy link's loss, a slow disk's factor. Ends makes a share
@@ -181,7 +188,7 @@ func OffShare(share float64) Param {
 }
 
 // AvoidsSpared keeps a per-call fault off a spared host's devices
-// (Host.Spared, dsttest.NeverCrash): an error or a power loss a device
+// (Host.Spared, dsttest.NeverCrash()): an error or a power loss a device
 // would inject in its own calls. A fault without it (a torn write at a
 // crash) still applies there.
 func AvoidsSpared() Param { return paramFunc(func(p *params) { p.avoidSpared = true }) }
@@ -312,6 +319,23 @@ func (inj *Injection) Report(v any) {
 	}
 }
 
+// Skip reports that the injection does nothing this time, and why
+// ("already failing", "nothing to corrupt"): the runner treats it as a
+// built-in fault's refusal (a limit's, a crash of a host already down).
+// It logs "skipped (reason)", records no fault event in the FaultLog and
+// counts no marker; the turn keeps its number, so Path.Drop's numbering
+// stays the same. Return a zero Undo with it. An action that also acted
+// on a target through the runner (powered a host off, cut a link) isn't
+// skipped: what it did stands ([skip-is-a-refusal]).
+func (inj *Injection) Skip(reason string) {
+	for _, t := range inj.on {
+		if s, ok := t.(Skipper); ok {
+			s.Skip(inj.fault, reason)
+			return
+		}
+	}
+}
+
 // Settable is a Fault whose settings can be overridden by Param (what
 // Mix.Set and Cap use).
 type Settable interface {
@@ -410,6 +434,11 @@ func (t *triggeredRun) Trigger() Event {
 	return Event{Boot: t.sched.kind == schedAtBoot, Marker: t.sched.marker}
 }
 
+// Join is one Undo for several, ending when the last would: each's Do runs
+// then, and each's Next is followed. An action that acts on several
+// targets (every process of a host) returns Join of their Undos.
+func Join(us ...Undo) Undo { return joinUndos(us) }
+
 // joinUndos ends several Undos together, when the last would.
 func joinUndos(us []Undo) Undo {
 	switch len(us) {
@@ -458,6 +487,16 @@ func PerCall(name string, chance Param, opts ...Param) *CallFault {
 
 func (f *CallFault) Name() string { return f.name }
 
+// Ignores: a per-call fault is asked inside a call; it has no schedule
+// and no length.
+func (f *CallFault) Ignores(p Param) bool {
+	switch ParamKind(p) {
+	case "schedule", "lasting":
+		return true
+	}
+	return false
+}
+
 func (f *CallFault) With(p ...Param) Fault {
 	g := *f
 	g.p = f.p.with(p)
@@ -483,6 +522,15 @@ type CallInjector interface {
 	// AvoidsSpared is whether the fault stays off spared hosts' devices
 	// (the AvoidsSpared Param).
 	AvoidsSpared() bool
+}
+
+// PropertyInjector is a CallInjector of a property (Property): it holds
+// for a share of targets for the whole run, rather than per call. The
+// runner tells the two apart by this, through Capability, so a wrapper of
+// a property is still one ([property-by-injector]).
+type PropertyInjector interface {
+	CallInjector
+	Property()
 }
 
 type callRun struct {
@@ -521,6 +569,16 @@ func Property(name string, share Param, opts ...Param) *PropertyFault {
 
 func (f *PropertyFault) Name() string { return f.name }
 
+// Ignores: a property holds for the whole run; it has no schedule and no
+// length (its Chance is its share of targets).
+func (f *PropertyFault) Ignores(p Param) bool {
+	switch ParamKind(p) {
+	case "schedule", "lasting":
+		return true
+	}
+	return false
+}
+
 func (f *PropertyFault) With(p ...Param) Fault {
 	g := *f
 	g.p = f.p.with(p)
@@ -535,6 +593,8 @@ func (f *PropertyFault) ForRun(settings *rand.Rand, run Run) Injector {
 }
 
 type propRun struct{ callRun }
+
+func (p *propRun) Property() {}
 
 func (p *propRun) Summary() string {
 	return strings.Join(append([]string{percent(p.rp.chance) + " of targets"}, p.rp.describe()...), ", ")

@@ -45,7 +45,7 @@
 //     Broadcast wake its waiters from a goroutine, from a callback the
 //     scheduler runs between steps (a timer, a crash hook), and from a
 //     goroutine's deferred end; a goroutine in WaitAs shows its why in
-//     Machine.Waiting; WaitAsFor returns once d has passed by the
+//     Host.Waiting; WaitAsFor returns once d has passed by the
 //     caller's machine's clock, unwoken.
 //   - [notify-context] In a simulation, NotifyContext's context is
 //     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)
@@ -88,6 +88,19 @@
 //   - [call-latency-honours-ctx] Injected latency ends when the caller's
 //     context does: Call returns its error then, having run the operation
 //     unless the request was refused.
+//   - [call-done-ctx-never-runs] In a simulation, Call with a context
+//     already done doesn't run its operation and returns the context's
+//     error, whether or not the run has fault points.
+//   - [steps-stop-there] A call chosen to stop (Point.Stop) stops at one
+//     of its operation's Steps: Call returns its Before error and the
+//     operation's effects are those before that Step (if the operation
+//     returns Step's error); a call no Step stopped ends as FailAfter. A
+//     stop that crashes the service host kills its process: the caller
+//     gets no reply (its context's error).
+//   - [step-quiet] A Step outside a Call's operation, or in a call not
+//     chosen to stop, returns nil and draws nothing: a run whose
+//     operations take Steps that don't stop is the run without them.
+//   - [step-real] In the real World Step returns nil.
 //   - [real-is-std] In the real World every primitive is its std
 //     counterpart plus at most one branch on a process-wide flag (is any
 //     simulation running?): no shadow state is read or written there, and
@@ -248,7 +261,7 @@ func Or(w *World) *World {
 var currentReal = newWorld(worldhook.Spec{FS: newOSFS(""), Net: osNetwork{}, OSNet: true})
 
 // Simulated reports whether w is a simulated World.
-func (w *World) Simulated() bool { return w.s != nil }
+func Simulated(w *World) bool { return w.s != nil }
 
 // Go starts fn in a new goroutine, as `go fn()` does.
 func (w *World) Go(fn func()) {
@@ -410,9 +423,9 @@ func (w *World) Net() Net {
 	return w.net
 }
 
-// Logf writes to the simulation's event log (shown when replaying a seed
+// Logf writes to w's simulation's event log (shown when replaying a seed
 // verbosely). It does nothing in the real World.
-func (w *World) Logf(format string, args ...any) {
+func Logf(w *World, format string, args ...any) {
 	if w.s != nil {
 		w.s.Logf(format, args...)
 	}

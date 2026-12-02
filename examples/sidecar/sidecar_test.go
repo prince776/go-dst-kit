@@ -66,7 +66,7 @@ func TestSidecar(t *testing.T) {
 func TestPlantedSessionsOutliveProxy(t *testing.T) {
 	o := opts(fault.Enable("process.kill", "points.latency"))
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(sidecar.Bugs{SessionsOutliveProxy: true}))
+	rep := dsttest.Sweep(t, o, harness(sidecar.Bugs{SessionsOutliveProxy: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught SessionsOutliveProxy", rep.Runs)
 	}
@@ -79,7 +79,7 @@ func TestPlantedSessionsOutliveProxy(t *testing.T) {
 func TestSessionsOutliveProxyNeedsKills(t *testing.T) {
 	o := opts(fault.Enable("host.power-loss", "points.latency"))
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(sidecar.Bugs{SessionsOutliveProxy: true})); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(sidecar.Bugs{SessionsOutliveProxy: true})); len(rep.Failed) > 0 {
 		t.Fatalf("SessionsOutliveProxy failed under power losses alone: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }

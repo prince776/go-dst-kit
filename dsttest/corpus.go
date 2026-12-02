@@ -157,22 +157,28 @@ func diverged(e corpusEntry, r Result, every uint64) string {
 // replayCorpus replays test's saved entries: a failing one fails the test
 // (exact, or drifted if the code changed since), a drifted one that passes
 // is logged. With save, drifted entries get the current trace.
-func replayCorpus(t logger, test string, opts Options, setup func(h *Harness), save bool) {
+func replayCorpus(t logger, test string, run *Runner, save bool) {
 	t.Helper()
-	dir := corpusDir(opts, test)
+	dir := corpusDir(run.opts, test)
 	entries, err := loadCorpus(dir)
 	if err != nil {
 		t.Errorf("dsttest: corpus: %v", err)
 		return
 	}
+	// The entries' paths, run together; then each, in order.
+	var files []string
+	var paths []Path
 	for _, file := range slices.Sorted(mapsKeys(entries)) {
-		e := entries[file]
-		p, err := ParsePath(e.Path)
+		p, err := ParsePath(entries[file].Path)
 		if err != nil {
 			t.Errorf("dsttest: corpus %s: %v", file, err)
 			continue
 		}
-		r := RunPath(p, opts, setup, nil)
+		files, paths = append(files, file), append(paths, p)
+	}
+	results := run.Run(paths, Variant{})
+	for k, file := range files {
+		e, p, r := entries[file], paths[k], results[k]
 		exact := fmt.Sprintf("%016x", r.Fingerprint) == e.Trace
 		how := "an exact replay"
 		if !exact {

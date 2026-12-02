@@ -19,7 +19,18 @@ jobs:
           go-version: ${{ matrix.go }}
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
-      - run: go test -race ./...
+      # dsttest's sweeps take 6 to 9 minutes under -race on CI's runners,
+      # near go test's 10m default.
+      - run: go test -race -timeout 20m ./...
+      # The tests -race can't run (//go:build !race: the real path's
+      # allocation counts, misuse the race detector would report first),
+      # in every package that has one.
+      - run: go test $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
+      # The other build-tag sets: the dstbugs build, and the platforms
+      # CI doesn't run on (vet type-checks their files, tests included).
+      - run: go vet -tags dstbugs ./...
+      - run: GOOS=darwin go vet ./...
+      - run: GOOS=windows go vet ./...
       # internal/goid, the one dependency on the runtime's internals: the
       # portable runtime.Stack path, forced and on an architecture with no
       # assembly for it.
@@ -31,29 +42,90 @@ jobs:
     strategy:
       matrix:
         module: [dstgrpc, dstlint, examples, contrib]
+        go: ["1.25.x", "stable"]
+        # dstlint reads the go command's export data through x/tools, and an
+        # x/tools that still builds on Go 1.25 (v0.49) reads Go 1.25 and 1.26
+        # but not 1.27's format: its jobs run on 1.26.x, not stable, until
+        # dstlint's own Go floor moves (decision pending).
+        exclude:
+          - module: dstlint
+            go: stable
+        include:
+          - module: dstlint
+            go: "1.26.x"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: ${{ matrix.module }}/go.mod
+          go-version: ${{ matrix.go }}
       - working-directory: ${{ matrix.module }}
         run: go vet ./... && go test -race ./...
+      # A module of its own builds against the root's public API only: the
+      # root's internal packages carry no compatibility promise, and a
+      # consumer's newer root would break it (tests may use them).
+      - working-directory: ${{ matrix.module }}
+        run: |
+          if go list -f '{{join .Imports " "}}' ./... | tr ' ' '\n' | grep 'go-dst-kit/internal'; then
+            echo "imports the root module's internal packages" >&2
+            exit 1
+          fi
 
   lint-examples:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 1.26.x, not stable: see the modules job's dstlint note.
+        go: ["1.25.x", "1.26.x"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: dstlint/go.mod
+          go-version: ${{ matrix.go }}
       - working-directory: dstlint
         run: go build -o "$RUNNER_TEMP/dstlint" ./cmd/dstlint
       - working-directory: examples
         # escapes holds planted escapes: every other package must be clean,
-        # and escapes must keep being caught.
+        # and escapes must keep being caught, exactly: dstlint exits 3 (it
+        # found something, not a load error or a crash) with the reports
+        # in escapes/dstlint.golden.
         run: |
           "$RUNNER_TEMP/dstlint" $(go list ./... | grep -v '/escapes$')
-          ! "$RUNNER_TEMP/dstlint" ./escapes
+          set +e
+          "$RUNNER_TEMP/dstlint" ./escapes > "$RUNNER_TEMP/escapes.txt" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/escapes.txt"
+          test "$code" -eq 3
+          sed 's#^.*/escapes/#escapes/#' "$RUNNER_TEMP/escapes.txt" | diff -u escapes/dstlint.golden -
+
+  install:
+    # A newcomer's path from a clean module, as the README gives it: go get
+    # the library at this commit, install dstlint and dstmigrate, then build,
+    # test and lint the quickstart's store and migrate a package.
+    runs-on: ubuntu-latest
+    env:
+      GOPRIVATE: github.com/prince776/go-dst-kit # this commit isn't on the proxy yet
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@v4 # for .github/newcomer only
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x" # it runs dstlint: see the modules job's note
+      - run: |
+          set -eu
+          dir="$RUNNER_TEMP/newcomer"
+          mkdir "$dir"
+          cp -r .github/newcomer/notes .github/newcomer/legacy "$dir"
+          cd "$dir"
+          go mod init example.com/newcomer
+          go get github.com/prince776/go-dst-kit@"$GITHUB_SHA"
+          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@"$GITHUB_SHA"
+          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@"$GITHUB_SHA"
+          go mod tidy
+          go vet ./...
+          go test ./notes
+          "$(go env GOPATH)/bin/dstlint" ./notes
+          "$(go env GOPATH)/bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
 
   docs:
     # The site builds and every Go sample on it compiles. No deploy.

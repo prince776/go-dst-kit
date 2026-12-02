@@ -100,7 +100,7 @@ and why no World reaches it.
 | `context.WithCancelCause`, `WithTimeoutCause`, `WithDeadlineCause` | `dst.WithCancelCause(w, ctx)`, ... | `context.Cause` works on them as on std's |
 | `context.AfterFunc` | `dst.AfterDone(ctx, f)` | f runs in its own goroutine, as with context.AfterFunc |
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has made progress or time has advanced; a spin no one can end is a deadlock |
-| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point: the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched (the safe default for spins); switch these with `-gosched`. The wrong choice shows as simulated time jumping to the next timer, and as a liveness hang when that timer is the end of the run. Rule: if the loop's exit condition depends on another goroutine, it is a spin (Yield); if the loop ends by its own work, Gosched |
+| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point: the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched (the safe default for spins) and reports each; switch these with `-gosched`. The wrong choice shows as simulated time jumping to the next timer, and as a liveness hang when that timer is the end of the run. Rule: if the loop's exit condition depends on another goroutine, it is a spin (Yield); if the loop ends by its own work, Gosched |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | the runtime's in the real World; in a simulation the seed's draw (1, 2, 4 or 8; NumCPU at least that), so shard counts and pool sizes are explored. `runtime.GOMAXPROCS(n)` that sets the count stays as it is: a hint a simulation ignores |
 | `math/rand/v2` (`rand.N`) | `w.Rand()`, same names (`dst.N(w.Rand(), n)`) | seeded per machine in simulation |
 | `math/rand` (v1) | `w.MathRand()`, same names | math/rand itself in the real World: `Seed` and the GODEBUGs keep their meaning |
@@ -114,6 +114,9 @@ and why no World reaches it.
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
 | `signal.NotifyContext(ctx, sigs...)`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | `signal.NotifyContext` in the real World; in a simulation `process.terminate` sends SIGTERM, and a process with no registration dies at once |
+| `os.Getpid`, `Getppid`, `Hostname` | `w.Getpid()`, `w.Getppid()`, `w.Hostname()` | os's in the real World; in a simulation each process incarnation's own pid, its host's name, and parent 1 |
+| `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Clearenv`, `Environ`, `ExpandEnv` | `w.Getenv(k)`, ... | os's in the real World; in a simulation each process has its own environment, starting at each restart from its host's `dsttest.Env("K=v", ...)` |
+| `os.Exit(code)` | `w.Exit(code)` | os's in the real World; in a simulation the process ends as a kill ends it (no defers) and its supervisor sees the code. `log.Fatal` and loggers' Fatal stay (dstlint reports them): return the error, or log and call `w.Exit` |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own calls in the real World (no default credentials); interceptor options as `dstgrpc.UnaryInterceptorOption` and kin, which dstmigrate writes; generated stubs are unchanged |
@@ -142,7 +145,7 @@ done := false
 dst.Select(w,
 	dst.OnRecv(in, func(v Msg, ok bool) { handle(v) }),
 	dst.OnDone(ctx, func() { done = true }),
-	dst.OnRecv(w.After(time.Second), func(time.Time, bool) { w.Logf("idle") }),
+	dst.OnRecv(w.After(time.Second), func(time.Time, bool) { dst.Logf(w, "idle") }),
 )
 if done {
 	return ctx.Err()
@@ -169,7 +172,46 @@ dst.Select2(w,
 
 - **Map iteration order** decides behaviour if you act on map entries in
   order (send to peers, write records, pick "the first"). Sort the keys.
-  The runner's determinism check reports seeds whose two runs differ.
+  The runner's determinism check reports seeds whose two runs differ, but
+  only on the seeds it reruns; dstlint reports a map `range` whose body
+  makes a World operation (directly, or through a function of the same
+  package), `sync.Map.Range` and reflect's `MapRange`/`MapKeys`. Other
+  orders that differ between runs: `maphash.MakeSeed`, ordering by
+  address (`uintptr(unsafe.Pointer(p))`, `%p`), goroutine IDs and
+  `runtime.Stack` text, and `runtime.NumGoroutine`, which counts every
+  parallel seed's goroutines.
+- **Process-global state the OS gives each process.** A real process
+  starts with its own of each; every simulated process shares the test
+  process's:
+  - its pid and hostname (`os.Getpid`, `os.Hostname`): node IDs and
+    pidfiles built from them collide. Use the World's: `w.Getpid`,
+    `w.Getppid`, `w.Hostname`.
+  - its environment (`os.Getenv`, `Setenv`): one per test process. Use
+    the World's (`w.Getenv`, `w.LookupEnv`, `w.Setenv`, `w.Unsetenv`,
+    `w.Clearenv`, `w.Environ`, `w.ExpandEnv`), and give each host its
+    own with the `dsttest.Env("K=v", ...)` host option.
+  - process-wide registries: `expvar`, `flag`, `http.Handle` on the
+    default mux, Prometheus's default registerer. One that registers at
+    every boot panics on the second ("reuse of exported var name").
+    Register once in `init`, or keep a registry per instance.
+  - exit: `os.Exit`, `log.Fatal` and a logger's Fatal (klog, zap,
+    logrus) end the whole test process, every parallel seed with it, and
+    print no seed to replay. Under `go test`, `os.Exit(0)` panics
+    instead ("unexpected call to os.Exit(0)"), so defers run and a
+    `recover` makes the run pass. Return the error from the start
+    function, or exit with `w.Exit(code)`.
+  - signals: a simulation sends SIGTERM only, only through
+    `dst.NotifyContext`. `signal.Ignore`, `Reset`, `Stop` and a raw
+    `Notify` aren't seen: the process dies at once where production
+    would ignore the signal or shut down gracefully.
+  - C code (cgo): C globals are one per test process, C threads run in
+    real time and outlive a kill, and C reads the real clock and
+    filesystem. Keep C behind an interface the simulation fakes.
+  - `iter.Pull`: the sequence runs on a coroutine the World didn't
+    start, so a World operation in it fails the run. Range over the
+    sequence instead.
+
+  dstlint reports each of these in a `//dst:simulated` package.
 - **Libraries that wait on their own**: anything that starts goroutines,
   sleeps, or does I/O inside. Wrap them behind an interface and give the
   simulation a World-based implementation, or use an adapter (`dsthttp`,
@@ -197,18 +239,40 @@ dst.Select2(w,
   its `Done`, `Err` or `Deadline`: it would wake at a real moment, beside
   the simulation. Use `dst.AfterDone`. (One that receives from a Done
   channel captured before the `go` isn't seen.)
+- **Package-level state.** A simulation is one Go process, so a
+  package-level variable isn't per process: every simulated process of a
+  run shares it, a sweep's parallel seeds share it, and a restarted
+  process sees what its dead incarnation left in it (a request counter,
+  a cache, a "started" flag, a registry of open sessions). A real restart
+  begins with fresh globals; the simulated one doesn't, so a bug that
+  needs a fresh start is hidden and a leftover can fail a seed that
+  can't fail in production. Keep such state in an instance the process's
+  start function makes (the server, the store) and pass it down.
+  `dstlint` reports package-level variables written outside `init` in a
+  `//dst:simulated` package; `//dst:ok` excuses one that is set before
+  any simulation starts (a test hook, a table built at init time).
+- **What the OS gives each process.** `os.Getpid`, `os.Hostname` and
+  the environment (`os.Getenv`, `Setenv`, `Environ` and the rest) are
+  the test binary's, one for every simulated process and seed. Use the
+  World's: `w.Getpid()` (a pid per process incarnation, drawn by the
+  seed), `w.Hostname()` (the host's name), `w.Getenv` and its siblings
+  (per process, starting at each boot as `dsttest.Env` sets the host's),
+  and `w.Exit(code)` for `os.Exit` and `log.Fatal`.
 - **A dead process's handles.** A file, socket or listener a process
   opened dies with it, as the kernel closes them. Using one afterwards
   (kept in a package variable across a restart, or shared with another
   process through Go memory) fails the run: the real program couldn't.
-  A killed process's own deferred `Close`, at the end of the run, doesn't.
+  (A killed process runs none of its deferred functions, so its own
+  deferred `Close` never runs.)
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`)
   run on the runtime's own goroutine, outside any World, when the
-  collector decides: they can't be simulated. Keep them out of anything
+  collector decides (and other parallel seeds' allocations move that):
+  they can't be simulated, and nor can when a `weak` pointer goes nil.
+  dstlint reports them in a `//dst:simulated` package. Keep them out of anything
   a run's outcome depends on. A finalizer that asserts an object was
   closed (and exits the process if not) misfires in simulation, where a
   crash abandons a machine's objects open: don't register it for objects
-  made in a simulated World (`w.Simulated()` at construction), and check
+  made in a simulated World (`dst.Simulated(w)` at construction), and check
   for leaks with the runner instead (goroutines left at the end of a
   run, or a `h.Final` that counts what is still open).
 - **Pooled objects holding a World's channels or timers.** A `dst.Chan`,
@@ -240,7 +304,7 @@ dst.Select2(w,
   var timerPool = &dst.Pool{New: func() any { return stoppedTimer(realworld.Default()) }}
 
   func (s *Session) writeTimer() *dst.Timer {
-  	if s.world.Simulated() {
+  	if dst.Simulated(s.world) {
   		return stoppedTimer(s.world) // the pool would make one anyway
   	}
   	return timerPool.Get().(*dst.Timer)
@@ -260,7 +324,7 @@ dst.Select2(w,
 
 ## dstmigrate
 
-`go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world
+`go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world
 'Server=$.w' ./pkg` does the substitutions above in place. `-world` names
 the World expression for each receiver type (`$` is the receiver);
 elsewhere it writes `__w`, which won't compile until a person passes a
@@ -316,7 +380,9 @@ The other flags:
 - A select of one send or receive and a `default` needs no World: it
   becomes `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got :=
   ch.TryRecv(); got { ... } else { ... }`), unless a `break` in it would
-  change meaning. (A `dst.Select` draws from the seed's randomness and
+  change meaning or the default uses a name the case declares (it is a
+  `dst.Select` then). The flag is `got`, or `got1`, ..., whichever the
+  bodies don't use. (A `dst.Select` draws from the seed's randomness and
   TrySend doesn't, so this, like any change to the tool's output,
   shifts what a seed does.)
 
@@ -332,42 +398,27 @@ find them again with a sweep.
   `Func`) whose `runtime.Gosched` is a turn for others in a loop that
   makes its own progress: they keep `w.Gosched()`. Every other Gosched
   becomes `w.Yield()`, the safe choice for a spin that waits for another
-  goroutine (see the table above). A name that matches no function is
-  reported.
+  goroutine (see the table above), and is reported so you can check it.
+  A name that matches no function is reported.
+- Channels another package hands out stay raw channels: a variable set
+  from one (`done := ctx.Done()`), and one handed to a function taking a
+  raw channel (`signal.Notify(c, ...)`: use `dst.NotifyContext`), keep
+  their type and `make`, and are reported. A select case on one receives
+  from `dst.RecvOnly(ch)`, which waits on it in the real World only. A
+  statement `<-ctx.Done()` becomes `dst.Done(ctx).Recv()`.
+- A receive used as a value (`1 + <-ch`, `x += <-ch`) becomes
+  `dstRecv(ch)`, a helper written to `dst_recv.go` (`dst_recv_x_test.go`
+  for an external test package).
+- A dot import of a package the tool rewrites (`. "time"`) is reported:
+  import it by name first, or its names stay as they are.
 - `-n` prints the rewritten files instead of writing them.
-
-## Tests written for the old fault API
-
-`dstmigrate -faults [-n] dirs...` moves tests from dsttest's `Faults`
-struct and `Swarm` to package fault (it works on syntax, so the code
-needn't compile), and reports each marker it renames and everything it
-can't rewrite:
-
-| Old | New |
-|---|---|
-| `dsttest.Faults{Crash: true, Partition: true, ...}` | `fault.Enable("host.power-loss", "link.cut", ...)` |
-| `Faults{Crash: true, Kill: true}` | `fault.Enable("host.crash")` (one schedule, kills or power loss by a per-run share) |
-| `Kill`, `Pause`, `Loss`, `MassRestart`, `Services`, `Corrupt` | `process.kill`, `host.pause`, `host.lose`, `host.mass-restart`, `service.outage`, `disk.corrupt` |
-| `DiskErrors`, `Disk`, `Network`, `Gray`, `Points` | `disk.full` and `disk.errors`, `faults.Disk`, `faults.Network`, `faults.Gray` (with `faults.GrayMild`), `points` |
-| `dsttest.AllFaults` (a struct) | `dsttest.AllFaults` (a `fault.Mix`) |
-| `f.Kill = true` / `false` | `f = f.Enable("process.kill")` / `f.Off(...)` |
-| `h.Swarm().CrashEvery`, `PartitionFor`, ... | `h.FaultSettings("host.power-loss").Every`, `("link.cut").Lasting` |
-| `h.Swarm().SyncErrProb`, `SlowLinkShare`, ... | `h.Rate("disk.errors.fsync")`, `h.Rate("link.slow")` |
-| `h.Swarm().X != 0` (is it on?) | `h.On("fault.name")` |
-| `h.Swarm().MinLatency`, `DiskOrdered`, `Start`, ... | `h.Settings().MinLatency`, ... |
-| `m.Downtime()`, `Pauses()`, `DiskStalls()` | `m.Timeline().Of(dsttest.Down).Intervals()`, with `Paused`, `Stalled` |
-| `h.Cut(a, b)` | `h.Timeline().For(a + ">" + b)` |
-| markers "fault: a machine crashed", "mass restart", ... | "fault: host.power-loss", "fault: host.mass-restart", ... |
-
-Heals are per injection now (each cut heals after its own length), so
-expect seeds to replay differently after the move; find recorded
-failures again with a sweep.
 
 ## 4. Do it a package at a time
 
 1. Mark the package: `//dst:simulated` in any file.
 2. Run `dstlint` on it; fix what it reports, or excuse a line with
-   `//dst:ok reason`.
+   `//dst:ok reason` (or `//dst:ok rule: reason` to excuse only that
+   rule, such as `now-sub`; each report names its rule in brackets).
 3. Run the package's existing tests against `realworld.New(...)`: behaviour
    in production must not change.
 4. Write a `dsttest` test for it ([writing-a-test.md](writing-a-test.md)).

@@ -44,7 +44,7 @@ func NewCond(l sync.Locker) *Cond {
 func (c *Cond) Wait() { c.WaitAs("Cond.Wait") }
 
 // WaitAs is Wait, with why shown for the waiting goroutine in a
-// simulation's reports (Machine.Waiting, deadlock and hang reports):
+// simulation's reports (Host.Waiting, deadlock and hang reports):
 // "read from db1:5432" says more than "Cond.Wait". In the real World it
 // is Wait. A device waits this way (package sim).
 func (c *Cond) WaitAs(why string) {
@@ -63,6 +63,11 @@ func (c *Cond) WaitAs(why string) {
 		c.L.Lock()
 		return
 	}
+	if sched.Active() {
+		if s := c.s.Load(); s != nil && s.OnLoop() {
+			s.Current() // a callback between steps can't wait: misuse
+		}
+	}
 	c.realCond().Wait()
 }
 
@@ -78,11 +83,7 @@ func (c *Cond) WaitAsFor(why string, d time.Duration) {
 	}
 	if t := sched.CurrentTask(); t != nil {
 		s := t.Sched()
-		at := s.Now() + max(d, 0)
-		if m := t.Machine; m != nil {
-			at = m.TrueAfter(max(d, 0))
-		}
-		ev := s.At(at, func() { s.WakeAll(c) })
+		ev := s.AtFor(t.Machine.Inc(), t.Machine.TrueAfter(max(d, 0)), func() { s.WakeAll(c) })
 		c.WaitAs(why)
 		ev.Stop()
 		return
@@ -109,8 +110,8 @@ func (c *Cond) Broadcast() {
 }
 
 // simWake wakes c's simulated waiters (one, or all) if some wait and the
-// caller is a simulated goroutine or within a step of their scheduler (its
-// loop, a task's deferred end), reporting whether it did.
+// caller is a simulated goroutine (a task, its deferred end included) or
+// a callback of their scheduler's loop, reporting whether it did.
 func (c *Cond) simWake(all bool) bool {
 	if c.waiters.Load() == 0 {
 		return false
@@ -118,9 +119,9 @@ func (c *Cond) simWake(all bool) bool {
 	var s *sched.Scheduler
 	if t := sched.CurrentTask(); t != nil {
 		s = t.Sched()
-	} else if s = c.s.Load(); s == nil || !s.Inside() {
+	} else if s = c.s.Load(); s == nil || !s.OnLoop() {
 		return false
-	} // else the waiters' scheduler, within its step: a callback, a task's end
+	} // else the waiters' scheduler, running a callback between steps
 	if all {
 		s.WakeAll(c)
 	} else {

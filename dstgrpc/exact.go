@@ -16,7 +16,7 @@ import (
 // grpc.UnaryInterceptor and the rest to these, and reports options it
 // can't see through.
 func NewServerExact(w *dst.World, opts ...grpc.ServerOption) *Server {
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		return &Server{w: w, real: grpc.NewServer(opts...), services: map[string]*service{}}
 	}
 	grpc.NewServer(opts...).Stop() // grpc's own checks, its panics
@@ -96,7 +96,7 @@ func ChainStreamInterceptorOption(is ...grpc.StreamServerInterceptor) grpc.Serve
 // below run in grpc's order; other options don't apply to the simulated
 // transport.
 func NewClientExact(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn, error) {
-	if !w.Simulated() {
+	if !dst.Simulated(w) {
 		if t, dial, ok := ownNet(w, target); ok { // a network of the program's own: dial through it
 			target, opts = t, append(opts[:len(opts):len(opts)], dial)
 		}
@@ -111,7 +111,11 @@ func NewClientExact(w *dst.World, target string, opts ...grpc.DialOption) (Clien
 		return nil, err
 	}
 	check.Close()
-	cc := &client{w: w, target: target}
+	addr, err := simTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	cc := &client{w: w, target: addr}
 	var unary grpc.UnaryClientInterceptor
 	var stream grpc.StreamClientInterceptor
 	var chainU []grpc.UnaryClientInterceptor

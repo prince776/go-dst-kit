@@ -38,11 +38,14 @@ func TestTimelineIsFaithful(t *testing.T) {
 			}}
 		}, fault.OffShare(0))
 	plain := alwaysOn("host.power-loss", "process.kill", "host.pause", "link.cut", "host.lose").With(later)
-	opts := Options{Faults: plain.Enable(faults.Gray...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
+	opts := Options{Faults: plain.Enable(faults.Gray()...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
 	var downs, pauses, oneWay, lost, own int
 	named := map[string]int{}
-	for seed := uint64(1); seed <= 60; seed++ {
-		if seed == 41 { // and without the gray faults, whose frequent turns hide less
+	// 16 seeds, 10 with the gray faults and 6 without: every kind named
+	// below is recorded by seed 3, and each hand-break of the law fails
+	// here.
+	for seed := uint64(1); seed <= 16; seed++ {
+		if seed == 11 { // and without the gray faults, whose frequent turns hide less
 			opts.Faults = plain
 		}
 		type rec struct {
@@ -57,18 +60,18 @@ func TestTimelineIsFaithful(t *testing.T) {
 		ownAt := map[tagKey]bool{} // the test's own crash and cuts: target, true time
 		res := runSeed(seed, opts, func(h *Harness) {
 			for _, n := range names {
-				h.Machine(n, func(w *dst.World) {
+				h.Host(n, func(w *dst.World) {
 					for {
 						ops[n]++
 						w.Sleep(time.Millisecond)
 					}
 				})
 			}
-			h.OnLoss(func(*Machine) bool { return true }, func(*Machine) {})
+			h.OnLoss(func(*Host) bool { return true }, func(*Host) {})
 			h.Go(func(w *dst.World) { // the test's own: named by no fault
 				for range 8 {
 					w.Sleep(time.Duration(100+w.Rand().IntN(400)) * time.Millisecond)
-					if m := h.Machines()[w.Rand().IntN(len(names))]; !m.Dead() && !m.Lost() {
+					if m := h.Hosts()[w.Rand().IntN(len(names))]; !m.Dead() && !m.Lost() {
 						ownAt[tagKey{m.Name(), h.sim.S.Now()}] = true
 						m.Crash()
 						w.Sleep(20 * time.Millisecond)
@@ -83,7 +86,7 @@ func TestTimelineIsFaithful(t *testing.T) {
 			frozen := map[string]int{} // ops when the machine's last interval opened
 			h.Always("no machine runs while down or paused", func() error {
 				tl := h.Timeline()
-				for _, m := range h.Machines() {
+				for _, m := range h.Hosts() {
 					d, p := tl.For(m.Name()).Of(Down), tl.For(m.Name()).Of(Paused)
 					openD := len(d) > 0 && d[len(d)-1].To.IsZero()
 					openP := len(p) > 0 && p[len(p)-1].To.IsZero()
@@ -117,7 +120,7 @@ func TestTimelineIsFaithful(t *testing.T) {
 					return out
 				}
 				got = rec{map[string][]span{}, map[string][]span{}, map[string][]span{}}
-				for _, m := range h.Machines() {
+				for _, m := range h.Hosts() {
 					got.down[m.Name()] = conv(tl.For(m.Name()).Of(Down))
 					got.pause[m.Name()] = conv(tl.For(m.Name()).Of(Paused))
 					if m.Lost() {

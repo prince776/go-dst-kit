@@ -143,6 +143,14 @@ type (
 	Describer interface{ Describe() string }
 )
 
+// Span is a stretch of the run in true time since its start: a device's
+// Period, a fault's span on the runner's timeline. To is unset (0) while
+// Open.
+type Span struct {
+	From, To time.Duration
+	Open     bool
+}
+
 // Host is one host as a fabric sees it (device.Network's Attach).
 type Host interface {
 	Name() string

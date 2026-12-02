@@ -3,7 +3,6 @@ package dsttest
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -47,7 +46,7 @@ func panics(fn func()) (msg string) {
 // doesn't panic with two, or doesn't find the one; a missing name or a
 // wrong type doesn't panic naming it (or LookupDevice reports one); a second process sees other
 // devices; a device isn't told of a power loss, a process's death (by
-// name) or a power-on; a MountAt disk doesn't hold its directory's
+// name) or a power-on; a Named mounted disk doesn't hold its directory's
 // files; a fault aimed at one device by name reaches the other; or
 // realworld.Options.Devices isn't what dst.Device returns.
 func TestDevicesByName(t *testing.T) {
@@ -73,7 +72,7 @@ func TestDevicesByName(t *testing.T) {
 		db := h.Host("db", idle,
 			Device("hsm-b", mk(&b)), Device("hsm-a", mk(&a)),
 			Device("hsm-w", func(env sim.Env) wrapHSM { return wrapHSM{mk(&c)(env)} }),
-			Device("wal", func(env sim.Env) device.Disk { return DefaultDisk(env) }, MountAt("wal")))
+			Mount("wal", Disk(DefaultDisk), Named("wal")))
 		side := h.Process(db, "side", idle)
 		h.Go(func(w *dst.World) {
 			dw, sw := db.World(), side.World()
@@ -82,7 +81,7 @@ func TestDevicesByName(t *testing.T) {
 			check(len(all) == 3 && all[0] == a && all[1] == b && all[2] == c, "Devices: %v, want hsm-a, hsm-b, then hsm-w's", all)
 			check(dst.Device[*fakeHSM](dw, "hsm-w") == c, "Device through an Unwrap: %v", dst.Device[*fakeHSM](dw, "hsm-w"))
 			check(dst.Device[*fakeHSM](sw, "hsm-b") == b, "the sidecar sees another hsm-b")
-			check(strings.Contains(panics(func() { dst.Get[*fakeHSM](dw) }), "exactly one"), "Get with two didn't panic")
+			check(strings.Contains(panics(func() { dst.OnlyDevice[*fakeHSM](dw) }), "exactly one"), "OnlyDevice with two didn't panic")
 			check(strings.Contains(panics(func() { dst.Device[*fakeHSM](dw, "hsm-c") }), `"hsm-c"`), "a missing device didn't panic naming it")
 			check(strings.Contains(panics(func() { dst.Device[dst.FS](dw, "hsm-a") }), "not a"), "a device of another type didn't panic")
 			if v, ok := dst.LookupDevice[*fakeHSM](dw, "hsm-w"); !ok || v != c {
@@ -91,10 +90,10 @@ func TestDevicesByName(t *testing.T) {
 			_, ok1 := dst.LookupDevice[*fakeHSM](dw, "hsm-c")
 			_, ok2 := dst.LookupDevice[dst.FS](dw, "hsm-a")
 			check(!ok1 && !ok2, "LookupDevice of a missing device (%v) or one of another type (%v) reported it", ok1, ok2)
-			wal := dst.Get[device.Disk](dw)
+			wal := dst.OnlyDevice[device.Disk](dw)
 			dst.WriteFile(dw.FS(), "wal/x", []byte("on the wal disk"), 0o644)
 			data, err := dst.ReadFile(wal, "wal/x")
-			check(err == nil && string(data) == "on the wal disk", "the MountAt disk: %q, %v", data, err)
+			check(err == nil && string(data) == "on the wal disk", "the Named mounted disk: %q, %v", data, err)
 
 			w.Sleep(500 * time.Millisecond) // the busy fault fires
 			side.Kill()
@@ -133,9 +132,8 @@ type vault struct{}
 // device (one of another name); or fault.Devices[T]("vault") picks one on
 // a host or service that is down.
 func TestDevicesAtRestByName(t *testing.T) {
-	var mu sync.Mutex
-	seen := map[string]int{}
-	note := func(k string) { mu.Lock(); seen[k]++; mu.Unlock() }
+	var run *Harness // the run's, set by its setup: a fault's action notes through it
+	note := func(k string) { run.Note("picked", k) }
 	pick := func(which string, ch fault.Chooser[fault.Device]) fault.Fault {
 		return fault.Scheduled("test."+which, fault.Every(50*time.Millisecond, 50*time.Millisecond), ch,
 			func(d fault.Device, _ *fault.Injection) fault.Undo {
@@ -150,7 +148,8 @@ func TestDevicesAtRestByName(t *testing.T) {
 	mix := fault.Enable("host.power-loss", "service.outage").With(
 		pick("rest", fault.DevicesAtRest[vault]("vault")),
 		pick("live", fault.Devices[vault]("vault")))
-	rep := Sweep(Options{Seeds: 30, Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) {
+	rep := Sweep(t, Options{Seeds: 30, Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) {
+		run = h
 		mk := Device("vault", func(sim.Env) vault { return vault{} })
 		other := Device("safe", func(sim.Env) vault { return vault{} })
 		h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) }, mk, other)
@@ -158,6 +157,10 @@ func TestDevicesAtRestByName(t *testing.T) {
 	})
 	if len(rep.Failed) > 0 {
 		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	seen := map[string]int{}
+	for _, k := range NotesOf[string](rep, "picked") {
+		seen[k]++
 	}
 	for k := range seen {
 		if strings.Contains(k, "safe") || strings.HasPrefix(k, "live") && strings.HasSuffix(k, "down") {

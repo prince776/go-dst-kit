@@ -28,7 +28,7 @@ func run() (err error) {
 		}
 	}()
 	w := dst.Or(nil)
-	if w.Simulated() || w != dst.Current() {
+	if dst.Simulated(w) || w != dst.Current() {
 		return fmt.Errorf("Or(nil) isn't the real World")
 	}
 	dir, err := os.MkdirTemp("", "norealworld")

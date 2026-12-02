@@ -17,7 +17,7 @@ import (
 // filesystem and network; or if Default allocates.
 func TestDefaultIsOne(t *testing.T) {
 	w := realworld.Default()
-	if w == nil || w.Simulated() {
+	if w == nil || dst.Simulated(w) {
 		t.Fatalf("Default() = %v, want a real World", w)
 	}
 	var wg sync.WaitGroup

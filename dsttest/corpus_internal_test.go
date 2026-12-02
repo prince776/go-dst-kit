@@ -47,8 +47,8 @@ func TestCorpus(t *testing.T) {
 			}
 		}
 	}
-	opts := Options{Seeds: 40, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, Corpus: t.TempDir(), KeepGoing: true}
-	rep := Sweep(opts, setup(true, false))
+	opts := Options{Seeds: 40, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, Corpus: t.TempDir(), KeepGoing: true, inProcess: true}
+	rep := Sweep(t, opts, setup(true, false))
 	if len(rep.Failed) == 0 {
 		t.Fatal("the bug wasn't found")
 	}
@@ -62,7 +62,9 @@ func TestCorpus(t *testing.T) {
 	check := func(name string, buggy, changed, save bool, wantErr, wantLog string) {
 		t.Helper()
 		ft := &fakeT{}
-		replayCorpus(ft, "TestX/sub", opts, setup(buggy, changed), save)
+		r := NewRunner(t, opts, setup(buggy, changed))
+		defer r.Close()
+		replayCorpus(ft, "TestX/sub", r, save)
 		got := strings.Join(ft.errs, "\n")
 		if wantErr == "" && got != "" || wantErr != "" && (len(ft.errs) != len(files) || !strings.Contains(got, wantErr)) {
 			t.Errorf("%s: errors %q, want %d mentioning %q", name, got, len(files), wantErr)

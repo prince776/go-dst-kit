@@ -12,9 +12,19 @@ import (
 // WithCancel is context.WithCancel for a World.
 //
 // In a simulated World, derive contexts only with WithCancel, WithTimeout
-// and WithDeadline (context.WithValue and context.WithCancel on top of
-// them are fine; context.WithTimeout and context.AfterFunc are not: they
-// use real timers or goroutines).
+// and WithDeadline. context.WithValue on top of them is fine everywhere.
+// A context.WithCancel (or WithCancelCause) child of one may be made and
+// passed along, and is canceled with it, but a simulated goroutine can't
+// wait on it (Done, OnDone, AfterDone) or derive a dst context from it:
+// those panic, naming the type, since only its parent's cancellation
+// goes through the World. context.WithTimeout and context.AfterFunc are
+// not fine: they use real timers or goroutines.
+//
+// Verified:
+//   - [real-done-is-ctx-done] In the real World, Done, OnDone and
+//     AfterDone ask a context for its Done (and register context.AfterFunc)
+//     and nothing more: no Value lookup down its chain, while no
+//     simulation runs.
 func WithCancel(w *World, parent context.Context) (context.Context, context.CancelFunc) {
 	if w.s == nil {
 		return context.WithCancel(parent)
@@ -81,7 +91,9 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 		c.cancel(context.DeadlineExceeded, cause)
 	} else if c.err == nil {
 		// The deadline is in this machine's local time.
-		c.timer = w.s.At(w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
+		// A deadline of an incarnation that died never fires
+		// ([dead-runs-nothing]).
+		c.timer = w.s.AtFor(w.m.Inc(), w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
 	}
 	return c, cancel
 }
@@ -90,17 +102,19 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 // context in a World (Select with OnDone, or Done(ctx).Recv()).
 func Done(ctx context.Context) Chan[struct{}] {
 	if c, ok := ctx.(*simCtx); ok {
-		return Chan[struct{}]{sim: c.sig}
+		return Chan[struct{}]{sim: c.sig, kind: recvOnly}
 	}
 	d := ctx.Done()
 	if d == nil {
 		return Chan[struct{}]{} // never done
 	}
-	if c, ok := ctx.Value(simCtxKey{}).(*simCtx); ok && c.inner.Done() == d {
-		return Chan[struct{}]{sim: c.sig}
-	}
-	if sched.CurrentTask() != nil {
-		panic(fmt.Sprintf("dst: a simulated World can't wait on a %T; derive contexts with dst.WithCancel, WithTimeout or WithDeadline", ctx))
+	if sched.Active() { // no Value walk in production ([real-done-is-ctx-done])
+		if c, ok := ctx.Value(simCtxKey{}).(*simCtx); ok && c.inner.Done() == d {
+			return Chan[struct{}]{sim: c.sig, kind: recvOnly}
+		}
+		if sched.CurrentTask() != nil {
+			panic(fmt.Sprintf("dst: a simulated World can't wait on a %T; derive contexts with dst.WithCancel, WithTimeout or WithDeadline", ctx))
+		}
 	}
 	return RecvOnly(d)
 }
@@ -167,10 +181,12 @@ func (c *simCtx) link() {
 // database/sql or pgx cancel watcher (go func() { <-ctx.Done(); ... })
 // is the usual one; dst.AfterDone is the World's way. Value isn't
 // checked: reading an immutable value decides nothing.
-func (c *simCtx) foreign(method string) {
-	if sched.Foreign() {
-		c.w.s.Escape("a goroutine started outside the World (a raw go statement: a library's cancel watcher?) called " + method + " on a simulated context; it would wake at a real moment, beside the simulation. Use dst.AfterDone, or start it with dst.Go")
+func (c *simCtx) foreign(method string) bool {
+	if !sched.Foreign() {
+		return false
 	}
+	c.w.s.Escape("a goroutine started outside the World (a raw go statement: a library's cancel watcher?) called " + method + " on a simulated context; it would wake at a real moment, beside the simulation. Use dst.AfterDone, or start it with dst.Go")
+	return true // the run has failed; the goroutine goes on ([foreign-caller-survives])
 }
 
 func (c *simCtx) Deadline() (time.Time, bool) {
@@ -182,7 +198,12 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
-func (c *simCtx) Err() error            { c.foreign("Err"); return c.err }
+func (c *simCtx) Err() error {
+	if c.foreign("Err") {
+		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
+	}
+	return c.err
+}
 
 func (c *simCtx) Value(key any) any {
 	if key == (simCtxKey{}) {
@@ -247,13 +268,17 @@ func (c *simCtx) cancel(err, cause error) {
 // simulated context), and stop cancels that, reporting whether it
 // stopped f from being run. If ctx is already done, f starts at once.
 func AfterDone(ctx context.Context, f func()) (stop func() bool) {
+	if !sched.Active() { // production: context.AfterFunc itself ([real-done-is-ctx-done])
+		if _, ok := ctx.(*simCtx); !ok {
+			return context.AfterFunc(ctx, f)
+		}
+	}
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
-		m, inc := c.w.m, c.w.m.Incarnation
+		inc := c.w.m.Inc()
 		return c.AfterFunc(func() {
-			if m.Alive(inc) { // a dead machine's goroutines don't start
-				c.w.s.Spawn(m, "AfterDone "+funcName(f), f)
-			}
+			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
+			c.w.s.SpawnFor(inc, "AfterDone "+funcName(f), f)
 		})
 	}
 	return afterDoneStd(ctx, f)

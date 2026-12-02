@@ -34,7 +34,11 @@ In the tree, `dstgrpc` and `contrib` build against the root beside them
    commented out) to check it resolves from the proxy, commit, tag
    `dstgrpc/vX.Y.Z`.
 3. **`dstlint` at its next version.** Tag `dstlint/vX.Y.Z` (it doesn't
-   depend on the root).
+   depend on the root). The README and docs run `dstlint` and `dstmigrate` as
+   `go run .../dstlint/cmd/...@latest`, which resolves to the newest
+   dstlint tag: until one holds `cmd/dstmigrate` (`dstlint/v0.1.0`
+   predates it) and today's rules, those commands fail or lint by old
+   rules for anyone outside the repository. Tag before announcing.
 4. **`contrib/v0.1.0`.** Drop the replace from `contrib/go.mod`, run
    `go mod tidy` (it now fetches root v1.0.0 from the proxy), commit, tag
    `contrib/v0.1.0`. Put the replace back on main after the tag if

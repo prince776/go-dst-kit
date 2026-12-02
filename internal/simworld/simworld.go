@@ -57,7 +57,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -75,6 +75,9 @@ type Options struct {
 	Pairs bool
 	// RecordSteps records every step (sched.Options.RecordSteps).
 	RecordSteps bool
+	// BreakAt and OnBreak stop at a step (sched.Options').
+	BreakAt uint64
+	OnBreak func()
 	// Start is what clocks read at the start of the run (zero: Epoch).
 	Start    time.Time
 	Seed     uint64
@@ -119,7 +122,7 @@ type Sim struct {
 	cpus  int
 	S     *sched.Scheduler
 	// Faults are the run's faults.
-	Faults   *faultrun.Run
+	Faults   *injector.Faults
 	Net      device.Network
 	hooks    *devenv.Hooks
 	machines map[string]*Machine
@@ -212,7 +215,7 @@ func New(opts Options) *Sim {
 	s := &Sim{
 		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, StallWarn: opts.StallWarn, BusyAfter: opts.BusyAfter, StrictEscapes: opts.StrictEscapes, Logf: opts.Logf,
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
-			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps}),
+			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak}),
 		machines: map[string]*Machine{},
 	}
 	s.start = Epoch
@@ -224,7 +227,7 @@ func New(opts Options) *Sim {
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
 	}
-	s.Faults = faultrun.New(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
+	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {
 		s.S.Logf("group %s: %s off this run", g.Group, strings.Join(g.Off, ", "))
 	}
@@ -407,7 +410,10 @@ func (m *Machine) Crash() {
 	m.down = true
 	s := m.sim.S
 	var self *sched.Machine
-	cur := s.Current()
+	var cur *sched.Task
+	if s.InTask() { // else a callback between steps (a timer of the runner's)
+		cur = s.Current()
+	}
 	for _, sm := range append([]*sched.Machine{m.Dev}, m.procMachines()...) {
 		if cur != nil && cur.Machine == sm && !cur.Done() {
 			self = sm
@@ -527,8 +533,9 @@ type Result struct {
 }
 
 // Run runs main as the first goroutine of machine "main" until it returns
-// (like a Go program's main), a goroutine panics, or the run deadlocks,
-// then ends every remaining goroutine.
+// (like a Go program's main), a goroutine panics, or the run deadlocks;
+// every goroutine that hasn't returned then stays parked for good, running
+// none of its defers (sched's [killed-runs-no-defers]).
 func (s *Sim) Run(main func(w *dst.World)) Result { return s.RunOn(s.Machine("main"), main) }
 
 // RunOn is Run with main on machine m.
@@ -536,9 +543,6 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 	t := s.S.Spawn(m.M, "main", func() { main(m.World) })
 	err := s.S.Run(t.Done)
 	s.S.Shutdown()
-	if err == nil {
-		err = s.S.ShutdownErr()
-	}
 	return Result{
 		Seed:        s.S.Seed(),
 		Err:         err,

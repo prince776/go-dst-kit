@@ -9,7 +9,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/faultrun"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -388,20 +388,20 @@ type linkOpts struct {
 func (o netOpts) mix() fault.Mix {
 	var m fault.Mix
 	if o.UDPLossProb > 0 {
-		m = faultrun.Exactly(m, "link.udp-loss", o.UDPLossProb)
+		m = injector.Exactly(m, "link.udp-loss", o.UDPLossProb)
 	}
 	if o.UDPDupProb > 0 {
-		m = faultrun.Exactly(m, "link.udp-dup", o.UDPDupProb)
+		m = injector.Exactly(m, "link.udp-dup", o.UDPDupProb)
 	}
 	l := o.Links
 	if l.SlowShare > 0 || l.SlowMean > 0 {
-		m = faultrun.Exactly(m, "link.slow", l.SlowShare, fault.Size(l.SlowMean/2, l.SlowMean*3/2))
+		m = injector.Exactly(m, "link.slow", l.SlowShare, fault.Size(l.SlowMean/2, l.SlowMean*3/2))
 	}
 	if l.LossyShare > 0 || l.LossProb > 0 {
-		m = faultrun.Exactly(m, "link.lossy", l.LossyShare, fault.Level(l.LossProb, l.LossProb))
+		m = injector.Exactly(m, "link.lossy", l.LossyShare, fault.Level(l.LossProb, l.LossProb))
 	}
 	if l.UDPBlockShare > 0 {
-		m = faultrun.Exactly(m, "link.udp-block", l.UDPBlockShare)
+		m = injector.Exactly(m, "link.udp-block", l.UDPBlockShare)
 	}
 	return m
 }

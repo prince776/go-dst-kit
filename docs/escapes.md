@@ -82,25 +82,65 @@ an AWS SDK-style retryer sleeps between attempts with `time.Sleep`
   itself. `dstlint` reports it.
 - **A goroutine that sets its own profiler labels** (`pprof.Do`) hides
   itself from the watcher: no warning.
+- **`context.AfterFunc` on a World context**, and a std
+  `context.WithTimeout` or `WithDeadline` child of one. The context
+  package runs an AfterFunc's function on a goroutine of its own when the
+  context ends, beside the simulation, and a std timeout child ends on a
+  real timer, at a real moment. Neither fails the run unless the
+  function, or code polling `ctx.Err()`, then makes a World operation.
+  Use `dst.AfterDone` and `dst.WithTimeout`; dstlint reports both in a
+  `//dst:simulated` package, but not in libraries.
+- **A data race between simulated goroutines.** `-race` can't see one:
+  the hand-off orders every step before the next. Run the code's
+  ordinary real-World tests under `-race`.
 
 ## dstlint
 
 Run it on packages marked `//dst:simulated`:
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 It reports raw goroutines, channels, selects, the clock, sync
-primitives, context timers, global randomness and the os, net, net/http
-and gRPC entry points, each with its World replacement. Two rules
-concern the escapes above:
+primitives, context timers, global randomness and the os, os/exec, net
+(including name resolution), net/http (servers, clients, transports,
+httptest) and gRPC entry points, each with its World replacement and its
+rule's name in brackets (`[escape]`, `[current]`, `[ctx-watcher]`,
+`[real-clock]`, `[shared-primitive]`, `[pooled-world-value]`,
+`[now-sub]`, `[unset-world]`, `[mutable-global]`). It also reports what
+the Go runtime gives each real process and a simulation's one test
+process can't (migrating.md §3): `[exit]` (`os.Exit`, `log.Fatal`, a
+logger's Fatal; `log.Panic`), `[iter-pull]`, `[cgo]`, `[gc-timing]`
+(finalizers, cleanups, `weak`), `[process-state]` (pid, hostname,
+environment, and registries written outside `init`), `[map-order]` (a
+map range that makes World operations, `sync.Map.Range`, reflect's map
+iteration) and `[hidden-order]` (`maphash.MakeSeed`,
+`runtime.NumGoroutine`, ordering by address). In every package's
+`_test.go` files, `[setup-state]` reports a setup given to
+`dsttest.Run`, `Sweep` or `Explore` that writes a variable declared
+outside it which the test reads after the run (directly, or through a
+pointer it hands a helper of the package that writes through it):
+seeds run in worker processes, so the write stays there and an
+assertion on it after the sweep passes on the value it started with.
+Report per-run observations with `h.Note`, or use `h.Count` or a check
+inside the run. `[run-order]` reports a run made only on some paths
+(inside a range over a map, or an if, switch or loop whose condition
+reads an earlier run's result), and a `t.Fatal`, `Skip` or `return` on
+an earlier run's result before a later run: a worker finds its Runner
+by the test's full name and the order of its runs, and sees the earlier
+runs' reports empty. Excuse a line with
+`//dst:ok why` (every rule on it) or `//dst:ok now-sub: why` (only the
+rules named), at the end of the line or alone on the line above;
+`-disable=now-sub,unset-world` turns rules off. Two rules concern the
+escapes above:
 
 - a `go` statement whose function captures a context or a Done channel,
   or is passed a context, is reported with `dst.AfterDone` as the fix,
   and `//dst:ok` can't excuse it;
 - `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
-  `Allow`, `Reserve`, `Reservation.Delay`) are reported, pointing to
+  `Allow`, `Reserve`, `Tokens`, `SetLimit`, `SetBurst`,
+  `Reservation.Delay` and `Cancel`) are reported, pointing to
   `contrib/rate` or the forms taking `w.Now()`.
 
 On `examples/escapes` it reports the cancel watcher, the `rate.Wait` and

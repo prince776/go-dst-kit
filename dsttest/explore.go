@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -65,8 +66,18 @@ var (
 //
 // It runs opts.Explore runs (default opts.Seeds) and reports as Sweep
 // does, Results in run order.
-func Explore(opts Options, setup func(h *Harness)) Report {
-	opts.defaults()
+func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
+	t.Helper()
+	r := NewRunner(t, opts, setup)
+	defer r.Close()
+	return r.explore()
+}
+
+func (r *Runner) explore() Report {
+	if r.skip {
+		return Report{}
+	}
+	opts := r.opts
 	start := time.Now()
 	n := opts.Explore
 	if n <= 0 {
@@ -165,7 +176,7 @@ func Explore(opts Options, setup func(h *Harness)) Report {
 		if gen == 0 {
 			checks = opts.DeterminismChecks
 		}
-		rs, ds := runAll(batch, opts, setup, checks)
+		rs, ds := r.runAll(batch, checks, opts.recordPairs)
 		stop := false
 		for i, r := range rs {
 			if r.Seed == 0 {

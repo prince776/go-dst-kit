@@ -27,8 +27,8 @@ func TestSinceIsMonotonic(t *testing.T) {
 	for seed := uint64(1); seed <= 20; seed++ {
 		res := runSeed(seed, Options{Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 			for _, n := range []string{"a", "b"} {
-				var m *Machine
-				m = h.Machine(n, func(w *dst.World) {
+				var m *Host
+				m = h.Host(n, func(w *dst.World) {
 					local := func() time.Duration { return m.m.M.LocalNow() }
 					ln, _ := w.Net().Listen("tcp", n+":1")
 					w.Go(func() {
@@ -95,7 +95,7 @@ func TestSinceIsMonotonic(t *testing.T) {
 	}
 	// Without clock.step: time.UTC, as before.
 	res := runSeed(1, Options{Faults: alwaysOn("host.pause"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-		h.Machine("a", func(w *dst.World) {
+		h.Host("a", func(w *dst.World) {
 			if loc := w.Now().Location(); loc != time.UTC {
 				h.Fail(fmt.Errorf("without clock.step Now is in %v (%p), not time.UTC", loc, loc))
 			}
@@ -122,8 +122,8 @@ func TestStepNeedsDeclaring(t *testing.T) {
 	run := func(f fault.Fault) (Result, time.Duration) {
 		var wallMinusLocal time.Duration
 		res := runSeed(1, Options{Faults: fault.Mix{}.With(f), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-			var m *Machine
-			m = h.Machine("a", func(w *dst.World) {
+			var m *Host
+			m = h.Host("a", func(w *dst.World) {
 				t0 := w.Now()
 				w.Sleep(500 * time.Millisecond)
 				wallMinusLocal = w.Now().Sub(t0) - 500*time.Millisecond
@@ -161,11 +161,11 @@ func TestBootFaultsFirst(t *testing.T) {
 		func(h fault.Host, inj *fault.Injection) fault.Undo {
 			h.PowerOff()
 			return inj.For(h.PowerOn)
-		}, fault.OffShare(0), fault.Lasting(50*time.Millisecond, 50*time.Millisecond).PerEvent(fault.Fixed))
+		}, fault.OffShare(0), fault.Lasting(50*time.Millisecond, 50*time.Millisecond).PerEvent(fault.Fixed()))
 	boots := 0
 	res := runSeed(1, Options{Faults: fault.Mix{}.With(stepper, crash), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-		var a *Machine
-		a = h.Machine("a", func(w *dst.World) {
+		var a *Host
+		a = h.Host("a", func(w *dst.World) {
 			boots++
 			era := a.m.M.Era()
 			log = append(log, fmt.Sprintf("boot a, %d steps of an hour", era.Steps/time.Hour))
@@ -173,7 +173,7 @@ func TestBootFaultsFirst(t *testing.T) {
 				h.Failf("boot of a: its first Now is in %p, not the current era's %p", loc, era.Loc)
 			}
 		})
-		h.Machine("b", func(w *dst.World) {})
+		h.Host("b", func(w *dst.World) {})
 	}, nil)
 	if res.Err != nil {
 		t.Fatal(res.Err)

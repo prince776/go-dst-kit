@@ -27,7 +27,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 					peers = append(peers, addr(p))
 				}
 			}
-			h.Machine(name, func(w *dst.World) {
+			h.Host(name, func(w *dst.World) {
 				n, err := gcounter.Start(w, name, peers, bugs)
 				// An I/O error reading the state is transient: retry, as a
 				// service retries its startup. Anything else is a failure.
@@ -94,7 +94,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:      200,
-	Faults:     dsttest.AllFaults,
+	Faults:     dsttest.DefaultFaults(),
 	FaultPhase: 5 * time.Second,
 	// Gray failure outlasts the fault phase: slow disks (fsync up to 100x
 	// slower) and slow links stay slow after it (stalls don't: they end
@@ -123,7 +123,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(bugs))
+			rep := dsttest.Sweep(t, o, harness(bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}

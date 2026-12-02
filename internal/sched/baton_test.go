@@ -1,0 +1,110 @@
+package sched
+
+import (
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Verifies: [stall-counts-from-the-baton]
+// Fails if: the stall watcher samples a goroutine waiting in the
+// scheduler's own wait for the baton (a goroutine handed the baton that
+// the OS hasn't run yet) as the holder; or the watchdog times a step from
+// the handoff, failing a goroutine that hasn't taken the baton; or, the
+// negative cases, a goroutine that took the baton and blocks outside the
+// World isn't sampled as blocked, or the watchdog doesn't fail one that
+// holds the baton past it.
+func TestStallCountsFromTheBaton(t *testing.T) {
+	// A goroutine waiting for the baton: never the holder sampled.
+	s := New(Options{Seed: 1, StallWarn: -1})
+	m := s.NewMachine("m")
+	waiting := s.Spawn(m, "waiting", func() {})
+	time.Sleep(50 * time.Millisecond) // let it reach its wait
+	if sm := s.sampleHolder(); sm.found {
+		t.Fatalf("a goroutine waiting for the baton was sampled as the holder: %s at %s", sm.what, sm.site)
+	}
+	// The watchdog doesn't time a handoff not yet taken (odd), and does
+	// time one taken (even).
+	s.opts.Watchdog = 100 * time.Millisecond
+	stop := make(chan struct{})
+	go s.watch(stop)
+	s.running.Store(waiting)
+	s.stepGen.Store(1)
+	time.Sleep(4 * s.opts.Watchdog)
+	if err := s.Err(); err != nil {
+		close(stop)
+		t.Fatalf("the watchdog failed a goroutine that hadn't taken the baton: %v", err)
+	}
+	s.stepGen.Store(2) // taken
+	time.Sleep(4 * s.opts.Watchdog)
+	close(stop)
+	if s.Err() == nil {
+		t.Fatal("the watchdog didn't fail a step holding the baton past it")
+	}
+	s.running.Store(nil)
+	s.Shutdown()
+
+	// Negative: a goroutine that took the baton and blocks outside the
+	// World is sampled as blocked.
+	s = New(Options{Seed: 1, StallWarn: -1, Watchdog: time.Minute})
+	m = s.NewMachine("m")
+	// (Its wait is a method of another package's: a function of this one,
+	// the test's closure, would read as the scheduler's own code.)
+	var block sync.WaitGroup
+	block.Add(1)
+	task := s.Spawn(m, "blocked", block.Wait)
+	ran := make(chan error, 1)
+	go func() { ran <- s.Run(task.Done) }()
+	var sm sample
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if sm = s.sampleHolder(); sm.found {
+			break
+		}
+	}
+	block.Done()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
+	}
+	s.Shutdown()
+	if !sm.found || !sm.blocked || sm.what != "lock or WaitGroup" {
+		t.Fatalf("a goroutine blocked on a raw WaitGroup while holding the baton: sampled %+v", sm)
+	}
+}
+
+// Verifies: [sample-is-the-step]
+// Fails if: a sample that ends after the stalled step did (a slow one: a
+// process with many goroutines parked for good) is taken as that step's,
+// so a warning names the earlier step's task with the later step's
+// wait; or, against vacuity, the later step's own stall isn't warned of.
+func TestSampleIsTheStep(t *testing.T) {
+	sampleHook = func() { time.Sleep(300 * time.Millisecond) }
+	defer func() { sampleHook = nil }()
+	s := New(Options{Seed: 1, StallWarn: 100 * time.Millisecond, BusyAfter: 10 * time.Second})
+	m := s.NewMachine("m")
+	root := s.Spawn(m, "busy", func() {
+		for end := time.Now().Add(150 * time.Millisecond); time.Now().Before(end); {
+		} // step 1: sampled at 100ms; the sample ends at 400ms, in step 2
+		// Step 2: blocked in a raw WaitGroup. Its function is std's, as
+		// a function of package sched counts as the scheduler's own code.
+		wg := &sync.WaitGroup{}
+		wg.Add(1)
+		time.AfterFunc(time.Second, wg.Done)
+		s.Spawn(m, "sleeper", wg.Wait)
+	})
+	err := s.Run(func() bool { return root.Done() && len(s.runnable) == 0 && s.tasks[len(s.tasks)-1].Done() })
+	s.Shutdown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sleeper := false
+	for _, w := range s.Warnings() {
+		if strings.Contains(w.Task, "busy") {
+			t.Fatalf("a warning names step 1's task with what a later sample saw: %v", w)
+		}
+		sleeper = sleeper || strings.Contains(w.Task, "sleeper") && w.Kind == "blocked"
+	}
+	if !sleeper {
+		t.Fatalf("step 2's own stall wasn't warned of: %v", s.Warnings())
+	}
+}

@@ -15,10 +15,10 @@ import (
 
 // Verifies: [no-special-access] (the runner's half)
 // The runner names no built-in fault in its logic: in dsttest and the
-// internal packages it drives faults through (simworld, faultrun, devenv),
+// internal packages it drives faults through (simworld, injector, devenv),
 // package faults is named only by faults.All() and faults.Groups() (the
 // catalog: its faults and its group rules) and inside
-// the default Mix (settings.go's AllFaults), and no string literal names
+// the default Mix (settings.go's DefaultFaults()), and no string literal names
 // a built-in or its family, but for one site allowed by exception E1 (the
 // fault points' points.latency, newRegistry, until stage 2). Fails on any
 // other: a built-in the runner treats by name, which a test's own fault
@@ -40,15 +40,15 @@ func TestRunnerNamesNoBuiltin(t *testing.T) {
 		switch {
 		case what == "faults.All" || what == "faults.Groups":
 			return true
-		case filepath.Base(file) == "settings.go" && decl == "AllFaults":
+		case filepath.Base(file) == "settings.go" && fn == "DefaultFaults":
 			return true
-		case filepath.Base(file) == "dsttest.go" && fn == "newRegistry" && what == "faults.PointsLatency": // E1
+		case filepath.Base(file) == "harness.go" && fn == "newRegistry" && what == "faults.PointsLatency": // E1
 			return true
 		}
 		return false
 	}
 	seen := 0
-	for _, dir := range []string{".", "../internal/simworld", "../internal/faultrun", "../internal/devenv"} {
+	for _, dir := range []string{".", "../internal/simworld", "../internal/injector", "../internal/devenv"} {
 		fset := token.NewFileSet()
 		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
 		if err != nil {

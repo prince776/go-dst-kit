@@ -17,7 +17,7 @@ func harness(bugs consumer.Bugs) func(h *dsttest.Harness) {
 		// The broker plays a reliable service: never crashed (it can
 		// still be paused and partitioned).
 		var b *consumer.Broker
-		h.Machine("broker", func(w *dst.World) {
+		h.Host("broker", func(w *dst.World) {
 			b = consumer.NewBroker(w)
 			w.GoNamed("producer", func() { // a burst of messages now and then, in the fault phase
 				for h.Phase() == dsttest.Faulty {
@@ -31,8 +31,8 @@ func harness(bugs consumer.Bugs) func(h *dsttest.Harness) {
 				return
 			}
 			b.Serve(ln)
-		}, dsttest.NeverCrash)
-		h.Machine("worker", func(w *dst.World) {
+		}, dsttest.NeverCrash())
+		h.Host("worker", func(w *dst.World) {
 			consumer.NewWorker(w, "broker:1", bugs).Start()
 		})
 		h.Final("every message is processed", func(*dst.World) error {
@@ -63,7 +63,7 @@ func TestConsumer(t *testing.T) {
 func TestPlantedCommitOnShutdown(t *testing.T) {
 	o := opts(fault.Enable("process.terminate", "points.latency"))
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(consumer.Bugs{CommitOnShutdown: true}))
+	rep := dsttest.Sweep(t, o, harness(consumer.Bugs{CommitOnShutdown: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught CommitOnShutdown", rep.Runs)
 	}
@@ -79,7 +79,7 @@ func TestPlantedCommitOnShutdown(t *testing.T) {
 func TestCommitOnShutdownNeedsTerminate(t *testing.T) {
 	o := opts(fault.Enable("host.crash", "link.cut", "host.pause", "points.latency"))
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(consumer.Bugs{CommitOnShutdown: true})); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(consumer.Bugs{CommitOnShutdown: true})); len(rep.Failed) > 0 {
 		t.Fatalf("CommitOnShutdown failed without process.terminate: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }
