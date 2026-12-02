@@ -956,3 +956,15 @@ func atomicOps(n int) {
 
 // One goroutine's Load and Add, alone in a simulation (no steps).
 func BenchmarkAtomicInt64Sim(b *testing.B) { inSim(b, func(*dst.World) { atomicOps(b.N) }) }
+
+// ---- the World's clock ----
+
+func nows(w *dst.World, n int) {
+	var x int64
+	for i := 0; i < n; i++ {
+		x += w.Now().UnixNano()
+	}
+	_ = x
+}
+
+func BenchmarkNowSim(b *testing.B) { inSim(b, func(w *dst.World) { nows(w, b.N) }) }

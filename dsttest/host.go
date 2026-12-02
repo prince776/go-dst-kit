@@ -328,7 +328,7 @@ func (m *Host) Name() string { return m.m.Name }
 func (m *Host) World() *dst.World { return m.m.World }
 
 // Dead reports whether the machine is crashed.
-func (m *Host) Dead() bool { return m.m.Dead() }
+func (m *Host) Dead() bool { return m.h.sim.S.Owns() && m.m.Dead() } // [foreign-reads-fail]
 
 // Crash crashes the machine now.
 func (m *Host) Crash() {
@@ -406,7 +406,9 @@ func (m *Host) Resume() {
 
 // Paused reports whether the machine is paused: frozen, or its main
 // process paused.
-func (m *Host) Paused() bool { return !m.m.Dead() && (m.frozen || m.procs[0].Paused()) }
+func (m *Host) Paused() bool {
+	return m.h.sim.S.Owns() && !m.m.Dead() && (m.frozen || m.procs[0].Paused())
+}
 
 // Restart restarts a crashed machine.
 func (m *Host) Restart() {

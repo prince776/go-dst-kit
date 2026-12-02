@@ -99,7 +99,7 @@ func (p *Process) Host() *Host { return p.host }
 func (p *Process) World() *dst.World { return p.p.World }
 
 // Dead reports whether the process is down (killed, or its host off).
-func (p *Process) Dead() bool { return p.p.M.Dead() }
+func (p *Process) Dead() bool { return p.h.sim.S.Owns() && p.p.M.Dead() } // [foreign-reads-fail]
 
 // Kill kills the process alone (kill -9): its host stays up, its disks
 // release its files and locks, and its sockets close as the kernel closes
@@ -131,7 +131,7 @@ func (p *Process) Pause() {
 	}
 }
 func (p *Process) Resume()      { p.h.sim.S.Resume(p.p.M) }
-func (p *Process) Paused() bool { return p.p.M.Paused() }
+func (p *Process) Paused() bool { return p.h.sim.S.Owns() && p.p.M.Paused() }
 
 // Goroutines and Waiting are Host's, for this process alone.
 func (p *Process) Goroutines() []string { return p.p.M.Live() }

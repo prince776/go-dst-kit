@@ -228,3 +228,57 @@ func TestChanPanicsMatchGo(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [foreign-reads-fail]
+// Fails if: a read of a simulation's state (the World's clock, its
+// randomness, a channel's length) from a goroutine the World didn't start
+// passes, or doesn't fail the run with a MisuseError naming it, or
+// doesn't go on past the read; or a draw from it moves the run's stream
+// (the task's next draw differs from a clean run's); or, the negative
+// case, the same reads from the run's own goroutine fail it.
+func TestForeignReadsFail(t *testing.T) {
+	reads := map[string]func(w *dst.World, c dst.Chan[int]){
+		"Now":      func(w *dst.World, _ dst.Chan[int]) { w.Now() },
+		"Since":    func(w *dst.World, _ dst.Chan[int]) { w.Since(time.Time{}) },
+		"Until":    func(w *dst.World, _ dst.Chan[int]) { w.Until(time.Time{}) },
+		"Rand":     func(w *dst.World, _ dst.Chan[int]) { w.Rand().Uint64() },
+		"Stream":   func(w *dst.World, _ dst.Chan[int]) { w.Rand().Stream("x").Uint64() },
+		"MathRand": func(w *dst.World, _ dst.Chan[int]) { w.MathRand().Int() },
+		"Len":      func(_ *dst.World, c dst.Chan[int]) { c.Len() },
+	}
+	// run reads from a raw goroutine (foreign) or the task itself, then
+	// takes the task's first draw.
+	run := func(read func(*dst.World, dst.Chan[int]), foreign bool) (simworld.Result, uint64, bool) {
+		var draw uint64
+		var past atomic.Bool
+		r := simworld.Run(simworld.Options{Seed: 1, StallWarn: -1}, func(w *dst.World) {
+			c := dst.MakeChan[int](w, 4)
+			c.TrySend(1)
+			if read != nil && foreign {
+				done := make(chan struct{})
+				go func() { read(w, c); past.Store(true); close(done) }()
+				<-done // a real wait, holding the baton
+			} else if read != nil {
+				read(w, c)
+				past.Store(true)
+			}
+			draw = w.Rand().Uint64()
+		})
+		return r, draw, past.Load()
+	}
+	_, clean, _ := run(nil, false)
+	var me *sched.MisuseError
+	for name, read := range reads {
+		r, draw, past := run(read, true)
+		if !errors.As(r.Err, &me) || !strings.Contains(r.Err.Error(), "didn't start") || !past {
+			t.Errorf("%s from a foreign goroutine: got %v, went past it %v; want a MisuseError and the goroutine to go on", name, r.Err, past)
+		}
+		if draw != clean {
+			t.Errorf("%s from a foreign goroutine moved the run's stream: the task drew %x, a clean run %x", name, draw, clean)
+		}
+		// Negative: the run's own goroutine reads.
+		if r, _, _ := run(read, false); r.Err != nil {
+			t.Errorf("%s from the run's own goroutine failed it: %v", name, r.Err)
+		}
+	}
+}
