@@ -1,8 +1,44 @@
 # Tools
 
-Three command-line tools come with the library. `dstmigrate` and
-`dstlint` live in the `dstlint` module (it depends on `golang.org/x/tools`,
-which the core module doesn't); `dstbench` is in the core module.
+Four command-line tools come with the library. `dst`, which reads a
+failing seed's bundle, and `dstbench` are in the core module;
+`dstmigrate` and `dstlint` live in the `dstlint` module (it depends on
+`golang.org/x/tools`, which the core module doesn't).
+
+## dst
+
+Reads the bundle a failing seed writes: its events, stacks and fault
+timeline. [When a seed fails](/guides/debugging#_2-ask-the-bundle) says
+what each command is for; this is their syntax.
+
+```text
+$ go install github.com/prince776/go-dst-kit/cmd/dst@latest
+$ dst
+usage:
+  dst explain BUNDLE [-json] [-window D] [-last N]
+  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]
+  dst diff A B
+  dst replay BUNDLE [-dir DIR] [-n]
+  dst debug BUNDLE -at STEP
+  dst open BUNDLE
+```
+
+| Flag | Of | Does |
+|---|---|---|
+| `-json` | explain, trace | machine-readable output: explain's as one object, trace's as JSON lines like `events.jsonl` |
+| `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
+| `-last N` | explain | events shown per goroutine involved (default 5) |
+| `-host H` | trace | only this host's (or process's) events |
+| `-goroutine G` | trace | only goroutines whose name contains G |
+| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
+| `-from D`, `-to D` | trace | only this window of simulated time |
+| `-around N` | trace | only the N events before and after the failure |
+| `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
+| `-n` | replay | print the command instead of running it |
+| `-at STEP` | debug | the step the printed `dlv` command stops at |
+
+The bundle's format and the command's output are experimental in v1:
+that a bundle is written, and its replay command, are stable.
 
 ## dstmigrate
 

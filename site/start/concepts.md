@@ -104,7 +104,7 @@ Faults target the pieces above. A host loses power or pauses, a process
 is killed, a link is cut or slowed, a disk tears a write or fails an
 fsync, a service has an outage, and a fault point returns an error. A
 name enables a family: `disk.errors` is every `disk.errors.*`.
-`dsttest.AllFaults` is a broad default.
+`dsttest.DefaultFaults()` is a broad default.
 
 Each run has two phases, in simulated time:
 

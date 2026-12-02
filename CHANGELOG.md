@@ -1,0 +1,75 @@
+# Changelog
+
+## Unreleased (since v0.2.0)
+
+v1 is a redesign: hosts, processes and services in place of machines,
+faults declared in package `fault` and enabled by name, every seed in a
+worker process, and pluggable disks, networks and devices. Code written
+against v0.2.0 needs the changes below; each removed or renamed name is
+listed with what replaces it.
+
+### Flags
+
+| Flag | Change |
+|---|---|
+| `-dst.parallel=N` | now the number of **worker processes** running seeds (was: seeds run at once in the test's process) |
+| `-dst.xprocess` | removed (it was added after v0.2.0): the determinism check's second run is always in another process. A script that passes it dies with `flag provided but not defined: -dst.xprocess` |
+
+`-dst.seeds`, `-dst.first`, `-dst.seed` and `-dst.v` are unchanged. The
+new flags are in the site's flags reference.
+
+### Package `dst`
+
+| Was | Now |
+|---|---|
+| `dst.Call(ctx, w, name, errs, op)` | `dst.Call(w, ctx, name, errs, op)`: the World first, as in every `dst` function |
+| `dst.Inject` returns a `dst.Fault` | it returns a `dst.Decision` (`None`, `Fail`, `FailAfter`); `dst.Fault` is gone, clear of `fault.Fault` |
+| `w.Buggify(name)` | `dst.Buggify(w, name)` |
+| `w.Logf(format, ...)` | `dst.Logf(w, format, ...)` |
+| `w.Simulated()` | `dst.Simulated(w)` |
+
+A World's methods are now only what standard-library code does; the
+kit's own helpers are `dst` functions.
+
+### Package `dsttest`
+
+| Was | Now |
+|---|---|
+| `dsttest.Machine`, `MachineOption` | `dsttest.Host`, `HostOption` |
+| `Harness.Machine(name, start, ...)`, `Harness.Machines()` | `Harness.Host(name, start, ...)`, `Harness.Hosts()` |
+| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.Disk()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
+| `dsttest.AllFaults` | `dsttest.DefaultFaults()`, a new Mix each call |
+| `dsttest.Swarm`, `Harness.Swarm()`, `Result.Swarm` | `Settings` (`Harness.Settings()`, `Result.Settings`) for the scheduler, clocks and constant device behaviour; each fault's own draws in `Result.Faults` and `Harness.FaultSettings(name)` |
+| `dsttest.Sweep(opts, setup)` | `dsttest.Sweep(t, opts, setup)`: seeds run in worker processes, which rerun the test |
+| `Options.StrictIdentity` | removed: goroutine identity is checked on every World operation where it is cheap, always |
+
+Between v0.2.0 and now, these were added and then replaced before any
+release:
+
+| Was | Now |
+|---|---|
+| `dsttest.WithDisk(mk)` | `dsttest.RootDisk(mk)` |
+| `dsttest.WithMount(dir, mk)`, `Device(name, mk, MountAt(dir))`, `DeviceOption` | `dsttest.Mount(dir, dsttest.Disk(mk), dsttest.Named(name))` |
+| `Harness.Cut(from, to)` | the timeline: `Harness.Timeline()`, `Harness.Link(from, to)`, `Harness.Quiet(...)` |
+| `dsttest.Shrink`, `Shrunk` | package `experimental/shrink` |
+| `dst.Exit(w, code)` | `w.Exit(code)` |
+| `dst.Get[T](w)` | `dst.OnlyDevice[T](w)` |
+| `faults.X` variables (`faults.HostPowerLoss`, `faults.Gray`, ...) | functions: `faults.HostPowerLoss()`, `faults.Gray()` |
+| `fault.Span` | `fault.Uniform` |
+| `device.Machine`, `NetEnv`, `Randomness`, `Timer`, `Waiter`, `Reporting`, `CrashKind` | `sim.Env`, which every device gets (its host's World, streams, timers, faults, markers) |
+| `device.Spell`, `SpellReporter`, `FS.Spells`, `FS.Stalls`, `Network.Cuts`, `Network.Spells` | `device.Period` and `device.TimelineReporter`; intervals are `sim.Span` |
+| `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
+| `device.Describer` | `sim.Describer` |
+
+### Behaviour that changed under the same name
+
+- Seeds run in **worker processes**, so a setup function's writes to the
+  test function's variables aren't seen by the test after the sweep:
+  report per-run values with `Harness.Note` and read them from the
+  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
+  `Sweep` and `Explore` call first, in a fixed order, then assert.
+- The runner's output says **host** and **process**: coverage markers
+  are `host crashed`, `process killed`, `host paused`, `host lost`,
+  `process terminated`, `a host has a slow disk`; the event log's clock
+  line is `host NAME clock`. A test that keyed on a `machine ...` marker
+  needs the new name.

@@ -36,7 +36,7 @@ resumes.
 ## Gray failure
 
 The hardest network failures aren't outages; they're components that are
-slow or flaky. With `faults.Gray...` enabled:
+slow or flaky. With `faults.Gray()` enabled:
 
 - some **links are slow** (added latency) or **lossy** (lost segments,
   retransmitted after a timeout, so the stream stalls);

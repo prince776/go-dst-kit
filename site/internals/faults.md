@@ -77,17 +77,17 @@ timeouts must outlast them.
 | Enable | When |
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
-| `host.power-loss`, `faults.Disk...` | anything that persists |
+| `host.power-loss`, `faults.Disk()` | anything that persists |
 | `disk.errors`, `disk.full` | anything that persists and must survive a full or failing disk |
-| `link.cut`, `link.cut-one-way`, `faults.Network...`, `host.pause` | anything distributed |
+| `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
-| `faults.Gray...` | anything with timeouts |
+| `faults.Gray()` | anything with timeouts |
 | `process.kill`, `process.terminate`, `host.crash`, `host.mass-restart` | processes that restart under a supervisor; graceful shutdown; clusters that restart together |
 | `host.lose` | systems that replace dead servers through membership changes |
 | `disk.corrupt` | systems that checksum their data |
 | `clock.step`, `clock.boot-step` | anything that reads the wall clock for decisions |
 
-`dsttest.AllFaults` is a broad mix a typical system should survive:
+`dsttest.DefaultFaults()` is a broad mix a typical system should survive:
 power loss, disk faults and errors, cuts, network faults, pauses, fault
 points, outages and gray failure. `process.kill`, `process.terminate`,
 `process.pause`, `host.crash`, `host.mass-restart`, `host.lose`,

@@ -86,7 +86,7 @@ A host can have several disks (`dsttest.Mount("wal")`), each with its
 own random streams, so a WAL disk and a data disk lose, tear and fill
 independently. A rename between them fails with `EXDEV`, as on Linux.
 
-`disk.corrupt` (not in `AllFaults`) flips a byte now and then, or makes
+`disk.corrupt` (not in `DefaultFaults()`) flips a byte now and then, or makes
 one page take another page's content, with no error. Turn it on only for
 systems that checksum their data. `h.OnCorrupt` tells the test what was
 corrupted, so it can tell a loss the system reported from one it let

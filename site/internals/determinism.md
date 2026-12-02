@@ -29,12 +29,11 @@ simulation's control.
 A claim of determinism is cheap, so the runner tests it:
 
 - The **first few seeds** of every sweep (`Options.DeterminismChecks`,
-  default 5), and **every failing seed**, run twice in the same process,
-  and the runner compares their fingerprints.
-- One seed is also re-run in a **fresh process** of the test binary
-  (`-dst.xprocess`, on by default). That catches inputs that differ
-  between processes, like keys generated at test start, which a same-process
-  rerun can't see.
+  default 5), and **every failing seed**, run twice, and the runner
+  compares their fingerprints.
+- The second run is in **another process** of the test binary. That
+  also catches inputs that differ between processes, like keys generated
+  at test start, which a rerun in the same process can't see.
 
 The **fingerprint** is a hash of every scheduling decision, timer and
 traced event, so two runs with the same fingerprint made the same

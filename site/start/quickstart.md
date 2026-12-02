@@ -39,7 +39,7 @@ A few things to notice:
 - **`Faults`** chooses what can go wrong. Here: hosts lose power
   (`host.power-loss`), I/O takes time so a power loss can land in the
   middle of it (`points.latency`), and the disk behaves like a real disk
-  under power loss (`faults.Disk`): it keeps only what was synced, and
+  under power loss (`faults.Disk()`): it keeps only what was synced, and
   can tear the last write or leave a hole where data never landed.
 - **`Seeds: 100`** runs a hundred different histories. Each seed decides
   when power is lost, which unsynced writes survive, and every other

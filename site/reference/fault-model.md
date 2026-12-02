@@ -15,13 +15,21 @@ a law in the package that implements it, with a test.
   time. Each World operation (channel op, lock, sleep, I/O, `Select`) is a
   point where the scheduler may switch to another runnable goroutine,
   chosen by the seed. That includes `Lock` and `RLock`, so races between
-  separate critical sections are explored. Plain memory and `sync/atomic`
-  accesses between World operations are not interleaved (use `-race` for
-  data races). A loop that waits on an atomic must call `w.Yield()`
+  separate critical sections are explored, and every operation of dst's
+  typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so lock-free races
+  between them are too; one that finds no other goroutine runnable takes
+  no step. Plain memory and `sync/atomic` accesses between World
+  operations are not interleaved, and `-race` can't
+  find those races: the hand-off between goroutines orders every step
+  before the next, so the race detector sees no two simulated goroutines
+  run concurrently. Run the code's ordinary tests, in the real World,
+  under `-race` for data races. A loop that waits on a sync/atomic must call `w.Yield()`
   (runtime.Gosched in the real World): it returns once another goroutine
   has taken a step or time has advanced, so the goroutine waited for runs
   and its timers fire, and a spin no one can end is reported as a
-  deadlock.
+  deadlock. A loop on a dst atomic needs no Yield: after 4 reads of it
+  with nothing else happening the goroutine waits the same way, and a
+  spin no one can end fails the run as a livelock.
 - Half the seeds choose uniformly among runnable goroutines; the other
   half use PCT (probabilistic concurrency testing): random priorities,
   the highest runnable goroutine runs, and at 0 to 2 random steps the
@@ -42,7 +50,7 @@ a law in the package that implements it, with a test.
   context deadlines and connection deadlines all follow that clock;
   network latency and disk speed are in true time. Invariants, and the
   test machine, use true time.
-- Wall-clock steps are opt-in faults (neither is in `AllFaults`):
+- Wall-clock steps are opt-in faults (neither is in `DefaultFaults()`):
   `clock.step` steps a running host's wall clock, forward or back (an
   NTP step), and `clock.boot-step` steps it as the host boots, mostly
   forward, before its code runs (NTP's first sync, a VM restored from a
@@ -110,7 +118,7 @@ a law in the package that implements it, with a test.
 
 ## Hosts and processes (`internal/simworld`)
 
-- A host (`h.Host`; `h.Machine` is its old name) has a clock, disks,
+- A host (`h.Host`) has a clock, disks,
   named devices and a network address, and runs processes: its main one
   and any added with `h.Process(host, name, start)` ("db1/sidecar").
   They share the clock, disks and address, and talk over loopback, which
@@ -122,7 +130,7 @@ a law in the package that implements it, with a test.
   frozen or lost.
 - Named devices (`dsttest.Device(name, mk)`, reached with
   `dst.Device[T](w, name)`, in production `realworld.Options.Devices`)
-  are a host's: an HSM, a second disk (`MountAt`), a sensor. Each hears
+  are a host's: an HSM, a second disk (`Mount` with `Named`), a sensor. Each hears
   of power losses, process deaths and power-ons (package `sim`), and a
   fault can target one by name (`fault.Devices[T]("hsm-a")`).
 - A wrapper of a disk or device that has an `Unwrap` keeps what it wraps
@@ -134,14 +142,12 @@ a law in the package that implements it, with a test.
   Deferred functions don't run (as with `kill -9` or power loss). Its
   timers and tickers never fire again, and its open connections go
   silent.
-- **At the end of the run** every goroutine still alive, a crashed
-  machine's included, is ended with `runtime.Goexit`, so none outlives
-  the simulation. Its deferred functions run then, after the checks;
-  a World operation one of them makes ends it the same way, and
-  `recover` can't stop it (a retry loop that recovers ends too). A
-  deferred function that blocks outside the World is abandoned after
-  the watchdog, and the run fails naming it, with its stack.
-- **Kill** (`process.kill`, `Machine.Kill`) is a crash of the process
+- **At the end of the run** every goroutine that hasn't returned, a
+  crashed machine's included, stays parked for good: it never runs
+  again, and none of its deferred functions run, as with a killed
+  process. Its memory is reclaimed only when the test process ends
+  (`sched.Parked` counts such goroutines, for a runner's worker budget).
+- **Kill** (`process.kill`, `Host.Kill`) is a crash of the process
   alone (kill -9, a panic, the OOM killer): its goroutines stop the same
   way, but the host stays up, so the disk keeps everything written,
   synced or not, and a later power loss may still lose what wasn't
@@ -169,7 +175,16 @@ a law in the package that implements it, with a test.
   processing it (`examples/consumer`) passes 300 seeds of `host.crash`
   and is caught by `process.terminate`.
 - **Restart** runs the machine's start function again on what its disk
-  kept. It's a new incarnation: nothing in memory survives.
+  kept. It's a new incarnation: nothing in memory survives, and it has a
+  new pid (`w.Getpid`) and its host's starting environment again
+  (`w.Getenv`, set with `dsttest.Env`).
+- **Exit.** A start function is an init, not `main`: a process doesn't
+  end when it returns, only by `w.Exit(code)` (`os.Exit`'s substitute),
+  a kill or a power loss. `w.Exit` ends the process as a kill does (no
+  deferred function runs), and its supervisor restarts it after a
+  downtime; the code is logged, counted (markers "process exited (code
+  0)" and "process exited (non-zero code)") and `Process.LastExit`'s. An
+  exit from the test's own goroutines fails the run.
 - **Mass restarts** (`host.mass-restart`) take most machines down at
   once, now and then: in two thirds of the seeds, every 2 to 8s on
   average, each taking half to all of the machines that may crash (a
@@ -184,7 +199,7 @@ a law in the package that implements it, with a test.
   and which machine a crash takes, not the other classes' picks: pauses
   (and slow machines' stalls) pick among the machines that are up, so a
   mass restart changes which machine a pause takes, as ordinary crashes
-  already do. It isn't in `AllFaults`. A machine already down when its turn comes counts as taken.
+  already do. It isn't in `DefaultFaults()`. A machine already down when its turn comes counts as taken.
 - A machine can also lose power inside an I/O call (below). During the
   fault phase it is restarted after a downtime drawn like a crash's, as
   a supervisor would; it used to stay down until the phase ended.
@@ -248,7 +263,7 @@ journaling filesystems allow, chosen by the seed:
   own. A crash or kill reaches every disk. A rename or link between disks
   fails with EXDEV, and removing or renaming a mount point with EBUSY, as
   on Linux.
-- With gray failure on (`faults.Gray`), half the seeds have **stalling
+- With gray failure on (`faults.Gray()`), half the seeds have **stalling
   disks**: a share of the machines (all of them in a third of those
   seeds) has a disk that now and then stops answering, every quarter to
   whole fault phase on average, for up to the fault phase (at most 30s;
@@ -319,7 +334,7 @@ process, but acknowledged data must stay durable and nothing
 unacknowledged may appear half-written. Startup steps that hit the disk
 should retry: the errors pass.
 
-**Silent corruption** (`disk.corrupt`, not in `AllFaults`): now and
+**Silent corruption** (`disk.corrupt`, not in `DefaultFaults()`): now and
 then during the fault phase (every quarter to whole fault phase on
 average, per seed), a crashable machine's disk corrupts one file with
 no error. Either a byte flips (bit rot) or one page takes another page's
@@ -361,13 +376,13 @@ connected socket that sends to and receives from one peer):
 - Each datagram arrives whole or not at all, after its own latency, so
   datagrams reorder. With network faults on, a seed loses up to 20% of
   them and duplicates up to 5%.
-- With gray failure on (`faults.Gray`), datagrams take their link's
+- With gray failure on (`faults.Gray()`), datagrams take their link's
   behaviour: a slow link delays them, a lossy link loses them (UDP has no
   retransmission, so a loss is a loss), and in a quarter of the seeds up
   to 30% of links **block UDP** while TCP on them still flows (a firewall
   or security group). Losses and blocks stop in the recovery phase; slow
   links stay slow.
-- About a third of the runs are **mild** (`faults.GrayMild`, a
+- About a third of the runs are **mild** (`faults.GrayMild()`, a
   `fault.Group` with `Subset`): of the gray kinds on in the run (slow
   links, lossy links, resets at heal, slow hosts, slow disks, UDP
   blocks), only one or two stay on. That makes runs with survivable gray
@@ -388,7 +403,7 @@ connected socket that sends to and receives from one peer):
 
 Not modelled yet: bandwidth limits.
 
-## Fault points (`dst.Inject`, `dst.Call`, `w.Buggify`, `internal/points`)
+## Fault points (`dst.Inject`, `dst.Call`, `dst.Buggify`, `internal/points`)
 
 A service the test runs as a fake on a host of its own (`h.Service`,
 named as its points' service: "bank" for "bank.transfer") is reached
@@ -403,7 +418,7 @@ below, applies too.
 A fault point stands for one call to a service the simulation doesn't run
 (cloud storage, a managed database, a third-party API), placed in its fake
 or in a wrapper around the fake; see [writing a
-test](/guides/fakes). Each call gets one
+test](writing-a-test.md#faults-in-your-own-fakes). Each call gets one
 decision, after an injected latency (often zero) during which other
 goroutines run:
 
@@ -427,16 +442,16 @@ call starts means the request is never sent.
 - A **service outage** fails every point of a service (`svc` in
   `svc.op`) for a window, lengths log-uniform from 10ms to 3s.
 - Nothing fires outside the fault phase, or in the real World.
-- `w.Buggify(name)` is a point in your own code: true now and then (about
+- `dst.Buggify(w, name)` is a point in your own code: true now and then (about
   a quarter of seeds, then a quarter of calls), so the code takes a legal
   but rare path.
 
 ## Faults (`fault`, `faults`)
 
 - A test enables faults by name in a `fault.Mix` (`Options.Faults`):
-  `fault.Enable("host.crash", "link.cut").Enable(faults.Gray...)`. A name
+  `fault.Enable("host.crash", "link.cut").Enable(faults.Gray()...)`. A name
   enables its family ("disk.errors" is every `disk.errors.*`).
-  `Options.Faults` defaults to none; `dsttest.AllFaults` is a broad Mix
+  `Options.Faults` defaults to none; `dsttest.DefaultFaults()` is a broad Mix
   to start from. The faults it leaves out (opt-ins) are
   `process.kill`, `process.terminate`, `process.pause`, `host.crash`,
   `host.mass-restart`, `host.lose`, `disk.corrupt`, `clock.step`,
@@ -460,7 +475,7 @@ call starts means the request is never sent.
   another on the same targets) and `Either` (one schedule, each turn one
   of two parts by a per-run share, as `host.crash` does).
   `fault.Group(...).Subset` correlates on/off draws across faults, as
-  `faults.GrayMild` does.
+  `faults.GrayMild()` does.
 - **The swarm.** Each enabled fault is off in a share of runs (a third
   by default, `OffShare`). Its settings are drawn per run from its own
   stream ("fault/NAME"), so enabling one more fault moves no other

@@ -96,9 +96,10 @@ export default defineConfig({
           { text: 'Substitutions', link: '/reference/substitutions' },
           { text: 'The fault model', link: '/reference/fault-model' },
           { text: 'Flags and options', link: '/reference/flags' },
-          { text: 'Tools', link: '/reference/tools' },
+          { text: 'CLI tools', link: '/reference/tools' },
           { text: 'Compatibility', link: '/reference/compatibility' },
           { text: 'Performance', link: '/reference/performance' },
+          { text: 'Changelog', link: '/reference/changelog' },
         ],
       },
       {
