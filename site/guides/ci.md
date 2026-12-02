@@ -50,8 +50,8 @@ go test -tags dstbugs -run TestChecksCatchTheirBugs ./...
 ## The flags CI uses
 
 `-dst.seeds` and `-dst.first` size and place the sweep, `-dst.keepgoing`
-lists every failing seed, `-dst.json=FILE` writes a JSON line per run.
-All flags: [Flags and options](/reference/flags).
+lists every failing seed, `-dst.json=FILE` writes a JSON line per run
+and a summary. All flags: [Flags and options](/reference/flags).
 
 ## Things that make CI lie
 

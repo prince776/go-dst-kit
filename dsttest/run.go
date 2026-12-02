@@ -520,7 +520,11 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		opts.breakAt = *flagBreakAt
 		r := RunPath(path, opts, setup, logf)
 		if *flagJSON != "" {
-			if err := writeJSON(*flagJSON, t.Name(), runCall(t), Report{FirstSeed: r.Seed, Results: []Result{r}}); err != nil {
+			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
+			if r.Err != nil {
+				one.Failed = []Result{r}
+			}
+			if err := writeJSON(*flagJSON, t.Name(), runCall(t), one, nil); err != nil {
 				t.Errorf("dsttest: -dst.json: %v", err)
 			}
 		}
@@ -552,11 +556,6 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if *flagSave {
 		saveFailures(t, t.Name(), run.opts, rep)
 	}
-	if *flagJSON != "" {
-		if err := writeJSON(*flagJSON, t.Name(), call, rep); err != nil {
-			t.Errorf("dsttest: -dst.json: %v", err)
-		}
-	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps)
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
@@ -574,6 +573,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		}
 		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
+	bundles := map[string]string{} // for -dst.json
 	for i, r := range rep.Failed {
 		if i == 3 && !run.opts.KeepGoing { // run.opts: -dst.keepgoing too
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
@@ -586,9 +586,15 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 				where = "\nbundle: none: " + err.Error()
 			case dir != "":
 				where = "\nbundle: " + dir + " (dst explain " + dir + ")"
+				bundles[r.Path.String()] = dir
 			}
 		}
 		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s", r.Seed, r.Err, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where)
+	}
+	if *flagJSON != "" {
+		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {
+			t.Errorf("dsttest: -dst.json: %v", err)
+		}
 	}
 	for _, d := range rep.Nondeterministic {
 		t.Error(d)

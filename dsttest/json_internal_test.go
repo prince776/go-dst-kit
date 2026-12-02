@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -32,7 +33,7 @@ func TestSweepResultsAndJSON(t *testing.T) {
 		t.Fatalf("%d results, want 12", len(rep.Results))
 	}
 	path := filepath.Join(t.TempDir(), "seeds.jsonl")
-	if err := writeJSON(path, "TestX", 0, rep); err != nil {
+	if err := writeJSON(path, "TestX", 0, rep, nil); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(path)
@@ -42,16 +43,16 @@ func TestSweepResultsAndJSON(t *testing.T) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	n := 0
-	for sc.Scan() {
-		var rec seedRecord
+	for n < 12 && sc.Scan() {
+		var rec SeedRecord
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
 			t.Fatal(err)
 		}
 		if rec.Seed != 40+uint64(n) || rec.Index != n || rec.Test != "TestX" {
 			t.Fatalf("line %d: seed %d index %d test %q", n, rec.Seed, rec.Index, rec.Test)
 		}
-		if want := rec.Seed%3 == 0; rec.Failed != want || (want && rec.Error == "") {
-			t.Fatalf("seed %d: failed %v (%q), want %v", rec.Seed, rec.Failed, rec.Error, want)
+		if want := rec.Seed%3 == 0; (rec.Outcome == "fail") != want || (want && (rec.Failure == nil || rec.Failure.Message == "")) {
+			t.Fatalf("seed %d: outcome %v (%+v), want failed %v", rec.Seed, rec.Outcome, rec.Failure, want)
 		}
 		if got := len(rec.NilWorlds); got != int(1-rec.Seed%2) || (got == 1 && rec.NilWorlds[0].Times != 1) {
 			t.Fatalf("seed %d: nil_worlds %+v", rec.Seed, rec.NilWorlds)
@@ -61,7 +62,7 @@ func TestSweepResultsAndJSON(t *testing.T) {
 		}
 		n++
 	}
-	if n != 12 {
-		t.Fatalf("%d lines, want 12", n)
+	if n != 12 || !sc.Scan() || !strings.HasPrefix(sc.Text(), `{"kind":"summary"`) || sc.Scan() {
+		t.Fatalf("%d seed lines, want 12, then the summary", n)
 	}
 }

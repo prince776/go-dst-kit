@@ -1,10 +1,8 @@
 package dsttest
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -195,46 +193,6 @@ func featureList(f map[string]bool) string {
 		parts = append(parts, k+" "+v)
 	}
 	return "\nfeatures: " + strings.Join(parts, ", ")
-}
-
-// seedRecord is one line of -dst.json.
-type seedRecord struct {
-	Test     string          `json:"test"`
-	Call     int             `json:"call"` // which call of Run in the test (0 is the first)
-	Seed     uint64          `json:"seed"`
-	Trace    string          `json:"trace"` // the run's fingerprint, in hex
-	Index    int             `json:"index"` // position in the sweep (0 is the first run)
-	Path     string          `json:"path"`
-	Failed   bool            `json:"failed"`
-	Error    string          `json:"error,omitempty"`
-	Steps    uint64          `json:"steps"`
-	SimNS    int64           `json:"sim_ns"`
-	WallNS   int64           `json:"wall_ns"`
-	Coverage map[string]int  `json:"coverage,omitempty"`
-	Features map[string]bool `json:"features,omitempty"`
-	// NilWorlds are the run's nil-World sites (dst.Or).
-	NilWorlds []NilWorld `json:"nil_worlds,omitempty"`
-}
-
-// writeJSON appends a line per run of rep to path.
-func writeJSON(path, test string, call int, rep Report) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
-	for i, r := range rep.Results {
-		rec := seedRecord{Test: test, Call: call, Trace: fmt.Sprintf("%016x", r.Fingerprint), Seed: r.Seed, Index: i, Path: r.Path.String(), Failed: r.Err != nil,
-			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
-		if r.Err != nil {
-			rec.Error = strings.SplitN(r.Err.Error(), "\n", 2)[0]
-		}
-		if err := enc.Encode(rec); err != nil {
-			f.Close()
-			return err
-		}
-	}
-	return f.Close()
 }
 
 // Notes are the values the sweep's runs recorded under key (Harness.Note),

@@ -41,16 +41,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 
-	"github.com/prince776/go-dst-kit/dsttest"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/prince776/go-dst-kit/dsttest"
 )
 
 type config struct {
@@ -69,15 +71,42 @@ type bug struct {
 	Note    string   `json:"note,omitempty"`
 }
 
+// record is what a cell needs of a seed record.
 type record struct {
-	Seed     uint64          `json:"seed"`
-	Index    int             `json:"index"`
-	Failed   bool            `json:"failed"`
-	Error    string          `json:"error"`
-	WallNS   int64           `json:"wall_ns"`
-	Path     string          `json:"path"`
-	Coverage map[string]int  `json:"coverage"`
-	Features map[string]bool `json:"features"`
+	Seed     uint64
+	Index    int
+	Failed   bool
+	Error    string // the failure message's first line
+	WallNS   int64
+	Path     string
+	Coverage map[string]int
+	Features map[string]bool
+}
+
+// parseRecords reads -dst.json's seed records (dsttest.SeedRecord),
+// skipping the summaries, and refuses a schema it doesn't know.
+func parseRecords(r io.Reader) ([]record, error) {
+	var recs []record
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	for sc.Scan() {
+		var s dsttest.SeedRecord
+		if err := json.Unmarshal(sc.Bytes(), &s); err != nil {
+			return nil, err
+		}
+		if s.Schema != dsttest.JSONSchema {
+			return nil, fmt.Errorf("-dst.json schema %d, want %d (dstbench and the kit differ in version)", s.Schema, dsttest.JSONSchema)
+		}
+		if s.Kind != "seed" {
+			continue
+		}
+		rec := record{Seed: s.Seed, Index: s.Index, WallNS: s.WallNS, Path: s.Path, Coverage: s.Coverage, Features: s.Features}
+		if s.Failure != nil {
+			rec.Failed, rec.Error = true, strings.SplitN(s.Failure.Message, "\n", 2)[0]
+		}
+		recs = append(recs, rec)
+	}
+	return recs, sc.Err()
 }
 
 // split is a cell's failures among seeds with a feature on and off.
@@ -204,15 +233,9 @@ func measure(dir string, cfg config, bugName, test, reached string, seeds int, f
 		return cell{}, err
 	}
 	defer f.Close()
-	var recs []record
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<26)
-	for sc.Scan() {
-		var r record
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
-			return cell{}, err
-		}
-		recs = append(recs, r)
+	recs, err := parseRecords(f)
+	if err != nil {
+		return cell{}, err
 	}
 	if len(recs) == 0 {
 		tail := outBuf.String()

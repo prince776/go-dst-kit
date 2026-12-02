@@ -3,6 +3,7 @@ package dsttest_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -516,6 +517,77 @@ func TestKeepGoingFlag(t *testing.T) {
 	if n := listed(); n != 3 {
 		t.Errorf("without KeepGoing, %d failing seeds listed, want the first 3", n)
 	}
+}
+
+// TestJSONHelper runs a sweep whose even seeds fail a Final check, when
+// run as a subprocess.
+func TestJSONHelper(t *testing.T) {
+	if os.Getenv("DSTTEST_HELPER") != "1" {
+		t.Skip("subprocess helper for TestJSONFlag")
+	}
+	dsttest.Run(t, dsttest.Options{Seeds: 6, FirstSeed: 10, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
+		func(h *dsttest.Harness) {
+			h.Go(func(w *dst.World) {})
+			h.Final("odd seeds", func(w *dst.World) error {
+				if h.Seed()%2 == 0 {
+					return errors.New("an even seed")
+				}
+				return nil
+			})
+		})
+}
+
+// Verifies: [json-records]
+// Fails if: -dst.json misses a seed's record or the summary, or a record
+// doesn't name its failure's kind and check, its replay command, or the
+// bundle the report printed; or "-" doesn't write to stdout.
+func TestJSONFlag(t *testing.T) {
+	sweep := func(args ...string) []byte {
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestJSONHelper$", "-dst.keepgoing", "-dst.bundle=" + t.TempDir()}, args...)...)
+		cmd.Env = append(os.Environ(), "DSTTEST_HELPER=1")
+		out, _ := cmd.CombinedOutput() // it fails, by design
+		return out
+	}
+	file := t.TempDir() + "/runs.jsonl"
+	out := sweep("-dst.json=" + file)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(where string, lines []string) {
+		if len(lines) != 7 {
+			t.Fatalf("%s: %d records, want 6 seeds and a summary:\n%s", where, len(lines), strings.Join(lines, "\n"))
+		}
+		for i, line := range lines[:6] {
+			var rec dsttest.SeedRecord
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatal(err)
+			}
+			seed := uint64(10 + i)
+			if rec.Kind != "seed" || rec.Schema != dsttest.JSONSchema || rec.Seed != seed || rec.Index != i || rec.Test != "TestJSONHelper" ||
+				!strings.Contains(rec.Replay, "-run '^TestJSONHelper$'") || !strings.Contains(rec.Replay, fmt.Sprintf("-dst.seed=%d ", seed)) {
+				t.Fatalf("%s: record %d: %s", where, i, line)
+			}
+			fails := seed%2 == 0
+			if fails != (rec.Outcome == "fail") || fails != (rec.Failure != nil) || (fails && (rec.Failure.Kind != "final" || rec.Failure.Check != "odd seeds" || !strings.Contains(rec.Failure.Message, "an even seed"))) {
+				t.Fatalf("%s: seed %d: %s", where, seed, line)
+			}
+			// The first failing seed's bundle, as the report printed it.
+			if want := seed == 10; want != (rec.Bundle != "") || (want && !bytes.Contains(out, []byte("bundle: "+rec.Bundle+" "))) {
+				t.Fatalf("%s: seed %d: bundle %q; the report:\n%s", where, seed, rec.Bundle, out)
+			}
+		}
+		var sum dsttest.SummaryRecord
+		if err := json.Unmarshal([]byte(lines[6]), &sum); err != nil {
+			t.Fatal(err)
+		}
+		if sum.Kind != "summary" || sum.Schema != dsttest.JSONSchema || sum.Runs != 6 || sum.Failures != 3 || sum.OK || sum.FirstSeed != 10 {
+			t.Fatalf("%s: summary %s", where, lines[6])
+		}
+	}
+	check("file", strings.Split(strings.TrimSpace(string(data)), "\n"))
+	out = sweep("-dst.json=-")
+	check("stdout", regexp.MustCompile(`(?m)^\{"kind":.*$`).FindAllString(string(out), -1))
 }
 
 // Verifies: [misuse-reported] (from an invariant)
