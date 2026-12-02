@@ -1,0 +1,8 @@
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			3001:106	ran=108
+guided	memberlist.fix-off:fix-random-seq	1000			3001:23	ran=26
+guided	memberlist.fix-off:fix-retry-self-inc	1000			3001:106	ran=109
+guided	memberlist.fix-off:fix-user-msg-target	1000			3001:83	ran=83
+guided	memberlist.N6-create(join flood)	200			1:-	runs=200
+guided	memberlist.N6-create(join flood)	200			1001:119	runs=119
+guided	memberlist.N6-create(join flood)	200			2001:7	runs=7
+guided	memberlist.N6-create(join flood)	200			3001:-	runs=200

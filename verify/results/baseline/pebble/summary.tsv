@@ -1,5 +1,17 @@
 baseline	pebble.TestDSTW1	297	0			first=0 excluded=3
 baseline	pebble.TestDSTW1Corrupt	297	4			first=2 excluded=3
+guided	pebble.F34	1000			4601:-	ran=1000
+guided	pebble.F34	1000			5601:-	ran=1000
+guided	pebble.F34	1000			7301:-	ran=1000
+guided	pebble.F34	1000			801:-	ran=1000
+guided	pebble.F37	1000			4601:-	ran=1000
+guided	pebble.F37	1000			5601:-	ran=1000
+guided	pebble.F37	1000			7301:-	ran=1000
+guided	pebble.F37	1000			801:-	ran=1000
+guided	pebble.F38	1000			4601:-	ran=1000
+guided	pebble.F38	1000			5601:-	ran=1000
+guided	pebble.F38	1000			7301:-	ran=1000
+guided	pebble.F38	1000			801:-	ran=1000
 plant	pebble.background-no-backoff@TestDSTW1	297	8			first=61 excluded=3
 plant	pebble.batch-iter-drops-rangedels@TestDSTW1	297	157			first=1 excluded=3
 plant	pebble.batch-refresh-skipped@TestDSTW1	297	163			first=1 excluded=3
@@ -41,6 +53,7 @@ regression	pebble.TestCatalogCheckpointMarkerErrorLeaksNoFile			on=pass off=fail
 regression	pebble.TestCatalogMarkerErrorKeepsTheDBOpenable			on=pass off=fail		
 regression	pebble.TestCatalogWriteErrorWritesNoDuplicate			on=pass off=fail		
 regression	pebble.TestCheckpointAfterFailedOpen			on=pass off=pass		
+regression	pebble.TestCheckpointAfterFailedOpen(off=empty)			on=pass off=fail		
 regression	pebble.TestCheckpointCatalogSurvivesReopens			on=pass off=fail		
 regression	pebble.TestCheckpointOfWALDirOpens			on=pass off=fail		
 regression	pebble.TestCheckpointUnderWALFailoverHoldsAPrefix			on=pass off=fail		

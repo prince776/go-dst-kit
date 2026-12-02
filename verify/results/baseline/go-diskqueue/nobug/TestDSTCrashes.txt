@@ -1,0 +1,27 @@
+--- FAIL: TestDSTCrashes (37.24s)
+    dst_test.go:272: 3000 seeds from 1: 8h19m55.156s simulated in 37.214s (806x), 34647844 steps
+    dst_test.go:272: coverage (seeds that reached it, and times summed over seeds):
+          a crash lost an unsynced create                    720 seeds ( 24.0%)      892 times
+          a crash lost an unsynced remove                     87 seeds (  2.9%)       88 times
+          a crash lost an unsynced rename                    414 seeds ( 13.8%)      479 times
+          a crash lost an unsynced truncate                    1 seeds (  0.0%)        1 times
+          a crash lost an unsynced write                    1868 seeds ( 62.3%)     3369 times
+          bad file set aside                                 713 seeds ( 23.8%)      925 times
+          clean close and reopen                            2988 seeds ( 99.6%)    81301 times
+          disk kept a directory change without an earlier one    29 seeds (  1.0%)       29 times
+          disk lost unsynced writes                         2069 seeds ( 69.0%)     4165 times
+          disk tore a write                                  658 seeds ( 21.9%)      922 times
+          disk wrote a file back out of order (holes)        942 seeds ( 31.4%)     1581 times
+          fault: a machine crashed                          1575 seeds ( 52.5%)     3226 times
+          fault: a machine lost power inside an I/O call    1498 seeds ( 49.9%)     3034 times
+          machine crashed                                   1575 seeds ( 52.5%)     3226 times
+          recovery skipped to a new write file              1990 seeds ( 66.3%)     3819 times
+          restarted after a crash                           2422 seeds ( 80.7%)     6260 times
+          write file opened                                 2999 seeds (100.0%)   159876 times
+    dst_test.go:272: seed 1332 failed: lost 506: acked and synced, never delivered (delivered 527 next)
+        faults: crash every ~2.695s (down ~237ms), partition every ~0s (for ~0s, one-way false), disk{ordered false, torn 0.79, power-loss-in-io 0.0011, holes 0.00, unordered dirs true}, net{latency 50µs+780µs, reset 0.0000}, sched{pct depth 1, horizon 618}, pause every ~0s (for ~0s), udp{loss 0.000, dup 0.000}, outage every ~0s (for ~0s), start 2030-12-31T23:59:52.321201707Z, crash latency true, loss every ~0s, kills 0.00, gray{slow links 0.00 (+0s), lossy links 0.00 (0.000), heal resets 0.00, slow machines 0.00 (stall 0s every 0s), slow disks 0.00 (x0), udp blocked 0.00, mild false, disk stalls 0.00 every ~0s up to 0s}, disk errors{full every ~0s, fsync 0.000, write 0.0000, read 0.0000, dir ops 0.0000, no space 0.0000, dir fsync 0.000, close 0.0000, eio takes 0s, enospc takes 0s}, mass restart every ~0s (share 0.00, spread 0s, down ~0s), corrupt every ~0s, GOMAXPROCS 4, NumCPU 4
+        trace: c5c47a46cd43a7f7
+        replay: go test -tags dstbugs -run '^TestDSTCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=1332 -dst.v
+FAIL
+FAIL	github.com/nsqio/go-diskqueue	38.012s
+FAIL

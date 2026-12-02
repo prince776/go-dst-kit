@@ -1,0 +1,36 @@
+guided	raft.fix-off:bootstrap-log-first	1000			1:510	ran=510 path=263 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			13001:681	ran=681 path=13334 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			5001:-	ran=1000
+guided	raft.fix-off:bootstrap-log-first	1000			9001:421	ran=421 path=9231 kind=the cluster recovers
+guided	raft.fix-off:candidate-check-unless-ahead	1000			1:721	ran=721 path=369 kind=the cluster recovers
+guided	raft.fix-off:candidate-check-unless-ahead	1000			13001:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			5001:-	ran=1000
+guided	raft.fix-off:candidate-check-unless-ahead	1000			9001:-	ran=1000
+guided	raft.fix-off:config-only-if-stored	1000			1:28	ran=32 path=28 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			13001:270	ran=288 path=13050/@10225:8577072888353718841!/@17322:7195881373605862950! kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			5001:34	ran=61 path=5033 kind=the members agree on the configuration
+guided	raft.fix-off:config-only-if-stored	1000			9001:160	ran=160 path=9099 kind=the members agree on the configuration
+guided	raft.fix-off:snapshot-boundary-fix	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-boundary-fix	1000			13001:361	ran=367 path=13131/@2571:5289999488145923370 kind=every member catches up
+guided	raft.fix-off:snapshot-boundary-fix	1000			5001:688	ran=704 path=5106/@34151:116802276304202543! kind=every member catches up
+guided	raft.fix-off:snapshot-boundary-fix	1000			9001:749	ran=750 path=9069/@36042:8645919836131161666!/@66989:5419108379422730835!/@70157:9084689280818194665! kind=every member catches up
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			13001:101	ran=106 path=13031/@45270:1112409515158233547! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			5001:78	ran=86 path=5041/@53923:126665481415595306 kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			13001:920	ran=925 path=13117/@11749:1331580955074701046/@21234:7356814251177697266! kind=every member catches up
+guided	raft.fix-off:snapshot-index-only-advances	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			13001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			9001:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			1:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			13001:393	ran=402 path=13116/@4452:5706722601124431471 kind=the cluster recovers
+guided	raft.fix-off:transfer-send-stoppable	1000			5001:122	ran=128 path=5073 kind=the cluster recovers
+guided	raft.fix-off:transfer-send-stoppable	1000			9001:924	ran=926 path=9483 kind=the cluster recovers
+guided	raft.fix-off:truncate-sets-last-log	1000			1:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			13001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:963	ran=967 path=9504 kind=other: goroutine nN/raft.(*raftState).goFunc.funcN#N panicked: log not found

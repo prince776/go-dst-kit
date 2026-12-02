@@ -1,6 +1,7 @@
 regression	pebble.TestOpenAfterFailedManifestSyncLosesNothing			on=pass off=fail		
 regression	pebble.TestIngestAndExciseIsAtomicToReaders			on=pass off=fail		
 regression	pebble.TestCheckpointAfterFailedOpen			on=pass off=pass		
+regression	pebble.TestCheckpointAfterFailedOpen(off=empty)			on=pass off=fail		
 regression	pebble.TestExciseKeepsReferencedValueSizeBelowValueSize			on=pass off=fail		
 regression	pebble.TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize			on=fail off=fail		
 regression	pebble.TestFailedFlushLeaksNoFile			on=pass off=fail		

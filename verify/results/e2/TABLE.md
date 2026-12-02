@@ -8,7 +8,7 @@
 | 6 | raft | 6.13 heartbeat-on-main-thread | a | a 36/999 | a 35/999 | caught |
 | 7 | raft | 6.14 transfer-send-stoppable | a | a 0/999 | a 1/999 | caught |
 | 8 | raft | 6.16 pipeline-close-on-abort | a | a 37/999 | a 34/999 | caught |
-| 9 | raft | 6.17 snapshot-install-rule7 | a | a 0/999 | a 0/999 | step 4 pending (plain 0 on both) |
+| 9 | raft | 6.17 snapshot-install-rule7 | ag | a 0/999; g 0/4 roots | a 0/999; g 0/4 roots | not caught on either kit (no regression) |
 | 10 | raft | 6.18 config-only-if-stored | a | a 5/999 | a 6/999 | caught |
 | 11 | raft | 6.19 snapshot-dir-synced | a | a 44/999 | a 37/999 | caught |
 | 12 | raft | 6.20 truncate-sets-last-log | ab | a 0/999; b pass | a 0/999; b pass | caught |
@@ -23,7 +23,7 @@
 | 21 | rosedb | 12.6 TestBytesPerSync | b | b pass | b pass | caught |
 | 22 | rosedb | 12.7 TestUnfinishedMergeHint | b | b pass | b pass | caught |
 | 23 | rosedb | 12.8 merge-dir-remove-safe | c | sig[crashes] 0/1000; sig[kills] 0/1000 | sig[crashes] 0/1000; sig[kills] 0/1000 | not reproducible here (signature 0 in 2000 seeds on either kit) |
-| 24 | rosedb | 12.11 merge-install-idempotent | c | sig[crashes] 80/1000; sig[kills] 86/1000 | sig[crashes] 64/1000; sig[kills] 72/1000 | caught-less? (each mix p≥0.097; both mixes 166→136/2000, p=0.041) |
+| 24 | rosedb | 12.11 merge-install-idempotent | c | sig[crashes] 80/1000; sig[kills] 86/1000 | sig[crashes] 64/1000; sig[kills] 72/1000 | caught, point estimate lower in every split (seeds 1-1000 on e275934: 166→136/2000, p=0.041; fresh seeds 1001-3000 on af149be: 351→328/4000, p=0.19; pooled 517→464/6000, p=0.042) |
 | 25 | rosedb | 12.9 Merge(true) reload failure serves a broken index | e | e 13/300 | e 9/300 | caught |
 | 26 | rosedb | 12.10 WAL appends on after a failed fsync | e | e 12/300 | e 16/300 | caught |
 | 27 | rosedb | 13.1 key buffer aliasing | b | b pass | b pass | caught |
@@ -44,7 +44,7 @@
 | 42 | LLM-Tor | 7 (open protocol decision) | d | no fix; open protocol decision | - | not reproducible |
 | 43 | LLM-Tor | 8 (found by reading) | d | found by reading; open | - | not reproducible |
 | 44 | LLM-Tor | 9 provider-error-saved | a | a 133/300; a 69/300 | a 135/300; a 57/300 | caught |
-| 45 | LLM-Tor | 10 moderation-chunks-cut | a | a 0/300 | a 0/300 | step 4 pending (plain 0 on both) |
+| 45 | LLM-Tor | 10 moderation-chunks-cut | ag | a 0/300; g 2/3 roots (85, 422) | a 0/300; g 1/3 roots (85) | caught (guided 2/3 vs 1/3, p=0.5) |
 | 46 | memberlist | S1 fix-node-state | ab | a 173/198; b pass | a 176/198; b pass | caught |
 | 47 | memberlist | S2/S3 fix-retry-self-inc | ab | a 0/198; b pass | a 0/198; b pass | caught |
 | 48 | memberlist | S4 fix-random-seq | ab | a 2/198; b pass | a 0/198; b pass | caught (fresh seeds 201-1200: 3/1000 vs 3/1000, p=0.66) |
@@ -100,3 +100,30 @@
 | 98 | pebble | F37 TestCatalogMarkerErrorKeepsTheDBOpenable | b | b on=pass off=fail | b on=pass off=fail | caught |
 | 99 | pebble | F38 TestCatalogCheckpointMarkerErrorLeaksNoFile | b | b on=pass off=fail | b on=pass off=fail | caught |
 | 100 | yamux | 1 reset-is-not-eof | bc | c 6/100; b pass | c 5/100; b pass | caught |
+
+## Step 4: guided runs-to-find (first failing run per root, cap 1000; N6-create cap 200)
+
+| cell | old (ae764e5) | new (e275934) |
+|---|---|---|
+| raft 6.1 candidate-check-unless-ahead | -, -, -, 145 | 721, -, -, - |
+| raft 6.2 bootstrap-log-first | 632, 95, -, 106 | 510, -, 421, 681 |
+| raft 6.11 snapshot-boundary-fix | -, -, 151, 196 | -, 688, 749, 361 |
+| raft 6.12 snapshot-fallback-needs-log | 768, 601, -, 609 | -, 78, -, 101 |
+| raft 6.14 transfer-send-stoppable | -, -, 401, 245 | -, 122, 924, 393 |
+| raft 6.17 snapshot-install-rule7 | -, -, -, - | -, -, -, - |
+| raft 6.18 config-only-if-stored | 272, 147, 161, 307 | 28, 34, 160, 270 |
+| raft 6.20 truncate-sets-last-log | -, -, 803, - | -, -, 963, - |
+| raft 6.21 removed-voter-campaigns | -, -, -, - | -, -, -, - |
+| raft 6.22 snapshot-read-error-fails | -, -, -, - | -, -, -, - |
+| raft 6.23 snapshot-index-only-advances | -, -, -, - | -, -, -, 920 |
+| memberlist S2/S3 fix-retry-self-inc | 341, 65, 431, 106 | 26, 258, 665 (rerun after pkill), 106 |
+| memberlist S4 fix-random-seq | 140, 169, 884, 23 | 909, 328, 91, 45 |
+| memberlist N4 fix-user-msg-target | 93, 17, 144, 83 | 26, 111, 193, 19 |
+| memberlist N6 fix-meta-fits-packet | 920, 119, 676, 106 | -, 100, 193, 106 |
+| memberlist N6-create (join flood, cap 200) | -, 119, 7, - | -, 54, 28, 123 |
+| LLM-Tor 10 moderation-chunks-cut | -, 85, 422 | -, 85, - |
+| LLM-Tor token-spent-after-answer | 79, 19, 97 | 5, 44, 62 |
+| memberlist #312 mechanism | 1: -, 501: 202, 1001: go test 30m timeout, 1501: stopped by disk guard | not run (disk guard) |
+
+Roots: raft 1/5001/9001/13001; memberlist 1/1001/2001/3001; LLM-Tor 1/100001/200001.
+Found roots over the 18 cells run on both kits (70 roots each, excluding #312): old 39, new 40.

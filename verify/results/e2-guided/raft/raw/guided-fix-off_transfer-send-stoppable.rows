@@ -1,0 +1,4 @@
+guided	raft.fix-off:transfer-send-stoppable	1000			1:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			5001:122	ran=128 path=5073 kind=the cluster recovers
+guided	raft.fix-off:transfer-send-stoppable	1000			9001:924	ran=926 path=9483 kind=the cluster recovers
+guided	raft.fix-off:transfer-send-stoppable	1000			13001:393	ran=402 path=13116/@4452:5706722601124431471 kind=the cluster recovers

@@ -1,0 +1,9 @@
+guided	raft.fix-off:bootstrap-log-first	1000			13001:106	ran=106 path=13064 kind=the cluster recovers
+guided	raft.fix-off:candidate-check-unless-ahead	1000			13001:145	ran=147 path=13024/@14591:6909150970108413427! kind=the cluster recovers
+guided	raft.fix-off:config-only-if-stored	1000			13001:307	ran=309 path=13155 kind=the members agree on the configuration
+guided	raft.fix-off:snapshot-boundary-fix	1000			13001:196	ran=218 path=13004/@30841:4952021364249178272!/@36246:186266724193572335/@37755:679881570633656748!/@42503:6551636784566274925! kind=every member catches up
+guided	raft.fix-off:snapshot-fallback-needs-log	1000			13001:609	ran=617 path=13124/@43845:1466304949763562945/@52252:6105734084369236252! kind=other: goroutine nN/nN.main#N panicked: log not found
+guided	raft.fix-off:snapshot-index-only-advances	1000			13001:-	ran=1000
+guided	raft.fix-off:snapshot-install-rule7	1000			13001:-	ran=1000
+guided	raft.fix-off:transfer-send-stoppable	1000			13001:245	ran=256 path=13093/@28395:4456230334097396697! kind=the cluster recovers
+guided	raft.fix-off:truncate-sets-last-log	1000			13001:-	ran=1000

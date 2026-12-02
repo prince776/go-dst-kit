@@ -1,0 +1,4 @@
+guided	raft.fix-off:snapshot-boundary-fix	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-boundary-fix	1000			5001:688	ran=704 path=5106/@34151:116802276304202543! kind=every member catches up
+guided	raft.fix-off:snapshot-boundary-fix	1000			9001:749	ran=750 path=9069/@36042:8645919836131161666!/@66989:5419108379422730835!/@70157:9084689280818194665! kind=every member catches up
+guided	raft.fix-off:snapshot-boundary-fix	1000			13001:361	ran=367 path=13131/@2571:5289999488145923370 kind=every member catches up

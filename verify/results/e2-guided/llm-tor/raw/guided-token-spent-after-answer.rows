@@ -1,0 +1,3 @@
+guided	llmtor.token-spent-after-answer	1000			1:5	ran=5
+guided	llmtor.token-spent-after-answer	1000			100001:44	ran=44
+guided	llmtor.token-spent-after-answer	1000			200001:62	ran=62

@@ -1,0 +1,4 @@
+guided	raft.fix-off:bootstrap-log-first	1000			1:510	ran=510 path=263 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			5001:-	ran=1000
+guided	raft.fix-off:bootstrap-log-first	1000			9001:421	ran=421 path=9231 kind=the cluster recovers
+guided	raft.fix-off:bootstrap-log-first	1000			13001:681	ran=681 path=13334 kind=the cluster recovers

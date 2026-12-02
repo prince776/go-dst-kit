@@ -1,0 +1,4 @@
+guided	raft.fix-off:snapshot-index-only-advances	1000			1:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			5001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			9001:-	ran=1000
+guided	raft.fix-off:snapshot-index-only-advances	1000			13001:920	ran=925 path=13117/@11749:1331580955074701046/@21234:7356814251177697266! kind=every member catches up

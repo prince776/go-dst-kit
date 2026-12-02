@@ -1,0 +1,6 @@
+guided	llmtor.moderation-chunks-cut	1000			1:-	ran=1000
+guided	llmtor.moderation-chunks-cut	1000			100001:85	ran=85
+guided	llmtor.moderation-chunks-cut	1000			200001:-	ran=1000
+guided	llmtor.token-spent-after-answer	1000			1:5	ran=5
+guided	llmtor.token-spent-after-answer	1000			100001:44	ran=44
+guided	llmtor.token-spent-after-answer	1000			200001:62	ran=62

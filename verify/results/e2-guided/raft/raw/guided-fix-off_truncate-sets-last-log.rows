@@ -1,0 +1,4 @@
+guided	raft.fix-off:truncate-sets-last-log	1000			1:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			5001:-	ran=1000
+guided	raft.fix-off:truncate-sets-last-log	1000			9001:963	ran=967 path=9504 kind=other: goroutine nN/raft.(*raftState).goFunc.funcN#N panicked: log not found
+guided	raft.fix-off:truncate-sets-last-log	1000			13001:-	ran=1000

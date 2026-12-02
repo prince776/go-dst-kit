@@ -1,0 +1,4 @@
+guided	memberlist.fix-off:fix-random-seq	1000			1:909	ran=910
+guided	memberlist.fix-off:fix-random-seq	1000			1001:328	ran=330
+guided	memberlist.fix-off:fix-random-seq	1000			2001:91	ran=91
+guided	memberlist.fix-off:fix-random-seq	1000			3001:45	ran=45

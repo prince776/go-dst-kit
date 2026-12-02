@@ -161,13 +161,13 @@ add("memberlist", "N2", "incarnations not persisted (counted)", B("memberlist.Te
 add("memberlist", "N3", "GossipToTheDeadTime doc gap", D("doc gap, no check"))
 add("memberlist", "N4", "fix-user-msg-target", A(m("fix-user-msg-target")), B("memberlist.TestUserMessageToReusedAddress"), G(m("fix-user-msg-target")))
 add("memberlist", "N5", "fix-fallback-deadline", B("memberlist.TestFallbackDialWithoutTimeout"))
-add("memberlist", "N6", "fix-meta-fits-packet", A(m("fix-meta-fits-packet")), B("memberlist.TestUpdateNodeMetaTooLargeForPacket"), B("memberlist.TestCreateAgainAfterMetaRefused"), B("memberlist.TestN6CreatePath"), G(m("fix-meta-fits-packet")), G("memberlist.N6-join-flood"))
+add("memberlist", "N6", "fix-meta-fits-packet", A(m("fix-meta-fits-packet")), B("memberlist.TestUpdateNodeMetaTooLargeForPacket"), B("memberlist.TestCreateAgainAfterMetaRefused"), B("memberlist.TestN6CreatePath"), G(m("fix-meta-fits-packet")), G("memberlist.N6-create(join flood)"))
 add("memberlist", "N7", "fix-join-in-flight", A(m("fix-join-in-flight")), B("memberlist.TestJoinInFlightAfterShutdown"))
 add("memberlist", "#132", "fix-merge-refusal", A(m("fix-merge-refusal")))
 add("memberlist", "#149", "fix-fallback-deadline (C17)", A(m("fix-fallback-deadline")), B("memberlist.TestFallbackAfterLongProbeTimeout"))
 add("memberlist", "#217", "fix-join-after-leave", A(m("fix-join-after-leave")))
 add("memberlist", "#312", "push-pull revives a gone node", B("memberlist.TestC19ChainedRevivalOneCycle"),
-    A("memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it"), G("memberlist.#312"))
+    A("memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it"), G("memberlist.#312-mechanism"))
 
 PT = {4: ["TestOpenAfterFailedManifestSyncLosesNothing"], 5: ["TestIngestAndExciseIsAtomicToReaders"],
       6: ["TestCheckpointAfterFailedOpen(off=empty)"], 8: ["TestExciseKeepsReferencedValueSizeBelowValueSize", "TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize"],
@@ -288,7 +288,7 @@ def combine(v):
         return "missing"
     return "not caught on either kit"
 
-out = ["| # | adopter | finding | how | old (ae764e5) | new (5fa7b68) | verdict |", "|---|---|---|---|---|---|---|"]
+out = ["| # | adopter | finding | how | old (ae764e5) | new (e275934) | verdict |", "|---|---|---|---|---|---|---|"]
 issues = []
 for i, (a, fid, what, ms) in enumerate(ROWS, 1):
     o, n, v, notes = judge(ms)

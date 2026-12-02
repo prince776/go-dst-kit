@@ -1,4 +1,16 @@
 baseline	memberlist.none	200	0			first=0
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			1:920	ran=928
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			1001:119	ran=121
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			2001:676	ran=678
+guided	memberlist.fix-off:fix-random-seq	1000			1:140	ran=141
+guided	memberlist.fix-off:fix-random-seq	1000			1001:169	ran=171
+guided	memberlist.fix-off:fix-random-seq	1000			2001:884	ran=884
+guided	memberlist.fix-off:fix-retry-self-inc	1000			1:341	ran=346
+guided	memberlist.fix-off:fix-retry-self-inc	1000			1001:65	ran=69
+guided	memberlist.fix-off:fix-retry-self-inc	1000			2001:431	ran=435
+guided	memberlist.fix-off:fix-user-msg-target	1000			1:93	ran=93
+guided	memberlist.fix-off:fix-user-msg-target	1000			1001:17	ran=17
+guided	memberlist.fix-off:fix-user-msg-target	1000			2001:144	ran=145
 plant	memberlist.ack-any-seq	200	74			first=3
 plant	memberlist.alive-delegate-ignored	200	31			first=11
 plant	memberlist.alive-equal-inc	200	164			first=1

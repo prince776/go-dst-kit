@@ -1,0 +1,4 @@
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			1:-	ran=1000
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			1001:100	ran=128
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			2001:193	ran=222
+guided	memberlist.fix-off:fix-meta-fits-packet	1000			3001:106	ran=106

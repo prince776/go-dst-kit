@@ -1,0 +1,38 @@
+--- FAIL: TestDSTConcurrentCrashes (36.45s)
+    dst_concurrent_test.go:312: 3000 seeds from 1: 8h20m0s simulated in 36.426s (824x), 53535894 steps
+    dst_concurrent_test.go:312: coverage (seeds that reached it, and times summed over seeds):
+          Depth() wrong once drained after a crash             1 seeds (  0.0%)        1 times
+          a crash lost an unsynced create                    813 seeds ( 27.1%)     1057 times
+          a crash lost an unsynced remove                     83 seeds (  2.8%)       84 times
+          a crash lost an unsynced rename                    525 seeds ( 17.5%)      586 times
+          a crash lost an unsynced truncate                    1 seeds (  0.0%)        1 times
+          a crash lost an unsynced write                    1936 seeds ( 64.5%)     3720 times
+          bad file set aside                                 832 seeds ( 27.7%)     1111 times
+          clean close and reopen                            2889 seeds ( 96.3%)    49277 times
+          disk kept a directory change without an earlier one    34 seeds (  1.1%)       36 times
+          disk lost unsynced writes                         2155 seeds ( 71.8%)     4688 times
+          disk tore a write                                  713 seeds ( 23.8%)     1039 times
+          disk wrote a file back out of order (holes)        948 seeds ( 31.6%)     1655 times
+          fault: a machine crashed                          1538 seeds ( 51.3%)     3120 times
+          fault: a machine lost power inside an I/O call    1658 seeds ( 55.3%)     3937 times
+          machine crashed                                   1538 seeds ( 51.3%)     3120 times
+          restarted after a crash                           2468 seeds ( 82.3%)     7057 times
+    dst_concurrent_test.go:312: seed 802 failed: final check "every surviving message was delivered" failed: never delivered 1 acked, surviving messages (first 0/329)
+        faults: crash every ~0s (down ~587ms), partition every ~0s (for ~0s, one-way false), disk{ordered true, torn 0.67, power-loss-in-io 0.0017, holes 0.34, unordered dirs false}, net{latency 50µs+1.124ms, reset 0.0000}, sched{pct depth 3, horizon 42569}, pause every ~0s (for ~0s), udp{loss 0.000, dup 0.000}, outage every ~0s (for ~0s), start 2030-10-05T04:51:41.50187802Z, crash latency true, loss every ~0s, kills 0.00, gray{slow links 0.00 (+0s), lossy links 0.00 (0.000), heal resets 0.00, slow machines 0.00 (stall 0s every 0s), slow disks 0.00 (x0), udp blocked 0.00, mild false, disk stalls 0.00 every ~0s up to 0s}, disk errors{full every ~0s, fsync 0.000, write 0.0000, read 0.0000, dir ops 0.0000, no space 0.0000, dir fsync 0.000, close 0.0000, eio takes 0s, enospc takes 0s}, mass restart every ~0s (share 0.00, spread 0s, down ~0s), corrupt every ~0s, GOMAXPROCS 1, NumCPU 2
+        features: bursty-producers off, frequent-reopens on, lagging-consumers off
+        trace: dc64fe42de04fba0
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=802 -dst.v
+    dst_concurrent_test.go:312: seed 1582 failed: final check "every surviving message was delivered" failed: never delivered 1 acked, surviving messages (first 1/311)
+        faults: crash every ~3.325s (down ~150ms), partition every ~0s (for ~0s, one-way false), disk{ordered false, torn 0.00, power-loss-in-io 0.0018, holes 0.53, unordered dirs false}, net{latency 50µs+456µs, reset 0.0000}, sched{uniform}, pause every ~0s (for ~0s), udp{loss 0.000, dup 0.000}, outage every ~0s (for ~0s), start 2030-04-03T23:59:50.000810102Z, crash latency true, loss every ~0s, kills 0.00, gray{slow links 0.00 (+0s), lossy links 0.00 (0.000), heal resets 0.00, slow machines 0.00 (stall 0s every 0s), slow disks 0.00 (x0), udp blocked 0.00, mild false, disk stalls 0.00 every ~0s up to 0s}, disk errors{full every ~0s, fsync 0.000, write 0.0000, read 0.0000, dir ops 0.0000, no space 0.0000, dir fsync 0.000, close 0.0000, eio takes 0s, enospc takes 0s}, mass restart every ~0s (share 0.00, spread 0s, down ~0s), corrupt every ~0s, GOMAXPROCS 4, NumCPU 4
+        features: bursty-producers off, frequent-reopens off, lagging-consumers off
+        trace: 7be0259eae854c4c
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=1582 -dst.v
+    dst_concurrent_test.go:312: seed 1621 failed: final check "every surviving message was delivered" failed: never delivered 1 acked, surviving messages (first 1/434)
+        faults: crash every ~0s (down ~241ms), partition every ~0s (for ~0s, one-way false), disk{ordered true, torn 0.11, power-loss-in-io 0.0013, holes 0.00, unordered dirs false}, net{latency 50µs+1.695ms, reset 0.0000}, sched{uniform}, pause every ~0s (for ~0s), udp{loss 0.000, dup 0.000}, outage every ~0s (for ~0s), start 2030-08-28T00:13:31.905188286Z, crash latency true, loss every ~0s, kills 0.00, gray{slow links 0.00 (+0s), lossy links 0.00 (0.000), heal resets 0.00, slow machines 0.00 (stall 0s every 0s), slow disks 0.00 (x0), udp blocked 0.00, mild false, disk stalls 0.00 every ~0s up to 0s}, disk errors{full every ~0s, fsync 0.000, write 0.0000, read 0.0000, dir ops 0.0000, no space 0.0000, dir fsync 0.000, close 0.0000, eio takes 0s, enospc takes 0s}, mass restart every ~0s (share 0.00, spread 0s, down ~0s), corrupt every ~0s, GOMAXPROCS 4, NumCPU 4
+        features: bursty-producers on, frequent-reopens on, lagging-consumers off
+        trace: ec412c24d48f26c3
+        replay: go test -tags dstbugs -run '^TestDSTConcurrentCrashes$' -v github.com/nsqio/go-diskqueue -dst.seed=1621 -dst.v
+    dst_concurrent_test.go:312: ... and more failing seeds (use KeepGoing to list them all)
+FAIL
+FAIL	github.com/nsqio/go-diskqueue	36.943s
+FAIL
