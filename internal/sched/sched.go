@@ -37,6 +37,11 @@
 //     callback) fails the run and returns, a no-op: the goroutine goes on
 //     (a later finalizer runs; a C thread's callback doesn't kill the
 //     process). The kit never ends a goroutine with runtime.Goexit.
+//   - [foreign-reads-fail] So does a read of the run's state from one (a
+//     World's clock or randomness, a channel's length, a host's or a
+//     process's Dead or Paused): it gets a harmless value (the run's
+//     start, 0, false; a draw of no stream, which leaves the run's
+//     streams as they were) and goes on.
 //   - [nothing-leaks] No goroutine of a run runs again once Run and
 //     Shutdown return, and none is woken to end: one that hadn't returned
 //     (blocked, crashed or killed, never started) stays parked for good,
@@ -834,11 +839,36 @@ func (s *Scheduler) pick() *Task {
 
 // Rand returns a generator for one named consumer, derived from the seed
 // and the label only. Adding a consumer never changes another's stream.
-func (s *Scheduler) Rand(label string) *rand.Rand {
+func (s *Scheduler) Rand(label string) *rand.Rand { return rand.New(s.stream(label)) }
+
+func (s *Scheduler) stream(label string) *rand.PCG {
 	k := labelKey(label)
 	st := &stream{key: k, pcg: rand.NewPCG(s.curSeed^k, s.curSeed*0x9e3779b97f4a7c15+k)}
 	s.streams = append(s.streams, st)
-	return rand.New(st.pcg)
+	return st.pcg
+}
+
+// OwnedRand is Rand for code the run's tasks call (a World's Rand): a
+// draw, or a new stream, from a goroutine that may not read the run's
+// state fails the run (Owns) and gets a value of no stream, which leaves
+// every stream as it was ([foreign-reads-fail]).
+func (s *Scheduler) OwnedRand(label string) *rand.Rand {
+	if !s.Owns() {
+		return rand.New(ownedSource{s, rand.NewPCG(0, 0)}) // none of the run's
+	}
+	return rand.New(ownedSource{s, s.stream(label)})
+}
+
+type ownedSource struct {
+	s   *Scheduler
+	pcg *rand.PCG
+}
+
+func (o ownedSource) Uint64() uint64 {
+	if !o.s.Reads() {
+		return rand.Uint64() // not a stream's: the run's draws stay as they were
+	}
+	return o.pcg.Uint64()
 }
 
 // Local is the run's value for key, made by mk on first use: state a
@@ -1232,8 +1262,9 @@ func (s *Scheduler) stranger() {
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
 }
 
-// Owns reports whether the calling goroutine may change the run's state
-// directly (At, Spawn, a timer's Stop), without Current: the task
+// Owns reports whether the calling goroutine may change or read the
+// run's state directly (At, Spawn, a timer's Stop; a clock, a stream, a
+// channel's length), without Current: the task
 // holding the baton, the loop (a callback), or, while the run isn't
 // running (setup before Run, the test after it), a goroutine of no other
 // run. For any other caller it reports the misuse (stranger) and returns
@@ -1255,6 +1286,16 @@ func (s *Scheduler) Owns() bool {
 	}
 	s.stranger()
 	return false
+}
+
+// Reads is Owns for a read of the run's state (a clock, a stream, a
+// channel's length), with its common case, the task holding the baton
+// in a live run, first ([foreign-reads-fail]).
+func (s *Scheduler) Reads() bool {
+	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
+		return true
+	}
+	return s.Owns()
 }
 
 // handOff gives the baton back to the loop (unless the run was aborted).

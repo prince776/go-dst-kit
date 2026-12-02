@@ -171,7 +171,7 @@ func newWorld(sp worldhook.Spec) *World {
 	w := &World{s: sp.Sched, m: sp.Machine, epoch: sp.Epoch, procs: max(sp.Procs, 1), osNet: sp.OSNet, process: sp.Process}
 	w.cpus = max(sp.CPUs, w.procs)
 	if w.s != nil {
-		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.Rand)
+		w.rnd = newSimRand("machine/"+w.m.Name+"/rand", w.s.OwnedRand)
 	} else {
 		w.rnd = realRand{}
 	}
@@ -371,6 +371,13 @@ func (w *World) Now() time.Time {
 	if w.s == nil {
 		return time.Now()
 	}
+	if !w.s.Reads() { // a foreign goroutine: the run fails ([foreign-reads-fail])
+		return w.epoch
+	}
+	return w.simNow()
+}
+
+func (w *World) simNow() time.Time {
 	if e := w.m.Era(); e.Loc != nil {
 		return w.epoch.Add(w.m.LocalNow() + e.Steps).In(e.Loc)
 	}
@@ -386,7 +393,10 @@ func (w *World) Since(t time.Time) time.Duration {
 	if w.s == nil {
 		return time.Since(t)
 	}
-	return sched.SatSub(w.Now().Sub(t), w.m.Era().Steps-w.m.StepsOf(t.Location()))
+	if !w.s.Reads() {
+		return 0
+	}
+	return sched.SatSub(w.simNow().Sub(t), w.m.Era().Steps-w.m.StepsOf(t.Location()))
 }
 
 // Until is time.Until, monotonic as Since is.
@@ -394,7 +404,10 @@ func (w *World) Until(t time.Time) time.Duration {
 	if w.s == nil {
 		return time.Until(t)
 	}
-	return sched.SatSub(t.Sub(w.Now()), w.m.StepsOf(t.Location())-w.m.Era().Steps)
+	if !w.s.Reads() {
+		return 0
+	}
+	return sched.SatSub(t.Sub(w.simNow()), w.m.StepsOf(t.Location())-w.m.Era().Steps)
 }
 
 // local is the machine's local clock reading a wall time of it stands for:

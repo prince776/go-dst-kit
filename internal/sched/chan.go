@@ -66,7 +66,12 @@ func NewChan[T any](s *Scheduler, size int) *Chan[T] {
 func (c *Chan[T]) String() string { return fmt.Sprintf("chan#%d", c.id) }
 
 // Len and Cap are len(c) and cap(c).
-func (c *Chan[T]) Len() int { return len(c.buf) }
+func (c *Chan[T]) Len() int {
+	if !c.s.Reads() { // a foreign goroutine ([foreign-reads-fail])
+		return 0
+	}
+	return len(c.buf)
+}
 func (c *Chan[T]) Cap() int { return c.size }
 
 func (c *Chan[T]) hasAlive(q *[]*Waiter[T]) bool {
