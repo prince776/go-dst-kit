@@ -1,0 +1,10 @@
+cell	ran	failed	first	caught_by	nondeterministic	wall	never_reached
+none	200	1	26	C19=1	0	2m56s	
+pushpull-skips-new	200	85	8	C19=3; C5=82	0	41s	
+late-silent-suspicion	200	71	5	C19=71	0	3m49s	
+suspicion-early	200	139	1	C19=1; C7=138	0	36s	
+pushpull-no-userstate	200	52	3	C11=51; C19=1	0	3m15s	
+ack-any-seq	200	63	4	C15=63	0	1m8s	
+fallback-never	200	145	1	C25=145	0	1m10s	
+fix-off:fix-node-state	200	178	1	C19=1; C21=177	0	12s	
+fix-off:fix-retry-self-inc	200	1	26	C19=1	0	2m11s	push-pull handlers at one node reached 16

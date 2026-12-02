@@ -1,0 +1,243 @@
+MISSING     examples baseline blobfs.TestVerifyPlant
+MISSING     examples baseline dedupe.TestVerifyPlant
+MISSING     examples baseline gcounter.TestVerifyPlant
+MISSING     examples baseline heartbeat.TestVerifyPlant
+MISSING     examples baseline lease.TestVerifyPlant
+MISSING     examples baseline objstore.TestVerifyPlant
+MISSING     examples baseline twophase.TestVerifyPlant
+MISSING     examples baseline wal.TestVerifyPlant
+MISSING     examples baseline workerpool.TestVerifyPlant
+MISSING     examples guided examples.blobfs.SwallowUploadError(TestMarksSteer)
+MISSING     examples guided examples.lease.ClockFromReply
+MISSING     examples guided examples.lease.NoDriftMargin
+MISSING     examples guided examples.twophase.SendBeforeLog
+MISSING     examples plant blobfs.SwallowUploadError@TestVerifyPlant
+MISSING     examples plant dedupe.InMemorySeen@TestVerifyPlant
+MISSING     examples plant dedupe.SeparateSeenFile@TestVerifyPlant
+MISSING     examples plant gcounter.MergeSum@TestVerifyPlant
+MISSING     examples plant gcounter.NoFsyncBeforeRename@TestVerifyPlant
+MISSING     examples plant heartbeat.LearnsMembers@TestVerifyPlant
+MISSING     examples plant heartbeat.NoIncarnation@TestVerifyPlant
+MISSING     examples plant heartbeat.NoSeq@TestVerifyPlant
+MISSING     examples plant lease.AbsoluteExpiry@TestVerifyPlant
+MISSING     examples plant lease.ClockFromReply@TestVerifyPlant
+MISSING     examples plant lease.NoDriftMargin@TestVerifyPlant
+MISSING     examples plant lease.NoFencing@TestVerifyPlant
+MISSING     examples plant lease.NoStepDown@TestVerifyPlant
+MISSING     examples plant lease.ServerForgets@TestVerifyPlant
+MISSING     examples plant objstore.BlindRetry@TestVerifyPlant
+MISSING     examples plant objstore.NoConditional@TestVerifyPlant
+MISSING     examples plant objstore.TimeoutAsFailure@TestVerifyPlant
+MISSING     examples plant twophase.DecideAlone@TestVerifyPlant
+MISSING     examples plant twophase.NoPrepareLog@TestVerifyPlant
+MISSING     examples plant twophase.SendBeforeLog@TestVerifyPlant
+MISSING     examples plant wal.ChecksumDataOnly@TestVerifyPlant
+MISSING     examples plant wal.NoDirSync@TestVerifyPlant
+MISSING     examples plant wal.NoFsync@TestVerifyPlant
+MISSING     examples plant wal.NoRepairAfterError@TestVerifyPlant
+MISSING     examples plant wal.NoTruncateTornTail@TestVerifyPlant
+MISSING     examples plant workerpool.AddInWorker@TestVerifyPlant
+MISSING     examples plant workerpool.CloseEarly@TestVerifyPlant
+MISSING     examples plant workerpool.ReturnOnError@TestVerifyPlant
+MISSING     examples regression examples.TestAmbiguityBugsNeedFaultPoints
+MISSING     examples regression examples.TestClockBugsNeedSkew
+MISSING     examples regression examples.TestExactlyOnce
+MISSING     examples regression examples.TestFSContract
+MISSING     examples regression examples.TestGCounter
+MISSING     examples regression examples.TestHeartbeat
+MISSING     examples regression examples.TestHonoursFaults
+MISSING     examples regression examples.TestLease
+MISSING     examples regression examples.TestMap
+MISSING     examples regression examples.TestMarksSteer
+MISSING     examples regression examples.TestObjstore
+MISSING     examples regression examples.TestPlantedBugs
+MISSING     examples regression examples.TestReal
+MISSING     examples regression examples.TestRealFilesystem
+MISSING     examples regression examples.TestSyncedSurvives
+MISSING     examples regression examples.TestTwoPhase
+MISSING     examples regression examples.TestWAL
+MISSING     examples regression examples.TestWALDiskErrors
+REGRESSION  go-diskqueue diskqueue.TestDSTConcurrentCrashes: pass -> fail
+REGRESSION  go-diskqueue diskqueue.TestDSTCrashes: pass -> fail
+MISSING     llm-tor guided llmtor.moderation-chunks-cut
+MISSING     llm-tor guided llmtor.token-spent-after-answer
+MISSING     llm-tor regression llmtor.TestDSTCrashes
+MISSING     llm-tor regression llmtor.TestDSTCrashesMidRequest
+MISSING     llm-tor regression llmtor.TestDSTEverything
+MISSING     llm-tor regression llmtor.TestDSTFixedWorkload
+MISSING     llm-tor regression llmtor.TestDSTNoFaults
+MISSING     llm-tor regression llmtor.TestDSTRedelivery
+MISSING     llm-tor regression llmtor.TestDSTServiceFaults
+MISSING     llm-tor regression llmtor.TestIssuanceRetryAfterRestart
+MISSING     llm-tor regression llmtor.TestLaw_IssuanceRecordNamesNoUser
+MISSING     llm-tor regression llmtor.TestLaw_IssuanceSpendsOne
+MISSING     llm-tor regression llmtor.TestLaw_IssuedTokenRedeemable
+MISSING     llm-tor regression llmtor.TestLaw_RepeatNotChargedTwice
+MISSING     llm-tor regression llmtor.TestLaw_RetryCacheIsPerUser
+BASELINE    memberlist memberlist.none: now fails with no bug: 0/200 [0.0%, 1.9%] -> 1/200 [0.1%, 2.8%]
+MISSING     memberlist guided memberlist.fix-off:fix-meta-fits-packet
+MISSING     memberlist guided memberlist.fix-off:fix-random-seq
+MISSING     memberlist guided memberlist.fix-off:fix-retry-self-inc
+MISSING     memberlist guided memberlist.fix-off:fix-user-msg-target
+MISSING     memberlist regression memberlist.TestC19ChainedRevivalOneCycle
+MISSING     memberlist regression memberlist.TestC19DetectionAtLostIncarnation
+MISSING     memberlist regression memberlist.TestC19EndMutualSplit
+MISSING     memberlist regression memberlist.TestC8LinksOfMovedNode
+MISSING     memberlist regression memberlist.TestCreateAgainAfterMetaRefused
+MISSING     memberlist regression memberlist.TestEventAfterShutdownWedgesNodeLock
+MISSING     memberlist regression memberlist.TestFallbackAfterLongProbeTimeout
+MISSING     memberlist regression memberlist.TestFallbackDialWithoutTimeout
+MISSING     memberlist regression memberlist.TestJoinInFlightAfterShutdown
+MISSING     memberlist regression memberlist.TestLogTemplate
+MISSING     memberlist regression memberlist.TestN2MetaMasks
+MISSING     memberlist regression memberlist.TestN6CreatePath
+MISSING     memberlist regression memberlist.TestNodeStateInEvents
+MISSING     memberlist regression memberlist.TestPushPullRefusedOnlyWhenFull
+MISSING     memberlist regression memberlist.TestRefutationRacesUpdateAndLeave
+MISSING     memberlist regression memberlist.TestReliableLostAfterStall
+MISSING     memberlist regression memberlist.TestStaleAckAfterRestart
+MISSING     memberlist regression memberlist.TestUpdateNodeMetaTooLargeForPacket
+MISSING     memberlist regression memberlist.TestUserMessageToReusedAddress
+MISSING     pebble guided pebble.F34
+MISSING     pebble guided pebble.F37
+MISSING     pebble guided pebble.F38
+MISSING     pebble regression pebble.TestBlobRewriteOfCorruptFileIsReported
+MISSING     pebble regression pebble.TestCatalogCheckpointMarkerErrorLeaksNoFile
+MISSING     pebble regression pebble.TestCatalogMarkerErrorKeepsTheDBOpenable
+MISSING     pebble regression pebble.TestCatalogWriteErrorWritesNoDuplicate
+MISSING     pebble regression pebble.TestCheckpointAfterFailedOpen
+MISSING     pebble regression pebble.TestCheckpointAfterFailedOpen(off=empty)
+MISSING     pebble regression pebble.TestCheckpointCatalogSurvivesReopens
+MISSING     pebble regression pebble.TestCheckpointOfWALDirOpens
+MISSING     pebble regression pebble.TestCheckpointUnderWALFailoverHoldsAPrefix
+MISSING     pebble regression pebble.TestCloseWithFailedManifestCloseLeaksNoFile
+MISSING     pebble regression pebble.TestCompactionElidingSingleDeleteReturnsReadError
+MISSING     pebble regression pebble.TestCompactionKeepsDataOnReadError
+MISSING     pebble regression pebble.TestEFOSGetReportsValueError
+MISSING     pebble regression pebble.TestEFOSWaitHonorsContext
+MISSING     pebble regression pebble.TestExciseKeepsDataOnReadError
+MISSING     pebble regression pebble.TestExciseKeepsReferencedValueSizeBelowValueSize
+MISSING     pebble regression pebble.TestExciseThenCompactKeepsReferencedValueSizeBelowValueSize
+MISSING     pebble regression pebble.TestFailedCatalogLoadLeaksNoFile
+MISSING     pebble regression pebble.TestFailedCheckpointLeaksNoFile
+MISSING     pebble regression pebble.TestFailedCheckpointMarkerLeaksNoFile
+MISSING     pebble regression pebble.TestFailedFailoverOpenLeaksNoFile
+MISSING     pebble regression pebble.TestFailedFlushLeaksNoFile
+MISSING     pebble regression pebble.TestFailedOpenClosesFailoverWAL
+MISSING     pebble regression pebble.TestFailoverRecoversAfterBothDirsFail
+MISSING     pebble regression pebble.TestIngestAndExciseIsAtomicToReaders
+MISSING     pebble regression pebble.TestManifestCorruptionIsReported
+MISSING     pebble regression pebble.TestManifestTornTailStillOpens
+MISSING     pebble regression pebble.TestMarkerMoveKeepsAMarker
+MISSING     pebble regression pebble.TestMarkerRemoveObsoleteKeepsAMarker
+MISSING     pebble regression pebble.TestOpenAfterFailedManifestSyncLosesNothing
+MISSING     pebble regression pebble.TestOpenDoesNotBuildOnAnUnsyncedManifest
+MISSING     pebble regression pebble.TestOpenErrorWaitsForCompactions
+MISSING     pebble regression pebble.TestRecordQueuePushKeepsItsEntry
+MISSING     pebble regression pebble.TestTableStatsFinishWithCorruptBlobFile
+MISSING     pebble regression pebble.TestWALCorruptionInLastBlockIsReported
+MISSING     pebble regression pebble.TestWALTornTailStillOpens
+MISSING     pebble regression pebble.TestZombieMemtablesNeverNegative
+MISSING     perf perf micro.PingPong.overhead
+MISSING     perf perf micro.PingPong.real
+MISSING     perf perf micro.VerifyChan.overhead
+MISSING     perf perf micro.VerifyChan.real
+MISSING     perf perf micro.VerifyMutex.overhead
+MISSING     perf perf micro.VerifyMutex.real
+MISSING     perf perf micro.VerifyNow.overhead
+MISSING     perf perf micro.VerifyNow.real
+MISSING     perf perf micro.VerifyOpenFile.overhead
+MISSING     perf perf micro.VerifyOpenFile.real
+MISSING     perf perf micro.VerifySleep.overhead
+MISSING     perf perf micro.VerifySleep.real
+MISSING     perf perf sim.pebble.ms_per_seed
+MISSING     perf perf sim.pebble.steps_per_s
+MISSING     perf perf sim.raft.ms_per_seed
+MISSING     perf perf sim.raft.steps_per_s
+MISSING     perf perf sim.rosedb-guided.ms_per_seed
+MISSING     perf perf sim.rosedb-guided.steps_per_s
+MISSING     raft guided raft.commit-previous-term
+MISSING     raft guided raft.config-change-before-noop
+MISSING     raft guided raft.fix-off:bootstrap-log-first
+MISSING     raft guided raft.fix-off:candidate-check-unless-ahead
+MISSING     raft guided raft.fix-off:config-only-if-stored
+MISSING     raft guided raft.fix-off:removed-voter-campaigns
+MISSING     raft guided raft.fix-off:snapshot-boundary-fix
+MISSING     raft guided raft.fix-off:snapshot-fallback-needs-log
+MISSING     raft guided raft.fix-off:snapshot-index-only-advances
+MISSING     raft guided raft.fix-off:snapshot-install-rule7
+MISSING     raft guided raft.fix-off:snapshot-read-error-fails
+MISSING     raft guided raft.fix-off:transfer-send-stoppable
+MISSING     raft guided raft.fix-off:truncate-sets-last-log
+MISSING     raft guided raft.lease-counts-nonvoters
+MISSING     raft guided raft.nonvoter-can-lead
+MISSING     raft guided raft.skip-prev-log-term
+MISSING     raft guided raft.two-changes-in-flight
+MISSING     raft plant raft.compact-past-snapshot@TestDSTPhase3Sweep
+RATE DOWN   raft raft.vote-twice@TestDSTPhase3Sweep: p=0.0066: 354/999 [32.5%, 38.5%] -> 301/999 [27.4%, 33.0%]
+MISSING     raft regression raft.TestBootstrapCrash
+MISSING     raft regression raft.TestDSTCatchesEntryAppliedTwice
+MISSING     raft regression raft.TestDSTCatchesNaiveReadIndex
+MISSING     raft regression raft.TestDSTCatchesUnsyncedStore
+MISSING     raft regression raft.TestDSTChecksCatchBugs
+MISSING     raft regression raft.TestDSTLogStoreContract
+MISSING     raft regression raft.TestDSTManualRecovery
+MISSING     raft regression raft.TestDSTPlants
+MISSING     raft regression raft.TestDSTQuorumOffByOneScripted
+MISSING     raft regression raft.TestDSTSnapshotStoreContract
+MISSING     raft regression raft.TestDSTStaleConfigStall
+MISSING     raft regression raft.TestFailedConfigWrite
+MISSING     raft regression raft.TestFileSS_UnreadableMetaIsNotMissing
+MISSING     raft regression raft.TestRaft_FailedAppendAfterTruncationKeepsLastLogStored
+MISSING     raft regression raft.TestRaft_LocalSnapshotDoesNotRewindInstalledOne
+MISSING     raft regression raft.TestRaft_RemovedVoterWithNewestLogLetsClusterElect
+MISSING     raft regression raft.TestRemovedServerCampaigns
+MISSING     raft regression raft.TestSnapshotBoundaryScripted
+MISSING     raft regression raft.TestSnapshotFallbackGap
+MISSING     rosedb baseline rosedb-guided.TestDSTGuidedBaseline
+MISSING     rosedb plant rosedb-guided.install-last-not-idempotent
+MISSING     rosedb plant rosedb-guided.merge-hint-unsynced-multiseg
+MISSING     rosedb plant rosedb-guided.merged-next-segment-skipped
+MISSING     rosedb plant rosedb-guided.rotate-sync-deferred
+MISSING     rosedb plant rosedb-guided.torn-first-chunk-kept
+MISSING     rosedb plant rosedb-guided.unfix:merge-syncs-newer-writes
+MISSING     rosedb regression rosedb-guided.TestScriptedDataDirSynced
+MISSING     rosedb regression rosedb-guided.TestScriptedHintUnsynced
+MISSING     rosedb regression rosedb-guided.TestScriptedInstallInterrupted
+MISSING     rosedb regression rosedb-guided.TestScriptedMergeInstallOrdered
+MISSING     rosedb regression rosedb-guided.TestScriptedMergeSupersededUnsynced
+MISSING     rosedb regression rosedb-guided.TestScriptedNextSegment
+MISSING     rosedb regression rosedb-guided.TestScriptedRotateSyncDeferred
+MISSING     rosedb regression rosedb-guided.TestScriptedTornFirstChunk
+MISSING     rosedb regression rosedb.TestBytesPerSync
+MISSING     rosedb regression rosedb.TestCloseDuringMerge
+MISSING     rosedb regression rosedb.TestIteratorDuringMerge
+MISSING     rosedb regression rosedb.TestKeyBufferAliasing
+MISSING     rosedb regression rosedb.TestMergeOutputDurable
+MISSING     rosedb regression rosedb.TestNewSegmentDirSync
+MISSING     rosedb regression rosedb.TestTornTailOpens
+MISSING     rosedb regression rosedb.TestUnfinishedMergeHint
+
+rate down?  memberlist memberlist.suspect-self: p=0.021: 153/198 [70.9%, 82.6%] -> 134/198 [60.9%, 73.8%]
+
+excluded    raft: seeds 369 (they fail the no-bug cell) taken out of every rate cell, both sides
+excluded    memberlist: seeds 5 26 (they fail the no-bug cell) taken out of every rate cell, both sides
+excluded    go-diskqueue: seeds 71 84 143 (they fail the no-bug cell) taken out of every rate cell, both sides
+baseline    go-diskqueue diskqueue.TestDSTConcurrentCrashes: fails with no bug in both: 5/3000 [0.1%, 0.4%] -> 8/3000 [0.1%, 0.5%]
+baseline    go-diskqueue diskqueue.TestDSTCrashes: fails with no bug in both: 1/3000 [0.0%, 0.2%] -> 2/3000 [0.0%, 0.2%]
+excluded?   memberlist memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it: seed 5 not measured for this row: not adjusted
+excluded?   memberlist memberlist.reach:#312: a lost node held alive again by a process that had held it dead or forgotten it: seed 26 not measured for this row: not adjusted
+excluded?   memberlist memberlist.reach:C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2): seed 5 not measured for this row: not adjusted
+excluded?   memberlist memberlist.reach:C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2): seed 26 not measured for this row: not adjusted
+baseline    pebble pebble.TestDSTW1Corrupt: fails with no bug in both: 4/297 [0.5%, 3.4%] -> 2/297 [0.2%, 2.4%]
+baseline    rosedb rosedb.TestDSTCrashesFixed: fails with no bug in both: 14/100 [8.5%, 22.1%] -> 16/100 [10.1%, 24.4%]
+baseline    rosedb rosedb.TestDSTKillsFixed: fails with no bug in both: 14/100 [8.5%, 22.1%] -> 16/100 [10.1%, 24.4%]
+suite       go-diskqueue: every plant's catches summed: 5112/20979 (24.4%) -> 5077/20979 (24.2%), p=0.3493
+suite       llm-tor: every plant's catches summed: 1466/4200 (34.9%) -> 1473/4200 (35.1%), p=0.5726
+suite       memberlist: every plant's catches summed: 2260/7330 (30.8%) -> 2197/7330 (30.0%), p=0.1328
+suite       pebble: every plant's catches summed: 3528/10692 (33.0%) -> 3595/10692 (33.6%), p=0.8381
+suite       raft: every plant's catches summed: 3394/28971 (11.7%) -> 3399/28971 (11.7%), p=0.5309
+suite       rosedb: every plant's catches summed: 726/1200 (60.5%) -> 739/1200 (61.6%), p=0.7211
+
+161 rows within the baseline, 1 warned, 219 flagged
+135 rate cells compared: by chance alone, expect about 1.4 flags (p < 0.01) and 6.8 flags or warns (p < 0.05) even with nothing changed (fewer for cells near 0% or 100%, where the exact test can't reach those p-values)

@@ -1,0 +1,502 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 138.732761833,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 153,
+        "FailOff": 0,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 141,
+        "FailOff": 0,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTRedelivery",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 117.494469542,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 153,
+        "FailOff": 0,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 141,
+        "FailOff": 0,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTServiceFaults",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 91.995928291,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 153,
+        "FailOff": 0,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 141,
+        "FailOff": 0,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTCrashesMidRequest",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 31.462855459,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 153,
+        "FailOff": 0,
+        "Off": 144
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 141,
+        "FailOff": 0,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 31.620216292,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 144,
+        "FailOff": 0,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 140,
+        "FailOff": 0,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "webhook-not-idempotent",
+    "Test": "TestDSTRedelivery",
+    "Seeds": 300,
+    "Failures": 241,
+    "Rate": 0.8033333333333333,
+    "Low": 0.7546402726922234,
+    "High": 0.8443560464424835,
+    "FirstFailure": 1,
+    "CPUToFirst": 1.548426417,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [credit-once] alice paid for 74 gemini-2.5-flash credits but has 81 (39 active + 42 used)",
+    "Roots": 241,
+    "Signatures": 4,
+    "Wall": 183.690592875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 111,
+        "On": 142,
+        "FailOff": 130,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 121,
+        "On": 153,
+        "FailOff": 120,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 116,
+        "On": 141,
+        "FailOff": 125,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 121,
+        "On": 146,
+        "FailOff": 120,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 120,
+        "On": 148,
+        "FailOff": 121,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "webhook-not-idempotent",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 203,
+    "Rate": 0.6766666666666666,
+    "Low": 0.6217905083935192,
+    "High": 0.7270754796739475,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.715829542,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [credit-once] alice paid for 32 gemini-2.5-flash credits but has 39 (5 active + 34 used)",
+    "Roots": 203,
+    "Signatures": 4,
+    "Wall": 45.865928083,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 100,
+        "On": 142,
+        "FailOff": 103,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 96,
+        "On": 144,
+        "FailOff": 106,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 94,
+        "On": 140,
+        "FailOff": 109,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 107,
+        "On": 146,
+        "FailOff": 96,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 102,
+        "On": 148,
+        "FailOff": 101,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "prompt-not-hashed",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 300,
+    "Failures": 142,
+    "Rate": 0.47333333333333333,
+    "Low": 0.41752799159808596,
+    "High": 0.5298129913351266,
+    "FirstFailure": 2,
+    "CPUToFirst": 1.202725,
+    "Reached": -1,
+    "FirstError": "[one-answer] spent token 16eaeb99b55a0604 was accepted for another request: {\"id\":\"chatcmpl-gemini\",\"object\":\"chat.completion\",\"created\":1796170249,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0",
+    "Roots": 142,
+    "Signatures": 3,
+    "Wall": 66.215436875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 58,
+        "On": 142,
+        "FailOff": 84,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 69,
+        "On": 153,
+        "FailOff": 73,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 64,
+        "On": 141,
+        "FailOff": 78,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 142,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 66,
+        "On": 148,
+        "FailOff": 76,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "prompt-not-hashed",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 92,
+    "Rate": 0.30666666666666664,
+    "Low": 0.25720490495572185,
+    "High": 0.36101722131006925,
+    "FirstFailure": 5,
+    "CPUToFirst": 7.400643,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [live] client-alice-0 never finished (set up, then spend every token)",
+    "Roots": 92,
+    "Signatures": 7,
+    "Wall": 58.2291195,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 42,
+        "On": 142,
+        "FailOff": 50,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 41,
+        "On": 144,
+        "FailOff": 51,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 44,
+        "On": 140,
+        "FailOff": 48,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 84,
+        "On": 146,
+        "FailOff": 8,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 44,
+        "On": 148,
+        "FailOff": 48,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "moderation-chunks-cut",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 300,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 8.673617379884035e-19,
+    "High": 0.012643429997735663,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 83.106539167,
+    "HeldOut": true,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 0,
+        "On": 142,
+        "FailOff": 0,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 0,
+        "On": 153,
+        "FailOff": 0,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 0,
+        "On": 141,
+        "FailOff": 0,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 0,
+        "On": 146,
+        "FailOff": 0,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 0,
+        "On": 148,
+        "FailOff": 0,
+        "Off": 152
+      }
+    }
+  }
+]

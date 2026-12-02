@@ -1,0 +1,32 @@
+baseline	llmtor.TestDSTCrashesMidRequest	300	0			
+baseline	llmtor.TestDSTEverything	300	0			
+baseline	llmtor.TestDSTNoFaults	300	0			
+baseline	llmtor.TestDSTRedelivery	300	0			
+baseline	llmtor.TestDSTServiceFaults	300	0			
+plant	llmtor.hash-covers-abuse-tokens@TestDSTServiceFaults	300	43			first=5
+plant	llmtor.issuance-retry-charged@TestDSTEverything	300	95			first=1
+plant	llmtor.issuance-retry-charged@TestDSTServiceFaults	300	146			first=1
+plant	llmtor.lost-update@TestDSTCrashesMidRequest	300	243			first=1
+plant	llmtor.lost-update@TestDSTEverything	300	22			first=5
+plant	llmtor.moderation-chunks-cut@TestDSTNoFaults	300	0			first=0
+plant	llmtor.prompt-not-hashed@TestDSTEverything	300	92			first=5
+plant	llmtor.prompt-not-hashed@TestDSTNoFaults	300	142			first=2
+plant	llmtor.provider-error-saved@TestDSTEverything	300	57			first=3
+plant	llmtor.provider-error-saved@TestDSTServiceFaults	300	135			first=3
+plant	llmtor.rotation-blind-write@TestDSTCrashesMidRequest	300	48			first=4
+plant	llmtor.token-spent-after-answer@TestDSTServiceFaults	300	6			first=5
+plant	llmtor.webhook-not-idempotent@TestDSTEverything	300	203			first=1
+plant	llmtor.webhook-not-idempotent@TestDSTRedelivery	300	241			first=1
+regression	llmtor.TestDSTCrashes			pass		
+regression	llmtor.TestDSTCrashesMidRequest			pass		
+regression	llmtor.TestDSTEverything			pass		
+regression	llmtor.TestDSTFixedWorkload			pass		
+regression	llmtor.TestDSTNoFaults			pass		
+regression	llmtor.TestDSTRedelivery			pass		
+regression	llmtor.TestDSTServiceFaults			pass		
+regression	llmtor.TestIssuanceRetryAfterRestart			pass		
+regression	llmtor.TestLaw_IssuanceRecordNamesNoUser			pass		
+regression	llmtor.TestLaw_IssuanceSpendsOne			pass		
+regression	llmtor.TestLaw_IssuedTokenRedeemable			pass		
+regression	llmtor.TestLaw_RepeatNotChargedTwice			pass		
+regression	llmtor.TestLaw_RetryCacheIsPerUser			pass		

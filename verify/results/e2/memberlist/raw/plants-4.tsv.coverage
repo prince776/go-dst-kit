@@ -1,0 +1,1659 @@
+refute-no-bump	C16: a refused join returned an error	17	200	42
+refute-no-bump	C19: still converged at the end	29	200	29
+refute-no-bump	C20: Join after Leave returned an error	49	200	225
+refute-no-bump	C6 excused for a process paused, slow or stalled since the loss	7	200	60
+refute-no-bump	Leave succeeded	67	200	461
+refute-no-bump	N4: a message delivered to the node now at the target's old address	1	200	1
+refute-no-bump	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+refute-no-bump	UpdateNode succeeded	89	200	672
+refute-no-bump	a TCP fallback ping started	127	200	1603
+refute-no-bump	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+refute-no-bump	a declaration excused: a machine was down	1	200	4
+refute-no-bump	a join across the alive gate succeeded	28	200	56
+refute-no-bump	a left node came back as a new process	1	200	4
+refute-no-bump	a link blocks UDP	42	200	220
+refute-no-bump	a link is slow	80	200	633
+refute-no-bump	a lost machine detected by every process within D	19	200	37
+refute-no-bump	a machine has a slow disk	81	200	185
+refute-no-bump	a member left or failed	101	200	1114
+refute-no-bump	a member refused a foreign join	21	200	119
+refute-no-bump	a message sent to a stale address	2	200	5
+refute-no-bump	a node moved to another address	8	200	10
+refute-no-bump	a node refuted an accusation	171	200	171
+refute-no-bump	a node removed the old key	3	200	6
+refute-no-bump	a periodic rejoin reached a seed	13	200	316
+refute-no-bump	a probe failed after its TCP fallback	132	200	637
+refute-no-bump	a process left below an earlier process's incarnation	10	200	64
+refute-no-bump	a shut-down process's suspicion timed out	5	200	17
+refute-no-bump	a slow delegate call	67	200	3255
+refute-no-bump	a suspicion timed out	41	200	147
+refute-no-bump	a suspicion timed out fully confirmed	14	200	71
+refute-no-bump	agent reconnected a failed member	3	200	5
+refute-no-bump	an AliveDelegate refused a node of the other datacenter	31	200	1366
+refute-no-bump	an address conflict	5	200	42
+refute-no-bump	cluster converged	30	200	30
+refute-no-bump	config: DeadNodeReclaimTime	20	200	20
+refute-no-bump	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+refute-no-bump	config: TCP-only transport	34	200	34
+refute-no-bump	config: alive gate	31	200	31
+refute-no-bump	config: big state	64	200	64
+refute-no-bump	config: encryption enabled live	34	200	34
+refute-no-bump	config: join storm	20	200	20
+refute-no-bump	config: key rotation	20	200	20
+refute-no-bump	config: periodic rejoin	91	200	91
+refute-no-bump	config: push-pull off	10	200	10
+refute-no-bump	config: slow delegate	71	200	71
+refute-no-bump	connection reset at heal	2	200	4
+refute-no-bump	fault: disk.full	60	200	96
+refute-no-bump	fault: disk.stall	51	200	155
+refute-no-bump	fault: host.crash	64	200	130
+refute-no-bump	fault: host.lose	33	200	57
+refute-no-bump	fault: host.mass-restart	45	200	245
+refute-no-bump	fault: host.pause	64	200	185
+refute-no-bump	fault: host.slow	67	200	2455
+refute-no-bump	fault: link.cut	62	200	171
+refute-no-bump	fault: link.heal-reset	2	200	4
+refute-no-bump	fault: link.reset	9	200	15
+refute-no-bump	fault: link.udp-dup	90	200	599
+refute-no-bump	fault: link.udp-loss	110	200	2161
+refute-no-bump	key rollout: enable done	3	200	3
+refute-no-bump	key rollout: rotate done	3	200	3
+refute-no-bump	link blocked a datagram	28	200	690
+refute-no-bump	link lost a datagram	58	200	402
+refute-no-bump	link lost a segment	73	200	447
+refute-no-bump	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	5	200	27
+refute-no-bump	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	4	200	15
+refute-no-bump	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	2	200	2
+refute-no-bump	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	50	200	92
+refute-no-bump	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+refute-no-bump	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	4	200	4
+refute-no-bump	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	3
+refute-no-bump	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	5	200	23
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	4	200	5
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	11	200	66
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	1	200	1
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+refute-no-bump	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	4	200	4
+refute-no-bump	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	3	200	5
+refute-no-bump	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	2	200	2
+refute-no-bump	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	3
+refute-no-bump	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	2	200	2
+refute-no-bump	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	4	200	5
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	6	200	14
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	11	200	152
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	1	200	3
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	3	200	3
+refute-no-bump	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	25	200	55
+refute-no-bump	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	4	200	4
+refute-no-bump	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	6	200	30
+refute-no-bump	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	16	200	58
+refute-no-bump	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	5	200	17
+refute-no-bump	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	1	200	1
+refute-no-bump	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	1	200	1
+refute-no-bump	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	4	200	5
+refute-no-bump	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	1	200	2
+refute-no-bump	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	2	200	2
+refute-no-bump	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	5	200	6
+refute-no-bump	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	1	200	1
+refute-no-bump	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	1	200	1
+refute-no-bump	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+refute-no-bump	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	32
+refute-no-bump	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	87
+refute-no-bump	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+refute-no-bump	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	9	200	13
+refute-no-bump	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	34	200	82
+refute-no-bump	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	3	200	471
+refute-no-bump	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	3	200	1248
+refute-no-bump	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	4	200	5
+refute-no-bump	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	7	200	18
+refute-no-bump	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	34	200	129
+refute-no-bump	log: INFO memberlist: Suspect ADDR has failed, no acks received	25	200	91
+refute-no-bump	log: INFO memberlist: Suspect NODE has failed, no acks received	107	200	546
+refute-no-bump	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	13	200	81
+refute-no-bump	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	72	200	474
+refute-no-bump	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	2	200	10
+refute-no-bump	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	466
+refute-no-bump	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	900
+refute-no-bump	machine crashed	77	200	192
+refute-no-bump	machine killed	25	200	47
+refute-no-bump	machine lost	33	200	57
+refute-no-bump	machine lost for good	33	200	57
+refute-no-bump	message delivered	88	200	1409
+refute-no-bump	node joined at boot	180	200	1025
+refute-no-bump	node left and shut down	67	200	463
+refute-no-bump	probe completed	173	200	17549
+refute-no-bump	probe timeout raised to the network's p99 RTT	51	200	51
+refute-no-bump	scenario: foreign nodes	52	200	52
+refute-no-bump	scenario: join seeds	68	200	68
+refute-no-bump	scenario: moving nodes	44	200	44
+refute-no-bump	scenario: no agent	36	200	36
+refute-no-bump	scenario: plain	104	200	104
+refute-no-bump	seed inside the accuracy envelope	12	200	12
+refute-no-bump	seed outside the accuracy envelope	17	200	17
+refute-no-bump	the intruder was refused	6	200	1101
+refute-no-bump	user state converged	29	200	29
+refute-no-bump	user state convergence not required: slow links break push-pull	1	200	1
+refute-no-bump	user write learned by push-pull	49	200	689
+refute-no-bump	user write received by gossip	59	200	2241
+pushpull-revives-dead	#312's mechanism: a process not holding a detected loss learned it alive from a third party (one cycle, counted)	27	200	457
+pushpull-revives-dead	#312: a lost node held alive again by a process that had held it dead or forgotten it	13	200	82
+pushpull-revives-dead	C13 relaxed: an UpdateNode whose process died mid-call	13	200	14
+pushpull-revives-dead	C16: a refused join returned an error	20	200	109
+pushpull-revives-dead	C19 not required: state sent before the detection arrived after it	10	200	21
+pushpull-revives-dead	C19 not required: suspicions go on after the faults	10	200	10
+pushpull-revives-dead	C19: still converged at the end	164	200	164
+pushpull-revives-dead	C20: Join after Leave returned an error	81	200	1165
+pushpull-revives-dead	C5 not required: a mutual split without the agent (S5)	1	200	1
+pushpull-revives-dead	C5 not required: false deaths go on after the faults	2	200	2
+pushpull-revives-dead	C5 not required: isolated too long without the agent	3	200	3
+pushpull-revives-dead	C5 undecided: B outlasts the recovery phase	2	200	2
+pushpull-revives-dead	C5 weakened: push-pull off, a member not held at all	6	200	28
+pushpull-revives-dead	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+pushpull-revives-dead	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	6	200	47
+pushpull-revives-dead	C6 excused for a process paused, slow or stalled since the loss	35	200	643
+pushpull-revives-dead	Leave succeeded	86	200	2352
+pushpull-revives-dead	N4: a message delivered to the node now at the target's old address	2	200	22
+pushpull-revives-dead	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+pushpull-revives-dead	UpdateNode succeeded	104	200	3450
+pushpull-revives-dead	a TCP fallback ping started	150	200	45811
+pushpull-revives-dead	a dead name reclaimed by an alive from an address its node left	1	200	8
+pushpull-revives-dead	a declaration excused: a link of the accused or the suspecter was cut	2	200	5
+pushpull-revives-dead	a declaration excused: a machine was down	5	200	16
+pushpull-revives-dead	a declaration excused: a machine was paused	2	200	4
+pushpull-revives-dead	a declaration excused: the accused's process was young	14	200	48
+pushpull-revives-dead	a join across the alive gate succeeded	31	200	143
+pushpull-revives-dead	a left node came back as a new process	63	200	1164
+pushpull-revives-dead	a link blocks UDP	43	200	299
+pushpull-revives-dead	a link is slow	81	200	889
+pushpull-revives-dead	a lost machine detected by every process within D	87	200	240
+pushpull-revives-dead	a machine has a slow disk	81	200	185
+pushpull-revives-dead	a member left or failed	173	200	12906
+pushpull-revives-dead	a member refused a foreign join	21	200	216
+pushpull-revives-dead	a message sent to a stale address	8	200	133
+pushpull-revives-dead	a name reclaimed at a new address	7	200	82
+pushpull-revives-dead	a node alone rejoined the seeds	8	200	16
+pushpull-revives-dead	a node moved to another address	26	200	83
+pushpull-revives-dead	a node re-tagged after refuting	78	200	743
+pushpull-revives-dead	a node refuted an accusation	171	200	23363
+pushpull-revives-dead	a node removed the old key	20	200	67
+pushpull-revives-dead	a periodic rejoin reached a seed	65	200	9044
+pushpull-revives-dead	a probe failed after its TCP fallback	172	200	45739
+pushpull-revives-dead	a process left below an earlier process's incarnation	62	200	913
+pushpull-revives-dead	a shut-down process's suspicion timed out	51	200	555
+pushpull-revives-dead	a slow delegate call	67	200	71671
+pushpull-revives-dead	a stale death outlived a push-pull interval	21	200	2006
+pushpull-revives-dead	a suspicion timed out	150	200	6709
+pushpull-revives-dead	a suspicion timed out fully confirmed	78	200	3027
+pushpull-revives-dead	agent reconnected a failed member	26	200	116
+pushpull-revives-dead	an AliveDelegate refused a node of the other datacenter	31	200	3001
+pushpull-revives-dead	an address conflict	20	200	1536
+pushpull-revives-dead	cluster converged	189	200	189
+pushpull-revives-dead	config: DeadNodeReclaimTime	20	200	20
+pushpull-revives-dead	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+pushpull-revives-dead	config: TCP-only transport	34	200	34
+pushpull-revives-dead	config: alive gate	31	200	31
+pushpull-revives-dead	config: big state	64	200	64
+pushpull-revives-dead	config: encryption enabled live	34	200	34
+pushpull-revives-dead	config: join storm	20	200	20
+pushpull-revives-dead	config: key rotation	20	200	20
+pushpull-revives-dead	config: periodic rejoin	91	200	91
+pushpull-revives-dead	config: push-pull off	10	200	10
+pushpull-revives-dead	config: slow delegate	71	200	71
+pushpull-revives-dead	connection reset at heal	32	200	83
+pushpull-revives-dead	fault: disk.full	126	200	393
+pushpull-revives-dead	fault: disk.stall	82	200	603
+pushpull-revives-dead	fault: host.crash	122	200	534
+pushpull-revives-dead	fault: host.lose	87	200	240
+pushpull-revives-dead	fault: host.mass-restart	108	200	1015
+pushpull-revives-dead	fault: host.pause	130	200	654
+pushpull-revives-dead	fault: host.slow	68	200	12573
+pushpull-revives-dead	fault: link.cut	137	200	762
+pushpull-revives-dead	fault: link.heal-reset	32	200	83
+pushpull-revives-dead	fault: link.reset	28	200	60
+pushpull-revives-dead	fault: link.udp-dup	99	200	3722
+pushpull-revives-dead	fault: link.udp-loss	113	200	19178
+pushpull-revives-dead	key rollout: enable done	34	200	34
+pushpull-revives-dead	key rollout: rotate done	20	200	20
+pushpull-revives-dead	link blocked a datagram	28	200	13191
+pushpull-revives-dead	link lost a datagram	73	200	2939
+pushpull-revives-dead	link lost a segment	82	200	2319
+pushpull-revives-dead	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	20	200	1207
+pushpull-revives-dead	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	18	200	329
+pushpull-revives-dead	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	2	200	10
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: EOF	18	200	587
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	12	200	21
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	82	200	19163
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	6
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	7	200	7
+pushpull-revives-dead	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	3	200	11
+pushpull-revives-dead	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	2	200	4
+pushpull-revives-dead	log: ERR memberlist: Failed to forward ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Failed to forward ack: write udp ADDR: use of closed network connection from=ADDR	2	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	12	200	12
+pushpull-revives-dead	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	200	8
+pushpull-revives-dead	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	3
+pushpull-revives-dead	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	2	200	19
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	11	200	62
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	16	200	152
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	2	200	3
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write udp ADDR: use of closed network connecti	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	17	200	80
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	24	200	346
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	3
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	3	200	3
+pushpull-revives-dead	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	15	200	34
+pushpull-revives-dead	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	14	200	50
+pushpull-revives-dead	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	7	200	27
+pushpull-revives-dead	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	9	200	13
+pushpull-revives-dead	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	8	200	13
+pushpull-revives-dead	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	10	200	63
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	20	200	489
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	24	200	938
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	3	200	9
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	3	200	6
+pushpull-revives-dead	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	50	200	420
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	57
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	161
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	33	200	430
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	8	200	104
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	10	200	166
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	2	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	2
+pushpull-revives-dead	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	3	200	3
+pushpull-revives-dead	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	5	200	19
+pushpull-revives-dead	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	5	200	23
+pushpull-revives-dead	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	22	200	125
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with ADDR failed: EOF	5	200	43
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	48
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	7	200	133
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: EOF	9	200	74
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	11	200	12
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	35	200	89
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	3	200	3
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	16	200	271
+pushpull-revives-dead	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+pushpull-revives-dead	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	40
+pushpull-revives-dead	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	176
+pushpull-revives-dead	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+pushpull-revives-dead	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	42	200	248
+pushpull-revives-dead	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	80	200	7013
+pushpull-revives-dead	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	34	200	25613
+pushpull-revives-dead	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	20	200	10771
+pushpull-revives-dead	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	10	200	63
+pushpull-revives-dead	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	27	200	502
+pushpull-revives-dead	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	123	200	6207
+pushpull-revives-dead	log: INFO memberlist: Suspect ADDR has failed, no acks received	30	200	6190
+pushpull-revives-dead	log: INFO memberlist: Suspect NODE has failed, no acks received	142	200	39549
+pushpull-revives-dead	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	7	200	82
+pushpull-revives-dead	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	6	200	85
+pushpull-revives-dead	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	4	200	16
+pushpull-revives-dead	log: WARN memberlist: Refuting a dead message (from: ADDR)	6	200	7
+pushpull-revives-dead	log: WARN memberlist: Refuting a dead message (from: NODE)	23	200	42
+pushpull-revives-dead	log: WARN memberlist: Refuting a dead message (from: SELF)	64	200	469
+pushpull-revives-dead	log: WARN memberlist: Refuting a suspect message (from: ADDR)	22	200	3970
+pushpull-revives-dead	log: WARN memberlist: Refuting a suspect message (from: NODE)	105	200	17833
+pushpull-revives-dead	log: WARN memberlist: Refuting a suspect message (from: SELF)	72	200	419
+pushpull-revives-dead	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	123	200	623
+pushpull-revives-dead	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	24	200	2514
+pushpull-revives-dead	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	110	200	4973
+pushpull-revives-dead	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	5	200	19
+pushpull-revives-dead	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1333
+pushpull-revives-dead	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1668
+pushpull-revives-dead	machine crashed	150	200	1007
+pushpull-revives-dead	machine killed	56	200	461
+pushpull-revives-dead	machine lost	87	200	240
+pushpull-revives-dead	machine lost for good	87	200	240
+pushpull-revives-dead	message delivered	99	200	6212
+pushpull-revives-dead	node joined at boot	188	200	3610
+pushpull-revives-dead	node left and shut down	86	200	2361
+pushpull-revives-dead	probe completed	181	200	484946
+pushpull-revives-dead	probe timeout raised to the network's p99 RTT	51	200	51
+pushpull-revives-dead	scenario: foreign nodes	52	200	52
+pushpull-revives-dead	scenario: join seeds	68	200	68
+pushpull-revives-dead	scenario: moving nodes	44	200	44
+pushpull-revives-dead	scenario: no agent	36	200	36
+pushpull-revives-dead	scenario: plain	104	200	104
+pushpull-revives-dead	seed inside the accuracy envelope	38	200	38
+pushpull-revives-dead	seed outside the accuracy envelope	145	200	145
+pushpull-revives-dead	the intruder was refused	54	200	8848
+pushpull-revives-dead	user state converged	171	200	171
+pushpull-revives-dead	user state convergence not required: slow links break push-pull	18	200	18
+pushpull-revives-dead	user write learned by push-pull	94	200	9743
+pushpull-revives-dead	user write received by gossip	65	200	10200
+reclaim-ignores-state	#312: a lost node held alive again by a process that had held it dead or forgotten it	4	200	4
+reclaim-ignores-state	C13 relaxed: an UpdateNode whose process died mid-call	12	200	13
+reclaim-ignores-state	C16: a refused join returned an error	20	200	109
+reclaim-ignores-state	C19 not required: state sent before the detection arrived after it	1	200	1
+reclaim-ignores-state	C19 not required: suspicions go on after the faults	9	200	9
+reclaim-ignores-state	C19: still converged at the end	178	200	178
+reclaim-ignores-state	C20: Join after Leave returned an error	82	200	1060
+reclaim-ignores-state	C5 not required: a mutual split without the agent (S5)	1	200	1
+reclaim-ignores-state	C5 not required: false deaths go on after the faults	2	200	2
+reclaim-ignores-state	C5 not required: isolated too long without the agent	3	200	3
+reclaim-ignores-state	C5 weakened: push-pull off, a member not held at all	6	200	28
+reclaim-ignores-state	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+reclaim-ignores-state	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	5	200	60
+reclaim-ignores-state	C6 excused for a process paused, slow or stalled since the loss	36	200	678
+reclaim-ignores-state	Leave succeeded	86	200	2154
+reclaim-ignores-state	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+reclaim-ignores-state	UpdateNode succeeded	104	200	3338
+reclaim-ignores-state	a TCP fallback ping started	149	200	41513
+reclaim-ignores-state	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+reclaim-ignores-state	a declaration excused: a machine was down	3	200	13
+reclaim-ignores-state	a declaration excused: a machine was paused	1	200	3
+reclaim-ignores-state	a declaration excused: the accused's process was young	14	200	48
+reclaim-ignores-state	a join across the alive gate succeeded	31	200	144
+reclaim-ignores-state	a left node came back as a new process	61	200	1098
+reclaim-ignores-state	a link blocks UDP	43	200	301
+reclaim-ignores-state	a link is slow	81	200	908
+reclaim-ignores-state	a lost machine detected by every process within D	87	200	240
+reclaim-ignores-state	a machine has a slow disk	81	200	185
+reclaim-ignores-state	a member left or failed	171	200	11271
+reclaim-ignores-state	a member refused a foreign join	21	200	218
+reclaim-ignores-state	a message sent to a stale address	5	200	18
+reclaim-ignores-state	a name reclaimed at a new address	3	200	7
+reclaim-ignores-state	a node alone rejoined the seeds	10	200	17
+reclaim-ignores-state	a node moved to another address	26	200	60
+reclaim-ignores-state	a node re-tagged after refuting	77	200	828
+reclaim-ignores-state	a node refuted an accusation	170	200	22261
+reclaim-ignores-state	a node removed the old key	20	200	66
+reclaim-ignores-state	a periodic rejoin reached a seed	64	200	9114
+reclaim-ignores-state	a probe failed after its TCP fallback	168	200	41929
+reclaim-ignores-state	a process left below an earlier process's incarnation	61	200	797
+reclaim-ignores-state	a shut-down process's suspicion timed out	47	200	373
+reclaim-ignores-state	a slow delegate call	67	200	60627
+reclaim-ignores-state	a stale death outlived a push-pull interval	6	200	180
+reclaim-ignores-state	a suspicion timed out	144	200	5688
+reclaim-ignores-state	a suspicion timed out fully confirmed	74	200	2806
+reclaim-ignores-state	agent reconnected a failed member	23	200	95
+reclaim-ignores-state	an AliveDelegate refused a node of the other datacenter	31	200	2966
+reclaim-ignores-state	an address conflict	14	200	81
+reclaim-ignores-state	cluster converged	188	200	188
+reclaim-ignores-state	config: DeadNodeReclaimTime	20	200	20
+reclaim-ignores-state	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+reclaim-ignores-state	config: TCP-only transport	34	200	34
+reclaim-ignores-state	config: alive gate	31	200	31
+reclaim-ignores-state	config: big state	64	200	64
+reclaim-ignores-state	config: encryption enabled live	34	200	34
+reclaim-ignores-state	config: join storm	20	200	20
+reclaim-ignores-state	config: key rotation	20	200	20
+reclaim-ignores-state	config: periodic rejoin	91	200	91
+reclaim-ignores-state	config: push-pull off	10	200	10
+reclaim-ignores-state	config: slow delegate	71	200	71
+reclaim-ignores-state	connection reset at heal	28	200	74
+reclaim-ignores-state	fault: disk.full	123	200	376
+reclaim-ignores-state	fault: disk.stall	82	200	601
+reclaim-ignores-state	fault: host.crash	122	200	526
+reclaim-ignores-state	fault: host.lose	87	200	240
+reclaim-ignores-state	fault: host.mass-restart	106	200	953
+reclaim-ignores-state	fault: host.pause	127	200	645
+reclaim-ignores-state	fault: host.slow	68	200	12324
+reclaim-ignores-state	fault: link.cut	134	200	743
+reclaim-ignores-state	fault: link.heal-reset	28	200	74
+reclaim-ignores-state	fault: link.reset	27	200	66
+reclaim-ignores-state	fault: link.udp-dup	98	200	3427
+reclaim-ignores-state	fault: link.udp-loss	113	200	17973
+reclaim-ignores-state	key rollout: enable done	33	200	33
+reclaim-ignores-state	key rollout: rotate done	20	200	20
+reclaim-ignores-state	link blocked a datagram	28	200	13140
+reclaim-ignores-state	link lost a datagram	73	200	2887
+reclaim-ignores-state	link lost a segment	82	200	2325
+reclaim-ignores-state	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	14	200	54
+reclaim-ignores-state	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	6	200	27
+reclaim-ignores-state	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	3	200	13
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: EOF	15	200	484
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	12	200	24
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	78	200	17524
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	6
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+reclaim-ignores-state	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	4
+reclaim-ignores-state	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: assigning negative signed value: -N, t	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	1	200	5
+reclaim-ignores-state	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	3	200	13
+reclaim-ignores-state	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	1	200	4
+reclaim-ignores-state	log: ERR memberlist: Failed to forward ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to forward ack: write udp ADDR: use of closed network connection from=ADDR	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	11	200	11
+reclaim-ignores-state	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	200	6
+reclaim-ignores-state	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	2
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	9	200	46
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	16	200	112
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write udp ADDR: use of closed network connecti	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	15	200	55
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	23	200	251
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	4
+reclaim-ignores-state	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	13	200	26
+reclaim-ignores-state	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	13	200	59
+reclaim-ignores-state	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	8	200	20
+reclaim-ignores-state	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	12	200	16
+reclaim-ignores-state	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	7	200	12
+reclaim-ignores-state	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	10	200	23
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	18	200	398
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	24	200	682
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	2	200	5
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	4	200	11
+reclaim-ignores-state	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	52	200	360
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	7	200	50
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	109
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	3	200	3
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	33	200	284
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	8	200	96
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	10	200	113
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	3	200	3
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	3	200	4
+reclaim-ignores-state	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	4	200	4
+reclaim-ignores-state	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	4	200	23
+reclaim-ignores-state	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	5	200	12
+reclaim-ignores-state	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	18	200	79
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with ADDR failed: EOF	5	200	43
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	30
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	9	200	133
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: EOF	5	200	55
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	11	200	11
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	28	200	56
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	14	200	200
+reclaim-ignores-state	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+reclaim-ignores-state	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	42
+reclaim-ignores-state	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	176
+reclaim-ignores-state	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+reclaim-ignores-state	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	36	200	204
+reclaim-ignores-state	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	76	200	6343
+reclaim-ignores-state	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	33	200	23820
+reclaim-ignores-state	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	20	200	11150
+reclaim-ignores-state	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	10	200	23
+reclaim-ignores-state	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	1	200	1
+reclaim-ignores-state	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	27	200	398
+reclaim-ignores-state	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	117	200	5290
+reclaim-ignores-state	log: INFO memberlist: Suspect ADDR has failed, no acks received	30	200	5930
+reclaim-ignores-state	log: INFO memberlist: Suspect NODE has failed, no acks received	138	200	35999
+reclaim-ignores-state	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	20	200	111
+reclaim-ignores-state	log: INFO memberlist: Updating address for left or failed node SELF from ADDR to ADDR	14	200	26
+reclaim-ignores-state	log: WARN memberlist: Refuting a dead message (from: ADDR)	7	200	10
+reclaim-ignores-state	log: WARN memberlist: Refuting a dead message (from: NODE)	18	200	46
+reclaim-ignores-state	log: WARN memberlist: Refuting a dead message (from: SELF)	62	200	436
+reclaim-ignores-state	log: WARN memberlist: Refuting a suspect message (from: ADDR)	22	200	3966
+reclaim-ignores-state	log: WARN memberlist: Refuting a suspect message (from: NODE)	98	200	16818
+reclaim-ignores-state	log: WARN memberlist: Refuting a suspect message (from: SELF)	91	200	507
+reclaim-ignores-state	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	109	200	478
+reclaim-ignores-state	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	24	200	2663
+reclaim-ignores-state	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	109	200	4394
+reclaim-ignores-state	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	5	200	36
+reclaim-ignores-state	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1314
+reclaim-ignores-state	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1652
+reclaim-ignores-state	machine crashed	146	200	976
+reclaim-ignores-state	machine killed	56	200	410
+reclaim-ignores-state	machine lost	87	200	240
+reclaim-ignores-state	machine lost for good	87	200	240
+reclaim-ignores-state	message delivered	99	200	6196
+reclaim-ignores-state	node joined at boot	187	200	3362
+reclaim-ignores-state	node left and shut down	86	200	2162
+reclaim-ignores-state	probe completed	181	200	465886
+reclaim-ignores-state	probe timeout raised to the network's p99 RTT	51	200	51
+reclaim-ignores-state	scenario: foreign nodes	52	200	52
+reclaim-ignores-state	scenario: join seeds	68	200	68
+reclaim-ignores-state	scenario: moving nodes	44	200	44
+reclaim-ignores-state	scenario: no agent	36	200	36
+reclaim-ignores-state	scenario: plain	104	200	104
+reclaim-ignores-state	seed inside the accuracy envelope	38	200	38
+reclaim-ignores-state	seed outside the accuracy envelope	156	200	156
+reclaim-ignores-state	the intruder was refused	53	200	8740
+reclaim-ignores-state	user state converged	170	200	170
+reclaim-ignores-state	user state convergence not required: slow links break push-pull	18	200	18
+reclaim-ignores-state	user write learned by push-pull	93	200	9095
+reclaim-ignores-state	user write received by gossip	65	200	10276
+merge-bumps-inc	#312: a lost node held alive again by a process that had held it dead or forgotten it	4	200	8
+merge-bumps-inc	C13 relaxed: an UpdateNode whose process died mid-call	16	200	47
+merge-bumps-inc	C16: a refused join returned an error	20	200	99
+merge-bumps-inc	C19 not required: false suspicions expected at the end	5	200	5
+merge-bumps-inc	C19 not required: state sent before the detection arrived after it	1	200	4
+merge-bumps-inc	C19 not required: suspicions go on after the faults	16	200	16
+merge-bumps-inc	C19: still converged at the end	117	200	117
+merge-bumps-inc	C20: Join after Leave returned an error	76	200	640
+merge-bumps-inc	C5 not required: false deaths go on after the faults	1	200	1
+merge-bumps-inc	C5 not required: isolated too long without the agent	2	200	2
+merge-bumps-inc	C5 undecided: B outlasts the recovery phase	3	200	3
+merge-bumps-inc	C5 weakened: push-pull off, a member not held at all	5	200	31
+merge-bumps-inc	C5 weakened: push-pull off, a process behind its own incarnation (N2)	3	200	62
+merge-bumps-inc	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	3	200	113
+merge-bumps-inc	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	3	200	4
+merge-bumps-inc	C5 weakened: suspicions go on after the faults	1	200	1
+merge-bumps-inc	C6 excused for a process paused, slow or stalled since the loss	33	200	1085
+merge-bumps-inc	C6 undecided: D outlasts the run	2	200	2
+merge-bumps-inc	Leave succeeded	86	200	1321
+merge-bumps-inc	N4: a message delivered to the node now at the target's old address	1	200	25
+merge-bumps-inc	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+merge-bumps-inc	UpdateNode succeeded	104	200	6182
+merge-bumps-inc	a TCP fallback ping started	145	200	30910
+merge-bumps-inc	a declaration excused: a link of the accused or the suspecter was cut	1	200	4
+merge-bumps-inc	a declaration excused: a machine was down	5	200	19
+merge-bumps-inc	a declaration excused: a machine was paused	2	200	3
+merge-bumps-inc	a declaration excused: the accused had left	2	200	4
+merge-bumps-inc	a declaration excused: the accused's process was young	8	200	21
+merge-bumps-inc	a join across the alive gate succeeded	29	200	131
+merge-bumps-inc	a left node came back as a new process	64	200	303
+merge-bumps-inc	a link blocks UDP	43	200	262
+merge-bumps-inc	a link is slow	81	200	807
+merge-bumps-inc	a lost machine detected by every process within D	70	200	165
+merge-bumps-inc	a machine has a slow disk	81	200	185
+merge-bumps-inc	a member left or failed	164	200	5127
+merge-bumps-inc	a member refused a foreign join	21	200	191
+merge-bumps-inc	a message sent to a stale address	3	200	118
+merge-bumps-inc	a name reclaimed at a new address	3	200	38
+merge-bumps-inc	a node alone rejoined the seeds	7	200	9
+merge-bumps-inc	a node moved to another address	20	200	51
+merge-bumps-inc	a node re-tagged after refuting	94	200	3964
+merge-bumps-inc	a node refuted an accusation	188	200	118385
+merge-bumps-inc	a node removed the old key	18	200	62
+merge-bumps-inc	a periodic rejoin reached a seed	55	200	6633
+merge-bumps-inc	a probe failed after its TCP fallback	159	200	21088
+merge-bumps-inc	a process left below an earlier process's incarnation	47	200	763
+merge-bumps-inc	a shut-down process's suspicion timed out	32	200	88
+merge-bumps-inc	a slow delegate call	67	200	43892
+merge-bumps-inc	a stale death outlived a push-pull interval	5	200	173
+merge-bumps-inc	a suspicion timed out	118	200	2364
+merge-bumps-inc	a suspicion timed out fully confirmed	51	200	723
+merge-bumps-inc	agent reconnected a failed member	18	200	44
+merge-bumps-inc	an AliveDelegate refused a node of the other datacenter	31	200	2733
+merge-bumps-inc	an address conflict	13	200	1386
+merge-bumps-inc	cluster converged	156	200	156
+merge-bumps-inc	config: DeadNodeReclaimTime	20	200	20
+merge-bumps-inc	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+merge-bumps-inc	config: TCP-only transport	34	200	34
+merge-bumps-inc	config: alive gate	31	200	31
+merge-bumps-inc	config: big state	64	200	64
+merge-bumps-inc	config: encryption enabled live	34	200	34
+merge-bumps-inc	config: join storm	20	200	20
+merge-bumps-inc	config: key rotation	20	200	20
+merge-bumps-inc	config: periodic rejoin	91	200	91
+merge-bumps-inc	config: push-pull off	10	200	10
+merge-bumps-inc	config: slow delegate	71	200	71
+merge-bumps-inc	connection reset at heal	31	200	77
+merge-bumps-inc	fault: disk.full	113	200	316
+merge-bumps-inc	fault: disk.stall	75	200	483
+merge-bumps-inc	fault: host.crash	110	200	461
+merge-bumps-inc	fault: host.lose	75	200	186
+merge-bumps-inc	fault: host.mass-restart	95	200	776
+merge-bumps-inc	fault: host.pause	121	200	578
+merge-bumps-inc	fault: host.slow	68	200	10767
+merge-bumps-inc	fault: link.cut	124	200	632
+merge-bumps-inc	fault: link.heal-reset	31	200	77
+merge-bumps-inc	fault: link.reset	26	200	50
+merge-bumps-inc	fault: link.udp-dup	96	200	4243
+merge-bumps-inc	fault: link.udp-loss	113	200	19662
+merge-bumps-inc	key rollout: enable done	27	200	27
+merge-bumps-inc	key rollout: rotate done	19	200	19
+merge-bumps-inc	link blocked a datagram	28	200	6794
+merge-bumps-inc	link lost a datagram	73	200	3498
+merge-bumps-inc	link lost a segment	82	200	1959
+merge-bumps-inc	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	13	200	845
+merge-bumps-inc	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	12	200	541
+merge-bumps-inc	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+merge-bumps-inc	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	4	200	37
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: EOF	19	200	649
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	9	200	37
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	63	200	11352
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	7
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+merge-bumps-inc	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	6	200	6
+merge-bumps-inc	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	2	200	5
+merge-bumps-inc	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	9	200	10
+merge-bumps-inc	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	1
+merge-bumps-inc	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	1	200	24
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	6	200	33
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	10	200	38
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	3	200	3
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	15	200	54
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	20	200	322
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	1	200	1
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	3	200	4
+merge-bumps-inc	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	8	200	15
+merge-bumps-inc	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	7	200	23
+merge-bumps-inc	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	6	200	12
+merge-bumps-inc	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	5	200	6
+merge-bumps-inc	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	2	200	2
+merge-bumps-inc	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	82
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	18	200	569
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	21	200	715
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	3	200	6
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	6	200	13
+merge-bumps-inc	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	46	200	188
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	20
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	131
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	2	200	2
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	22	200	117
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	8	200	63
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	8	200	105
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	2	200	2
+merge-bumps-inc	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	2	200	2
+merge-bumps-inc	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	5	200	9
+merge-bumps-inc	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	4	200	7
+merge-bumps-inc	log: ERR memberlist: Failed to send nack: dial tcp: i/o timeout from=ADDR	1	200	1
+merge-bumps-inc	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	11	200	23
+merge-bumps-inc	log: ERR memberlist: Push/Pull with ADDR failed: EOF	2	200	4
+merge-bumps-inc	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+merge-bumps-inc	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	93
+merge-bumps-inc	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	4	200	57
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: EOF	6	200	44
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	3	200	20
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	28	200	96
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	2	200	2
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: failed to add label header to stream: write tcp ADDR->ADDR: connection reset by 	1	200	1
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	3	200	3
+merge-bumps-inc	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	18	200	197
+merge-bumps-inc	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	37
+merge-bumps-inc	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	154
+merge-bumps-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	38	200	170
+merge-bumps-inc	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	71	200	2019
+merge-bumps-inc	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	27	200	23348
+merge-bumps-inc	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	19	200	11036
+merge-bumps-inc	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	82
+merge-bumps-inc	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	20	200	140
+merge-bumps-inc	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	98	200	2224
+merge-bumps-inc	log: INFO memberlist: Suspect ADDR has failed, no acks received	27	200	1072
+merge-bumps-inc	log: INFO memberlist: Suspect NODE has failed, no acks received	132	200	20016
+merge-bumps-inc	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	3	200	38
+merge-bumps-inc	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	3	200	82
+merge-bumps-inc	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	3	200	36
+merge-bumps-inc	log: WARN memberlist: Refuting a dead message (from: ADDR)	4	200	4
+merge-bumps-inc	log: WARN memberlist: Refuting a dead message (from: NODE)	17	200	26
+merge-bumps-inc	log: WARN memberlist: Refuting a dead message (from: SELF)	43	200	138
+merge-bumps-inc	log: WARN memberlist: Refuting a suspect message (from: ADDR)	14	200	265
+merge-bumps-inc	log: WARN memberlist: Refuting a suspect message (from: NODE)	78	200	7050
+merge-bumps-inc	log: WARN memberlist: Refuting a suspect message (from: SELF)	62	200	149
+merge-bumps-inc	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	188	200	110753
+merge-bumps-inc	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	23	200	1113
+merge-bumps-inc	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	95	200	3255
+merge-bumps-inc	log: WARN memberlist: failed to resolve : lookup : no such host	1	200	1
+merge-bumps-inc	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	13	200	396
+merge-bumps-inc	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1301
+merge-bumps-inc	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1432
+merge-bumps-inc	machine crashed	130	200	815
+merge-bumps-inc	machine killed	45	200	364
+merge-bumps-inc	machine lost	75	200	186
+merge-bumps-inc	machine lost for good	75	200	186
+merge-bumps-inc	message delivered	98	200	5184
+merge-bumps-inc	node joined at boot	187	200	2554
+merge-bumps-inc	node left and shut down	86	200	1326
+merge-bumps-inc	probe completed	177	200	364260
+merge-bumps-inc	probe timeout raised to the network's p99 RTT	51	200	51
+merge-bumps-inc	scenario: foreign nodes	52	200	52
+merge-bumps-inc	scenario: join seeds	68	200	68
+merge-bumps-inc	scenario: moving nodes	44	200	44
+merge-bumps-inc	scenario: no agent	36	200	36
+merge-bumps-inc	scenario: plain	104	200	104
+merge-bumps-inc	seed inside the accuracy envelope	37	200	37
+merge-bumps-inc	seed outside the accuracy envelope	125	200	125
+merge-bumps-inc	the intruder was refused	46	200	8284
+merge-bumps-inc	user state converged	139	200	139
+merge-bumps-inc	user state convergence not required: slow links break push-pull	17	200	17
+merge-bumps-inc	user write learned by push-pull	91	200	5957
+merge-bumps-inc	user write received by gossip	64	200	8352
+reliable-acks-undelivered	#312: a lost node held alive again by a process that had held it dead or forgotten it	4	200	4
+reliable-acks-undelivered	C13 relaxed: an UpdateNode whose process died mid-call	15	200	17
+reliable-acks-undelivered	C16: a refused join returned an error	20	200	109
+reliable-acks-undelivered	C19 not required: state sent before the detection arrived after it	1	200	1
+reliable-acks-undelivered	C19 not required: suspicions go on after the faults	8	200	8
+reliable-acks-undelivered	C19: still converged at the end	91	200	91
+reliable-acks-undelivered	C20: Join after Leave returned an error	81	200	1164
+reliable-acks-undelivered	C5 not required: a mutual split without the agent (S5)	1	200	1
+reliable-acks-undelivered	C5 not required: false deaths go on after the faults	2	200	2
+reliable-acks-undelivered	C5 not required: isolated too long without the agent	3	200	3
+reliable-acks-undelivered	C5 weakened: push-pull off, a member not held at all	6	200	28
+reliable-acks-undelivered	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+reliable-acks-undelivered	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	5	200	60
+reliable-acks-undelivered	C6 excused for a process paused, slow or stalled since the loss	36	200	678
+reliable-acks-undelivered	Leave succeeded	86	200	2371
+reliable-acks-undelivered	N4: a message delivered to the node now at the target's old address	1	200	5
+reliable-acks-undelivered	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+reliable-acks-undelivered	UpdateNode succeeded	104	200	3540
+reliable-acks-undelivered	a TCP fallback ping started	150	200	45211
+reliable-acks-undelivered	a dead name reclaimed by an alive from an address its node left	1	200	2
+reliable-acks-undelivered	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+reliable-acks-undelivered	a declaration excused: a machine was down	1	200	3
+reliable-acks-undelivered	a declaration excused: the accused's process was young	3	200	8
+reliable-acks-undelivered	a join across the alive gate succeeded	31	200	144
+reliable-acks-undelivered	a left node came back as a new process	63	200	1142
+reliable-acks-undelivered	a link blocks UDP	43	200	277
+reliable-acks-undelivered	a link is slow	81	200	854
+reliable-acks-undelivered	a lost machine detected by every process within D	87	200	240
+reliable-acks-undelivered	a machine has a slow disk	81	200	185
+reliable-acks-undelivered	a member left or failed	173	200	11889
+reliable-acks-undelivered	a member refused a foreign join	21	200	218
+reliable-acks-undelivered	a message sent to a stale address	8	200	74
+reliable-acks-undelivered	a name reclaimed at a new address	7	200	51
+reliable-acks-undelivered	a node alone rejoined the seeds	10	200	17
+reliable-acks-undelivered	a node moved to another address	26	200	83
+reliable-acks-undelivered	a node re-tagged after refuting	79	200	885
+reliable-acks-undelivered	a node refuted an accusation	171	200	22995
+reliable-acks-undelivered	a node removed the old key	20	200	67
+reliable-acks-undelivered	a periodic rejoin reached a seed	65	200	9458
+reliable-acks-undelivered	a probe failed after its TCP fallback	172	200	43115
+reliable-acks-undelivered	a process left below an earlier process's incarnation	62	200	952
+reliable-acks-undelivered	a shut-down process's suspicion timed out	50	200	476
+reliable-acks-undelivered	a slow delegate call	67	200	73255
+reliable-acks-undelivered	a stale death outlived a push-pull interval	10	200	397
+reliable-acks-undelivered	a suspicion timed out	150	200	5958
+reliable-acks-undelivered	a suspicion timed out fully confirmed	78	200	2859
+reliable-acks-undelivered	agent reconnected a failed member	25	200	89
+reliable-acks-undelivered	an AliveDelegate refused a node of the other datacenter	31	200	2966
+reliable-acks-undelivered	an address conflict	20	200	766
+reliable-acks-undelivered	cluster converged	194	200	194
+reliable-acks-undelivered	config: DeadNodeReclaimTime	20	200	20
+reliable-acks-undelivered	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+reliable-acks-undelivered	config: TCP-only transport	34	200	34
+reliable-acks-undelivered	config: alive gate	31	200	31
+reliable-acks-undelivered	config: big state	64	200	64
+reliable-acks-undelivered	config: encryption enabled live	34	200	34
+reliable-acks-undelivered	config: join storm	20	200	20
+reliable-acks-undelivered	config: key rotation	20	200	20
+reliable-acks-undelivered	config: periodic rejoin	91	200	91
+reliable-acks-undelivered	config: push-pull off	10	200	10
+reliable-acks-undelivered	config: slow delegate	71	200	71
+reliable-acks-undelivered	connection reset at heal	32	200	80
+reliable-acks-undelivered	fault: disk.full	126	200	393
+reliable-acks-undelivered	fault: disk.stall	82	200	603
+reliable-acks-undelivered	fault: host.crash	122	200	534
+reliable-acks-undelivered	fault: host.lose	87	200	240
+reliable-acks-undelivered	fault: host.mass-restart	108	200	1015
+reliable-acks-undelivered	fault: host.pause	130	200	654
+reliable-acks-undelivered	fault: host.slow	68	200	12573
+reliable-acks-undelivered	fault: link.cut	137	200	762
+reliable-acks-undelivered	fault: link.heal-reset	32	200	80
+reliable-acks-undelivered	fault: link.reset	27	200	66
+reliable-acks-undelivered	fault: link.udp-dup	99	200	3689
+reliable-acks-undelivered	fault: link.udp-loss	113	200	18820
+reliable-acks-undelivered	key rollout: enable done	34	200	34
+reliable-acks-undelivered	key rollout: rotate done	20	200	20
+reliable-acks-undelivered	link blocked a datagram	28	200	13130
+reliable-acks-undelivered	link lost a datagram	73	200	2923
+reliable-acks-undelivered	link lost a segment	82	200	2381
+reliable-acks-undelivered	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	20	200	646
+reliable-acks-undelivered	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	16	200	120
+reliable-acks-undelivered	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	3	200	13
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: EOF	18	200	592
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	13	200	30
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	82	200	19058
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	6
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	5	200	5
+reliable-acks-undelivered	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: assigning negative signed value: -N, t	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	1	200	5
+reliable-acks-undelivered	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	3	200	12
+reliable-acks-undelivered	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	1	200	3
+reliable-acks-undelivered	log: ERR memberlist: Failed to forward ack: write udp ADDR: use of closed network connection from=ADDR	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	12	200	12
+reliable-acks-undelivered	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	200	6
+reliable-acks-undelivered	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	12	200	77
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	16	200	122
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write udp ADDR: use of closed network connecti	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	16	200	61
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	23	200	265
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	6
+reliable-acks-undelivered	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	14	200	28
+reliable-acks-undelivered	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	13	200	61
+reliable-acks-undelivered	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	8	200	28
+reliable-acks-undelivered	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	10	200	12
+reliable-acks-undelivered	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	8	200	13
+reliable-acks-undelivered	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	58
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	20	200	571
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	24	200	703
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	2	200	5
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	4	200	12
+reliable-acks-undelivered	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	52	200	443
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	57
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	111
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	34	200	412
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	8	200	134
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	10	200	116
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	3	200	3
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	3
+reliable-acks-undelivered	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	5	200	5
+reliable-acks-undelivered	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	4	200	21
+reliable-acks-undelivered	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	5	200	24
+reliable-acks-undelivered	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	21	200	130
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with ADDR failed: EOF	5	200	43
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	30
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	9	200	133
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: EOF	6	200	73
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	11	200	11
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	31	200	61
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	2	200	3
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	15	200	271
+reliable-acks-undelivered	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	42
+reliable-acks-undelivered	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	176
+reliable-acks-undelivered	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+reliable-acks-undelivered	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	38	200	249
+reliable-acks-undelivered	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	77	200	7015
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	34	200	25741
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	20	200	11155
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	58
+reliable-acks-undelivered	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	1	200	1
+reliable-acks-undelivered	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	27	200	398
+reliable-acks-undelivered	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	123	200	5560
+reliable-acks-undelivered	log: INFO memberlist: Suspect ADDR has failed, no acks received	30	200	5930
+reliable-acks-undelivered	log: INFO memberlist: Suspect NODE has failed, no acks received	142	200	37185
+reliable-acks-undelivered	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	7	200	51
+reliable-acks-undelivered	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	3	200	25
+reliable-acks-undelivered	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	3	200	10
+reliable-acks-undelivered	log: WARN memberlist: Refuting a dead message (from: ADDR)	7	200	10
+reliable-acks-undelivered	log: WARN memberlist: Refuting a dead message (from: NODE)	19	200	51
+reliable-acks-undelivered	log: WARN memberlist: Refuting a dead message (from: SELF)	64	200	462
+reliable-acks-undelivered	log: WARN memberlist: Refuting a suspect message (from: ADDR)	22	200	3966
+reliable-acks-undelivered	log: WARN memberlist: Refuting a suspect message (from: NODE)	105	200	17491
+reliable-acks-undelivered	log: WARN memberlist: Refuting a suspect message (from: SELF)	95	200	531
+reliable-acks-undelivered	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	104	200	484
+reliable-acks-undelivered	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	24	200	2663
+reliable-acks-undelivered	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	110	200	5167
+reliable-acks-undelivered	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	4	200	17
+reliable-acks-undelivered	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1314
+reliable-acks-undelivered	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1652
+reliable-acks-undelivered	machine crashed	150	200	1007
+reliable-acks-undelivered	machine killed	56	200	458
+reliable-acks-undelivered	machine lost	87	200	240
+reliable-acks-undelivered	machine lost for good	87	200	240
+reliable-acks-undelivered	message delivered	99	200	3042
+reliable-acks-undelivered	node joined at boot	188	200	3604
+reliable-acks-undelivered	node left and shut down	86	200	2379
+reliable-acks-undelivered	probe completed	181	200	504899
+reliable-acks-undelivered	probe timeout raised to the network's p99 RTT	51	200	51
+reliable-acks-undelivered	scenario: foreign nodes	52	200	52
+reliable-acks-undelivered	scenario: join seeds	68	200	68
+reliable-acks-undelivered	scenario: moving nodes	44	200	44
+reliable-acks-undelivered	scenario: no agent	36	200	36
+reliable-acks-undelivered	scenario: plain	104	200	104
+reliable-acks-undelivered	seed inside the accuracy envelope	20	200	20
+reliable-acks-undelivered	seed outside the accuracy envelope	82	200	82
+reliable-acks-undelivered	the intruder was refused	54	200	9009
+reliable-acks-undelivered	user state converged	176	200	176
+reliable-acks-undelivered	user state convergence not required: slow links break push-pull	18	200	18
+reliable-acks-undelivered	user write learned by push-pull	94	200	9704
+reliable-acks-undelivered	user write received by gossip	65	200	10504
+pushpull-handler-leaks	#312: a lost node held alive again by a process that had held it dead or forgotten it	4	200	4
+pushpull-handler-leaks	C13 relaxed: an UpdateNode whose process died mid-call	15	200	17
+pushpull-handler-leaks	C16: a refused join returned an error	20	200	109
+pushpull-handler-leaks	C19 not required: state sent before the detection arrived after it	1	200	1
+pushpull-handler-leaks	C19 not required: suspicions go on after the faults	9	200	9
+pushpull-handler-leaks	C19: still converged at the end	157	200	157
+pushpull-handler-leaks	C20: Join after Leave returned an error	81	200	1164
+pushpull-handler-leaks	C5 not required: false deaths go on after the faults	2	200	2
+pushpull-handler-leaks	C5 not required: isolated too long without the agent	3	200	3
+pushpull-handler-leaks	C5 weakened: push-pull off, a member not held at all	6	200	28
+pushpull-handler-leaks	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+pushpull-handler-leaks	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	5	200	60
+pushpull-handler-leaks	C6 excused for a process paused, slow or stalled since the loss	36	200	678
+pushpull-handler-leaks	Leave succeeded	86	200	2371
+pushpull-handler-leaks	N4: a message delivered to the node now at the target's old address	1	200	7
+pushpull-handler-leaks	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+pushpull-handler-leaks	UpdateNode succeeded	104	200	3540
+pushpull-handler-leaks	a TCP fallback ping started	150	200	37403
+pushpull-handler-leaks	a dead name reclaimed by an alive from an address its node left	1	200	2
+pushpull-handler-leaks	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+pushpull-handler-leaks	a declaration excused: a machine was down	3	200	13
+pushpull-handler-leaks	a declaration excused: a machine was paused	1	200	3
+pushpull-handler-leaks	a declaration excused: the accused's process was young	13	200	40
+pushpull-handler-leaks	a join across the alive gate succeeded	31	200	142
+pushpull-handler-leaks	a left node came back as a new process	63	200	1142
+pushpull-handler-leaks	a link blocks UDP	43	200	289
+pushpull-handler-leaks	a link is slow	81	200	865
+pushpull-handler-leaks	a lost machine detected by every process within D	87	200	240
+pushpull-handler-leaks	a machine has a slow disk	81	200	185
+pushpull-handler-leaks	a member left or failed	173	200	11700
+pushpull-handler-leaks	a member refused a foreign join	21	200	218
+pushpull-handler-leaks	a message sent to a stale address	8	200	90
+pushpull-handler-leaks	a name reclaimed at a new address	7	200	53
+pushpull-handler-leaks	a node alone rejoined the seeds	10	200	17
+pushpull-handler-leaks	a node moved to another address	26	200	83
+pushpull-handler-leaks	a node re-tagged after refuting	79	200	885
+pushpull-handler-leaks	a node refuted an accusation	171	200	19731
+pushpull-handler-leaks	a node removed the old key	20	200	67
+pushpull-handler-leaks	a periodic rejoin reached a seed	65	200	6069
+pushpull-handler-leaks	a probe failed after its TCP fallback	172	200	38966
+pushpull-handler-leaks	a process left below an earlier process's incarnation	62	200	952
+pushpull-handler-leaks	a push-pull refused as too many	28	200	28
+pushpull-handler-leaks	a shut-down process's suspicion timed out	50	200	476
+pushpull-handler-leaks	a slow delegate call	67	200	48616
+pushpull-handler-leaks	a stale death outlived a push-pull interval	10	200	357
+pushpull-handler-leaks	a suspicion timed out	150	200	5815
+pushpull-handler-leaks	a suspicion timed out fully confirmed	78	200	2742
+pushpull-handler-leaks	agent reconnected a failed member	25	200	86
+pushpull-handler-leaks	an AliveDelegate refused a node of the other datacenter	31	200	2926
+pushpull-handler-leaks	an address conflict	20	200	785
+pushpull-handler-leaks	cluster converged	194	200	194
+pushpull-handler-leaks	config: DeadNodeReclaimTime	20	200	20
+pushpull-handler-leaks	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+pushpull-handler-leaks	config: TCP-only transport	34	200	34
+pushpull-handler-leaks	config: alive gate	31	200	31
+pushpull-handler-leaks	config: big state	64	200	64
+pushpull-handler-leaks	config: encryption enabled live	34	200	34
+pushpull-handler-leaks	config: join storm	20	200	20
+pushpull-handler-leaks	config: key rotation	20	200	20
+pushpull-handler-leaks	config: periodic rejoin	91	200	91
+pushpull-handler-leaks	config: push-pull off	10	200	10
+pushpull-handler-leaks	config: slow delegate	71	200	71
+pushpull-handler-leaks	connection reset at heal	32	200	80
+pushpull-handler-leaks	fault: disk.full	126	200	393
+pushpull-handler-leaks	fault: disk.stall	82	200	603
+pushpull-handler-leaks	fault: host.crash	122	200	534
+pushpull-handler-leaks	fault: host.lose	87	200	240
+pushpull-handler-leaks	fault: host.mass-restart	108	200	1015
+pushpull-handler-leaks	fault: host.pause	130	200	654
+pushpull-handler-leaks	fault: host.slow	68	200	12573
+pushpull-handler-leaks	fault: link.cut	137	200	762
+pushpull-handler-leaks	fault: link.heal-reset	32	200	80
+pushpull-handler-leaks	fault: link.reset	27	200	66
+pushpull-handler-leaks	fault: link.udp-dup	99	200	3689
+pushpull-handler-leaks	fault: link.udp-loss	113	200	18820
+pushpull-handler-leaks	key rollout: enable done	34	200	34
+pushpull-handler-leaks	key rollout: rotate done	20	200	20
+pushpull-handler-leaks	link blocked a datagram	28	200	13130
+pushpull-handler-leaks	link lost a datagram	73	200	2919
+pushpull-handler-leaks	link lost a segment	82	200	2380
+pushpull-handler-leaks	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	20	200	660
+pushpull-handler-leaks	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	16	200	125
+pushpull-handler-leaks	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	3	200	13
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: EOF	18	200	502
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	13	200	30
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	82	200	14005
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	6
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	5	200	5
+pushpull-handler-leaks	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: assigning negative signed value: -N, t	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	1	200	5
+pushpull-handler-leaks	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	3	200	12
+pushpull-handler-leaks	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	1	200	3
+pushpull-handler-leaks	log: ERR memberlist: Failed to forward ack: write udp ADDR: use of closed network connection from=ADDR	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	12	200	12
+pushpull-handler-leaks	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	200	6
+pushpull-handler-leaks	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	1	200	9
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	12	200	77
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	16	200	122
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write udp ADDR: use of closed network connecti	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	16	200	61
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	23	200	265
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	6
+pushpull-handler-leaks	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	14	200	28
+pushpull-handler-leaks	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	13	200	61
+pushpull-handler-leaks	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	8	200	28
+pushpull-handler-leaks	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	10	200	12
+pushpull-handler-leaks	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	8	200	13
+pushpull-handler-leaks	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	58
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	20	200	571
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	24	200	703
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	2	200	5
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	4	200	12
+pushpull-handler-leaks	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	52	200	443
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	57
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	111
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	34	200	412
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	8	200	134
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	10	200	116
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	3	200	3
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	3
+pushpull-handler-leaks	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	5	200	5
+pushpull-handler-leaks	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	4	200	21
+pushpull-handler-leaks	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	5	200	24
+pushpull-handler-leaks	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	21	200	130
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with ADDR failed: EOF	5	200	25
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	30
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	9	200	96
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: EOF	6	200	48
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	11	200	11
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	31	200	61
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	2	200	3
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	15	200	221
+pushpull-handler-leaks	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	42
+pushpull-handler-leaks	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	176
+pushpull-handler-leaks	log: ERR memberlist: Too many pending push/pull requests	28	200	28
+pushpull-handler-leaks	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+pushpull-handler-leaks	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	38	200	232
+pushpull-handler-leaks	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	77	200	4043
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	34	200	23915
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	20	200	9517
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	58
+pushpull-handler-leaks	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	1	200	1
+pushpull-handler-leaks	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	27	200	397
+pushpull-handler-leaks	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	123	200	5418
+pushpull-handler-leaks	log: INFO memberlist: Suspect ADDR has failed, no acks received	30	200	3259
+pushpull-handler-leaks	log: INFO memberlist: Suspect NODE has failed, no acks received	142	200	35707
+pushpull-handler-leaks	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	7	200	53
+pushpull-handler-leaks	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	3	200	26
+pushpull-handler-leaks	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	3	200	10
+pushpull-handler-leaks	log: WARN memberlist: Refuting a dead message (from: ADDR)	7	200	10
+pushpull-handler-leaks	log: WARN memberlist: Refuting a dead message (from: NODE)	19	200	48
+pushpull-handler-leaks	log: WARN memberlist: Refuting a dead message (from: SELF)	64	200	462
+pushpull-handler-leaks	log: WARN memberlist: Refuting a suspect message (from: ADDR)	22	200	1853
+pushpull-handler-leaks	log: WARN memberlist: Refuting a suspect message (from: NODE)	105	200	16429
+pushpull-handler-leaks	log: WARN memberlist: Refuting a suspect message (from: SELF)	94	200	446
+pushpull-handler-leaks	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	104	200	483
+pushpull-handler-leaks	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	24	200	2636
+pushpull-handler-leaks	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	110	200	4860
+pushpull-handler-leaks	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	4	200	17
+pushpull-handler-leaks	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1274
+pushpull-handler-leaks	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1652
+pushpull-handler-leaks	machine crashed	150	200	1007
+pushpull-handler-leaks	machine killed	56	200	458
+pushpull-handler-leaks	machine lost	87	200	240
+pushpull-handler-leaks	machine lost for good	87	200	240
+pushpull-handler-leaks	message delivered	99	200	6372
+pushpull-handler-leaks	node joined at boot	188	200	3603
+pushpull-handler-leaks	node left and shut down	86	200	2379
+pushpull-handler-leaks	probe completed	181	200	454187
+pushpull-handler-leaks	probe timeout raised to the network's p99 RTT	51	200	51
+pushpull-handler-leaks	scenario: foreign nodes	52	200	52
+pushpull-handler-leaks	scenario: join seeds	68	200	68
+pushpull-handler-leaks	scenario: moving nodes	44	200	44
+pushpull-handler-leaks	scenario: no agent	36	200	36
+pushpull-handler-leaks	scenario: plain	104	200	104
+pushpull-handler-leaks	seed inside the accuracy envelope	36	200	36
+pushpull-handler-leaks	seed outside the accuracy envelope	136	200	136
+pushpull-handler-leaks	the intruder was refused	54	200	8491
+pushpull-handler-leaks	user state converged	176	200	176
+pushpull-handler-leaks	user state convergence not required: slow links break push-pull	18	200	18
+pushpull-handler-leaks	user write learned by push-pull	94	200	9704
+pushpull-handler-leaks	user write received by gossip	65	200	10504
+fix-off:fix-random-seq	#312: a lost node held alive again by a process that had held it dead or forgotten it	4	200	5
+fix-off:fix-random-seq	C13 relaxed: an UpdateNode whose process died mid-call	15	200	25
+fix-off:fix-random-seq	C16: a refused join returned an error	20	200	110
+fix-off:fix-random-seq	C19 not required: suspicions go on after the faults	11	200	11
+fix-off:fix-random-seq	C19: still converged at the end	182	200	182
+fix-off:fix-random-seq	C20: Join after Leave returned an error	83	200	1170
+fix-off:fix-random-seq	C5 not required: a mutual split without the agent (S5)	1	200	1
+fix-off:fix-random-seq	C5 not required: false deaths go on after the faults	2	200	2
+fix-off:fix-random-seq	C5 not required: isolated too long without the agent	3	200	3
+fix-off:fix-random-seq	C5 weakened: push-pull off, a member not held at all	7	200	2898
+fix-off:fix-random-seq	C5 weakened: push-pull off, an earlier process's alive held at the current one's incarnation (N2)	1	200	1
+fix-off:fix-random-seq	C5 weakened: suspicions go on after the faults	1	200	1
+fix-off:fix-random-seq	C6 excused for a process paused, slow or stalled since the loss	37	200	602
+fix-off:fix-random-seq	Leave succeeded	87	200	2396
+fix-off:fix-random-seq	N4: a message delivered to the node now at the target's old address	1	200	4
+fix-off:fix-random-seq	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+fix-off:fix-random-seq	UpdateNode succeeded	104	200	3615
+fix-off:fix-random-seq	a TCP fallback ping started	148	200	45147
+fix-off:fix-random-seq	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+fix-off:fix-random-seq	a declaration excused: a machine was down	3	200	11
+fix-off:fix-random-seq	a declaration excused: a machine was paused	1	200	5
+fix-off:fix-random-seq	a declaration excused: the accused's process was young	12	200	46
+fix-off:fix-random-seq	a join across the alive gate succeeded	31	200	149
+fix-off:fix-random-seq	a left node came back as a new process	63	200	1062
+fix-off:fix-random-seq	a link blocks UDP	43	200	301
+fix-off:fix-random-seq	a link is slow	81	200	913
+fix-off:fix-random-seq	a lost machine detected by every process within D	87	200	240
+fix-off:fix-random-seq	a machine has a slow disk	81	200	185
+fix-off:fix-random-seq	a member left or failed	172	200	11930
+fix-off:fix-random-seq	a member refused a foreign join	21	200	220
+fix-off:fix-random-seq	a message sent to a stale address	6	200	82
+fix-off:fix-random-seq	a name reclaimed at a new address	10	200	51
+fix-off:fix-random-seq	a node alone rejoined the seeds	9	200	18
+fix-off:fix-random-seq	a node moved to another address	26	200	83
+fix-off:fix-random-seq	a node re-tagged after refuting	76	200	892
+fix-off:fix-random-seq	a node refuted an accusation	172	200	23556
+fix-off:fix-random-seq	a node removed the old key	19	200	64
+fix-off:fix-random-seq	a periodic rejoin reached a seed	65	200	9433
+fix-off:fix-random-seq	a probe failed after its TCP fallback	174	200	44238
+fix-off:fix-random-seq	a process left below an earlier process's incarnation	61	200	971
+fix-off:fix-random-seq	a shut-down process's suspicion timed out	55	200	444
+fix-off:fix-random-seq	a slow delegate call	67	200	72462
+fix-off:fix-random-seq	a stale death outlived a push-pull interval	12	200	568
+fix-off:fix-random-seq	a suspicion timed out	153	200	5890
+fix-off:fix-random-seq	a suspicion timed out fully confirmed	75	200	2869
+fix-off:fix-random-seq	agent reconnected a failed member	29	200	87
+fix-off:fix-random-seq	an AliveDelegate refused a node of the other datacenter	31	200	3081
+fix-off:fix-random-seq	an address conflict	17	200	781
+fix-off:fix-random-seq	cluster converged	193	200	193
+fix-off:fix-random-seq	config: DeadNodeReclaimTime	20	200	20
+fix-off:fix-random-seq	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+fix-off:fix-random-seq	config: TCP-only transport	34	200	34
+fix-off:fix-random-seq	config: alive gate	31	200	31
+fix-off:fix-random-seq	config: big state	64	200	64
+fix-off:fix-random-seq	config: encryption enabled live	34	200	34
+fix-off:fix-random-seq	config: join storm	20	200	20
+fix-off:fix-random-seq	config: key rotation	20	200	20
+fix-off:fix-random-seq	config: periodic rejoin	91	200	91
+fix-off:fix-random-seq	config: push-pull off	10	200	10
+fix-off:fix-random-seq	config: slow delegate	71	200	71
+fix-off:fix-random-seq	connection reset at heal	28	200	70
+fix-off:fix-random-seq	fault: disk.full	126	200	393
+fix-off:fix-random-seq	fault: disk.stall	82	200	603
+fix-off:fix-random-seq	fault: host.crash	122	200	534
+fix-off:fix-random-seq	fault: host.lose	87	200	240
+fix-off:fix-random-seq	fault: host.mass-restart	108	200	1015
+fix-off:fix-random-seq	fault: host.pause	130	200	654
+fix-off:fix-random-seq	fault: host.slow	68	200	12573
+fix-off:fix-random-seq	fault: link.cut	137	200	762
+fix-off:fix-random-seq	fault: link.heal-reset	28	200	70
+fix-off:fix-random-seq	fault: link.reset	30	200	70
+fix-off:fix-random-seq	fault: link.udp-dup	100	200	3671
+fix-off:fix-random-seq	fault: link.udp-loss	113	200	18983
+fix-off:fix-random-seq	key rollout: enable done	34	200	34
+fix-off:fix-random-seq	key rollout: rotate done	20	200	20
+fix-off:fix-random-seq	link blocked a datagram	28	200	12392
+fix-off:fix-random-seq	link lost a datagram	74	200	2990
+fix-off:fix-random-seq	link lost a segment	82	200	2437
+fix-off:fix-random-seq	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	17	200	659
+fix-off:fix-random-seq	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	15	200	122
+fix-off:fix-random-seq	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	3	200	13
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: EOF	24	200	577
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	15	200	31
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	81	200	19185
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	5	200	7
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	2	200	3
+fix-off:fix-random-seq	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	6	200	6
+fix-off:fix-random-seq	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: cannot decode unsigned integer: unreco	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	2	200	9
+fix-off:fix-random-seq	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	3	200	21
+fix-off:fix-random-seq	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to forward ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	9	200	10
+fix-off:fix-random-seq	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	3	200	3
+fix-off:fix-random-seq	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	5
+fix-off:fix-random-seq	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	1	200	10
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	7	200	51
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	17	200	107
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: i/o timeout	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	15	200	61
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	21	200	247
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	5
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	11	200	21
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	9	200	55
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	6	200	17
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	12	200	15
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	11	200	17
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	89
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	21	200	527
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	23	200	683
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	6	200	11
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	5	200	9
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	56	200	427
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	31
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	109
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	1	200	3
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	32	200	371
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	9	200	121
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	9	200	124
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send indirect ping: write udp ADDR: use of closed network connection from=ADDR	2	200	3
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	2	200	23
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	5	200	22
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send nack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	2
+fix-off:fix-random-seq	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	19	200	120
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with ADDR failed: EOF	6	200	51
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	8	200	22
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	9	200	133
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with ADDR failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: EOF	9	200	71
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	6	200	6
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	29	200	76
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	3	200	3
+fix-off:fix-random-seq	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	16	200	260
+fix-off:fix-random-seq	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	43
+fix-off:fix-random-seq	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	177
+fix-off:fix-random-seq	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	2	200	2
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	50	200	247
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	79	200	6997
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	34	200	25762
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	20	200	11147
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	11	200	89
+fix-off:fix-random-seq	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	2	200	3
+fix-off:fix-random-seq	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	28	200	416
+fix-off:fix-random-seq	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	125	200	5474
+fix-off:fix-random-seq	log: INFO memberlist: Suspect ADDR has failed, no acks received	29	200	5930
+fix-off:fix-random-seq	log: INFO memberlist: Suspect NODE has failed, no acks received	145	200	38308
+fix-off:fix-random-seq	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	10	200	51
+fix-off:fix-random-seq	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	4	200	43
+fix-off:fix-random-seq	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	4	200	20
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a dead message (from: ADDR)	5	200	9
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a dead message (from: NODE)	26	200	51
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a dead message (from: SELF)	62	200	450
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a suspect message (from: ADDR)	22	200	4023
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a suspect message (from: NODE)	102	200	17983
+fix-off:fix-random-seq	log: WARN memberlist: Refuting a suspect message (from: SELF)	91	200	560
+fix-off:fix-random-seq	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	107	200	480
+fix-off:fix-random-seq	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	25	200	2450
+fix-off:fix-random-seq	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	107	200	5238
+fix-off:fix-random-seq	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	4	200	31
+fix-off:fix-random-seq	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	1250
+fix-off:fix-random-seq	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1831
+fix-off:fix-random-seq	machine crashed	150	200	1007
+fix-off:fix-random-seq	machine killed	55	200	443
+fix-off:fix-random-seq	machine lost	87	200	240
+fix-off:fix-random-seq	machine lost for good	87	200	240
+fix-off:fix-random-seq	message delivered	99	200	6410
+fix-off:fix-random-seq	node joined at boot	188	200	3577
+fix-off:fix-random-seq	node left and shut down	87	200	2405
+fix-off:fix-random-seq	probe completed	182	200	503310
+fix-off:fix-random-seq	probe timeout raised to the network's p99 RTT	51	200	51
+fix-off:fix-random-seq	scenario: foreign nodes	52	200	52
+fix-off:fix-random-seq	scenario: join seeds	68	200	68
+fix-off:fix-random-seq	scenario: moving nodes	44	200	44
+fix-off:fix-random-seq	scenario: no agent	36	200	36
+fix-off:fix-random-seq	scenario: plain	104	200	104
+fix-off:fix-random-seq	seed inside the accuracy envelope	38	200	38
+fix-off:fix-random-seq	seed outside the accuracy envelope	162	200	162
+fix-off:fix-random-seq	the intruder was refused	54	200	9030
+fix-off:fix-random-seq	user state converged	178	200	178
+fix-off:fix-random-seq	user state convergence not required: slow links break push-pull	15	200	15
+fix-off:fix-random-seq	user write learned by push-pull	94	200	9655
+fix-off:fix-random-seq	user write received by gossip	65	200	10251
+fix-off:fix-join-after-leave	#217: Join after Leave returned nil	76	200	76
+fix-off:fix-join-after-leave	#312: a lost node held alive again by a process that had held it dead or forgotten it	2	200	3
+fix-off:fix-join-after-leave	C13 relaxed: an UpdateNode whose process died mid-call	11	200	13
+fix-off:fix-join-after-leave	C16: a refused join returned an error	19	200	77
+fix-off:fix-join-after-leave	C19 not required: suspicions go on after the faults	8	200	8
+fix-off:fix-join-after-leave	C19: still converged at the end	111	200	111
+fix-off:fix-join-after-leave	C20: Join after Leave returned an error	12	200	27
+fix-off:fix-join-after-leave	C5 not required: false deaths go on after the faults	2	200	2
+fix-off:fix-join-after-leave	C5 not required: isolated too long without the agent	2	200	2
+fix-off:fix-join-after-leave	C5 weakened: push-pull off, a member not held at all	3	200	10
+fix-off:fix-join-after-leave	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+fix-off:fix-join-after-leave	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	3	200	27
+fix-off:fix-join-after-leave	C6 excused for a process paused, slow or stalled since the loss	27	200	563
+fix-off:fix-join-after-leave	Leave succeeded	86	200	341
+fix-off:fix-join-after-leave	N4: a message delivered to the node now at the target's old address	1	200	7
+fix-off:fix-join-after-leave	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+fix-off:fix-join-after-leave	UpdateNode succeeded	99	200	2584
+fix-off:fix-join-after-leave	a TCP fallback ping started	143	200	26552
+fix-off:fix-join-after-leave	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+fix-off:fix-join-after-leave	a declaration excused: a machine was down	3	200	13
+fix-off:fix-join-after-leave	a declaration excused: a machine was paused	1	200	3
+fix-off:fix-join-after-leave	a declaration excused: the accused's process was young	11	200	33
+fix-off:fix-join-after-leave	a join across the alive gate succeeded	31	200	80
+fix-off:fix-join-after-leave	a left node came back as a new process	27	200	189
+fix-off:fix-join-after-leave	a link blocks UDP	42	200	265
+fix-off:fix-join-after-leave	a link is slow	80	200	788
+fix-off:fix-join-after-leave	a lost machine detected by every process within D	61	200	152
+fix-off:fix-join-after-leave	a machine has a slow disk	81	200	185
+fix-off:fix-join-after-leave	a member left or failed	173	200	5336
+fix-off:fix-join-after-leave	a member refused a foreign join	20	200	170
+fix-off:fix-join-after-leave	a message sent to a stale address	3	200	77
+fix-off:fix-join-after-leave	a name reclaimed at a new address	5	200	41
+fix-off:fix-join-after-leave	a node alone rejoined the seeds	9	200	16
+fix-off:fix-join-after-leave	a node moved to another address	17	200	44
+fix-off:fix-join-after-leave	a node re-tagged after refuting	66	200	513
+fix-off:fix-join-after-leave	a node refuted an accusation	148	200	9320
+fix-off:fix-join-after-leave	a node removed the old key	13	200	47
+fix-off:fix-join-after-leave	a periodic rejoin reached a seed	43	200	5567
+fix-off:fix-join-after-leave	a probe failed after its TCP fallback	148	200	18437
+fix-off:fix-join-after-leave	a process left below an earlier process's incarnation	13	200	24
+fix-off:fix-join-after-leave	a shut-down process's suspicion timed out	11	200	22
+fix-off:fix-join-after-leave	a slow delegate call	67	200	33985
+fix-off:fix-join-after-leave	a stale death outlived a push-pull interval	9	200	349
+fix-off:fix-join-after-leave	a suspicion timed out	113	200	3231
+fix-off:fix-join-after-leave	a suspicion timed out fully confirmed	61	200	1424
+fix-off:fix-join-after-leave	agent reconnected a failed member	21	200	74
+fix-off:fix-join-after-leave	an AliveDelegate refused a node of the other datacenter	31	200	2139
+fix-off:fix-join-after-leave	an address conflict	13	200	642
+fix-off:fix-join-after-leave	cluster converged	120	200	120
+fix-off:fix-join-after-leave	config: DeadNodeReclaimTime	20	200	20
+fix-off:fix-join-after-leave	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+fix-off:fix-join-after-leave	config: TCP-only transport	34	200	34
+fix-off:fix-join-after-leave	config: alive gate	31	200	31
+fix-off:fix-join-after-leave	config: big state	64	200	64
+fix-off:fix-join-after-leave	config: encryption enabled live	34	200	34
+fix-off:fix-join-after-leave	config: join storm	20	200	20
+fix-off:fix-join-after-leave	config: key rotation	20	200	20
+fix-off:fix-join-after-leave	config: periodic rejoin	91	200	91
+fix-off:fix-join-after-leave	config: push-pull off	10	200	10
+fix-off:fix-join-after-leave	config: slow delegate	71	200	71
+fix-off:fix-join-after-leave	connection reset at heal	26	200	67
+fix-off:fix-join-after-leave	fault: disk.full	91	200	224
+fix-off:fix-join-after-leave	fault: disk.stall	70	200	388
+fix-off:fix-join-after-leave	fault: host.crash	91	200	366
+fix-off:fix-join-after-leave	fault: host.lose	64	200	156
+fix-off:fix-join-after-leave	fault: host.mass-restart	80	200	623
+fix-off:fix-join-after-leave	fault: host.pause	108	200	476
+fix-off:fix-join-after-leave	fault: host.slow	68	200	9608
+fix-off:fix-join-after-leave	fault: link.cut	110	200	482
+fix-off:fix-join-after-leave	fault: link.heal-reset	26	200	67
+fix-off:fix-join-after-leave	fault: link.reset	23	200	51
+fix-off:fix-join-after-leave	fault: link.udp-dup	95	200	2781
+fix-off:fix-join-after-leave	fault: link.udp-loss	110	200	14736
+fix-off:fix-join-after-leave	key rollout: enable done	19	200	19
+fix-off:fix-join-after-leave	key rollout: rotate done	13	200	13
+fix-off:fix-join-after-leave	link blocked a datagram	28	200	5423
+fix-off:fix-join-after-leave	link lost a datagram	71	200	2070
+fix-off:fix-join-after-leave	link lost a segment	77	200	1874
+fix-off:fix-join-after-leave	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	13	200	538
+fix-off:fix-join-after-leave	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	11	200	104
+fix-off:fix-join-after-leave	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	2	200	10
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: EOF	11	200	386
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	9	200	23
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	71	200	10637
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	3	200	5
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	4
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: assigning negative signed value: -N, t	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	1	200	5
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	1	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	10	200	11
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	4
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	1	200	9
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	5	200	30
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	11	200	84
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	10	200	22
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	18	200	193
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	3	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	7	200	8
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	5	200	10
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	8	200	9
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	9	200	57
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	13	200	221
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	20	200	475
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	2	200	5
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	3	200	7
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	22	200	36
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	6	200	14
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	83
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	14	200	38
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	7	200	57
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	10	200	89
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	2	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	3	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	4	200	12
+fix-off:fix-join-after-leave	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	9	200	11
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with ADDR failed: EOF	2	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	30
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	4	200	37
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: EOF	5	200	36
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	7	200	7
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	25	200	52
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	2	200	3
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	13	200	184
+fix-off:fix-join-after-leave	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+fix-off:fix-join-after-leave	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	5	200	29
+fix-off:fix-join-after-leave	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	141
+fix-off:fix-join-after-leave	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	29	200	152
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	67	200	1930
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	19	200	19797
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	13	200	7485
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: connection reset by peer from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	9	200	57
+fix-off:fix-join-after-leave	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	1	200	1
+fix-off:fix-join-after-leave	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	21	200	243
+fix-off:fix-join-after-leave	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	92	200	2988
+fix-off:fix-join-after-leave	log: INFO memberlist: Suspect ADDR has failed, no acks received	27	200	1048
+fix-off:fix-join-after-leave	log: INFO memberlist: Suspect NODE has failed, no acks received	121	200	17389
+fix-off:fix-join-after-leave	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	5	200	41
+fix-off:fix-join-after-leave	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	2	200	23
+fix-off:fix-join-after-leave	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	2	200	8
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a dead message (from: ADDR)	6	200	6
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a dead message (from: NODE)	14	200	40
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a dead message (from: SELF)	28	200	50
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a suspect message (from: ADDR)	18	200	362
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a suspect message (from: NODE)	87	200	8267
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting a suspect message (from: SELF)	75	200	281
+fix-off:fix-join-after-leave	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	80	200	314
+fix-off:fix-join-after-leave	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	22	200	930
+fix-off:fix-join-after-leave	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	97	200	3067
+fix-off:fix-join-after-leave	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	3	200	15
+fix-off:fix-join-after-leave	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	825
+fix-off:fix-join-after-leave	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1314
+fix-off:fix-join-after-leave	machine crashed	116	200	645
+fix-off:fix-join-after-leave	machine killed	41	200	308
+fix-off:fix-join-after-leave	machine lost	64	200	156
+fix-off:fix-join-after-leave	machine lost for good	64	200	156
+fix-off:fix-join-after-leave	message delivered	97	200	4730
+fix-off:fix-join-after-leave	node joined at boot	186	200	1846
+fix-off:fix-join-after-leave	node left and shut down	59	200	209
+fix-off:fix-join-after-leave	probe completed	177	200	302437
+fix-off:fix-join-after-leave	probe timeout raised to the network's p99 RTT	51	200	51
+fix-off:fix-join-after-leave	scenario: foreign nodes	52	200	52
+fix-off:fix-join-after-leave	scenario: join seeds	68	200	68
+fix-off:fix-join-after-leave	scenario: moving nodes	44	200	44
+fix-off:fix-join-after-leave	scenario: no agent	36	200	36
+fix-off:fix-join-after-leave	scenario: plain	104	200	104
+fix-off:fix-join-after-leave	seed inside the accuracy envelope	27	200	27
+fix-off:fix-join-after-leave	seed outside the accuracy envelope	97	200	97
+fix-off:fix-join-after-leave	the intruder was refused	32	200	6101
+fix-off:fix-join-after-leave	user state converged	109	200	109
+fix-off:fix-join-after-leave	user state convergence not required: slow links break push-pull	11	200	11
+fix-off:fix-join-after-leave	user write learned by push-pull	90	200	5034
+fix-off:fix-join-after-leave	user write received by gossip	63	200	7591
+fix-off:fix-join-in-flight	#312: a lost node held alive again by a process that had held it dead or forgotten it	1	200	1
+fix-off:fix-join-in-flight	C13 relaxed: an UpdateNode whose process died mid-call	12	200	14
+fix-off:fix-join-in-flight	C16: a refused join returned an error	17	200	79
+fix-off:fix-join-in-flight	C19 not required: suspicions go on after the faults	8	200	8
+fix-off:fix-join-in-flight	C19: still converged at the end	138	200	138
+fix-off:fix-join-in-flight	C20: Join after Leave returned an error	67	200	440
+fix-off:fix-join-in-flight	C5 not required: a mutual split without the agent (S5)	1	200	1
+fix-off:fix-join-in-flight	C5 not required: false deaths go on after the faults	2	200	2
+fix-off:fix-join-in-flight	C5 not required: isolated too long without the agent	2	200	2
+fix-off:fix-join-in-flight	C5 weakened: push-pull off, a member not held at all	5	200	26
+fix-off:fix-join-in-flight	C5 weakened: push-pull off, an alive's incarnation didn't reach every node	2	200	21
+fix-off:fix-join-in-flight	C5 weakened: push-pull on, an earlier process's alive held at the current one's incarnation, the pair not yet exchanged (N2)	3	200	27
+fix-off:fix-join-in-flight	C6 excused for a process paused, slow or stalled since the loss	29	200	561
+fix-off:fix-join-in-flight	Leave succeeded	86	200	918
+fix-off:fix-join-in-flight	N4: a message delivered to the node now at the target's old address	1	200	7
+fix-off:fix-join-in-flight	N6: Create refused a meta no gossip packet holds (the fix)	24	200	74
+fix-off:fix-join-in-flight	N7: a shut-down instance pushed its state	48	200	48
+fix-off:fix-join-in-flight	UpdateNode succeeded	100	200	2838
+fix-off:fix-join-in-flight	a TCP fallback ping started	139	200	31361
+fix-off:fix-join-in-flight	a declaration excused: a link of the accused or the suspecter was cut	1	200	3
+fix-off:fix-join-in-flight	a declaration excused: a machine was down	3	200	13
+fix-off:fix-join-in-flight	a declaration excused: a machine was paused	1	200	3
+fix-off:fix-join-in-flight	a declaration excused: the accused's process was young	10	200	31
+fix-off:fix-join-in-flight	a join across the alive gate succeeded	28	200	111
+fix-off:fix-join-in-flight	a left node came back as a new process	40	200	401
+fix-off:fix-join-in-flight	a link blocks UDP	43	200	249
+fix-off:fix-join-in-flight	a link is slow	80	200	799
+fix-off:fix-join-in-flight	a lost machine detected by every process within D	66	200	156
+fix-off:fix-join-in-flight	a machine has a slow disk	81	200	185
+fix-off:fix-join-in-flight	a member left or failed	173	200	6422
+fix-off:fix-join-in-flight	a member refused a foreign join	21	200	157
+fix-off:fix-join-in-flight	a message sent to a stale address	6	200	82
+fix-off:fix-join-in-flight	a name reclaimed at a new address	5	200	38
+fix-off:fix-join-in-flight	a node alone rejoined the seeds	9	200	16
+fix-off:fix-join-in-flight	a node moved to another address	20	200	52
+fix-off:fix-join-in-flight	a node re-tagged after refuting	68	200	628
+fix-off:fix-join-in-flight	a node refuted an accusation	151	200	10858
+fix-off:fix-join-in-flight	a node removed the old key	17	200	62
+fix-off:fix-join-in-flight	a periodic rejoin reached a seed	50	200	6493
+fix-off:fix-join-in-flight	a probe failed after its TCP fallback	160	200	21194
+fix-off:fix-join-in-flight	a process left below an earlier process's incarnation	38	200	198
+fix-off:fix-join-in-flight	a shut-down process's suspicion timed out	29	200	99
+fix-off:fix-join-in-flight	a slow delegate call	67	200	36413
+fix-off:fix-join-in-flight	a stale death outlived a push-pull interval	9	200	349
+fix-off:fix-join-in-flight	a suspicion timed out	128	200	3508
+fix-off:fix-join-in-flight	a suspicion timed out fully confirmed	65	200	1542
+fix-off:fix-join-in-flight	agent reconnected a failed member	22	200	74
+fix-off:fix-join-in-flight	an AliveDelegate refused a node of the other datacenter	31	200	2276
+fix-off:fix-join-in-flight	an address conflict	17	200	705
+fix-off:fix-join-in-flight	cluster converged	147	200	147
+fix-off:fix-join-in-flight	config: DeadNodeReclaimTime	20	200	20
+fix-off:fix-join-in-flight	config: ProbeTimeout ≥ ProbeInterval	46	200	46
+fix-off:fix-join-in-flight	config: TCP-only transport	34	200	34
+fix-off:fix-join-in-flight	config: alive gate	31	200	31
+fix-off:fix-join-in-flight	config: big state	64	200	64
+fix-off:fix-join-in-flight	config: encryption enabled live	34	200	34
+fix-off:fix-join-in-flight	config: join storm	20	200	20
+fix-off:fix-join-in-flight	config: key rotation	20	200	20
+fix-off:fix-join-in-flight	config: periodic rejoin	91	200	91
+fix-off:fix-join-in-flight	config: push-pull off	10	200	10
+fix-off:fix-join-in-flight	config: slow delegate	71	200	71
+fix-off:fix-join-in-flight	connection reset at heal	26	200	68
+fix-off:fix-join-in-flight	fault: disk.full	111	200	298
+fix-off:fix-join-in-flight	fault: disk.stall	73	200	460
+fix-off:fix-join-in-flight	fault: host.crash	104	200	435
+fix-off:fix-join-in-flight	fault: host.lose	71	200	162
+fix-off:fix-join-in-flight	fault: host.mass-restart	90	200	728
+fix-off:fix-join-in-flight	fault: host.pause	117	200	552
+fix-off:fix-join-in-flight	fault: host.slow	68	200	10558
+fix-off:fix-join-in-flight	fault: link.cut	119	200	588
+fix-off:fix-join-in-flight	fault: link.heal-reset	26	200	68
+fix-off:fix-join-in-flight	fault: link.reset	24	200	53
+fix-off:fix-join-in-flight	fault: link.udp-dup	94	200	3058
+fix-off:fix-join-in-flight	fault: link.udp-loss	110	200	15694
+fix-off:fix-join-in-flight	key rollout: enable done	24	200	24
+fix-off:fix-join-in-flight	key rollout: rotate done	17	200	17
+fix-off:fix-join-in-flight	link blocked a datagram	28	200	8114
+fix-off:fix-join-in-flight	link lost a datagram	69	200	2178
+fix-off:fix-join-in-flight	link lost a segment	80	200	1861
+fix-off:fix-join-in-flight	log: ERR memberlist: Conflicting address for NODE. Mine: ADDR Theirs: ADDR Old state: N	17	200	591
+fix-off:fix-join-in-flight	log: ERR memberlist: Conflicting address for SELF. Mine: ADDR Theirs: ADDR Old state: N	14	200	114
+fix-off:fix-join-in-flight	log: ERR memberlist: Decrypt packet failed: no installed keys could decrypt the message from=ADDR	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Decrypt packet failed: unsupported encryption version N from=ADDR	3	200	13
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: EOF	12	200	396
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: read tcp ADDR->ADDR: connection reset by peer	11	200	26
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: remote state is encrypted and encryption is not configured	1	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: timeout N: read tcp ADDR->ADDR: i/o timeout	71	200	12127
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: timeout N: write tcp ADDR->ADDR: i/o timeout	4	200	6
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: unexpected msgType (N) from ping from=ADDR	1	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed fallback TCP ping: write tcp ADDR->ADDR: connection reset by peer	4	200	4
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: assigning negative signed value: -N, t	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to decode indirect ping request: msgpack decode error [pos N]: only encoded map or array can be decod	1	200	5
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to forward ack: dial tcp: connection refused from=ADDR	2	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to forward ack: dial tcp: context deadline exceeded from=ADDR	1	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to forward ack: write udp ADDR: use of closed network connection from=ADDR	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: connection reset by peer from=ADDR	9	200	9
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to push local state: write tcp ADDR->ADDR: i/o timeout from=ADDR	2	200	4
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to read remote state: read tcp ADDR->ADDR: i/o timeout from=ADDR	1	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to receive user message: user message for unexpected node NODE from=ADDR	1	200	9
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: connection refused	8	200	55
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: dial tcp: context deadline exceeded	12	200	87
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP compound ping and suspect message to ADDR: write udp ADDR: use of closed network connecti	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: dial tcp: connection refused	14	200	41
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: dial tcp: context deadline exceeded	22	200	203
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: dial tcp: i/o timeout	2	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: write tcp ADDR->ADDR: connection reset by peer	3	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send UDP ping: write udp ADDR: use of closed network connection	8	200	10
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send ack: dial tcp: connection refused from=ADDR	9	200	31
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send ack: dial tcp: context deadline exceeded from=ADDR	7	200	17
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send ack: write tcp ADDR->ADDR: connection reset by peer from=ADDR	9	200	11
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send ack: write udp ADDR: use of closed network connection from=ADDR	3	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send error: write tcp ADDR->ADDR: i/o timeout from=ADDR	9	200	56
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: connection refused	17	200	387
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: context deadline exceeded	22	200	493
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: dial tcp: i/o timeout	2	200	5
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: write tcp ADDR->ADDR: connection reset by peer	4	200	11
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send gossip to ADDR: write udp ADDR: use of closed network connection	40	200	157
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: connection refused	8	200	22
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: context deadline exceeded	9	200	82
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: dial tcp: i/o timeout	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: write tcp ADDR->ADDR: connection reset by peer	2	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect UDP ping: write udp ADDR: use of closed network connection	25	200	111
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect ping: dial tcp: connection refused from=ADDR	7	200	90
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect ping: dial tcp: context deadline exceeded from=ADDR	9	200	88
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect ping: dial tcp: i/o timeout from=ADDR	3	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send indirect ping: write tcp ADDR->ADDR: connection reset by peer from=ADDR	2	200	2
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send nack: dial tcp: connection refused from=ADDR	3	200	5
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send nack: dial tcp: context deadline exceeded from=ADDR	4	200	13
+fix-off:fix-join-in-flight	log: ERR memberlist: Failed to send nack: write udp ADDR: use of closed network connection from=ADDR	10	200	27
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with ADDR failed: EOF	3	200	31
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: connection refused	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with ADDR failed: dial tcp: context deadline exceeded	9	200	30
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with ADDR failed: read tcp ADDR->ADDR: i/o timeout	5	200	77
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: EOF	5	200	34
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: connection refused	7	200	7
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: context deadline exceeded	26	200	53
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: dial tcp: i/o timeout	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: connection reset by peer	2	200	3
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: read tcp ADDR->ADDR: i/o timeout	13	200	186
+fix-off:fix-join-in-flight	log: ERR memberlist: Push/Pull with NODE failed: write tcp ADDR->ADDR: connection reset by peer	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: Refused push/pull merge: ADDR is of another datacenter from=ADDR	6	200	35
+fix-off:fix-join-in-flight	log: ERR memberlist: Refused push/pull merge: NODE is of another datacenter from=ADDR	15	200	122
+fix-off:fix-join-in-flight	log: ERR memberlist: discarding stream with unacceptable label "": from=ADDR	1	200	1
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: connection reset by peer from=ADD	29	200	171
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive and remove the stream label header: read tcp ADDR->ADDR: i/o timeout from=ADDR	69	200	2462
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: encryption is configured but remote state is not encrypted from=ADDR	23	200	21424
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: no installed keys could decrypt the message from=ADDR	17	200	9427
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: read tcp ADDR->ADDR: i/o timeout from=ADDR	9	200	56
+fix-off:fix-join-in-flight	log: ERR memberlist: failed to receive: remote state is encrypted and encryption is not configured from=ADDR	1	200	1
+fix-off:fix-join-in-flight	log: INFO memberlist: Marking ADDR as failed, suspect timeout reached (N peer confirmations)	23	200	296
+fix-off:fix-join-in-flight	log: INFO memberlist: Marking NODE as failed, suspect timeout reached (N peer confirmations)	105	200	3212
+fix-off:fix-join-in-flight	log: INFO memberlist: Suspect ADDR has failed, no acks received	28	200	1805
+fix-off:fix-join-in-flight	log: INFO memberlist: Suspect NODE has failed, no acks received	132	200	19389
+fix-off:fix-join-in-flight	log: INFO memberlist: Updating address for left or failed node NODE from ADDR to ADDR	5	200	38
+fix-off:fix-join-in-flight	log: WARN memberlist: Got ping for unexpected node 'NODE' from=ADDR	2	200	23
+fix-off:fix-join-in-flight	log: WARN memberlist: Got ping for unexpected node NODE from=ADDR	2	200	8
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a dead message (from: ADDR)	6	200	9
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a dead message (from: NODE)	14	200	40
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a dead message (from: SELF)	41	200	179
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a suspect message (from: ADDR)	18	200	832
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a suspect message (from: NODE)	91	200	9147
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting a suspect message (from: SELF)	81	200	309
+fix-off:fix-join-in-flight	log: WARN memberlist: Refuting an alive message for 'SELF' (ADDR) meta:([bytes] VS [bytes]), vsn:([bytes] VS [bytes])	81	200	342
+fix-off:fix-join-in-flight	log: WARN memberlist: Was able to connect to ADDR over TCP but UDP probes failed, network may be misconfigured	21	200	1704
+fix-off:fix-join-in-flight	log: WARN memberlist: Was able to connect to NODE over TCP but UDP probes failed, network may be misconfigured	99	200	3599
+fix-off:fix-join-in-flight	log: WARN memberlist: handler queue full, dropping message (N) from=ADDR	3	200	15
+fix-off:fix-join-in-flight	log: WARN memberlist: ignoring alive message for 'ADDR': ADDR is of another datacenter	13	200	949
+fix-off:fix-join-in-flight	log: WARN memberlist: ignoring alive message for 'NODE': NODE is of another datacenter	18	200	1327
+fix-off:fix-join-in-flight	machine crashed	128	200	740
+fix-off:fix-join-in-flight	machine killed	47	200	348
+fix-off:fix-join-in-flight	machine lost	71	200	162
+fix-off:fix-join-in-flight	machine lost for good	71	200	162
+fix-off:fix-join-in-flight	message delivered	98	200	5302
+fix-off:fix-join-in-flight	node joined at boot	175	200	2204
+fix-off:fix-join-in-flight	node left and shut down	86	200	920
+fix-off:fix-join-in-flight	probe completed	172	200	342765
+fix-off:fix-join-in-flight	probe timeout raised to the network's p99 RTT	51	200	51
+fix-off:fix-join-in-flight	scenario: foreign nodes	52	200	52
+fix-off:fix-join-in-flight	scenario: join seeds	68	200	68
+fix-off:fix-join-in-flight	scenario: moving nodes	44	200	44
+fix-off:fix-join-in-flight	scenario: no agent	36	200	36
+fix-off:fix-join-in-flight	scenario: plain	104	200	104
+fix-off:fix-join-in-flight	seed inside the accuracy envelope	32	200	32
+fix-off:fix-join-in-flight	seed outside the accuracy envelope	120	200	120
+fix-off:fix-join-in-flight	the intruder was refused	40	200	7277
+fix-off:fix-join-in-flight	user state converged	132	200	132
+fix-off:fix-join-in-flight	user state convergence not required: slow links break push-pull	15	200	15
+fix-off:fix-join-in-flight	user write learned by push-pull	90	200	5762
+fix-off:fix-join-in-flight	user write received by gossip	63	200	8254

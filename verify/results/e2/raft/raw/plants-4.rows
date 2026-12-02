@@ -1,0 +1,6 @@
+plant	raft.lease-counts-nonvoters@TestDSTPhase3Sweep	1000	0			first=0
+plant	raft.skip-prev-log-term@TestDSTPhase3Sweep	1000	4			first=243
+plant	raft.vote-twice@TestDSTPhase3Sweep	1000	302			first=6
+plant	raft.fix-off:snapshot-fallback-needs-log@TestDSTPhase3Sweep	1000	1			first=647
+plant	raft.fix-off:snapshot-install-rule7@TestDSTPhase3Sweep	1000	0			first=0
+plant	raft.fix-off:removed-voter-campaigns@TestDSTPhase3Sweep	1000	0			first=0

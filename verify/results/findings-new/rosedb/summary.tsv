@@ -1,0 +1,7 @@
+baseline	rosedb.none@crashes	300	49			first=1
+baseline	rosedb.none@kills	300	49			first=1
+plant	rosedb.diskerrors-fails	300	250			first=1
+plant	rosedb.fix-off:merge-dir-remove-safe@crashes	300	48			first=1
+plant	rosedb.fix-off:merge-dir-remove-safe@kills	300	49			first=1
+plant	rosedb.fix-off:merge-install-idempotent@crashes	300	49			first=1
+plant	rosedb.fix-off:merge-install-idempotent@kills	300	48			first=1

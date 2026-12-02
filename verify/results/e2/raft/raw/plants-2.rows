@@ -1,0 +1,8 @@
+plant	raft.apply-entry-twice@TestDSTPhase3Sweep	1000	367			first=3
+plant	raft.follower-ignores-commit@TestDSTPhase3Sweep	1000	932			first=1
+plant	raft.quorum-off-by-one@TestDSTPhase3Sweep	1000	411			first=4
+plant	raft.two-changes-in-flight@TestDSTPhase3Sweep	1000	1			first=369
+plant	raft.fix-off:bootstrap-log-first@TestDSTPhase3Sweep	1000	3			first=263
+plant	raft.fix-off:transfer-send-stoppable@TestDSTPhase3Sweep	1000	1			first=528
+plant	raft.fix-off:snapshot-dir-synced@TestDSTPhase3Sweep	1000	37			first=2
+plant	raft.fix-off:snapshot-index-only-advances@TestDSTPhase3Sweep	1000	0			first=0

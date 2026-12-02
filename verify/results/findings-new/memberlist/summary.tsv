@@ -1,0 +1,2 @@
+plant	memberlist.S7-reliable-drops-tail@no-ack-no-retry	300	17			first=13
+regression	memberlist.TestDSTChecksCatchBugs/no-ack-no-retry[reliable-drops-tail]			pass		

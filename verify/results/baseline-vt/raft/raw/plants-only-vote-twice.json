@@ -1,0 +1,34 @@
+[
+  {
+    "Bug": "vote-twice",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 316,
+    "Rate": 0.316,
+    "Low": 0.287935120952589,
+    "High": 0.34547317772720276,
+    "FirstFailure": 3,
+    "CPUToFirst": 1.199376458,
+    "Reached": -1,
+    "FirstError": "invariant \"one vote per term\" broken: n0 voted twice in term 2: for n2:7000 and for n4:7000",
+    "Roots": 316,
+    "Signatures": 1,
+    "Wall": 28.102142333,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 155,
+        "On": 502,
+        "FailOff": 161,
+        "Off": 498
+      },
+      "servers forward to the leader": {
+        "FailOn": 152,
+        "On": 503,
+        "FailOff": 164,
+        "Off": 497
+      }
+    }
+  }
+]

@@ -1,0 +1,3 @@
+guided	diskqueue.reuse-file-without-metadata	1000			1:42	ran=42
+guided	diskqueue.reuse-file-without-metadata	1000			100001:38	ran=38
+guided	diskqueue.reuse-file-without-metadata	1000			200001:50	ran=50

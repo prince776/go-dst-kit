@@ -1,0 +1,152 @@
+[
+  {
+    "Bug": "issuance-retry-charged",
+    "Test": "TestDSTServiceFaults",
+    "Seeds": 300,
+    "Failures": 146,
+    "Rate": 0.4866666666666667,
+    "Low": 0.43063348243848176,
+    "High": 0.5430370090281246,
+    "FirstFailure": 1,
+    "CPUToFirst": 1.059734167,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [charge-delivers] alice was charged 47 gemini-2.5-flash credits but got 46 tokens",
+    "Roots": 146,
+    "Signatures": 4,
+    "Wall": 96.07285575,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 71,
+        "On": 142,
+        "FailOff": 75,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 72,
+        "On": 153,
+        "FailOff": 74,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 70,
+        "On": 141,
+        "FailOff": 76,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 63,
+        "On": 146,
+        "FailOff": 83,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 66,
+        "On": 148,
+        "FailOff": 80,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "issuance-retry-charged",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 95,
+    "Rate": 0.31666666666666665,
+    "Low": 0.2666274830211129,
+    "High": 0.37134177464472345,
+    "FirstFailure": 1,
+    "CPUToFirst": 1.060436666,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [charge-delivers] alice was charged 32 gemini-2.5-flash credits but got 31 tokens",
+    "Roots": 95,
+    "Signatures": 4,
+    "Wall": 38.336781042,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 48,
+        "On": 142,
+        "FailOff": 47,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 51,
+        "On": 144,
+        "FailOff": 44,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 51,
+        "On": 140,
+        "FailOff": 44,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 44,
+        "On": 146,
+        "FailOff": 51,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 41,
+        "On": 148,
+        "FailOff": 54,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "rotation-blind-write",
+    "Test": "TestDSTCrashesMidRequest",
+    "Seeds": 300,
+    "Failures": 48,
+    "Rate": 0.16,
+    "Low": 0.12285294152977377,
+    "High": 0.20574459086868646,
+    "FirstFailure": 4,
+    "CPUToFirst": 3.8286945410000004,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [credit-once] alice paid for 26 gemini-2.5-flash credits but has 24 (8 active + 16 used)",
+    "Roots": 48,
+    "Signatures": 6,
+    "Wall": 74.283073083,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 24,
+        "On": 142,
+        "FailOff": 24,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 30,
+        "On": 152,
+        "FailOff": 17,
+        "Off": 144
+      },
+      "openai": {
+        "FailOn": 20,
+        "On": 141,
+        "FailOff": 28,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 27,
+        "On": 146,
+        "FailOff": 21,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 36,
+        "On": 148,
+        "FailOff": 12,
+        "Off": 152
+      }
+    }
+  }
+]

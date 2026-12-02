@@ -1,0 +1,9 @@
+plant	memberlist.refute-no-bump	200	171			first=1
+plant	memberlist.pushpull-revives-dead	200	18			first=17
+plant	memberlist.reclaim-ignores-state	200	7			first=4
+plant	memberlist.merge-bumps-inc	200	56			first=1
+plant	memberlist.reliable-acks-undelivered	200	99			first=6
+plant	memberlist.pushpull-handler-leaks	200	29			first=4
+plant	memberlist.fix-off:fix-random-seq	200	0			first=0
+plant	memberlist.fix-off:fix-join-after-leave	200	77			first=1
+plant	memberlist.fix-off:fix-join-in-flight	200	49			first=1

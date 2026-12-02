@@ -1,0 +1,306 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 1.032160291,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.853265542,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 1.017869667,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 1,
+        "FailOff": 0,
+        "Off": 0
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.038971584,
+    "Reached": -1,
+    "FirstError": "final check \"every surviving message was delivered\" failed: never delivered 1 acked, surviving messages (first 0/23)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.930193458,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 1,
+        "On": 1,
+        "FailOff": 0,
+        "Off": 0
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.87517925,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.941703833,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 1,
+        "FailOff": 0,
+        "Off": 0
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "close-without-fsync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.790035083,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "reuse-file-without-metadata",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.772390583,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.877572,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.00491575,
+    "Reached": -1,
+    "FirstError": "a file was set aside as bad with no disk faults: DISKQUEUE(q) jump to next file and saving bad file as q.diskqueue.000002.dat.bad",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.77396675,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 1,
+        "On": 1,
+        "FailOff": 0,
+        "Off": 0
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "reuse-file-after-read-error",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.031665792,
+    "Reached": -1,
+    "FirstError": "final check \"every surviving message was delivered\" failed: never delivered 1 acked, surviving messages (first 0/23)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.803702584,
+    "HeldOut": true,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 1,
+        "On": 1,
+        "FailOff": 0,
+        "Off": 0
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      }
+    }
+  }
+]

@@ -1,0 +1,290 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 49.465843833,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "accept-stale-leader",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 123,
+    "Rate": 0.123,
+    "Low": 0.10407382134719093,
+    "High": 0.14481166018694755,
+    "FirstFailure": 8,
+    "CPUToFirst": 1.473900584,
+    "Reached": -1,
+    "FirstError": "invariant \"terms never go back\" broken: n1's term went back from 4 to 3",
+    "Roots": 123,
+    "Signatures": 1,
+    "Wall": 43.154020542,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 93,
+        "On": 454,
+        "FailOff": 30,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 60,
+        "On": 488,
+        "FailOff": 63,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "config-change-before-noop",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 51.550010291,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "nonvoter-can-lead",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 2,
+    "Rate": 0.002,
+    "Low": 0.000548632102457155,
+    "High": 0.007262958889587807,
+    "FirstFailure": 37,
+    "CPUToFirst": 7.096867877,
+    "Reached": -1,
+    "FirstError": "invariant \"only voters are elected\" broken: n6 leads term 3 but isn't a voter in its configuration [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Voter n3 n3:7000} {Voter n4 n4:7000} {Voter n5 n5:7000} {Nonvoter n6 n6:7000}]",
+    "Roots": 2,
+    "Signatures": 2,
+    "Wall": 51.865020959,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 1,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 1,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "transfer-flag-sticks",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 166,
+    "Rate": 0.166,
+    "Low": 0.14422509534220693,
+    "High": 0.19033127291350202,
+    "FirstFailure": 7,
+    "CPUToFirst": 2.124413375,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: the probe write through n4 failed: leadership transfer in progress",
+    "Roots": 166,
+    "Signatures": 1,
+    "Wall": 89.803386833,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 166,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 82,
+        "On": 488,
+        "FailOff": 84,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:candidate-check-unless-ahead",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 369,
+    "CPUToFirst": 77.327713415,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: no leader 10s after the faults ended:",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 61.172844792,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:heartbeat-on-main-thread",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 35,
+    "Rate": 0.035,
+    "Low": 0.025272112485012703,
+    "High": 0.0482869032003305,
+    "FirstFailure": 42,
+    "CPUToFirst": 9.566620415999997,
+    "Reached": -1,
+    "FirstError": "invariant \"terms never go back\" broken: n1's term went back from 4 to 3",
+    "Roots": 35,
+    "Signatures": 1,
+    "Wall": 62.7012055,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 26,
+        "On": 454,
+        "FailOff": 9,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 13,
+        "On": 488,
+        "FailOff": 22,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:config-only-if-stored",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 6,
+    "Rate": 0.006,
+    "Low": 0.0027526315709082315,
+    "High": 0.013028344232445605,
+    "FirstFailure": 28,
+    "CPUToFirst": 10.906161125,
+    "Reached": -1,
+    "FirstError": "final check \"the members agree on the configuration\" failed: n1's committed configuration [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Voter n3 n3:7000} {Voter n4 n4:7000}] isn't the leader's [{Voter n0 n0:7000} {Voter n1 n1:7000} {Voter n2 n2:7000} {Voter n4 n4:7000}]:",
+    "Roots": 6,
+    "Signatures": 5,
+    "Wall": 76.25755125,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 2,
+        "On": 454,
+        "FailOff": 4,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 2,
+        "On": 488,
+        "FailOff": 4,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-read-error-fails",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 67.337961875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  }
+]

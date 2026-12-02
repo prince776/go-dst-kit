@@ -31,11 +31,16 @@ def rows(*dirs):
     return out
 
 OLD = rows("baseline", "findings-old", "baseline-extra")
-NEW = rows("final", "findings-new", "final-guided", "final-guided-default")
-for k, v in rows("stage3").items():          # (a) raft and memberlist
-    NEW[k] = v
+for k, v in rows("baseline-nocgo").items():  # pebble, both sides nocgo
+    OLD[k] = v
+NEW = rows("e2", "findings-new", "e2-guided", "e2-guided-default")
+for k, v in rows("e2-guided-rerun").items():  # a root killed by a stray pkill, rerun
+    if k[0] == "guided":
+        new = [r for r in v if len(r) >= 6 and r[5]]
+        roots = {r[5].split(":")[0] for r in new}
+        NEW[k] = [r for r in NEW.get(k, []) if r[5].split(":")[0] not in roots] + new
 XO = {**exclusions(os.path.join(R, "baseline"), set())}
-XN = {**exclusions(os.path.join(R, "stage3"), set())}
+XN = {**exclusions(os.path.join(R, "e2"), set())}
 
 def adjusted(side, ident):
     src, x = (OLD, XO) if side == "old" else (NEW, XN)
@@ -71,7 +76,7 @@ def guided(cell):
         g = src.get(("guided", cell))
         if not g:
             return None
-        recs = [g[i:i + 7] for i in range(0, len(g), 7)]
+        recs = g
         out = {}
         for r in recs:
             root, _, find = r[5].partition(":")
@@ -118,7 +123,7 @@ for fid, test, sw in [("12.1", "TestNewSegmentDirSync", None), ("12.2", "TestMer
                       ("12.5", "TestCloseDuringMerge", None), ("12.6", "TestBytesPerSync", None), ("12.7", "TestUnfinishedMergeHint", None)]:
     add("rosedb", fid, test, *([A(sw)] if sw else []), B("rosedb." + test))
 for fid, sw in [("12.8", "merge-dir-remove-safe"), ("12.11", "merge-install-idempotent")]:
-    add("rosedb", fid, sw, C(f"rosedb.fix-off:{sw}@crashes"), C(f"rosedb.fix-off:{sw}@kills"))
+    add("rosedb", fid, sw, ("s", (fid, "crashes")), ("s", (fid, "kills")))
 add("rosedb", "12.9", "Merge(true) reload failure serves a broken index", E("12.9"))
 add("rosedb", "12.10", "WAL appends on after a failed fsync", E("12.10"))
 add("rosedb", "13.1", "key buffer aliasing", B("rosedb.TestKeyBufferAliasing"))
@@ -188,6 +193,10 @@ for i in range(1, 39):
         add("pebble", f"F{i}", "#6268 (no fix, masked)", D("no fix; masked"))
 add("yamux", "1", "reset-is-not-eof", C("yamux.finding1-reset-reads-as-eof"), B("yamux.TestDSTFindingResetReadsAsEOF"))
 
+S_SIG = {}  # rosedb 12.8/12.11 signature counts: {(fid, mix): (old k, n, new k, n)}
+p = os.path.join(R, "rosedb-signatures.json")
+if os.path.exists(p):
+    S_SIG = {tuple(k.split("|")): v for k, v in json.load(open(p)).items()}
 E_SIG = {}  # filled from the disk-error sweeps: {"12.9": (old k, n, new k, n), ...}
 p = os.path.join(R, "diskerror-signatures.json")
 if os.path.exists(p):
@@ -248,6 +257,13 @@ def judge(ms):
             fo = sum(1 for v in (o or {}).values() if v not in ("-", ""))
             fn = sum(1 for v in (n or {}).values() if v not in ("-", ""))
             verdicts.append("caught" if fn else ("NOT" if fo else "zero-both"))
+        elif kind == "s":
+            v = S_SIG.get(x)
+            if not v:
+                olds.append("s n/a"); news.append("s n/a"); verdicts.append("missing"); continue
+            p = fisher_lower(v[0], v[1], v[2], v[3])
+            olds.append(f"sig[{x[1]}] {v[0]}/{v[1]}"); news.append(f"sig[{x[1]}] {v[2]}/{v[3]}")
+            verdicts.append("zero-both" if v[0] == 0 and v[2] == 0 else "NOT" if v[2] == 0 else f"less({p:.3g})" if p < 0.05 else "caught")
         elif kind == "e":
             s = E_SIG.get(x)
             if not s:
@@ -276,7 +292,7 @@ out = ["| # | adopter | finding | how | old (ae764e5) | new (5fa7b68) | verdict 
 issues = []
 for i, (a, fid, what, ms) in enumerate(ROWS, 1):
     o, n, v, notes = judge(ms)
-    how = "".join(sorted({k for k, _ in ms if GUIDED or k != "g"}, key="abcegd".index))
+    how = "".join(sorted({{"s": "c"}.get(k, k) for k, _ in ms if GUIDED or k != "g"}, key="abcegd".index))
     out.append(f"| {i} | {a} | {fid} {what} | {how} | {'; '.join(o)} | {'; '.join(n)} | {v} |")
     if v not in ("caught", "not reproducible", "caught (same as old)"):
         issues.append(f"{a} {fid}: {v}; old {'; '.join(o)}; new {'; '.join(n)}" + (f" ({'; '.join(notes)})" if notes else ""))

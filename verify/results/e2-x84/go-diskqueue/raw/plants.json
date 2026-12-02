@@ -1,0 +1,306 @@
+[
+  {
+    "Bug": "",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 1.098908875,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.03178875,
+    "Reached": -1,
+    "FirstError": "lost 665: acked and synced, never delivered (delivered 681 next)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.943356375,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": null
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.990265084,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.980062625,
+    "HeldOut": false,
+    "ExpectedFailures": false,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.028068875,
+    "Reached": -1,
+    "FirstError": "lost 287: acked and synced, never delivered (delivered 600 next)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.8625445,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "rename-without-dir-sync",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.033629583,
+    "Reached": -1,
+    "FirstError": "redelivered 1/295, whose consumption was synced (up to 343)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.844872625,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "close-without-fsync",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.894372917,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "reuse-file-without-metadata",
+    "Test": "TestDSTCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.870940875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTNoFaults",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.871812875,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": null
+  },
+  {
+    "Bug": "read-past-rolled-file",
+    "Test": "TestDSTConcurrentNoFaults",
+    "Seeds": 1,
+    "Failures": 1,
+    "Rate": 1,
+    "Low": 0.20654329147389294,
+    "High": 1,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.00314125,
+    "Reached": -1,
+    "FirstError": "a file was set aside as bad with no disk faults: DISKQUEUE(q) jump to next file and saving bad file as q.diskqueue.000000.dat.bad",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 0.914395833,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 1,
+        "Off": 1
+      }
+    }
+  },
+  {
+    "Bug": "reuse-file-after-read-error",
+    "Test": "TestDSTConcurrentCrashes",
+    "Seeds": 1,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 5.551115123125783e-17,
+    "High": 0.7934567085261071,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 0.998334542,
+    "HeldOut": true,
+    "ExpectedFailures": true,
+    "Features": {
+      "bursty-producers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "frequent-reopens": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      },
+      "lagging-consumers": {
+        "FailOn": 0,
+        "On": 0,
+        "FailOff": 0,
+        "Off": 1
+      }
+    }
+  }
+]

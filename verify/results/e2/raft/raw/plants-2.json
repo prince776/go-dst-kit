@@ -1,0 +1,258 @@
+[
+  {
+    "Bug": "apply-entry-twice",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 367,
+    "Rate": 0.367,
+    "Low": 0.3376880168364738,
+    "High": 0.3973299381875061,
+    "FirstFailure": 3,
+    "CPUToFirst": 0.327762583,
+    "Reached": -1,
+    "FirstError": "the FSM was given log index 50 after 50: an entry applied twice or out of order",
+    "Roots": 367,
+    "Signatures": 1,
+    "Wall": 37.412767667,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 162,
+        "On": 454,
+        "FailOff": 205,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 180,
+        "On": 488,
+        "FailOff": 187,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "follower-ignores-commit",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 932,
+    "Rate": 0.932,
+    "Low": 0.9146857880858408,
+    "High": 0.946007771535518,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.3775095,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 20.24s after the faults ended, [n0 n2 n3 n4] haven't applied the leader's commit index 4:",
+    "Roots": 932,
+    "Signatures": 10,
+    "Wall": 179.976114417,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 417,
+        "On": 454,
+        "FailOff": 515,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 454,
+        "On": 488,
+        "FailOff": 478,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "quorum-off-by-one",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 411,
+    "Rate": 0.411,
+    "Low": 0.3809016750191719,
+    "High": 0.44177951292920564,
+    "FirstFailure": 4,
+    "CPUToFirst": 0.35096625,
+    "Reached": -1,
+    "FirstError": "invariant \"a leader commits only what a majority stores\" broken: n0 committed index 20 (term 3) stored by 3 of 6 voters of its configuration(s) since its last commit",
+    "Roots": 411,
+    "Signatures": 2,
+    "Wall": 33.316505041,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 173,
+        "On": 454,
+        "FailOff": 238,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 201,
+        "On": 488,
+        "FailOff": 210,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "two-changes-in-flight",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 369,
+    "CPUToFirst": 64.55292537900002,
+    "Reached": -1,
+    "FirstError": "invariant \"leaders hold every committed entry\" broken: n1 leads term 5 without 31 committed entries, the first 103 (term 3)",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 69.792724792,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 1,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 1,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:bootstrap-log-first",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 3,
+    "Rate": 0.003,
+    "Low": 0.0010207654054443264,
+    "High": 0.008783171789427856,
+    "FirstFailure": 263,
+    "CPUToFirst": 77.381190043,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: no leader 10s after the faults ended:",
+    "Roots": 3,
+    "Signatures": 1,
+    "Wall": 97.456483042,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 3,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 1,
+        "On": 488,
+        "FailOff": 2,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:transfer-send-stoppable",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 1,
+    "Rate": 0.001,
+    "Low": 0.00017654182905727173,
+    "High": 0.005642702960160471,
+    "FirstFailure": 528,
+    "CPUToFirst": 156.31910850499992,
+    "Reached": -1,
+    "FirstError": "final check \"the cluster recovers\" failed: the probe write through n6 failed: leadership transfer in progress",
+    "Roots": 1,
+    "Signatures": 1,
+    "Wall": 89.811767333,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 1,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 1,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-dir-synced",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 37,
+    "Rate": 0.037,
+    "Low": 0.02696102468045289,
+    "High": 0.05058268341054474,
+    "FirstFailure": 2,
+    "CPUToFirst": 1.322613542,
+    "Reached": -1,
+    "FirstError": "final check \"every member catches up\" failed: 30.24s after the faults ended, [n0] haven't applied the leader's commit index 45:",
+    "Roots": 37,
+    "Signatures": 9,
+    "Wall": 116.366443291,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 16,
+        "On": 454,
+        "FailOff": 21,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 20,
+        "On": 488,
+        "FailOff": 17,
+        "Off": 512
+      }
+    }
+  },
+  {
+    "Bug": "fix-off:snapshot-index-only-advances",
+    "Test": "TestDSTPhase3Sweep",
+    "Seeds": 1000,
+    "Failures": 0,
+    "Rate": 0,
+    "Low": 2.168404344971009e-19,
+    "High": 0.0038268985863905225,
+    "FirstFailure": 0,
+    "CPUToFirst": 0,
+    "Reached": -1,
+    "FirstError": "",
+    "Roots": 0,
+    "Signatures": 0,
+    "Wall": 80.949244334,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "leadership transfers": {
+        "FailOn": 0,
+        "On": 454,
+        "FailOff": 0,
+        "Off": 546
+      },
+      "servers forward to the leader": {
+        "FailOn": 0,
+        "On": 488,
+        "FailOff": 0,
+        "Off": 512
+      }
+    }
+  }
+]

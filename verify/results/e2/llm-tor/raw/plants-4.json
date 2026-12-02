@@ -1,0 +1,152 @@
+[
+  {
+    "Bug": "token-spent-after-answer",
+    "Test": "TestDSTServiceFaults",
+    "Seeds": 300,
+    "Failures": 6,
+    "Rate": 0.02,
+    "Low": 0.009197506067771088,
+    "High": 0.042940186730055147,
+    "FirstFailure": 5,
+    "CPUToFirst": 8.497993833,
+    "Reached": -1,
+    "FirstError": "[one-answer] token d8c83707775241c9 was answered for two different prompts (\"tok:d8c83707775241c9 q:0\", then \"tok:d8c83707775241c9 q:50\")",
+    "Roots": 6,
+    "Signatures": 1,
+    "Wall": 70.335352792,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 5,
+        "On": 142,
+        "FailOff": 1,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 2,
+        "On": 153,
+        "FailOff": 4,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 3,
+        "On": 141,
+        "FailOff": 3,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 1,
+        "On": 146,
+        "FailOff": 5,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 5,
+        "On": 148,
+        "FailOff": 1,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "provider-error-saved",
+    "Test": "TestDSTServiceFaults",
+    "Seeds": 300,
+    "Failures": 135,
+    "Rate": 0.45,
+    "Low": 0.39468890948161645,
+    "High": 0.506575433518157,
+    "FirstFailure": 3,
+    "CPUToFirst": 3.1035069170000003,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [live] client-alice-0 never finished (set up, then spend every token)",
+    "Roots": 135,
+    "Signatures": 2,
+    "Wall": 120.919846167,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 54,
+        "On": 142,
+        "FailOff": 81,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 72,
+        "On": 153,
+        "FailOff": 63,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 73,
+        "On": 141,
+        "FailOff": 62,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 59,
+        "On": 146,
+        "FailOff": 76,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 74,
+        "On": 148,
+        "FailOff": 61,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "provider-error-saved",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 57,
+    "Rate": 0.19,
+    "Low": 0.14963418279656143,
+    "High": 0.23820474380203466,
+    "FirstFailure": 3,
+    "CPUToFirst": 1.318457459,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [live] client-bob-1 never finished (set up, then spend every token)",
+    "Roots": 57,
+    "Signatures": 2,
+    "Wall": 65.657910041,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 25,
+        "On": 142,
+        "FailOff": 32,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 29,
+        "On": 144,
+        "FailOff": 28,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 24,
+        "On": 140,
+        "FailOff": 33,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 23,
+        "On": 146,
+        "FailOff": 34,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 30,
+        "On": 148,
+        "FailOff": 27,
+        "Off": 152
+      }
+    }
+  }
+]

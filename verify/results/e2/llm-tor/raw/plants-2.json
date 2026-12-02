@@ -1,0 +1,152 @@
+[
+  {
+    "Bug": "lost-update",
+    "Test": "TestDSTCrashesMidRequest",
+    "Seeds": 300,
+    "Failures": 243,
+    "Rate": 0.81,
+    "Low": 0.7617952561979654,
+    "High": 0.8503658172034386,
+    "FirstFailure": 1,
+    "CPUToFirst": 0.437473292,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [credit-once] alice paid for 18 gpt-4.1-mini credits but has 15 (7 active + 8 used)",
+    "Roots": 243,
+    "Signatures": 8,
+    "Wall": 47.626735959,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 113,
+        "On": 142,
+        "FailOff": 130,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 124,
+        "On": 152,
+        "FailOff": 118,
+        "Off": 144
+      },
+      "openai": {
+        "FailOn": 118,
+        "On": 141,
+        "FailOff": 125,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 119,
+        "On": 146,
+        "FailOff": 124,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 119,
+        "On": 148,
+        "FailOff": 124,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "lost-update",
+    "Test": "TestDSTEverything",
+    "Seeds": 300,
+    "Failures": 22,
+    "Rate": 0.07333333333333333,
+    "Low": 0.048923631132474436,
+    "High": 0.10853209579892667,
+    "FirstFailure": 5,
+    "CPUToFirst": 2.135886375,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [charge-delivers] bob was charged 15 gemini-2.5-flash credits but got 16 tokens",
+    "Roots": 22,
+    "Signatures": 7,
+    "Wall": 29.968000375,
+    "HeldOut": false,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 8,
+        "On": 142,
+        "FailOff": 14,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 11,
+        "On": 144,
+        "FailOff": 11,
+        "Off": 138
+      },
+      "openai": {
+        "FailOn": 12,
+        "On": 140,
+        "FailOff": 10,
+        "Off": 156
+      },
+      "reuse": {
+        "FailOn": 11,
+        "On": 146,
+        "FailOff": 11,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 11,
+        "On": 148,
+        "FailOff": 11,
+        "Off": 152
+      }
+    }
+  },
+  {
+    "Bug": "hash-covers-abuse-tokens",
+    "Test": "TestDSTServiceFaults",
+    "Seeds": 300,
+    "Failures": 43,
+    "Rate": 0.14333333333333334,
+    "Low": 0.10818417712673664,
+    "High": 0.18750146960498146,
+    "FirstFailure": 5,
+    "CPUToFirst": 9.842767459,
+    "Reached": -1,
+    "FirstError": "final check \"the books balance\" failed: [live] client-alice-0 never finished (set up, then spend every token)",
+    "Roots": 43,
+    "Signatures": 2,
+    "Wall": 170.424942333,
+    "HeldOut": true,
+    "ExpectedFailures": true,
+    "Features": {
+      "again": {
+        "FailOn": 16,
+        "On": 142,
+        "FailOff": 27,
+        "Off": 158
+      },
+      "bad-prompts": {
+        "FailOn": 27,
+        "On": 153,
+        "FailOff": 16,
+        "Off": 147
+      },
+      "openai": {
+        "FailOn": 17,
+        "On": 141,
+        "FailOff": 26,
+        "Off": 159
+      },
+      "reuse": {
+        "FailOn": 26,
+        "On": 146,
+        "FailOff": 17,
+        "Off": 154
+      },
+      "rotate": {
+        "FailOn": 40,
+        "On": 148,
+        "FailOff": 3,
+        "Off": 152
+      }
+    }
+  }
+]
