@@ -96,7 +96,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"runtime"
 	"runtime/pprof"
 	"slices"
 	"strings"
@@ -976,6 +975,9 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
 // end it.
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
+	if !s.owns() {
+		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
+	}
 	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
 	if s.pctRng != nil {
 		t.prio = 1 + s.pctRng.Float64()
@@ -1073,42 +1075,116 @@ func (e *PanicError) Error() string {
 
 // Current returns the task holding the baton, for an operation it is
 // about to make. It checks that the caller is that task's goroutine: a
-// World operation from anywhere else (a raw go statement, an Always
-// invariant, the test's own goroutine) fails the run with a MisuseError.
+// World operation from anywhere else fails a run with a MisuseError
+// (stranger). Current then returns nil, to a goroutine of no run (a raw go
+// statement, a finalizer or a cleanup, a C thread's callback), which the
+// caller lets go on with its operation a no-op
+// ([foreign-caller-survives]); it doesn't return to a goroutine of a run.
 //
 // The task must still be in the running state (an operation made on its
 // behalf by another goroutine changes that), and the caller must be the
 // task's goroutine: compared on every call where goid is cheap (amd64 and
-// arm64: a few nanoseconds), on every 256th elsewhere (about 2µs and a
-// process-wide lock there).
+// arm64: a few nanoseconds, two atomic loads, so a goroutine of no run
+// reads nothing the loop writes), on every 256th elsewhere (about 2µs and
+// a process-wide lock there).
 func (s *Scheduler) Current() *Task {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
 		}
 	}
-	t := s.cur
-	if s.hooking {
-		s.raise(&MisuseError{msg: "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)", Stack: callerStack()})
+	var t *Task
+	if goid.Fast {
+		t = s.running.Load()
+		if t == nil || t.goidShared.Load() != goid.Cheap() {
+			s.stranger()
+			return nil
+		}
+	} else {
+		t = s.cur
+		if t == nil {
+			s.stranger()
+			return nil
+		}
+		s.calls++
+		if (t.state != running || s.calls%256 == 0) && goid.Cheap() != t.goid {
+			s.stranger()
+			return nil
+		}
 	}
-	if t == nil {
-		s.misuse(nil)
+	if s.hooking {
+		s.raise(&MisuseError{msg: hookMisuse, Stack: callerStack()})
 	}
 	if t.killed {
 		t.end()
 	}
-	s.calls++
-	if t.state != running || goid.Fast || s.calls%256 == 0 {
-		if goid.Cheap() != t.goid {
-			s.misuse(t)
-		}
-		if t.state != running {
-			// Our caller is the task, but another goroutine made an
-			// operation on its behalf earlier in this step.
-			s.misuse(t)
-		}
+	if t.state != running {
+		// Our caller is the task, but another goroutine made an operation
+		// on its behalf earlier in this step.
+		s.raise(&MisuseError{msg: "a World operation was made on behalf of " + t.Name + " by another goroutine earlier in its step", Stack: callerStack()})
 	}
 	return t
+}
+
+const hookMisuse = "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)"
+
+// stranger reports a World operation of this run made by a goroutine that
+// isn't the task holding its baton, and returns only to a goroutine of no
+// run:
+//   - the loop (an invariant or another callback between steps, or the
+//     test's own goroutine after Run) panics with the failure;
+//   - a task of another run (an object of this run kept in a package-level
+//     variable or a sync.Once cache) fails its own run, not this one, and
+//     halts ([misuse-reported]);
+//   - a goroutine of this run that doesn't hold the baton fails the run
+//     and stops;
+//   - any other goroutine (raw, a finalizer, a cleanup, a C thread's
+//     callback) fails this run and goes on, its operation a no-op: ending
+//     it would end every later finalizer in the process, or the process
+//     itself on a C thread ([foreign-caller-survives]).
+func (s *Scheduler) stranger() {
+	stack := callerStack()
+	if goid.Cheap() == s.loopGoid.Load() {
+		if s.hooking {
+			s.raise(&MisuseError{msg: hookMisuse, Stack: stack})
+		}
+		s.raise(&MisuseError{msg: "an invariant (Always) or a callback run between steps (a timer, a crash hook) used the World: it may only read state, or release it without waiting", Stack: stack})
+	}
+	if t := CurrentTask(); t != nil {
+		if t.s != s {
+			t.s.raise(&MisuseError{msg: "a World object (a channel, a timer, a context, a World) of another run was used: one kept across runs in a package-level variable or a sync.Once cache? Make it per run (built in the run's setup or start function)", Stack: stack})
+		}
+		s.raise(&MisuseError{msg: "a World operation was made by " + t.Name + " while it didn't hold the baton", Stack: stack}) // it halts
+	}
+	msg := "a World operation was made from a goroutine this World didn't start (a raw go statement, a finalizer or cleanup, a C thread's callback, or the test's own goroutine?)"
+	if h := s.running.Load(); h != nil {
+		msg += " while " + h.Name + " was running"
+	}
+	s.Fail(&MisuseError{msg: msg, Stack: stack})
+}
+
+// owns reports whether the calling goroutine may change the run's state
+// directly (At, Spawn), without Current: the task holding the baton, the
+// loop (a callback), or, while the run isn't running (setup before Run,
+// the test after it), a goroutine of no other run. For any other caller
+// it reports the misuse (stranger) and returns false, and the caller
+// makes its operation a no-op.
+func (s *Scheduler) owns() bool {
+	if s.over.Load() { // the run is over: a goroutine of it stops here
+		if t := CurrentTask(); t != nil && t.s == s {
+			s.halt(t)
+		}
+	}
+	if s.HeldByCaller() || s.OnLoop() {
+		return true
+	}
+	if !s.looping.Load() {
+		if t := CurrentTask(); t == nil || t.s == s {
+			return true
+		}
+	}
+	s.stranger()
+	return false
 }
 
 // handOff gives the baton back to the loop (unless the run was aborted).
@@ -1184,30 +1260,6 @@ type MisuseError struct {
 
 func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 
-// misuse reports a World operation from the wrong goroutine. holder is
-// the task holding the baton (nil between steps). It doesn't return.
-func (s *Scheduler) misuse(holder *Task) {
-	stack := callerStack()
-	if holder == nil && goid.Cheap() == s.loopGoid.Load() {
-		// An invariant (or another callback run between steps) used the
-		// World: the loop's guard (callback) turns this into the run's
-		// failure.
-		s.raise(&MisuseError{msg: "an invariant (Always) or a callback run between steps (a timer, a crash hook) used the World: it may only read state, or release it without waiting", Stack: stack})
-	}
-	msg := "a World operation was made from a goroutine this World didn't start (a raw go statement, or the test's own goroutine?)"
-	if holder != nil {
-		msg += fmt.Sprintf(" while %s was running", holder)
-	}
-	s.Fail(&MisuseError{msg: msg, Stack: stack})
-	// A foreign goroutine: stop it before it touches the run; the task
-	// holding the baton runs on to its next handoff, where the run stops
-	// (not an abort: the loop must not return while that task runs,
-	// [run-owns-its-goroutines]). Or the real task noticed (the foreign
-	// goroutine already ran): end it, and the run stops at its handoff.
-	// Goexit, so a recover in either can't go on.
-	runtime.Goexit()
-}
-
 // HeldByCaller reports whether the calling goroutine is the task holding
 // the baton now. Any goroutine may ask, while the run goes on: a real
 // goroutine, or one of another simulation, using a primitive this
@@ -1225,7 +1277,8 @@ func (s *Scheduler) HeldByCaller() bool {
 func (s *Scheduler) Live() bool { return s.live.Load() > 0 && !s.ended.Load() }
 
 // Misuse fails the run with msg as a misuse of the World, from the
-// running task, which it ends (it doesn't return).
+// running task, which it ends: it returns only to a goroutine of no run
+// ([foreign-caller-survives]).
 func (s *Scheduler) Misuse(msg string) {
 	s.raise(&MisuseError{msg: msg, Stack: callerStack()})
 }
@@ -1237,18 +1290,25 @@ func (s *Scheduler) Misuse(msg string) {
 // ([callbacks-fail-the-run]). The task holding the baton hands it back
 // and stops there for good, running none of its defers
 // ([killed-runs-no-defers]): the run stops at the next step and Shutdown
-// parks the rest. Anywhere else (a foreign goroutine, not the run's) it
-// is runtime.Goexit, which recover can't catch. It doesn't return.
+// parks the rest. Another goroutine of a run (one without the baton)
+// halts for good the same way. To a goroutine of no run (raw, a
+// finalizer or cleanup, a C thread's callback) it returns: ending it
+// would end every later finalizer in the process, or the process itself
+// on a C thread ([foreign-caller-survives]). The kit never ends a
+// goroutine with runtime.Goexit.
 func (s *Scheduler) raise(err error) {
 	s.Fail(err)
-	g := goid.Cheap()
-	if g == s.loopGoid.Load() {
+	if goid.Cheap() == s.loopGoid.Load() {
 		panic(err)
 	}
-	if t := CurrentTask(); t != nil && t.s == s && s.running.Load() == t && t.state == running {
+	t := CurrentTask()
+	if t == nil {
+		return
+	}
+	if t.s.running.Load() == t {
 		t.end()
 	}
-	runtime.Goexit()
+	t.s.halt(t)
 }
 
 // loopFailure reports whether a value a callback panicked with is a
@@ -1287,10 +1347,10 @@ type EscapeError struct {
 
 func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
 
-// Escape fails the run with an EscapeError and ends the calling
-// goroutine (a task, or a foreign one), unless the run is over (Run
-// returned: a killed task's deferred functions at Shutdown, the test
-// after the run), where it returns. Any goroutine may call it.
+// Escape fails the run with an EscapeError and ends the calling task
+// (raise: a goroutine of no run goes on), unless the run is over (Run
+// returned: the test after the run), where it returns. Any goroutine may
+// call it.
 //
 // It doesn't abort: the run stops at the next handoff, which a task
 // caller makes as it ends, and the task holding the baton (when the
@@ -1320,6 +1380,9 @@ func (s *Scheduler) CallbackMachine() *Machine { return s.cbOwner.m }
 // wait, for deadlock reports.
 func (s *Scheduler) Park(why string) {
 	t := s.Current()
+	if t == nil {
+		return // a goroutine of no run ([foreign-caller-survives])
+	}
 	t.state = parked
 	t.blocked = why
 	s.noteSite(t)
@@ -1332,9 +1395,14 @@ func (s *Scheduler) Park(why string) {
 }
 
 // Yield is a scheduling point: the current task stays runnable, but the
-// seed may run another first.
-func (s *Scheduler) Yield() {
+// seed may run another first. It reports whether the caller is the run's
+// task: false only to a goroutine of no run, whose operation (the one
+// the Yield begins) must then do nothing ([foreign-caller-survives]).
+func (s *Scheduler) Yield() bool {
 	t := s.Current()
+	if t == nil {
+		return false
+	}
 	t.state = runnable
 	s.runnable = append(s.runnable, t)
 	s.noteSite(t)
@@ -1343,6 +1411,7 @@ func (s *Scheduler) Yield() {
 	if t.killed {
 		t.end()
 	}
+	return true
 }
 
 // YieldToOthers is World.Yield: the current task waits until another task
@@ -1353,6 +1422,9 @@ func (s *Scheduler) Yield() {
 // than a loop that never ends.
 func (s *Scheduler) YieldToOthers() {
 	t := s.Current()
+	if t == nil {
+		return
+	}
 	t.state = parked
 	t.blocked = "Yield (spinning: waiting for another goroutine to make progress)"
 	s.spinners = append(s.spinners, t)
@@ -1390,7 +1462,11 @@ func (s *Scheduler) Ready(t *Task) {
 // ParkOn parks the current task on a wait queue keyed by key (usually a
 // pointer to a mutex or wait group).
 func (s *Scheduler) ParkOn(key any, why string) {
-	s.queues[key] = append(s.queues[key], s.Current())
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	s.queues[key] = append(s.queues[key], t)
 	s.Park(why)
 }
 
@@ -1447,6 +1523,9 @@ func (s *Scheduler) At(when time.Duration, fn func()) Timer {
 // deadline of its contexts): if i has died by then, fn doesn't run and the
 // clock doesn't move to it ([dead-runs-nothing]).
 func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
+	if !s.owns() {
+		return Timer{} // never fires
+	}
 	if when < s.now {
 		when = s.now
 	}
@@ -1459,6 +1538,9 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 // Sleep parks the current task for d of virtual time.
 func (s *Scheduler) Sleep(d time.Duration) {
 	t := s.Current()
+	if t == nil {
+		return
+	}
 	if d <= 0 {
 		s.Yield()
 		return

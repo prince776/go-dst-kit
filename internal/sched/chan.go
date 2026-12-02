@@ -133,7 +133,9 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 // Send is c <- v from the current task.
 func (c *Chan[T]) Send(v T) {
 	s := c.s
-	s.Yield()
+	if !s.Yield() {
+		return // a goroutine of no run: dropped ([foreign-caller-survives])
+	}
 	if c.TrySend(v) {
 		return
 	}
@@ -148,7 +150,10 @@ func (c *Chan[T]) Send(v T) {
 // Recv is <-c from the current task.
 func (c *Chan[T]) Recv() (T, bool) {
 	s := c.s
-	s.Yield()
+	if !s.Yield() {
+		var zero T
+		return zero, false // a goroutine of no run ([foreign-caller-survives])
+	}
 	if v, ok, done := c.TryRecv(); done {
 		return v, ok
 	}
@@ -160,8 +165,9 @@ func (c *Chan[T]) Recv() (T, bool) {
 
 // Close is close(c) from the current task.
 func (c *Chan[T]) Close() {
-	c.s.Yield()
-	c.CloseNow()
+	if c.s.Yield() {
+		c.CloseNow()
+	}
 }
 
 // CloseNow closes without yielding. Usable from timer callbacks.
@@ -184,14 +190,18 @@ func (c *Chan[T]) CloseNow() {
 // EnqueueRecv registers the current task as one receiving arm of a select.
 func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx}
-	c.recvq = append(c.recvq, w)
+	if w.t != nil { // else a goroutine of no run: never enqueued
+		c.recvq = append(c.recvq, w)
+	}
 	return w
 }
 
 // EnqueueSend registers the current task as one sending arm of a select.
 func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx, Val: v}
-	c.sendq = append(c.sendq, w)
+	if w.t != nil {
+		c.sendq = append(c.sendq, w)
+	}
 	return w
 }
 
