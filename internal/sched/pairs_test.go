@@ -2,6 +2,7 @@ package sched_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
@@ -23,9 +24,10 @@ func nextLine() string {
 }
 
 // pingPong is two goroutines handing values over an unbuffered channel,
-// and main waiting for them, each at a line it records in sites; names
-// gets the goroutines' task names (their start sites).
-func pingPong(sim *simworld.Sim, sites map[string]bool, names map[string]bool) func(w *dst.World) {
+// and main waiting for them, each at a line it records in sites; roles
+// gets the channel send's and receive's lines ("send", "recv"), and names
+// the goroutines' task names (their start sites).
+func pingPong(sim *simworld.Sim, sites, names map[string]bool, roles map[string]string) func(w *dst.World) {
 	return func(w *dst.World) {
 		names[sim.S.Current().Name] = true
 		c := dst.MakeChan[int](w, 0)
@@ -34,7 +36,7 @@ func pingPong(sim *simworld.Sim, sites map[string]bool, names map[string]bool) f
 		w.Go(func() {
 			names[sim.S.Current().Name] = true
 			for i := range 20 {
-				sites[nextLine()] = true
+				roles["send"] = nextLine()
 				c.Send(i)
 			}
 			sites[nextLine()] = true // so is a send that doesn't block
@@ -44,7 +46,7 @@ func pingPong(sim *simworld.Sim, sites map[string]bool, names map[string]bool) f
 		w.Go(func() {
 			names[sim.S.Current().Name] = true
 			for range 20 {
-				sites[nextLine()] = true
+				roles["recv"] = nextLine()
 				c.Recv()
 			}
 			sites[nextLine()] = true // so is a send that doesn't block
@@ -57,24 +59,29 @@ func pingPong(sim *simworld.Sim, sites map[string]bool, names map[string]bool) f
 	}
 }
 
-// runPairs runs pingPong on seed with pairs recorded or not.
-func runPairs(seed uint64, pairs bool) (simworld.Result, map[uint64]uint64, map[string]bool, map[string]bool) {
-	sites, names := map[string]bool{}, map[string]bool{}
+// runPairs runs pingPong on seed with pairs recorded or not. The sites it
+// returns include the roles' lines.
+func runPairs(seed uint64, pairs bool) (simworld.Result, map[uint64]uint64, map[string]bool, map[string]bool, map[string]string) {
+	sites, names, roles := map[string]bool{}, map[string]bool{}, map[string]string{}
 	sim := simworld.New(simworld.Options{Seed: seed, Pairs: pairs})
-	r := sim.Run(pingPong(sim, sites, names))
-	return r, sim.S.FirstPairs(), sites, names
+	r := sim.Run(pingPong(sim, sites, names, roles))
+	for _, l := range roles {
+		sites[l] = true
+	}
+	return r, sim.S.FirstPairs(), sites, names, roles
 }
 
 // Verifies: [pairs-name-program-lines]
 // Fails if: a recorded pair has a site that isn't a line of the program
 // under test or a goroutine's start (a go-dst-kit frame leaked in, or the
-// library fallback was used), or the sender-then-receiver handoff is never
-// recorded, or recording pairs changes the run, or records anything when
-// off.
+// library fallback was used), or a seed doesn't record the sender's
+// channel send handing off to the receiver's receive (twenty sends over
+// an unbuffered channel make that handoff in every schedule), or the same
+// seed run again records other pairs or other first steps, or recording
+// pairs changes the run, or records anything when off.
 func TestPairs(t *testing.T) {
-	sawHandoff := false
 	for seed := uint64(1); seed <= 20; seed++ {
-		r, pairs, sites, names := runPairs(seed, true)
+		r, pairs, sites, names, roles := runPairs(seed, true)
 		if r.Err != nil {
 			t.Fatal(r.Err)
 		}
@@ -85,16 +92,9 @@ func TestPairs(t *testing.T) {
 		// first step).
 		from := []uint64{sched.SiteFinished, 0}
 		var to []uint64
-		var send, recv uint64
 		for s := range sites {
 			h := sched.HashSite(s)
 			from, to = append(from, h), append(to, h)
-			switch fn, _, _ := strings.Cut(s, ":"); {
-			case strings.HasSuffix(fn, "pingPong.func1.1"): // the sender
-				send = h
-			case strings.HasSuffix(fn, "pingPong.func1.2"): // the receiver
-				recv = h
-			}
 		}
 		for n := range names {
 			to = append(to, sched.StartSite(n))
@@ -110,23 +110,21 @@ func TestPairs(t *testing.T) {
 				t.Fatalf("seed %d: pair %x isn't two of the program's own sites (sites %v, tasks %v)", seed, p, sortedNames(sites), sortedNames(names))
 			}
 		}
-		if send == 0 || recv == 0 {
-			t.Fatalf("sites not found: %v", sites)
+		if send, recv := roles["send"], roles["recv"]; pairs[sched.PairKey(sched.HashSite(send), sched.HashSite(recv))] == 0 {
+			t.Fatalf("seed %d: the handoff from %s to %s wasn't recorded", seed, send, recv)
 		}
-		if pairs[sched.PairKey(send, recv)] > 0 {
-			sawHandoff = true
+		// The same seed records the same pairs, at the same steps.
+		if _, again, _, _, _ := runPairs(seed, true); !maps.Equal(again, pairs) {
+			t.Fatalf("seed %d: run again, it recorded other pairs (%d against %d)", seed, len(again), len(pairs))
 		}
 		// Recording pairs doesn't change the run; off, nothing is recorded.
-		off, offPairs, _, _ := runPairs(seed, false)
+		off, offPairs, _, _, _ := runPairs(seed, false)
 		if off.Fingerprint != r.Fingerprint || !slices.Equal(off.Checkpoints, r.Checkpoints) {
 			t.Fatalf("seed %d: recording pairs changed the run", seed)
 		}
 		if len(offPairs) != 0 {
 			t.Fatalf("seed %d: %d pairs recorded with pairs off", seed, len(offPairs))
 		}
-	}
-	if !sawHandoff {
-		t.Errorf("no seed recorded the sender handing off to the receiver")
 	}
 }
 
@@ -149,7 +147,7 @@ func pairKeysOf[K comparable, V any](m map[K]V) []K {
 const pairsChild = "DST_PAIRS_CHILD"
 
 func pairList(seed uint64) string {
-	_, pairs, _, _ := runPairs(seed, true)
+	_, pairs, _, _, _ := runPairs(seed, true)
 	var out []string
 	keys := pairKeysOf(pairs)
 	slices.Sort(keys)

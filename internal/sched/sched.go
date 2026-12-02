@@ -944,7 +944,8 @@ func (s *Scheduler) FirstMarks() map[string]uint64 { return s.firstAt }
 // Verified:
 //   - [pairs-name-program-lines] Every pair is two of the program's own
 //     scheduling points (or a start, a finished task, or the run's first
-//     step), never a go-dst-kit frame; recording pairs doesn't change the
+//     step), never a go-dst-kit frame; its seed run again records the
+//     same pairs at the same steps; recording pairs doesn't change the
 //     run, and nothing is recorded when Pairs is off.
 //   - [pairs-same-in-every-process] A seed records the same pairs, at the
 //     same steps, in a new process.
