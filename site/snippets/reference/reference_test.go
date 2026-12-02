@@ -12,20 +12,25 @@ import (
 func options() dsttest.Options {
 	// #region options
 	return dsttest.Options{
-		Seeds:             100,                        // seeds to run (10 with -short)
+		Seeds:             100,                        // seeds to run; unset: 100, and 10 with -short
 		FirstSeed:         1,                          // the first seed
 		Faults:            dsttest.DefaultFaults(),    // the faults enabled; default none
 		FaultPhase:        10 * time.Second,           // simulated time with faults
 		RecoveryPhase:     10 * time.Second,           // then without
 		MaxSteps:          10_000_000,                 // per run
-		DeterminismChecks: 5,                          // first seeds run twice; -1 for none
-		Parallel:          0,                          // default GOMAXPROCS
+		StallWarn:         250 * time.Millisecond,     // real time blocked outside the World before a warning
+		BusyAfter:         2 * time.Second,            // real time one step may compute before a "busy" warning
+		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
+		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
+		Parallel:          0,                          // worker processes; default GOMAXPROCS
 		KeepGoing:         false,                      // report every failing seed
-		StrictEscapes:     false,                      // fail on a goroutine blocked outside the World (-dst.strict)
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
 		Points:            map[string]dsttest.Point{}, // fault-point overrides by name prefix
 		Features:          map[string]bool{},          // pin workload features; "*" for all
 		Explore:           0,                          // guided runs instead of a sweep
+		Corpus:            "",                         // saved failing paths; default testdata/dst
+		Start:             time.Time{},                // pin the clocks' start; default drawn per seed
+		Network:           nil,                        // the run's network; default DefaultNetwork
 		// ExploreFresh, ExploreBudget, ExploreRootBudget, ExploreStrike,
 		// ExploreBatch, ExploreBy: see Finding rare bugs
 	}

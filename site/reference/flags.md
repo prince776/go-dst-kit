@@ -1,27 +1,49 @@
 # Flags and options
 
-## Test flags
+A test that calls `dsttest.Run` takes the `-dst` flags after the package
+on the `go test` command line (`go test ./store -run TestStore
+-dst.seed=7 -dst.v`). Most set an `Options` field for one invocation;
+the rest are for debugging. `go test -args -help` lists them too, and a
+test fails if this page and the registered flags ever disagree.
 
-Any test that calls `dsttest.Run` accepts these, after the package on the
-`go test` command line.
+## Which seeds
 
 | Flag | Default | Does |
 |---|---|---|
-| `-dst.seeds=N` | `Options.Seeds` | number of seeds to sweep |
-| `-dst.first=N` or `random` | `Options.FirstSeed` | first seed; `random` picks one and prints it |
+| `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
+| `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
-| `-dst.path=P` | | run only this path (a seed with forks or drops, as failures print it) |
-| `-dst.v` | off | print the event log (with `-dst.seed` or `-dst.path`) |
-| `-dst.keepgoing` | off | sweep every seed, listing every failure (`Options.KeepGoing`) |
-| `-dst.parallel=N` | GOMAXPROCS | seeds run at once |
-| `-dst.explore=N` | 0 | run N guided runs instead of a sweep (`Options.Explore`) |
-| `-dst.explore.by=K` | all | what guided runs steer by (`Options.ExploreBy`) |
-| `-dst.save` | off | save failing paths to the corpus (`testdata/dst`), refreshing drifted entries |
-| `-dst.corpus` | on | replay the corpus before sweeping |
-| `-dst.xprocess` | on | rerun a seed in a fresh process and check it replays the same |
-| `-dst.json=FILE` | | append one JSON line per run (for dstbench) |
+| `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
+| `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
+| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
 
-`-short` lowers the default seed count to 10.
+## What a run reports
+
+| Flag | Default | Does |
+|---|---|---|
+| `-dst.v` | off | print the event log, with `-dst.seed` or `-dst.path` |
+| `-dst.keepgoing` | off | sweep every seed and list every failure, not the first three (`Options.KeepGoing`) |
+| `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
+| `-dst.bundle=DIR` | the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
+| `-dst.json=FILE` | | append one JSON line per run, for tools such as dstbench |
+
+## The corpus
+
+| Flag | Default | Does |
+|---|---|---|
+| `-dst.save` | off | save failing paths to the corpus (`testdata/dst/`), refreshing drifted entries |
+| `-dst.corpus` | on | replay the corpus before sweeping |
+
+## Workers and debugging
+
+| Flag | Default | Does |
+|---|---|---|
+| `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
+| `-dst.budget=B` | `runs:1000,parked:4000,heap:1g` | when a worker process is replaced: after so many runs, parked goroutines or heap |
+| `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
+| `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's own process, for a debugger on a sweep; no isolation and no rerun in another process |
+
+Flags removed or renamed since v0.2.0 are in the [changelog](/reference/changelog).
 
 ## Options
 
@@ -33,28 +55,9 @@ in [How guided exploration works](/internals/explorer).
 
 ## Faults
 
-`Options.Faults` is a `fault.Mix`: `fault.Enable(names...)`, where a
-name also enables its family (`disk.errors` is every `disk.errors.*`).
-
-| Name | In `AllFaults` | What |
-|---|---|---|
-| `host.power-loss` | yes | hosts lose power and restart; unsynced data may be lost |
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.Disk`) | yes | what a power loss does to a disk |
-| `disk.errors.*`, `disk.full` | yes | failed fsyncs that lose data, EIO, full disks |
-| `link.cut` | yes | network partitions (one way in half the runs) |
-| `link.cut-one-way` | no | only one-way cuts |
-| `link.reset`, `link.udp-loss`, `link.udp-dup`, `link.latency-spike` (`faults.Network`) | yes | the network's own faults |
-| `host.pause` | yes | hosts stop and resume (GC pauses, VM stalls) |
-| `process.pause` | no | one process stops and resumes |
-| `points` | yes | fault points fail or slow down |
-| `points.latency` | no | fault points only slow down, for a test without `points` (so crashes land mid-request) |
-| `service.outage` | yes | a service host goes down for a while |
-| `link.slow`, `link.lossy`, `link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`, `disk.stall` (`faults.Gray`) | yes | gray failure |
-| `process.kill`, `host.crash` | no | process kills that keep the page cache; kills and power loss on one schedule |
-| `process.terminate` | no | SIGTERM, a grace period, then a kill |
-| `host.mass-restart` | no | most hosts down at once |
-| `host.lose` | no | hosts lost for good (see `Harness.OnLoss`) |
-| `disk.corrupt` | no | silent bit flips and misdirected writes |
-| `clock.step`, `clock.boot-step` | no | the wall clock steps, while running or at boot |
-
-What each does exactly is in [the fault model](/reference/fault-model).
+`Options.Faults` is a `fault.Mix`: `fault.Enable(names...)`, where a name
+also enables its family (`disk.errors` is every `disk.errors.*`).
+`dsttest.DefaultFaults()` is a broad mix to start from. Every built-in
+fault, with what it catches, is on [What you get out of the
+box](/start/out-of-the-box); which are left out of `DefaultFaults()`,
+and exactly what each does, is in [the fault model](/reference/fault-model).
