@@ -220,7 +220,8 @@ dst.Select2(w,
   opened dies with it, as the kernel closes them. Using one afterwards
   (kept in a package variable across a restart, or shared with another
   process through Go memory) fails the run: the real program couldn't.
-  A killed process's own deferred `Close`, at the end of the run, doesn't.
+  (A killed process runs none of its deferred functions, so its own
+  deferred `Close` never runs.)
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`)
   run on the runtime's own goroutine, outside any World, when the
   collector decides: they can't be simulated. Keep them out of anything
