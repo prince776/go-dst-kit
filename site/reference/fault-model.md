@@ -418,7 +418,7 @@ below, applies too.
 A fault point stands for one call to a service the simulation doesn't run
 (cloud storage, a managed database, a third-party API), placed in its fake
 or in a wrapper around the fake; see [writing a
-test](writing-a-test.md#faults-in-your-own-fakes). Each call gets one
+test](/guides/fakes). Each call gets one
 decision, after an injected latency (often zero) during which other
 goroutines run:
 
