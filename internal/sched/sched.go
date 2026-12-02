@@ -28,6 +28,15 @@
 //     it waits for: it is demoted after 100 steps.
 //   - [misuse-reported] A World operation from a goroutine the World
 //     didn't start, or from an invariant, fails the run with its stack.
+//     A World object of another run (a channel, a timer, a context, a
+//     World starting a goroutine), ended or running beside it, used by a
+//     task fails the task's run, not the object's, and stops the task
+//     there.
+//   - [foreign-caller-survives] A World operation from a goroutine of no
+//     run (a raw go statement, a finalizer, a cleanup, a C thread's
+//     callback) fails the run and returns, a no-op: the goroutine goes on
+//     (a later finalizer runs; a C thread's callback doesn't kill the
+//     process). The kit never ends a goroutine with runtime.Goexit.
 //   - [nothing-leaks] No goroutine of a run runs again once Run and
 //     Shutdown return, and none is woken to end: one that hadn't returned
 //     (blocked, crashed or killed, never started) stays parked for good,
@@ -975,7 +984,7 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
 // end it.
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
-	if !s.owns() {
+	if !s.Owns() {
 		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
 	}
 	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
@@ -1163,13 +1172,14 @@ func (s *Scheduler) stranger() {
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
 }
 
-// owns reports whether the calling goroutine may change the run's state
-// directly (At, Spawn), without Current: the task holding the baton, the
-// loop (a callback), or, while the run isn't running (setup before Run,
-// the test after it), a goroutine of no other run. For any other caller
-// it reports the misuse (stranger) and returns false, and the caller
-// makes its operation a no-op.
-func (s *Scheduler) owns() bool {
+// Owns reports whether the calling goroutine may change the run's state
+// directly (At, Spawn, a timer's Stop), without Current: the task
+// holding the baton, the loop (a callback), or, while the run isn't
+// running (setup before Run, the test after it), a goroutine of no other
+// run. For any other caller it reports the misuse (stranger) and returns
+// false, and the caller makes its operation a no-op. It reads nothing the
+// run's goroutines write but atomics, so another run's goroutine may ask.
+func (s *Scheduler) Owns() bool {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
@@ -1523,7 +1533,7 @@ func (s *Scheduler) At(when time.Duration, fn func()) Timer {
 // deadline of its contexts): if i has died by then, fn doesn't run and the
 // clock doesn't move to it ([dead-runs-nothing]).
 func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
-	if !s.owns() {
+	if !s.Owns() {
 		return Timer{} // never fires
 	}
 	if when < s.now {
