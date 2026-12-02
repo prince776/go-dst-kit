@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/execution"
 )
 
 var racy int // written by a seed's task and a raw goroutine it starts
@@ -20,6 +21,9 @@ var racy int // written by a seed's task and a raw goroutine it starts
 // report, or another seed of that worker is blamed for it; or, the
 // negative case, the same program without the raw goroutine fails.
 func TestWorkerRacesReported(t *testing.T) {
+	if !execution.Supported() {
+		t.Skip("no worker processes here: seeds run in this process")
+	}
 	prog := func(raw bool) func(h *Harness) {
 		return func(h *Harness) {
 			h.Go(func(w *dst.World) {
