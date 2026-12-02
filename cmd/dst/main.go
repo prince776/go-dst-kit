@@ -17,6 +17,10 @@
 //   - [explain-points-home] explain ranks first a panic's planted line,
 //     or, for a broken Always, the code the failing step ran and then the
 //     check; it names the goroutine that took the failing step.
+//   - [explain-names-stuck] For a stuck failure, explain lists each stuck
+//     goroutine first among those involved, with what it waits on, and
+//     ranks its innermost user frame among the places to look first; the
+//     bundle's summary of goroutines lists it under the test's own host.
 //   - [diff-first-divergence] diff names the first event two bundles
 //     differ at, with its step; a bundle and itself are the same run.
 //   - [dst-replay-checks] replay runs the bundle's replay command and

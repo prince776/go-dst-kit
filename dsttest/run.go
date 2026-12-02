@@ -575,7 +575,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
 	for i, r := range rep.Failed {
-		if i == 3 && !opts.KeepGoing {
+		if i == 3 && !run.opts.KeepGoing { // run.opts: -dst.keepgoing too
 			t.Errorf("... and more failing seeds (use KeepGoing to list them all)")
 			break
 		}

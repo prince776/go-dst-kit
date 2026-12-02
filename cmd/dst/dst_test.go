@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,10 +61,21 @@ func counter(h *dsttest.Harness) {
 	})
 }
 
+// stuck leaves a workload goroutine waiting for good.
+func stuck(h *dsttest.Harness) {
+	h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
+	h.Go(func(w *dst.World) {
+		var wg dst.WaitGroup
+		wg.Add(1)
+		wg.Wait() // STUCK: nothing calls Done
+	})
+}
+
 // TestFixtureLedger and TestFixtureCounter run the fixtures only for
 // dst replay's own run of them (DST_FIXTURE=1): they fail by design.
 func TestFixtureLedger(t *testing.T)  { fixture(t, ledger) }
 func TestFixtureCounter(t *testing.T) { fixture(t, counter) }
+func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
 
 func fixture(t *testing.T, setup func(h *dsttest.Harness)) {
 	if os.Getenv("DST_FIXTURE") == "" {
@@ -201,6 +213,31 @@ func TestExplainPointsHome(t *testing.T) {
 		if strings.Contains(src.At, "other") {
 			t.Errorf("an uninvolved goroutine's wait is listed: %+v", src)
 		}
+	}
+}
+
+// Verifies: [explain-names-stuck]
+// A workload goroutine stuck in a WaitGroup that nothing finishes (stuck):
+// explain says the run is stuck, lists workload1 on test first among the
+// goroutines involved as stuck in the wait, ranks the Wait's line among
+// the places to look first, and the bundle's summary lists workload1
+// under test. Fails if the stuck goroutine is missing from any of them,
+// or isn't first.
+func TestExplainNamesStuck(t *testing.T) {
+	b, err := bundle.Read(bundleFor(t, "TestFixtureStuck", stuck))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := explain(b, time.Second, 5)
+	if x.Kind != "stuck" || len(x.Workers) == 0 || x.Workers[0].Name != "workload1" || x.Workers[0].Where != "test" ||
+		!strings.HasPrefix(x.Workers[0].Why, "stuck: ") {
+		t.Fatalf("kind %s, goroutines %+v; want workload1 on test first, stuck", x.Kind, x.Workers)
+	}
+	if !slices.ContainsFunc(x.Sources, func(s Source) bool { return s.At == lineOf(t, "// STUCK") }) {
+		t.Errorf("places to look first %+v; want the Wait's line %s", x.Sources, lineOf(t, "// STUCK"))
+	}
+	if !regexp.MustCompile(`\ntest \(the test's own host: the workload\):\n(  .*\n)*  workload1: `).MatchString(b.Stacks) {
+		t.Errorf("the bundle's summary doesn't list workload1 under test:\n%s", section(b.Stacks, "== goroutines by host"))
 	}
 }
 

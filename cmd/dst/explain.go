@@ -101,8 +101,9 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 			x.Faults = append(x.Faults, a)
 		}
 	}
-	// The goroutines involved: the one that took the failing step, then
-	// the others that logged in the last events before it.
+	// The goroutines involved: the ones a stuck failure names, the one
+	// that took the failing step, then the others that logged in the last
+	// events before it.
 	fi := failureIndex(b.Events)
 	type gkey struct{ name, where string }
 	var order []gkey
@@ -117,16 +118,22 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 			why[k] = w
 		}
 	}
-	if f.Task != "" { // the task ("host/name#id"); its process from its last event, if it logged
-		host, name := bundle.SplitTask(f.Task)
-		e := bundle.Event{Goroutine: name, Host: host}
+	// A task ("host/name#id") as an event: its last one, for its process,
+	// if it logged.
+	taskEvent := func(task string) bundle.Event {
+		host, name := bundle.SplitTask(task)
 		for i := fi - 1; i >= 0; i-- {
 			if ev := b.Events[i]; ev.Goroutine == name && (host == "" || ev.Host == host) {
-				e = ev
-				break
+				return ev
 			}
 		}
-		note(e, "took the failing step")
+		return bundle.Event{Goroutine: name, Host: host}
+	}
+	for _, s := range f.Stuck {
+		note(taskEvent(s.Task), "stuck: "+s.On)
+	}
+	if f.Task != "" {
+		note(taskEvent(f.Task), "took the failing step")
 	}
 	for i := fi - 1; i >= 0 && i >= fi-50; i-- {
 		e := b.Events[i]
@@ -265,10 +272,13 @@ func sources(stacks, site, resumed, resumedAt string, involved []string) ([]Sour
 	if site != "" {
 		add(Source{At: site, Why: "the check that failed"})
 	}
-	// Each goroutine's wait (its innermost user frame), by its start
-	// function (its outermost user frame).
+	// Each goroutine's wait (its innermost user frame), by its name: its
+	// task's, which its header gives ("goroutine 7 [select]: task
+	// kv/kv.main#3"), else its start function (its outermost user frame).
 	waits := map[string][]Source{}
 	for _, g := range strings.Split(rest, "\n\ngoroutine ") {
+		head, _, _ := strings.Cut(g, "\n")
+		_, task, labeled := strings.Cut(head, "]: task ")
 		var inner, start *frame
 		for _, fr := range frames(g) {
 			if outerFrame(fr.fn) {
@@ -284,6 +294,9 @@ func sources(stacks, site, resumed, resumedAt string, involved []string) ([]Sour
 		}
 		if inner != nil {
 			name := shortFunc(start.fn)
+			if labeled {
+				_, name = bundle.SplitTask(task)
+			}
 			waits[name] = append(waits[name], Source{At: inner.at, Func: inner.fn, Why: "where " + name + " waits"})
 		}
 	}

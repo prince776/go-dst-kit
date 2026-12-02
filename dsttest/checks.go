@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -177,6 +178,7 @@ func (h *Harness) unfinished(w *dst.World) error {
 			e.Slow = append(e.Slow, fmt.Sprintf("%s: finished ~%v after the recovery phase ended (was: %s)", p.name, p.doneAt.Round(10*time.Millisecond), p.why))
 		} else {
 			e.Stuck = append(e.Stuck, fmt.Sprintf("%s: %s", p.name, p.t.Blocked()))
+			e.tasks = append(e.tasks, bundle.Waiting{Task: p.t.String(), On: p.t.Blocked()})
 		}
 	}
 	return e
@@ -199,6 +201,7 @@ func (e *InvariantError) Unwrap() error { return e.Err }
 type StuckError struct {
 	Stuck []string
 	Slow  []string
+	tasks []bundle.Waiting // Stuck's tasks, for the bundle (this process only)
 }
 
 func (e *StuckError) Error() string {
