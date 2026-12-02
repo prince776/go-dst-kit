@@ -169,7 +169,7 @@ func (s *Scheduler) NoteNilWorld() {
 		s.nilWorlds = map[string]int{}
 	}
 	if s.nilWorlds[site] == 0 {
-		s.Logf("a nil World fell back to the machine's World at %s", site)
+		s.Logf("a nil World fell back to its process's World at %s", site)
 	}
 	s.nilWorlds[site]++
 }

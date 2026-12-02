@@ -155,7 +155,7 @@ func (t hostT) Losable() bool {
 	if h.canLose == nil {
 		if !h.lossAsked {
 			h.lossAsked = true
-			h.Fail(errors.New("dsttest: a fault (host.lose?) asked whether a machine may be lost, but the test never called OnLoss to say which machines a loss may take"))
+			h.Fail(errors.New("dsttest: a fault (host.lose?) asked whether a host may be lost, but the test never called OnLoss to say which hosts a loss may take"))
 		}
 		return false
 	}
@@ -306,7 +306,7 @@ func (t procT) Terminate(grace time.Duration) bool {
 		return true
 	}
 	m.h.Logf("inject: terminate %s, grace %v", p.Name(), grace)
-	m.h.Sometimes("machine terminated")
+	m.h.Sometimes("process terminated")
 	inc := sm.Incarnation
 	p.term = inc + 1
 	c, _ := m.h.inject.Cause() // its end is the termination's

@@ -2092,7 +2092,7 @@ func (s *Scheduler) deadlock() error {
 		if t.state != finished && !t.killed {
 			why := t.why()
 			if t.Machine.paused {
-				why = "paused machine (never resumed)"
+				why = "paused (never resumed)"
 			}
 			fmt.Fprintf(&b, "\n  %s: %s", t, why)
 		}

@@ -585,7 +585,7 @@ func (h *Host) Listen(network, address string) (net.Listener, error) {
 		return nil, opErr(err)
 	}
 	if a.host != h.name {
-		return nil, opErr(fmt.Errorf("can't listen on %s from machine %s", a.host, h.name))
+		return nil, opErr(fmt.Errorf("can't listen on %s from host %s", a.host, h.name))
 	}
 	if a.port == 0 {
 		for h.listeners[h.nextPort] != nil {
