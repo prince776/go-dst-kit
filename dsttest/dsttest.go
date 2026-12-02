@@ -300,10 +300,14 @@
 //     counted, and its turn keeps its number (the next event's number is
 //     one more). One that also acted (froze a host) is an injection.
 //   - [timeline-periods] What a device reports of itself (device.Period)
-//     is on the timeline, on that device: each disk stall (a Stalled
-//     entry exactly in the runs disk.stall fired, inside the fault phase,
-//     named disk.stall with its event's number), a full disk, a slow or
-//     lossy link.
+//     is on the timeline, on that device, as it happened: each disk stall
+//     (a Stalled entry exactly in the runs disk.stall fired, inside the
+//     fault phase, named disk.stall with its event's number, spanning the
+//     stalls the event log shows: merged when one begins before the last
+//     ends, cut short by the disk's power loss or the fault phase's end),
+//     a full disk (from its event to the fault phase's end), a slow disk,
+//     a slow, lossy or UDP-blocking link (as h.Link has it), and a latency
+//     spike (one Slow entry on every link, target "", all run).
 //   - [fork-strike-prefix] A fork that strikes replays its parent's run up
 //     to the fork exactly, as any fork does: the injector learns of the
 //     fork when it is applied (it is woken), and doesn't poll for it.

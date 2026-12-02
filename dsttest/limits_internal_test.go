@@ -290,14 +290,23 @@ func TestCapHolds(t *testing.T) {
 // exactly when h.Link says it adds latency, loses, or drops datagrams
 // (Slow all run, the other two ending with the fault phase), each named
 // by its property; a slow disk has no Slow entry (or one that isn't
-// disk.slow's); or (against vacuity) none of these is ever on it.
+// disk.slow's); a latency spike isn't one Slow entry on every link
+// (target "") from the start, open, exactly when the network's latency is
+// the run's x20; a disk's Stalled entries aren't exactly the stalls the
+// event log shows ("disk D stalls for d"), merged when one begins before
+// the last ends, cut short by the disk's power loss ("disk D crashed")
+// or the fault phase's end, open while one lasts; or (against vacuity)
+// none of these is ever on it, or no stall is ever merged or cut short
+// by a crash.
 func TestTimelinePeriods(t *testing.T) {
-	mix := alwaysOn("disk.full", "disk.slow", "link.slow", "link.lossy", "link.udp-block").
-		Set("disk.slow", fault.Chance(0.5, 0.5)).Set("link.udp-block", fault.Chance(0.5, 0.5))
+	mix := alwaysOn("disk.full", "disk.slow", "host.power-loss", "link.slow", "link.lossy", "link.udp-block", "link.latency-spike").
+		Set("disk.slow", fault.Chance(0.5, 0.5)).Set("link.udp-block", fault.Chance(0.5, 0.5)).Set("link.latency-spike", fault.Chance(0.5, 0.5)).
+		Enable("disk.stall") // on in half the runs (not Settable)
 	opts := Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 500 * time.Millisecond}
 	seen := map[string]int{}
 	for seed := uint64(1); seed <= 30; seed++ {
 		var failure error
+		var log []string
 		res := runSeed(seed, opts, func(h *Harness) {
 			names := []string{"a", "b", "c"}
 			for _, n := range names {
@@ -336,6 +345,33 @@ func TestTimelinePeriods(t *testing.T) {
 						return fmt.Errorf("%s: slow disk entries %v, the disk says %d", m.Name(), slow, want)
 					}
 					seen["slow disk"] += want
+					var got []span
+					for _, e := range tl.For(m.Name() + "/disk").Of(Stalled) {
+						s := span{from: e.From.Sub(base), open: e.To.IsZero()}
+						if !s.open {
+							s.to = e.To.Sub(base)
+						}
+						got = append(got, s)
+					}
+					// The log names the main disk by its device, "HOST/root".
+					want2 := stallsFromLog(log, m.Name()+"/root", h.inject.Start()+opts.FaultPhase, h.sim.S.Now(), seen)
+					if !reflect.DeepEqual(got, want2) {
+						return fmt.Errorf("%s: stalled entries %v, the log's stalls %v", m.Name(), got, want2)
+					}
+					seen[Stalled] += len(got)
+				}
+				var spikes Timeline
+				for _, e := range tl {
+					if e.Target == "" && e.Fault == "link.latency-spike" {
+						spikes = append(spikes, e)
+					}
+				}
+				spiked := h.Settings().MeanLatency == 20*time.Duration(100+runRand(seed, "run/net").IntN(2000))*time.Microsecond
+				if spiked != (len(spikes) == 1) || len(spikes) > 1 || spiked && (spikes[0].What != Slow || !spikes[0].From.Equal(base) || !spikes[0].To.IsZero()) {
+					return fmt.Errorf("latency spike entries %v, the network's mean latency %v (spiked %v)", spikes, h.Settings().MeanLatency, spiked)
+				}
+				if spiked {
+					seen["spike"]++
 				}
 				for _, x := range append([]string{"test"}, names...) {
 					for _, y := range append([]string{"test"}, names...) {
@@ -365,7 +401,7 @@ func TestTimelinePeriods(t *testing.T) {
 				}
 				return nil
 			})
-		}, nil)
+		}, func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) })
 		if res.Err != nil {
 			failure = res.Err
 		}
@@ -373,11 +409,12 @@ func TestTimelinePeriods(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, failure)
 		}
 	}
-	for _, k := range []string{"full", "slow disk", Slow, Lossy, UDPBlocked} {
+	for _, k := range []string{"full", "slow disk", Slow, Lossy, UDPBlocked, Stalled, "spike", "merged stall", "stall cut by a crash"} {
 		if seen[k] == 0 {
 			t.Errorf("vacuous: no %s on the timeline (%v)", k, seen)
 		}
 	}
+	t.Logf("over 30 seeds: %v", seen)
 }
 
 func cmpOr(errs ...error) error {
@@ -498,4 +535,57 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 	if slowSeeds < 3 || pauseSeeds == 0 {
 		t.Fatalf("vacuous: %d seeds with a slow host, %d with enough pauses", slowSeeds, pauseSeeds)
 	}
+}
+
+// stallsFromLog is disk's stalls as the event log shows them: each
+// "disk D stalls for d" from then for d, joining the last one when it
+// hasn't ended (a merge); a "disk D crashed" or the fault phase's end
+// (phaseEnd) ends the one under way; one still going at now is open.
+// Times are true time since the run's start. It counts merges and stalls
+// cut by a crash in seen.
+func stallsFromLog(log []string, disk string, phaseEnd, now time.Duration, seen map[string]int) []span {
+	var out []span
+	cut := func(at time.Duration) bool {
+		if n := len(out); n > 0 && out[n-1].to > at {
+			out[n-1].to = at
+			return true
+		}
+		return false
+	}
+	ended := false
+	for _, l := range log {
+		ts, ev, _ := strings.Cut(strings.TrimSpace(l), " ")
+		at, err := time.ParseDuration(ts)
+		if err != nil {
+			continue
+		}
+		if !ended && at > phaseEnd {
+			cut(phaseEnd)
+			ended = true
+		}
+		if d, ok := strings.CutPrefix(ev, "disk "+disk+" stalls for "); ok {
+			dur, err := time.ParseDuration(d)
+			if err != nil {
+				continue
+			}
+			if n := len(out); n > 0 && out[n-1].to >= at {
+				out[n-1].to = max(out[n-1].to, at+dur)
+				seen["merged stall"]++
+			} else {
+				out = append(out, span{from: at, to: at + dur})
+			}
+		}
+		if strings.HasPrefix(ev, "disk "+disk+" crashed") && cut(at) {
+			seen["stall cut by a crash"]++
+		}
+	}
+	if !ended && now >= phaseEnd {
+		cut(phaseEnd)
+	}
+	for i := range out {
+		if out[i].to > now {
+			out[i].to, out[i].open = 0, true
+		}
+	}
+	return out
 }
