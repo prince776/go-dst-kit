@@ -18,11 +18,19 @@ export default defineConfig({
     ],
     sidebar: [
       {
-        text: 'Start here',
+        text: 'Learn',
         items: [
           { text: 'Why simulate?', link: '/start/why' },
           { text: 'Quickstart', link: '/start/quickstart' },
           { text: 'The mental model', link: '/start/concepts' },
+          {
+            text: 'Tutorial: a replicated store',
+            collapsed: false,
+            items: [
+              { text: '1. A store on a host', link: '/tutorial/1-a-store-on-a-host' },
+            ],
+          },
+          { text: 'What you get out of the box', link: '/start/out-of-the-box' },
         ],
       },
       {
