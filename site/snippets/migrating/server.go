@@ -43,7 +43,7 @@ func loop(ctx context.Context, w *dst.World, in dst.Chan[Msg]) error {
 	dst.Select(w,
 		dst.OnRecv(in, func(v Msg, ok bool) { handle(v) }),
 		dst.OnDone(ctx, func() { done = true }),
-		dst.OnRecv(w.After(time.Second), func(time.Time, bool) { w.Logf("idle") }),
+		dst.OnRecv(w.After(time.Second), func(time.Time, bool) { dst.Logf(w, "idle") }),
 	)
 	if done {
 		return ctx.Err()

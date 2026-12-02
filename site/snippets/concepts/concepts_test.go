@@ -24,7 +24,7 @@ func TestModel(t *testing.T) {
 	// #region faults
 	opts := dsttest.Options{
 		Seeds:  500,
-		Faults: fault.Enable("host.crash", "link.cut", "service.outage").Enable(faults.Disk...),
+		Faults: fault.Enable("host.crash", "link.cut", "service.outage").Enable(faults.Disk()...),
 	}
 	// #endregion faults
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {

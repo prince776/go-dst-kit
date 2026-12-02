@@ -10,7 +10,7 @@ import (
 )
 
 func TestChecksCatchTheirBugs(t *testing.T) {
-	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.AllFaults}, cluster, []dsttest.Plant{
+	dsttest.Plants(t, dsttest.Options{Seeds: 50, KeepGoing: true, Faults: dsttest.DefaultFaults()}, cluster, []dsttest.Plant{
 		{Bug: "vote-twice", Checks: []string{"one vote per term"}, Why: "a node votes twice in a term"},
 		{Bug: "ack-before-fsync", Checks: []string{"acknowledged writes survive"}, Seeds: 300},
 	})

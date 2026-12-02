@@ -63,7 +63,7 @@ var _ = phases
 
 // #region test
 func TestKV(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 		servers := map[string]*kv.Server{} // the current incarnation of each
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
 			h.Host(name, func(w *dst.World) {

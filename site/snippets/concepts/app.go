@@ -56,7 +56,7 @@ func sign(w *dst.World, msg []byte) ([]byte, error) {
 // pay shows a call to a service.
 func pay(ctx context.Context, w *dst.World, bank *Bank, order string) error {
 	// #region call
-	_, err := dst.Call(ctx, w, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
+	_, err := dst.Call(w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
 		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) })
 	// #endregion call
 	return err

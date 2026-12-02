@@ -34,8 +34,7 @@ func host(h *dsttest.Harness, start func(w *dst.World)) *dsttest.Host {
 	// #region host
 	db1 := h.Host("db1", start,
 		dsttest.Device("hsm-a", func(env sim.Env) *Fake { return NewFake(env) }),
-		dsttest.Device("wal", func(env sim.Env) logged { return logged{dsttest.DefaultDisk(env), env} },
-			dsttest.MountAt("wal")))
+		dsttest.Mount("wal", dsttest.Disk(func(env sim.Env) device.Disk { return logged{dsttest.DefaultDisk(env), env} }), dsttest.Named("wal")))
 	// #endregion host
 	return db1
 }

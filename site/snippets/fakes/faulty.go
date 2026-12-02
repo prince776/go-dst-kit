@@ -38,7 +38,7 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(ctx, f.w, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(f.w, ctx, "objstore.put", writeErrs, func() (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }
@@ -50,7 +50,7 @@ var _ = readErrs
 func flushSize(w *dst.World) int {
 	// #region buggify
 	batch := 64
-	if w.Buggify("tiny-batch") {
+	if dst.Buggify(w, "tiny-batch") {
 		batch = 1
 	}
 	// #endregion buggify

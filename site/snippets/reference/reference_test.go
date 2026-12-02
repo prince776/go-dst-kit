@@ -14,7 +14,7 @@ func options() dsttest.Options {
 	return dsttest.Options{
 		Seeds:             100,                        // seeds to run (10 with -short)
 		FirstSeed:         1,                          // the first seed
-		Faults:            dsttest.AllFaults,          // the faults enabled; default none
+		Faults:            dsttest.DefaultFaults(),    // the faults enabled; default none
 		FaultPhase:        10 * time.Second,           // simulated time with faults
 		RecoveryPhase:     10 * time.Second,           // then without
 		MaxSteps:          10_000_000,                 // per run

@@ -14,7 +14,7 @@ func TestWrapped(t *testing.T) {
 	start := func(w *dst.World) {}
 	dsttest.Run(t, dsttest.Options{Seeds: 1}, func(h *dsttest.Harness) {
 		// #region wrap
-		h.Host("db", start, dsttest.WithDisk(func(env sim.Env) device.Disk {
+		h.Host("db", start, dsttest.RootDisk(func(env sim.Env) device.Disk {
 			return withQuota(dsttest.DefaultDisk(env), 10<<30)
 		}))
 		// #endregion wrap

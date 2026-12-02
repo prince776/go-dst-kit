@@ -14,7 +14,7 @@ func checkConverged(w *dst.World) error         { return nil }
 
 // #region test
 func TestStore(t *testing.T) {
-	dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.AllFaults}, func(h *dsttest.Harness) {
+	dsttest.Run(t, dsttest.Options{Seeds: 500, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
 		for _, name := range []string{"db1", "db2", "db3"} {
 			h.Host(name, func(w *dst.World) { store.Serve(w, name) }) // reruns after every restart
 		}
