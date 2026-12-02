@@ -354,10 +354,10 @@ func ending(h *Harness) {
 			deep = func(n int) int { return deep(n+1) + 1 }
 			deep(0)
 		case 5:
-			syscall.Kill(os.Getpid(), syscall.SIGSEGV)
+			killSelf(syscall.SIGSEGV)
 			time.Sleep(time.Second)
 		case 6:
-			syscall.Kill(os.Getpid(), syscall.SIGKILL) // as the OOM killer does
+			killSelf(syscall.SIGKILL) // as the OOM killer does
 			time.Sleep(time.Second)
 		}
 	})
