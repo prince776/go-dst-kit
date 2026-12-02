@@ -180,3 +180,51 @@ func TestOtherRunsObject(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [chan-panics-match-go]
+// Fails if: in a simulation, a send on a closed channel (direct, parked,
+// or a select's), a close of a closed or nil channel, or MakeChan with a
+// negative size doesn't panic, or
+// panics with a value that isn't a runtime.Error or whose message
+// differs from what the same misuse of a Go channel panics with.
+func TestChanPanicsMatchGo(t *testing.T) {
+	catch := func(f func()) (v any) {
+		defer func() { v = recover() }()
+		f()
+		return nil
+	}
+	real := map[string]any{
+		"send":  catch(func() { c := make(chan int, 1); close(c); c <- 1 }),
+		"close": catch(func() { c := make(chan int); close(c); close(c) }),
+		"make":  catch(func() { n := -1; _ = make(chan int, n) }),
+		"nil":   catch(func() { var c chan int; close(c) }),
+	}
+	sim := map[string]any{}
+	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+		sim["send"] = catch(func() { c := dst.MakeChan[int](w, 1); c.Close(); c.Send(1) })
+		sim["blocked send"] = catch(func() {
+			c := dst.MakeChan[int](w, 0)
+			w.Go(func() { w.Sleep(time.Millisecond); c.Close() })
+			c.Send(1) // parked when the close comes
+		})
+		sim["close"] = catch(func() { c := dst.MakeChan[int](w, 0); c.Close(); c.Close() })
+		sim["make"] = catch(func() { dst.MakeChan[int](w, -1) })
+		sim["nil"] = catch(func() { var c dst.Chan[int]; c.Close() })
+		sim["select send"] = catch(func() {
+			c := dst.MakeChan[int](w, 0)
+			w.Go(func() { w.Sleep(time.Millisecond); c.Close() })
+			dst.Select(w, dst.OnSend(c, 1, nil)) // waiting when the close comes
+		})
+	})
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	real["blocked send"], real["select send"] = real["send"], real["send"]
+	for k, want := range real {
+		got := sim[k]
+		re, ok := got.(runtime.Error)
+		if !ok || re.Error() != want.(runtime.Error).Error() {
+			t.Errorf("%s: simulated panic %T %v, want a runtime.Error %q", k, got, got, want)
+		}
+	}
+}

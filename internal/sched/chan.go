@@ -11,6 +11,9 @@ import "fmt"
 //   - [chan-matches-go] Channel programs produce exactly the outcomes Go's
 //     semantics allow. Checked on small programs: the outcomes across seeds
 //     equal those an independent model of channels and select allows.
+//   - [chan-panics-match-go] A send on a closed channel, a close of a
+//     closed channel and a negative buffer size panic as Go's runtime
+//     does: with a runtime.Error carrying the runtime's message.
 type Chan[T any] struct {
 	s      *Scheduler
 	id     int
@@ -41,8 +44,22 @@ func (w *Waiter[T]) alive() bool {
 	return (w.sel == nil || !w.sel.Fired) && !w.t.killed
 }
 
-// NewChan makes a channel with the given buffer size.
+// RuntimeError is what a channel misuse panics with, as the Go runtime's
+// value is a runtime.Error ([chan-panics-match-go]): a recover that tells
+// runtime errors from other panics sees the same.
+type RuntimeError string
+
+func (e RuntimeError) Error() string { return string(e) }
+
+// RuntimeError marks it a runtime.Error.
+func (RuntimeError) RuntimeError() {}
+
+// NewChan makes a channel with the given buffer size, which make would
+// accept.
 func NewChan[T any](s *Scheduler, size int) *Chan[T] {
+	if size < 0 {
+		panic(RuntimeError("makechan: size out of range"))
+	}
 	return &Chan[T]{s: s, id: s.NextID(), size: size}
 }
 
@@ -84,7 +101,7 @@ func (c *Chan[T]) SendReady() bool {
 // the channel is closed. Usable from timer callbacks.
 func (c *Chan[T]) TrySend(v T) bool {
 	if c.closed {
-		panic("send on closed channel")
+		panic(RuntimeError("send on closed channel"))
 	}
 	if r := c.popAlive(&c.recvq); r != nil {
 		r.Val, r.OK = v, true
@@ -143,7 +160,7 @@ func (c *Chan[T]) Send(v T) {
 	c.sendq = append(c.sendq, w)
 	s.Park(fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size))
 	if w.ClosedPanic {
-		panic("send on closed channel")
+		panic(RuntimeError("send on closed channel"))
 	}
 }
 
@@ -173,7 +190,7 @@ func (c *Chan[T]) Close() {
 // CloseNow closes without yielding. Usable from timer callbacks.
 func (c *Chan[T]) CloseNow() {
 	if c.closed {
-		panic("close of closed channel")
+		panic(RuntimeError("close of closed channel"))
 	}
 	c.closed = true
 	for w := c.popAlive(&c.recvq); w != nil; w = c.popAlive(&c.recvq) {
