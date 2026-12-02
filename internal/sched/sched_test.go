@@ -230,7 +230,17 @@ func TestLeakChecksExemptHalted(t *testing.T) {
 		}
 		return sched.Unparked()
 	}
-	base := settle(sched.Unparked())
+	// The baseline waits for goroutines earlier tests left exiting (their
+	// loops' watchdogs): it's the count once it has held for 100ms.
+	base := sched.Unparked()
+	for deadline, still := time.Now().Add(2*time.Second), time.Now(); time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		if n := sched.Unparked(); n != base {
+			base, still = n, time.Now()
+		} else if time.Since(still) >= 100*time.Millisecond {
+			break
+		}
+	}
 	g0, _ := sched.Parked()
 	for seed := uint64(1); seed <= 5; seed++ {
 		simworld.Run(simworld.Options{Seed: seed}, func(w *dst.World) {

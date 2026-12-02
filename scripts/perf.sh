@@ -38,7 +38,7 @@ once() {
   (cd "$root/dst" && /usr/bin/time -p "$1" -test.run '^$' -test.bench "$2" -test.cpu 1 -test.count 1 -test.benchtime "$benchtime" -test.benchmem >>"$3" 2>>"$out/time")
 }
 # keep FILE SUFFIX: the FILE's results for benchmarks ending in SUFFIX, renamed without it.
-keep() { grep -E "^(Benchmark[A-Za-z]+$2(-[0-9]+)?\s|goos|goarch|pkg|cpu)" "$1" | sed -E "s/^(Benchmark[A-Za-z]+)$2/\1/"; }
+keep() { grep -E "^(Benchmark[A-Za-z0-9]+$2(-[0-9]+)?\s|goos|goarch|pkg|cpu)" "$1" | sed -E "s/^(Benchmark[A-Za-z0-9]+)$2/\1/"; }
 
 build "$root" "$out/now.test"
 if [ -n "$ref" ]; then
