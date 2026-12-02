@@ -66,10 +66,10 @@ func (r *recorder) logf(format string, args ...any) {
 	if h != nil && h.sim != nil {
 		s := h.sim.S
 		e.Step, e.Time = s.Steps(), int64(s.Now())
-		// The task logging, if any: InTask first, since Current outside one
-		// is misuse. (A passive accessor in sched is cleaner: after fix/core.)
-		if s.InTask() {
-			t := s.Current()
+		// The task logging, if any (none in a timer callback). Running is
+		// passive: Current would count a World operation and check the
+		// caller, which a log line isn't.
+		if t := s.Running(); t != nil {
 			e.Goroutine = t.Name
 			e.Host, e.Process = h.whereIs(t.Machine)
 		}

@@ -75,6 +75,9 @@ type Options struct {
 	Pairs bool
 	// RecordSteps records every step (sched.Options.RecordSteps).
 	RecordSteps bool
+	// BreakAt and OnBreak stop at a step (sched.Options').
+	BreakAt uint64
+	OnBreak func()
 	// Start is what clocks read at the start of the run (zero: Epoch).
 	Start    time.Time
 	Seed     uint64
@@ -212,7 +215,7 @@ func New(opts Options) *Sim {
 	s := &Sim{
 		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, StallWarn: opts.StallWarn, BusyAfter: opts.BusyAfter, StrictEscapes: opts.StrictEscapes, Logf: opts.Logf,
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
-			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps}),
+			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak}),
 		machines: map[string]*Machine{},
 	}
 	s.start = Epoch

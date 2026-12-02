@@ -98,6 +98,14 @@ type Options struct {
 	// recordSteps makes runs record every step (Result.stepLog), to locate
 	// a divergence (pinpoint).
 	recordSteps bool
+	// breakAt stops the run at the start of that step, calling onBreak
+	// (default runtime.Breakpoint) on the task taking it, with the
+	// watchdog and stall warnings off: a debugger's pause isn't an escape
+	// (-dst.breakat).
+	breakAt uint64
+	onBreak func()
+	// watchdog replaces the scheduler's (tests only; zero: its default).
+	watchdog time.Duration
 	// Corpus is the directory of saved failing paths, replayed by Run
 	// before it sweeps (default testdata/dst, one directory per test).
 	Corpus string

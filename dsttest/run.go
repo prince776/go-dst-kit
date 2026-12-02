@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,8 +258,8 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Logf:          logf,
 		MaxTime:       opts.FaultPhase + opts.RecoveryPhase + time.Hour,
 		MaxSteps:      opts.MaxSteps,
-		StallWarn:     opts.StallWarn,
-		BusyAfter:     opts.BusyAfter,
+		StallWarn:     opts.stallAfter(opts.StallWarn),
+		BusyAfter:     opts.stallAfter(opts.BusyAfter),
 		StrictEscapes: opts.StrictEscapes || *flagStrict,
 		Net:           settings.net(),
 		Faults:        opts.Faults,
@@ -271,6 +272,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Forks:         path.schedForks(),
 		Pairs:         opts.recordPairs,
 		RecordSteps:   opts.recordSteps,
+		BreakAt:       opts.breakAt,
+		OnBreak:       opts.breakHook(),
+		Watchdog:      opts.watchdogFor(),
 		AfterStep: func() error {
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
@@ -558,6 +562,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 				t.Fatalf("%v", err)
 			}
 		}
+		opts.breakAt = *flagBreakAt
 		r := RunPath(path, opts, setup, logf)
 		if os.Getenv(childEnv) != "" && *flagJSON != "" {
 			if err := writeJSON(*flagJSON, t.Name(), runCall(t), Report{FirstSeed: r.Seed, Results: []Result{r}}); err != nil {
@@ -575,6 +580,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
 		return Report{Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds}
+	}
+	if *flagBreakAt != 0 {
+		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
 	call := runCall(t)
 	if *flagCorpus && os.Getenv(childEnv) == "" {
@@ -649,4 +657,32 @@ func IsDeadlock(err error) bool {
 	var d *sched.DeadlockError
 	var s *StuckError
 	return errors.As(err, &d) || (errors.As(err, &s) && len(s.Stuck) > 0)
+}
+
+// paused is how long the watchdog and stall warnings wait under
+// -dst.breakat: a debugger's pause stops the simulation, not the clock.
+const paused = 1000 * time.Hour
+
+func (o Options) breakHook() func() {
+	switch {
+	case o.breakAt == 0:
+		return nil
+	case o.onBreak != nil:
+		return o.onBreak
+	}
+	return runtime.Breakpoint
+}
+
+func (o Options) watchdogFor() time.Duration {
+	if o.breakAt != 0 {
+		return paused
+	}
+	return o.watchdog // zero: the scheduler's default
+}
+
+func (o Options) stallAfter(d time.Duration) time.Duration {
+	if o.breakAt != 0 {
+		return paused
+	}
+	return d
 }

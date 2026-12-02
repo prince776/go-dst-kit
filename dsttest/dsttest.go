@@ -204,6 +204,11 @@
 //     step, holds the failure as its last event, every logged line with
 //     its step, host and process, an event for every fault event of the
 //     timeline, and every process's goroutines.
+//   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
+//     taking step N calls runtime.Breakpoint on its own goroutine as it
+//     takes the baton, before running any of the step; the run is
+//     otherwise the same (its fingerprint), a pause there is no stall, and
+//     a sweep refuses the flag.
 //   - [html-self-contained] A bundle's page loads nothing from outside
 //     and has a lane for every host.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
@@ -397,5 +402,6 @@ var (
 	flagKeep     = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON     = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
 	flagBundle   = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
+	flagBreakAt  = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagXProcess = flag.Bool("dst.xprocess", true, "rerun a seed in a new process of the test binary and check it replays the same")
 )

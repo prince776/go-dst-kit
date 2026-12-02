@@ -162,6 +162,13 @@ type Options struct {
 	// stack walk per scheduling point and changes no decision; it is for
 	// locating where two runs of a seed diverge.
 	RecordSteps bool
+	// BreakAt, with OnBreak, stops at the start of step BreakAt: the task
+	// taking that step calls OnBreak on its own goroutine as it takes the
+	// baton, before it runs any of the step ([breakat-stops-there]).
+	// dsttest's -dst.breakat passes runtime.Breakpoint, so a debugger
+	// stops there with the task's stack. Zero is off.
+	BreakAt uint64
+	OnBreak func()
 }
 
 // StepRecord is one step of a run (Options.RecordSteps): the fingerprint
@@ -634,6 +641,17 @@ func (t *Task) Sched() *Scheduler { return t.s }
 func (t *Task) awaitBaton() {
 	<-t.wake
 	t.s.stepGen.Add(1)
+	if t.goid != 0 { // a new task breaks once registered (main)
+		t.breakHere()
+	}
+}
+
+// breakHere calls Options.OnBreak when the task takes step BreakAt
+// ([breakat-stops-there]).
+func (t *Task) breakHere() {
+	if o := &t.s.opts; o.BreakAt != 0 && t.s.steps == o.BreakAt && o.OnBreak != nil {
+		o.OnBreak()
+	}
 }
 
 // end stops a killed task's goroutine for good, holding the baton: it
@@ -1010,6 +1028,7 @@ func (t *Task) main(fn func()) {
 	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
 	register(t)
+	t.breakHere()
 	defer func() {
 		r := recover() // nil for a Goexit: a kill or a misuse
 		// Still registered while it ends: what its end runs (OnPanic's
