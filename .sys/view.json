@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "root": "/Users/prince/projects/go-dst-kit",
+  "root": "..",
   "systems": [
     {
       "name": "check",
