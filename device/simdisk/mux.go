@@ -41,7 +41,7 @@ type mount struct {
 func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) *Mux {
 	pm, ok := root.(device.Mounter)
 	if !ok {
-		panic("simdisk: a machine's root disk must be a device.Mounter to have mounts")
+		panic("simdisk: a host's root disk must be a device.Mounter to have mounts")
 	}
 	m := &Mux{env: env, root: root}
 	for i, d := range mounts {
@@ -65,7 +65,7 @@ func (f *FS) mountDir() string { return path.Clean(f.opts.Dir) }
 func checkMountDir(dir string) {
 	c := path.Clean(dir)
 	if dir == "" || path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		panic(fmt.Sprintf("simdisk: mount directory %q: want a directory of the machine's tree as its processes name it, relative and inside it (\"wal\", not \"/wal\")", dir))
+		panic(fmt.Sprintf("simdisk: mount directory %q: want a directory of the host's tree as its processes name it, relative and inside it (\"wal\", not \"/wal\")", dir))
 	}
 }
 

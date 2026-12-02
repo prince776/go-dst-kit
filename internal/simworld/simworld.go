@@ -259,7 +259,7 @@ func (s *Sim) Machine(name string) *Machine {
 // AddMachine creates a machine.
 func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	if _, ok := s.machines[name]; ok {
-		panic("simworld: duplicate machine " + name)
+		panic("simworld: duplicate host " + name)
 	}
 	sm := s.S.NewMachine(name)
 	sm.SetClock(opts.Clock)
@@ -267,7 +267,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		sm.TagEras() // a fault may step its clock
 	}
 	if c := sm.Clock(); c != (sched.Clock{Rate: 1}) {
-		s.S.Logf("machine %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
+		s.S.Logf("host %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
 	}
 	dev := s.S.NewProcess(sm.Host(), name+"/devices")
 	dev.Internal = true
@@ -387,7 +387,7 @@ func (s *Sim) Machines() []*Machine { return s.order }
 // Boot runs the machine's Start function in a new goroutine.
 func (m *Machine) Boot() {
 	if m.Start == nil {
-		panic("simworld: machine " + m.Name + " has no Start function")
+		panic("simworld: host " + m.Name + " has no Start function")
 	}
 	m.Procs[0].Start = m.Start
 	m.Procs[0].Boot()

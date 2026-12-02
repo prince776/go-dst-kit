@@ -488,7 +488,7 @@ func New(env sim.Env, opts Options) *FS {
 	if inj, ok := env.Has(faults.DiskSlow(), ""); ok {
 		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
 		f.slow = true
-		env.Mark("a machine has a slow disk")
+		env.Mark("a host has a slow disk")
 	}
 	return f
 }

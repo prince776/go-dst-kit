@@ -275,7 +275,7 @@ func TestRecoveryPhase(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("machine crashed", "fault: link.cut")
+		h.Expect("host crashed", "fault: link.cut")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
@@ -322,7 +322,7 @@ func TestRunReportsReplay(t *testing.T) {
 	}
 	rec = &recorder{TB: t}
 	dsttest.Run(rec, dsttest.InProcessForTest(crashes), logSetup(true))
-	if len(rec.errs) > 0 || !strings.Contains(strings.Join(rec.logs, "\n"), "machine crashed") {
+	if len(rec.errs) > 0 || !strings.Contains(strings.Join(rec.logs, "\n"), "host crashed") {
 		t.Fatalf("errors %v, logs %v", rec.errs, rec.logs)
 	}
 }
@@ -1327,7 +1327,7 @@ func TestGrayExplores(t *testing.T) {
 	if dsttest.SumNotes[int](rep, "paused seen") == 0 {
 		t.Errorf("slow machines stalled, but no machine was ever seen paused")
 	}
-	for _, e := range []string{"a link is slow", "link lost a segment", "connection reset at heal", "fault: host.slow", "a machine has a slow disk"} {
+	for _, e := range []string{"a link is slow", "link lost a segment", "connection reset at heal", "fault: host.slow", "a host has a slow disk"} {
 		if rep.Coverage[e] == 0 {
 			t.Errorf("%q never happened in %d seeds", e, rep.Runs)
 		}

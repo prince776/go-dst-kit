@@ -333,7 +333,7 @@ func (m *Host) Dead() bool { return m.m.Dead() }
 // Crash crashes the machine now.
 func (m *Host) Crash() {
 	if !m.m.Dead() {
-		m.h.Sometimes("machine crashed")
+		m.h.Sometimes("host crashed")
 		m.m.Crash()
 	}
 }
@@ -342,7 +342,7 @@ func (m *Host) Crash() {
 // up, so its disk keeps everything written (synced or not).
 func (m *Host) Kill() {
 	if !m.m.Dead() {
-		m.h.Sometimes("machine killed")
+		m.h.Sometimes("process killed")
 		m.m.Kill()
 	}
 }
@@ -374,7 +374,7 @@ func (m *Host) Killed() bool { return m.m.M.Killed() }
 // one restarted while the host is frozen starts frozen ([freeze-holds]).
 func (m *Host) Pause() {
 	if !m.m.Dead() && !m.frozen {
-		m.h.Sometimes("machine paused")
+		m.h.Sometimes("host paused")
 		m.freeze()
 	}
 }
@@ -431,7 +431,7 @@ func (m *Host) Lose() {
 	}
 	m.Crash()
 	m.lost = true
-	m.h.Sometimes("machine lost")
+	m.h.Sometimes("host lost")
 }
 
 // Lost reports whether the machine was lost for good.
