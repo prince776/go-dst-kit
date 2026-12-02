@@ -339,6 +339,11 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	h.sim.S.Points = h.points
 	h.sim.S.OnPanic = h.panicked
 	h.test = h.sim.Machine("test")
+	h.test.M.OnCrash(func() {
+		if code, ok := h.test.M.Exited(); ok {
+			h.Fail(fmt.Errorf("dst.Exit(%d) from the test's own goroutines (h.Go, setup): it ends the test's process, the workload with it; exit a host's process", code))
+		}
+	})
 	r := h.sim.RunOn(h.test, func(w *dst.World) {
 		// Faulty before setup runs: a goroutine setup starts (h.Go, a
 		// machine's) may run before setup returns, and must find the

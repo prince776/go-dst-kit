@@ -1,7 +1,9 @@
 package dsttest
 
 import (
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -19,6 +21,51 @@ type Process struct {
 	p       *simworld.Process
 	term    int              // the incarnation (+1) sent SIGTERM, until it goes down (terminating)
 	endTerm func(how string) // ends that termination: the process goes down (a kill)
+	exit    int              // the code of its last dst.Exit
+	exited  bool             // it has exited (dst.Exit) at least once
+}
+
+// LastExit is the code of the process's last dst.Exit, and whether it
+// has ever exited, across its restarts.
+func (p *Process) LastExit() (code int, ok bool) { return p.exit, p.exited }
+
+// supervise gives p its host's environment (Env) and is its supervisor
+// for exits ([exit-restarts]): a process that calls dst.Exit is down as
+// after a kill, its exit and code are logged and counted (the markers
+// "process exited (code 0)" and "process exited (non-zero code)", and
+// LastExit), and it is restarted after a downtime exponential around the
+// run's SelfCrashRestart, from a stream of its own, unless it is up again
+// by then or its host is down or lost. A start function returning
+// doesn't end a process; only Exit, a kill or a power loss does.
+func (h *Harness) supervise(p *Process) {
+	sm := p.p.M
+	sm.EnvInit = slices.Clone(p.host.env)
+	sm.OnCrash(func() {
+		code, ok := sm.Exited()
+		if !ok {
+			return
+		}
+		p.exit, p.exited = code, true
+		h.Logf("supervisor: %s exited with code %d", p.Name(), code)
+		if code == 0 {
+			h.Sometimes("process exited (code 0)")
+		} else {
+			h.Sometimes("process exited (non-zero code)")
+		}
+		if h.exitRand == nil {
+			h.exitRand = h.sim.S.Rand("supervisor/exit")
+		}
+		down := time.Duration(h.exitRand.ExpFloat64() * float64(h.settings.SelfCrashRestart))
+		inc := sm.Incarnation
+		w := h.test.World
+		h.sim.S.Spawn(h.test.M, "inject/exit-restart", func() {
+			w.Sleep(down)
+			if p.Dead() && sm.Incarnation == inc && !p.host.lost {
+				h.Logf("supervisor: restart %s", p.Name())
+				p.Restart()
+			}
+		})
+	})
 }
 
 // Process adds a process named name to host on, running start (again
@@ -30,6 +77,7 @@ func (h *Harness) Process(on *Host, name string, start func(w *dst.World)) *Proc
 	sp := on.m.AddProcess(name)
 	sp.Start = start
 	p := &Process{h: h, host: on, p: sp}
+	h.supervise(p)
 	on.procs = append(on.procs, p)
 	if !on.m.Down() {
 		sp.Boot()
