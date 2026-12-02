@@ -54,13 +54,18 @@ func Foreign() bool {
 // active: its callbacks are within the simulation (CurrentLoop).
 func enterLoop(g uint64, s *Scheduler) {
 	active.Add(1)
+	loopsRunning.Add(1)
 	loops.Store(g, s)
 }
 
 func leaveLoop(g uint64) {
 	loops.Delete(g)
+	loopsRunning.Add(-1)
 	active.Add(-1)
 }
+
+// loopsRunning counts the schedulers whose Run runs now.
+var loopsRunning atomic.Int64
 
 // CurrentLoop returns the scheduler whose Run loop is the calling
 // goroutine (a callback between steps), or nil.

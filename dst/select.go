@@ -66,7 +66,9 @@ func Select(w *World, cases ...Case) {
 		return
 	}
 	s := w.s
-	s.Yield()
+	if !s.Yield() {
+		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
 	var def Case
 	for _, i := range s.Perm(len(cases)) {
 		c := cases[i]
@@ -147,7 +149,7 @@ func (o Op[T]) enqueue(sel *sched.SelState, idx int) func() {
 		w := o.c.sim.EnqueueSend(sel, idx, o.v)
 		return func() {
 			if w.ClosedPanic {
-				panic("send on closed channel")
+				panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])
 			}
 			o.fire(o.v, true)
 		}

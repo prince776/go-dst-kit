@@ -101,7 +101,7 @@ func (c Chan[T]) Close() {
 	case c.ro != nil:
 		panic("dst: close of a receive-only channel")
 	default:
-		panic("close of nil channel")
+		panic(sched.RuntimeError("close of nil channel")) // a runtime.Error, as Go's
 	}
 }
 
@@ -111,7 +111,9 @@ func (c Chan[T]) TrySend(v T) bool {
 	switch {
 	case c.sim != nil:
 		c.sendable("send on")
-		c.sim.Sched().Yield()
+		if !c.sim.Sched().Yield() {
+			return false // a goroutine of no run ([foreign-caller-survives])
+		}
 		return c.sim.TrySend(v)
 	case c.rw != nil:
 		select {
@@ -132,7 +134,9 @@ func (c Chan[T]) TrySend(v T) bool {
 func (c Chan[T]) TryRecv() (v T, ok, received bool) {
 	switch {
 	case c.sim != nil:
-		c.sim.Sched().Yield()
+		if !c.sim.Sched().Yield() {
+			return v, false, false // a goroutine of no run ([foreign-caller-survives])
+		}
 		return c.sim.TryRecv()
 	case c.ro != nil:
 		select {

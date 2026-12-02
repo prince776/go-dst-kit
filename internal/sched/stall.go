@@ -39,6 +39,15 @@ import (
 //     samples) is never called blocked; after BusyAfter it gets a "busy"
 //     warning, which StrictEscapes never fails on: busy depends on the
 //     machine's speed, and failing on it would make CI flaky.
+//   - [in-c-is-escape] A task in a C call (cgo) for StallWarn gets an
+//     "in C" warning, not a busy one, and under StrictEscapes the run
+//     fails: C waits and computes in real time the seed doesn't control.
+//   - [sample-is-the-step] A sample is taken as the stalled step's only
+//     if that step is still holding the baton when the sample is done: a
+//     slow sample (a process with many goroutines parked for good) never
+//     warns of a step that ended meanwhile. Where this run is the only one
+//     running in the process, the sample is a plain goroutine profile, a
+//     tenth of a labelled one's cost (100ms vs 1s at 72000 goroutines).
 
 // runIDs numbers schedulers, for their goroutines' profile label.
 var runIDs atomic.Uint64
@@ -48,7 +57,8 @@ const runLabel = "dst.run"
 // Warning is something a run did that may be an escape from the World,
 // but isn't certainly one: the run went on.
 type Warning struct {
-	// Kind is "blocked" (waiting outside the World: an escape) or "busy"
+	// Kind is "blocked" (waiting outside the World: an escape), "in C"
+	// (in a cgo call: an escape the World can't see into) or "busy"
 	// (computing for long, without a World operation).
 	Kind string
 	// What it waits on ("time.Sleep", "select", "chan receive", "lock or
@@ -63,6 +73,9 @@ type Warning struct {
 }
 
 func (w Warning) String() string {
+	if w.Kind == "in C" {
+		return fmt.Sprintf("%s was in a C call (cgo) for %v of wall time, at %s: C code waits and computes in real time, which the seed doesn't control (an escape the World can't see into)", w.Task, w.Held.Round(time.Millisecond), w.Site)
+	}
 	if w.Kind == "busy" {
 		return fmt.Sprintf("%s was busy for %v of wall time without a World operation, in %s (not an escape: a slow step)", w.Task, w.Held.Round(time.Millisecond), w.Site)
 	}
@@ -70,7 +83,7 @@ func (w Warning) String() string {
 }
 
 // StallError fails a run under StrictEscapes: a task blocked outside the
-// World.
+// World, or in C.
 type StallError struct{ Warning Warning }
 
 func (e *StallError) Error() string { return e.Warning.String() + "\n" + e.Warning.Stack }
@@ -110,16 +123,68 @@ func (s *Scheduler) warn(w Warning) {
 type sample struct {
 	found   bool
 	blocked bool
+	inC     bool // in a cgo call
 	what    string
 	site    string
 	stack   string
 }
 
-// sampleHolder finds the run's one task goroutine not parked in the
-// scheduler, in a goroutine profile. The profile's text hides the
-// runtime's frames (gopark, selectgo), which tell blocked from busy, so
-// each stack is read from its PCs instead.
+// sampleHook, set by tests only, runs as a sample begins (to make one
+// slow).
+var sampleHook func()
+
+// profBuf is the plain goroutine profile's buffer, kept between samples.
+var (
+	profMu  sync.Mutex
+	profBuf []runtime.StackRecord
+)
+
+// sampleHolder finds the holder's goroutine: where this run is the only
+// one running in the process, as the one task goroutine of any run
+// outside the scheduler in a plain goroutine profile (cheap: no labels,
+// no text); else, or when that isn't one goroutine (another run's
+// holder the watchdog left running), by the run's label in a labelled
+// one ([sample-is-the-step]).
 func (s *Scheduler) sampleHolder() sample {
+	if sampleHook != nil {
+		sampleHook()
+	}
+	if loopsRunning.Load() == 1 {
+		if sm, ok := plainSample(); ok {
+			return sm
+		}
+	}
+	return s.labelledSample()
+}
+
+// plainSample is sampleHolder from a plain goroutine profile: ok if
+// exactly one task goroutine is outside the scheduler.
+func plainSample() (sample, bool) {
+	profMu.Lock()
+	defer profMu.Unlock()
+	for {
+		n, ok := runtime.GoroutineProfile(profBuf)
+		if ok {
+			var out sample
+			for i := range profBuf[:n] {
+				if sm, ok := classify(framesOf(profBuf[i].Stack())); ok {
+					if out.found {
+						return sample{}, false // two: tell them apart by label
+					}
+					out = sm
+				}
+			}
+			return out, out.found
+		}
+		profBuf = make([]runtime.StackRecord, n+n/4+16)
+	}
+}
+
+// labelledSample finds the run's one task goroutine not parked in the
+// scheduler, by the run's label, in a goroutine profile. The profile's
+// text hides the runtime's frames (gopark, selectgo), which tell blocked
+// from busy, so each stack is read from its PCs instead.
+func (s *Scheduler) labelledSample() sample {
 	var buf bytes.Buffer
 	pprof.Lookup("goroutine").WriteTo(&buf, 1)
 	want := `"` + runLabel + `":"` + s.st.id + `"`
@@ -196,6 +261,7 @@ func classify(frames []frame) (sample, bool) {
 	}
 	sm.stack = b.String()
 	top := frames[0].fn
+	sm.inC = top == "runtime.cgocall" || top == "runtime.asmcgocall" || top == "runtime.asmcgocall_landingpad"
 	sm.blocked = top == "runtime.gopark" || top == "runtime.goparkunlock" || strings.HasPrefix(top, "syscall.") || strings.HasPrefix(top, "runtime.syscall") || top == "runtime.notetsleepg"
 	for _, f := range frames {
 		name := f.fn
