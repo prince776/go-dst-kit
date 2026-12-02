@@ -138,7 +138,7 @@ func (w *World) ExpandEnv(s string) string {
 // downtime, and reports the code: Process.LastExit). A process doesn't
 // end when its start function returns (a start function is an init, not
 // main): it ends by Exit, a kill or a power loss.
-func Exit(w *World, code int) {
+func (w *World) Exit(code int) {
 	if w.s == nil {
 		os.Exit(code)
 	}

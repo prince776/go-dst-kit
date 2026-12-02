@@ -21,16 +21,16 @@ type Process struct {
 	p       *simworld.Process
 	term    int              // the incarnation (+1) sent SIGTERM, until it goes down (terminating)
 	endTerm func(how string) // ends that termination: the process goes down (a kill)
-	exit    int              // the code of its last dst.Exit
-	exited  bool             // it has exited (dst.Exit) at least once
+	exit    int              // the code of its last World.Exit
+	exited  bool             // it has exited (World.Exit) at least once
 }
 
-// LastExit is the code of the process's last dst.Exit, and whether it
+// LastExit is the code of the process's last World.Exit, and whether it
 // has ever exited, across its restarts.
 func (p *Process) LastExit() (code int, ok bool) { return p.exit, p.exited }
 
 // supervise gives p its host's environment (Env) and is its supervisor
-// for exits ([exit-restarts]): a process that calls dst.Exit is down as
+// for exits ([exit-restarts]): a process that calls World.Exit is down as
 // after a kill, its exit and code are logged and counted (the markers
 // "process exited (code 0)" and "process exited (non-zero code)", and
 // LastExit), and it is restarted after a downtime exponential around the

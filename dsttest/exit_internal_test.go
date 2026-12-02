@@ -10,12 +10,12 @@ import (
 )
 
 // Verifies: [exit-restarts]
-// Fails if: a host process that calls dst.Exit isn't restarted by its
+// Fails if: a host process that calls World.Exit isn't restarted by its
 // supervisor (its next boot never comes), its deferred function runs, its
 // code isn't LastExit's and logged, or the markers for code 0 and a
 // non-zero code aren't counted; a process whose start function returns
 // is down afterwards (a start function is an init, not main); or a
-// dst.Exit from the test's own goroutines doesn't fail the run.
+// World.Exit from the test's own goroutines doesn't fail the run.
 func TestExitRestarts(t *testing.T) {
 	var boots, deferred int
 	var p *Process
@@ -31,7 +31,7 @@ func TestExitRestarts(t *testing.T) {
 			w.Go(func() {
 				defer func() { deferred++ }()
 				w.Sleep(10 * time.Millisecond)
-				dst.Exit(w, n-1) // 0, then 1, then 2
+				w.Exit(n - 1) // 0, then 1, then 2
 			})
 		})
 		p = host.Processes()[0]
@@ -51,9 +51,9 @@ func TestExitRestarts(t *testing.T) {
 	}
 	// From the test's own goroutines: the run fails.
 	r = runSeed(1, Options{FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *Harness) {
-		h.Go(func(w *dst.World) { dst.Exit(w, 0) })
+		h.Go(func(w *dst.World) { w.Exit(0) })
 	}, nil)
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "test's own goroutines") {
-		t.Fatalf("dst.Exit from h.Go: got %v", r.Err)
+		t.Fatalf("World.Exit from h.Go: got %v", r.Err)
 	}
 }

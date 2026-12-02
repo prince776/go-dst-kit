@@ -142,7 +142,7 @@ func TestEnvPerIncarnation(t *testing.T) {
 }
 
 // Verifies: [exit-is-a-kill]
-// Fails if: dst.Exit returns to the process's goroutine, a deferred
+// Fails if: World.Exit returns to the process's goroutine, a deferred
 // function of the process runs, another goroutine of the process runs
 // again, Exited doesn't report the code (and the crash hooks don't see a
 // kill), or it still reports it after a restart.
@@ -162,7 +162,7 @@ func TestExitIsAKill(t *testing.T) {
 		})
 		a.World.Go(func() {
 			defer func() { ran = append(ran, "exiter's defer") }()
-			dst.Exit(a.World, 3)
+			a.World.Exit(3)
 			ran = append(ran, "after Exit")
 		})
 		w.Sleep(time.Millisecond)

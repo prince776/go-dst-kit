@@ -9,7 +9,7 @@ import (
 
 // A process's identity and environment, per incarnation, as the
 // operating system gives each process its own (dst's Getpid, Hostname,
-// Getenv and the rest), and its exit (dst.Exit).
+// Getenv and the rest), and its exit (World.Exit).
 //
 // Verified:
 //   - [pid-per-incarnation] Each incarnation of each process of a run has
