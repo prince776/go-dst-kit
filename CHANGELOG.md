@@ -1,10 +1,14 @@
 # Changelog
 
+v0.3.0 will be the first public release. v0.1.0 and v0.2.x were
+pre-release versions, retracted from v0.3.0 on; the changes below are
+listed against v0.2.0 for code written against it.
+
 ## Unreleased (since v0.2.0)
 
-v1 is a redesign: hosts, processes and services in place of machines,
-faults declared in package `fault` and enabled by name, every seed in a
-worker process, and pluggable disks, networks and devices. Code written
+This release is a redesign: hosts, processes and services in place of
+machines, faults declared in package `fault` and enabled by name, every
+seed in a worker process, and pluggable disks, networks and devices. Code written
 against v0.2.0 needs the changes below; each removed or renamed name is
 listed with what replaces it.
 

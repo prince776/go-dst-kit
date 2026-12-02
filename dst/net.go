@@ -5,9 +5,9 @@ import (
 	"net"
 )
 
-// Net is a network between machines, with the net package's interfaces.
+// Net is a network between hosts, with the net package's interfaces.
 // The real World's is the operating system's; a simulated World's
-// connects simulated machines by name, with latency, partitions and
+// connects simulated hosts by name, with latency, partitions and
 // connection failures.
 type Net interface {
 	Listen(network, address string) (net.Listener, error)

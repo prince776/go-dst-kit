@@ -12,9 +12,9 @@ import (
 // Call stop as soon as the context isn't needed.
 //
 // In the real World it is signal.NotifyContext(parent, sigs...). In a
-// simulation, the signals are the ones a fault sends the machine
+// simulation, the signals are the ones a fault sends the process
 // (process.terminate sends SIGTERM): the registration belongs to this
-// incarnation of the machine, and a crash or kill ends it. A machine
+// incarnation of the process, and a crash or kill ends it. A process
 // with no registration for the signal dies at once, as a Go process does
 // on SIGTERM without signal.Notify ([notify-context]).
 func NotifyContext(w *World, parent context.Context, sigs ...os.Signal) (ctx context.Context, stop context.CancelFunc) {

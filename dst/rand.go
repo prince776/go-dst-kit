@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 )
 
-// Rand is the World's source of randomness: seeded per machine in a
+// Rand is the World's source of randomness: seeded per process in a
 // simulated World, so a seed replays; the global generators in the real
 // World. The number methods stand in for math/rand; CryptoRead stands in
 // for crypto/rand.Read (crypto/rand in the real World).
@@ -14,7 +14,7 @@ import (
 // Key generation in the crypto packages doesn't replay in a simulation
 // whatever reader you pass: since Go 1.26 most crypto functions ignore the
 // reader and use system randomness, and before that some read an extra
-// byte at random. Give simulated machines fixed keys.
+// byte at random. Give simulated hosts fixed keys.
 type Rand interface {
 	// math/rand/v2's top-level functions, by the same names.
 	Int() int

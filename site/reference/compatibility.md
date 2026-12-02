@@ -1,8 +1,31 @@
 # Compatibility
 
-What go-dst-kit promises from v1.0.0 on.
+What go-dst-kit promises before v1, what it will promise from v1.0.0,
+and what it doesn't.
+
+## Before v1: the 0.x policy
+
+v0.3.0 is the first public release; v0.1.0 and v0.2.x were pre-release,
+and v0.3.0 retracts them. Until v1.0.0, every module (the root,
+`dstgrpc`, `dstlint`, `contrib`) follows the same policy:
+
+- A minor release (v0.4.0) may break the API. A patch release (v0.3.1)
+  doesn't.
+- The CHANGELOG lists every breaking change, each removed or renamed
+  name with what replaces it.
+- The laws hold as described below, except that a minor release may
+  retire or weaken one; the release notes say so.
+
+## The bar for v1
+
+v1.0.0 comes when both of these hold:
+
+- at least three adoptions by people outside the project;
+- a full minor release cycle has passed with no breaking change.
 
 ## Packages
+
+From v1.0.0, each package promises this:
 
 | Package | Status | Promise |
 |---|---|---|
@@ -27,16 +50,12 @@ What go-dst-kit promises from v1.0.0 on.
 builds against any later v1.y, unless it relied on a bug, on something
 documented as unspecified, or on unkeyed literals of the kit's structs.
 
-**Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
-`Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-`dstmigrate -hosts` renames them.
-
 ## Behaviour: the laws
 
-The behavioural contract is each package's laws: the `Verified:`
-statements in its docs, each with a test that fails if it stops holding.
-A v1 release can add laws, and weakens or retires one only to fix a bug
-in the law, saying so in the release notes.
+The package docs list each package's laws: the `Verified:` statements,
+each with a test that fails if it stops holding. They are the behavioural
+contract. From v1, a release can add laws; it doesn't retire or weaken
+one except to fix a bug in the law itself, and the release notes say so.
 
 Anything no law states can change in any release: step counts, which
 seed finds a bug, log line order, error message text.
@@ -76,7 +95,6 @@ before the kit claims support.
 
 ## Modules and tags
 
-Four modules, each versioned on its own: the root (`v1.0.0`),
-`dstgrpc` (`dstgrpc/v…`), `dstlint` (`dstlint/v…`) and `contrib`
-(`contrib/v…`). [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md)
-gives the order.
+The repository holds four modules: the root, `dstgrpc`, `dstlint` and
+`contrib`. Each is versioned on its own (tags `v0.3.0`, `dstgrpc/v…`,
+`dstlint/v…`, `contrib/v…`), and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.

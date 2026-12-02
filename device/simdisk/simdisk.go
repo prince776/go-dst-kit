@@ -1,7 +1,7 @@
-// Package simdisk is a simulated disk for one machine: an in-memory
+// Package simdisk is a simulated disk for one host: an in-memory
 // filesystem with os semantics, behind a page cache that a crash empties
 // the way real kernels and disks may. It is the disk dsttest gives every
-// machine (dsttest.DefaultDisk), a device.Disk built on package device
+// host (dsttest.DefaultDisk), a device.Disk built on package device
 // alone, so a test can wrap it or replace it with its own.
 //
 // It is adversarial but legal. Live operations behave exactly like os (the
@@ -52,7 +52,7 @@
 //     power loss ends a stall (the disk resets), and so does StopFaults;
 //     a kill doesn't.
 //   - Open files go stale after a crash.
-//   - A machine may have several disks (Mux): a root disk, and disks
+//   - A host may have several disks (Mux): a root disk, and disks
 //     mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
@@ -150,7 +150,7 @@
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
 //     with EXDEV, and removing or renaming a mount point with EBUSY; names
-//     in files, entries and errors are the machine-tree names; each disk
+//     in files, entries and errors are the host-tree names; each disk
 //     draws from streams of its own, so adding one changes no other's
 //     crashes.
 //   - [mount-dir-checked] New and NewMux refuse (panic, naming it) a
@@ -248,7 +248,7 @@ type Options struct {
 	EIOLatency, NoSpaceLatency time.Duration
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
-	// Dir, if set, is the directory of the machine's tree this disk holds
+	// Dir, if set, is the directory of the host's tree this disk holds
 	// (a mount point, see Mux): its names are that directory's, and its
 	// root is it. Empty: the disk holds the whole tree. It is relative,
 	// as the processes name files ("wal", not "/wal"): New and NewMux
@@ -259,11 +259,11 @@ type Options struct {
 // ErrStale is returned by a file handle opened before a crash.
 var ErrStale = syscall.ESTALE
 
-// FS is one machine's disk.
+// FS is one host's disk.
 type FS struct {
 	opts  Options
 	env   sim.Env
-	name  string // the machine's
+	name  string // the host's
 	rng   *rand.Rand
 	holes *rand.Rand // hole page choices only ([holes-own-stream])
 	// unordered: directory changes survive a crash per name
@@ -519,7 +519,7 @@ func (f *FS) issue(o *op) {
 	f.pending = append(f.pending, o)
 }
 
-// powerLoss may crash the machine (never returning) inside an I/O call.
+// powerLoss may crash the host (never returning) inside an I/O call.
 func (f *FS) powerLoss() {
 	if f.env.Happens(faults.DiskPowerLossInIO()) {
 		f.env.Logf("power loss at disk %s inside an I/O call", f.name)
@@ -726,7 +726,7 @@ func (f *FS) clean(name string) (string, error) {
 	return "", fmt.Errorf("simdisk: %s is outside the disk mounted at %s", name, f.opts.Dir)
 }
 
-// outer is the machine-tree name of a path from the disk's root.
+// outer is the host-tree name of a path from the disk's root.
 func (f *FS) outer(p string) string {
 	if f.opts.Dir == "" {
 		if p == "/" {

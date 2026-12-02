@@ -70,7 +70,7 @@ func (w *World) After(d time.Duration) Chan[time.Time] { return w.NewTimer(d).C 
 
 func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
-	// d by this machine's clock; a timer whose incarnation died never
+	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
 	t.ev = s.AtFor(m.Inc(), m.TrueAfter(d), func() {
 		if t.fn != nil {

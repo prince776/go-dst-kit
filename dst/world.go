@@ -46,18 +46,18 @@
 //     scheduler runs between steps (a timer, a crash hook), and from a
 //     goroutine's deferred end; a goroutine in WaitAs shows its why in
 //     Host.Waiting; WaitAsFor returns once d has passed by the
-//     caller's machine's clock, unwoken.
+//     caller's host's clock, unwoken.
 //   - [notify-context] In a simulation, NotifyContext's context is
 //     canceled (context.Canceled, as signal.NotifyContext's in Go 1.25)
-//     when a fault sends its machine one of its signals, any if it named
+//     when a fault sends its process one of its signals, any if it named
 //     none, and by stop, which also ends the registration; a crash or
-//     kill ends it too. A machine with no registration for SIGTERM left
+//     kill ends it too. A process with no registration for SIGTERM left
 //     dies when sent it. In the real World it is signal.NotifyContext.
 //   - [since-is-monotonic] In a simulation whose clocks may be stepped
 //     (clock.step), Now jumps with each step, but Since and Until of a
-//     time from the machine's own Now, a context's deadline and a
+//     time from the host's own Now, a context's deadline and a
 //     connection's, follow its local clock as if no step happened; a time
-//     without its era (t.UTC(), parsed, another machine's) is measured on
+//     without its era (t.UTC(), parsed, another host's) is measured on
 //     the wall clock, as Go does for a time without a monotonic reading.
 //     With no clock-stepping fault on, times are in time.UTC and every
 //     run is what it was.
@@ -73,7 +73,7 @@
 //     GoNamed, AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call, naming the API, rather than
 //     later in a goroutine of its own; OnceFunc, OnceValue and OnceValues
 //     do in both Worlds, and Once.Do does when it would run the function
-//     (as sync.Once: a done Once ignores it). (dsttest's Machine, Go, Always and
+//     (as sync.Once: a done Once ignores it). (dsttest's Host, Go, Always and
 //     Final do too; its optional hooks take nil as none.)
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
@@ -194,7 +194,7 @@ func newWorld(sp worldhook.Spec) *World {
 // in leaf code with no owner to hand it one, such as a package-level
 // helper called from everywhere. dstlint reports every use.
 //
-// For a goroutine a simulated World started, Current is that machine's
+// For a goroutine a simulated World started, Current is that process's
 // World. For any other goroutine (one a raw go statement started, a
 // finalizer, the test's own goroutine) it is the real World, even while
 // a simulation runs: such a goroutine gets real randomness and the real
@@ -207,7 +207,7 @@ func newWorld(sp worldhook.Spec) *World {
 //
 // Verified:
 //   - [current-is-the-callers] A goroutine a simulated World started gets
-//     its own machine's World (even with other machines and other
+//     its own process's World (even with other processes and other
 //     simulations running at once); a goroutine no World started gets the
 //     real World.
 //   - [real-without-realworld] In a program that never links realworld,
@@ -361,10 +361,10 @@ func (w *World) Sleep(d time.Duration) {
 		w.s.Sleep(d) // a scheduling point
 		return
 	}
-	w.s.Sleep(w.m.TrueAfter(d) - w.s.Now()) // d by this machine's clock
+	w.s.Sleep(w.m.TrueAfter(d) - w.s.Now()) // d by this host's clock
 }
 
-// Now is time.Now. In a simulation it is the machine's wall clock: its
+// Now is time.Now. In a simulation it is the host's wall clock: its
 // local clock plus the steps taken (clock.step), in a Location naming its
 // era when steps may happen ("UTC", offset 0), else time.UTC.
 func (w *World) Now() time.Time {
@@ -385,9 +385,9 @@ func (w *World) simNow() time.Time {
 }
 
 // Since is time.Since. In a simulation it is monotonic, as Go's is for a
-// time from Now: a time from this machine's Now is measured on its local
+// time from Now: a time from this host's Now is measured on its local
 // clock, which a step doesn't move; one without its era (stripped by UTC
-// or In, parsed, another machine's) by the wall clock, as Go does for a
+// or In, parsed, another host's) by the wall clock, as Go does for a
 // time without a monotonic reading ([since-is-monotonic]).
 func (w *World) Since(t time.Time) time.Duration {
 	if w.s == nil {
@@ -410,7 +410,7 @@ func (w *World) Until(t time.Time) time.Duration {
 	return sched.SatSub(t.Sub(w.simNow()), w.m.StepsOf(t.Location())-w.m.Era().Steps)
 }
 
-// local is the machine's local clock reading a wall time of it stands for:
+// local is the host's local clock reading a wall time of it stands for:
 // its era's steps taken off (saturating, as Sub does).
 func (w *World) local(t time.Time) time.Duration {
 	return sched.SatSub(t.Sub(w.epoch), w.m.StepsOf(t.Location()))

@@ -19,7 +19,7 @@ import (
 // A LifecycleCheck holds a simulated network to what the runner tells it
 // (device.Network): partitions and their heal, a host's power loss, a
 // process's death. Fn runs in the fault phase of a run with hosts it
-// adds itself, from a workload goroutine of the test's machine ("test",
+// adds itself, from a workload goroutine of the test's host ("test",
 // which never crashes); it fails by panicking with a Failure.
 type LifecycleCheck struct {
 	Name  string

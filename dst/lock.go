@@ -30,7 +30,7 @@ type Locker interface {
 //   - [lock-exclusive] While a lock is held, LockFile of the same file
 //     fails with ErrLocked; after unlock it succeeds (both Worlds: the FS
 //     contract suite).
-//   - [lock-dies-with-process] A crash or a kill of the holder's machine
+//   - [lock-dies-with-process] A crash or a kill of the holder's process
 //     releases its locks; nothing else does (simulated disk).
 func LockFile(fsys FS, name string) (unlock func() error, err error) {
 	l, ok := As[Locker](fsys)

@@ -88,13 +88,13 @@ var processTerminate *fault.ScheduledFault = fault.Scheduled("process.terminate"
 	}, fault.Size(100*time.Millisecond, 5*time.Second).PerEvent(fault.Fixed()),
 	fault.Lasting(10*time.Millisecond, 2010*time.Millisecond).Uniform())
 
-// HostCrash takes a machine down, by a process kill or a power loss, mixed
+// HostCrash takes a host down, by a process kill or a power loss, mixed
 // per run: one schedule, each turn a kill in the run's share of turns
 // (a quarter of runs all kills, a quarter all power losses, the rest a
 // uniform share), else a power loss; both kinds' downtime is the run's
 // one Lasting. It is the union of process.kill and host.power-loss, for
 // a test that wants both kinds: enabling those two instead runs two
-// schedules, twice the machine-taking.
+// schedules, twice the hosts taken down.
 func HostCrash() fault.Fault { return hostCrash }
 
 var hostCrash fault.Fault = fault.Either("host.crash", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
@@ -356,7 +356,7 @@ var diskStall fault.Fault = &rhythm[fault.Device]{
 }
 
 // Per-call faults a disk asks about.
-// the runner restarts the machine (Settings.SelfCrashRestart)
+// the runner restarts the host (Settings.SelfCrashRestart)
 func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 
 // the first lost write survives in part, per crash and file

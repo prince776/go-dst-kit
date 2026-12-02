@@ -14,7 +14,7 @@
 //	}
 //
 // A check runs on a fresh World whose FS (or Net) is the one under test:
-// an empty filesystem; a network on which the World's machine listens and
+// an empty filesystem; a network on which the World's host listens and
 // dials itself as "localhost". It fails by panicking with a Failure, in
 // the goroutine that runs it, so it works the same in both Worlds.
 //
@@ -68,7 +68,7 @@ const (
 )
 
 // FS runs FSChecks against a simulated disk: each check on the root disk
-// newDisk makes for a fresh machine, in a dsttest run with no faults, for
+// newDisk makes for a fresh host, in a dsttest run with no faults, for
 // 5 seeds. Each failure is reported with t.Errorf (the suite never stops
 // t), naming the check and the seed.
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
@@ -79,7 +79,7 @@ func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 }
 
 // Net runs NetChecks against a simulated network: each check on a
-// machine of a run whose network newNet makes, with no faults, for 20
+// host of a run whose network newNet makes, with no faults, for 20
 // seeds. Failures are reported as FS's are.
 func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
@@ -88,7 +88,7 @@ func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	}
 }
 
-// simCheck runs c on machine "dut" for seeds 1..n.
+// simCheck runs c on host "dut" for seeds 1..n.
 func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.HostOption) {
 	t.Helper()
 	opts.Seeds, opts.FirstSeed = n, 1

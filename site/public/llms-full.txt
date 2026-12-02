@@ -5230,9 +5230,32 @@ bugs run only with `-held-out`.
 
 # Compatibility
 
-What go-dst-kit promises from v1.0.0 on.
+What go-dst-kit promises before v1, what it will promise from v1.0.0,
+and what it doesn't.
+
+## Before v1: the 0.x policy
+
+v0.3.0 is the first public release; v0.1.0 and v0.2.x were pre-release,
+and v0.3.0 retracts them. Until v1.0.0, every module (the root,
+`dstgrpc`, `dstlint`, `contrib`) follows the same policy:
+
+- A minor release (v0.4.0) may break the API. A patch release (v0.3.1)
+  doesn't.
+- The CHANGELOG lists every breaking change, each removed or renamed
+  name with what replaces it.
+- The laws hold as described below, except that a minor release may
+  retire or weaken one; the release notes say so.
+
+## The bar for v1
+
+v1.0.0 comes when both of these hold:
+
+- at least three adoptions by people outside the project;
+- a full minor release cycle has passed with no breaking change.
 
 ## Packages
+
+From v1.0.0, each package promises this:
 
 | Package | Status | Promise |
 |---|---|---|
@@ -5257,16 +5280,12 @@ What go-dst-kit promises from v1.0.0 on.
 builds against any later v1.y, unless it relied on a bug, on something
 documented as unspecified, or on unkeyed literals of the kit's structs.
 
-**Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
-`Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-`dstmigrate -hosts` renames them.
-
 ## Behaviour: the laws
 
-The behavioural contract is each package's laws: the `Verified:`
-statements in its docs, each with a test that fails if it stops holding.
-A v1 release can add laws, and weakens or retires one only to fix a bug
-in the law, saying so in the release notes.
+The package docs list each package's laws: the `Verified:` statements,
+each with a test that fails if it stops holding. They are the behavioural
+contract. From v1, a release can add laws; it doesn't retire or weaken
+one except to fix a bug in the law itself, and the release notes say so.
 
 Anything no law states can change in any release: step counts, which
 seed finds a bug, log line order, error message text.
@@ -5306,10 +5325,9 @@ before the kit claims support.
 
 ## Modules and tags
 
-Four modules, each versioned on its own: the root (`v1.0.0`),
-`dstgrpc` (`dstgrpc/v…`), `dstlint` (`dstlint/v…`) and `contrib`
-(`contrib/v…`). [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md)
-gives the order.
+The repository holds four modules: the root, `dstgrpc`, `dstlint` and
+`contrib`. Each is versioned on its own (tags `v0.3.0`, `dstgrpc/v…`,
+`dstlint/v…`, `contrib/v…`), and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
 
 ---
 
@@ -5431,11 +5449,15 @@ GOMAXPROCS), so a sweep's wall time is about CPU time over cores.
 
 # Changelog
 
+v0.3.0 will be the first public release. v0.1.0 and v0.2.x were
+pre-release versions, retracted from v0.3.0 on; the changes below are
+listed against v0.2.0 for code written against it.
+
 ## Unreleased (since v0.2.0)
 
-v1 is a redesign: hosts, processes and services in place of machines,
-faults declared in package `fault` and enabled by name, every seed in a
-worker process, and pluggable disks, networks and devices. Code written
+This release is a redesign: hosts, processes and services in place of
+machines, faults declared in package `fault` and enabled by name, every
+seed in a worker process, and pluggable disks, networks and devices. Code written
 against v0.2.0 needs the changes below; each removed or renamed name is
 listed with what replaces it.
 
@@ -6033,20 +6055,20 @@ Verified:
     wake its waiters from a goroutine, from a callback the scheduler runs
     between steps (a timer, a crash hook), and from a goroutine's deferred end;
     a goroutine in WaitAs shows its why in Host.Waiting; WaitAsFor returns once
-    d has passed by the caller's machine's clock, unwoken.
+    d has passed by the caller's host's clock, unwoken.
   - [notify-context] In a simulation, NotifyContext's context is canceled
     (context.Canceled, as signal.NotifyContext's in Go 1.25) when a fault
-    sends its machine one of its signals, any if it named none, and by stop,
-    which also ends the registration; a crash or kill ends it too. A machine
+    sends its process one of its signals, any if it named none, and by stop,
+    which also ends the registration; a crash or kill ends it too. A process
     with no registration for SIGTERM left dies when sent it. In the real World
     it is signal.NotifyContext.
   - [since-is-monotonic] In a simulation whose clocks may be stepped
     (clock.step), Now jumps with each step, but Since and Until of a time from
-    the machine's own Now, a context's deadline and a connection's, follow its
+    the host's own Now, a context's deadline and a connection's, follow its
     local clock as if no step happened; a time without its era (t.UTC(), parsed,
-    another machine's) is measured on the wall clock, as Go does for a time
-    without a monotonic reading. With no clock-stepping fault on, times are in
-    time.UTC and every run is what it was.
+    another host's) is measured on the wall clock, as Go does for a time without
+    a monotonic reading. With no clock-stepping fault on, times are in time.UTC
+    and every run is what it was.
   - [select-picks-ready] Select runs exactly one case, preferring ready ones.
     A ready case is chosen at random among the ready ones; with none ready it
     runs Default if there is one, else waits for the first to become ready.
@@ -6058,7 +6080,7 @@ Verified:
     AfterFunc, WaitGroup.Go or AfterDone panics in the caller at that call,
     naming the API, rather than later in a goroutine of its own; OnceFunc,
     OnceValue and OnceValues do in both Worlds, and Once.Do does when it would
-    run the function (as sync.Once: a done Once ignores it). (dsttest's Machine,
+    run the function (as sync.Once: a done Once ignores it). (dsttest's Host,
     Go, Always and Final do too; its optional hooks take nil as none.)
   - [timers-follow-world-clock] Timers, tickers, Sleep and context deadlines
     fire by the World's clock, in deadline order.
@@ -6287,7 +6309,7 @@ func LockFile(fsys FS, name string) (unlock func() error, err error)
       - [lock-exclusive] While a lock is held, LockFile of the same file fails
         with ErrLocked; after unlock it succeeds (both Worlds: the FS contract
         suite).
-      - [lock-dies-with-process] A crash or a kill of the holder's machine
+      - [lock-dies-with-process] A crash or a kill of the holder's process
         releases its locks; nothing else does (simulated disk).
 
 func Logf(w *World, format string, args ...any)
@@ -6327,9 +6349,9 @@ func NotifyContext(w *World, parent context.Context, sigs ...os.Signal) (ctx con
     soon as the context isn't needed.
 
     In the real World it is signal.NotifyContext(parent, sigs...).
-    In a simulation, the signals are the ones a fault sends the machine
+    In a simulation, the signals are the ones a fault sends the process
     (process.terminate sends SIGTERM): the registration belongs to this
-    incarnation of the machine, and a crash or kill ends it. A machine with no
+    incarnation of the process, and a crash or kill ends it. A process with no
     registration for the signal dies at once, as a Go process does on SIGTERM
     without signal.Notify ([notify-context]).
 
@@ -6833,7 +6855,7 @@ type MathRand interface {
     In the real World each method is math/rand's own function, so Seed,
     the module's go version and the GODEBUG settings (randautoseed,
     randseednop) mean what they always have. In a simulated World they draw from
-    the machine's stream "math/rand", and Seed restarts that stream from its
+    the process's stream "math/rand", and Seed restarts that stream from its
     argument (deterministic either way).
 
 type Mutex struct {
@@ -6899,10 +6921,9 @@ type Net interface {
 	// connected UDP socket.
 	ListenPacket(network, address string) (net.PacketConn, error)
 }
-    Net is a network between machines, with the net package's interfaces.
-    The real World's is the operating system's; a simulated World's connects
-    simulated machines by name, with latency, partitions and connection
-    failures.
+    Net is a network between hosts, with the net package's interfaces. The real
+    World's is the operating system's; a simulated World's connects simulated
+    hosts by name, with latency, partitions and connection failures.
 
 type Once struct {
 	// Has unexported fields.
@@ -6987,26 +7008,26 @@ type Pool struct {
 }
     Pool is sync.Pool for code that runs in a World. In the real World it is a
     sync.Pool (a goroutine outside every simulation pays one atomic load more).
-    Inside a simulation each machine (a process) has a pool of its own for
-    every Pool, emptied when the machine crashes, so an object never crosses
-    into another simulation (a pool is usually a package-level variable,
-    shared by every simulation in the process) or another machine. Within it,
-    Get and Put behave as sync.Pool's may, each choice drawn from the run's
-    randomness: Get returns one of the objects Put, chosen at random, three
-    times in four when there are any, and otherwise New's result (nil for a nil
-    New); Put keeps up to 32 objects, dropping one at random beyond that. So
-    code that uses an object after Put, or relies on Get returning a fresh one,
+    Inside a simulation each process has a pool of its own for every Pool,
+    emptied when the process crashes, so an object never crosses into another
+    simulation (a pool is usually a package-level variable, shared by every
+    simulation in the process) or another process. Within it, Get and Put
+    behave as sync.Pool's may, each choice drawn from the run's randomness:
+    Get returns one of the objects Put, chosen at random, three times in
+    four when there are any, and otherwise New's result (nil for a nil New);
+    Put keeps up to 32 objects, dropping one at random beyond that. So code
+    that uses an object after Put, or relies on Get returning a fresh one,
     meets the bug a real pool would show it, on a seed that replays.
 
     Verified:
       - [pools-dont-cross-seeds] An object Put in one simulation is never
-        returned by Get in another, nor on another machine, nor on the same
-        machine after it crashed; from a goroutine or from a callback the
-        scheduler runs between steps (a timer), which uses its machine's pool
+        returned by Get in another, nor in another process, nor in the same
+        process after it crashed; from a goroutine or from a callback the
+        scheduler runs between steps (a timer), which uses its process's pool
         (the simulation's own for its own callbacks), never the process-wide
         one. In the real World, Put then Get can return the same object.
-      - [pools-reuse] Inside a simulation, Get returns an object Put earlier on
-        the same machine on some seeds and New's on others, and which one is a
+      - [pools-reuse] Inside a simulation, Get returns an object Put earlier in
+        the same process on some seeds and New's on others, and which one is a
         function of the seed: a seed replays its choices.
 
 func (p *Pool) Get() any
@@ -7076,7 +7097,7 @@ type Rand interface {
 	// off. In the real World every stream is the global generator.
 	Stream(name string) Rand
 }
-    Rand is the World's source of randomness: seeded per machine in a simulated
+    Rand is the World's source of randomness: seeded per process in a simulated
     World, so a seed replays; the global generators in the real World.
     The number methods stand in for math/rand; CryptoRead stands in for
     crypto/rand.Read (crypto/rand in the real World).
@@ -7084,7 +7105,7 @@ type Rand interface {
     Key generation in the crypto packages doesn't replay in a simulation
     whatever reader you pass: since Go 1.26 most crypto functions ignore the
     reader and use system randomness, and before that some read an extra byte at
-    random. Give simulated machines fixed keys.
+    random. Give simulated hosts fixed keys.
 
 type TempMaker interface {
 	MkdirTemp(dir, pattern string) (string, error)
@@ -7293,7 +7314,7 @@ func Current() *World
     owner to hand it one, such as a package-level helper called from everywhere.
     dstlint reports every use.
 
-    For a goroutine a simulated World started, Current is that machine's World.
+    For a goroutine a simulated World started, Current is that process's World.
     For any other goroutine (one a raw go statement started, a finalizer, the
     test's own goroutine) it is the real World, even while a simulation runs:
     such a goroutine gets real randomness and the real clock, and nothing
@@ -7305,7 +7326,7 @@ func Current() *World
 
     Verified:
       - [current-is-the-callers] A goroutine a simulated World started gets its
-        own machine's World (even with other machines and other simulations
+        own process's World (even with other processes and other simulations
         running at once); a goroutine no World started gets the real World.
       - [real-without-realworld] In a program that never links realworld,
         Current() and Or(nil) outside a simulation are the real World all the
@@ -7359,10 +7380,10 @@ func (w *World) FS() FS
     FS is the World's filesystem.
 
 func (w *World) GOMAXPROCS() int
-    GOMAXPROCS returns runtime.GOMAXPROCS(0): how many goroutines may run at
-    once. A simulated World runs one at a time whatever it reports, and reports
-    its seed's draw (1, 2, 4 or 8, the same on every machine), so code that
-    sizes itself by it (shard counts, worker pools) is explored at several
+    GOMAXPROCS returns runtime.GOMAXPROCS(0): how many goroutines may run
+    at once. A simulated World runs one at a time whatever it reports,
+    and reports its seed's draw (1, 2, 4 or 8, the same on every host), so code
+    that sizes itself by it (shard counts, worker pools) is explored at several
     sizes and replays at one. To set it, call runtime.GOMAXPROCS(n) as before:
     a simulation ignores it.
 
@@ -7372,7 +7393,7 @@ func (w *World) GOMAXPROCS() int
         GOMAXPROCS.
       - [procs-drawn-per-seed] In a simulated World they are the seed's draw
         (dsttest.Settings.GOMAXPROCS and NumCPU): GOMAXPROCS from 1, 2, 4 and 8,
-        NumCPU at least that, the same on every machine and in every replay,
+        NumCPU at least that, the same on every host and in every replay,
         whatever the process's own counts are.
 
 func (w *World) Getenv(key string) string
@@ -7430,7 +7451,7 @@ func (w *World) NewTimer(d time.Duration) *Timer
     NewTimer is time.NewTimer.
 
 func (w *World) Now() time.Time
-    Now is time.Now. In a simulation it is the machine's wall clock: its local
+    Now is time.Now. In a simulation it is the host's wall clock: its local
     clock plus the steps taken (clock.step), in a Location naming its era when
     steps may happen ("UTC", offset 0), else time.UTC.
 
@@ -7447,11 +7468,11 @@ func (w *World) Setenv(key, value string) error
     for an invalid name or value.
 
 func (w *World) Since(t time.Time) time.Duration
-    Since is time.Since. In a simulation it is monotonic, as Go's is for a time
-    from Now: a time from this machine's Now is measured on its local clock,
+    Since is time.Since. In a simulation it is monotonic, as Go's is for a
+    time from Now: a time from this host's Now is measured on its local clock,
     which a step doesn't move; one without its era (stripped by UTC or In,
-    parsed, another machine's) by the wall clock, as Go does for a time without
-    a monotonic reading ([since-is-monotonic]).
+    parsed, another host's) by the wall clock, as Go does for a time without a
+    monotonic reading ([since-is-monotonic]).
 
 func (w *World) Sleep(d time.Duration)
     Sleep pauses the goroutine for d, as time.Sleep does.
@@ -8425,7 +8446,7 @@ func (m *Host) Killed() bool
 func (m *Host) Lose()
     Lose loses the host for good: it crashes (if it hasn't) and never restarts,
     with its disk; a restart already scheduled does nothing. A system replaces a
-    lost host with a new one (another Machine, empty).
+    lost host with a new one (another Host, empty).
 
 func (m *Host) Lost() bool
     Lost reports whether the host was lost for good.
@@ -9337,7 +9358,7 @@ type History[I, O any] struct {
       - [failed-is-absent] A failed operation doesn't appear in Ops.
       - [times-are-the-worlds] Call and return times come from the World's
         clock, so they are simulated times in a simulation. They are durations
-        since NewHistory read by w.Since, so a step of the machine's clock
+        since NewHistory read by w.Since, so a step of the host's clock
         (clock.step) neither reorders nor inverts them.
       - [same-instant-ordered] Two events recorded at the same instant keep
         the order they were recorded in: an operation invoked after another
@@ -9888,9 +9909,9 @@ type ClockStepper interface {
 	StepsClocks() bool
 }
     ClockStepper is an Injector that may step hosts' clocks (Clock.Step):
-    in a run it is on, the runner tags every machine's times by era, which a
-    step needs (a Step in a run with none on fails the run). A declaration says
-    so with StepsClocks.
+    in a run it is on, the runner tags every host's times by era, which a step
+    needs (a Step in a run with none on fails the run). A declaration says so
+    with StepsClocks.
 
 type Device interface {
 	Target
@@ -10077,9 +10098,9 @@ func MaxCut(n int) Limit
 
 func MaxDown(n int) Limit
     MaxDown keeps at most n hosts down at once: powered off, killed, lost or
-    frozen (machines; services aside in this version). An action that would take
-    one more down is refused (returns false), a power loss inside a device's
-    call included. The test's own actions aren't limited, but count.
+    frozen (service hosts aside in this version). An action that would take one
+    more down is refused (returns false), a power loss inside a device's call
+    included. The test's own actions aren't limited, but count.
 
 type Link interface {
 	Target
@@ -10160,7 +10181,7 @@ func OffShare(share float64) Param
 
 func StepsClocks() Param
     StepsClocks says a scheduled fault may step hosts' clocks (Clock.Step):
-    in a run it is on, every machine's times carry their era, so that Since,
+    in a run it is on, every host's times carry their era, so that Since,
     Until and deadlines stay on the local clock across a step (ClockStepper).
 
 type ParamReporter interface {
@@ -10366,7 +10387,7 @@ func UpTo() Spread
     (Size's default).
 
 type System interface {
-	Hosts() []Host // machines, in creation order (services aside)
+	Hosts() []Host // in creation order (services aside)
 	Processes() []Process
 	// Links is every ordered pair of distinct nodes (hosts, and the test's
 	// own node), the test's node first.
@@ -10520,7 +10541,7 @@ func DiskHoles() *fault.CallFault
     a file written back out of order, per crash and file
 
 func DiskPowerLossInIO() *fault.CallFault
-    Per-call faults a disk asks about. the runner restarts the machine
+    Per-call faults a disk asks about. the runner restarts the host
     (Settings.SelfCrashRestart)
 
 func DiskSlow() *fault.PropertyFault
@@ -10549,12 +10570,12 @@ func Groups() []fault.FaultGroup
     applies in every run (a Mix adds its own with Mix.Group).
 
 func HostCrash() fault.Fault
-    HostCrash takes a machine down, by a process kill or a power loss, mixed per
+    HostCrash takes a host down, by a process kill or a power loss, mixed per
     run: one schedule, each turn a kill in the run's share of turns (a quarter
     of runs all kills, a quarter all power losses, the rest a uniform share),
     else a power loss; both kinds' downtime is the run's one Lasting. It is the
     union of process.kill and host.power-loss, for a test that wants both kinds:
-    enabling those two instead runs two schedules, twice the machine-taking.
+    enabling those two instead runs two schedules, twice the hosts taken down.
 
 func HostLose() *fault.ScheduledFault
     HostLose loses a host for good, with its disk: only one the test's OnLoss
@@ -10689,7 +10710,7 @@ func Default() *dst.World
 
     It is for an entry point, where the real World is meant. Code given a World
     that may be nil (a library's Config field) falls back with dst.Or instead,
-    which is this World in production and the machine's inside a simulation
+    which is this World in production and the process's inside a simulation
     (reported as a warning), where falling back to Default would silently run
     the real World:
 
@@ -10922,7 +10943,7 @@ Verified:
   - [public-face] Package device, simdisk and simnet import nothing of
     go-dst-kit but dst, device, sim, fault and faults (the faults they ask
     about): a test's own device can do whatever ours do.
-  - [streams-namespaced] Two devices drawing from the same label (two machines'
+  - [streams-namespaced] Two devices drawing from the same label (two hosts'
     disks, a root disk and a mount, a disk and the network) get streams of their
     own, none the runner's; the built-ins' streams are exactly the labels they
     drew from before this package.
@@ -10976,18 +10997,18 @@ type LinkInfo struct {
 type LinkReporter interface {
 	Link(from, to string) LinkInfo
 }
-    LinkReporter describes the link from one machine to another, for checks
-    with a bound on delay: its added latency (beyond the swarm's MinLatency and
+    LinkReporter describes the link from one host to another, for checks with
+    a bound on delay: its added latency (beyond the swarm's MinLatency and
     MeanLatency), its chance of losing a segment, whether it drops datagrams.
     Without it, h.Link reports a link that adds nothing; a network that adds
     latency of its own must have it, or bounded checks fail.
 
 type Mounter interface{ PrepareMount(dir string) }
     Mounter is a root disk that can hold other disks' mount points: before the
-    machine boots, the runner calls PrepareMount for each mount's directory (and
+    host boots, the runner calls PrepareMount for each mount's directory (and
     its parents), which must then exist as directories, durably, with no fault
     drawn and no scheduling point (simdisk creates them as already synced).
-    A machine with mounts needs a root disk that is a Mounter.
+    A host with mounts needs a root disk that is a Mounter.
 
 type Network interface {
 	// Attach connects a host under its name and returns its dst.Net,
@@ -11068,7 +11089,7 @@ They check live behaviour only: what a crash may lose is the device's own rules
     }
 
 A check runs on a fresh World whose FS (or Net) is the one under test: an empty
-filesystem; a network on which the World's machine listens and dials itself as
+filesystem; a network on which the World's host listens and dials itself as
 "localhost". It fails by panicking with a Failure, in the goroutine that runs
 it, so it works the same in both Worlds.
 
@@ -11146,13 +11167,13 @@ FUNCTIONS
 
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk)
     FS runs FSChecks against a simulated disk: each check on the root disk
-    newDisk makes for a fresh machine, in a dsttest run with no faults, for 5
+    newDisk makes for a fresh host, in a dsttest run with no faults, for 5
     seeds. Each failure is reported with t.Errorf (the suite never stops t),
     naming the check and the seed.
 
 func Net(t testing.TB, newNet func(env sim.Env) device.Network)
-    Net runs NetChecks against a simulated network: each check on a machine of
-    a run whose network newNet makes, with no faults, for 20 seeds. Failures are
+    Net runs NetChecks against a simulated network: each check on a host of a
+    run whose network newNet makes, with no faults, for 20 seeds. Failures are
     reported as FS's are.
 
 func NetLifecycle(t testing.TB, newNet func(env sim.Env) device.Network)
@@ -11188,7 +11209,7 @@ type LifecycleCheck struct {
     A LifecycleCheck holds a simulated network to what the runner tells
     it (device.Network): partitions and their heal, a host's power loss,
     a process's death. Fn runs in the fault phase of a run with hosts it adds
-    itself, from a workload goroutine of the test's machine ("test", which never
+    itself, from a workload goroutine of the test's host ("test", which never
     crashes); it fails by panicking with a Failure.
 ```
 
@@ -11197,9 +11218,9 @@ type LifecycleCheck struct {
 ```
 package simdisk // import "github.com/prince776/go-dst-kit/device/simdisk"
 
-Package simdisk is a simulated disk for one machine: an in-memory filesystem
-with os semantics, behind a page cache that a crash empties the way real kernels
-and disks may. It is the disk dsttest gives every machine (dsttest.DefaultDisk),
+Package simdisk is a simulated disk for one host: an in-memory filesystem with
+os semantics, behind a page cache that a crash empties the way real kernels
+and disks may. It is the disk dsttest gives every host (dsttest.DefaultDisk),
 a device.Disk built on package device alone, so a test can wrap it or replace it
 with its own.
 
@@ -11245,7 +11266,7 @@ real journaling filesystems allow, chosen by the seed:
     until the stall ends, then goes on as usual. A power loss ends a stall (the
     disk resets), and so does StopFaults; a kill doesn't.
   - Open files go stale after a crash.
-  - A machine may have several disks (Mux): a root disk, and disks mounted at
+  - A host may have several disks (Mux): a root disk, and disks mounted at
     directories of it (Options.Dir), each with its own faults, random streams,
     fill and stalls. A crash or kill reaches all of them; a rename or link
     between disks fails with EXDEV, and removing or renaming a mount point
@@ -11331,8 +11352,8 @@ Verified:
     directory reaches that disk and no other, so its rules, fill and stalls are
     its own; a rename or link between disks fails with EXDEV, and removing or
     renaming a mount point with EBUSY; names in files, entries and errors are
-    the machine-tree names; each disk draws from streams of its own, so adding
-    one changes no other's crashes.
+    the host-tree names; each disk draws from streams of its own, so adding one
+    changes no other's crashes.
   - [mount-dir-checked] New and NewMux refuse (panic, naming it) a mount
     directory the processes couldn't name: absolute ("/wal"), empty, the tree
     itself, or escaping it; a relative one inside the tree mounts there.
@@ -11423,7 +11444,7 @@ type FS struct {
 
 	// Has unexported fields.
 }
-    FS is one machine's disk.
+    FS is one host's disk.
 
 func New(env sim.Env, opts Options) *FS
     New returns an empty disk, holding the directory Options.Dir of its host's
@@ -11548,7 +11569,7 @@ func (f *FS) Truncate(name string, size int64) error
 type Mux struct {
 	// Has unexported fields.
 }
-    Mux is one machine's tree over several disks: a root disk, and disks mounted
+    Mux is one host's tree over several disks: a root disk, and disks mounted
     at directories of it, like a server with its WAL on a disk of its own.
     Every operation on a name at or under a mount's directory goes to that disk,
     the rest to the root ([mounts]). A rename or link between disks fails
@@ -11619,7 +11640,7 @@ type Options struct {
 	EIOLatency, NoSpaceLatency time.Duration
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
-	// Dir, if set, is the directory of the machine's tree this disk holds
+	// Dir, if set, is the directory of the host's tree this disk holds
 	// (a mount point, see Mux): its names are that directory's, and its
 	// root is it. Empty: the disk holds the whole tree. It is relative,
 	// as the processes name files ("wal", not "/wal"): New and NewMux
@@ -11634,9 +11655,9 @@ type Options struct {
 ```
 package simnet // import "github.com/prince776/go-dst-kit/device/simnet"
 
-Package simnet is a simulated network between machines: TCP-like connections
-with seeded latency, partitions and resets, implementing net.Listener and
-net.Conn so code written against the net package runs on it.
+Package simnet is a simulated network between hosts: TCP-like connections with
+seeded latency, partitions and resets, implementing net.Listener and net.Conn so
+code written against the net package runs on it.
 
 Its model of TCP:
 
@@ -11648,9 +11669,9 @@ Its model of TCP:
     until the peer reads, the write deadline, or a reset.
   - A partition stalls a connection (like TCP retransmitting): nothing crosses
     it, and after Heal everything held arrives, in order.
-  - A crashed machine is silent (power loss sends nothing): its peers' reads
-    wait, until their deadlines or until the machine restarts and answers their
-    next packet with a reset.
+  - A crashed host is silent (power loss sends nothing): its peers' reads wait,
+    until their deadlines or until the host restarts and answers their next
+    packet with a reset.
   - A killed process's host stays up, and its kernel closes the process's
     sockets: what was written is still delivered, then a FIN (peers read EOF at
     once), or a reset where it left input unread; data sent to it afterwards
@@ -11676,11 +11697,11 @@ Its model of TCP:
     answers its next packet with a reset), else it carries on with what was
     held.
 
-Addresses are "machine:port"; "localhost" is the dialing machine. A machine
-named by an IP literal in canonical form ("10.0.0.1") has the net package's
-address types: *net.TCPAddr for listeners and connections, *net.UDPAddr for
-sockets and datagrams' sources, so code that type-asserts them works; other
-names are host:port names.
+Addresses are "host:port"; "localhost" is the dialing host. A host named by an
+IP literal in canonical form ("10.0.0.1") has the net package's address types:
+*net.TCPAddr for listeners and connections, *net.UDPAddr for sockets and
+datagrams' sources, so code that type-asserts them works; other names are
+host:port names.
 
 Verified:
   - [behaves-like-net] Without faults, connections behave like the net package's
@@ -11697,7 +11718,7 @@ Verified:
     are; with 0, none is.
   - [partition-stalls] Nothing crosses a partition; after Heal, everything held
     arrives in order.
-  - [crash-is-silent] A crashed machine's peers see no EOF; after it restarts,
+  - [crash-is-silent] A crashed host's peers see no EOF; after it restarts,
     their next write leads to a reset.
   - [power-loss-drops-held] What a partition holds of a host's writes dies with
     the host's power: after Heal its peer receives none of it; what the host
@@ -11705,7 +11726,7 @@ Verified:
   - [kill-closes-sockets] A killed process's peers read what it wrote, then
     EOF (a reset where it left input unread: [close-unread-resets]), at once;
     their next write is reset; dials to it are refused. Peers of a powered-off
-    machine meanwhile see silence. A dial its process didn't live to see connect
+    host meanwhile see silence. A dial its process didn't live to see connect
     never connects.
   - [dial-arrives-once] One Dial makes at most one connection: a Heal or Unblock
     sends again only a SYN (or reply) the partition dropped, and a SYN of a dial
@@ -11731,11 +11752,11 @@ Verified:
     or by the kill of its process) resets it instead of sending a FIN: the
     peer reads what was written before, unless the reset overtakes it unread,
     then ECONNRESET, never EOF; a close with nothing unread sends a FIN.
-  - [ip-hosts] A machine named by an IP literal in canonical form has
-    *net.TCPAddr addresses (listener, both ends of a connection) and
-    *net.UDPAddr ones (a socket's local address, a datagram's source,
-    a connected socket's peer), with that IP and the port; dialing or sending to
-    that IP:port reaches it. Other names keep host:port names.
+  - [ip-hosts] A host named by an IP literal in canonical form has *net.TCPAddr
+    addresses (listener, both ends of a connection) and *net.UDPAddr ones (a
+    socket's local address, a datagram's source, a connected socket's peer),
+    with that IP and the port; dialing or sending to that IP:port reaches it.
+    Other names keep host:port names.
 
 UDP (udp.go) is datagrams: whole or not at all, each after its own latency,
 lost or duplicated at Options' rates; partitions, crashed hosts and unbound
@@ -11756,7 +11777,7 @@ TYPES
 type Host struct {
 	// Has unexported fields.
 }
-    Host is one machine's attachment to the network; it implements dst.Net.
+    Host is one host's attachment to the network; it implements dst.Net.
 
 func (h *Host) Dial(network, address string) (net.Conn, error)
     Dial is net.Dial.
@@ -11766,27 +11787,27 @@ func (h *Host) DialContext(ctx context.Context, network, address string) (net.Co
     cancellation follow the World.
 
 func (h *Host) Listen(network, address string) (net.Listener, error)
-    Listen is net.Listen on this machine.
+    Listen is net.Listen on this host.
 
 func (h *Host) ListenPacket(network, address string) (net.PacketConn, error)
-    ListenPacket is net.ListenPacket on this machine (UDP only).
+    ListenPacket is net.ListenPacket on this host (UDP only).
 
 type Network struct {
 	// Has unexported fields.
 }
-    Network connects machines.
+    Network connects hosts.
 
 func New(env sim.Env, opts Options) *Network
-    New returns a network with no machines. Its streams are env's:
+    New returns a network with no hosts. Its streams are env's:
     Rand("") for its own draws, "udp-links" for lossy links' datagrams,
     and ConfigRand("link/A>B") for each link's behaviour.
 
 func (n *Network) Attach(m sim.Host) dst.Net
-    Attach connects machine m to the network under its name; the dst.Net it
-    returns is a *Host.
+    Attach connects host m to the network under its name; the dst.Net it returns
+    is a *Host.
 
 func (n *Network) Block(from, to string)
-    Block stops traffic from one machine to another (one way).
+    Block stops traffic from one host to another (one way).
 
 func (n *Network) Describe() string
     Describe is the run's draws, for the failure report: each connection's
@@ -11836,7 +11857,7 @@ func (n *Network) Timeline() []device.Period
     it is made). (Blocks are the runner's own: it records them.)
 
 func (n *Network) Unblock(from, to string)
-    Unblock lets traffic from one machine to another flow again (one way),
+    Unblock lets traffic from one host to another flow again (one way),
     held traffic first; a connection between them that is then blocked neither
     way may be reset (faults.LinkHealReset()), as at Heal.
 

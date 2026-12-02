@@ -426,7 +426,7 @@ func (m *Host) Restart() {
 
 // Lose loses the host for good: it crashes (if it hasn't) and never
 // restarts, with its disk; a restart already scheduled does nothing. A
-// system replaces a lost host with a new one (another Machine, empty).
+// system replaces a lost host with a new one (another Host, empty).
 func (m *Host) Lose() {
 	if m.lost {
 		return

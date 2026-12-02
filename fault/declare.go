@@ -194,7 +194,7 @@ func OffShare(share float64) Param {
 func AvoidsSpared() Param { return paramFunc(func(p *params) { p.avoidSpared = true }) }
 
 // StepsClocks says a scheduled fault may step hosts' clocks (Clock.Step):
-// in a run it is on, every machine's times carry their era, so that Since,
+// in a run it is on, every host's times carry their era, so that Since,
 // Until and deadlines stay on the local clock across a step
 // (ClockStepper).
 func StepsClocks() Param { return paramFunc(func(p *params) { p.stepsClocks = true }) }

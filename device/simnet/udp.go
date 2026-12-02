@@ -67,7 +67,7 @@ type packetConn struct {
 	deadlineGen int
 }
 
-// ListenPacket is net.ListenPacket on this machine (UDP only).
+// ListenPacket is net.ListenPacket on this host (UDP only).
 func (h *Host) ListenPacket(network, address string) (net.PacketConn, error) {
 	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }

@@ -15,7 +15,7 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// Mux is one machine's tree over several disks: a root disk, and disks
+// Mux is one host's tree over several disks: a root disk, and disks
 // mounted at directories of it, like a server with its WAL on a disk of
 // its own. Every operation on a name at or under a mount's directory goes
 // to that disk, the rest to the root ([mounts]). A rename or link between
@@ -57,7 +57,7 @@ func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) 
 
 func (f *FS) mountDir() string { return path.Clean(f.opts.Dir) }
 
-// checkMountDir panics unless dir names a directory inside the machine's
+// checkMountDir panics unless dir names a directory inside the host's
 // tree as its processes name files: relative, not the tree itself, not
 // escaping it ([mount-dir-checked]). A name like "/wal" could never match
 // a name the processes use ("wal/x"), so the disk mounted there would
