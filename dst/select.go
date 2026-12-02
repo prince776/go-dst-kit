@@ -66,7 +66,9 @@ func Select(w *World, cases ...Case) {
 		return
 	}
 	s := w.s
-	s.Yield()
+	if !s.Yield() {
+		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
 	var def Case
 	for _, i := range s.Perm(len(cases)) {
 		c := cases[i]

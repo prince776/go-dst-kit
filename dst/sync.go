@@ -402,8 +402,11 @@ func (g *WaitGroup) Add(delta int) {
 			if s := g.s.Load(); s != nil {
 				// Simulated goroutines wait on g, and this goroutine isn't
 				// one of theirs: their wake-up would be lost. Current
-				// reports the misuse and doesn't return here.
-				s.Current()
+				// reports the misuse; to a goroutine of no run it returns,
+				// and the Done is dropped ([foreign-caller-survives]).
+				if s.Current() == nil {
+					return
+				}
 			}
 		}
 	}
