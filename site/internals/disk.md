@@ -1,101 +1,80 @@
 # The simulated disk
 
-Storage bugs are bugs about the gap between what a program wrote and what
-a disk kept. The simulated disk is built to make that gap as wide as real
-filesystems allow, and no wider. The exact rules are in [the fault
-model](/reference/fault-model#disk-internal-simfs); this page explains
-the model behind them.
+Storage bugs live between what a program wrote and what the disk kept.
+The simulated disk widens that gap as far as real filesystems allow.
+[The fault model](/reference/fault-model#disk-device-simdisk) has the
+exact rules.
 
 ## Live, it's just `os`
 
-While a host is running, its disk behaves exactly like the `os`
-package: the same contract suite runs against both. Reads see every
-completed write, renames are atomic, errors are `*fs.PathError`s wrapping
-the same `syscall` errors. All the interesting behaviour is in what
-happens at a crash.
+A running host's disk passes `os`'s contract suite: reads see every
+completed write, renames are atomic, and errors are `*fs.PathError`s
+wrapping the same `syscall` errors. Only crashes differ.
 
 ## Two layers: the page cache and the platter
 
-Every file has two states: what's been **written** (in the page cache,
-visible to reads) and what's **durable** (on the platter, kept by a
-crash). A write updates the first. A `Sync` copies the file's written
-state to its durable state. A crash throws away everything that wasn't
-durable, mostly.
+Each file has a **written** state (the page cache, which reads see) and
+a **durable** one (the platter, which a crash keeps). `Sync` copies the
+first to the second. A crash discards what wasn't durable, mostly.
 
-Directories have the same split. Creating, linking, renaming and removing
-are changes to a directory, and they're durable only once that directory
-is synced (`dst.SyncDir`). That's why the quickstart's file vanished
-with its synced data: the data was durable, but the name that pointed to
-it wasn't.
+Directories split the same way: creates, links, renames and removes are
+durable only after `dst.SyncDir`, which is how the quickstart's synced
+file vanished.
 
 ## What a crash keeps
 
-Real filesystems differ in what survives, and POSIX allows a lot. Each
-seed picks a behaviour:
+Each seed picks a mode:
 
-- **Ordered mode** (like ext4's default `data=ordered`): writes reach the
-  disk in issue order, and any `Sync` commits everything before it.
-- **Harsh mode** (like ext4 `data=writeback`, or XFS): each file's
-  unsynced writes survive independently, and a file's `Sync` covers only
-  its own data.
+- **Ordered** (like ext4's default `data=ordered`): writes reach the disk
+  in issue order, and any `Sync` commits everything before it.
+- **Harsh** (like ext4 `data=writeback`, or XFS): each file's unsynced
+  writes survive independently, and a `Sync` covers only its own file.
 
-On top of either mode:
+On top of either:
 
-- **Torn writes:** the first lost write of a file may survive in part.
-- **Holes:** in some seeds a crash writes a file's unsynced data back out
-  of order, page by page, so a file can end in zeros past what reached the
-  disk, or show its *older* content in a page that didn't make it. That's
-  how a recycled log file shows old records.
-- **Directory ordering:** directory changes normally form one ordered
-  journal, and a crash keeps a prefix of the unsynced ones. In half the
-  seeds with disk faults they don't. Each change survives on its own
-  (still a prefix per name), and a directory `Sync` covers only that
-  directory. XFS's delayed logging behaves this way under load.
-- **Power loss inside an I/O call:** power can fail in the middle of a
-  `Write`, a `Sync` or a rename.
+- **Torn writes:** a file's first lost write may survive in part.
+- **Holes:** in some seeds a crash writes unsynced pages back out of
+  order, so a file can end in zeros past what reached the disk, or show a
+  page's *older* content (a recycled log file's old records).
+- **Directory ordering:** a crash normally keeps a prefix of the unsynced
+  directory changes. In half the seeds with disk faults, changes survive
+  independently (still a prefix per name) and a directory `Sync` covers
+  only its directory, like XFS's delayed logging under load.
+- **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
-A **kill** is different from a power loss. The host stays up, so the page
-cache survives: every completed write is still there, still unsynced. A
-later power loss may still lose it. This combination, a kill followed by a
-power loss, found real bugs in pebble: the next process trusted data the
+A **kill** keeps the page cache, but a later power loss may still lose
+it. That pair found pebble bugs where the next process trusted data the
 dead one never synced.
 
 ## How disks fail while running
 
-With `disk.errors` and `disk.full` enabled, the disk returns errors the
-way Linux does:
+`disk.errors` and `disk.full` fail the way Linux does:
 
-- **A full disk stays full** until the faults stop: writes that don't fit
-  write what does and fail with `ENOSPC`, and freeing space makes room.
-- **A failed fsync loses the data for good.** The writes stay readable
-  until a crash, which loses them, and the *next* fsync succeeds. Linux
-  marks the pages clean after a writeback error and reports it once
-  (PostgreSQL's "fsyncgate", 2018). Retrying the fsync is the bug this
-  catches.
+- **A full disk stays full** until the faults stop or space is freed. A
+  write that doesn't fit writes what fits and fails with `ENOSPC`.
+- **A failed fsync loses the data for good.** It stays readable until a
+  crash, and the *next* fsync succeeds, as on Linux (PostgreSQL's
+  "fsyncgate", 2018), so retrying the fsync is a bug.
 - **Reads, writes and directory operations can fail with `EIO`**, doing
-  nothing. Failing takes time (1ms to 1s, drawn per seed), so a retry loop
-  without backoff is slow rather than free.
+  nothing, after 1ms to 1s (drawn per seed), so retrying without backoff
+  is slow, not free.
 
-With gray failure on, some disks **stall**: every operation blocks for up
-to the fault phase, then carries on. That's the failure that disk-stall
-detectors and WAL failover exist for.
+With gray failure, some disks **stall**: operations block for up to the
+fault phase, then carry on.
 
 ## Several disks, silent corruption
 
-A host can have several disks (`dsttest.Mount("wal")`), each with its
-own random streams, so a WAL disk and a data disk lose, tear and fill
-independently. A rename between them fails with `EXDEV`, as on Linux.
+A host can mount several disks (`dsttest.Mount("wal")`), which lose,
+tear and fill independently. Renames between them fail with `EXDEV`, as
+on Linux.
 
-`disk.corrupt` (not in `DefaultFaults()`) flips a byte now and then, or makes
-one page take another page's content, with no error. Turn it on only for
-systems that checksum their data. `h.OnCorrupt` tells the test what was
-corrupted, so it can tell a loss the system reported from one it let
-pass as good data.
+`disk.corrupt` (not in `DefaultFaults()`) silently flips a byte now and
+then, or gives a page another page's content; use it only for systems
+that checksum. `h.OnCorrupt` reports each corruption, so the test can
+tell a reported loss from bad data passed as good.
 
 ## Why this shape
 
-Each rule is something a real filesystem does. A test that fails under
-the model fails because of something your code can meet in production.
-The model also stops at what's real: a synced file's data never vanishes
-unless its name does, and a rename is never half-done. A bug the
-simulation reports is a real bug, not a simulator artifact.
+Every rule is real filesystem behaviour, and the model stops there: a
+synced file's data never vanishes unless its name does, and no rename is
+half-done. So a reported bug is never a simulator artifact.

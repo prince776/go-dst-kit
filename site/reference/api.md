@@ -1,11 +1,8 @@
 # API at a glance
 
-The library is a handful of packages, each with one job. This page is a
-map: what each package is for, and the names you'll actually use. The
-full documentation of every identifier is on
-[pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit): each
-package's documentation opens with what it's for and which part to use,
-and has runnable examples of its main types and functions.
+The packages, each with one job, and the names you'll use.
+[pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit)
+documents every identifier, with runnable examples.
 
 | Package | For |
 |---|---|
@@ -21,16 +18,14 @@ and has runnable examples of its main types and functions.
 | [`experimental/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
 | `contrib/errgroup`, `contrib/rate`, `contrib/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
-What is stable and what may change is on [Compatibility](/reference/compatibility).
-
-The core module has no dependencies and needs Go 1.25.
+The core module has no dependencies and needs Go 1.25. What's stable:
+[Compatibility](/reference/compatibility).
 
 ## `dst`: the World
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst)
 
-What your code holds and calls. It mirrors the standard library, so most
-names are the ones you know.
+What your code calls; it mirrors the standard library.
 
 **The World** (`*dst.World`):
 
@@ -42,8 +37,8 @@ names are the ones you know.
 | I/O | `FS`, `Net` |
 | the host | `GOMAXPROCS`, `NumCPU`, `Hostname`, `Getenv` and the rest of the environment, `Exit` |
 
-Functions of a World: `dst.Simulated(w)`, `dst.ProcessName(w)`, and the
-testing aids `dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
+Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
+`dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,
@@ -71,20 +66,21 @@ variants, `AfterDone`.
 **Signals:** `NotifyContext(w, ctx, signals...)`: SIGTERM from a
 `process.terminate` in a simulation, `signal.NotifyContext` in production.
 
-**Nil Worlds:** `Or(w)` is `w`, or when it's nil the World the code runs on,
-reported inside a simulation; see [Migrating](/guides/migrating#if-you-re-a-library).
-`Current()` returns the calling goroutine's World, a last resort.
+**Nil Worlds:** `Or(w)` is `w`, or if nil the World the code runs on,
+reported inside a simulation
+([Migrating](/guides/migrating#if-you-re-a-library)). `Current()` returns
+the goroutine's World, a last resort.
 
 ## `realworld`
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/realworld)
 
-`realworld.New(Options)` makes a real World: each call is the standard
-library behind one branch. `Options.FS` and `Options.Net` swap in your own
-filesystem or network ([Your own filesystem or network](/guides/devices)),
-`Options.Devices` gives named devices ([Your own
-devices](/guides/custom-devices)), and `Options.Process` names the program. `realworld.Default()` is one real World for the
-whole process, for libraries whose callers pass none.
+`realworld.New(Options)` makes a real World: the standard library behind
+one branch. `Options.FS` and `Options.Net` swap in [your own filesystem or
+network](/guides/devices), `Options.Devices` adds [named
+devices](/guides/custom-devices), `Options.Process` names the program.
+`realworld.Default()` is one process-wide real World, for libraries whose
+callers pass none.
 
 ## `dsttest`: the runner
 
@@ -118,74 +114,74 @@ whole process, for libraries whose callers pass none.
 **A Host** (`*dsttest.Host`): `Name`, `World`, `Processes`; `Crash`,
 `Kill`, `Restart`, `Pause`, `Resume`, `Lose`; `Dead`, `Killed`, `Paused`,
 `Lost`, `Faulted`; `Timeline`, `Clock`; `Goroutines`, `Waiting`,
-`OpenFiles`. **A Process** (`*dsttest.Process`): `Name`, `Host`, `World`;
-`Kill`, `Restart`, `Pause`, `Resume`; `Dead`, `Paused`; `Goroutines`,
-`Waiting`. Host options: `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
-Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
-`DefaultNetwork` are ours, with the run's draws, for wrapping.
+`OpenFiles`.
 
-**Configuration:** `Options` (seeds, faults, phases, exploration; see
-[Flags and options](/reference/flags)), `DefaultFaults()`, `ClockOptions`,
-`Point` (fault-point overrides).
+**A Process** (`*dsttest.Process`): `Name`, `Host`, `World`; `Kill`,
+`Restart`, `Pause`, `Resume`; `Dead`, `Paused`; `Goroutines`, `Waiting`.
+
+**Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
+Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
+`DefaultNetwork` (ours, with the run's draws) are for wrapping.
+
+**Configuration:** [`Options`](/reference/flags) (seeds, faults, phases,
+exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
+overrides).
 
 **Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
-`Settings`, and the failure types `InvariantError`, `FinalError`,
-`StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
-`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError` (and
-the `Warning`s a sweep reports). `IsDeadlock` and `Signature` help classify failures.
+`Settings`, `Warning`, and the failure types `InvariantError`,
+`FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
+classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/fault)
 
-`fault.Enable(names...)` makes the `Mix` a test puts in
-`Options.Faults`; `Set`, `Off`, `Limit` and `With` adjust it.
-`fault.Scheduled`, `PerCall` and `Property` declare a fault;
-`Together`, `Then` and `Either` compose them; choosers such as
-`fault.Devices[T]` and `fault.AnyService` pick targets. Package `faults`
-holds the built-in faults and the families `faults.Disk()`,
-`faults.Network()` and `faults.Gray()`. See [Your own
-faults](/guides/custom-faults) and [the fault model](/reference/fault-model).
+`fault.Enable(names...)` makes the `Mix` for `Options.Faults`; `Set`,
+`Off`, `Limit` and `With` adjust it. `fault.Scheduled`, `PerCall` and
+`Property` [declare a fault](/guides/custom-faults); `Together`, `Then`
+and `Either` compose them; choosers such as `fault.Devices[T]` and
+`fault.AnyService` pick targets. `faults` holds [the built-in
+faults](/reference/fault-model) and the families `faults.Disk()`,
+`faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 
-`device.Disk` (a `dst.FS` plus `Crash`, `ProcessGone` and `StopFaults`)
-and `device.Network` (`Attach`, `HostDown`, `ProcessGone`, ...) are what a
-simulated filesystem or network implements. `sim.Env` is what the
-simulation gives every component: its host's World, seeded streams,
-timers (`After`), the faults (`Happens`, `Has`, `On`), `CrashSelf`,
-markers and the log. Optional interfaces (`Filler`, `Staller`,
-`Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`, ...) let the
-faults and the report reach a device. `simdisk` and `simnet` are ours;
-`devicetest.FS`, `Net`, `RealFS` and `RealNet` check any implementation.
-See [Your own filesystem or network](/guides/devices) and [Your own
-devices](/guides/custom-devices).
+[A simulated filesystem](/guides/devices) implements `device.Disk` (a
+`dst.FS` plus `Crash`, `ProcessGone`, `StopFaults`); a network,
+`device.Network` (`Attach`, `HostDown`, `ProcessGone`, ...). Every
+[component](/guides/custom-devices) gets a `sim.Env`: its host's World,
+seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
+`CrashSelf`, markers and the log. Optional interfaces (`Filler`,
+`Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
+...) let faults and the report reach a device. `simdisk` and `simnet` are
+ours; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
+implementation.
 
 ## `check`: oracles
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/check)
 
-- `NewHistory[In, Out](w)` records client operations (`Invoke`, then
-  `Return`, `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks
-  them; `KVModel()` is a key-value model.
-- `NewPrefix(...)` checks crash recovery for an ordered commit log:
+- `NewHistory[In, Out](w)` records operations (`Invoke`, then `Return`,
+  `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks them;
+  `KVModel()` is a key-value model.
+- `NewPrefix(...)` checks crash recovery of an ordered commit log:
   `Invoke`, `Ack`, `Refused`, then `Recover` after a crash.
-- `Value(key, id, size)` and `DecodeValue` make values that identify
-  their writes.
+- `Value(key, id, size)` and `DecodeValue`: values that identify their
+  writes.
 
 ## `dstbugs`
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs)
 
-`Bug(name)` and `Fix(name)` are switches, on only in a build with the
-`dstbugs` tag and only when named in `$DSTBUG` or `$DSTFIX`. Everywhere
-else they're the constant `false`. `Hits(name)` counts how often a switch
-was reached.
+`Bug(name)` and `Fix(name)` are switches, on only in a `dstbugs`-tagged
+build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
+`false`. `Hits(name)` counts a switch's hits.
 
 ## Adapters
 
-- `dsthttp`: `Serve`, `ListenAndServe`, `Client`, `DefaultClient`, `Transport`, for
-  `net/http` servers and clients over the World's network.
+- `dsthttp`: `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
+  `Transport`: `net/http` over the World's network.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/dstgrpc`):
   `NewServerExact`, `NewClientExact`, and interceptor options.

@@ -1,69 +1,60 @@
 # Limits
 
-What the library can't do, or doesn't do yet. Knowing these keeps a
-passing sweep from meaning more than it does.
+What a passing sweep doesn't tell you.
 
 ## Only what goes through the World is simulated
 
 A dependency that starts its own goroutines, sleeps or does I/O escapes
-the simulation. The library notices many escapes, not all of them. A
-goroutine blocked outside the World is reported, and fails the run with
-`-dst.strict`. A goroutine started outside the World that waits on a
-simulated context, and a file or socket used after its process died,
-fail the run. Runs that differ fail the determinism check, and
-`dstlint` flags escapes in your own code. A library
-you call needs an adapter like `dsthttp`, or a fake. See
-[Escapes](/guides/escapes).
+the simulation and needs an adapter like `dsthttp`, or a fake
+([Escapes](/guides/escapes)). Many escapes are caught, not all:
+
+- a goroutine blocked outside the World is reported (a failure with
+  `-dst.strict`);
+- a goroutine started outside the World waiting on a simulated context,
+  or a file or socket used after its process died, fails the run;
+- runs that differ fail the determinism check;
+- `dstlint` flags escapes in your own code.
 
 ## Map iteration order
 
-Go randomizes it per process, and the simulation can't control it. If
-the order decides behaviour, the determinism check reports the seed, and
-the fix is to sort the keys.
+Go randomizes it per process, beyond the simulation's control. If it
+decides behaviour, the determinism check reports the seed. Sort the keys.
 
 ## Atomics and data races
 
-The scheduler switches goroutines only at World operations. dst's typed
-atomics (`dst.Int64`, `dst.Pointer[T]`, ...) are World operations, so
-lock-free code written with them gets its interleavings explored. Plain
-`sync/atomic` and plain memory accesses between World operations are
-not interleaved, and a loop that spins on a `sync/atomic` must call
-`w.Yield()`, or the goroutine it waits for never runs.
+Goroutines switch only at World operations, including dst's typed
+atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so lock-free code using
+them is explored. Plain `sync/atomic` and memory accesses are not. A loop
+spinning on a `sync/atomic` must call `w.Yield()`, or the goroutine it
+waits for never runs.
 
-Data races between simulated goroutines are invisible to `-race`: only
-one runs at a time, and each hand-off orders it before the next. The
-race detector still catches a simulated goroutine racing a raw one, and
-fails that seed. For the rest, run the code's ordinary tests, in the
-real World, under `-race`.
+`-race` can't see races between simulated goroutines, since each
+hand-off orders one before the next. It still catches a simulated
+goroutine racing a raw one, failing that seed. For the rest, run the
+ordinary tests under `-race`.
 
 ## Exploration is random, not exhaustive
 
-A sweep samples histories; it doesn't enumerate them. It explores many
-schedules and fault timings, never all of them, so a pass is evidence,
-not proof. Rare interleavings need many seeds, so run a long sweep
-nightly. Guided exploration reaches rare states sooner, but it's still
-sampling.
+A sweep samples schedules and fault timings, so a pass is evidence, not
+proof. Rare interleavings need many seeds: run a long sweep nightly.
+Guided exploration gets there sooner, but still samples.
 
 ## Replay needs the same code, kit, Go and architecture
 
-A seed replays exactly with the same code, the same go-dst-kit version,
-the same Go release and the same CPU architecture. Floating-point
-arithmetic the compiler fuses on arm64 but not on amd64 can make a seed
-run differently on a Mac and on Linux CI. Failures stay real failures;
-their seed numbers just stop pointing at them. That's why a fixed bug
-deserves its own small test. The corpus records the Go release and kit
-version of each saved failure, and says so when a replay drifts after an
+A seed replays exactly only with the same code, go-dst-kit version, Go
+release and CPU architecture (arm64 fuses floating-point operations that
+amd64 doesn't, so a Mac and Linux CI can disagree). Otherwise the bug
+stays real but its seed stops finding it, so give a fixed bug its own
+small test. The corpus flags entries that drift after a Go or kit
 upgrade ([Compatibility](/reference/compatibility)).
 
 ## Goroutine identity reads the runtime's internals
 
-To tell goroutines apart, the kit reads a goroutine's g pointer with two
-instructions of assembly on amd64 and arm64, and parses `runtime.Stack`'s
-first line elsewhere (about 2µs, under the runtime's print lock). A Go
-release that changes either would break the simulation's identity
-checks. Both paths are tested in CI on Go 1.25 and the latest stable
-(`internal/goid`), so that would show before the kit claims support for
-the release.
+The kit reads the g pointer in assembly on amd64 and arm64 (two
+instructions), and elsewhere parses `runtime.Stack`'s first line (about
+2µs, under the runtime's print lock). A Go release could break either;
+CI tests both on Go 1.25 and the latest stable (`internal/goid`) before
+the kit claims support.
 
 ## Not modelled yet
 
@@ -73,16 +64,14 @@ the release.
 
 ## Overhead in production
 
-Each primitive is its standard counterpart behind one inlined branch,
-allocating what the standard library does. Uncontended `Mutex`,
-`RWMutex`, `WaitGroup` and `Once` are within noise of `sync`'s, and a
-channel round trip costs about 268ns against 247ns raw. The measured
-exceptions:
+Each primitive is the standard one behind an inlined branch, with the
+same allocations. Uncontended `Mutex`, `RWMutex`, `WaitGroup` and `Once`
+are within noise of `sync`; a channel round trip is about 268ns against
+247ns. The exceptions:
 
 - a `Timer` or `Ticker` is one small allocation more;
 - `Cond.Signal` and `dst.Call` are one call frame more (about 1.3ns);
-- `dst.Select` uses reflection (about 290ns against 53ns native). Use
+- `dst.Select` uses reflection (about 290ns against 53ns native); use
   `dst.Select2` or `dst.Select3` (about 61ns) on hot paths.
 
-Every number, with the machine and Go release it was measured on, is in
-[Performance](/reference/performance).
+Details are in [Performance](/reference/performance).

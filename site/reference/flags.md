@@ -1,10 +1,10 @@
 # Flags and options
 
-A test that calls `dsttest.Run` takes the `-dst` flags after the package
-on the `go test` command line (`go test ./store -run TestStore
--dst.seed=7 -dst.v`). Most set an `Options` field for one invocation;
-the rest are for debugging. `go test -args -help` lists them too, and a
-test fails if this page and the registered flags ever disagree.
+A test that calls `dsttest.Run` takes `-dst` flags after the package
+(`go test ./store -run TestStore -dst.seed=7 -dst.v`). Most override an
+`Options` field for one invocation; the rest are for debugging.
+`go test -args -help` lists them, and a test fails if this page and the
+registered flags disagree.
 
 ## Which seeds
 
@@ -41,7 +41,7 @@ test fails if this page and the registered flags ever disagree.
 | `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
 | `-dst.budget=B` | `runs:1000,parked:4000,heap:1g` | when a worker process is replaced: after so many runs, parked goroutines or heap |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
-| `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's own process, for a debugger on a sweep; no isolation and no rerun in another process |
+| `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 Flags removed or renamed since v0.2.0 are in the [changelog](/reference/changelog).
 
@@ -49,15 +49,14 @@ Flags removed or renamed since v0.2.0 are in the [changelog](/reference/changelo
 
 <<< @/snippets/reference/reference_test.go#options
 
-The guided-exploration options are described in [Finding rare
-bugs](/guides/guided-exploration#the-knobs), and the algorithm they tune
-in [How guided exploration works](/internals/explorer).
+Guided exploration's [options](/guides/guided-exploration#the-knobs)
+and [algorithm](/internals/explorer) have their own pages.
 
 ## Faults
 
 `Options.Faults` is a `fault.Mix`: `fault.Enable(names...)`, where a name
-also enables its family (`disk.errors` is every `disk.errors.*`).
-`dsttest.DefaultFaults()` is a broad mix to start from. Every built-in
-fault, with what it catches, is on [What you get out of the
-box](/start/out-of-the-box); which are left out of `DefaultFaults()`,
-and exactly what each does, is in [the fault model](/reference/fault-model).
+enables its family (`disk.errors` is every `disk.errors.*`).
+`dsttest.DefaultFaults()` is a broad mix to start from. [Out of the
+box](/start/out-of-the-box) lists each built-in fault and what it
+catches; [the fault model](/reference/fault-model) says what each does
+and which `DefaultFaults()` leaves out.

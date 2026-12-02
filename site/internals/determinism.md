@@ -1,15 +1,11 @@
 # Determinism and replay
 
-Replay is the promise everything else depends on. A failure you can't
-reproduce is a flake, and a flake you can't debug. This page covers how a
-run becomes a pure function of its seed, how the library checks that it
-really is, and what happens when it isn't.
+A failure you can't reproduce is a flake you can't debug, so everything
+depends on replay.
 
 ## Where nondeterminism comes from, and where it goes
 
-A Go program's behaviour depends on the scheduler, the clock, random
-numbers, the disk, the network and map iteration order. A simulated World
-takes over all but the last:
+A simulated World controls every source but one:
 
 | Source | In a simulation |
 |---|---|
@@ -21,51 +17,40 @@ takes over all but the last:
 | map iteration order | **not controlled.** Sort keys if order decides behaviour |
 
 Anything that bypasses the World (a raw goroutine, `time.Now`,
-`math/rand`, real I/O) is outside this table, and outside the
-simulation's control.
+`math/rand`, real I/O) is out of its control.
 
 ## Checking determinism
 
-A claim of determinism is cheap, so the runner tests it:
-
-- The **first few seeds** of every sweep (`Options.DeterminismChecks`,
-  default 5), and **every failing seed**, run twice, and the runner
-  compares their fingerprints.
-- The second run is in **another process** of the test binary. That
-  also catches inputs that differ between processes, like keys generated
-  at test start, which a rerun in the same process can't see.
-
-The **fingerprint** is a hash of every scheduling decision, timer and
-traced event, so two runs with the same fingerprint made the same
-decisions. Every 1,000 steps the scheduler records a checkpoint of it.
+The **first few seeds** of a sweep (`Options.DeterminismChecks`, default
+5) and **every failing seed** run twice, and the runner compares their
+[fingerprints](/internals/scheduler#the-fingerprint), hashes of every
+decision checkpointed every 1,000 steps. The second run is in **another
+process**, which also catches inputs that differ per process, like keys
+generated at test start.
 
 ## Locating a divergence
 
-When two runs of a seed differ, the checkpoints narrow it to within 1,000
-steps. To pin it to one step, the runner reruns the seed up to four times
-with **step recording** on: for every step, it records the fingerprint,
-the goroutine that ran, the code site it resumed at, the code site where
-the previous goroutine handed off, and the state of every random stream.
-Recording changes no decision; it's a stack walk per step, used only
-here.
+Checkpoints narrow a divergence to 1,000 steps. The runner then reruns
+the seed up to four times with **step recording**: per step, the
+fingerprint, the goroutine that ran, the code site it resumed at, the
+site where the previous one handed off, and every random stream's state.
+Recording costs a stack walk per step and changes no decision.
 
-It then compares two runs step by step and reports the first step where
-they differ, saying in what:
+It reports the first differing step, with each run's goroutine and code
+sites around it, and what differs:
 
 - **the scheduling decisions:** a different goroutine ran, or a timer
   fired at a different time;
 - **the code that ran:** the same goroutine took a different path;
-- **the random draws:** the code drew a different number of random values;
+- **the random draws:** a different number of values was drawn;
 - **the time.**
 
-along with each run's goroutine and code sites around that step. The code
-that ran just before is where to look: it decided something the seed
-didn't.
+The code that ran just before decided something the seed didn't.
 
 ## Paths
 
-A failing run is reported as a **path**: a seed, plus any forks. A fork
-says "at this point, continue with this new seed":
+A failing run is reported as a **path**: a seed plus any forks, each
+saying "here, continue with this new seed":
 
 ```text
 17                                   a plain seed
@@ -74,24 +59,22 @@ says "at this point, continue with this new seed":
 13725~3,7                            seed 13725 with fault events 3 and 7 left out
 ```
 
-Forking reseeds every stream of choices from the fork's seed, each by its
-label, so the run up to the fork is replayed exactly and everything after
-it is new. Guided exploration builds its runs as paths, which is why every
-run it makes replays on its own.
+A fork reseeds every stream of choices by label, so the run replays
+exactly up to it and is new after. Guided exploration builds its runs as
+paths, so each replays on its own.
 
 ## What replay promises, and what it doesn't
 
-A path replays exactly given **the same code**: your code and the library
-version. Change either, and the same seed explores a different history.
+A path replays exactly given **the same code**, yours and the library's.
+Change either and it explores a different history.
 
 Today it also needs **the same CPU architecture**. On arm64 the Go
 compiler may fuse a floating-point `x*y + z` into one instruction that
-rounds once, where amd64 rounds twice, and the spec allows both. A few of
-the simulation's random draws use such arithmetic, so a seed can run
-slightly differently on a Mac and on a Linux CI machine.
+rounds once, where amd64 rounds twice; the spec allows both. A few random
+draws use such arithmetic, so a seed can run slightly differently on a
+Mac and on Linux CI.
 
-That's why a seed is entropy, not a test case. The corpus
-(`-dst.save`) stores each failing path with its trace, so after a change
-it can tell you whether a replay is **exact** or has **drifted**. A
-drifted failure is still a real failure of the current code. A drifted
-pass tells you nothing about whether the bug is fixed.
+So a seed is entropy, not a test case. The corpus (`-dst.save`) stores
+each failing path with its trace and, after a change, tells you whether
+a replay is **exact** or **drifted**. A drifted failure is still a real
+failure of the current code; a drifted pass says nothing about the fix.

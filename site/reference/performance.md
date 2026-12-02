@@ -1,25 +1,23 @@
 # Performance
 
-Two questions: what does production pay for running on a World (the real
-World against the standard library), and how fast does a simulation run.
+What production pays for a World, and how fast a simulation runs.
 
-Every number here was measured on **an Apple M1 (darwin/arm64), Go
-1.25.0, at commit d701da2**, with `GOMAXPROCS=4`. Rerun them with:
+Measured on **an Apple M1 (darwin/arm64), Go 1.25.0, at commit
+d701da2**, with `GOMAXPROCS=4`. To rerun:
 
 ```sh
 scripts/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
 ```
 
-Each op runs with `-cpu 1`, so its ns/op is the CPU it takes; 10 runs
-per benchmark, compared by benchstat (median, 95% interval, p from a
-Mann-Whitney U test). Each tier (std, real World, simulation) runs in a
-process of its own, and with `-ref` the two builds alternate run by run.
+Ops run with `-cpu 1` (ns/op is CPU cost), 10 times each, compared by
+benchstat (median, 95% interval, Mann-Whitney U). Each tier (std, real
+World, simulation) gets its own process; `-ref` alternates the builds
+run by run.
 
 ## Production: the real World against std
 
-`Raw` is the standard library, `Real` the same operation through a real
-World (`dst/bench_compare_test.go`, `dst/bench_test.go`,
-`dst/zz_bench_signal_test.go`).
+The `Raw` and `Real` benchmarks in `dst/bench_compare_test.go`,
+`dst/bench_test.go` and `dst/zz_bench_signal_test.go`.
 
 | Operation | std | real World | Allocations (std → real) |
 |---|---|---|---|
@@ -45,41 +43,37 @@ World (`dst/bench_compare_test.go`, `dst/bench_test.go`,
 
 (~): no difference at p<0.05.
 
-The exceptions, each measured:
+The exceptions:
 
-- **A `Timer` is one small allocation more** (the World's timer wraps
-  `time.Timer`), about 20ns.
-- **`os.Open` under a root directory is one allocation more**: the
-  benchmark's real World has `realworld.Options{Dir: ...}`, whose files
-  wrap the `*os.File` so `Name` is the name they were opened with. With
-  no `Dir`, Open returns the `*os.File` itself. Under 0.5% of an open.
-- **`Cond.Signal` and `dst.Call` are one call frame more**, about 1.3ns.
-- **`dst.Select` uses reflection.** On a hot path use `dst.Select2` or
+- **`Timer`:** one small allocation more (it wraps `time.Timer`), about
+  20ns.
+- **`os.Open` under `realworld.Options{Dir: ...}`:** one allocation more
+  (a wrapper keeping the opened name), under 0.5% of an open. With no
+  `Dir`, Open returns the `*os.File`.
+- **`Cond.Signal` and `dst.Call`:** one call frame more, about 1.3ns.
+- **`dst.Select`** uses reflection. On a hot path use `dst.Select2` or
   `dst.Select3` (about 61ns), or `Chan.Raw` with a native `select`.
 
 ## The gate: production didn't get slower
 
-`scripts/perf.sh -ref OLD` compares the real World at `OLD` with the
-working tree and fails if any op is more than 5% slower at p<0.05, or
-allocates more. Against `snapshot/pre-redesign-2026-11-30` (before the
-components and faults redesign) at d701da2: **passes**. Every op is
-within noise of the snapshot's.
+`scripts/perf.sh -ref OLD` fails if any real-World op is more than 5%
+slower than at `OLD` (p<0.05), or allocates more. Against
+`snapshot/pre-redesign-2026-11-30` (before the components and faults
+redesign), d701da2 **passes**, every op within noise.
 
-Two things this gate caught while it was being built:
+While being built, the gate caught:
 
-- **`Once.Do` had stopped inlining**: 0.53ns → 2.12ns. A nil check added
-  in the redesign pushed it over the compiler's inlining budget. The
-  check now runs only when the function would run, as `sync.Once`'s
-  panic does.
-- **A benchmark order effect.** Once `signal.NotifyContext` has run in a
-  process, later ops measure slower (`Select` 285ns → 360ns), so its
-  benchmarks are in a file Go runs last. Running the Sim benchmarks
-  first in the same process had the same effect, so each tier runs in
-  its own process.
+- **`Once.Do` no longer inlining** (0.53ns → 2.12ns) after a new nil
+  check. The check now runs only when the function would, like
+  `sync.Once`'s panic.
+- **An order effect.** After `signal.NotifyContext` runs, later ops
+  measure slower (`Select` 285ns → 360ns), so its benchmarks are in a
+  file Go runs last. Sim benchmarks run first did the same, hence one
+  process per tier.
 
 ## Simulation speed
 
-Per operation, simulated (`Sim` benchmarks, one simulated host):
+Per operation (`Sim` benchmarks, one simulated host):
 
 | Operation | ns/op | Allocations |
 |---|---|---|
@@ -96,13 +90,12 @@ Per operation, simulated (`Sim` benchmarks, one simulated host):
 | HTTP request | 36.7µs | 244 |
 | `rand` Uint64 | 4.49ns | 0 |
 
-The simulated disk and network are faster than the real ones (no
-system calls). Goroutines and channels are slower: each operation is a
-scheduling decision, recorded in the run's trace.
+The simulated disk and network beat the real ones (no system calls);
+goroutines and channels are slower (each operation is a traced
+scheduling decision).
 
-Whole tests, 20 seeds from seed 1, one at a time (`-dst.seeds=20
--dst.parallel=1`), CPU time from `/usr/bin/time` (user+sys), same machine
-and commit:
+Whole tests, seeds 1-20 one at a time (`-dst.seeds=20 -dst.parallel=1`),
+CPU time (user+sys) from `/usr/bin/time`:
 
 | Test | Steps | Simulated | CPU | Steps per CPU-second |
 |---|---|---|---|---|
@@ -110,8 +103,7 @@ and commit:
 | cockroachdb/pebble `TestDSTW1` (`-tags dstbugs`) | 430,993 | 7m20s | 3.01s | 143,000 |
 | hashicorp/memberlist `TestDSTSmoke` (`-tags dstbugs`) | 9,643,599 | 23m20s | 49.1s | 197,000 |
 
-A step is one scheduling decision. What a step costs depends on the code
-between decisions: pebble does more work per step (compactions, block
-encoding) and takes fewer of them. Seeds run in parallel by default
-(`-dst.parallel`, GOMAXPROCS), so the wall time of a sweep is about the
-CPU time divided by the cores.
+A step is one scheduling decision; its cost is the code between
+decisions. Pebble does more per step (compactions, block encoding) and
+takes fewer. Seeds run in parallel by default (`-dst.parallel`,
+GOMAXPROCS), so a sweep's wall time is about CPU time over cores.

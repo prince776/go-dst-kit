@@ -1,6 +1,6 @@
 # Compatibility
 
-What go-dst-kit promises from v1.0.0 on, and what it doesn't.
+What go-dst-kit promises from v1.0.0 on.
 
 ## Packages
 
@@ -23,63 +23,60 @@ What go-dst-kit promises from v1.0.0 on, and what it doesn't.
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
 | `internal/...` | none | not importable |
 
-"No breaking change" is the Go 1 sense: code that builds against v1.x
-builds against v1.y for y > x, except where it relied on a bug, on
-something documented as unspecified, or on unkeyed struct literals of
-the kit's types.
+"No breaking change" is in the Go 1 sense: code that builds against v1.x
+builds against any later v1.y, unless it relied on a bug, on something
+documented as unspecified, or on unkeyed literals of the kit's structs.
 
 **Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
 `Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-they keep working, and `dstmigrate -hosts` renames them for you.
+`dstmigrate -hosts` renames them.
 
 ## Behaviour: the laws
 
-The package docs list each package's laws: the `Verified:` statements,
-each with a test that fails if it stops holding. They are the behavioural
-contract. A v1 release can add laws; it doesn't retire or weaken one
-except to fix a bug in the law itself, and the release notes say so.
+The behavioural contract is each package's laws: the `Verified:`
+statements in its docs, each with a test that fails if it stops holding.
+A v1 release can add laws, and weakens or retires one only to fix a bug
+in the law, saying so in the release notes.
 
-Behaviour no law states (how many steps a scenario takes, which seed
-finds a given bug, the order of log lines, the text of error messages)
-can change in any release.
+Anything no law states can change in any release: step counts, which
+seed finds a bug, log line order, error message text.
 
 ## Determinism and replay
 
-A seed replays exactly — the same schedule, faults, fingerprint and
-result — when everything below is the same:
+A seed replays exactly (same schedule, faults, fingerprint and result)
+only with the same:
 
-- the code under test and the test;
-- the go-dst-kit version;
-- the Go release (the scheduler is the kit's, but its random streams are
-  `math/rand/v2`'s PCG, whose derived methods Go may change, and map
-  iteration and the standard library's behaviour are Go's);
-- GOARCH (the compiler fuses floating-point multiply-adds on arm64 and
-  not on amd64, so code that computes in floats can take another branch:
-  a seed found on a Mac may play differently on Linux CI).
+- code under test and test;
+- go-dst-kit version;
+- Go release: the random streams are `math/rand/v2`'s PCG, whose derived
+  methods Go may change, and map iteration and the standard library are
+  Go's;
+- GOARCH: the compiler fuses floating-point multiply-adds on arm64, not
+  amd64, so float code can branch differently on a Mac and on Linux CI.
 
-Replay across kit versions, Go releases or architectures is not
-promised. A seed that found a bug is a starting point there, not a
-regression test: run the sweep again.
+Across these, replay is not promised: a seed that found a bug is a
+starting point, not a regression test. Run the sweep again.
 
-The corpus (`testdata/dst`) records the Go release and kit version each
-entry was saved with. When an entry drifts and either differs, the
-report names it (`drifted: Go go1.25.0 -> go1.26.1 since it was saved
-...`), so an upgrade isn't mistaken for a code change. `-dst.save`
-refreshes the entries.
+The corpus (`testdata/dst`) records each entry's Go release and kit
+version. When an entry drifts and either differs, the report says so
+(`drifted: Go go1.25.0 -> go1.26.1 since it was saved ...`), so an
+upgrade isn't mistaken for a code change. `-dst.save` refreshes the
+entries.
 
 ## Go releases
 
-The current and the previous stable Go release, with Go 1.25 as the
-floor: CI tests 1.25.x and the latest stable. When a Go release ends a
-version's support, the next minor release of the kit may raise the floor.
+The current and previous stable Go releases, with a floor of Go 1.25.
+CI tests 1.25.x and the latest stable. When Go drops a version, the kit's
+next minor release may raise the floor.
 
-The kit reads goroutine identity from the runtime's internals (the g
-pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both
-paths are tested in CI on every supported release, so a Go release that
-breaks either is known before the kit claims support for it.
+Goroutine identity comes from the runtime's internals (the g pointer by
+assembly on amd64 and arm64, `runtime.Stack` elsewhere). CI tests both
+paths on every supported release, so a breaking Go release is caught
+before the kit claims support.
 
 ## Modules and tags
 
-The repository holds four modules: the root, `dstgrpc`, `dstlint` and
-`contrib`. Each is versioned on its own (tags `v1.0.0`, `dstgrpc/v…`,
-`dstlint/v…`, `contrib/v…`); [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
+Four modules, each versioned on its own: the root (`v1.0.0`),
+`dstgrpc` (`dstgrpc/v…`), `dstlint` (`dstlint/v…`) and `contrib`
+(`contrib/v…`). [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md)
+gives the order.
