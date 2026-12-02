@@ -2,6 +2,7 @@ package sched_test
 
 import (
 	"errors"
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"strings"
 	"sync"
 	"testing"
@@ -209,7 +210,7 @@ var rawLock, rawLockAlone sync.Mutex
 // goroutine, in a process where no goroutine was ever killed or left
 // parked), it says so.
 func TestDeadLockHinted(t *testing.T) {
-	if inChild(t) { // Parked must be 0 for the negative case
+	if execution.Isolate(t) { // Parked must be 0 for the negative case
 		return
 	}
 	opts := simworld.Options{Seed: 1, Watchdog: 300 * time.Millisecond, StallWarn: -1}

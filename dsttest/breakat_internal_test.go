@@ -107,3 +107,10 @@ func TestBreakAtFlag(t *testing.T) {
 		t.Fatalf("a sweep took -dst.breakat: %v\n%s", err, tail(string(out), 3000))
 	}
 }
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
+}

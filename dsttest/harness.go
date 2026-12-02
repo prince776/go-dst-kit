@@ -1,7 +1,9 @@
 package dsttest
 
 import (
+	"encoding/gob"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -98,6 +100,7 @@ type checkState struct {
 	always   []named[func() error]
 	final    []named[func(w *dst.World) error]
 	expect   []string
+	notes    []Note
 	cover    map[string]int // every marker's count (coverage)
 	workload []*sched.Task  // the goroutines the test started (unfinished work)
 	rec      *recorder      // a failure bundle's rerun records (nil: none)
@@ -306,6 +309,38 @@ func (h *Harness) Elapsed() time.Duration { return h.sim.S.Now() }
 // Expect declares behaviours that must happen in at least one seed of the
 // sweep; otherwise the sweep fails (the test never exercised them).
 func (h *Harness) Expect(names ...string) { h.expect = append(h.expect, names...) }
+
+// Note records an observation of this run under key, for the test to read
+// once the sweep is done: Report.Notes (every run's, in seed order),
+// NotesOf, Result.Notes. It is how a setup reports what it saw: the run
+// may run in another process (a worker: see Runner), where a variable of
+// the test's it writes stays, and the test, reading its own, sees nothing
+// ([notes-cross-processes]).
+//
+// value must cross processes: a gob-encodable value of a basic type, or
+// of a type gob.Register registered (in the test's package, at init). A
+// value that can't fails the run, saying so.
+func (h *Harness) Note(key string, value any) {
+	if err := gob.NewEncoder(io.Discard).Encode(&noteBox{V: value}); err != nil {
+		h.Fail(fmt.Errorf("dsttest: Note(%q, %T): the value can't cross processes (%v): note a basic value, or gob.Register its type", key, value, err))
+		return
+	}
+	h.notes = append(h.notes, Note{Key: key, Value: value})
+}
+
+// Note is an observation a run recorded (Harness.Note).
+type Note struct {
+	Key   string
+	Value any
+}
+
+type noteBox struct{ V any }
+
+// The std types a note most often holds cross processes unregistered.
+func init() {
+	gob.Register(time.Duration(0))
+	gob.Register(time.Time{})
+}
 
 // Fail fails the run with err (from workload goroutines that detect a
 // violation).

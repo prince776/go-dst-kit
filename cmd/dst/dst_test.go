@@ -96,6 +96,9 @@ func bundleFor(t *testing.T, name string, setup func(h *dsttest.Harness)) string
 	prev := flag.Lookup("dst.bundle").Value.String()
 	flag.Set("dst.bundle", dir)
 	t.Cleanup(func() { flag.Set("dst.bundle", prev) })
+	// The seeds run in workers, which run the fixture's test (name) up to
+	// its Run: let them (see dsttest.Runner).
+	t.Setenv("DST_FIXTURE", "1")
 	tb := &namedTB{TB: t, name: name}
 	dsttest.Run(tb, fixtureOpts, setup)
 	if len(tb.errs) == 0 {

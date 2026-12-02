@@ -1,0 +1,516 @@
+package dsttest
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/prince776/go-dst-kit/internal/execution"
+	"github.com/prince776/go-dst-kit/internal/execution/wire"
+	"github.com/prince776/go-dst-kit/internal/plantcount"
+	"github.com/prince776/go-dst-kit/internal/sched"
+)
+
+// Runner runs a test's paths: in worker processes of the test binary
+// (re-run up to the Runner's creation), or, where that isn't possible, in
+// this process. Run, Sweep, Explore and Plants are built on it; a tool
+// that runs many paths of a test (a shrinker) uses one directly.
+//
+// In a worker, the test function runs again from the start: its code
+// before the call that made the Runner runs once per worker, and Runners
+// made earlier in it (and Run, Sweep and Explore calls) do nothing and
+// return empty reports. Keep expensive setup in the setup function, or
+// behind a sync.Once, and don't fail the test on an earlier call's empty
+// report.
+//
+// Results from either are the same ([exec-same]); a Result's Err keeps
+// the kit's own error types (InvariantError, FinalError, ...) but an
+// error of the program's own comes back as its text: errors.Is against
+// the program's sentinel doesn't match it.
+type Runner struct {
+	t      testing.TB
+	opts   Options
+	setup  func(h *Harness)
+	ex     execution.Executor
+	skip   bool // a Runner in a worker that isn't the worker's: does nothing
+	nextID uint64
+	hits0  map[string]int64 // in this process: the plant counters at the start
+}
+
+// The worker's target: the test (by name) and which of its Runners.
+const workerEnv = "DSTTEST_WORKER"
+
+var (
+	runnersMu sync.Mutex
+	runners   = map[runnerKey]int{}
+)
+
+// runnerKey numbers a test's Runners: by the name the test gives (a
+// testing.TB of its own may give another test's), within one execution
+// of the real test behind it, which a worker runs again.
+type runnerKey struct {
+	name string
+	real any
+}
+
+// realTB is the *testing.T (or B, F) behind tb: tb itself, or found
+// through the testing.TB a wrapper holds (in a field, or in a struct it
+// embeds, exported or not); tb when there is none.
+func realTB(tb testing.TB) any {
+	for depth := 0; depth < 8; depth++ {
+		switch tb.(type) {
+		case *testing.T, *testing.B, *testing.F:
+			return tb
+		}
+		v := reflect.ValueOf(tb)
+		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return tb
+		}
+		inner := heldTB(v.Elem(), 0)
+		if inner == nil {
+			return tb
+		}
+		tb = inner
+	}
+	return tb
+}
+
+var tbType = reflect.TypeOf((*testing.TB)(nil)).Elem()
+
+// heldTB is the first testing.TB field of struct v (addressable), looking
+// into the structs it holds.
+func heldTB(v reflect.Value, depth int) testing.TB {
+	for i := range v.NumField() {
+		f := v.Field(i)
+		f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem() // readable, exported or not
+		switch {
+		case f.Type() == tbType && !f.IsNil():
+			return f.Interface().(testing.TB)
+		case f.Kind() == reflect.Struct && depth < 4:
+			if t := heldTB(f, depth+1); t != nil {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+// NewRunner returns a Runner for test t's paths under opts and setup. In
+// a worker process for one of t's Runners, it serves that Runner's
+// requests and exits the process, so the test's code after it never runs
+// there.
+func NewRunner(t testing.TB, opts Options, setup func(h *Harness)) *Runner {
+	t.Helper()
+	opts.defaults()
+	r := &Runner{t: t, opts: opts, setup: setup}
+	key := runnerKey{t.Name(), realTB(t)}
+	runnersMu.Lock()
+	n := runners[key]
+	runners[key] = n + 1
+	runnersMu.Unlock()
+	if target, ok := os.LookupEnv(workerEnv); ok {
+		idx, name, _ := strings.Cut(target, ":")
+		if name == t.Name() && idx == strconv.Itoa(n) {
+			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
+				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
+				os.Exit(3)
+			}
+			os.Exit(0)
+		}
+		r.skip = true
+		return r
+	}
+	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
+		r.ex = execution.InProcess(opts.Parallel, r.handle)
+		r.hits0 = plantcount.All()
+	} else {
+		b := budget()
+		if opts.budget != nil {
+			b = *opts.budget
+		}
+		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}, Tag: optionsTag(opts)}, opts.Parallel, b)
+	}
+	return r
+}
+
+// usage is a worker's report after each run: what the runs left parked
+// for good, and the plant switches' counters.
+func usage() wire.Usage {
+	g, runs := sched.Parked()
+	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All()}
+}
+
+// Close ends the Runner's workers.
+func (r *Runner) Close() {
+	if r.ex != nil {
+		r.ex.Close()
+	}
+}
+
+// Run runs paths under variant v and returns their Results, in order.
+func (r *Runner) Run(paths []Path, v Variant) []Result {
+	out := make([]Result, len(paths))
+	if r.skip {
+		return out
+	}
+	reqs := make([]request, len(paths))
+	for i, p := range paths {
+		reqs[i] = request{Path: p.String(), Variant: v}
+	}
+	r.run(reqs, func(i int, rr resultRecord, _ int) ([]followUp, bool) {
+		out[i] = rr.R
+		return nil, false
+	})
+	return out
+}
+
+// followUp is a request to run next, in another worker than the one whose
+// result asked for it if avoid.
+type followUp struct {
+	request
+	avoid bool
+}
+
+// run runs reqs. Each one's result goes to out, with i its index: in
+// reqs, or for a follow-up out returned, numbered on after them in the
+// order returned. Follow-ups run before the requests not yet started;
+// stop drops those.
+func (r *Runner) run(reqs []request, out func(i int, rr resultRecord, worker int) (more []followUp, stop bool)) {
+	index := map[uint64]int{}
+	paths := map[uint64]string{}
+	n := 0
+	job := func(q request, avoid int) execution.Job {
+		id := r.nextID
+		r.nextID++
+		index[id], paths[id] = n, q.Path
+		n++
+		return execution.Job{ID: id, Body: encodeRequest(q), Avoid: avoid}
+	}
+	jobs := make([]execution.Job, len(reqs))
+	for i, q := range reqs {
+		jobs[i] = job(q, 0)
+	}
+	err := r.ex.Do(jobs, func(o execution.Outcome) ([]execution.Job, bool) {
+		var rr resultRecord
+		if o.Crash != nil {
+			p, _ := ParsePath(paths[o.ID])
+			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output}}
+			rr.R.Kind = failureOf(rr.R.Err).Kind
+		} else {
+			var err error
+			if rr, err = decodeResult(o.Body); err != nil {
+				p, _ := ParsePath(paths[o.ID])
+				rr.R = Result{Seed: p.Seed, Path: p, Err: fmt.Errorf("dsttest: decoding the result of %v: %v", p, err)}
+			}
+		}
+		more, stop := out(index[o.ID], rr, o.Worker)
+		var mj []execution.Job
+		for _, f := range more {
+			avoid := 0
+			if f.avoid {
+				avoid = o.Worker
+			}
+			mj = append(mj, job(f.request, avoid))
+		}
+		return mj, stop
+	})
+	if err != nil {
+		r.t.Fatalf("dsttest: %v\nThe workers run the test function again up to the call that made this Runner (Run, Sweep, Explore, Plants): it must get there the same way in a new process (see Runner).", err)
+	}
+}
+
+// handle runs one request: the same in a worker and in-process.
+func (r *Runner) handle(body []byte) []byte {
+	var rr resultRecord
+	q, err := decodeRequest(body)
+	if err != nil {
+		rr.R.Err = fmt.Errorf("dsttest: a request: %v", err)
+		return encodeResult(rr)
+	}
+	p, err := ParsePath(q.Path)
+	if err != nil {
+		rr.R.Err = fmt.Errorf("dsttest: a request's path: %v", err)
+		return encodeResult(rr)
+	}
+	o := q.Variant.apply(r.opts)
+	o.recordPairs = q.Pairs
+	switch q.Want {
+	case wantSteps:
+		o.recordSteps = true
+	case wantBundle:
+		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir)
+		rr.R = res
+		if err != nil {
+			rr.Bundle = err.Error()
+		}
+		return encodeResult(rr)
+	}
+	t0 := time.Now()
+	rr.R = runPath(p, o, r.setup, nil)
+	rr.R.Wall = time.Since(t0)
+	rr.Checks = rr.R.checks
+	if q.Want == wantSteps {
+		rr.Steps, rr.Sites = rr.R.stepLog, siteNames(rr.R.stepLog)
+	}
+	return encodeResult(rr)
+}
+
+// runAll runs paths (opts.Parallel at once); the first checks of them,
+// and every failing one, run again in another process to check
+// determinism, and a nondeterministic one four more times, recording
+// every step, to find where (pinpoint). Without KeepGoing it stops
+// starting runs after a failure: those not run have a zero Seed.
+func (r *Runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Divergence) {
+	results := make([]Result, len(paths))
+	divs := make([]*Divergence, len(paths))
+	if r.skip {
+		return results, divs
+	}
+	const tries = 4
+	type kind struct {
+		what string // "run", "rerun", "pin"
+		of   int    // the path's index
+	}
+	var kinds []kind
+	reqs := make([]request, len(paths))
+	for i, p := range paths {
+		reqs[i] = request{Path: p.String(), Pairs: pairs}
+		kinds = append(kinds, kind{"run", i})
+	}
+	pins := map[int][]Result{}
+	r.run(reqs, func(i int, rr resultRecord, worker int) ([]followUp, bool) {
+		k := kinds[i]
+		var more []followUp
+		add := func(f followUp, what string) {
+			more = append(more, f)
+			kinds = append(kinds, kind{what, k.of})
+		}
+		res := rr.R
+		switch k.what {
+		case "run":
+			results[k.of] = res
+			if res.Err != nil || k.of < checks {
+				add(followUp{request{Path: res.Path.String(), Pairs: pairs}, true}, "rerun")
+			}
+			return more, res.Err != nil && !r.opts.KeepGoing
+		case "rerun":
+			if d := compare(results[k.of], res); d != nil {
+				divs[k.of] = d
+				for range tries {
+					add(followUp{request{Path: res.Path.String(), Pairs: pairs, Want: wantSteps}, false}, "pin")
+				}
+			}
+		case "pin":
+			pins[k.of] = append(pins[k.of], res)
+			if len(pins[k.of]) == tries {
+				divs[k.of].At = pinpointOf(pins[k.of])
+			}
+		}
+		return more, false
+	})
+	return results, divs
+}
+
+// bundle writes the bundle of a failing Result r, rerunning its path
+// with a recorder where the runs run: its directory, or why there is
+// none.
+func (r *Runner) bundle(res Result) (string, error) {
+	dir := bundleDir(r.t.Name(), res.Path)
+	if dir == "" || r.skip {
+		return "", nil
+	}
+	var why string
+	var crashed error
+	r.run([]request{{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
+		why = rr.Bundle
+		var end *EndedError
+		if errors.As(rr.R.Err, &end) {
+			crashed = end
+		}
+		return nil, false
+	})
+	switch {
+	case crashed != nil:
+		return "", fmt.Errorf("the rerun of %v ended the process: no bundle", res.Path)
+	case why != "":
+		return "", errors.New(why)
+	}
+	return dir, nil
+}
+
+// reached is how often each plant switch was reached by the Runner's
+// runs so far.
+func (r *Runner) reached(names []string) []int64 {
+	out := make([]int64, len(names))
+	if r.skip {
+		return out
+	}
+	if r.hits0 != nil {
+		now := plantcount.All()
+		for i, n := range names {
+			out[i] = now[n] - r.hits0[n]
+		}
+		return out
+	}
+	for _, u := range execution.UsageOf(r.ex) {
+		for i, n := range names {
+			out[i] += u.Counters[n]
+		}
+	}
+	return out
+}
+
+// pinpointOf describes the first step where the first of runs (which
+// recorded every step) and a later one that played differently differ
+// ("" if they all agreed).
+func pinpointOf(runs []Result) string {
+	names := map[uint64]string{}
+	for _, r := range runs {
+		for k, v := range r.sites {
+			names[k] = v
+		}
+	}
+	first := runs[0]
+	for _, r := range runs[1:] {
+		if r.Fingerprint != first.Fingerprint || outcome(r) != outcome(first) {
+			return firstDifference(first.stepLog, r.stepLog, names)
+		}
+	}
+	return ""
+}
+
+// siteNames names the sites a step log holds, in this process.
+func siteNames(log []sched.StepRecord) map[uint64]string {
+	out := map[uint64]string{}
+	for _, r := range log {
+		for _, s := range []uint64{r.Resume, r.Handoff} {
+			if n := sched.SiteName(s); n != "" {
+				out[s] = n
+			}
+		}
+	}
+	return out
+}
+
+// budget is a worker's budget: -dst.budget, else 1000 runs, 4000
+// goroutines left parked, 1 GiB.
+func budget() execution.Budget {
+	b := execution.Budget{Jobs: 1000, Parked: 4000, Heap: 1 << 30}
+	for _, kv := range strings.Split(*flagBudget, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(kv), ":")
+		if !ok {
+			continue
+		}
+		n, err := parseSize(v)
+		if err != nil {
+			panic(fmt.Sprintf("dsttest: -dst.budget=%q: %v", *flagBudget, err))
+		}
+		switch k {
+		case "runs":
+			b.Jobs = int(n)
+		case "parked":
+			b.Parked = int64(n)
+		case "heap":
+			b.Heap = n
+		default:
+			panic(fmt.Sprintf("dsttest: -dst.budget=%q: %q isn't runs, parked or heap", *flagBudget, k))
+		}
+	}
+	return b
+}
+
+// parseSize parses a count with an optional k, m or g (powers of 1024).
+func parseSize(s string) (uint64, error) {
+	mult := uint64(1)
+	switch {
+	case strings.HasSuffix(s, "k"):
+		mult, s = 1<<10, strings.TrimSuffix(s, "k")
+	case strings.HasSuffix(s, "m"):
+		mult, s = 1<<20, strings.TrimSuffix(s, "m")
+	case strings.HasSuffix(s, "g"):
+		mult, s = 1<<30, strings.TrimSuffix(s, "g")
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return n * mult, err
+}
+
+// optionsTag names a Runner's options, so a worker that reached a Runner
+// with other options than the test's (a test that takes another path in
+// a new process: a map's order, the environment) is refused rather than
+// answering for it. It reads every value of the options but functions,
+// channels and what pointers point to (which may differ between
+// processes, as may FirstSeed, which -dst.first=random draws per process,
+// and Corpus, a t.TempDir() perhaps, which only the test's process uses).
+func optionsTag(o Options) string {
+	o.FirstSeed, o.Corpus = 0, ""
+	var b strings.Builder
+	describe(&b, reflect.ValueOf(o), 0)
+	h := fnv.New64a()
+	h.Write([]byte(b.String()))
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+func describe(b *strings.Builder, v reflect.Value, depth int) {
+	if depth > 12 {
+		b.WriteString("…")
+		return
+	}
+	switch v.Kind() {
+	case reflect.Invalid:
+		b.WriteString("nil")
+	case reflect.Bool:
+		fmt.Fprint(b, v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		fmt.Fprint(b, v.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		fmt.Fprint(b, v.Uint())
+	case reflect.Float32, reflect.Float64:
+		fmt.Fprint(b, v.Float())
+	case reflect.Complex64, reflect.Complex128:
+		fmt.Fprint(b, v.Complex())
+	case reflect.String:
+		fmt.Fprintf(b, "%q", v.String())
+	case reflect.Slice, reflect.Array:
+		b.WriteString("[")
+		for i := range v.Len() {
+			describe(b, v.Index(i), depth+1)
+			b.WriteString(",")
+		}
+		b.WriteString("]")
+	case reflect.Map:
+		var kv []string
+		for _, k := range v.MapKeys() {
+			var e strings.Builder
+			describe(&e, k, depth+1)
+			e.WriteString(":")
+			describe(&e, v.MapIndex(k), depth+1)
+			kv = append(kv, e.String())
+		}
+		slices.Sort(kv)
+		b.WriteString("{" + strings.Join(kv, ",") + "}")
+	case reflect.Struct:
+		b.WriteString(v.Type().String() + "{")
+		for i := range v.NumField() {
+			describe(b, v.Field(i), depth+1)
+			b.WriteString(";")
+		}
+		b.WriteString("}")
+	case reflect.Interface:
+		if v.IsNil() {
+			b.WriteString("nil")
+			return
+		}
+		describe(b, v.Elem(), depth+1)
+	default: // func, chan, pointer, unsafe pointer: their identity is per process
+		b.WriteString(v.Kind().String())
+	}
+}

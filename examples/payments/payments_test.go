@@ -51,7 +51,7 @@ func TestPayments(t *testing.T) {
 func TestPlantedRetryWithoutKey(t *testing.T) {
 	o := opts(fault.Enable("link.cut-one-way", "points.latency"))
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(payments.Bugs{RetryWithoutKey: true}))
+	rep := dsttest.Sweep(t, o, harness(payments.Bugs{RetryWithoutKey: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught RetryWithoutKey", rep.Runs)
 	}
@@ -65,7 +65,7 @@ func TestPlantedRetryWithoutKey(t *testing.T) {
 func TestRetryWithoutKeyNeedsCuts(t *testing.T) {
 	o := opts(fault.Enable("service.outage", "points.latency"))
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(payments.Bugs{RetryWithoutKey: true})); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(payments.Bugs{RetryWithoutKey: true})); len(rep.Failed) > 0 {
 		t.Fatalf("RetryWithoutKey failed without cuts: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }

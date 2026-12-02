@@ -508,9 +508,80 @@ go test -run TestKV -dst.seeds=20000 -dst.first=random   # a long sweep from fre
 go test -run TestKV -dst.seed=2891 -dst.v    # replay one seed with its event log
 ```
 
-The first 5 seeds, and every failing seed, run twice to check that the
-system is deterministic (`Options.DeterminismChecks`). `-dst.parallel`
-sets how many seeds run at once (default GOMAXPROCS).
+The first 5 seeds, and every failing seed, run twice, the second time in
+another process, to check that the system is deterministic
+(`Options.DeterminismChecks`).
+
+### Where the seeds run: worker processes
+
+A sweep's seeds run in worker processes of the test binary, not in the
+test's own: `-dst.parallel` of them (default GOMAXPROCS), each running
+one seed at a time. The test's process keeps everything across seeds
+(which seeds to run, exploring's state, the report); a worker keeps
+nothing between seeds. Results are the same as in one process. What
+workers add:
+
+- **A seed that ends the process fails alone.** `os.Exit` (`os.Exit(0)`
+  too), `log.Fatal`, or a fatal runtime error (stack overflow, out of
+  memory, concurrent map writes, a signal) ends its worker: the seed
+  fails as "seed N ended the process (exit status 1)", with what it
+  printed and its replay line, and the sweep goes on in a new worker.
+- **Goroutines a run leaves behind are freed.** A goroutine that hasn't
+  returned at the end of a run stays parked for good, in the process it
+  ran in. A worker is replaced once its runs have left 4000 such
+  goroutines, or its heap reaches 1 GiB, or after 1000 seeds
+  (`-dst.budget=parked:4000,heap:1g,runs:1000`).
+
+A worker gets there by running the test function again from the start,
+up to the `Run` call it serves, and exits there: the test's code after
+it never runs in a worker. So:
+
+- **Code before the call runs once per worker.** Keep expensive setup
+  in the setup function (it runs per seed, where the seed runs) or
+  behind a `sync.Once`.
+- **Earlier `Run` calls in the same test return empty reports** in a
+  worker serving a later one, without failing the test. Don't fail the
+  test on an earlier call's report (one `Run` per test or subtest keeps
+  it simple). A test that can't reach the call the same way in a new
+  process fails, saying so.
+- **The setup function runs in the worker**: state it writes outside the
+  simulation (a variable of the test's, counting seeds) stays there.
+  Report through the harness (`h.Sometimes`, `h.Count`, checks), whose
+  results come back.
+- **A Result's `Err` keeps the kit's error types** (`InvariantError`,
+  `FinalError`, ...: `errors.As` works, and `Result.Kind` names the
+  kind), but an error of your own comes back as its text: `errors.Is`
+  against your sentinel doesn't match it.
+
+`-dst.seed`, `-dst.path`, `RunSeed` and `RunPath` run one seed in the
+test's own process (that is what a debugger attaches to).
+`-dst.inprocess` runs a sweep's seeds there too: for debugging only (a
+debugger on a sweep), not for correctness. It drops the isolation, the
+recycling and the determinism rerun in another process, and a test that
+passes only with it is reading state the workers keep (use `h.Note`).
+
+**Report what the runs saw with `h.Note`.** `h.Note(key, value)` records
+an observation of the run; after the sweep, `rep.Notes(key)`,
+`dsttest.NotesOf[T](rep, key)` and `dsttest.SumNotes[N](rep, key)` read
+every run's, in seed order. A value must cross processes (gob): a basic
+value, `time.Duration` or `time.Time`, or a type you `gob.Register`.
+
+```go
+rep := dsttest.Run(t, opts, func(h *dsttest.Harness) {
+	boots := 0
+	h.Host("a", func(w *dst.World) { boots++; serve(w) })
+	h.Final("restarts", func(*dst.World) error { h.Note("restarts", boots-1); return nil })
+})
+if dsttest.SumNotes[int](rep, "restarts") == 0 {
+	t.Fatal("no seed restarted a")
+}
+```
+
+**Make every `Run`, `Sweep` and `Explore` call first, then check the
+reports**, in a fixed order: not inside a range over a map, and not only
+when an earlier report says so. A worker numbers the calls as the test
+did; one that reaches a call with other options fails the sweep, saying
+so.
 
 ## Workload features
 

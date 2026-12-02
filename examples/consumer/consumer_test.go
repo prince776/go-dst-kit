@@ -63,7 +63,7 @@ func TestConsumer(t *testing.T) {
 func TestPlantedCommitOnShutdown(t *testing.T) {
 	o := opts(fault.Enable("process.terminate", "points.latency"))
 	o.DeterminismChecks = -1
-	rep := dsttest.Sweep(o, harness(consumer.Bugs{CommitOnShutdown: true}))
+	rep := dsttest.Sweep(t, o, harness(consumer.Bugs{CommitOnShutdown: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught CommitOnShutdown", rep.Runs)
 	}
@@ -79,7 +79,7 @@ func TestPlantedCommitOnShutdown(t *testing.T) {
 func TestCommitOnShutdownNeedsTerminate(t *testing.T) {
 	o := opts(fault.Enable("host.crash", "link.cut", "host.pause", "points.latency"))
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(consumer.Bugs{CommitOnShutdown: true})); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(consumer.Bugs{CommitOnShutdown: true})); len(rep.Failed) > 0 {
 		t.Fatalf("CommitOnShutdown failed without process.terminate: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }

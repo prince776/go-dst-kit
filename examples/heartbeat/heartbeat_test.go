@@ -180,7 +180,7 @@ func TestPlantedBugs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := opts()
 			o.DeterminismChecks = -1
-			rep := dsttest.Sweep(o, harness(c.bugs))
+			rep := dsttest.Sweep(t, o, harness(c.bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%s not caught in %d seeds", name, rep.Runs)
 			}

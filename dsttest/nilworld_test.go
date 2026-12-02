@@ -57,8 +57,6 @@ func (r *logRecorder) Logf(format string, args ...any) {
 // or a run that sets the field records anything.
 func TestOrFallsBack(t *testing.T) {
 	want := orLine(t)
-	var mu sync.Mutex
-	var wrong []string
 	setup := func(set bool) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
 			h.Host("db", func(w *dst.World) {
@@ -68,9 +66,7 @@ func TestOrFallsBack(t *testing.T) {
 				}
 				for range 3 {
 					if got := q.world(); got != w {
-						mu.Lock()
-						wrong = append(wrong, "the machine's goroutine got another World")
-						mu.Unlock()
+						h.Note("wrong", "the machine's goroutine got another World")
 					}
 				}
 				// A goroutine no World started: the real World, not recorded.
@@ -80,16 +76,18 @@ func TestOrFallsBack(t *testing.T) {
 				go func() { defer wg.Done(); raw = (&queue{}).world() }()
 				wg.Wait()
 				if dst.Simulated(raw) {
-					mu.Lock()
-					wrong = append(wrong, "a raw goroutine got a simulated World")
-					mu.Unlock()
+					h.Note("wrong", "a raw goroutine got a simulated World")
 				}
 			})
 		}
 	}
 	o := dsttest.Options{Seeds: 4, DeterminismChecks: -1}
-	rep := dsttest.Sweep(o, setup(false))
-	if len(wrong) > 0 {
+	// Every run first, then the checks (see dsttest.Runner).
+	rep := dsttest.Sweep(t, o, setup(false))
+	r := &logRecorder{TB: t}
+	dsttest.Run(r, o, setup(false))
+	setRep := dsttest.Sweep(t, o, setup(true))
+	if wrong := rep.Notes("wrong"); len(wrong) > 0 {
 		t.Fatalf("%v", wrong)
 	}
 	if len(rep.Failed) > 0 {
@@ -104,8 +102,6 @@ func TestOrFallsBack(t *testing.T) {
 		t.Errorf("Report.NilWorlds %+v, want %q in 4 seeds, 12 times", rep.NilWorlds, want)
 	}
 
-	r := &logRecorder{TB: t}
-	dsttest.Run(r, o, setup(false))
 	warned := 0
 	for _, l := range r.logs {
 		if strings.Contains(l, "warning: a nil World fell back to the simulated one at "+want+" in 4 of 4 seeds") {
@@ -117,8 +113,8 @@ func TestOrFallsBack(t *testing.T) {
 	}
 
 	// Set: nothing recorded, nothing warned.
-	if rep := dsttest.Sweep(o, setup(true)); len(rep.NilWorlds) > 0 || len(wrong) > 0 {
-		t.Errorf("with the World set: NilWorlds %+v, %v", rep.NilWorlds, wrong)
+	if len(setRep.NilWorlds) > 0 || len(setRep.Notes("wrong")) > 0 {
+		t.Errorf("with the World set: NilWorlds %+v, %v", setRep.NilWorlds, setRep.Notes("wrong"))
 	}
 	// Outside any simulation: the real World, and Or(w) is w.
 	if w := (&queue{}).world(); dst.Simulated(w) || w != dst.Current() {

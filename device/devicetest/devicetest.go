@@ -94,7 +94,7 @@ func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.
 	opts.Seeds, opts.FirstSeed = n, 1
 	opts.FaultPhase, opts.RecoveryPhase = time.Second, time.Minute
 	opts.KeepGoing = true
-	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
 		done := false
 		h.Host("dut", func(w *dst.World) {
 			if done {

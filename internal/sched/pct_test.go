@@ -1,6 +1,7 @@
 package sched_test
 
 import (
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 // Fails if: PCT scheduling produces an outcome Go's semantics don't allow,
 // for any of the generated channel programs.
 func TestPCTIsLegal(t *testing.T) {
-	if inChild(t) { // its runs leave goroutines parked
+	if execution.Isolate(t) { // its runs leave goroutines parked
 		return
 	}
 	r := rand.New(rand.NewPCG(1, 2))

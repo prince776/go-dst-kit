@@ -162,10 +162,13 @@ func failureOf(err error) bundle.Failure {
 	var inv *InvariantError
 	var fin *FinalError
 	var stuck *StuckError
-	var dl *sched.DeadlockError
+	var dl *DeadlockError
 	var esc *EscapeError
 	var stall *StallError
-	var pe *sched.PanicError
+	var end *EndedError
+	var mis *MisuseError
+	var lim *LimitError
+	var pe *PanicError
 	switch {
 	case errors.As(err, &inv):
 		f.Kind, f.Check = "always", inv.Name
@@ -182,6 +185,12 @@ func failureOf(err error) bundle.Failure {
 		f.Kind = "escape"
 	case errors.As(err, &pe):
 		f.Kind = "panic"
+	case errors.As(err, &end):
+		f.Kind = "ended"
+	case errors.As(err, &mis):
+		f.Kind = "misuse"
+	case errors.As(err, &lim):
+		f.Kind = "limit"
 	default:
 		f.Kind = "fail"
 	}
@@ -207,27 +216,38 @@ func bundleDir(test string, p Path) string {
 	return filepath.Join(base, rel)
 }
 
-// writeBundle reruns r's path with a recorder and writes its bundle. It
-// returns the bundle's directory, or why there is none.
+// writeBundle reruns r's path with a recorder, here, and writes its
+// bundle: its directory, or why there is none. (Run writes bundles with
+// its Runner, where its runs run: Runner.bundle.)
 func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (string, error) {
 	dir := bundleDir(test, r.Path)
 	if dir == "" {
 		return "", nil
 	}
-	rec := newRecorder()
-	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
-	rr := runPathRec(r.Path, opts, setup, nil, rec)
-	if rr.Fingerprint != r.Fingerprint {
-		return "", fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", r.Path, rr.Fingerprint, r.Fingerprint)
-	}
-	b := buildBundle(test, rr, rec)
-	if err := os.RemoveAll(dir); err != nil {
-		return "", err
-	}
-	if err := bundle.Write(dir, b, htmlpage.Render(b)); err != nil {
+	if _, err := bundleAt(test, opts, setup, r.Path, r.Fingerprint, dir); err != nil {
 		return "", err
 	}
 	return dir, nil
+}
+
+// bundleAt reruns path with a recorder and, if the rerun reproduces the
+// run whose fingerprint was fp, writes its bundle in dir. It returns the
+// rerun's Result, and why there is no bundle.
+func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string) (Result, error) {
+	rec := newRecorder()
+	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
+	rr := runPathRec(path, opts, setup, nil, rec)
+	if rr.Fingerprint != fp {
+		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
+	}
+	b := buildBundle(test, rr, rec)
+	if err := os.RemoveAll(dir); err != nil {
+		return rr, err
+	}
+	if err := bundle.Write(dir, b, htmlpage.Render(b)); err != nil {
+		return rr, err
+	}
+	return rr, nil
 }
 
 // buildBundle is a recorded run's bundle.
@@ -280,7 +300,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 		tl = append(tl, x)
 	}
 	stacks := rec.stacks
-	var pe *sched.PanicError
+	var pe *PanicError
 	switch {
 	case stacks != "":
 	case errors.As(r.Err, &pe):

@@ -73,7 +73,7 @@ func TestRun(t *testing.T) {
 		if p.Seed == 0 {
 			t.Fatalf("%s: no failing path in 50 seeds", tc.name)
 		}
-		s := shrink.Run(o, setup, p, 200)
+		s := shrink.Run(t, o, setup, p, 200)
 		t.Logf("%s: %v", tc.name, s)
 		if got := s.String(); !strings.Contains(got, "faults "+tc.want+",") {
 			t.Errorf("%s: shrunk to %s, want faults %s", tc.name, got, tc.want)
@@ -140,7 +140,7 @@ func TestRunDropsEvents(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no seed of 100 failed with 6 fault events or more")
 	}
-	s := shrink.Run(o, setup, p, 200)
+	s := shrink.Run(t, o, setup, p, 200)
 	t.Logf("%v", s)
 	if s.Shrunk.FaultEvents != 1 || s.Shrunk.Steps >= from.Steps || s.FaultPhase >= o.FaultPhase {
 		t.Errorf("shrunk to %d fault events (from %d), %d steps (from %d), fault phase %v: want 1, fewer, shorter", s.Shrunk.FaultEvents, from.FaultEvents, s.Shrunk.Steps, from.Steps, s.FaultPhase)
@@ -173,7 +173,7 @@ func TestDefaultFaultPhase(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no failing seed in 50")
 	}
-	s := shrink.Run(o, setup, p, 50)
+	s := shrink.Run(t, o, setup, p, 50)
 	if s.From.Fingerprint != want.Fingerprint || s.From.Steps != want.Steps {
 		t.Errorf("with FaultPhase zero, Run's original run is %#x in %d steps, dsttest's %#x in %d: not dsttest's default phase", s.From.Fingerprint, s.From.Steps, want.Fingerprint, want.Steps)
 	}
@@ -208,14 +208,6 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 	if p.Seed == 0 {
 		t.Fatal("no path in 300 seeds whose last fork, dropped, fails with more fault events")
 	}
-	// The original, host.power-loss off (no failure), the last fork dropped.
-	s := shrink.Run(o, setup, p, 3)
-	if s.Tries != 3 {
-		t.Fatalf("%d tries, want 3 (the fork drop wasn't tried)", s.Tries)
-	}
-	if s.Shrunk.FaultEvents > from.FaultEvents || len(s.Path.Forks) != 2 {
-		t.Errorf("kept a fork drop that grew the run: %v", s)
-	}
 	// A Drop list survives a fork drop that is kept: the always-failing
 	// path below drops nothing it needs.
 	always := func(h *dsttest.Harness) {
@@ -224,7 +216,16 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 	}
 	o2 := dsttest.Options{Faults: fault.Enable("host.pause"), FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	q := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Step: 30, Seed: 5}}, Drop: []int{1}}
-	s2 := shrink.Run(o2, always, q, 3) // the original, host.pause off, the fork dropped
+	// Both shrinks first, then the checks (each runs in workers that run
+	// this test up to it: see dsttest.Runner).
+	s := shrink.Run(t, o, setup, p, 3)    // the original, host.power-loss off (no failure), the last fork dropped
+	s2 := shrink.Run(t, o2, always, q, 3) // the original, host.pause off, the fork dropped
+	if s.Tries != 3 {
+		t.Fatalf("%d tries, want 3 (the fork drop wasn't tried)", s.Tries)
+	}
+	if s.Shrunk.FaultEvents > from.FaultEvents || len(s.Path.Forks) != 2 {
+		t.Errorf("kept a fork drop that grew the run: %v", s)
+	}
 	if len(s2.Path.Forks) != 0 || len(s2.Path.Drop) != 1 || s2.Path.Drop[0] != 1 {
 		t.Errorf("after a fork drop the path is %v, want the Drop list [1] kept and no forks", s2.Path)
 	}

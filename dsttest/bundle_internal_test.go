@@ -121,13 +121,17 @@ func TestBundleZeroCost(t *testing.T) {
 	withBundleDir(t)
 	before := recorders.Load()
 	tb := &fakeTB{TB: t}
+	// In this process, where the count of recorders is (in workers, each
+	// worker counts its own).
 	pass := countingOpts
-	pass.FaultPhase, pass.Seeds = 200*time.Millisecond, 8
+	pass.FaultPhase, pass.Seeds, pass.inProcess = 200*time.Millisecond, 8, true
 	Run(tb, pass, counting)
 	if len(tb.errs) > 0 || recorders.Load() != before {
 		t.Fatalf("a passing sweep: %d errors, %d recorders", len(tb.errs), recorders.Load()-before)
 	}
-	Run(tb, countingOpts, counting)
+	fail := countingOpts
+	fail.inProcess = true
+	Run(tb, fail, counting)
 	if len(tb.errs) == 0 || recorders.Load() != before+1 {
 		t.Fatalf("a failing sweep: %d errors, %d recorders (want 1)", len(tb.errs), recorders.Load()-before)
 	}
@@ -207,6 +211,8 @@ func TestFailureKinds(t *testing.T) {
 		{&sched.EscapeError{Stack: "s"}, "escape"},
 		{&sched.StallError{}, "escape"},
 		{&sched.PanicError{Task: "t", Value: "v"}, "panic"},
+		{&sched.MisuseError{Stack: "s"}, "misuse"},
+		{&sched.LimitError{}, "limit"},
 		{errors.New("other"), "fail"},
 	} {
 		if got := failureOf(ownErrors(c.err)).Kind; got != c.kind {

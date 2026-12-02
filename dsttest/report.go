@@ -236,3 +236,43 @@ func writeJSON(path, test string, call int, rep Report) error {
 	}
 	return f.Close()
 }
+
+// Notes are the values the sweep's runs recorded under key (Harness.Note),
+// every run's in seed order (run order, for an exploration), each run's in
+// the order it recorded them.
+func (r Report) Notes(key string) []any {
+	var out []any
+	for _, res := range r.Results {
+		for _, n := range res.Notes {
+			if n.Key == key {
+				out = append(out, n.Value)
+			}
+		}
+	}
+	return out
+}
+
+// NotesOf is Report.Notes, each value a T. It panics on a value of
+// another type, naming it.
+func NotesOf[T any](r Report, key string) []T {
+	var out []T
+	for _, v := range r.Notes(key) {
+		t, ok := v.(T)
+		if !ok {
+			var want T
+			panic(fmt.Sprintf("dsttest: NotesOf[%T](%q): a note is a %T", want, key, v))
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// SumNotes is the sum of the sweep's notes under key, each an N: the
+// common "count across seeds" (Harness.Note per run, SumNotes after).
+func SumNotes[N ~int | ~int32 | ~int64 | ~uint | ~uint32 | ~uint64 | ~float64](r Report, key string) N {
+	var sum N
+	for _, v := range NotesOf[N](r, key) {
+		sum += v
+	}
+	return sum
+}

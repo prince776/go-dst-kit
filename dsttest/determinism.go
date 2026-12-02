@@ -26,26 +26,18 @@ func (d Divergence) String() string {
 	if d.At != "" {
 		at = "\n" + d.At
 	}
-	return fmt.Sprintf("seed %d is nondeterministic: runs diverged by step ~%d (%s vs %s). Something outside the World decides behaviour: a raw goroutine, time.Now, math/rand, map iteration order, or a pointer used as a key.%s", d.Seed, d.Step, d.A, d.B, at)
+	return fmt.Sprintf("seed %d is nondeterministic: runs diverged by step ~%d (%s vs %s). Something outside the World decides behaviour: a raw goroutine, time.Now, math/rand, map iteration order, a pointer used as a key, or something made per process (the rerun runs in another process: the environment, files, keys or maps made at init).%s", d.Seed, d.Step, d.A, d.B, at)
 }
 
-// pinpoint reruns a nondeterministic path recording every step, up to
-// tries times, and describes the first step where two of the runs
-// differ ("" if they all agreed).
-func pinpoint(p Path, opts Options, setup func(h *Harness), tries int) string {
-	opts.recordSteps = true
-	first := runPath(p, opts, setup, nil)
-	for range tries - 1 {
-		r := runPath(p, opts, setup, nil)
-		if r.Fingerprint != first.Fingerprint || outcome(r) != outcome(first) {
-			return firstDifference(first.stepLog, r.stepLog)
+// firstDifference describes the first step at which two step logs differ
+// (names: their sites' names, from the processes they ran in).
+func firstDifference(a, b []sched.StepRecord, names map[uint64]string) string {
+	siteOr := func(site uint64) string {
+		if n := names[site]; n != "" {
+			return n
 		}
+		return siteOr(site)
 	}
-	return ""
-}
-
-// firstDifference describes the first step at which two step logs differ.
-func firstDifference(a, b []sched.StepRecord) string {
 	n := min(len(a), len(b))
 	i := 0
 	for i < n && a[i] == b[i] {

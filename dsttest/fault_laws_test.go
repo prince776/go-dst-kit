@@ -3,6 +3,7 @@ package dsttest_test
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -63,8 +64,7 @@ func TestFaultsInPhase(t *testing.T) {
 	fr := &freezer{}
 	o := dsttest.Options{Seeds: 10, Parallel: 1, FaultPhase: phase, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1,
 		Faults: fault.Mix{}.With(fr.fault(50 * time.Millisecond))}
-	acts := 0
-	rep := dsttest.Sweep(o, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, o, func(h *dsttest.Harness) {
 		fr.h, fr.acts, fr.undos = h, nil, nil
 		idle(h, "a", "b")
 		h.Always("nothing frozen after the fault phase", func() error {
@@ -76,7 +76,7 @@ func TestFaultsInPhase(t *testing.T) {
 			return nil
 		})
 		h.Final("acts and undos in the phase", func(*dst.World) error {
-			acts += len(fr.acts)
+			h.Note("acts", len(fr.acts))
 			for _, a := range fr.acts {
 				if a < 0 || a >= phase {
 					return fmt.Errorf("an act at %v, outside the fault phase [0, %v)", a, phase)
@@ -96,7 +96,7 @@ func TestFaultsInPhase(t *testing.T) {
 	if !rep.OK() {
 		t.Fatalf("%v", rep.Failed[0].Err)
 	}
-	if acts == 0 {
+	if dsttest.SumNotes[int](rep, "acts") == 0 {
 		t.Fatal("vacuous: the fault never acted")
 	}
 }
@@ -248,27 +248,30 @@ func TestHappensGated(t *testing.T) {
 	call := fault.PerCall("test.call", fault.Chance(1, 1), fault.OffShare(0))
 	prop := fault.Property("test.prop", fault.Chance(1, 1), fault.OffShare(0))
 	run := func(m fault.Mix) map[string]map[dsttest.Phase]int {
-		got := map[string]map[dsttest.Phase]int{}
-		note := func(what string, ph dsttest.Phase) {
-			if got[what] == nil {
-				got[what] = map[dsttest.Phase]int{}
-			}
-			got[what][ph]++
-		}
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 3, Parallel: 1, Faults: m, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1},
+		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 3, Parallel: 1, Faults: m, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
 				var env sim.Env
+				note := func(what string) { h.Note("seen", fmt.Sprintf("%s|%d", what, h.Phase())) }
 				h.Host("a", func(w *dst.World) {
 					for {
-						note(fmt.Sprintf("happens %v", env.Happens(call)), h.Phase())
+						note(fmt.Sprintf("happens %v", env.Happens(call)))
 						_, has := env.Has(prop, "")
-						note(fmt.Sprintf("has %v", has), h.Phase())
+						note(fmt.Sprintf("has %v", has))
 						w.Sleep(time.Millisecond)
 					}
 				}, dsttest.RootDisk(func(e sim.Env) device.Disk { env = e; return dsttest.DefaultDisk(e) }))
 			})
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)
+		}
+		got := map[string]map[dsttest.Phase]int{}
+		for _, n := range dsttest.NotesOf[string](rep, "seen") {
+			what, ph, _ := strings.Cut(n, "|")
+			k, _ := strconv.Atoi(ph)
+			if got[what] == nil {
+				got[what] = map[dsttest.Phase]int{}
+			}
+			got[what][dsttest.Phase(k)]++
 		}
 		return got
 	}
@@ -282,15 +285,15 @@ func TestHappensGated(t *testing.T) {
 	// On a NeverCrash machine: a fault that AvoidsSpared never happens,
 	// one that doesn't does.
 	spared := func(f fault.Fault) (yes, no int) { // the Mix's call, asked by its name
-		rep := dsttest.Sweep(dsttest.Options{Seeds: 2, Parallel: 1, Faults: fault.Mix{}.With(f), FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
+		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 2, Parallel: 1, Faults: fault.Mix{}.With(f), FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
 			func(h *dsttest.Harness) {
 				var env sim.Env
 				h.Host("a", func(w *dst.World) {
 					for {
 						if env.Happens(call) {
-							yes++
+							h.Note("yes", 1)
 						} else if h.Phase() == dsttest.Faulty {
-							no++
+							h.Note("no", 1)
 						}
 						w.Sleep(time.Millisecond)
 					}
@@ -299,7 +302,7 @@ func TestHappensGated(t *testing.T) {
 		if !rep.OK() {
 			t.Fatal(rep.Failed[0].Err)
 		}
-		return
+		return dsttest.SumNotes[int](rep, "yes"), dsttest.SumNotes[int](rep, "no")
 	}
 	if yes, no := spared(call.With(fault.AvoidsSpared())); yes > 0 || no == 0 {
 		t.Errorf("AvoidsSpared on a NeverCrash machine: happened %d times (asked %d)", yes, no)
@@ -307,9 +310,13 @@ func TestHappensGated(t *testing.T) {
 	if yes, _ := spared(call); yes == 0 {
 		t.Errorf("without AvoidsSpared, a NeverCrash machine's device never got the fault")
 	}
-	for name, m := range map[string]fault.Mix{"not enabled": {}, "off": fault.Mix{}.With(call.With(fault.OffShare(1)), prop.With(fault.OffShare(1)))} {
-		if got := run(m); got["happens true"] != nil || got["has true"] != nil || got["happens false"] == nil {
-			t.Errorf("%s: %v", name, got)
+	// In a fixed order: a worker reaches each sweep the way the test did.
+	for _, c := range []struct {
+		name string
+		m    fault.Mix
+	}{{"not enabled", fault.Mix{}}, {"off", fault.Mix{}.With(call.With(fault.OffShare(1)), prop.With(fault.OffShare(1)))}} {
+		if got := run(c.m); got["happens true"] != nil || got["has true"] != nil || got["happens false"] == nil {
+			t.Errorf("%s: %v", c.name, got)
 		}
 	}
 }

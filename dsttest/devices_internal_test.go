@@ -3,7 +3,6 @@ package dsttest
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -133,9 +132,8 @@ type vault struct{}
 // device (one of another name); or fault.Devices[T]("vault") picks one on
 // a host or service that is down.
 func TestDevicesAtRestByName(t *testing.T) {
-	var mu sync.Mutex
-	seen := map[string]int{}
-	note := func(k string) { mu.Lock(); seen[k]++; mu.Unlock() }
+	var run *Harness // the run's, set by its setup: a fault's action notes through it
+	note := func(k string) { run.Note("picked", k) }
 	pick := func(which string, ch fault.Chooser[fault.Device]) fault.Fault {
 		return fault.Scheduled("test."+which, fault.Every(50*time.Millisecond, 50*time.Millisecond), ch,
 			func(d fault.Device, _ *fault.Injection) fault.Undo {
@@ -150,7 +148,8 @@ func TestDevicesAtRestByName(t *testing.T) {
 	mix := fault.Enable("host.power-loss", "service.outage").With(
 		pick("rest", fault.DevicesAtRest[vault]("vault")),
 		pick("live", fault.Devices[vault]("vault")))
-	rep := Sweep(Options{Seeds: 30, Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) {
+	rep := Sweep(t, Options{Seeds: 30, Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *Harness) {
+		run = h
 		mk := Device("vault", func(sim.Env) vault { return vault{} })
 		other := Device("safe", func(sim.Env) vault { return vault{} })
 		h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) }, mk, other)
@@ -158,6 +157,10 @@ func TestDevicesAtRestByName(t *testing.T) {
 	})
 	if len(rep.Failed) > 0 {
 		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+	seen := map[string]int{}
+	for _, k := range NotesOf[string](rep, "picked") {
+		seen[k]++
 	}
 	for k := range seen {
 		if strings.Contains(k, "safe") || strings.HasPrefix(k, "live") && strings.HasSuffix(k, "down") {

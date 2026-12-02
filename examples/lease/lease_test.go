@@ -167,7 +167,7 @@ func TestPlantedBugs(t *testing.T) {
 			if name == "ClockFromReply" {
 				o.Seeds = 1000 // caught in about 1% of seeds: 300 miss it 5% of the time
 			}
-			rep := dsttest.Sweep(o, harness(c.bugs, c.drift))
+			rep := dsttest.Sweep(t, o, harness(c.bugs, c.drift))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)
 			}
@@ -192,22 +192,25 @@ func TestLeaseClockSteps(t *testing.T) {
 func TestWallClockLeaseNeedsSteps(t *testing.T) {
 	o := optsFor(realistic)
 	o.DeterminismChecks = -1
-	if rep := dsttest.Sweep(o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
+	if rep := dsttest.Sweep(t, o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
 		t.Fatalf("WallClockLease failed without clock steps: %v", rep.Failed[0].Err)
 	}
 }
 
 // The clock bugs need skew: with synchronized clocks they pass.
 func TestClockBugsNeedSkew(t *testing.T) {
-	for name, bugs := range map[string]lease.Bugs{
-		"NoDriftMargin":  {NoDriftMargin: true},
-		"AbsoluteExpiry": {AbsoluteExpiry: true},
-	} {
+	// In a fixed order: a sweep's worker finds its sweep by the order of
+	// the test's calls (see dsttest.Runner).
+	for _, c := range []struct {
+		name string
+		bugs lease.Bugs
+	}{{"NoDriftMargin", lease.Bugs{NoDriftMargin: true}}, {"AbsoluteExpiry", lease.Bugs{AbsoluteExpiry: true}}} {
+		name, bugs := c.name, c.bugs
 		o := optsFor(exaggerated)
 		o.DeterminismChecks = -1
 		o.Clock = dsttest.ClockOptions{Synchronized: true}
-		if rep := dsttest.Sweep(o, harness(bugs, exaggerated)); len(rep.Failed) > 0 {
-			t.Fatalf("%s failed with synchronized clocks: %v", name, rep.Failed[0].Err)
+		if rep := dsttest.Sweep(t, o, harness(bugs, exaggerated)); len(rep.Failed) > 0 {
+			t.Errorf("%s failed with synchronized clocks: %v", name, rep.Failed[0].Err)
 		}
 	}
 }

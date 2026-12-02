@@ -218,6 +218,41 @@ func TestNothingLeaks(t *testing.T) {
 	}
 }
 
+// Verifies: [leak-checks-exempt-halted]
+// Fails if a check counting Unparked sees the goroutines runs left parked
+// for good as a leak (it changes across runs that leave 5 each), or
+// misses a real one (a raw goroutine left blocked doesn't add one).
+func TestLeakChecksExemptHalted(t *testing.T) {
+	settle := func(want int) int { // the loops' watchdog goroutines exit on their own
+		deadline := time.Now().Add(2 * time.Second)
+		for sched.Unparked() != want && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		return sched.Unparked()
+	}
+	base := settle(sched.Unparked())
+	g0, _ := sched.Parked()
+	for seed := uint64(1); seed <= 5; seed++ {
+		simworld.Run(simworld.Options{Seed: seed}, func(w *dst.World) {
+			c := dst.MakeChan[int](w, 0)
+			for range 5 {
+				w.Go(func() { c.Recv() }) // parked for good at the end
+			}
+			w.Sleep(time.Millisecond)
+		})
+	}
+	if g1, _ := sched.Parked(); g1-g0 != 25 || settle(base) != base {
+		t.Fatalf("runs that left %d goroutines parked changed Unparked from %d to %d", g1-g0, base, sched.Unparked())
+	}
+	stop := make(chan struct{})
+	go func() { <-stop }() // a real leak
+	if got := settle(base + 1); got != base+1 {
+		t.Fatalf("a raw goroutine left blocked: Unparked %d, want %d", got, base+1)
+	}
+	close(stop)
+	settle(base)
+}
+
 // Verifies: [one-at-a-time]
 // Fails if: two simulated goroutines execute at the same moment.
 func TestOneAtATime(t *testing.T) {

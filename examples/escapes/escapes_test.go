@@ -79,10 +79,12 @@ func stalled(t *testing.T, rep dsttest.Report, what, site string) {
 // rate.(*Limiter).wait. Strict fails it; without Strict it is a warning
 // and the run passes.
 func TestPlantedRealRateLimiter(t *testing.T) {
-	stalled(t, dsttest.Sweep(opts(2, true), harness(escapes.Bugs{RealRateLimiter: true})), "select", "rate.(*Limiter)")
+	strict := dsttest.Sweep(t, opts(2, true), harness(escapes.Bugs{RealRateLimiter: true}))
 	o := opts(1, false)
 	o.FaultPhase = time.Second // a few queries, each waiting 500ms of real time
-	rep := dsttest.Sweep(o, harness(escapes.Bugs{RealRateLimiter: true}))
+	rep := dsttest.Sweep(t, o, harness(escapes.Bugs{RealRateLimiter: true}))
+	// Both sweeps first, then the checks (see dsttest.Runner).
+	stalled(t, strict, "select", "rate.(*Limiter)")
 	if !rep.OK() || len(rep.Escapes) == 0 || rep.Escapes[0].What != "select" {
 		var err error
 		if len(rep.Failed) > 0 {
@@ -94,13 +96,13 @@ func TestPlantedRealRateLimiter(t *testing.T) {
 
 // An AWS SDK-style retryer sleeping in real time between dials.
 func TestPlantedRealBackoff(t *testing.T) {
-	stalled(t, dsttest.Sweep(opts(2, true), harness(escapes.Bugs{RealBackoff: true})), "time.Sleep", "escapes.(*Client).dial")
+	stalled(t, dsttest.Sweep(t, opts(2, true), harness(escapes.Bugs{RealBackoff: true})), "time.Sleep", "escapes.(*Client).dial")
 }
 
 // A pgx-style cancel watcher: a raw goroutine calling ctx.Done() on a
 // simulated context fails the run, Strict or not.
 func TestPlantedCancelWatcher(t *testing.T) {
-	rep := dsttest.Sweep(opts(5, false), harness(escapes.Bugs{CancelWatcher: true}))
+	rep := dsttest.Sweep(t, opts(5, false), harness(escapes.Bugs{CancelWatcher: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never failed", rep.Runs)
 	}

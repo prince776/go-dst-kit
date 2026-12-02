@@ -31,7 +31,7 @@ func TestNilHooks(t *testing.T) {
 	}
 	opts := dsttest.Options{Seeds: 10, Faults: fault.Enable("host.power-loss", "host.lose", "disk.corrupt", "points.latency"),
 		FaultPhase: time.Second, RecoveryPhase: time.Second}
-	rep := dsttest.Sweep(opts, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
 		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
 		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
 		panicsNaming("Harness.Go", func() { h.Go(nil) })

@@ -43,6 +43,10 @@
 //     forgotten by the registry and counted by Parked, and a worker
 //     reclaims it (its process ends; a runner reads Parked to budget
 //     one).
+//   - [leak-checks-exempt-halted] Unparked, the process's goroutines but
+//     those Parked counts, is what a goroutine-leak check counts: runs
+//     that leave goroutines parked for good don't change it, and a real
+//     leak does.
 //   - [killed-runs-no-defers] A goroutine that doesn't return never runs
 //     its deferred functions, during the run or after Run and Shutdown
 //     return: one a crash, a kill or a power loss stops, and one still
@@ -110,6 +114,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"runtime/pprof"
 	"slices"
 	"strings"
@@ -2014,6 +2019,11 @@ var parkedGoroutines, parkedRuns atomic.Int64
 // sweeps seeds in a worker process reads these to decide when to replace
 // the worker.
 func Parked() (goroutines, runs int64) { return parkedGoroutines.Load(), parkedRuns.Load() }
+
+// Unparked is the process's goroutines but those runs left parked for
+// good (Parked): what a goroutine-leak check counts, so the goroutines
+// the kit halts by design aren't leaks ([leak-checks-exempt-halted]).
+func Unparked() int { return runtime.NumGoroutine() - int(parkedGoroutines.Load()) }
 
 type event struct {
 	at    time.Duration

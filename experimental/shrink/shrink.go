@@ -53,6 +53,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dsttest"
@@ -118,7 +119,8 @@ func (r Result) String() string {
 // the class's events keeps those turns. A class step 1 couldn't switch
 // off but whose events step 2 dropped is in the shrunk Faults yet injects
 // nothing: count the shrunk run's FaultEvents, not its classes.
-func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, budget int) Result {
+func Run(t testing.TB, opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, budget int) Result {
+	t.Helper()
 	if opts.FaultPhase == 0 {
 		opts.FaultPhase = defaultFaultPhase
 	}
@@ -126,13 +128,17 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		budget = 100
 	}
 	s := Result{Path: p, Faults: opts.Faults, FaultPhase: opts.FaultPhase}
-	run := func(p dsttest.Path, f fault.Mix, phase time.Duration) dsttest.Result {
-		o := opts
-		o.Faults, o.FaultPhase = f, phase
+	// The runs go through t's Runner (worker processes, see
+	// dsttest.Runner); what a try varies, the faults switched off and the
+	// fault phase, travels as a Variant.
+	runner := dsttest.NewRunner(t, opts, setup)
+	defer runner.Close()
+	var off []string // the faults switched off, as s.Faults has them off
+	run := func(p dsttest.Path, off []string, phase time.Duration) dsttest.Result {
 		s.Tries++
-		return dsttest.RunPath(p, o, setup, nil)
+		return runner.Run([]dsttest.Path{p}, dsttest.Variant{Off: off, FaultPhase: phase})[0]
 	}
-	s.From = run(p, s.Faults, s.FaultPhase)
+	s.From = run(p, off, s.FaultPhase)
 	s.Shrunk = s.From
 	if s.From.Err == nil {
 		return s
@@ -143,18 +149,19 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 	// smaller: fewer fault events, or as many in fewer steps (dropping an
 	// event the failure needs often lets a later one do its work, later
 	// in a longer run).
-	try := func(p dsttest.Path, f fault.Mix, phase time.Duration, smaller bool) bool {
+	try := func(p dsttest.Path, offs []string, phase time.Duration, smaller bool) bool {
 		if s.Tries >= budget {
 			return false
 		}
-		r := run(p, f, phase)
+		r := run(p, offs, phase)
 		if r.Err == nil || dsttest.Signature(r.Err) != sig || r.FaultEvents > s.Shrunk.FaultEvents {
 			return false
 		}
 		if smaller && !(r.FaultEvents < s.Shrunk.FaultEvents || r.FaultEvents == s.Shrunk.FaultEvents && r.Steps < s.Shrunk.Steps) {
 			return false
 		}
-		s.Path, s.Faults, s.FaultPhase, s.Shrunk = p, f, phase, r
+		s.Path, s.FaultPhase, s.Shrunk = p, phase, r
+		off, s.Faults = offs, opts.Faults.Off(offs...)
 		return true
 	}
 	for changed := true; changed && s.Tries < budget; {
@@ -162,7 +169,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		// (Faults and forks first: both renumber the fault events.)
 		// Faults, those on in the shrunk run, in its order.
 		for _, st := range s.Shrunk.Faults {
-			if st.On && try(s.Path, s.Faults.Off(st.Name), s.FaultPhase, false) {
+			if st.On && try(s.Path, append(slices.Clone(off), st.Name), s.FaultPhase, false) {
 				changed = true
 			}
 		}
@@ -172,7 +179,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 			if len(q.Forks) == 0 {
 				q.Forks = nil
 			}
-			if try(q, s.Faults, s.FaultPhase, false) {
+			if try(q, off, s.FaultPhase, false) {
 				changed = true
 			}
 		}
@@ -191,7 +198,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 				ns = append(ns, e.N)
 			}
 		}
-		try(dropping(s.Path, ns), s.Faults, s.FaultPhase, true)
+		try(dropping(s.Path, ns), off, s.FaultPhase, true)
 	}
 	// Single fault events, ddmin: drop each of n chunks of the events left;
 	// on a success start over with one chunk fewer, else split finer.
@@ -207,7 +214,7 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 		size := (len(ev) + n - 1) / n
 		cut := false
 		for i := 0; i < len(ev) && s.Tries < budget; i += size {
-			if try(dropping(s.Path, ev[i:min(i+size, len(ev))]), s.Faults, s.FaultPhase, true) {
+			if try(dropping(s.Path, ev[i:min(i+size, len(ev))]), off, s.FaultPhase, true) {
 				ev, n, cut = left(), max(n-1, 2), true
 				break
 			}
@@ -222,10 +229,10 @@ func Run(opts dsttest.Options, setup func(h *dsttest.Harness), p dsttest.Path, b
 	// The fault phase: just past the last fault event left, then halved.
 	if k := len(s.Shrunk.FaultLog); k > 0 {
 		if end := s.Shrunk.FaultLog[k-1].At.Truncate(time.Millisecond) + 2*time.Millisecond; end < s.FaultPhase {
-			try(s.Path, s.Faults, end, false)
+			try(s.Path, off, end, false)
 		}
 	}
-	for s.FaultPhase > time.Millisecond && try(s.Path, s.Faults, s.FaultPhase/2, false) {
+	for s.FaultPhase > time.Millisecond && try(s.Path, off, s.FaultPhase/2, false) {
 	}
 	return s
 }

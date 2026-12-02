@@ -106,6 +106,14 @@ library.
 | `dsthttp`, `dstgrpc` | API-equivalent | the real `net/http` and gRPC, over the World's network |
 | Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
 
+## Platforms
+
+Sweeps run their seeds in worker processes on Linux, macOS and the other
+Unixes. On Windows (where a child process can't be handed extra pipes)
+they run in the test's own process: the results are the same, but a seed
+that ends the process ends the test, and the goroutines runs leave
+parked accumulate until it ends.
+
 ## Go releases
 
 The current and the previous stable Go release, with Go 1.25 as the

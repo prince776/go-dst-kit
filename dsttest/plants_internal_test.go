@@ -7,8 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // Verifies: [plants-caught-by-their-checks]
@@ -54,7 +52,7 @@ func TestPlantProblems(t *testing.T) {
 		{"unregistered check", Plant{Bug: "skip-prev", Checks: []string{"logs mtach"}}, failed(inv("logs mtach")), []int64{1}, `names check "logs mtach", which the setup doesn't register`},
 		{"stuck names the liveness check", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(&StuckError{Stuck: []string{"client: blocked"}}), []int64{1}, ""},
 		{"slow names it too", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(fmt.Errorf("seed 2: %w", &StuckError{Slow: []string{"client"}})), []int64{1}, ""},
-		{"a deadlock names it", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(&sched.DeadlockError{}), []int64{1}, ""},
+		{"a deadlock names it", Plant{Bug: "skip-prev", Checks: []string{WorkloadFinishes}}, failed(&DeadlockError{Message: "deadlock"}), []int64{1}, ""},
 		{"a stall isn't another check", p, failed(&StuckError{Stuck: []string{"x"}}), reached, `seed 1 failed, but not by`},
 		{"known base bug, another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{2: "F8"}}, failed(inv("logs match"), inv("C1")), reached, ""},
 		{"only known base bugs failed", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("C1")), reached, `no seed of 10 failed by its own checks`},

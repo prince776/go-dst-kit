@@ -1,0 +1,309 @@
+package dsttest
+
+import (
+	"bytes"
+	"encoding/gob"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/prince776/go-dst-kit/internal/sched"
+)
+
+// The records a run's request and result travel in, between the
+// coordinator and whoever runs it (a worker process, or this one: both go
+// through them, so a Result never depends on where it ran).
+
+// want is what a request asks for besides the Result.
+type want int
+
+const (
+	wantResult want = iota
+	wantSteps       // the step log too (pinpoint)
+	wantBundle      // a bundle, written to the request's directory
+)
+
+// Variant changes a run's options for one request: the faults switched
+// off (fault.Mix.Off) and, if not 0, the fault phase. What a shrinker
+// varies; a worker applies it to its own copy of the options (options
+// hold functions, so they don't travel).
+type Variant struct {
+	Off        []string
+	FaultPhase time.Duration
+}
+
+func (v Variant) apply(o Options) Options {
+	if len(v.Off) > 0 {
+		o.Faults = o.Faults.Off(v.Off...)
+	}
+	if v.FaultPhase != 0 {
+		o.FaultPhase = v.FaultPhase
+	}
+	return o
+}
+
+type request struct {
+	Path      string // Path.String
+	Want      want
+	BundleDir string // wantBundle: where
+	Test      string // wantBundle: the test's name, for the bundle
+	// Fingerprint is the run being bundled's: a rerun that doesn't
+	// reproduce it writes no bundle.
+	Fingerprint uint64
+	Variant     Variant
+	Pairs       bool // record interleaving pairs (exploring)
+}
+
+type resultRecord struct {
+	R      Result // its Err, Notes and FirstProgress nil: they travel below
+	Error  *errRecord
+	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
+	Prog   []progressRecord   // R.FirstProgress (a map JSON can't key)
+	Checks []string           // the Always and Final checks the harness registered
+	Steps  []sched.StepRecord // wantSteps
+	Sites  map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
+	Bundle string             // wantBundle: why there is none ("" when written)
+}
+
+// errRecord is an error: the kit's own types by their fields, any other
+// by its text. Text is the error's whole text; when the kit's error was
+// wrapped, it is the wrapper's.
+type errRecord struct {
+	Type  string // "" for an error of the program's own
+	Text  string
+	Name  string   // InvariantError, FinalError
+	Inner string   // their Err
+	Stuck []string // StuckError
+	Slow  []string
+	Msg   string // EscapeError, DeadlockError
+	Stack string // EscapeError, PanicError
+	Task  string // PanicError
+	Value string // PanicError: the value, printed
+	Warn  Warning
+	How   string // EndedError
+	Out   string
+	Seed  uint64
+}
+
+func encodeErr(err error) *errRecord {
+	if err == nil {
+		return nil
+	}
+	r := &errRecord{Text: err.Error()}
+	var (
+		inv   *InvariantError
+		fin   *FinalError
+		stuck *StuckError
+		esc   *EscapeError
+		stall *StallError
+		dl    *DeadlockError
+		pe    *PanicError
+		end   *EndedError
+		mis   *MisuseError
+		lim   *LimitError
+	)
+	switch {
+	case errors.As(err, &inv):
+		r.Type, r.Name, r.Inner = "invariant", inv.Name, errString(inv.Err)
+	case errors.As(err, &fin):
+		r.Type, r.Name, r.Inner = "final", fin.Name, errString(fin.Err)
+	case errors.As(err, &stuck):
+		r.Type, r.Stuck, r.Slow = "stuck", stuck.Stuck, stuck.Slow
+	case errors.As(err, &esc):
+		r.Type, r.Msg, r.Stack = "escape", esc.Message, esc.Stack
+	case errors.As(err, &stall):
+		r.Type, r.Warn = "stall", stall.Warning
+	case errors.As(err, &dl):
+		r.Type, r.Msg = "deadlock", dl.Message
+	case errors.As(err, &pe):
+		r.Type, r.Task, r.Value, r.Stack = "panic", pe.Task, fmt.Sprint(pe.Value), pe.Stack
+	case errors.As(err, &end):
+		r.Type, r.Seed, r.How, r.Out = "ended", end.Seed, end.How, end.Output
+	case errors.As(err, &mis):
+		r.Type, r.Msg, r.Stack = "misuse", mis.Message, mis.Stack
+	case errors.As(err, &lim):
+		r.Type, r.Msg = "limit", lim.Message
+	}
+	return r
+}
+
+func (r *errRecord) decode() error {
+	if r == nil {
+		return nil
+	}
+	var kit error
+	switch r.Type {
+	case "invariant":
+		kit = &InvariantError{Name: r.Name, Err: textError(r.Inner)}
+	case "final":
+		kit = &FinalError{Name: r.Name, Err: textError(r.Inner)}
+	case "stuck":
+		kit = &StuckError{Stuck: r.Stuck, Slow: r.Slow}
+	case "escape":
+		kit = &EscapeError{Message: r.Msg, Stack: r.Stack}
+	case "stall":
+		kit = &StallError{Warning: r.Warn}
+	case "deadlock":
+		kit = &DeadlockError{Message: r.Msg}
+	case "panic":
+		kit = &PanicError{Task: r.Task, Value: r.Value, Stack: r.Stack}
+	case "ended":
+		kit = &EndedError{Seed: r.Seed, How: r.How, Output: r.Out}
+	case "misuse":
+		kit = &MisuseError{Message: r.Msg, Stack: r.Stack}
+	case "limit":
+		kit = &LimitError{Message: r.Msg}
+	default:
+		return textError(r.Text)
+	}
+	if kit.Error() == r.Text {
+		return kit
+	}
+	return &wrapped{text: r.Text, err: kit}
+}
+
+// textError is an error that crossed a process: its text (and so its
+// Signature) is kept, its type isn't.
+type textError string
+
+func (e textError) Error() string { return string(e) }
+
+// wrapped is a kit error that was wrapped in the program's: the
+// wrapper's text, and the kit's error for errors.As.
+type wrapped struct {
+	text string
+	err  error
+}
+
+func (w *wrapped) Error() string { return w.text }
+func (w *wrapped) Unwrap() error { return w.err }
+
+// The records are JSON (encoding/json keeps what it learns of a type for
+// the process; a gob stream per record would learn every type again),
+// but for a note's value, which is gob, so its type crosses too.
+
+type noteRecord struct {
+	Key   string
+	Value []byte // gob of a noteBox
+}
+
+type progressRecord struct {
+	Level ProgressLevel
+	Step  uint64
+}
+
+func encodeRequest(q request) []byte {
+	b, err := json.Marshal(q)
+	if err != nil {
+		panic("dsttest: encoding a request: " + err.Error())
+	}
+	return b
+}
+
+func decodeRequest(body []byte) (request, error) {
+	var q request
+	err := json.Unmarshal(body, &q)
+	return q, err
+}
+
+func encodeResult(rr resultRecord) []byte {
+	rr.Error = encodeErr(rr.R.Err)
+	rr.R.Err = nil
+	for _, n := range rr.R.Notes {
+		var b bytes.Buffer
+		if err := gob.NewEncoder(&b).Encode(&noteBox{V: n.Value}); err != nil {
+			panic("dsttest: encoding a note: " + err.Error()) // Note checked it
+		}
+		rr.Notes = append(rr.Notes, noteRecord{n.Key, b.Bytes()})
+	}
+	rr.R.Notes = nil
+	for l, step := range rr.R.FirstProgress {
+		rr.Prog = append(rr.Prog, progressRecord{l, step})
+	}
+	rr.R.FirstProgress = nil
+	b, err := json.Marshal(rr)
+	if err != nil {
+		panic("dsttest: encoding a result: " + err.Error())
+	}
+	return b
+}
+
+func decodeResult(body []byte) (resultRecord, error) {
+	var rr resultRecord
+	if err := json.Unmarshal(body, &rr); err != nil {
+		return rr, err
+	}
+	rr.R.Err = rr.Error.decode()
+	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
+	for _, n := range rr.Notes {
+		var box noteBox
+		if err := gob.NewDecoder(bytes.NewReader(n.Value)).Decode(&box); err != nil {
+			return rr, fmt.Errorf("a note %q: %v", n.Key, err)
+		}
+		rr.R.Notes = append(rr.R.Notes, Note{Key: n.Key, Value: box.V})
+	}
+	if rr.Prog != nil {
+		rr.R.FirstProgress = map[ProgressLevel]uint64{}
+		for _, p := range rr.Prog {
+			rr.R.FirstProgress[p.Level] = p.Step
+		}
+	}
+	return rr, nil
+}
+
+// DeadlockError fails a run whose goroutines are all blocked on the World
+// with nothing left to wake them.
+type DeadlockError struct{ Message string }
+
+func (e *DeadlockError) Error() string { return e.Message }
+
+// PanicError fails a run whose goroutine panicked (and the panic didn't
+// kill its process: OnPanic). Value is the panic's value, printed, once
+// the Result has crossed from where it ran.
+type PanicError struct {
+	Task  string
+	Value any
+	Stack string
+}
+
+func (e *PanicError) Error() string {
+	return fmt.Sprintf("goroutine %s panicked: %v\n%s", e.Task, e.Value, e.Stack)
+}
+
+// MisuseError fails a run that used the World wrongly: a World operation
+// from a goroutine the World didn't start (a raw go statement, the test's
+// own goroutine), or from a crash hook that may only release state.
+// Stack is where.
+type MisuseError struct {
+	Message string
+	Stack   string
+}
+
+func (e *MisuseError) Error() string { return e.Message + "\n" + e.Stack }
+
+// LimitError fails a run past its limits (Options.MaxSteps, or the
+// simulated time's): it didn't finish.
+type LimitError struct{ Message string }
+
+func (e *LimitError) Error() string { return e.Message }
+
+// EndedError fails a seed whose run ended the worker process it ran in:
+// os.Exit (os.Exit(0) too), log.Fatal, or a fatal runtime error (stack
+// overflow, out of memory, concurrent map writes, a signal). How is the
+// process's end, Output what it printed from the run's start (the last
+// 64 KiB).
+type EndedError struct {
+	Seed   uint64
+	How    string
+	Output string
+}
+
+func (e *EndedError) Error() string {
+	out := strings.TrimRight(e.Output, "\n")
+	if out == "" {
+		out = "(it printed nothing)"
+	}
+	return fmt.Sprintf("seed %d ended the process (%s): os.Exit, log.Fatal or a fatal runtime error; what it printed:\n%s", e.Seed, e.How, out)
+}

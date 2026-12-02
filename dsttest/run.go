@@ -1,15 +1,10 @@
 package dsttest
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -26,9 +21,6 @@ import (
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
-
-// childEnv marks a test binary run by the cross-process replay check.
-const childEnv = "DSTTEST_REPLAY_CHILD"
 
 var (
 	firstOnce sync.Once
@@ -90,16 +82,29 @@ type StallError struct{ Warning Warning }
 
 func (e *StallError) Error() string { return e.Warning.String() + "\n" + e.Warning.Stack }
 
-// ownErrors converts the scheduler's escape errors to dsttest's, so a test
-// matches them (errors.As) by the types it can name.
+// ownErrors converts the scheduler's errors (escapes, stalls, deadlocks,
+// panics) to dsttest's, so a test matches them (errors.As) by the types it
+// can name, and they cross from a worker as themselves.
 func ownErrors(err error) error {
 	var esc *sched.EscapeError
 	var st *sched.StallError
+	var dl *sched.DeadlockError
+	var pe *sched.PanicError
+	var mis *sched.MisuseError
+	var lim *sched.LimitError
 	switch {
 	case errors.As(err, &esc) && err == error(esc):
 		return &EscapeError{Message: strings.TrimSuffix(strings.TrimSuffix(esc.Error(), esc.Stack), "\n"), Stack: esc.Stack}
 	case errors.As(err, &st) && err == error(st):
 		return &StallError{Warning: Warning(st.Warning)}
+	case errors.As(err, &dl) && err == error(dl):
+		return &DeadlockError{Message: dl.Error()}
+	case errors.As(err, &pe) && err == error(pe):
+		return &PanicError{Task: pe.Task, Value: pe.Value, Stack: pe.Stack}
+	case errors.As(err, &mis) && err == error(mis):
+		return &MisuseError{Message: strings.TrimSuffix(strings.TrimSuffix(mis.Error(), mis.Stack), "\n"), Stack: mis.Stack}
+	case errors.As(err, &lim) && err == error(lim):
+		return &LimitError{Message: lim.Error()}
 	}
 	return err
 }
@@ -150,7 +155,7 @@ type Result struct {
 	// FirstProgress is the step at which each progress quantity's
 	// high-water mark (Harness.Progress) first reached each level;
 	// ProgressMax is each quantity's highest value.
-	FirstProgress map[ProgressLevel]uint64
+	FirstProgress map[ProgressLevel]uint64 `json:"-"`
 	// Via is, for a run Explore forked, the feature it was forked to go on
 	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
 	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
@@ -169,7 +174,16 @@ type Result struct {
 	// NilWorlds are the sites where a nil World fell back to the
 	// machine's (dst.Or), and how often (Seeds is 1), sorted by site.
 	NilWorlds []NilWorld
-	stepLog   []sched.StepRecord // every step, when recorded (pinpoint)
+	// Notes are the observations the run recorded (Harness.Note), in order.
+	Notes []Note
+	// Kind is the failure's kind, for the kit's own errors: "always",
+	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
+	// "misuse", "limit", "ended" (the run ended its process); "fail" for
+	// any other error, "" for a pass.
+	Kind    string
+	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
+	checks  []string           // the Always and Final checks the harness registered
+	sites   map[uint64]string  // the names of stepLog's sites, from the process it ran in
 }
 
 // FaultEvent is one fault the injector injected: its number N (as
@@ -181,15 +195,27 @@ type FaultEvent struct {
 	At    time.Duration
 }
 
-// RunSeed runs one seed and returns its result. logf, if set, receives the
-// event log.
+// RunSeed runs one seed, in this process, and returns its result. logf,
+// if set, receives the event log.
+//
+// A run leaves the goroutines that didn't return parked for good, in the
+// process it ran in: a test running many seeds runs them with Sweep, or a
+// Runner, whose worker processes are replaced as those pile up.
 func RunSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
-	return runSeed(seed, opts, setup, logf)
+	return RunPath(Path{Seed: seed}, opts, setup, logf)
 }
 
-// RunPath runs one path (a seed, with forks) and returns its result.
+// RunPath runs one path (a seed, with forks), in this process, and
+// returns its result: as a Runner's worker would (its Err through the
+// same encoding: the kit's error types kept, the program's as text). See
+// RunSeed.
 func RunPath(p Path, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
-	return runPath(p, opts, setup, logf)
+	res := runPath(p, opts, setup, logf)
+	rr, err := decodeResult(encodeResult(resultRecord{R: res, Checks: res.checks, Steps: res.stepLog}))
+	if err != nil {
+		panic("dsttest: a result's encoding: " + err.Error())
+	}
+	return rr.R
 }
 
 func runSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
@@ -416,72 +442,47 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.done(h)
 	}
-	return Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
+	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
 		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
 		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	if res.Err != nil {
+		res.Kind = failureOf(res.Err).Kind
+	}
+	res.Notes = h.notes
+	for _, a := range h.always {
+		res.checks = append(res.checks, a.name)
+	}
+	for _, f := range h.final {
+		res.checks = append(res.checks, f.name)
+	}
+	return res
 }
 
-// Sweep runs the seeds and returns the report.
-func Sweep(opts Options, setup func(h *Harness)) Report {
-	opts.defaults()
+// Sweep runs the seeds of test t and returns the report (see Runner for
+// where they run).
+func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
+	t.Helper()
+	r := NewRunner(t, opts, setup)
+	defer r.Close()
+	return r.sweep()
+}
+
+func (r *Runner) sweep() Report {
+	if r.skip {
+		return Report{}
+	}
+	opts := r.opts
 	start := time.Now()
 	paths := make([]Path, opts.Seeds)
 	for i := range paths {
 		paths[i] = Path{Seed: opts.FirstSeed + uint64(i)}
 	}
-	results, divs := runAll(paths, opts, setup, opts.DeterminismChecks)
+	results, divs := r.runAll(paths, opts.DeterminismChecks, false)
 	rep := aggregate(opts, results, divs)
 	rep.Wall = time.Since(start)
 	return rep
-}
-
-// runAll runs paths in parallel (opts.Parallel at once); the first checks
-// of them, and every failing one, run twice to check determinism. Without
-// KeepGoing it stops starting runs after a failure: those not run have a
-// zero Seed.
-func runAll(paths []Path, opts Options, setup func(h *Harness), checks int) ([]Result, []*Divergence) {
-	results := make([]Result, len(paths))
-	divs := make([]*Divergence, len(paths))
-	var mu sync.Mutex
-	stop := false
-	next := 0
-	var wg sync.WaitGroup
-	for range opts.Parallel {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				mu.Lock()
-				if next >= len(paths) || stop {
-					mu.Unlock()
-					return
-				}
-				i := next
-				next++
-				mu.Unlock()
-				checked := i < checks
-				t0 := time.Now()
-				r := runPath(paths[i], opts, setup, nil)
-				r.Wall = time.Since(t0)
-				if r.Err != nil || checked {
-					if d := compare(r, runPath(paths[i], opts, setup, nil)); d != nil {
-						d.At = pinpoint(paths[i], opts, setup, 4)
-						divs[i] = d
-					}
-				}
-				results[i] = r
-				if r.Err != nil && !opts.KeepGoing {
-					mu.Lock()
-					stop = true
-					mu.Unlock()
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	return results, divs
 }
 
 var (
@@ -490,64 +491,13 @@ var (
 )
 
 // runCall numbers the calls of Run within one execution of a test (a
-// rerun with -count, or the child of the replay check, starts again at 0).
+// rerun with -count starts again at 0), for -dst.json's records.
 func runCall(test testing.TB) int {
 	runCallsMu.Lock()
 	defer runCallsMu.Unlock()
 	n := runCalls[test]
 	runCalls[test] = n + 1
 	return n
-}
-
-// replayInChild runs seed r again in a new process of the test binary and
-// checks it plays the same: a seed that replays in one process but not in
-// another depends on something outside the World (keys or maps made per
-// process, the environment, files), so a reported seed may not reproduce.
-func replayInChild(test string, call int, r Result) error {
-	dir, err := os.MkdirTemp("", "dsttest-replay-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	out := filepath.Join(dir, "seed.jsonl")
-	parts := strings.Split(test, "/")
-	for i, p := range parts {
-		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
-	}
-	cmd := exec.Command(os.Args[0], "-test.run="+strings.Join(parts, "/"), "-test.count=1",
-		"-dst.path="+r.Path.String(), "-dst.json="+out)
-	cmd.Env = append(os.Environ(), childEnv+"=1")
-	var log bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &log, &log
-	runErr := cmd.Run() // fails when the seed fails: the record says how
-	data, err := os.ReadFile(out)
-	if err != nil && runErr == nil && strings.Contains(log.String(), "no tests to run") {
-		return nil // Run under a testing.TB that isn't a test of this binary: nothing to rerun
-	}
-	if err != nil {
-		return fmt.Errorf("replaying seed %d in a new process: no record (%v):\n%s", r.Seed, runErr, tail(log.String(), 2000))
-	}
-	want := fmt.Sprintf("%016x", r.Fingerprint)
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		var rec seedRecord
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.Call != call || rec.Seed != r.Seed {
-			continue
-		}
-		if rec.Trace != want || rec.Failed != (r.Err != nil) {
-			return fmt.Errorf("seed %d plays differently in a new process (trace %s, failed %v; here %s, failed %v): "+
-				"the run depends on something outside the World made per process, such as keys or maps built at init, "+
-				"the environment or files; a reported seed may not reproduce", r.Seed, rec.Trace, rec.Failed, want, r.Err != nil)
-		}
-		return nil
-	}
-	return fmt.Errorf("replaying seed %d in a new process: its record is missing", r.Seed)
-}
-
-func tail(s string, n int) string {
-	if len(s) > n {
-		return s[len(s)-n:]
-	}
-	return s
 }
 
 // Run sweeps seeds as a test, failing t for failing seeds, nondeterminism
@@ -569,7 +519,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		}
 		opts.breakAt = *flagBreakAt
 		r := RunPath(path, opts, setup, logf)
-		if os.Getenv(childEnv) != "" && *flagJSON != "" {
+		if *flagJSON != "" {
 			if err := writeJSON(*flagJSON, t.Name(), runCall(t), Report{FirstSeed: r.Seed, Results: []Result{r}}); err != nil {
 				t.Errorf("dsttest: -dst.json: %v", err)
 			}
@@ -589,25 +539,18 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if *flagBreakAt != 0 {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
+	run := NewRunner(t, opts, setup)
+	if run.skip {
+		return Report{} // a worker's earlier call: see Runner
+	}
+	defer run.Close()
 	call := runCall(t)
-	if *flagCorpus && os.Getenv(childEnv) == "" {
-		replayCorpus(t, t.Name(), opts, setup, *flagSave)
+	if *flagCorpus {
+		replayCorpus(t, t.Name(), run, *flagSave)
 	}
-	var rep Report
-	rep = sweepOrExplore(opts, setup)
+	rep := run.sweepOrExplore()
 	if *flagSave {
-		saveFailures(t, t.Name(), opts, rep)
-	}
-	if opts.DeterminismChecks >= 0 && *flagXProcess && os.Getenv(childEnv) == "" && len(rep.Results) > 0 {
-		check := []Result{rep.Results[0]}
-		if len(rep.Failed) > 0 && rep.Failed[0].Seed != check[0].Seed {
-			check = append(check, rep.Failed[0])
-		}
-		for _, r := range check {
-			if err := replayInChild(t.Name(), call, r); err != nil {
-				t.Errorf("dsttest: %v", err)
-			}
-		}
+		saveFailures(t, t.Name(), run.opts, rep)
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep); err != nil {
@@ -637,8 +580,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 			break
 		}
 		where := ""
-		if i == 0 && os.Getenv(childEnv) == "" { // the first failing seed's bundle ([bundle-replays])
-			switch dir, err := writeBundle(t.Name(), opts, setup, r); {
+		if i == 0 { // the first failing seed's bundle ([bundle-replays])
+			switch dir, err := run.bundle(r); {
 			case err != nil:
 				where = "\nbundle: none: " + err.Error()
 			case dir != "":
@@ -659,7 +602,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 // IsDeadlock reports whether err is a deadlock report: every goroutine
 // blocked, or workload goroutines stuck for good (not merely slow).
 func IsDeadlock(err error) bool {
-	var d *sched.DeadlockError
+	var d *DeadlockError
 	var s *StuckError
 	return errors.As(err, &d) || (errors.As(err, &s) && len(s.Stuck) > 0)
 }

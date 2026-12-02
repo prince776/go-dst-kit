@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"runtime"
 	"testing"
 	"time"
@@ -106,6 +107,11 @@ type Options struct {
 	onBreak func()
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
+	// inProcess makes a Runner run in this process (the kit's tests of
+	// other things that chain sweeps: see Runner).
+	inProcess bool
+	// budget replaces the workers' budget (tests only).
+	budget *execution.Budget
 	// Corpus is the directory of saved failing paths, replayed by Run
 	// before it sweeps (default testdata/dst, one directory per test).
 	Corpus string

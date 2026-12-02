@@ -35,7 +35,8 @@
 //
 // Flags: -dst.seed=N (one seed), -dst.seeds=N, -dst.first=N|random (where
 // the sweep starts; nightly runs use random), -dst.v (event log),
-// -dst.parallel=N.
+// -dst.parallel=N (worker processes; see Runner), -dst.budget,
+// -dst.inprocess.
 //
 // Verified:
 //   - [host-and-process] A host's processes (Harness.Process) share its
@@ -110,7 +111,9 @@
 //   - [failures-replay] A failing seed fails again, identically, when
 //     replayed.
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the
-//     seed is reported as nondeterministic, with the step where runs
+//     seed (or that depends on something made per process: the check's
+//     rerun runs in another process) is reported as nondeterministic,
+//     with the step where runs
 //     diverge: to the nearest checkpoint, and, when reruns that record
 //     every step differ (Divergence.At), to the first step at which the
 //     decisions, the code that ran, the random draws or the time differ
@@ -211,6 +214,28 @@
 //     step, holds the failure as its last event, every logged line with
 //     its step, host and process, an event for every fault event of the
 //     timeline, and every process's goroutines.
+//   - [exec-same] A path's Result is the same, in every field but those
+//     measuring real time (Wall, Warnings), run in the test's process or
+//     in worker processes, one or several at once; a Result crosses
+//     processes whole, the kit's errors as their own types.
+//   - [process-end-is-one-seed] A seed whose run ends its worker process
+//     (os.Exit, os.Exit(0) too, log.Fatal, a fatal runtime error, a
+//     signal) is one failed seed, "seed N ended the process", with what
+//     it printed and its replay line; the sweep goes on.
+//   - [worker-recycle] A worker whose runs left its budget of goroutines
+//     parked for good, or of heap, or of runs, is replaced.
+//   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,
+//     an exploration, a determinism rerun, a bundle's rerun or a corpus
+//     replay runs in the test's own process.
+//   - [notes-cross-processes] A run's notes (Harness.Note) reach the test
+//     whole, in seed order and each run's in order, the same from worker
+//     processes as in the test's own; a value that can't cross processes
+//     fails its run, saying so.
+//   - [worker-same-call] A worker that reached a Runner with other options
+//     than the test's (the test took another path in a new process) is
+//     refused: the sweep fails, saying so, rather than the worker
+//     answering for it.
+//   - [path-roundtrip] A path parses back from its string as itself.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
 //     takes the baton, before running any of the step; the run is
@@ -399,16 +424,17 @@ import (
 )
 
 var (
-	flagSeed     = flag.Uint64("dst.seed", 0, "run only this seed")
-	flagPath     = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
-	flagSeeds    = flag.Int("dst.seeds", 0, "number of seeds to sweep (overrides Options.Seeds)")
-	flagFirst    = flag.String("dst.first", "", `first seed of the sweep: a number, or "random" for a fresh one (printed)`)
-	flagVerbose  = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
-	flagParallel = flag.Int("dst.parallel", 0, "seeds run at once (default GOMAXPROCS)")
-	flagStrict   = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
-	flagKeep     = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
-	flagJSON     = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
-	flagBundle   = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
-	flagBreakAt  = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
-	flagXProcess = flag.Bool("dst.xprocess", true, "rerun a seed in a new process of the test binary and check it replays the same")
+	flagSeed      = flag.Uint64("dst.seed", 0, "run only this seed")
+	flagPath      = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
+	flagSeeds     = flag.Int("dst.seeds", 0, "number of seeds to sweep (overrides Options.Seeds)")
+	flagFirst     = flag.String("dst.first", "", `first seed of the sweep: a number, or "random" for a fresh one (printed)`)
+	flagVerbose   = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
+	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS)")
+	flagStrict    = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
+	flagKeep      = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
+	flagJSON      = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
+	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
+	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagInProcess = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
+	flagBudget    = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000,heap:1g`)
 )

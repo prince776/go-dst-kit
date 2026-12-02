@@ -24,7 +24,7 @@ func TestWorkloadNeverSeesSetup(t *testing.T) {
 		defer mu.Unlock()
 		bad = append(bad, fmt.Sprintf(format, args...))
 	}
-	rep := dsttest.Sweep(dsttest.Options{Seeds: 60, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 60, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		setupDone := false
 		loop := func(name string) func(w *dst.World) {
 			return func(w *dst.World) {
