@@ -67,7 +67,7 @@ func (c *Chan[T]) String() string { return fmt.Sprintf("chan#%d", c.id) }
 
 // Len and Cap are len(c) and cap(c).
 func (c *Chan[T]) Len() int {
-	if !c.s.Owns() { // a foreign goroutine ([foreign-reads-fail])
+	if !c.s.Reads() { // a foreign goroutine ([foreign-reads-fail])
 		return 0
 	}
 	return len(c.buf)

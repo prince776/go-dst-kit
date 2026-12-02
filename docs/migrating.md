@@ -273,7 +273,9 @@ dst.Select2(w,
   collector decides (and other parallel seeds' allocations move that):
   they can't be simulated, and nor can when a `weak` pointer goes nil.
   dstlint reports them in a `//dst:simulated` package. Keep them out of anything
-  a run's outcome depends on. A finalizer that asserts an object was
+  a run's outcome depends on: one that uses the World, even only to read
+  it (`w.Now`, `w.Rand`, a channel's `Len`), fails the run as a misuse.
+  A finalizer that asserts an object was
   closed (and exits the process if not) misfires in simulation, where a
   crash abandons a machine's objects open: don't register it for objects
   made in a simulated World (`dst.Simulated(w)` at construction), and check
