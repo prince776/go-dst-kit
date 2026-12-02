@@ -1,19 +1,14 @@
 # Using with coding agents
 
-A coding agent can adopt the kit, write simulation tests and debug failing
-seeds the way you would. It needs three things, and the kit ships all
-three:
-
-- skills that tell it how;
-- docs it can read whole;
-- output it can parse.
+A coding agent can adopt the kit, write simulation tests and debug
+failing seeds as you would. The kit gives it skills, docs it can read
+whole, and output it can parse.
 
 ## Skills
 
-A skill is a short procedure an agent loads when the task matches it.
-Each one names the kit's identifiers, commands and site pages, and a check
-in CI makes sure every one of those exists and that every complete code
-block in a skill compiles.
+A skill is a short procedure an agent loads when the task matches. CI
+checks that every identifier, command and page a skill names exists, and
+that every complete code block in it compiles.
 
 | Skill | For |
 |---|---|
@@ -32,18 +27,17 @@ claude plugin install go-dst-kit@go-dst-kit
 ```
 
 They load as `/go-dst-kit:debug-failure` and so on, and update with the
-repository. To pin them to the kit version your module uses, copy them
-into the project instead:
+repository. To pin them to your module's kit version, copy them into the
+project:
 
 ```sh
 mkdir -p .claude/skills
 cp -r "$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)"/skills/* .claude/skills/
 ```
 
-Each skill is a `SKILL.md` file with `name` and `description` front
-matter. Agents that read that format can use the same files.
-
-For an agent that reads `AGENTS.md` instead, add this to yours:
+Each skill is a `SKILL.md` with `name` and `description` front matter,
+so other agents that read that format can use them. For an agent that
+reads `AGENTS.md`, add this to yours:
 
 ```md
 ## Simulation tests (go-dst-kit)
@@ -55,22 +49,22 @@ For an agent that reads `AGENTS.md` instead, add this to yours:
 
 ## Docs an agent can read whole
 
-The site follows the [llms.txt](https://llmstxt.org) convention.
-[`/llms.txt`](/llms.txt) is an index of every page with a line on each,
-and [`/llms-full.txt`](/llms-full.txt) is every page in reading order,
-followed by `go doc -all` of each public package. Both have their code
-samples in place. Every page also has a Markdown copy at its own path
-with `.md` added, such as `/guides/fakes.md`.
+The site follows the [llms.txt](https://llmstxt.org) convention:
+[`/llms.txt`](/llms.txt) indexes every page in a line each, and
+[`/llms-full.txt`](/llms-full.txt) is every page in reading order, code
+samples in place, then `go doc -all` of each public package. Every page
+also has a Markdown copy at its path plus `.md`, such as
+`/guides/fakes.md`.
 
-For exact signatures, `go doc` is better than any page: it is always the
-version the module uses.
+For exact signatures, use `go doc`: it always matches the module's
+version.
 
 ## Output an agent can parse
 
-`-dst.json=-` writes a record per seed and a summary for each `Run` call,
-among `go test`'s own lines. Each record is one line starting with
-`{"kind":`. On [chapter 6](/tutorial/6-a-failing-seed)'s planted bug, one
-failing record, pretty-printed, is:
+`-dst.json=-` writes a record per seed and a summary per `Run` call
+among `go test`'s lines, each one line starting with `{"kind":`. A
+failing record from [chapter 6](/tutorial/6-a-failing-seed)'s planted
+bug, pretty-printed:
 
 ```json
 {
@@ -108,11 +102,9 @@ The summary ends the call:
 {"kind":"summary","schema":1,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
 ```
 
-`schema` changes only when a field changes meaning or goes away. Every
-field is in [Flags and options](/reference/flags#json-records).
-
-From the record's `bundle`, `dst explain -json` says what failed and
-where to read first:
+`schema` changes only when a field changes meaning or goes away
+([every field](/reference/flags#json-records)). From the record's
+`bundle`, `dst explain -json` says what failed and where to read first:
 
 ```sh
 $ dst explain -json /var/folders/…/TestPlanted/1
@@ -143,6 +135,6 @@ $ dst explain -json /var/folders/…/TestPlanted/1
   ]
 ```
 
-`dst trace -json` prints the run's events one per line, filtered by host,
-goroutine, kind or time. `dstlint -json` reports escapes as JSON. All of
-them are in [CLI tools](/reference/tools).
+`dst trace -json` prints events one per line, filtered by host,
+goroutine, kind or time, and `dstlint -json` reports escapes. See [CLI
+tools](/reference/tools).

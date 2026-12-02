@@ -84,8 +84,8 @@ and time at no runtime or production cost. Everything is
 single-threaded and statically allocated.
 
 Per seed, `options_swarm` in `src/vopr.zig` randomizes replica and client
-counts, latency, packet loss (0–30 %), replay (0–50 %), clogging,
-partitions and storage fault rates. A fault atlas limits which zones may
+counts, latency, packet loss (0–30 %), replay (0–50 %), path clogging,
+partition mode and symmetry, and read, write and misdirect fault rates. A fault atlas limits which zones may
 fail on which replicas, ruling out impossible correlated failures. A liveness phase then requires a core of up,
 connected replicas to converge.
 
