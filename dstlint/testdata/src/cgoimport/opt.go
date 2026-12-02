@@ -1,0 +1,2 @@
+//dst:simulated
+package cgoimport

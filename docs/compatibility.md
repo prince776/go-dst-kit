@@ -16,7 +16,7 @@ What go-dst-kit promises from v1.0.0 on, and what it doesn't.
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `experimental/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
@@ -81,19 +81,22 @@ library.
 
 | Facility (simulated World) | Tier | What that means |
 |---|---|---|
-| Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations, so plain memory and `sync/atomic` accesses are never interleaved (use `-race`) |
+| Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations, so plain memory and `sync/atomic` accesses are never interleaved. `-race` can't find a race between simulated goroutines: the hand-off orders every step before the next, so it sees none (nor does a map ever report concurrent writes). Run the code's ordinary tests, in the real World, under `-race` for those; under a simulation it still finds races between parallel seeds and with raw goroutines. `t.Fatal` or `runtime.Goexit` in a simulated goroutine ends only that goroutine, with no seed to replay: fail the run with `h.Fail` |
 | Channels, `Select` | behavioural | checked against a brute-force enumeration of Go's channel and select semantics, both ways |
 | `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond` | behavioural | Go's semantics; every `Lock` is a scheduling point |
 | `Pool` | behavioural | per process; `Get` returns a kept item three times in four and otherwise calls `New`, as `sync.Pool` may after a collection |
 | Contexts | behavioural | Go's semantics on the World's clock |
-| Time: `Now`, `Sleep`, timers, tickers, deadlines | behavioural | virtual time, advancing only when nothing can run; monotonic and wall readings as Go keeps them; wall-clock steps only from `clock.step`/`clock.boot-step` |
+| Time: `Now`, `Sleep`, timers, tickers, deadlines | behavioural | virtual time, advancing only when nothing can run; monotonic and wall readings as Go keeps them; wall-clock steps only from `clock.step`/`clock.boot-step`. The wall clock is UTC (production's is `time.Local`): code that computes day boundaries or compares `t.Location()` behaves as on a UTC host |
 | Per-host clocks (offset, drift) | abstracted | drawn per seed within `Options.Clock` |
 | `Rand`, `MathRand` | abstracted | `math/rand/v2`'s methods, on streams seeded from the run |
 | `CryptoReader`, `CryptoText` | abstracted | deterministic, from the seed: not secret |
 | `GOMAXPROCS`, `NumCPU` | abstracted | drawn per seed (1, 2, 4 or 8) |
-| Signals (`NotifyContext`) | behavioural | SIGTERM from `process.terminate`; a process with no registration dies at once; other signals are never sent |
+| Signals (`NotifyContext`) | behavioural | SIGTERM from `process.terminate`, only through `dst.NotifyContext`; a process with no registration dies at once; other signals are never sent. A raw `signal.Notify`, `Ignore`, `Reset` or `Stop` isn't seen (dstlint reports them) |
 | Fault points (`Call`, `Do`, `Inject`) | abstracted | each call: none, fail before, fail after (the lost reply), and latency |
-| Package-level variables | not simulated | shared by every simulated process, and kept across restarts ([globals-outlive-processes]) |
+| Package-level variables | not simulated | shared by every simulated process, and kept across restarts ([globals-outlive-processes]). So are a library's package-level raw `sync.Mutex`/`RWMutex`: one a killed process held stays locked, and the next to take it blocks outside the World (a stall warning, then the watchdog) |
+| Process identity, environment, registries | not simulated | `os.Getpid`, `os.Hostname` and the environment are the test process's, the same for every host; `expvar`, `flag`, `http.DefaultServeMux` and Prometheus's default registry are one per test process, so registering at every boot panics on the second (dstlint reports them) |
+| Process exit (`os.Exit`, `log.Fatal`) | not simulated | it ends the test process, every parallel seed with it, and names no seed; `os.Exit(0)` under `go test` panics instead, so defers run and a `recover` can pass the run. dstlint reports it |
+| C code (cgo) | not simulated | its globals are one per test process (every simulated process and parallel seed, across restarts); its threads run in real time and survive kills; it reads the real clock and filesystem; a kill frees none of its memory; a blocking C call is classed as busy, not as an escape. dstlint reports `import "C"` in a simulated package |
 
 | Device | Tier | What that means |
 |---|---|---|

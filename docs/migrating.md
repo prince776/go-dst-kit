@@ -114,6 +114,9 @@ and why no World reaches it.
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
 | `signal.NotifyContext(ctx, sigs...)`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | `signal.NotifyContext` in the real World; in a simulation `process.terminate` sends SIGTERM, and a process with no registration dies at once |
+| `os.Getpid`, `Getppid`, `Hostname` | `w.Getpid()`, `w.Getppid()`, `w.Hostname()` | os's in the real World; in a simulation each process incarnation's own pid, its host's name, and parent 1 |
+| `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Clearenv`, `Environ`, `ExpandEnv` | `w.Getenv(k)`, ... | os's in the real World; in a simulation each process has its own environment, starting at each restart from its host's `dsttest.Env("K=v", ...)` |
+| `os.Exit(code)` | `w.Exit(code)` | os's in the real World; in a simulation the process ends as a kill ends it (no defers) and its supervisor sees the code. `log.Fatal` and loggers' Fatal stay (dstlint reports them): return the error, or log and call `w.Exit` |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own calls in the real World (no default credentials); interceptor options as `dstgrpc.UnaryInterceptorOption` and kin, which dstmigrate writes; generated stubs are unchanged |
@@ -169,7 +172,46 @@ dst.Select2(w,
 
 - **Map iteration order** decides behaviour if you act on map entries in
   order (send to peers, write records, pick "the first"). Sort the keys.
-  The runner's determinism check reports seeds whose two runs differ.
+  The runner's determinism check reports seeds whose two runs differ, but
+  only on the seeds it reruns; dstlint reports a map `range` whose body
+  makes a World operation (directly, or through a function of the same
+  package), `sync.Map.Range` and reflect's `MapRange`/`MapKeys`. Other
+  orders that differ between runs: `maphash.MakeSeed`, ordering by
+  address (`uintptr(unsafe.Pointer(p))`, `%p`), goroutine IDs and
+  `runtime.Stack` text, and `runtime.NumGoroutine`, which counts every
+  parallel seed's goroutines.
+- **Process-global state the OS gives each process.** A real process
+  starts with its own of each; every simulated process shares the test
+  process's:
+  - its pid and hostname (`os.Getpid`, `os.Hostname`): node IDs and
+    pidfiles built from them collide. Use the World's: `w.Getpid`,
+    `w.Getppid`, `w.Hostname`.
+  - its environment (`os.Getenv`, `Setenv`): one per test process. Use
+    the World's (`w.Getenv`, `w.LookupEnv`, `w.Setenv`, `w.Unsetenv`,
+    `w.Clearenv`, `w.Environ`, `w.ExpandEnv`), and give each host its
+    own with the `dsttest.Env("K=v", ...)` host option.
+  - process-wide registries: `expvar`, `flag`, `http.Handle` on the
+    default mux, Prometheus's default registerer. One that registers at
+    every boot panics on the second ("reuse of exported var name").
+    Register once in `init`, or keep a registry per instance.
+  - exit: `os.Exit`, `log.Fatal` and a logger's Fatal (klog, zap,
+    logrus) end the whole test process, every parallel seed with it, and
+    print no seed to replay. Under `go test`, `os.Exit(0)` panics
+    instead ("unexpected call to os.Exit(0)"), so defers run and a
+    `recover` makes the run pass. Return the error from the start
+    function, or exit with `w.Exit(code)`.
+  - signals: a simulation sends SIGTERM only, only through
+    `dst.NotifyContext`. `signal.Ignore`, `Reset`, `Stop` and a raw
+    `Notify` aren't seen: the process dies at once where production
+    would ignore the signal or shut down gracefully.
+  - C code (cgo): C globals are one per test process, C threads run in
+    real time and outlive a kill, and C reads the real clock and
+    filesystem. Keep C behind an interface the simulation fakes.
+  - `iter.Pull`: the sequence runs on a coroutine the World didn't
+    start, so a World operation in it fails the run. Range over the
+    sequence instead.
+
+  dstlint reports each of these in a `//dst:simulated` package.
 - **Libraries that wait on their own**: anything that starts goroutines,
   sleeps, or does I/O inside. Wrap them behind an interface and give the
   simulation a World-based implementation, or use an adapter (`dsthttp`,
@@ -224,7 +266,9 @@ dst.Select2(w,
   deferred `Close` never runs.)
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`)
   run on the runtime's own goroutine, outside any World, when the
-  collector decides: they can't be simulated. Keep them out of anything
+  collector decides (and other parallel seeds' allocations move that):
+  they can't be simulated, and nor can when a `weak` pointer goes nil.
+  dstlint reports them in a `//dst:simulated` package. Keep them out of anything
   a run's outcome depends on. A finalizer that asserts an object was
   closed (and exits the process if not) misfires in simulation, where a
   crash abandons a machine's objects open: don't register it for objects

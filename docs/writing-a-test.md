@@ -784,6 +784,29 @@ that matters. Each of these made a real sweep pass while bugs were there.
   state is written (a lost update, say), find every other writer of that
   state and make the workload call them too. Fixing two writers and not
   the third passes the sweep.
+- **Assertions on what the setup wrote.** A sweep runs its seeds in
+  worker processes, so a setup that writes a variable of the test
+  function (`runs++`, `seen = append(seen, ...)`) writes the worker's
+  copy, and an assertion on it after the sweep checks the value it
+  started with. Report per-run observations with `h.Note(key, value)`
+  and read them from the report (`rep.Notes(key)`,
+  `dsttest.NotesOf[T](rep, key)`, `dsttest.SumNotes[N](rep, key)`), or
+  use `h.Count`, or check inside the run. dstlint reports such writes
+  when the test reads the variable after the run, including writes a
+  helper makes through a pointer the setup hands it, and setups a
+  factory returns (`[setup-state]`).
+- **Runs that depend on earlier runs.** A worker finds its Runner by
+  the test's full name (subtest included) and the order of its `Run`,
+  `Sweep` and `Explore` calls, so make every call unconditionally and in
+  a fixed order first, then assert: not inside an `if rep.Failed()` or a
+  range over a map, and no `t.Fatal` on an earlier report before a later
+  call (in a worker the earlier reports are empty, so the test would
+  stop before the call the worker is for). A subtest per map entry is
+  fine: each subtest counts its calls on its own. dstlint reports the
+  rest (`[run-order]`). What dstlint can't see fails loudly: a parent
+  that decides its subtests from something that differs per process,
+  and any mismatch the worker's options digest catches
+  (`[worker-same-call]`).
 - **Coverage you didn't check.** `h.Sometimes` the things that must happen
   (a payment credited, a token redeemed, a crash mid-request) and
   `h.Expect` them, so a workload that quietly stops doing them fails.

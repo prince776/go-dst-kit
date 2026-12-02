@@ -154,6 +154,14 @@
 //     dsthttp.DefaultClient(w).Get, ...), bound where the value is taken;
 //     one whose call takes another shape (os.ReadFile, context.WithTimeout,
 //     a -map function, ...) is reported, as it would stay the real one.
+//   - [process-calls] os's process identity, environment and exit
+//     (Getpid, Getppid, Hostname, Getenv, LookupEnv, Setenv, Unsetenv,
+//     Clearenv, Environ, ExpandEnv, Exit), called or used as values,
+//     become the World's methods of the same name (os.Getenv(k) is
+//     w.Getenv(k); os.Exit is w.Exit), which are os's in the real World:
+//     the program behaves the same, deferred functions skipped by Exit
+//     included. log.Fatal and its kin stay (dstlint reports them):
+//     rewriting them would change what is logged.
 package main
 
 import (
@@ -1403,7 +1411,11 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 			m.changes++
 		}
 	case "os", "io/ioutil":
-		if !m.realFS {
+		if obj.Imported().Path() == "os" && worldProcess[s.Sel.Name] {
+			n.Fun = sel(m.w(), s.Sel.Name) // [process-calls]
+			setPos(n, pos)
+			m.changes++
+		} else if !m.realFS {
 			m.fileCall(n, s, obj.Imported().Path())
 		}
 	case "path/filepath":
@@ -1598,7 +1610,9 @@ func (m *migrator) funcValue(c *astutil.Cursor, s *ast.SelectorExpr) {
 			m.need(dsthttpPath)
 		}
 	case "os":
-		if !m.realFS && fsMethods[name] != "" {
+		if worldProcess[name] {
+			r = sel(m.w(), name) // [process-calls]
+		} else if !m.realFS && fsMethods[name] != "" {
 			r = sel(call(sel(m.w(), "FS")), fsMethods[name])
 		} else if !m.realFS && (fsHelpers[name] != "" || fsMissing[name]) {
 			m.warn(s, "os."+name+" used as a value: the migration rewrites its calls only; call it in a function literal (func(...) { ... }) and migrate again")
@@ -1618,6 +1632,12 @@ func (m *migrator) funcValue(c *astutil.Cursor, s *ast.SelectorExpr) {
 		m.warn(s, path+"."+name+" used as a value: the migration rewrites its calls only; call it in a function literal (func(...) { ... }) and migrate again")
 	}
 }
+
+// worldProcess are os's process identity, environment and exit
+// functions, which the World has as methods of the same name and
+// signature ([process-calls]).
+var worldProcess = map[string]bool{"Getpid": true, "Getppid": true, "Hostname": true, "Getenv": true, "LookupEnv": true,
+	"Setenv": true, "Unsetenv": true, "Clearenv": true, "Environ": true, "ExpandEnv": true, "Exit": true}
 
 // fsMethods are the package os functions the World's FS has, with the
 // same signature. Lstat isn't one: the real World's Stat follows

@@ -840,3 +840,30 @@ func TestMigrateLeftovers(t *testing.T) {
 		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }
+
+// Verifies: [process-calls]
+// Fails if: an os process identity, environment or exit call (Getpid,
+// Getppid, Hostname, Getenv, LookupEnv, Setenv, Unsetenv, Clearenv,
+// Environ, ExpandEnv, Exit), or one used as a value, stays os's or
+// becomes something other than the World's method of the same name; or
+// the migrated program prints differently (Exit's skipped defer
+// included).
+func TestMigrateProcess(t *testing.T) {
+	want, got, migrated, _ := beforeAndAfter(t, "process")
+	if !strings.Contains(want, "cleared 0") || strings.Contains(want, "deferred") {
+		t.Fatalf("the original program printed %q", want)
+	}
+	for _, re := range []string{`__w\.Setenv\("DSTMIG_X", "1"\)`, `__w\.Getpid\(\) > 0, "ppid", __w\.Getppid\(\)`, `__w\.Hostname\(\)`,
+		`__w\.Getenv\("DSTMIG_X"\)`, `__w\.LookupEnv\(`, `__w\.ExpandEnv\(`, `__w\.Unsetenv\(`, `range __w\.Environ\(\)`, `__w\.Clearenv\(\)`,
+		`__w\.Exit\(3\)`, `env\{get: __w\.Getenv, lookup: __w\.LookupEnv\}`, `pid := __w\.Getpid\n`, `exit := __w\.Exit\n`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+	if regexp.MustCompile(`\bos\.(Getpid|Getppid|Hostname|Getenv|LookupEnv|Setenv|Unsetenv|Clearenv|Environ|ExpandEnv|Exit)\b`).MatchString(migrated) {
+		t.Errorf("an os process call survived:\n%s", migrated)
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+}
