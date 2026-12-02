@@ -3,7 +3,9 @@
 The library is a handful of packages, each with one job. This page is a
 map: what each package is for, and the names you'll actually use. The
 full documentation of every identifier is on
-[pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit).
+[pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit): each
+package's documentation opens with what it's for and which part to use,
+and has runnable examples of its main types and functions.
 
 | Package | For |
 |---|---|
@@ -25,6 +27,8 @@ The core module has no dependencies and needs Go 1.25.
 
 ## `dst`: the World
 
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst)
+
 What your code holds and calls. It mirrors the standard library, so most
 names are the ones you know.
 
@@ -36,8 +40,10 @@ names are the ones you know.
 | time | `Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `NewTimer`, `NewTicker`, `Tick` |
 | randomness | `Rand`, `MathRand` |
 | I/O | `FS`, `Net` |
-| the host | `GOMAXPROCS`, `NumCPU`, `Simulated`; `dst.ProcessName(w)` |
-| testing aids | `Buggify`, `Logf` |
+| the host | `GOMAXPROCS`, `NumCPU`, `Hostname`, `Getenv` and the rest of the environment, `Exit` |
+
+Functions of a World: `dst.Simulated(w)`, `dst.ProcessName(w)`, and the
+testing aids `dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,
@@ -56,7 +62,8 @@ variants, `AfterDone`.
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`;
 `DialTimeout`, `Pipe`, `NetPipe`.
 
-**Fault points:** `Call`, `Do`, `Inject`, `Errors`, `ErrInjected`.
+**Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
+`ErrInjected`, `ErrStopped`.
 
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`;
 `As[T]` finds a capability through a wrapper's `Unwrap`.
@@ -70,6 +77,8 @@ reported inside a simulation; see [Migrating](/guides/migrating#if-you-re-a-libr
 
 ## `realworld`
 
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/realworld)
+
 `realworld.New(Options)` makes a real World: each call is the standard
 library behind one branch. `Options.FS` and `Options.Net` swap in your own
 filesystem or network ([Your own filesystem or network](/guides/devices)),
@@ -79,13 +88,15 @@ whole process, for libraries whose callers pass none.
 
 ## `dsttest`: the runner
 
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest)
+
 **Running:**
 
 | Function | Does |
 |---|---|
 | `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags |
-| `Sweep(opts, setup)` | the same, returning a `Report` instead of failing a test |
-| `Explore(opts, setup)` | [guided exploration](/guides/guided-exploration) |
+| `Sweep(t, opts, setup)` | the same, returning a `Report` to assert on instead of failing the test |
+| `Explore(t, opts, setup)` | [guided exploration](/guides/guided-exploration) |
 | `RunSeed`, `RunPath` | one seed or one path, returning its `Result` |
 | `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](/guides/proving-checks) |
 
@@ -102,39 +113,39 @@ whole process, for libraries whose callers pass none.
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
-| logging | `Logf`, `Summary` |
-
-(`Machine` and `Machines` are the old names of `Host` and `Hosts`: they
-stay until v2.)
+| logging and notes | `Logf`, `Summary`, `Note` (read back with `NotesOf`, `SumNotes`) |
 
 **A Host** (`*dsttest.Host`): `Name`, `World`, `Processes`; `Crash`,
 `Kill`, `Restart`, `Pause`, `Resume`, `Lose`; `Dead`, `Killed`, `Paused`,
 `Lost`, `Faulted`; `Timeline`, `Clock`; `Goroutines`, `Waiting`,
 `OpenFiles`. **A Process** (`*dsttest.Process`): `Name`, `Host`, `World`;
 `Kill`, `Restart`, `Pause`, `Resume`; `Dead`, `Paused`; `Goroutines`,
-`Waiting`. Host options: `NeverCrash`, `Mount(dir)`, `WithDisk`, `WithMount`,
-`Device(name, mk, MountAt(dir))`, `Labels`. `DefaultDisk` and
+`Waiting`. Host options: `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
+Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
 `DefaultNetwork` are ours, with the run's draws, for wrapping.
 
 **Configuration:** `Options` (seeds, faults, phases, exploration; see
-[Flags and options](/reference/flags)), `AllFaults`, `ClockOptions`,
+[Flags and options](/reference/flags)), `DefaultFaults()`, `ClockOptions`,
 `Point` (fault-point overrides).
 
 **Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, and the failure types `InvariantError`, `FinalError`,
-`StuckError`, `EscapeError`, `StallError` (and the `Warning`s a sweep
-reports). `IsDeadlock` and `Signature` help classify failures.
+`StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError` (and
+the `Warning`s a sweep reports). `IsDeadlock` and `Signature` help classify failures.
 
 ## `fault` and `faults`
+
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/fault)
 
 `fault.Enable(names...)` makes the `Mix` a test puts in
 `Options.Faults`; `Set`, `Off`, `Limit` and `With` adjust it.
 `fault.Scheduled`, `PerCall` and `Property` declare a fault;
 `Together`, `Then` and `Either` compose them; choosers such as
 `fault.Devices[T]` and `fault.AnyService` pick targets. Package `faults`
-holds the built-in faults and the families `faults.Disk`,
-`faults.Network` and `faults.Gray`. See [Your own
+holds the built-in faults and the families `faults.Disk()`,
+`faults.Network()` and `faults.Gray()`. See [Your own
 faults](/guides/custom-faults) and [the fault model](/reference/fault-model).
 
 ## `device` and `sim`: components
@@ -153,6 +164,8 @@ devices](/guides/custom-devices).
 
 ## `check`: oracles
 
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/check)
+
 - `NewHistory[In, Out](w)` records client operations (`Invoke`, then
   `Return`, `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks
   them; `KVModel()` is a key-value model.
@@ -162,6 +175,8 @@ devices](/guides/custom-devices).
   their writes.
 
 ## `dstbugs`
+
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs)
 
 `Bug(name)` and `Fix(name)` are switches, on only in a build with the
 `dstbugs` tag and only when named in `$DSTBUG` or `$DSTFIX`. Everywhere
