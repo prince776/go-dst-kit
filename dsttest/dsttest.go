@@ -164,6 +164,11 @@
 //     and -dst.first=N from N.
 //   - [keepgoing-lists-all] With KeepGoing, the option or -dst.keepgoing,
 //     Run lists every failing seed; without it, the first three.
+//   - [json-records] -dst.json writes, for each Run call, one record per
+//     seed run in run order (SeedRecord: its outcome, a failure's kind,
+//     check and message, its replay command, and the bundle the report
+//     printed for it) and then one SummaryRecord, each a line carrying
+//     JSONSchema; to a file, appending, or with "-" to standard output.
 //   - [skew-explores] Host clocks stay within the Clock bounds; fast,
 //     slow and at-bound clocks all occur.
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
@@ -452,7 +457,7 @@ var (
 	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS)")
 	flagStrict    = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep      = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
-	flagJSON      = flag.String("dst.json", "", "append one JSON line per seed run to this file (for tools such as dstbench)")
+	flagJSON      = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")

@@ -63,7 +63,7 @@ quietly lose its teeth.
 
 `-dst.seeds` and `-dst.first` size and place the sweep, `-dst.keepgoing`
 lists every failing seed, `-dst.save` keeps them, and `-dst.json=FILE`
-writes one JSON line per run for tools. Every flag is in [Flags and
+writes one JSON line per run, and a summary, for tools. Every flag is in [Flags and
 options](/reference/flags).
 
 ## Things that make CI lie

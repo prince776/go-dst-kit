@@ -25,7 +25,7 @@ test fails if this page and the registered flags ever disagree.
 | `-dst.keepgoing` | off | sweep every seed and list every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.bundle=DIR` | the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
-| `-dst.json=FILE` | | append one JSON line per run, for tools such as dstbench |
+| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
 ## The corpus
 
@@ -42,6 +42,33 @@ test fails if this page and the registered flags ever disagree.
 | `-dst.budget=B` | `runs:1000,parked:4000,heap:1g` | when a worker process is replaced: after so many runs, parked goroutines or heap |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's own process, for a debugger on a sweep; no isolation and no rerun in another process |
+
+### JSON records
+
+Each line `-dst.json` writes is one JSON object. A `Run` call writes a
+`"kind":"seed"` record for every run, in run order, then one
+`"kind":"summary"`. Every record carries `"schema"`, which changes only
+when a field changes meaning or goes away. A reader should ignore fields
+it doesn't know. With `-`, pick out the lines that start with
+`{"kind":` from among go test's own.
+
+| Seed record field | Is |
+|---|---|
+| `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
+| `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
+| `outcome` | `pass` or `fail` |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the error's first line |
+| `replay` | the command that reruns this seed with its event log |
+| `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
+| `trace`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
+| `coverage`, `features`, `nil_worlds` | its `Sometimes` counts, feature settings and `dst.Or` sites |
+
+The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
+(nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
+outcome as `a` and `b`), `never_happened` (`Expect`-ed markers no run
+reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
+[`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
+and `dsttest.SummaryRecord`.
 
 Flags removed or renamed since v0.2.0 are in the [changelog](/reference/changelog).
 
