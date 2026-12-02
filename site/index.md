@@ -4,7 +4,7 @@ layout: home
 hero:
   name: go-dst-kit
   text: Deterministic simulation testing for ordinary Go
-  tagline: Run a whole cluster in one process, under crashes, power loss, partitions and disk errors. One seed decides every choice in a run, so a failure replays exactly, step for step.
+  tagline: Run a whole cluster in one process, under crashes, power loss, partitions and disk errors. One seed decides every choice, so a failure replays step for step.
   actions:
     - theme: brand
       text: Quickstart
@@ -18,11 +18,11 @@ hero:
 
 features:
   - title: Your code stays your code
-    details: Goroutines, channels, select, locks, timers, files and sockets keep their shape. They go through a World instead of the runtime, and in production the World is the plain standard library behind one branch, measured.
+    details: Goroutines, channels, locks, timers, files and sockets keep their shape but go through a World. In production the World is the standard library behind one branch.
   - title: Faults you'd never reach by hand
-    details: A crash between two writes. Power lost mid-fsync. A disk that keeps a rename but drops the file it named. A partition during a leader handover. Each seed draws its own mix, and a sweep explores many of them.
+    details: A crash between two writes. Power lost mid-fsync. A disk that keeps a rename but drops the file it named. A partition during a leader handover. Each seed draws its own mix.
   - title: Every failure replays
-    details: Same seed and code, same run, step for step. A bug that took ten thousand runs to find takes one command to see again, with every scheduling decision in the log.
+    details: Same seed and code, same run. A bug that took ten thousand runs to find replays with one command, every scheduling decision logged.
   - title: Proven on real systems
     details: 15 bugs in hashicorp/raft, 11 in rosedb, findings in pebble, memberlist and go-diskqueue. Most lose acknowledged data or leave a cluster unable to elect a leader.
 ---
@@ -39,19 +39,16 @@ features:
         replay: go test -run '^TestStore$' -v ./ -dst.seed=2891 -dst.v
 ```
 
-A seed is not an input you choose; it's the source of every decision the
-simulation makes. Five hundred seeds are five hundred different
-histories of your system, each with its own crashes, delays and
-interleavings, and each one you can replay. They're samples, not every
-possible history: run more of them nightly.
+A seed is the source of every decision in a run. Five hundred seeds are
+five hundred histories, each with its own crashes, delays and
+interleavings, and each replayable. They're samples, not every possible
+history, so run more nightly.
 
 ## Where to start
 
-- **New here?** [Why simulate?](/start/why) is a five-minute read on what
-  this is for, and [the quickstart](/start/quickstart) finds three real
-  bugs in a twenty-line store.
-- **Bringing an existing project?** [Migrating your code](/guides/migrating)
-  starts with one command that does the substitutions, and says how much
-  is left after it, from a weekend to a project.
-- **Curious how it can possibly work?** [How it works](/internals/) walks
-  from the scheduler to guided exploration.
+- **New here?** Read [Why simulate?](/start/why), then [the
+  quickstart](/start/quickstart) finds three bugs in a twenty-line store.
+- **Existing project?** [Migrating your code](/guides/migrating) starts
+  with one command and says what's left, from a weekend to a project.
+- **How can it work?** [How it works](/internals/) goes from the
+  scheduler to guided exploration.

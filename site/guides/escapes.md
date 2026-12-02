@@ -1,50 +1,39 @@
 # Escapes
 
-You need this when a seed doesn't replay, a run warns that a goroutine
-waited in real time, or you're checking what a migration missed.
+You need this when a seed doesn't replay, a run warns of a real-time
+wait, or you're auditing a migration. Code that waits outside the World
+**escapes** into real time, which no seed controls, so its failing seed
+may not replay.
 
-A simulation is deterministic because everything that waits waits in the
-World: its goroutines, timers, channels, locks, files and network. Code
-that waits anywhere else **escapes**: it waits in real time, which no
-seed controls, and a failing seed may not replay. The kit catches
-escapes three ways: statically (`dstlint`), at run time as failures, and
-at run time as warnings.
-
-The example is `examples/escapes`: a database client with three escapes
-an audit of real libraries found, each planted beside the World's way of
-doing the same.
+`examples/escapes` is a database client with three escapes from real
+libraries, each beside its fix.
 
 ## Hard failures
 
 These fail the run, with the stack:
 
 - **A goroutine started outside the World waits on a simulated
-  context.** A cancel watcher as `database/sql` and `pgx` start one:
+  context,** like `database/sql`'s and `pgx`'s cancel watchers:
 
   <<< @/../examples/escapes/escapes.go#watcher
 
-  Its `Done` (or `Err`, `Deadline`) call on a simulated context fails the
-  run: it would wake at a real moment, beside the simulation's
-  goroutines. Use `dst.AfterDone(ctx, conn.Close)`.
-- **A dead process's handle is used.** A file, socket or listener dies
-  with its process, as the kernel closes them. Using one afterwards (kept
-  in a package variable across a restart, or shared with another process
-  through Go memory) fails the run: the real program couldn't. A killed
-  process's own deferred `Close`, at the end of the run, doesn't.
+  Its `Done` (or `Err`, `Deadline`) call would wake at a real moment.
+  Use `dst.AfterDone(ctx, conn.Close)`.
+- **A dead process's handle is used** (from a package variable across a
+  restart, or by another process via Go memory). A killed process's own
+  deferred `Close` at the run's end is fine.
 - **A World operation from a goroutine the World didn't start**, and a
   goroutine blocked outside the World for 10s of wall time (the
-  watchdog), as before.
+  watchdog).
 
 ## Warnings: blocked or busy
 
-A goroutine that holds the simulation for `StallWarn` (250ms of wall
-time) without a World operation is looked at. The report says which of
-two it is:
+A goroutine holding the simulation for `StallWarn` (250ms of wall time)
+without a World operation is reported as:
 
-- **Blocked outside the World**: in `time.Sleep`, a select or receive on
-  a real timer or channel, a raw lock or WaitGroup, I/O. This is an
-  escape. The warning names what it waits in and the frame of yours it
-  waits from:
+- **Blocked outside the World** (in `time.Sleep`, a select or receive on
+  a real timer or channel, a raw lock or WaitGroup, I/O): an escape,
+  named with your frame it waits from:
 
   ```
   warning, in 3 seeds (first 1): client was blocked outside the World for 300ms
@@ -54,29 +43,24 @@ two it is:
 - **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
   slow step, not an escape.
 
-The run passes with warnings (`Report.Escapes`, logged once per site).
-`-dst.strict` (`Options.StrictEscapes`) fails a run at a blocked
-warning, never at a busy one: busy depends on the machine's speed, and
-failing on it would make CI flaky. Raise `StallWarn` and `BusyAfter` on a
-slow CI machine.
+Warnings don't fail the run (`Report.Escapes`, logged once per site).
+`-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
+busy depends on machine speed. On slow CI, raise `StallWarn` and
+`BusyAfter`.
 
-The example's other two escapes are warnings of this kind:
-`x/time/rate`'s `Wait` sleeps on a real timer (blocked in select), and
-an AWS SDK-style retryer sleeps between attempts with `time.Sleep`
-(blocked in `time.Sleep`). The fixes: a limiter on World time
-(`contrib/rate`, which is x/time's limiter on the World's clock) and
-`w.Sleep`.
+The example's other two escapes are blocked warnings: `x/time/rate`'s
+`Wait` and an AWS SDK-style retryer's `time.Sleep`. Fix them with
+`contrib/rate` (x/time's limiter on the World's clock) and `w.Sleep`.
 
 ## What the run doesn't see
 
-- **A short real wait.** A 10ms `time.Sleep` returns before the watcher
-  looks (250ms, seen within a fifth of that more). It still breaks
-  determinism. `dstlint` is the net for those.
-- **A goroutine reading a Done channel captured before it started**
-  (`done := ctx.Done(); go func() { <-done }()`). It never calls `Done`
-  itself. `dstlint` reports it.
-- **A goroutine that sets its own profiler labels** (`pprof.Do`) hides
-  itself from the watcher: no warning.
+- **A short real wait.** A 10ms `time.Sleep` ends before the watcher
+  looks (250ms, plus up to a fifth), yet breaks determinism. `dstlint`
+  catches it.
+- **A Done channel captured before the goroutine started**
+  (`done := ctx.Done(); go func() { <-done }()`). `dstlint` reports it.
+- **A goroutine with its own profiler labels** (`pprof.Do`) hides from
+  the watcher.
 
 ## dstlint
 
@@ -87,16 +71,15 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
 ```
 
 It reports raw goroutines, channels, selects, the clock, sync
-primitives, context timers, global randomness and the os, net, net/http
-and gRPC entry points, each with its World replacement. Two rules
-concern the escapes above:
+primitives, context timers, global randomness and os, net, net/http and
+gRPC entry points, with their World replacements. Two rules target
+these escapes:
 
-- a `go` statement whose function captures a context or a Done channel,
-  or is passed a context, is reported with `dst.AfterDone` as the fix,
-  and `//dst:ok` can't excuse it;
-- `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
-  `Allow`, `Reserve`, `Reservation.Delay`) are reported, pointing to
-  `contrib/rate` or the forms taking `w.Now()`.
+- a `go` statement whose function captures a context or Done channel,
+  or is passed a context, with `dst.AfterDone` as the fix; `//dst:ok`
+  can't excuse it;
+- `x/time/rate`'s real-clock methods (`Wait`, `WaitN`, `Allow`,
+  `Reserve`, `Reservation.Delay`), pointing to `contrib/rate` or the
+  forms taking `w.Now()`.
 
-On `examples/escapes` it reports the cancel watcher, the `rate.Wait` and
-the `time.Sleep`: the three plants.
+On `examples/escapes` it reports all three plants.
