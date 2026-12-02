@@ -1530,8 +1530,8 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {
 		// Stop here for good, running none of its defers
-		// ([killed-runs-no-defers]). (A finished task is a panic killing its own process: it
-		// returns to its deferred cleanup.)
+		// ([killed-runs-no-defers]). (A finished task is a panic killing
+		// its own process: it returns to its deferred cleanup.)
 		t := s.cur
 		t.state = parked
 		t.blocked = "crashed"
