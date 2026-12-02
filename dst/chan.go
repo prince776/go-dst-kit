@@ -101,7 +101,7 @@ func (c Chan[T]) Close() {
 	case c.ro != nil:
 		panic("dst: close of a receive-only channel")
 	default:
-		panic("close of nil channel")
+		panic(sched.RuntimeError("close of nil channel")) // a runtime.Error, as Go's
 	}
 }
 
