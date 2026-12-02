@@ -171,7 +171,16 @@ a law in the package that implements it, with a test.
   processing it (`examples/consumer`) passes 300 seeds of `host.crash`
   and is caught by `process.terminate`.
 - **Restart** runs the machine's start function again on what its disk
-  kept. It's a new incarnation: nothing in memory survives.
+  kept. It's a new incarnation: nothing in memory survives, and it has a
+  new pid (`w.Getpid`) and its host's starting environment again
+  (`w.Getenv`, set with `dsttest.Env`).
+- **Exit.** A start function is an init, not `main`: a process doesn't
+  end when it returns, only by `w.Exit(code)` (`os.Exit`'s substitute),
+  a kill or a power loss. `w.Exit` ends the process as a kill does (no
+  deferred function runs), and its supervisor restarts it after a
+  downtime; the code is logged, counted (markers "process exited (code
+  0)" and "process exited (non-zero code)") and `Process.LastExit`'s. An
+  exit from the test's own goroutines fails the run.
 - **Mass restarts** (`host.mass-restart`) take most machines down at
   once, now and then: in two thirds of the seeds, every 2 to 8s on
   average, each taking half to all of the machines that may crash (a

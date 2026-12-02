@@ -209,6 +209,13 @@ dst.Select2(w,
   `dstlint` reports package-level variables written outside `init` in a
   `//dst:simulated` package; `//dst:ok` excuses one that is set before
   any simulation starts (a test hook, a table built at init time).
+- **What the OS gives each process.** `os.Getpid`, `os.Hostname` and
+  the environment (`os.Getenv`, `Setenv`, `Environ` and the rest) are
+  the test binary's, one for every simulated process and seed. Use the
+  World's: `w.Getpid()` (a pid per process incarnation, drawn by the
+  seed), `w.Hostname()` (the host's name), `w.Getenv` and its siblings
+  (per process, starting at each boot as `dsttest.Env` sets the host's),
+  and `w.Exit(code)` for `os.Exit` and `log.Fatal`.
 - **A dead process's handles.** A file, socket or listener a process
   opened dies with it, as the kernel closes them. Using one afterwards
   (kept in a package variable across a restart, or shared with another
