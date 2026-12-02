@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
@@ -7,6 +8,10 @@ export default defineConfig({
   // Local review only: lets the dev server answer through an ngrok tunnel.
   vite: { server: { allowedHosts: ['.ngrok-free.app'] } },
   cleanUrls: true,
+  // A Markdown copy of every page beside its HTML, for agents (llms.txt).
+  buildEnd(site) {
+    execFileSync('python3', ['gen-llms.py', '--pages', site.outDir], { cwd: site.srcDir, stdio: 'inherit' })
+  },
   lastUpdated: false,
   themeConfig: {
     nav: [
@@ -37,6 +42,7 @@ export default defineConfig({
             ],
           },
           { text: 'What you get out of the box', link: '/start/out-of-the-box' },
+          { text: 'Using with coding agents', link: '/start/agents' },
         ],
       },
       {

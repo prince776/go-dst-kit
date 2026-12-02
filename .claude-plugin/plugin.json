@@ -1,0 +1,8 @@
+{
+  "name": "go-dst-kit",
+  "description": "Skills for deterministic simulation testing of Go systems with go-dst-kit: adopt it, write a test, fake a service, plant a bug, debug and triage a failing seed.",
+  "homepage": "https://github.com/prince776/go-dst-kit",
+  "repository": "https://github.com/prince776/go-dst-kit",
+  "license": "Apache-2.0",
+  "keywords": ["go", "testing", "simulation", "distributed-systems"]
+}

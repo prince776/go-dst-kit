@@ -128,6 +128,9 @@ wal/log.go:42:9: time.Now escapes the World; use w.Now() [escape]
   these docs alone, step by step, with the bug it found.
 - [Research](docs/research.md): how other approaches to deterministic
   simulation compare.
+- [Using with coding agents](site/start/agents.md): skills for adopting,
+  writing tests, faking services and debugging seeds (`skills/`, also a
+  Claude Code plugin), the site as llms.txt, and `-dst.json` records.
 
 ## Packages
 

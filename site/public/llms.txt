@@ -1,0 +1,90 @@
+# go-dst-kit
+
+> Deterministic simulation testing for ordinary Go: write a service as ordinary goroutine-and-channel Go that takes a `*dst.World`; in tests the World is simulated, so a whole cluster runs in one process under crashes, partitions and disk faults, and one seed replays a failure exactly.
+
+Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page below with its code, and the API (`go doc -all`), is in [llms-full.txt](llms-full.txt). For exact signatures run `go doc github.com/prince776/go-dst-kit/dsttest` (and /dst, /fault, /check). Agent skills: `skills/` in the module (see Using with coding agents). Machine-readable output: `-dst.json=-`, `dst explain -json`, `dst trace -json`.
+
+
+## Learn
+
+- [Why simulate?](start/why.md): Distributed and storage systems fail in the gaps between steps.
+- [Quickstart](start/quickstart.md): In ten minutes you'll write a tiny store, write a simulation test for it, and watch the simulation find three bugs in twenty lines of code that look correct.
+- [The mental model](start/concepts.md): A simulation test runs your program the way a small data centre would: **hosts** running **processes**, each host with its own **devices**, talking to **services** you don't run, while **faults** break each of them.
+- [1. A store on a host](tutorial/1-a-store-on-a-host.md): Over seven chapters you'll take a small key-value store from one host to a replicated service, and test it against crashes, partitions, a flaky dependency and rare interleavings.
+- [2. The network](tutorial/2-the-network.md): Chapter 1's clients shared the store's process.
+- [3. Disks and crashes](tutorial/3-disks-and-crashes.md): So far a crash of host `kv` would take every write with it.
+- [4. Checks](tutorial/4-checks.md): Until now the test checked one number: how many writes the store applied.
+- [5. Faking a service](tutorial/5-faking-a-service.md): Every host so far runs code you own.
+- [6. A failing seed](tutorial/6-a-failing-seed.md): Chapter 5's replay told its story because the code already logged the one thing that mattered.
+- [7. CI and guided exploration](tutorial/7-ci-and-guided-exploration.md): The store's test is finished: the store, its replica and a faked index, every fault the earlier chapters turned on, and three checks.
+- [What you get out of the box](start/out-of-the-box.md): A test names the faults it wants, the checks that must hold, and a workload.
+- [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
+
+## Guides: adopting
+
+- [Migrating your code](guides/migrating.md): You need this when you have existing Go code, a service or a library, and want to test it in simulation.
+- [Escapes](guides/escapes.md): You need this when a seed doesn't replay, a run warns that a goroutine waited in real time, or you're checking what a migration missed.
+- [Services you don't run](guides/services.md): You need this when your program calls a service you don't run, such as a bank's API or a cloud table, and cuts, slow links and outages should reach those calls as they would in production.
+- [Your own filesystem or network](guides/devices.md): You need this when your production code runs on a filesystem or network of your own, or a test should model storage or a network differently from the built-in disk and network.
+
+## Guides: writing good tests
+
+- [Designing the workload](guides/workload.md): You need this when you're writing the simulation test for a real system: which hosts, which clients, how long each run lasts, and what the clients do.
+- [Checks that mean something](guides/checks.md): You need this when you're deciding what a test asserts, or when a failure turns out to be the check's fault rather than the system's.
+- [Faking the services you call](guides/fakes.md): You need this when your system talks to a service the simulation can't run, and the test needs a fake that fails the way the real one does.
+- [Proving your checks work](guides/proving-checks.md): You need this when a sweep passes and you want to know it would have failed with the bug in, or when you're validating a fix.
+
+## Guides: finding bugs
+
+- [When a seed fails](guides/debugging.md): You need this when a seed fails, or runs differently twice.
+- [Finding rare bugs](guides/guided-exploration.md): You need this when the nightly sweep has gone quiet and you suspect bugs that need states fresh seeds rarely reach.
+- [Running in CI](guides/ci.md): You need this when you're putting simulation tests in CI: how many seeds on each push, how many at night, and what to keep when one fails.
+
+## Guides: extending
+
+- [Your own devices](guides/custom-devices.md): You need this when a program on a host talks to something besides its disk and network, such as an HSM, a second disk or a sensor, and the test needs a fake of it.
+- [Your own faults](guides/custom-faults.md): You need this when something your system depends on fails in a way the built-in faults don't model.
+
+## How it works
+
+- [Architecture](internals/index.md): This section explains how a single number can decide every choice the simulation makes in a cluster of real Go code (what goes through the World: see Limits for what doesn't), and what the library does with that power.
+- [The scheduler](internals/scheduler.md): Everything rests on one idea: **only one simulated goroutine runs at a time, and the seed decides which.**
+- [The simulated disk](internals/disk.md): Storage bugs are bugs about the gap between what a program wrote and what a disk kept.
+- [The simulated network](internals/network.md): Hosts talk over a simulated network that gives your code ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values.
+- [Faults and the swarm](internals/faults.md): Imagine fixing the crash rate at "every 500ms".
+- [Determinism and replay](internals/determinism.md): Replay is the promise everything else depends on.
+- [Guided exploration](internals/explorer.md): A sweep throws away everything it learns: each seed starts from scratch.
+- [Shrinking (experimental)](internals/shrinking.md): A failing run from a sweep has every fault class the seed drew.
+
+## Reference
+
+- [API at a glance](reference/api.md): The library is a handful of packages, each with one job.
+- [Substitutions](reference/substitutions.md): Everything that waits or is nondeterministic, and what it becomes on a World.
+- [The fault model](reference/fault-model.md): What the simulator can do to your code, and what it promises not to do.
+- [Flags and options](reference/flags.md): A test that calls `dsttest.Run` takes the `-dst` flags after the package on the `go test` command line (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
+- [CLI tools](reference/tools.md): Four command-line tools come with the library.
+- [Compatibility](reference/compatibility.md): What go-dst-kit promises from v1.0.0 on, and what it doesn't.
+- [Performance](reference/performance.md): Two questions: what does production pay for running on a World (the real World against the standard library), and how fast does a simulation run.
+- [Changelog](reference/changelog.md): v1 is a redesign: hosts, processes and services in place of machines, faults declared in package `fault` and enabled by name, every seed in a worker process, and pluggable disks, networks and devices.
+
+## Field notes
+
+- [What it found](case-studies/index.md): The library was built by adopting it on real systems, one after another, and fixing whatever each adoption needed.
+- [Worked example: yamux](case-studies/yamux.md): yamux multiplexes streams over one connection: sessions, flow-control windows, keepalives, goroutines and channels throughout.
+- [Limits](limits.md): What the library can't do, or doesn't do yet.
+- [Related work](related-work.md): Researched November 2026 (updated for the World design).
+
+## API
+
+- [github.com/prince776/go-dst-kit/dst](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst): Package dst is what code uses, instead of the language and the standard library, for everything that waits or is nondeterministic: goroutines, channels, select, sleeping, the clock, timers, locks, contexts, randomness, files and the network.
+- [github.com/prince776/go-dst-kit/dsttest](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest): Package dsttest runs deterministic simulation tests: it sweeps seeds, and for each one builds a simulated World of hosts, injects faults, checks invariants, and reports failures with a command that replays them exactly.
+- [github.com/prince776/go-dst-kit/check](https://pkg.go.dev/github.com/prince776/go-dst-kit/check): Package check holds oracles every simulation needs: a linearizability checker over client histories, a key-value model for it, a history recorder that understands operations with unknown outcomes (timeouts), and Prefix, which checks that a store recovered from a crash to a prefix of its writes.
+- [github.com/prince776/go-dst-kit/fault](https://pkg.go.dev/github.com/prince776/go-dst-kit/fault): Package fault is how a simulation's faults are declared: what happens, when, and to what.
+- [github.com/prince776/go-dst-kit/faults](https://pkg.go.dev/github.com/prince776/go-dst-kit/faults): Package faults is the built-in faults, each declared with package fault's exported API alone, as a test's own faults are: nothing here has access the runner doesn't give everyone ([no-special-access]).
+- [github.com/prince776/go-dst-kit/realworld](https://pkg.go.dev/github.com/prince776/go-dst-kit/realworld): Package realworld provides the production World: real goroutines, the real clock, real randomness, the operating system's files and network.
+- [github.com/prince776/go-dst-kit/dstbugs](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs): Package dstbugs switches bugs planted for simulation tests, and candidate fixes for what they find, in the code under test.
+- [github.com/prince776/go-dst-kit/dsthttp](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsthttp): Package dsthttp runs net/http code in a World: your http.Handlers and http.Client calls stay unchanged; only how the server is started and which transport the client uses come from here.
+- [github.com/prince776/go-dst-kit/device](https://pkg.go.dev/github.com/prince776/go-dst-kit/device): Package device is the shape of the two components every host has: a filesystem (Disk) and the network fabric connecting hosts (Network), and the optional interfaces the runner looks for on them (Filler, Staller, Corrupter, TimelineReporter, ...).
+- [github.com/prince776/go-dst-kit/device/devicetest](https://pkg.go.dev/github.com/prince776/go-dst-kit/device/devicetest): Package devicetest is the contract suite for filesystems and networks: FSChecks hold a dst.FS to the os package's semantics, NetChecks hold a dst.Net to the net package's.
+- [github.com/prince776/go-dst-kit/device/simdisk](https://pkg.go.dev/github.com/prince776/go-dst-kit/device/simdisk): Package simdisk is a simulated disk for one machine: an in-memory filesystem with os semantics, behind a page cache that a crash empties the way real kernels and disks may.
+- [github.com/prince776/go-dst-kit/device/simnet](https://pkg.go.dev/github.com/prince776/go-dst-kit/device/simnet): Package simnet is a simulated network between machines: TCP-like connections with seeded latency, partitions and resets, implementing net.Listener and net.Conn so code written against the net package runs on it.

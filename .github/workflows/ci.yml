@@ -139,6 +139,10 @@ jobs:
         with:
           node-version: 20
       - run: python3 site/check-samples.py
+      # Every name a skill gives an agent exists; its complete blocks compile.
+      - run: python3 scripts/check-skills.py
+      # llms.txt and llms-full.txt are the site and godoc as they are now.
+      - run: python3 site/gen-llms.py --check
       - working-directory: site/snippets
         # The quickstart's early steps fail on purpose: compiled, not run.
         run: |
