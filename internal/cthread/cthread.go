@@ -7,6 +7,9 @@ package cthread
 
 /*
 #include <pthread.h>
+#include <unistd.h>
+
+static void cthreadSleep(int us) { usleep(us); }
 
 extern void cthreadCall(void);
 static void* cthreadMain(void* arg) { cthreadCall(); return NULL; }
@@ -26,6 +29,9 @@ var (
 
 //export cthreadCall
 func cthreadCall() { fn() }
+
+// Usleep sleeps in C for us microseconds: a goroutine in a cgo call.
+func Usleep(us int) { C.cthreadSleep(C.int(us)) }
 
 // Run runs f on a new thread C creates, and waits for it.
 func Run(f func()) {

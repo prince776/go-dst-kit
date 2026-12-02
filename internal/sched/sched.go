@@ -87,6 +87,11 @@
 //     goroutine still blocked or busy outside the World then (the
 //     watchdog's failure names it) runs on only until its next World
 //     operation, where it halts the same way.
+//   - [dead-lock-hinted] A watchdog failure whose holder waits on a raw
+//     lock or WaitGroup, in a run where a goroutine was killed or a process
+//     where goroutines were left parked for good, says it is possibly a
+//     lock a dead process holds (a package-level raw lock, which every
+//     simulated process and seed in the process shares).
 //   - [hooks-dont-wait] A crash hook (OnCrash) that makes a World
 //     operation that waits or yields fails the run as misuse; it doesn't
 //     unwind the crashing goroutine silently or skip the other hooks
@@ -319,6 +324,7 @@ type Scheduler struct {
 	// (even), so a step that never hands back is noticed without a timer
 	// reset on every step, and timed from when its goroutine runs.
 	running atomic.Pointer[Task]
+	killedN atomic.Int64 // tasks a crash or kill stopped (the watchdog's dead-lock hint)
 	live    atomic.Int32 // this run's goroutines alive (Live)
 	ended   atomic.Bool  // Run has returned (Live)
 	stepGen atomic.Uint64
@@ -1614,6 +1620,7 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 	for _, t := range s.tasks {
 		if t.Machine == m && t.state != finished {
 			t.killed = true
+			s.killedN.Add(1)
 		}
 	}
 	for _, key := range passOn { // [wakeup-survives-kill]
@@ -1834,8 +1841,11 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 				continue
 			}
 			held := now.Sub(since)
-			if s.opts.StallWarn > 0 && (!looked && held >= s.opts.StallWarn || looked && !busy && first.found && !first.blocked && held >= s.opts.BusyAfter) {
+			if s.opts.StallWarn > 0 && (!looked && held >= s.opts.StallWarn || looked && !busy && first.found && !first.blocked && !first.inC && held >= s.opts.BusyAfter) {
 				sm := s.sampleHolder()
+				if s.running.Load() != t || s.stepGen.Load() != g {
+					continue // the step ended while sampling ([sample-is-the-step])
+				}
 				if !looked {
 					looked, first = true, sm
 				} else {
@@ -1844,6 +1854,13 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 				w := Warning{Kind: "blocked", What: sm.what, Task: t.String(), Site: sm.site, Held: held, Stack: sm.stack}
 				switch {
 				case !sm.found:
+				case sm.inC: // [in-c-is-escape]
+					busy = true
+					w.Kind, w.What = "in C", "C call"
+					s.warn(w)
+					if s.opts.StrictEscapes {
+						s.Fail(&StallError{Warning: w})
+					}
 				case sm.blocked:
 					busy = true // nothing more to learn this step
 					s.warn(w)
@@ -1860,8 +1877,14 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 			}
 			if held >= s.opts.Watchdog {
 				how := "probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever"
-				if sm := s.sampleHolder(); sm.found && sm.blocked {
+				if sm := s.sampleHolder(); sm.found && sm.inC {
+					how = fmt.Sprintf("in a C call (cgo), at %s", sm.site)
+				} else if sm.found && sm.blocked {
 					how = fmt.Sprintf("blocked outside the World, in %s at %s", sm.what, sm.site)
+					if sm.what == "lock or WaitGroup" && (s.killedN.Load() > 0 || parkedGoroutines.Load() > 0) {
+						// [dead-lock-hinted]
+						how += "; possibly a lock a dead process holds (a raw sync.Mutex in a package-level variable, which every simulated process and seed in this process shares, held by a goroutine killed or left parked: make it per process, or a dst.Mutex, which reports this)"
+					}
 				} else if sm.found {
 					how = fmt.Sprintf("busy computing, in %s (looping forever?)", sm.site)
 				}

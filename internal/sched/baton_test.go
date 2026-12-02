@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,5 +69,42 @@ func TestStallCountsFromTheBaton(t *testing.T) {
 	s.Shutdown()
 	if !sm.found || !sm.blocked || sm.what != "lock or WaitGroup" {
 		t.Fatalf("a goroutine blocked on a raw WaitGroup while holding the baton: sampled %+v", sm)
+	}
+}
+
+// Verifies: [sample-is-the-step]
+// Fails if: a sample that ends after the stalled step did (a slow one: a
+// process with many goroutines parked for good) is taken as that step's,
+// so a warning names the earlier step's task with the later step's
+// wait; or, against vacuity, the later step's own stall isn't warned of.
+func TestSampleIsTheStep(t *testing.T) {
+	sampleHook = func() { time.Sleep(300 * time.Millisecond) }
+	defer func() { sampleHook = nil }()
+	s := New(Options{Seed: 1, StallWarn: 100 * time.Millisecond, BusyAfter: 10 * time.Second})
+	m := s.NewMachine("m")
+	root := s.Spawn(m, "busy", func() {
+		for end := time.Now().Add(150 * time.Millisecond); time.Now().Before(end); {
+		} // step 1: sampled at 100ms; the sample ends at 400ms, in step 2
+		// Step 2: blocked in a raw WaitGroup. Its function is std's, as
+		// a function of package sched counts as the scheduler's own code.
+		wg := &sync.WaitGroup{}
+		wg.Add(1)
+		time.AfterFunc(time.Second, wg.Done)
+		s.Spawn(m, "sleeper", wg.Wait)
+	})
+	err := s.Run(func() bool { return root.Done() && len(s.runnable) == 0 && s.tasks[len(s.tasks)-1].Done() })
+	s.Shutdown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sleeper := false
+	for _, w := range s.Warnings() {
+		if strings.Contains(w.Task, "busy") {
+			t.Fatalf("a warning names step 1's task with what a later sample saw: %v", w)
+		}
+		sleeper = sleeper || strings.Contains(w.Task, "sleeper") && w.Kind == "blocked"
+	}
+	if !sleeper {
+		t.Fatalf("step 2's own stall wasn't warned of: %v", s.Warnings())
 	}
 }
