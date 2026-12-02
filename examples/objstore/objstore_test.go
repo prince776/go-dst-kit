@@ -2,6 +2,7 @@ package objstore_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -114,10 +115,12 @@ func TestPlantedBugs(t *testing.T) {
 // slow down) a slow write lands after the caller gave up, and both are
 // caught.
 func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
-	for name, bugs := range map[string]objstore.Bugs{
+	cases := map[string]objstore.Bugs{
 		"BlindRetry":       {BlindRetry: true},
 		"TimeoutAsFailure": {TimeoutAsFailure: true},
-	} {
+	}
+	for _, name := range slices.Sorted(maps.Keys(cases)) {
+		bugs := cases[name]
 		o := opts()
 		o.Seeds, o.DeterminismChecks = 100, -1
 		all := o.Faults

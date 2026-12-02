@@ -13,6 +13,12 @@ func Current() *World { return nil }
 
 func (w *World) Yield() {}
 
+func (w *World) Sleep(d time.Duration)          {}
+func (w *World) Go(fn func())                   {}
+func Logf(w *World, format string, args ...any) {}
+
+func Buggify(w *World, name string) bool { return false }
+
 type Mutex struct{ s int }
 
 func (m *Mutex) Lock()   {}
@@ -41,3 +47,7 @@ func MakeChan[T any](w *World, n int) Chan[T] { return Chan[T]{} }
 type Timer struct{ C Chan[int] }
 
 type Ticker struct{ C Chan[int] }
+
+type Rand interface{ IntN(n int) int }
+
+func (w *World) Rand() Rand { return nil }

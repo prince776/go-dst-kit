@@ -147,3 +147,49 @@ type recorder struct {
 }
 
 func (r *recorder) Errorf(format string, args ...any) { r.msgs += fmt.Sprintf(format, args...) + "\n" }
+
+// Verifies: [flags-exit], [flags-iter-pull], [flags-gc-timing],
+// [flags-process-state], [flags-map-order], [flags-hidden-order],
+// [flags-escapes] (os/signal beyond NotifyContext)
+// Fails if: os.Exit, log.Fatal*, a Logger's Fatal*, klog's Fatal and
+// Exit, zap's and logrus's Fatal* (functions and methods), log.Panic*,
+// iter.Pull and Pull2, SetFinalizer, AddCleanup, weak.Make, os's process
+// identity and environment, a registry call outside init (expvar, the
+// default mux, flag, prometheus, promauto), a map range whose body makes
+// a World operation (directly, through a call given the World, or
+// through the package's own functions and methods), sync.Map.Range,
+// reflect's MapRange and MapKeys, maphash.MakeSeed, NumGoroutine, an
+// ordering of addresses, or signal.Ignore, Reset or Stop goes unreported;
+// or one is reported that is fine: logging that doesn't exit, ranging
+// over a sequence, a registry call in init, in main of package main or in
+// a package-level initializer, a registry or mux or flag set of its own,
+// a map range with a pure body or one that only logs, address equality.
+func TestRuntimeRules(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "runtimerules", "regmain")
+}
+
+// Verifies: [flags-cgo]
+// Fails if: import "C" in a simulated package goes unreported.
+func TestCgoImport(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "cgoimport")
+}
+
+// Verifies: [flags-setup-state]
+// Fails if: a setup given to dsttest.Run, Sweep, Explore or a Runner's
+// Run (a function literal, or a function of the package) that assigns,
+// increments, appends to, sets an element or field of, deletes from, or
+// changes through sync/atomic or a sync.Map a variable declared outside
+// it (the test function's or a package's), in a _test.go file, goes
+// unreported, also from a goroutine the setup starts; or one is reported
+// that is fine: state made inside the setup, reads, RunSeed (one seed in
+// this process), a non-test file, an excused line.
+//
+// Verifies: [flags-run-order]
+// Fails if: a run inside a map range, or inside an if (either branch),
+// a for loop or a switch whose condition or cases read a Report, goes
+// unreported, also inside a subtest's function; or one is reported that
+// is fine: a run in a slice range, under a condition reading no result,
+// in an if's init, or in a subtest (t.Run) per map entry.
+func TestSetupState(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "setupstate")
+}

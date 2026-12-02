@@ -12,8 +12,11 @@ a law in the package that implements it, with a test.
   point where the scheduler may switch to another runnable goroutine,
   chosen by the seed. That includes `Lock` and `RLock`, so races between
   separate critical sections are explored. Plain memory and `sync/atomic`
-  accesses between World operations are not interleaved (use `-race` for
-  data races). A loop that waits on an atomic must call `w.Yield()`
+  accesses between World operations are not interleaved, and `-race` can't
+  find those races: the hand-off between goroutines orders every step
+  before the next, so the race detector sees no two simulated goroutines
+  run concurrently. Run the code's ordinary tests, in the real World,
+  under `-race` for data races. A loop that waits on an atomic must call `w.Yield()`
   (runtime.Gosched in the real World): it returns once another goroutine
   has taken a step or time has advanced, so the goroutine waited for runs
   and its timers fire, and a spin no one can end is reported as a

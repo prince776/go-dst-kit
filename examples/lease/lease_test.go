@@ -2,6 +2,7 @@ package lease_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -199,10 +200,12 @@ func TestWallClockLeaseNeedsSteps(t *testing.T) {
 
 // The clock bugs need skew: with synchronized clocks they pass.
 func TestClockBugsNeedSkew(t *testing.T) {
-	for name, bugs := range map[string]lease.Bugs{
+	cases := map[string]lease.Bugs{
 		"NoDriftMargin":  {NoDriftMargin: true},
 		"AbsoluteExpiry": {AbsoluteExpiry: true},
-	} {
+	}
+	for _, name := range slices.Sorted(maps.Keys(cases)) {
+		bugs := cases[name]
 		o := optsFor(exaggerated)
 		o.DeterminismChecks = -1
 		o.Clock = dsttest.ClockOptions{Synchronized: true}

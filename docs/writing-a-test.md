@@ -713,6 +713,21 @@ that matters. Each of these made a real sweep pass while bugs were there.
   state is written (a lost update, say), find every other writer of that
   state and make the workload call them too. Fixing two writers and not
   the third passes the sweep.
+- **Assertions on what the setup wrote.** A sweep runs its seeds in
+  worker processes, so a setup that writes a variable of the test
+  function (`runs++`, `seen = append(seen, ...)`) writes the worker's
+  copy, and an assertion on it after the sweep checks the value it
+  started with. Report per-run observations with `h.Note(key, value)`
+  and read them from the report (`rep.Notes(key)`,
+  `dsttest.NotesOf[T](rep, key)`, `dsttest.SumNotes[N](rep, key)`), or
+  use `h.Count`, or check inside the run. dstlint reports such writes
+  (`[setup-state]`).
+- **Runs that depend on earlier runs.** A worker finds its Runner by the
+  order of the test function's `Run`, `Sweep` and `Explore` calls, so
+  make every call unconditionally and in a fixed order first, then
+  assert: not inside an `if rep.Failed()`, or a range over a map.
+  dstlint reports those (`[run-order]`), and a worker that finds other
+  options than the parent had fails loudly.
 - **Coverage you didn't check.** `h.Sometimes` the things that must happen
   (a payment credited, a token redeemed, a crash mid-request) and
   `h.Expect` them, so a workload that quietly stops doing them fails.

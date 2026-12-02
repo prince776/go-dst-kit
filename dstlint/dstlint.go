@@ -23,6 +23,22 @@
 //   - now-sub: a comparison of a World's Now with a monotonic time
 //   - unset-world: a struct literal leaving its World unset
 //   - mutable-global: a package-level variable written outside init
+//   - exit: os.Exit, log.Fatal and loggers' Fatal (and log.Panic), which
+//     end every seed of the test process
+//   - iter-pull: iter.Pull, whose coroutine the World didn't start
+//   - cgo: import "C", which no simulation reaches
+//   - gc-timing: finalizers, cleanups and weak pointers, which run when
+//     the collector decides
+//   - process-state: the pid, hostname and environment, and
+//     process-wide registries written outside init
+//   - map-order: World operations in map order, sync.Map.Range and
+//     reflect's map iteration
+//   - hidden-order: maphash.MakeSeed, runtime.NumGoroutine and ordering
+//     by address
+//   - setup-state: in a _test.go file, a setup that writes a variable
+//     declared outside it, a write a sweep's worker process keeps
+//   - run-order: in a _test.go file, a run made only on some paths, which
+//     a sweep's worker can't match to its Runner
 //
 // A line is excused with a comment giving the reason, at the end of the
 // line, or alone on the line above:
@@ -129,6 +145,54 @@
 //     left ([globals-outlive-processes] in dsttest). Not reported: a
 //     variable only set in its declaration or in init, another package's
 //     variable, a pointer read through without writing.
+//   - [flags-exit] In an opted-in package, os.Exit, log.Fatal* (functions
+//     and Logger methods), and the Fatal* (and klog's Exit*) functions and
+//     methods of klog, zap and logrus are reported with w.Exit as the
+//     fix; log.Panic* is reported pointing at h.OnPanic. Logging calls
+//     that don't exit are not reported.
+//   - [flags-iter-pull] In an opted-in package, iter.Pull and Pull2 are
+//     reported; ranging over a sequence is not.
+//   - [flags-cgo] A cgo file of an opted-in package is reported, at its
+//     import "C" or, as the go tool hands it over translated, at its
+//     package clause.
+//   - [flags-gc-timing] In an opted-in package, runtime.SetFinalizer,
+//     runtime.AddCleanup and weak.Make are reported.
+//   - [flags-process-state] In an opted-in package, os.Getpid, Getppid,
+//     Hostname, Getenv, LookupEnv, Setenv, Unsetenv, Environ, Clearenv and
+//     ExpandEnv are
+//     reported with the World's equivalent; so is a call to a
+//     process-wide registry (expvar's Publish and New*, http.Handle and
+//     HandleFunc, flag's definitions, prometheus's MustRegister, Register
+//     and DefaultRegisterer, promauto's New*) in a function other than
+//     init, or main in package main. Not reported: a registry call in a
+//     package-level initializer, or on a registry, mux or flag set of
+//     the code's own.
+//   - [flags-map-order] In an opted-in package, a range over a map whose
+//     body makes a World operation (a function or method of dst other
+//     than those that only read, like Now, Rand and Logf; a call given a
+//     *dst.World; or a call to a function or method of the package that
+//     makes one, transitively) is reported, as are sync.Map.Range and
+//     reflect.Value's MapRange and MapKeys. A map range whose body only
+//     computes, logs or reads the clock is not.
+//   - [flags-setup-state] In a _test.go file of any package, a setup
+//     given to dsttest.Run, Sweep or Explore, or a Runner's Run (a
+//     function literal, or a function of the package), that writes a
+//     variable declared outside it (the test function's, or a package's:
+//     assigns, increments, appends to, sets an element or field of,
+//     deletes from or clears, or changes through sync/atomic or a
+//     sync.Map) is reported, also from a goroutine it starts. Not
+//     reported: state the setup makes, reads, RunSeed and RunPath (one
+//     seed, in this process), a non-test file.
+//   - [flags-run-order] In a _test.go file of any package, a call to
+//     dsttest.Run, Sweep or Explore, or a Runner's Run, inside a range
+//     over a map, or inside an if, switch or loop whose condition reads a
+//     dsttest Report or Result, is reported, up to the subtest (testing's
+//     Run) it is in. Not reported: the call in an if's init, under a
+//     condition that reads no result, or in a subtest run per map entry.
+//   - [flags-hidden-order] In an opted-in package, maphash.MakeSeed,
+//     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of
+//     uintptr(unsafe.Pointer(...)) are reported; an equality of addresses
+//     is not.
 //
 // Depends on: golang.org/x/tools/go/analysis
 package dstlint
@@ -160,7 +224,8 @@ const (
 )
 
 // Rules lists every rule's name.
-var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable}
+var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
+	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder}
 
 // Analyzer reports World escapes in packages marked //dst:simulated.
 var Analyzer = &analysis.Analyzer{
@@ -212,7 +277,8 @@ var funcs = map[string]map[string]string{
 	"sync":        {"NewCond": "dst.NewCond", "OnceFunc": "dst.OnceFunc", "OnceValue": "dst.OnceValue", "OnceValues": "dst.OnceValues"},
 	"runtime":     {"Gosched": goschedAdvice, "NumCPU": "w.NumCPU", "GOMAXPROCS": "w.GOMAXPROCS to read it (a set is a hint a simulation ignores: excuse it)"},
 	"crypto/rand": {"Read": "w.Rand().CryptoRead", "Int": "crypto/rand.Int(dst.CryptoReader(w), max)", "Text": "dst.CryptoText(w)"},
-	"os/signal":   {"NotifyContext": "dst.NotifyContext", "Notify": "dst.NotifyContext"},
+	"os/signal": {"NotifyContext": "dst.NotifyContext", "Notify": "dst.NotifyContext",
+		"Ignore": signalAdvice, "Reset": signalAdvice, "Stop": signalAdvice},
 	"os": {
 		"Open": "dst.Open(w.FS(), ...)", "Create": "dst.Create(w.FS(), ...)", "OpenFile": "w.FS().OpenFile",
 		"ReadFile": "dst.ReadFile(w.FS(), ...)", "WriteFile": "dst.WriteFile(w.FS(), ...)",
@@ -258,6 +324,11 @@ var funcs = map[string]map[string]string{
 		"DialContext": "grpc.NewClient, as dstgrpc.NewClientExact(w, ...)",
 	},
 }
+
+// signalAdvice is the advice for os/signal beyond NotifyContext: a
+// simulation sends only SIGTERM, only through dst.NotifyContext.
+const signalAdvice = "dst.NotifyContext (a simulation sends SIGTERM only, only to it: an ignored or reset signal is invisible there, " +
+	"and the process dies at once where production would not)"
 
 // resolveAdvice is the advice for name resolution.
 const resolveAdvice = "a host name dialed through w.Net() (the World's network resolves names itself; the real resolver asks real DNS)"
@@ -338,8 +409,10 @@ func run(pass *analysis.Pass) (any, error) {
 		setters = worldSetters(pass)
 	}
 	var globals map[*ast.Ident]token.Pos
+	var worldFns map[types.Object]bool
 	if simulated {
 		globals = mutableGlobals(pass)
+		worldFns = worldFuncs(pass)
 	}
 	for _, f := range pass.Files {
 		ex := excuses(pass, f)
@@ -372,6 +445,10 @@ func run(pass *analysis.Pass) (any, error) {
 				escape(imp.Pos(), "a dot import of %s hides its escapes from dstlint; import it by name", path)
 			}
 		}
+		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+			setupState(pass, f, report(ruleSetupState))
+			runOrder(pass, f, report(ruleRunOrder))
+		}
 		if simulated {
 			unsetWorld(pass, f, setters, report(ruleUnsetWorld))
 			sharedPrimitives(pass, f, report(ruleShared))
@@ -384,6 +461,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			pooledWorldValues(pass, f, report(rulePooled))
 			nowSub(pass, f, report(ruleNowSub))
+			runtimeRules(pass, f, worldFns, report)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, isIdent := n.(*ast.Ident); isIdent {
