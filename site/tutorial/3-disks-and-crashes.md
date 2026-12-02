@@ -43,21 +43,18 @@ what the clients were told survives every crash.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.999s (1000x), 1763810 steps
+    100 seeds from 1: 33m20s simulated in 1.282s (1560x), 1763810 steps
     coverage (seeds that reached it, and times summed over seeds):
-          a crash lost an unsynced truncate                    1 seeds (  1.0%)        1 times
+          ...
           a crash lost an unsynced write                      43 seeds ( 43.0%)       68 times
-          disk lost unsynced writes                           43 seeds ( 43.0%)       69 times
+          ...
           disk tore a write                                    8 seeds (  8.0%)       10 times
           disk wrote a file back out of order (holes)         25 seeds ( 25.0%)       42 times
-          fault: disk.holes                                   25 seeds ( 25.0%)       42 times
-          fault: disk.power-loss-in-io                        39 seeds ( 39.0%)       77 times
-          fault: disk.torn                                    14 seeds ( 14.0%)       17 times
+          ...
           fault: host.power-loss                              63 seeds ( 63.0%)      229 times
-          fault: link.cut                                     67 seeds ( 67.0%)      255 times
-          fault: link.reset                                   35 seeds ( 35.0%)      104 times
-          machine crashed                                     63 seeds ( 63.0%)      229 times
---- PASS: TestStore (2.00s)
+          ...
+          host crashed                                        63 seeds ( 63.0%)      229 times
+--- PASS: TestStore (1.28s)
 ```
 
 Two hundred and twenty-nine power losses, sixty-eight of them losing a
