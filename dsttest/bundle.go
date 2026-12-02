@@ -169,7 +169,10 @@ func failureOf(err error) bundle.Failure {
 	var mis *MisuseError
 	var lim *LimitError
 	var pe *PanicError
+	var race *RaceError
 	switch {
+	case errors.As(err, &race):
+		f.Kind = "race"
 	case errors.As(err, &inv):
 		f.Kind, f.Check = "always", inv.Name
 	case errors.As(err, &fin):

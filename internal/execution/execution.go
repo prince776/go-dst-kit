@@ -19,6 +19,10 @@
 //
 // Laws (tests in dsttest, which drives it):
 //   - [exec-same] A job's result is the same in-process and in a worker.
+//   - [worker-races-reported] In a -race build, a data race the race
+//     detector finds in a worker during a job is that job's
+//     (Outcome.Race, with the report), as the race fails a test that runs
+//     in this process.
 //   - [process-end-is-one-seed] A job that ends its worker is one crashed
 //     job, with its output; the rest run.
 //   - [worker-recycle] A worker past its budget is replaced.
@@ -59,6 +63,9 @@ type Outcome struct {
 	Body   []byte
 	Crash  *Crash
 	Worker int
+	// Race is the race detector's report of data races the job made (a
+	// -race build): what the worker printed during the job.
+	Race string
 }
 
 // Crash is how a job ended its worker: How ("exit status 3", "signal:
@@ -237,6 +244,7 @@ type worker struct {
 	jobsW   *os.File
 	out     *ring
 	hello   bool
+	races   int  // the race detector's reports, at its last job's end
 	job     *Job // running
 	retired bool
 	exited  chan struct{}
@@ -405,7 +413,12 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 					e.retire(w)
 				}
 			}
-			more, stop := out(Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id})
+			o := Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id}
+			if ev.m.Usage != nil && ev.m.Usage.Races > w.races { // [worker-races-reported]
+				w.races = ev.m.Usage.Races
+				o.Race = w.out.since()
+			}
+			more, stop := out(o)
 			q.add(more, stop)
 		} else {
 			// The worker ended.
@@ -542,7 +555,7 @@ func Serve(tag string, handle Handler, usage func() wire.Usage) error {
 		if usage != nil {
 			u = usage()
 		}
-		u.Jobs, u.Heap = jobs, heapBytes()
+		u.Jobs, u.Heap, u.Races = jobs, heapBytes(), raceErrors()
 		if err := w.Send(wire.Msg{Type: wire.Done, ID: m.ID, Body: body, Usage: &u}); err != nil {
 			return err
 		}
@@ -582,11 +595,18 @@ func RunPattern(name string) string {
 // fuzzing, or write profiles and other output files. os.Exit really exits
 // in it (-test.paniconexit0=false): under go test the testing package
 // would make os.Exit(0) a panic a test could recover from.
+//
+// In a -race build, the race runtime's wait at exit (atexit_sleep_ms, a
+// second by default, for other threads' reports) is cut to 50ms: a worker
+// reports its jobs' races as each ends (Outcome.Race), and every Runner's
+// workers paid that second at their end (most of dsttest's time under
+// -race). GORACE's own settings come after, and win.
 func command(sp Spawn, env ...string) *exec.Cmd {
 	args := inherited()
 	args = append(args, "-test.run="+RunPattern(sp.Test), "-test.count=1", "-test.paniconexit0=false")
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
+	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
 	return cmd
 }
 

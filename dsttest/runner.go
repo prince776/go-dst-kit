@@ -211,6 +211,10 @@ func (r *Runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 				p, _ := ParsePath(paths[o.ID])
 				rr.R = Result{Seed: p.Seed, Path: p, Err: fmt.Errorf("dsttest: decoding the result of %v: %v", p, err)}
 			}
+			if o.Race != "" { // [worker-races-reported]
+				rr.R.Err = &RaceError{Seed: rr.R.Seed, Report: o.Race}
+				rr.R.Kind = failureOf(rr.R.Err).Kind
+			}
 		}
 		more, stop := out(index[o.ID], rr, o.Worker)
 		var mj []execution.Job

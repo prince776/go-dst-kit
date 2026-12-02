@@ -52,6 +52,9 @@ type Usage struct {
 	Heap       uint64           `json:"heap,omitempty"`
 	Jobs       int              `json:"jobs,omitempty"`
 	Counters   map[string]int64 `json:"counters,omitempty"`
+	// Races is how many data races the race detector has reported in the
+	// worker (a -race build), counting the job's.
+	Races int `json:"races,omitempty"`
 }
 
 // Writer writes messages; safe for concurrent use.

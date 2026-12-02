@@ -294,6 +294,17 @@ func (e *LimitError) Error() string { return e.Message }
 // overflow, out of memory, concurrent map writes, a signal). How is the
 // process's end, Output what it printed from the run's start (the last
 // 64 KiB).
+// RaceError is a data race the race detector found in a seed run in a
+// worker process (a -race build): its report.
+type RaceError struct {
+	Seed   uint64
+	Report string
+}
+
+func (e *RaceError) Error() string {
+	return fmt.Sprintf("seed %d made a data race (the race detector's report, from its worker):\n%s", e.Seed, strings.TrimRight(e.Report, "\n"))
+}
+
 type EndedError struct {
 	Seed   uint64
 	How    string
