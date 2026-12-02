@@ -153,6 +153,8 @@
 //     CrashSelf once the fault phase is over.
 //   - [fresh-seeds] -dst.first=random starts each sweep from a new seed,
 //     and -dst.first=N from N.
+//   - [keepgoing-lists-all] With KeepGoing, the option or -dst.keepgoing,
+//     Run lists every failing seed; without it, the first three.
 //   - [skew-explores] Machine clocks stay within the Clock bounds; fast,
 //     slow and at-bound clocks all occur.
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points

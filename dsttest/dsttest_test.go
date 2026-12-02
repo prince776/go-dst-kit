@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -486,6 +487,34 @@ func TestFirstSeedFlag(t *testing.T) {
 	a, b := first("random"), first("random")
 	if a == b || a == "1" {
 		t.Fatalf("random first seeds %s and %s", a, b)
+	}
+}
+
+// TestKeepGoingHelper runs a sweep whose every seed fails, when run as a
+// subprocess.
+func TestKeepGoingHelper(t *testing.T) {
+	if os.Getenv("DSTTEST_HELPER") != "1" {
+		t.Skip("subprocess helper for TestKeepGoingFlag")
+	}
+	dsttest.Run(t, dsttest.Options{Seeds: 6, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1},
+		func(h *dsttest.Harness) { h.Go(func(w *dst.World) { h.Failf("every seed fails") }) })
+}
+
+// Verifies: [keepgoing-lists-all]
+// Fails if: -dst.keepgoing lists fewer than all six failing seeds, or
+// without it more than three are listed.
+func TestKeepGoingFlag(t *testing.T) {
+	listed := func(args ...string) int {
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestKeepGoingHelper$", "-dst.bundle=off"}, args...)...)
+		cmd.Env = append(os.Environ(), "DSTTEST_HELPER=1")
+		out, _ := cmd.CombinedOutput() // it fails, by design
+		return len(regexp.MustCompile(`seed \d+ failed`).FindAllIndex(out, -1))
+	}
+	if n := listed("-dst.keepgoing"); n != 6 {
+		t.Errorf("-dst.keepgoing listed %d failing seeds, want all 6", n)
+	}
+	if n := listed(); n != 3 {
+		t.Errorf("without KeepGoing, %d failing seeds listed, want the first 3", n)
 	}
 }
 

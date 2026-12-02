@@ -80,6 +80,15 @@ type Failure struct {
 	ResumedAt string `json:"resumed_at,omitempty"`
 	Step      uint64 `json:"step"`    // the step it failed at
 	Time      int64  `json:"time_ns"` // and when, in simulated time since the run's start
+	// Stuck are the goroutines a "stuck" failure names, as it names them.
+	Stuck []Waiting `json:"stuck,omitempty"`
+}
+
+// Waiting is a goroutine that never finished: its task ("host/name#id",
+// as Failure.Task) and what it waits on.
+type Waiting struct {
+	Task string `json:"task"`
+	On   string `json:"on"`
 }
 
 // Fault is one enabled fault: on, with its settings, or off.

@@ -115,6 +115,12 @@ func (r *recorder) failing(h *Harness, site string) {
 	r.failStep, r.failTime, r.site = h.sim.S.Steps(), h.sim.S.Now(), site
 	var b strings.Builder
 	fmt.Fprintf(&b, "failed at step %d, %v\n\n%s\n%s\n%s\n", r.failStep, r.failTime, stacksFailing, debug.Stack(), stacksHosts)
+	if ws := h.test.M.Waiting(); len(ws) > 0 { // the workload's
+		fmt.Fprintf(&b, "\n%s (the test's own host: the workload):\n", h.test.M.Name)
+		for _, g := range ws {
+			fmt.Fprintf(&b, "  %s\n", g)
+		}
+	}
 	for _, m := range h.machines {
 		for _, p := range m.procs {
 			state := "running"
@@ -178,7 +184,7 @@ func failureOf(err error) bundle.Failure {
 	case errors.As(err, &fin):
 		f.Kind, f.Check = "final", fin.Name
 	case errors.As(err, &stuck):
-		f.Kind = "stuck"
+		f.Kind, f.Stuck = "stuck", stuck.tasks
 		if len(stuck.Stuck) == 0 {
 			f.Kind = "unfinished"
 		}
@@ -328,13 +334,14 @@ const maxStacks = 500
 // runStacks is the stacks of the run's goroutines among all (a Go stack
 // dump: "goroutine N [state]:" blocks; a task's goroutine is the one whose
 // stack has its sched.(*Task).main, with the task as receiver), the first
-// maxStacks of them: a process that ran other seeds holds their halted
+// maxStacks of them, each header naming its task ("goroutine 7 [select]:
+// task kv/kv.main#3"): a process that ran other seeds holds their halted
 // goroutines too, and a large system's run holds thousands. A note says
 // what was left out.
 func runStacks(all string, tasks []*sched.Task) string {
-	ours := map[string]bool{}
+	ours := map[string]string{} // the run's tasks, by address: their names
 	for _, t := range tasks {
-		ours[fmt.Sprintf("%p", t)] = true
+		ours[fmt.Sprintf("%p", t)] = t.String()
 	}
 	var kept []string
 	other, over := 0, 0
@@ -344,12 +351,13 @@ func runStacks(all string, tasks []*sched.Task) string {
 		}
 		m := taskMain.FindStringSubmatch(g)
 		switch {
-		case m == nil || !ours[m[1]]:
+		case m == nil || ours[m[1]] == "":
 			other++
 		case len(kept) >= maxStacks:
 			over++
-		default:
-			kept = append(kept, strings.TrimRight(g, "\n"))
+		default: // its header names the task: "goroutine 7 [select]: task kv/kv.main#3"
+			head, rest, _ := strings.Cut(strings.TrimRight(g, "\n"), "\n")
+			kept = append(kept, head+" task "+ours[m[1]]+"\n"+rest)
 		}
 	}
 	out := strings.Join(kept, "\n\n")

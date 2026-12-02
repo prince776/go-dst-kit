@@ -706,12 +706,13 @@ line (`bundle: DIR`). The runner reruns that seed once with a recorder
 the temp dir (`-dst.bundle=DIR` elsewhere, `-dst.bundle=off` for none):
 
 - `manifest.json`: the path, seed and fingerprint, the failure (the
-  check, its kind, the step, the goroutine that took the failing step),
+  check, its kind, the step, the goroutine that took the failing step,
+  and for a stuck run each stuck goroutine and what it waits on),
   the faults, settings, coverage, and the Go, kit and platform;
 - `events.jsonl`: every logged event with its step, time, host, process
   and goroutine;
 - `timeline.json`, `stacks.txt` (every goroutine when it failed, with
-  what it waits on), and `index.html`, the timeline as a page that opens
+  what it waits on, each stack headed by its goroutine's name), and `index.html`, the timeline as a page that opens
   from disk.
 
 The `dst` command reads it (`go install
