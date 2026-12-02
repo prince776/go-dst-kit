@@ -1,5 +1,5 @@
 // Package dsttest runs deterministic simulation tests: it sweeps seeds,
-// and for each one builds a simulated World of machines, injects faults,
+// and for each one builds a simulated World of hosts, injects faults,
 // checks invariants, and reports failures with a command that replays
 // them exactly.
 //
@@ -8,7 +8,7 @@
 //			for _, name := range []string{"db1", "db2", "db3"} {
 //				h.Host(name, func(w *dst.World) { store.Serve(w, name) })
 //			}
-//			h.Go(func(w *dst.World) { workload(w, h) })     // clients, on a machine that never fails
+//			h.Go(func(w *dst.World) { workload(w, h) })     // clients, on the test's own host
 //			h.Always("one leader", checkLeaders)            // after every step
 //			h.Final("converged", checkConverged)            // after recovery
 //		})
@@ -17,14 +17,24 @@
 // The setup function runs once per seed, possibly in parallel with other
 // seeds: keep every piece of state the run uses inside it.
 //
+// Which entry point:
+//   - Run, in a test function: sweeps the seeds and fails the test for
+//     each failing one, with its replay line. Most tests need only this.
+//   - Sweep, when the test asserts on the Report itself (a planted bug
+//     that must be caught, a coverage count); Plants for a set of them.
+//   - Explore, guided exploration: forks runs at rare states instead of
+//     only starting fresh seeds (-dst.explore=N does it for Run).
+//   - RunSeed and RunPath, one run in this process, without a
+//     testing.T: replaying a path from code, and the examples.
+//
 // Each seed runs in phases. The setup function runs at the start of the
 // fault phase (Phase reports Faulty), before any fault: a workload it
 // starts never finds another phase first. During the fault phase the
 // runner injects the faults Options.Faults enables (package faults' and
-// the test's own, package fault): it powers machines off and on, pauses
+// the test's own, package fault): it powers hosts off and on, pauses
 // them, cuts links, and its disks and network inject their own, at rates
 // chosen per seed (swarm testing: each fault is off in some seeds).
-// During the recovery phase every machine is back and
+// During the recovery phase every host is back and
 // the network is whole: a correct system must recover. Then the Final
 // checks run. A failing seed prints:
 //
@@ -33,10 +43,9 @@
 // (with -tags when the test binary was built with them), which reruns
 // exactly that seed with an event log.
 //
-// Flags: -dst.seed=N (one seed), -dst.seeds=N, -dst.first=N|random (where
-// the sweep starts; nightly runs use random), -dst.v (event log),
-// -dst.parallel=N (worker processes; see Runner), -dst.budget,
-// -dst.inprocess.
+// The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first,
+// -dst.v, and the rest) are listed with go test -args -help, and in the
+// site's flags reference.
 //
 // Verified:
 //   - [host-and-process] A host's processes (Harness.Process) share its
