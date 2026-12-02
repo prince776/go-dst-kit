@@ -23,10 +23,13 @@ choice of who runs next comes from the seed, the whole interleaving is a
 function of the seed.
 
 Every World operation is a **scheduling point**, including `Lock` and
-`RLock`, so races between separate critical sections are explored. Plain
-memory accesses and `sync/atomic` between World operations aren't
-interleaved. Use `-race` for data races, and `w.Yield()` in loops that
-spin on an atomic.
+`RLock`, so races between separate critical sections are explored, and
+every operation of dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`,
+...), so lock-free races between them are too. Plain memory accesses and
+`sync/atomic` between World operations aren't interleaved: a loop that
+spins on a `sync/atomic` needs `w.Yield()`, and data races between
+simulated goroutines need the code's ordinary tests under `-race`
+([Limits](/limits#atomics-and-data-races)).
 
 ## Choosing who runs next
 

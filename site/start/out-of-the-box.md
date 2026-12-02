@@ -76,7 +76,7 @@ a check of yours.
 | Escapes | code that waits outside the World (a real `time.Sleep`, a raw channel or lock, real I/O), found as it happens; `-dst.strict` fails the seed |
 | Misuse | a World operation from a goroutine the World didn't start, a lock held by a dead process, a double unlock |
 | Panics | a panic on any simulated goroutine, with its stack; `OnPanic` makes chosen panics kill the process instead |
-| Data races | under `-race`, a race the race detector finds in a seed fails that seed, with the detector's report |
+| Data races | under `-race`, a race the race detector finds in a seed (a simulated goroutine against a raw one) fails that seed, with the detector's report; races between simulated goroutines it can't see ([Limits](/limits#atomics-and-data-races)) |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error ends its worker, and is reported as one failed seed with its output |
 
 [Escapes](/guides/escapes) covers the escape detector and `dstlint`,

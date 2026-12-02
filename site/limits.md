@@ -23,11 +23,18 @@ the fix is to sort the keys.
 
 ## Atomics and data races
 
-The scheduler switches goroutines only at World operations. Code that
-synchronizes through `sync/atomic` (lock-free queues, published flags)
-gets no interleavings between its atomic operations, and data races
-aren't explored at all. Run `-race` for races. A loop that spins on an
-atomic must call `w.Yield()`, or the goroutine it waits for never runs.
+The scheduler switches goroutines only at World operations. dst's typed
+atomics (`dst.Int64`, `dst.Pointer[T]`, ...) are World operations, so
+lock-free code written with them gets its interleavings explored. Plain
+`sync/atomic` and plain memory accesses between World operations are
+not interleaved, and a loop that spins on a `sync/atomic` must call
+`w.Yield()`, or the goroutine it waits for never runs.
+
+Data races between simulated goroutines are invisible to `-race`: only
+one runs at a time, and each hand-off orders it before the next. The
+race detector still catches a simulated goroutine racing a raw one, and
+fails that seed. For the rest, run the code's ordinary tests, in the
+real World, under `-race`.
 
 ## Exploration is random, not exhaustive
 
