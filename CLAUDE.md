@@ -20,11 +20,11 @@ waits or is nondeterministic. The design and its approved decisions:
 | `internal/devenv/` | implements `sim.Env` over the scheduler |
 | `internal/simworld/` | wires devices into simulated Worlds and machines |
 | `internal/worldtest/` | the contract suite run against both Worlds |
-| `internal/points/` | fault-point registry behind `dst.Inject` and `w.Buggify` |
+| `internal/points/` | fault-point registry behind `dst.Inject` and `dst.Buggify` |
 | `fault/` | the fault API: `Fault`/`Injector`, `Scheduled`/`PerCall`/`Property`, params (`Every`, `Lasting`, `Size`, `Level`, `Chance`), `Mix` (`Enable`/`With`/`Set`/`Off`/`Limit`), `Either`/`Together`/`Then`, `Group`, targets and choosers |
 | `faults/` | the built-in faults (`host.*`, `process.*`, `link.*`, `disk.*`, `clock.*`, `service.outage`), declared on `fault`'s public API only |
-| `internal/faultrun/` | runs a `Mix` in one simulation: per-fault streams, groups, limits, per-call and property faults |
-| `dsttest/` | the runner: hosts, processes, named devices, services (`h.Host`, `h.Process`, `h.Service`); seeds, the nemesis, phases, invariants, the timeline, replay |
+| `internal/injector/` | runs a run's faults: resolving a `Mix` (per-fault streams, groups, limits, per-call and property answers) and the scheduled-fault loop (turns, numbering, strikes, triggers, Undos) |
+| `dsttest/` | the runner: hosts, processes, named devices, services (`h.Host`, `h.Process`, `h.Service`); seeds, the fault phase, phases, invariants, the timeline, replay |
 | `check/` | linearizability checker, KV model, World-timed History |
 | `dsthttp/` | net/http over the World |
 | `dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
