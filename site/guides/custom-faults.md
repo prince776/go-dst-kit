@@ -1,5 +1,8 @@
 # Your own faults
 
+You need this when something your system depends on fails in a way the
+built-in faults don't model.
+
 The built-in faults (package `faults`) cover hosts, processes, links,
 disks, clocks and services. A test adds its own the same way they are
 declared: a name, a schedule, a choice of target, and what to do. The

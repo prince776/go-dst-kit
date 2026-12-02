@@ -40,21 +40,40 @@ export default defineConfig({
         ],
       },
       {
-        text: 'Guides',
+        text: 'Guides: adopting',
+        collapsed: false,
         items: [
           { text: 'Migrating your code', link: '/guides/migrating' },
-          { text: 'Writing a simulation test', link: '/guides/writing-tests' },
+          { text: 'Escapes', link: '/guides/escapes' },
+          { text: "Services you don't run", link: '/guides/services' },
+          { text: 'Your own filesystem or network', link: '/guides/devices' },
+        ],
+      },
+      {
+        text: 'Guides: writing good tests',
+        collapsed: false,
+        items: [
+          { text: 'Designing the workload', link: '/guides/workload' },
           { text: 'Checks that mean something', link: '/guides/checks' },
           { text: 'Faking the services you call', link: '/guides/fakes' },
-          { text: 'Your own filesystem or network', link: '/guides/devices' },
-          { text: 'Your own devices', link: '/guides/custom-devices' },
-          { text: 'Your own faults', link: '/guides/custom-faults' },
-          { text: "Services you don't run", link: '/guides/services' },
-          { text: 'Escapes', link: '/guides/escapes' },
           { text: 'Proving your checks work', link: '/guides/proving-checks' },
+        ],
+      },
+      {
+        text: 'Guides: finding bugs',
+        collapsed: false,
+        items: [
           { text: 'When a seed fails', link: '/guides/debugging' },
           { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
           { text: 'Running in CI', link: '/guides/ci' },
+        ],
+      },
+      {
+        text: 'Guides: extending',
+        collapsed: false,
+        items: [
+          { text: 'Your own devices', link: '/guides/custom-devices' },
+          { text: 'Your own faults', link: '/guides/custom-faults' },
         ],
       },
       {

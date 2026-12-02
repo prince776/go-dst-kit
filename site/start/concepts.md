@@ -186,6 +186,6 @@ dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      servi
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```
 
-Next: [Writing a simulation test](/guides/writing-tests) builds a real
-test from these pieces, and [How it works](/internals/) explains how a
+Next: [the tutorial](/tutorial/1-a-store-on-a-host) builds a real test
+from these pieces, and [How it works](/internals/) explains how a
 single seed can decide every choice in a run.

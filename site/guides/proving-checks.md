@@ -1,5 +1,8 @@
 # Proving your checks work
 
+You need this when a sweep passes and you want to know it would have
+failed with the bug in, or when you're validating a fix.
+
 A sweep that passes says one of two things: the system is correct, or
 the checks can't see the bug. You can't tell which from the pass. The
 way to tell is to put a bug in on purpose and watch a check catch it.

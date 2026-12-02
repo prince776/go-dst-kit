@@ -1,5 +1,9 @@
 # Your own devices
 
+You need this when a program on a host talks to something besides its
+disk and network, such as an HSM, a second disk or a sensor, and the
+test needs a fake of it.
+
 A host in a simulation has a clock, disks, a network address and its
 processes. Anything else the program talks to on that host (a
 hardware security module, a second disk, a GPU, a sensor) is a **named
@@ -27,10 +31,12 @@ Use `LookupDevice` on a production path where the device is optional: a
 `realworld.Named` that lacks it would make `Device` panic at run time.
 A host's processes all see the host's devices.
 
-A device mounted with `MountAt(dir)` must be a `device.Disk`: the host's
-files under `dir` go to it. `dsttest.DefaultDisk(env)` is the disk the
-simulation would have made (with this run's disk faults), for a wrapper
-to wrap.
+A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))` puts
+the host's files under `dir` on the disk `mk` makes, and
+`dsttest.Named(name)` makes it a named device too, which the program
+finds with `dst.Device` and `fault.Devices` targets by name.
+`dsttest.DefaultDisk(env)` is the disk the simulation would have made
+(with this run's disk faults), for a wrapper to wrap.
 
 ## The fake: `sim.Env`
 

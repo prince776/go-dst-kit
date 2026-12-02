@@ -1,5 +1,8 @@
 # Checks that mean something
 
+You need this when you're deciding what a test asserts, or when a
+failure turns out to be the check's fault rather than the system's.
+
 A simulation finds bugs only through its checks. A check too weak lets
 bugs through. A check too strong reports bugs that aren't there, and
 those cost more than they look: in one round of the raft adoption, two

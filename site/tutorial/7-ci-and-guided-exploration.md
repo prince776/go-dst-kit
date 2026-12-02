@@ -86,9 +86,10 @@ fault right after the fork, where the interesting state was. Still, a
 plain sweep of 300 seeds reached the same 249, in 22 seconds instead of
 55. That's the honest result for a store like this one: every bug the
 tutorial planted shows up within a few seeds, and a sweep finds such
-bugs faster than guidance does. Guidance pays on bugs rarer than about
-one in a thousand seeds, where it was 1.8 to 17 times faster on rosedb
-and found raft bugs no 1,000-seed sweep reached. So run the sweep first,
+bugs faster than guidance does. Guidance pays on bugs a sweep finds once
+in 1,000 seeds or less: on rosedb's rarest planted bugs it was 1.8× to
+17× faster, and it found raft bugs no 1,000-seed sweep reached ([the
+measurements](/guides/guided-exploration#when-it-pays)). So run the sweep first,
 and give exploration the budget once the sweep has gone quiet.
 [Finding rare bugs](/guides/guided-exploration) covers when it pays,
 choosing what it steers by, and measuring whether it worked.
@@ -100,7 +101,7 @@ crashes, a faked service, a failing seed and CI. The guides go deeper,
 one job each:
 
 - adopting the kit on existing code: [Migrating your code](/guides/migrating);
-- writing tests that find bugs: [Writing a simulation test](/guides/writing-tests)
+- writing tests that find bugs: [Designing the workload](/guides/workload)
   and [Checks that mean something](/guides/checks);
 - understanding a failure: [When a seed fails](/guides/debugging).
 

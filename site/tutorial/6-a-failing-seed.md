@@ -84,7 +84,7 @@ $ dst trace /var/folders/…/TestPlanted/1 -kind fault | grep 'power o'
     4797   9.388800824s  test       main                 fault  inject: power on kv
 ```
 
-`kv` lost power three times, and that is the whole story. A machine that
+`kv` lost power three times, and that is the whole story. A host that
 loses power sends nothing: no FIN, no reset, as with a real power cut.
 Its peers learn it's gone only when they send it something after it
 comes back, and get a reset. A client that has sent its request and only

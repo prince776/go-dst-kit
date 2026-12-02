@@ -1,5 +1,9 @@
 # Bringing your own filesystem or network
 
+You need this when your production code runs on a filesystem or network
+of your own, or a test should model storage or a network differently
+from the built-in disk and network.
+
 The disk and network every simulated host gets aren't special. They're
 two **devices**, `device/simdisk` and `device/simnet`, built only on the
 public `device` and `sim` packages, and you can use your own instead: in

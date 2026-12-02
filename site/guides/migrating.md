@@ -1,5 +1,8 @@
 # Migrating your code
 
+You need this when you have existing Go code, a service or a library,
+and want to test it in simulation.
+
 Migrating means one thing: everything that waits or is nondeterministic
 goes through a `*dst.World` instead of the language and standard
 library. The structure of your code, its goroutines and its channels all
@@ -62,8 +65,7 @@ struct assignment wiped, so the sweep reports each place it happened
 once, as a warning:
 
 ```text
-dsttest: warning: a nil World fell back to the simulated one at config.go:57
-(mylib.(*Config).world) in 50 of 50 seeds
+dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(*Config).world) in 50 of 50 seeds (50 times): a World field left unset? (dst.Or)
 ```
 
 ::: warning Don't fall back to `realworld.Default()`
@@ -137,7 +139,7 @@ and run the linter:
 
 ```text
 $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
-store/log.go:42:9: time.Now escapes the World; use w.Now()
+…/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 
 Fix what it reports, or excuse a line with `//dst:ok` and a reason. The
@@ -190,4 +192,4 @@ Recorded seeds replay with the code they were found on; after
 regenerating, find them again with a sweep.
 :::
 
-Next: [Writing a simulation test](/guides/writing-tests).
+Next: [Designing the workload](/guides/workload).

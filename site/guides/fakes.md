@@ -1,5 +1,8 @@
 # Faking the services you call
 
+You need this when your system talks to a service the simulation can't
+run, and the test needs a fake that fails the way the real one does.
+
 Your system talks to things you don't run: an object store, a managed
 database, a payments API, a webhook sender. The simulation can't run
 them, so you give it a **fake**. A fake that only ever succeeds tests
@@ -16,14 +19,14 @@ the runner can't do itself:
 | Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: the code must recover on restart |
 | Your process dies, the host stays up | `process.kill`: the disk keeps unsynced writes | nothing |
 | It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
-| Your disk loses or tears unsynced writes | `faults.Disk...` | nothing |
+| Your disk loses or tears unsynced writes | `faults.Disk()` | nothing |
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: the code must handle the errors |
-| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network...` | nothing |
+| The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()` | nothing |
 | Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |
 | A service you call fails, times out, is slow | `points`: the fault points in its fake | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | nothing beyond naming points `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake, returning that response | the error response |
-| Your own code should take a rare legal path | `w.Buggify` | the other path |
+| Your own code should take a rare legal path | `dst.Buggify` | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults`; the full list
 is in [the fault model](/reference/fault-model).
@@ -114,7 +117,7 @@ slow.
 
 ## Buggify
 
-`w.Buggify(name)`, after FoundationDB's BUGGIFY, is a point in your own
+`dst.Buggify(w, name)`, after FoundationDB's BUGGIFY, is a point in your own
 code. It returns true now and then in a simulation (active in about a
 quarter of seeds, then on about a quarter of calls) and always false in
 the real World. Use it to take a legal but rare path: a tiny buffer, an

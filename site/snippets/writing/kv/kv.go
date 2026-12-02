@@ -1,4 +1,4 @@
-// Package kv stands in for the writing-tests guide's replicated store.
+// Package kv stands in for the workload guide's replicated store.
 //
 //dst:simulated
 package kv

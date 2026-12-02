@@ -1,5 +1,8 @@
 # Finding rare bugs
 
+You need this when the nightly sweep has gone quiet and you suspect bugs
+that need states fresh seeds rarely reach.
+
 A sweep runs fresh seeds, and each starts its history from scratch. That's
 the right default: most bugs show up in the first few hundred seeds.
 Some bugs need a state that fresh seeds almost never reach, though: a

@@ -1,18 +1,23 @@
 # Running in CI
 
+You need this when you're putting simulation tests in CI: how many seeds
+on each push, how many at night, and what to keep when one fails.
+
 A simulation test is an ordinary Go test, so CI runs it like any other.
-The question is how many seeds, from where, and what to keep when one
-fails.
+The questions are how many seeds, from where, and what to keep when one
+fails. [Chapter 7 of the tutorial](/tutorial/7-ci-and-guided-exploration)
+sets up both budgets for one test.
 
 ## Two budgets: every push, and every night
 
 ```sh
-go test ./...                                         # every push: a few hundred fixed seeds
+go test ./...                                         # every push: the fixed seeds 1 to 100
 go test ./... -dst.seeds=20000 -dst.first=random      # nightly: a fresh range every night
 ```
 
 **On every push**, a fixed range of seeds (`Options.Seeds`, default 100,
-10 with `-short`) is a regression gate. It's the same histories every time,
+and 10 with `-short` when the test leaves it unset) is a regression
+gate. It's the same histories every time,
 so a failure means the code changed.
 
 **Nightly**, a long sweep from a random first seed explores histories no
@@ -54,23 +59,12 @@ go test -tags dstbugs -run TestChecksCatchTheirBugs ./...
 A check that stops catching its bug fails the build, so the sweep can't
 quietly lose its teeth.
 
-## Useful flags
+## The flags CI uses
 
-| Flag | Does |
-|---|---|
-| `-dst.seeds=N` | sweep N seeds |
-| `-dst.first=N` or `random` | first seed of the sweep |
-| `-dst.seed=N` | run one seed |
-| `-dst.path=P` | replay one path (a seed with forks) |
-| `-dst.v` | print the event log (with `-dst.seed` or `-dst.path`) |
-| `-dst.keepgoing` | list every failing seed, not just the first few |
-| `-dst.parallel=N` | seeds run at once (default GOMAXPROCS) |
-| `-dst.explore=N` | guided exploration with N runs instead of a sweep |
-| `-dst.save` | save failing paths to the corpus |
-| `-dst.corpus=false` | skip replaying the corpus |
-| `-dst.json=FILE` | one JSON line per run, for tools like dstbench |
-
-All of them are in [Flags and options](/reference/flags).
+`-dst.seeds` and `-dst.first` size and place the sweep, `-dst.keepgoing`
+lists every failing seed, `-dst.save` keeps them, and `-dst.json=FILE`
+writes one JSON line per run for tools. Every flag is in [Flags and
+options](/reference/flags).
 
 ## Things that make CI lie
 
@@ -80,8 +74,9 @@ All of them are in [Flags and options](/reference/flags).
 - **Inputs that change per process.** Keys generated at test start,
   crypto that reads a variable number of random bytes: anything that
   differs between processes breaks replay across processes. Load fixed
-  test keys from testdata. The runner re-runs a seed in a fresh process
-  to catch this (`-dst.xprocess`, on by default).
+  test keys from testdata. The runner reruns its first seeds in another
+  process to catch this ([A seed that runs differently
+  twice](/guides/debugging#_6-a-seed-that-runs-differently-twice)).
 - **Dates.** Each seed draws when its clocks start: in half the seeds a
   random instant in 2030, in the other half just before a midnight, the
   first of a month or a new year, so the boundary falls inside the run.

@@ -139,8 +139,9 @@ histories.
 
 - [The mental model](/start/concepts) explains the pieces you just used:
   hosts, processes, devices, services and faults.
-- [Writing a simulation test](/guides/writing-tests) shows how to test a
-  real service: workloads, several hosts, checks that hold under faults.
+- [The tutorial](/tutorial/1-a-store-on-a-host) tests a replicated
+  store in seven steps: hosts, the network, crashes, checks, a faked
+  service, a failing seed and CI.
 - [Migrating your code](/guides/migrating) brings an existing project
   onto a World: a tool does the substitutions, and the guide says what
   it can't.

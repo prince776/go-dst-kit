@@ -1,5 +1,8 @@
 # Escapes
 
+You need this when a seed doesn't replay, a run warns that a goroutine
+waited in real time, or you're checking what a migration missed.
+
 A simulation is deterministic because everything that waits waits in the
 World: its goroutines, timers, channels, locks, files and network. Code
 that waits anywhere else **escapes**: it waits in real time, which no

@@ -1,5 +1,9 @@
 # Services you don't run
 
+You need this when your program calls a service you don't run, such as a
+bank's API or a cloud table, and cuts, slow links and outages should
+reach those calls as they would in production.
+
 A program calls services the simulation doesn't run: a bank's API, a
 cloud table, a managed queue. In a test each is a fake, and each call to
 it goes through `dst.Call`, a fault point the runner can make fail. Give
