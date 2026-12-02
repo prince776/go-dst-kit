@@ -2,8 +2,11 @@ package dsttest
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -289,8 +292,10 @@ func TestCapHolds(t *testing.T) {
 // does; a link is Slow, Lossy or UDPBlocked on the timeline other than
 // exactly when h.Link says it adds latency, loses, or drops datagrams
 // (Slow all run, the other two ending with the fault phase), each named
-// by its property; a slow disk has no Slow entry (or one that isn't
-// disk.slow's); a latency spike isn't one Slow entry on every link
+// by its property; a disk is Slow on the timeline (one entry, all run,
+// named disk.slow) other than exactly when its fsyncs, timed by its
+// host, show it slow (those outside its stalls averaging over 3x the
+// run's SyncLatency, or 1ms); a latency spike isn't one Slow entry on every link
 // (target "") from the start, open, exactly when the network's latency is
 // the run's x20; a disk's Stalled entries aren't exactly the stalls the
 // event log shows ("disk D stalls for d"), merged when one begins before
@@ -304,15 +309,25 @@ func TestTimelinePeriods(t *testing.T) {
 		Enable("disk.stall") // on in half the runs (not Settable)
 	opts := Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 500 * time.Millisecond}
 	seen := map[string]int{}
+	lo, hi := math.Inf(1), 0.0 // the margins of the slow-disk verdicts
 	for seed := uint64(1); seed <= 30; seed++ {
 		var failure error
 		var log []string
+		syncs := map[string][]span{} // each host's fsyncs that returned (true time), across its boots
 		res := runSeed(seed, opts, func(h *Harness) {
 			names := []string{"a", "b", "c"}
 			for _, n := range names {
 				h.Host(n, func(w *dst.World) {
 					for i := 0; ; i++ {
-						dst.WriteFile(w.FS(), fmt.Sprint("f", i%5), make([]byte, 100), 0o644)
+						name := fmt.Sprint("f", i%5)
+						dst.WriteFile(w.FS(), name, make([]byte, 100), 0o644)
+						if f, err := w.FS().OpenFile(name, os.O_WRONLY, 0); err == nil {
+							start := h.sim.S.Now()
+							if f.Sync() == nil {
+								syncs[n] = append(syncs[n], span{from: start, to: h.sim.S.Now()})
+							}
+							f.Close()
+						}
 						w.Sleep(20 * time.Millisecond)
 					}
 				})
@@ -333,18 +348,6 @@ func TestTimelinePeriods(t *testing.T) {
 					seen["full"]++
 				}
 				for _, m := range h.Hosts() {
-					slow := tl.For(m.Name() + "/disk").Of(Slow)
-					sd := m.m.SimDisk(0)
-					want := 0
-					for _, sp := range sd.Timeline() {
-						if sp.What == Slow {
-							want++
-						}
-					}
-					if len(slow) != want || want > 0 && slow[0].Fault != "disk.slow" {
-						return fmt.Errorf("%s: slow disk entries %v, the disk says %d", m.Name(), slow, want)
-					}
-					seen["slow disk"] += want
 					var got []span
 					for _, e := range tl.For(m.Name() + "/disk").Of(Stalled) {
 						s := span{from: e.From.Sub(base), open: e.To.IsZero()}
@@ -359,6 +362,35 @@ func TestTimelinePeriods(t *testing.T) {
 						return fmt.Errorf("%s: stalled entries %v, the log's stalls %v", m.Name(), got, want2)
 					}
 					seen[Stalled] += len(got)
+					// A slow disk, as its fsyncs show it: a Sync sleeps an
+					// exponential time of mean SyncLatency (capped at 10x),
+					// and disk.slow makes that mean max(SyncLatency, 1ms)
+					// times 10 to 100. The fsyncs outside its stalls (which
+					// lengthen them) average under 1x that floor on a disk
+					// that isn't slow, and about 10x or more on one that is.
+					slow := tl.For(m.Name() + "/disk").Of(Slow)
+					var total time.Duration
+					n := 0
+					for _, sy := range syncs[m.Name()] {
+						if !slices.ContainsFunc(got, func(st span) bool { return sy.to >= st.from && (st.open || sy.from <= st.to) }) {
+							total += sy.to - sy.from
+							n++
+						}
+					}
+					if n < 5 {
+						return fmt.Errorf("%s: %d fsyncs returned outside stalls, too few to tell a slow disk", m.Name(), n)
+					}
+					mean, floor := total/time.Duration(n), max(h.Settings().SyncLatency, time.Millisecond)
+					want := mean > 3*floor
+					if want != (len(slow) == 1) || len(slow) > 1 || want && (slow[0].Fault != "disk.slow" || !slow[0].From.Equal(base) || !slow[0].To.IsZero()) {
+						return fmt.Errorf("%s: slow disk entries %v, but its %d fsyncs average %v (SyncLatency %v): slow %v", m.Name(), slow, n, mean, h.Settings().SyncLatency, want)
+					}
+					if want {
+						seen["slow disk"]++
+						lo = min(lo, float64(mean)/float64(floor))
+					} else {
+						hi = max(hi, float64(mean)/float64(floor))
+					}
 				}
 				var spikes Timeline
 				for _, e := range tl {
@@ -414,7 +446,7 @@ func TestTimelinePeriods(t *testing.T) {
 			t.Errorf("vacuous: no %s on the timeline (%v)", k, seen)
 		}
 	}
-	t.Logf("over 30 seeds: %v", seen)
+	t.Logf("over 30 seeds: %v; fsyncs' mean over the floor: slow disks %.1fx at least, others %.1fx at most", seen, lo, hi)
 }
 
 func cmpOr(errs ...error) error {
