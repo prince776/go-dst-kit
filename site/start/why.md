@@ -95,7 +95,27 @@ the World is simulated.
   invisible to the simulation. A linter and a determinism check catch
   most of these.
 
-If your system is a pure function, you don't need this. If it has
-goroutines, a disk, a network, or anything that must survive a crash, the
-[quickstart](/start/quickstart) shows in ten minutes what a simulation
-finds that a test doesn't.
+## When not to use it
+
+A simulation tests the logic of a concurrent, failure-prone program. It
+is the wrong tool for the rest:
+
+- **Code without concurrency or failure.** A parser or a pure function
+  has no interleavings and nothing to crash: unit tests and Go's fuzzing
+  cover it better.
+- **Speed.** Simulated time costs nothing, so a simulation says nothing
+  about throughput, latency budgets or GC pauses. Benchmark and load-test
+  the real thing.
+- **The real platform.** The simulated disk and network model what a
+  real one may do, not what ext4, a particular SSD or the kernel's TCP
+  stack does. A bug in those, or in how your code configures them, needs
+  tests on real infrastructure, such as Jepsen-style fault injection.
+- **Code the World can't reach.** A dependency that starts its own
+  goroutines or does its own I/O (a cgo library, a database driver) runs
+  outside the simulation. You fake it at its boundary
+  ([Services you don't run](/guides/services)), and the simulation tests
+  your side of that boundary, not the dependency.
+
+If your system has goroutines, a disk, a network, or anything that must
+survive a crash, the [quickstart](/start/quickstart) shows in ten minutes
+what a simulation finds that a test doesn't.

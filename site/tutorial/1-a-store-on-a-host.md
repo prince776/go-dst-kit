@@ -80,5 +80,5 @@ the check fails CI:
 The store lives and dies with its one host, and its clients share its
 process. Real clients are elsewhere, on a network that delays, drops
 and cuts their messages. [Chapter 2](/tutorial/2-the-network) moves the
-clients to a host of their own and makes them reach the store over the
-simulated network.
+clients off the store's host and makes them reach it over the simulated
+network.
