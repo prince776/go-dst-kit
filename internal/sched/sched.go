@@ -655,7 +655,21 @@ type Task struct {
 	// it runs: a kill before then passes the wake-up on
 	// ([wakeup-survives-kill]).
 	wokenBy any
+	// call is the dst.Call whose operation the task is running (dst.Step
+	// finds it here), or nil.
+	call any
 }
+
+// SetCall sets the call whose operation the task runs (dst.Call's, for
+// dst.Step), returning the one it replaces: a call made inside another's
+// operation restores the outer one when it returns.
+func (t *Task) SetCall(c any) (prev any) {
+	prev, t.call = t.call, c
+	return prev
+}
+
+// Call is the call whose operation the task runs, or nil.
+func (t *Task) Call() any { return t.call }
 
 // Sched returns the task's scheduler.
 func (t *Task) Sched() *Scheduler { return t.s }

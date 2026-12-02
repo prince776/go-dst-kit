@@ -176,3 +176,43 @@ func TestOverridesByPrefix(t *testing.T) {
 		t.Errorf("an override replaces the whole configuration; latency %v remained", time.Duration(lat))
 	}
 }
+
+// Verifies: [stops-only-stepped]
+// Fails if a point stops before it stepped; stepping it, and deciding
+// its stops, changes its other settings or its sequence of Inject
+// decisions; or its drawn Stop isn't 0 in some seeds and set in others.
+func TestStopsOnlyStepped(t *testing.T) {
+	set, unset := 0, 0
+	for seed := uint64(1); seed <= 200; seed++ {
+		a, b := New(seed, nil), New(seed, nil)
+		a.SetActive(true)
+		b.SetActive(true)
+		if stop, _ := a.StopCall("x.op"); stop {
+			t.Fatalf("seed %d: a call stopped before the point stepped", seed)
+		}
+		before := a.Config("x.op", false)
+		a.Stepped("x.op")
+		after := a.Config("x.op", false)
+		if before.Fail != after.Fail || before.FailAfter != after.FailAfter || before.Slow != after.Slow || before.Latency != after.Latency {
+			t.Fatalf("seed %d: stepping changed the point's settings: %+v to %+v", seed, before, after)
+		}
+		if after.Stop > 0 {
+			set++
+		} else {
+			unset++
+		}
+		for i := range 100 {
+			if stop, _ := a.StopCall("x.op"); stop {
+				a.StepStops("x.op")
+			}
+			ka, la := a.Inject("x.op")
+			kb, lb := b.Inject("x.op")
+			if ka != kb || la != lb {
+				t.Fatalf("seed %d, call %d: stepping changed a decision: %v %v, not %v %v", seed, i, ka, la, kb, lb)
+			}
+		}
+	}
+	if set == 0 || unset == 0 {
+		t.Fatalf("Stop set in %d seeds, 0 in %d: want both", set, unset)
+	}
+}

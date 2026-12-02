@@ -60,6 +60,35 @@ func TestPlantedRetryWithoutKey(t *testing.T) {
 	}
 }
 
+// NewKeyOnUnavailable is caught by a transfer that stopped after paying:
+// the bank says unavailable, the payer pays again under a new key.
+func TestPlantedNewKeyOnUnavailable(t *testing.T) {
+	o := opts(fault.Enable(fault.Points))
+	o.DeterminismChecks = -1
+	rep := dsttest.Sweep(t, o, harness(payments.Bugs{NewKeyOnUnavailable: true}))
+	if len(rep.Failed) == 0 {
+		t.Fatalf("%d seeds never caught NewKeyOnUnavailable", rep.Runs)
+	}
+	if f := rep.Failed[0]; !strings.Contains(f.Err.Error(), `"every order paid once"`) {
+		t.Fatalf("caught at seed %d for another reason: %v", f.Seed, f.Err)
+	}
+	if rep.Coverage["point bank.transfer: stopped"] == 0 {
+		t.Fatalf("no transfer stopped at a step: %v", rep.Coverage)
+	}
+}
+
+// An outage refuses a transfer before anything happens: under outages
+// alone "unavailable" is true, and NewKeyOnUnavailable passes. (A lost
+// reply or a slow call before an outage catches it too: the earlier
+// attempt paid under the old key.)
+func TestNewKeyOnUnavailableNeedsStops(t *testing.T) {
+	o := opts(fault.Enable("service.outage"))
+	o.DeterminismChecks = -1
+	if rep := dsttest.Sweep(t, o, harness(payments.Bugs{NewKeyOnUnavailable: true})); len(rep.Failed) > 0 {
+		t.Fatalf("NewKeyOnUnavailable failed without stops: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+	}
+}
+
 // Outages refuse requests before anything happens: without link faults
 // the plant passes.
 func TestRetryWithoutKeyNeedsCuts(t *testing.T) {

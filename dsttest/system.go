@@ -118,6 +118,8 @@ type gate struct {
 
 func (g gate) Refused() bool { return g.m.Dead() || g.m.lost }
 
+func (g gate) Crash() { g.m.Kill() }
+
 func (g gate) Held(back bool) bool {
 	from, to := g.caller, g.svc
 	if back {

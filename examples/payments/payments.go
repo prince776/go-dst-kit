@@ -8,7 +8,10 @@
 // bank deduplicates by an idempotency key. Bugs plants the classic
 // mistake of retrying a timed-out transfer without one; the test shows
 // a cut catches it (the reply lost after the transfer happened), and
-// that without link faults nothing can.
+// that without link faults nothing can. It also plants trusting
+// "unavailable" to mean nothing happened: the bank can stop partway, after
+// paying (its transfer takes dst.Steps), and a retry under a new key then
+// pays again; only fault points' stops catch it.
 //
 // Verified:
 //   - [paid-once] Every order is paid exactly once by the end of the
@@ -60,6 +63,10 @@ var ErrUnavailable = errors.New("bank unavailable")
 type Bugs struct {
 	// RetryWithoutKey retries a failed transfer with no idempotency key.
 	RetryWithoutKey bool
+	// NewKeyOnUnavailable retries a transfer the bank refused
+	// (ErrUnavailable) under a new key, as a payment that never started:
+	// wrong when the bank stopped partway, having paid.
+	NewKeyOnUnavailable bool
 }
 
 // Payer pays orders through the bank.
@@ -80,16 +87,25 @@ func (p *Payer) Pay(order string) {
 	if p.bugs.RetryWithoutKey {
 		key = ""
 	}
-	for {
+	for attempt := 1; ; attempt++ {
 		ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
 		_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
-			func() (struct{}, error) {
+			func() (struct{}, error) { // the bank's side of a transfer
+				if err := dst.Step(p.w, "received"); err != nil {
+					return struct{}{}, err // stopped before paying
+				}
 				p.bank.transfer(order, key)
+				if err := dst.Step(p.w, "paid"); err != nil {
+					return struct{}{}, err // stopped after paying, before replying
+				}
 				return struct{}{}, nil
 			})
 		cancel()
 		if err == nil {
 			return
+		}
+		if p.bugs.NewKeyOnUnavailable && errors.Is(err, ErrUnavailable) && key != "" {
+			key = fmt.Sprintf("pay-%s-%d", order, attempt) // "nothing happened": a new payment
 		}
 		p.w.Sleep(50 * time.Millisecond)
 	}

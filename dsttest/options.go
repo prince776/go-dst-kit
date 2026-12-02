@@ -19,6 +19,13 @@ type Point struct {
 	Slow      float64       // chance a call is slowed
 	Latency   time.Duration // mean added latency of a slowed call
 	Fire      float64       // for Buggify points: chance a call returns true
+	// Stop is the chance a call whose operation takes Steps (dst.Step)
+	// stops at one of them (Call returns its Errors.Before: the steps
+	// before took effect); StopCrash the share of those stops that crash
+	// a service host (Harness.Service) too, the caller then waiting for
+	// its context. Unless set here, a point's are drawn per seed once one
+	// of its calls took a Step.
+	Stop, StopCrash float64
 }
 
 // Options configure a sweep.
