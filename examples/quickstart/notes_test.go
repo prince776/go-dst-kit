@@ -12,12 +12,12 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 )
 
-// notesTest is the quickstart's test: a machine adds notes until it
+// notesTest is the quickstart's test: a host adds notes until it
 // crashes; each time it comes back, every acknowledged note must be there.
 func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		var acked []string // lives in the test, so it survives the machine's crashes
-		h.Machine("db", func(w *dst.World) {
+		var acked []string // lives in the test, so it survives the host's crashes
+		h.Host("db", func(w *dst.World) {
 			s, err := notes.Open(w, "notes.log", bugs)
 			if err != nil {
 				return // a crash mid-open; the next boot tries again
@@ -50,7 +50,7 @@ func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...)}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)}
 
 // Verifies: [acked-survive]
 // Fails if: the correct store loses an acknowledged note, or either
@@ -58,17 +58,23 @@ var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "
 func TestNotes(t *testing.T) {
 	dsttest.Run(t, opts, notesTest(notes.Bugs{}))
 
-	for _, c := range []struct {
+	plants := []struct {
 		name string
 		bugs notes.Bugs
-	}{{"no fsync", notes.Bugs{NoSync: true}}, {"no directory fsync", notes.Bugs{NoDirSync: true}}, {"no truncate", notes.Bugs{NoTruncate: true}}} {
+	}{{"no fsync", notes.Bugs{NoSync: true}}, {"no directory fsync", notes.Bugs{NoDirSync: true}}, {"no truncate", notes.Bugs{NoTruncate: true}}}
+	// Every sweep first, then the assertions: seeds run in worker
+	// processes, which rerun this test up to the sweep they're for.
+	reps := make([]dsttest.Report, len(plants))
+	for i, c := range plants {
 		o := opts
 		o.KeepGoing = true
-		rep := dsttest.Sweep(o, notesTest(c.bugs))
-		if len(rep.Failed) == 0 {
+		reps[i] = dsttest.Sweep(t, o, notesTest(c.bugs))
+	}
+	for i, c := range plants {
+		if rep := reps[i]; len(rep.Failed) == 0 {
 			t.Errorf("%s: no seed failed in %d", c.name, rep.Runs)
-			continue
+		} else {
+			t.Logf("%s: %d of %d seeds fail; first: %v", c.name, len(rep.Failed), rep.Runs, rep.Failed[0])
 		}
-		t.Logf("%s: %d of %d seeds fail; first: %v", c.name, len(rep.Failed), rep.Runs, rep.Failed[0])
 	}
 }
