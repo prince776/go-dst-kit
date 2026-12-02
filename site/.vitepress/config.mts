@@ -28,6 +28,12 @@ export default defineConfig({
             collapsed: false,
             items: [
               { text: '1. A store on a host', link: '/tutorial/1-a-store-on-a-host' },
+              { text: '2. The network', link: '/tutorial/2-the-network' },
+              { text: '3. Disks and crashes', link: '/tutorial/3-disks-and-crashes' },
+              { text: '4. Checks', link: '/tutorial/4-checks' },
+              { text: '5. Faking a service', link: '/tutorial/5-faking-a-service' },
+              { text: '6. A failing seed', link: '/tutorial/6-a-failing-seed' },
+              { text: '7. CI and guided exploration', link: '/tutorial/7-ci-and-guided-exploration' },
             ],
           },
           { text: 'What you get out of the box', link: '/start/out-of-the-box' },

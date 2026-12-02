@@ -207,6 +207,7 @@ func (s *Store) mirror(id, key, val string) {
 		_, err := dst.Call(s.w, ctx, "index.add", dst.Errors{Before: func() error { return ErrRefused }},
 			func() (struct{}, error) { return struct{}{}, s.index.Add(docKey, key, val) })
 		cancel()
+		dst.Logf(s.w, "mirror %s: attempt %d as %s: %v", id, attempt, docKey, err) // in the replay's log
 		if err == nil {
 			return
 		}
@@ -349,13 +350,15 @@ func (c *Client) try(id, key, val string) (int, error) {
 		return 0, err
 	}
 	defer conn.Close()
+	// #region deadline
 	if !c.bugs.NoWriteDeadline {
 		conn.SetDeadline(c.w.Now().Add(100 * time.Millisecond))
 	}
 	if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
 		return 0, err
 	}
-	reply, err := bufio.NewReader(conn).ReadString('\n')
+	reply, err := bufio.NewReader(conn).ReadString('\n') // workload1 waits here
+	// #endregion deadline
 	if err != nil {
 		return 0, err
 	}

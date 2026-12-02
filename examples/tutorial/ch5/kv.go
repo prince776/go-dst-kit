@@ -208,6 +208,7 @@ func (s *Store) mirror(id, key, val string) {
 		_, err := dst.Call(s.w, ctx, "index.add", dst.Errors{Before: func() error { return ErrRefused }},
 			func() (struct{}, error) { return struct{}{}, s.index.Add(docKey, key, val) })
 		cancel()
+		dst.Logf(s.w, "mirror %s: attempt %d as %s: %v", id, attempt, docKey, err) // in the replay's log
 		if err == nil {
 			return
 		}

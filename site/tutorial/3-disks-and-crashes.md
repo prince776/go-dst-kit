@@ -43,18 +43,28 @@ what the clients were told survives every crash.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.82s (1099x), 1901022 steps
-          fault: disk.holes                                   22 seeds ( 22.0%)       39 times
-          fault: disk.power-loss-in-io                        42 seeds ( 42.0%)       81 times
-          fault: disk.torn                                    12 seeds ( 12.0%)       15 times
-          fault: host.power-loss                              63 seeds ( 63.0%)      227 times
-          fault: link.cut                                     67 seeds ( 67.0%)      327 times
-          fault: link.reset                                   37 seeds ( 37.0%)      109 times
---- PASS: TestStore (1.82s)
+    100 seeds from 1: 33m20s simulated in 1.999s (1000x), 1763810 steps
+    coverage (seeds that reached it, and times summed over seeds):
+          a crash lost an unsynced truncate                    1 seeds (  1.0%)        1 times
+          a crash lost an unsynced write                      43 seeds ( 43.0%)       68 times
+          disk lost unsynced writes                           43 seeds ( 43.0%)       69 times
+          disk tore a write                                    8 seeds (  8.0%)       10 times
+          disk wrote a file back out of order (holes)         25 seeds ( 25.0%)       42 times
+          fault: disk.holes                                   25 seeds ( 25.0%)       42 times
+          fault: disk.power-loss-in-io                        39 seeds ( 39.0%)       77 times
+          fault: disk.torn                                    14 seeds ( 14.0%)       17 times
+          fault: host.power-loss                              63 seeds ( 63.0%)      229 times
+          fault: link.cut                                     67 seeds ( 67.0%)      255 times
+          fault: link.reset                                   35 seeds ( 35.0%)      104 times
+          machine crashed                                     63 seeds ( 63.0%)      229 times
+--- PASS: TestStore (2.00s)
 ```
 
-Two hundred and twenty-seven power losses, and every acknowledged write
-applied exactly once.
+Two hundred and twenty-nine power losses, sixty-eight of them losing a
+write that was never synced, and every acknowledged write applied
+exactly once. Lines like "a crash lost an unsynced write" are the
+runner's own markers: they say which situations the sweep actually
+reached, so a pass is evidence about those situations, not silence.
 
 ## Breaking it
 
@@ -63,24 +73,29 @@ store still keeps every acknowledged write, but a restart forgets which
 requests it has seen.
 
 ```text
-seed 5 failed: final check "every write applied once" failed: 1062 writes acknowledged, the store applied 1063
+$ KV_PLANT=IDsNotLogged go test -run TestPlanted -v
+seed 2 failed: final check "every write applied once" failed: 438 writes acknowledged, the store applied 439
 ```
 
-The seed's replay shows how:
+The seed's replay shows the crashes:
 
 ```text
-$ go test -run '^TestStore$' -dst.seed=5 -dst.v
-7.061531631s power loss at disk kv/root inside an I/O call
-7.061531631s inject: kv lost power inside an I/O call; restart in 447.156131ms
-7.061531631s disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0, directory changes out of order=false
-7.508687762s restart kv (incarnation 1)
+$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=2 -dst.v
+546.754333ms inject: power off kv
+546.754333ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0, directory changes out of order=false
+598.494122ms restart kv (incarnation 1)
+...
+3.856127712s disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
+...
+8.554119985s disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
 ```
 
-Power went out inside the record's `Sync`, after the record reached the
-disk ("0 unsynced operations lost") and before the store answered. The
-client timed out and retried once `kv` was back. The replayed log held
-the write but not its id, so the store applied the retry as a new write.
-A retry is safe only if what makes it safe survives the crash too.
+Two of the three power losses lost nothing: every record written had
+been synced. A record on disk whose reply never left is exactly the
+case the request ids are for. Its client timed out and retried once
+`kv` was back; the replayed log held the write but not its id, so the
+store applied the retry as a new write. A retry is safe only if what
+makes it safe survives the crash too.
 
 ## What's missing
 

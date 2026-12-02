@@ -100,7 +100,7 @@ crashes, a faked service, a failing seed and CI. The guides go deeper,
 one job each:
 
 - adopting the kit on existing code: [Migrating your code](/guides/migrating);
-- writing tests that find bugs: [Designing the workload](/guides/workload)
+- writing tests that find bugs: [Writing a simulation test](/guides/writing-tests)
   and [Checks that mean something](/guides/checks);
 - understanding a failure: [When a seed fails](/guides/debugging).
 

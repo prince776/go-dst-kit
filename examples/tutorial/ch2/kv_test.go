@@ -2,6 +2,8 @@ package kv_test
 
 import (
 	"fmt"
+	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -68,4 +70,20 @@ func TestNewIDPerAttemptIsCaught(t *testing.T) {
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught a retry with a new request id", rep.Runs)
 	}
+}
+
+// TestPlanted runs the test with the bug KV_PLANT names planted, to watch
+// it fail: KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
+func TestPlanted(t *testing.T) {
+	name := os.Getenv("KV_PLANT")
+	if name == "" {
+		t.Skip("KV_PLANT names a bug to plant (a field of kv.Bugs)")
+	}
+	var bugs kv.Bugs
+	f := reflect.ValueOf(&bugs).Elem().FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Bool {
+		t.Fatalf("kv.Bugs has no bug %q", name)
+	}
+	f.SetBool(true)
+	dsttest.Run(t, opts, setup(bugs))
 }

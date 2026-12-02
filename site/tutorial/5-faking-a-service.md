@@ -76,50 +76,53 @@ The store passes, with every kind of point failure in the mix:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 6.522s (307x), 4825694 steps
+    100 seeds from 1: 33m20s simulated in 4.594s (435x), 4927315 steps
     coverage (seeds that reached it, and times summed over seeds):
-          point index.add: fail                               28 seeds ( 28.0%)      339 times
-          point index.add: fail-after                         27 seeds ( 27.0%)      268 times
-          point index.add: slow                               28 seeds ( 28.0%)      619 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2156 times
---- PASS: TestStore (6.52s)
+          ...
+          point index.add: fail                               30 seeds ( 30.0%)      399 times
+          point index.add: fail-after                         27 seeds ( 27.0%)      294 times
+          point index.add: slow                               28 seeds ( 28.0%)      630 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2261 times
+--- PASS: TestStore (4.60s)
 ```
 
 ## Breaking it
 
 `NewKeyOnRefused` reads a refusal as "nothing happened", and retries
-under a fresh document key. It fails at seed 2:
+under a fresh document key. It fails at the first seed:
 
 ```text
-seed 2 failed: final check "every acknowledged write indexed once" failed: "c0-w7" is in the index 63 times
+$ KV_PLANT=NewKeyOnRefused go test -run TestPlanted -v
+seed 1 failed: final check "every acknowledged write indexed once" failed: "c0-w66" is in the index 2 times
 ```
 
-The replay shows how it started:
+`mirror` logs each attempt with `dst.Logf`, which writes to the replay's
+event log and does nothing in production. The replay shows the write's
+two journeys to the index:
 
 ```text
-$ go test -run '^TestStore$' -dst.seed=2 -dst.v
-  92.23201ms point index.add: stopped at step received
-  92.23201ms kill index (its host stays up)
-...
-         10s restart index (incarnation 1)
+$ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=1 -dst.v
+2.495978224s mirror c0-35: attempt 1 as c0-35: index: request refused
+2.515977316s mirror c0-35: attempt 2 as c0-35-1: <nil>
+ 8.96891748s mirror c0-35: attempt 1 as c0-35: <nil>
 ```
 
-A call stopped at `received`, and the stop crashed the index, which
-stayed down until the fault phase ended at 10 seconds. Until then every
-mirror was refused, and each refusal gave the planted code a new key.
-The clients, with no reply after 100ms, retried their `Put`s, and each
-retry started a mirror of its own. When the index came back, all of
-them succeeded, each under its own key: 63 copies of one write.
+The first mirror was refused, rotated its key, and landed as `c0-35-1`.
+But the store's reply to the client was lost, and six seconds later the
+client retried its `Put`. The store recognised the request id, applied
+nothing, and mirrored the write again, starting from the original key,
+`c0-35`, which the index had never seen. Two documents for one write.
 
-The fix is chapter 2's lesson again: the key belongs to the write, not
-to the attempt. Here it also has to hold across concurrent mirrors of
-the same write, which a refusal says nothing about.
+The refusal was honest: nothing had happened on that attempt. What the
+planted code got wrong is whose key it was. The key belongs to the
+write, not to an attempt, because the same write can be mirrored more
+than once: by a retried `Put`, or by an attempt whose reply was lost.
 
 ## What's missing
 
-Seed 2 failed, and the replay told the story here because the log was
-short and the cause near the top. Most failures are buried deeper: the
-cause is seconds before the symptom, in another goroutine, behind a
-dozen faults. [Chapter 6](/tutorial/6-a-failing-seed) works through a
+Here the replay told the story because the code already logged the one
+thing that mattered. Most failures aren't that kind: the cause is
+seconds before the symptom, in another goroutine, and you don't yet know
+what to log. [Chapter 6](/tutorial/6-a-failing-seed) works through a
 failing seed with the tools built for that: the bundle, `dst explain`,
 and replay under a debugger.

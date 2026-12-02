@@ -61,11 +61,11 @@ often each fault fired:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 5.311s (377x), 2953962 steps
+    100 seeds from 1: 33m20s simulated in 3.018s (663x), 2790833 steps
     coverage (seeds that reached it, and times summed over seeds):
-          fault: link.cut                                     67 seeds ( 67.0%)      327 times
-          fault: link.reset                                   52 seeds ( 52.0%)      188 times
---- PASS: TestStore (5.31s)
+          fault: link.cut                                     67 seeds ( 67.0%)      255 times
+          fault: link.reset                                   50 seeds ( 50.0%)      178 times
+--- PASS: TestStore (3.02s)
 ```
 
 ## Breaking it
@@ -74,12 +74,13 @@ Give each attempt its own request id (the client's `NewIDPerAttempt`)
 and the second seed fails:
 
 ```text
-seed 2 failed: final check "every write applied once" failed: 680 writes acknowledged, the store applied 683
+$ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
+seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the nodes); link.reset (rate 0.0921%)
 ```
 
-Three times in that seed, a cut lost the reply to a write the store had
-applied. The client timed out and retried under a new id, so the store
+Four times in that seed, a cut or a reset lost the reply to a write the
+store had applied. The client timed out and retried under a new id, so the store
 applied the write again. The `faults:` line is the seed's draw: a cut
 about every 1.4 seconds, each lasting about a second.
 

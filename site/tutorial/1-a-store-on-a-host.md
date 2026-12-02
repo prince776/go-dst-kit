@@ -53,13 +53,16 @@ lasts the default fault and recovery phases, 20 seconds.
 
 ## Breaking it
 
-Take the lock away (the store's `UnlockedPut` plants exactly that) and
-the first seed fails:
+Take the lock away and the first seed fails. The store's `Bugs` plant
+exactly that mistake (`UnlockedPut`), and each chapter's `TestPlanted`
+runs the test with the bug `KV_PLANT` names:
 
 ```text
+$ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
-    replay: go test -run '^TestStore$' -v ./ -dst.seed=1 -dst.v
+    ...
+    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then each slept writing its value,
