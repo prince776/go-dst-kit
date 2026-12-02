@@ -1,8 +1,7 @@
 # Quickstart
 
-In ten minutes you'll write a tiny store, write a simulation test for it,
-and watch the simulation find three bugs in twenty lines of code that
-look correct. The finished code is in
+In ten minutes you'll test a tiny store and watch the simulation find
+three bugs in twenty lines that look correct. The finished code is in
 [`examples/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/quickstart).
 
 ```sh
@@ -11,39 +10,32 @@ go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 
 ## The store
 
-A notes store appends notes to a file, one per line. Its one promise:
-when `Add` returns nil, the note survives a crash.
+A store appends notes to a file, one per line. When `Add` returns nil,
+the note must survive a crash.
 
 <<< @/snippets/quickstart/nosync/notes.go#store
 
-The only unusual thing is `w.FS()` where you'd write `os.OpenFile`. The
-store takes a `*dst.World`, and everything that touches the outside world
-goes through it. In production you pass the real World and `w.FS()` is
-the `os` package. In a test it's a simulated disk.
+Where you'd write `os.OpenFile`, the store calls `w.FS()` on its
+`*dst.World`: the `os` package in production, a simulated disk in a
+test.
 
 ## The test
 
-The test runs the store on a simulated host, adds notes until the
-host loses power, and checks after every restart that every acknowledged
-note is still there.
+The test adds notes until the host loses power, and after every restart
+checks that every acknowledged note is there.
 
 <<< @/snippets/quickstart/nosync/notes_test.go#test
 
-A few things to notice:
-
-- **`h.Host`** declares a host. Its function is the host's main process:
-  it runs at boot and again after every restart, with a World whose disk
-  keeps only what was durable.
-- **`acked`** is declared outside the host, so it survives the host's
-  crashes. It's the test's memory of what the store promised.
-- **`Faults`** chooses what can go wrong. Here: hosts lose power
-  (`host.power-loss`), I/O takes time so a power loss can land in the
-  middle of it (`points.latency`), and the disk behaves like a real disk
-  under power loss (`faults.Disk()`): it keeps only what was synced, and
-  can tear the last write or leave a hole where data never landed.
-- **`Seeds: 100`** runs a hundred different histories. Each seed decides
-  when power is lost, which unsynced writes survive, and every other
-  choice the simulation makes.
+- **`h.Host`** declares a host. Its function runs at boot and after
+  every restart, on a disk that kept only what was durable.
+- **`acked`** lives outside the host, so it survives crashes: the test's
+  memory of what the store promised.
+- **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
+  power can fail mid-call (`points.latency`), and the disk keeps only
+  what was synced, maybe tearing the last write or leaving a hole
+  (`faults.Disk()`).
+- **`Seeds: 100`** runs a hundred histories, each seed deciding when
+  power fails, which unsynced writes survive, and every other choice.
 
 ## Run it
 
@@ -58,7 +50,7 @@ $ go test -run TestStore
         replay: go test -run '^TestStore$' -v ./ -dst.seed=1 -dst.v
 ```
 
-Every note gone. Replay seed 1 with its event log to see why:
+Every note is gone. Replay seed 1 with its log:
 
 ```text
 $ go test -run '^TestStore$' -dst.seed=1 -dst.v
@@ -68,9 +60,8 @@ $ go test -run '^TestStore$' -dst.seed=1 -dst.v
 1.414474181s restart db (incarnation 1)
 ```
 
-The disk lost 638 writes, because nothing was ever synced. `Write`
-returns once the data is in the operating system's page cache, not on the
-disk. **Bug one: `Add` never calls `Sync`.**
+Nothing was synced: `Write` returns once data is in the page cache, not
+on disk. **Bug one: `Add` never calls `Sync`.**
 
 <<< @/snippets/quickstart/sync/notes.go#add
 
@@ -80,24 +71,21 @@ disk. **Bug one: `Add` never calls `Sync`.**
 seed 1 failed: after a restart: 318 notes acknowledged, only 0 on disk
 ```
 
-Fewer notes this time, but still all of them lost. Replay it, and the
-disk's report is short:
+Still every note lost. The replay says:
 
 ```text
 319.139215ms disk db/root lost: notes.log (1 write); directory: create notes.log
 ```
 
-One unsynced write lost, as expected, and `directory: create notes.log`.
-The file's data was synced, but the file's *name* lives in its
-directory, and that change was never made durable. The crash kept the data and lost the name that points
-to it. **Bug two: a new file's directory has to be synced too.**
+The data was synced, but the file's name lives in its directory, and
+that change never became durable. **Bug two: sync a new file's
+directory too.**
 
 <<< @/snippets/quickstart/syncdir/notes.go#open
 
-This one is easy to miss. A real filesystem commits the directory change
-on its own within seconds, so only a crash inside that window shows the
-bug, and a laptop test never crashes there. The simulated disk crashes
-inside it whenever the seed says so.
+A real filesystem commits the directory within seconds, so only a crash
+in that window shows the bug. The simulated disk crashes there whenever
+the seed says so.
 
 ## And again
 
@@ -105,12 +93,11 @@ inside it whenever the seed says so.
 seed 1 failed: after a restart: note 318 should be "note 318", the file has "\x00\x00\x00\x00\x00\x00\x00\x00\x00note 318"
 ```
 
-Now nothing is missing, but a note is wrong. Power was lost in the middle
-of writing `note 318\n`: the file's new length reached the disk, the
-bytes didn't, so the last line reads back as nine zero bytes with no
-newline (a *hole*; a torn write leaves a fragment of the line instead).
-The next boot opened the file and appended `note 318\n` right after it. **Bug three: before appending, cut the
-file back to its last complete line.**
+Now a note is wrong. Power failed mid-write: the file's new length
+reached the disk but the bytes didn't, leaving nine zero bytes (a
+*hole*; a torn write leaves a fragment). The next boot appended right
+after them. **Bug three: before appending, cut the file back to its last
+complete line.**
 
 <<< @/snippets/quickstart/notes/notes.go#truncate
 
@@ -122,26 +109,21 @@ $ go test -v -run TestStore
 --- PASS: TestStore (0.92s)
 ```
 
-A hundred histories, over half an hour of simulated time with power
-losses mid-write, in under a second. A pass means these hundred histories
-kept every acknowledged note, not that no history could lose one: each
-seed is one sample of what the disk and the timing can do.
+Over half an hour of simulated power failures in under a second. A
+pass means these hundred sampled histories kept every acknowledged
+note, not that none could lose one.
 
 ## What just happened
 
-Three bugs, each a classic of storage code, each one invisible to an
-ordinary test, because an ordinary test never cuts the power at the
-wrong moment. None needed a clever test. The test stated the promise
-("acknowledged notes survive") and the simulation supplied the
-histories.
+Three classic storage bugs, invisible to a test that never cuts power
+at the wrong moment. The test stated the promise; the simulation
+supplied the histories.
 
 ## Where next
 
-- [The mental model](/start/concepts) explains the pieces you just used:
-  hosts, processes, devices, services and faults.
-- [The tutorial](/tutorial/1-a-store-on-a-host) tests a replicated
-  store in seven steps: hosts, the network, crashes, checks, a faked
-  service, a failing seed and CI.
-- [Migrating your code](/guides/migrating) brings an existing project
-  onto a World: a tool does the substitutions, and the guide says what
-  it can't.
+- [The mental model](/start/concepts): hosts, processes, devices,
+  services and faults.
+- [The tutorial](/tutorial/1-a-store-on-a-host): a replicated store in
+  seven steps, from hosts to CI.
+- [Migrating your code](/guides/migrating): bring an existing project
+  onto a World.

@@ -1,20 +1,17 @@
 # 7. CI and guided exploration
 
-The store's test is finished: the store, its replica and a faked index,
-every fault the earlier chapters turned on, and three checks. What's left is how it
-runs. This chapter sets up two budgets, a fast one on every push and a
-wide one every night, and then a third for when the nightly sweep has
-gone quiet: guided exploration. The code is in
+The test is finished. This chapter sets how it runs: a fast budget on
+every push, a wide one nightly, and guided exploration once the nightly
+sweep goes quiet. The code is in
 [`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
 
 ## Every push
 
-Until now each test set `Seeds: 100`. Leave it unset instead:
+Leave `Seeds` unset:
 
 <<< @/../examples/tutorial/ch7/kv_test.go#opts
 
-The default is 100 seeds, and 10 under `go test -short`, so a developer's
-quick run stays quick and CI can choose:
+The default is 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
@@ -22,20 +19,16 @@ $ go test -short -run TestStore -v
 --- PASS: TestStore (0.88s)
 ```
 
-The seeds on a push are fixed: always 1 to 100. The same code runs the
-same histories, so a failure there means the change broke something,
-and its replay line reproduces it on any machine.
+A push always runs seeds 1 to 100, so a failure means the change broke
+something, and its replay line reproduces it anywhere.
 
-The planted-bug tests from the earlier chapters run with the rest. Each
-asserts that a check still catches the bug it was written for, so a
-change that blinds a check fails CI instead of quietly passing every
-seed. [Proving your checks work](/guides/proving-checks) covers putting
-plants behind a build tag, so they never reach production code.
+The planted-bug tests run too, so a change that blinds a check fails CI.
+[Proving your checks work](/guides/proving-checks) keeps plants out of
+production with a build tag.
 
 ## Every night
 
-Fixed seeds only ever explore the same histories. The nightly job runs a
-fresh range instead:
+Nightly, run a fresh range:
 
 ```text
 $ go test -run TestStore -v -dst.seeds=200 -dst.first=random
@@ -43,29 +36,23 @@ $ go test -run TestStore -v -dst.seeds=200 -dst.first=random
 --- PASS: TestStore (8.80s)
 ```
 
-`-dst.first=random` picks the first seed and prints it, and a failing
-seed's replay line names it, so a nightly failure reproduces like any
-other. Set `-dst.seeds` to what the night can afford: most bugs in the
-[field notes](/case-studies/) were found by volume.
-`-dst.save` keeps failing paths in `testdata/dst/`, where every later
-run replays them first ([Running in CI](/guides/ci)).
+`-dst.first=random` prints the first seed, and failures name theirs, so
+they reproduce. Set `-dst.seeds` to what the night affords: most bugs in
+the [field notes](/case-studies/) were found by volume. `-dst.save`
+keeps failing paths in `testdata/dst/` for later runs to replay first
+([Running in CI](/guides/ci)).
 
 ## Guided exploration
 
-Every seed starts its history from scratch. That's why a sweep finds
-common bugs fast, and also why it rarely reaches a state that needs
+A sweep finds common bugs fast but rarely reaches a state that needs
 several unlikely things in a row. Guided exploration notices when a run
-reaches something few runs have, and continues from there, many times,
-each with fresh randomness.
+reaches something rare, and continues from there many times.
 
-It steers by what the runs report. The runner already marks every
-fault it injects and what each crash lost ("a crash lost an unsynced
-write"). The rest comes from you: markers for rare situations
-(`h.Sometimes`), a coarse hash of the system's state (`h.State`), and
-progress quantities, numbers whose high-water mark measures how far a
-run has got into dangerous ground. For this store a good one is how
-many writes are waiting on the index. It climbs while the index is down,
-and the store exports it anyway, as a gauge:
+It steers by the runner's fault markers and yours: rare situations
+(`h.Sometimes`), a coarse state hash (`h.State`), and progress
+quantities whose high-water mark shows how deep a run got. Here, writes
+waiting on the index climb while it's down, and the store already
+exports that gauge:
 
 <<< @/../examples/tutorial/ch7/kv.go#gauge
 
@@ -81,24 +68,18 @@ $ go test -run TestStore -v -dst.explore=300
 --- PASS: TestStore (55.19s)
 ```
 
-Some runs forked from others, and a fork that **struck** injected a
-fault right after the fork, where the interesting state was. Still, a
-plain sweep of 300 seeds reached the same 249, in 22 seconds instead of
-55. That's the honest result for a store like this one: every bug the
-tutorial planted shows up within a few seeds, and a sweep finds such
-bugs faster than guidance does. Guidance pays on bugs a sweep finds once
-in 1,000 seeds or less: on rosedb's rarest planted bugs it was 1.8× to
-17× faster, and it found raft bugs no 1,000-seed sweep reached ([the
-measurements](/guides/guided-exploration#when-it-pays)). So run the sweep first,
-and give exploration the budget once the sweep has gone quiet.
-[Finding rare bugs](/guides/guided-exploration) covers when it pays,
-choosing what it steers by, and measuring whether it worked.
+A fork that **struck** injected a fault right after forking. Still, a
+plain 300-seed sweep reached the same 249 in 22 seconds, not 55: these
+bugs show up within a few seeds, and sweeps find those faster. Guidance
+pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
+rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
+([the measurements](/guides/guided-exploration#when-it-pays)). Sweep
+first; explore once the sweep goes quiet. See [Finding rare
+bugs](/guides/guided-exploration).
 
 ## Where next
 
-That's the tutorial: a store tested across hosts, a network, disks,
-crashes, a faked service, a failing seed and CI. The guides go deeper,
-one job each:
+That's the tutorial. The guides go deeper:
 
 - adopting the kit on existing code: [Migrating your code](/guides/migrating);
 - writing tests that find bugs: [Designing the workload](/guides/workload)
@@ -106,4 +87,4 @@ one job each:
 - understanding a failure: [When a seed fails](/guides/debugging).
 
 [What you get out of the box](/start/out-of-the-box) lists every fault,
-detector and tool, with links.
+detector and tool.
