@@ -41,8 +41,11 @@ func TestTimelineIsFaithful(t *testing.T) {
 	opts := Options{Faults: plain.Enable(faults.Gray()...), FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}
 	var downs, pauses, oneWay, lost, own int
 	named := map[string]int{}
-	for seed := uint64(1); seed <= 60; seed++ {
-		if seed == 41 { // and without the gray faults, whose frequent turns hide less
+	// 16 seeds, 10 with the gray faults and 6 without: every kind named
+	// below is recorded by seed 3, and each hand-break of the law fails
+	// here.
+	for seed := uint64(1); seed <= 16; seed++ {
+		if seed == 11 { // and without the gray faults, whose frequent turns hide less
 			opts.Faults = plain
 		}
 		type rec struct {

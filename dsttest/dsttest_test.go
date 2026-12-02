@@ -1476,7 +1476,10 @@ func TestKillKeepsWrites(t *testing.T) {
 		return o
 	}
 	mixed, compared, powerShrank := 0, 0, 0
-	for seed := uint64(1); seed <= 40; seed++ {
+	// 10 seeds: kills and power losses mix from seed 1 and power loss
+	// shrinks the file from seed 3; each hand-break of the law fails here
+	// by seed 3.
+	for seed := uint64(1); seed <= 10; seed++ {
 		crash := run(seed, alwaysOn("host.power-loss"))
 		compared++
 		if crash.shrank {
