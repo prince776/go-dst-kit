@@ -476,3 +476,483 @@ func BenchmarkCallReal(b *testing.B) {
 		dst.Call(w, ctx, "svc.op", dst.Errors{}, serviceOp)
 	}
 }
+
+// ---- typed atomics: sync/atomic (Raw) against dst's (Real), per type and
+// operation; the Sim tier is a lone goroutine's (no other runnable: no
+// step, [atomic-skip-when-alone]). ----
+
+func BenchmarkAtomicInt32LoadRaw(b *testing.B) {
+	var x atomic.Int32
+	var s int32
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkint32 = s
+}
+
+func BenchmarkAtomicInt32StoreRaw(b *testing.B) {
+	var x atomic.Int32
+	for i := 0; i < b.N; i++ {
+		x.Store(int32(i))
+	}
+}
+
+func BenchmarkAtomicInt32AddRaw(b *testing.B) {
+	var x atomic.Int32
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicInt32CASRaw(b *testing.B) {
+	var x atomic.Int32
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(int32(i), int32(i+1))
+	}
+}
+
+func BenchmarkAtomicInt32LoadReal(b *testing.B) {
+	var x dst.Int32
+	var s int32
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkint32 = s
+}
+
+func BenchmarkAtomicInt32StoreReal(b *testing.B) {
+	var x dst.Int32
+	for i := 0; i < b.N; i++ {
+		x.Store(int32(i))
+	}
+}
+
+func BenchmarkAtomicInt32AddReal(b *testing.B) {
+	var x dst.Int32
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicInt32CASReal(b *testing.B) {
+	var x dst.Int32
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(int32(i), int32(i+1))
+	}
+}
+
+func BenchmarkAtomicInt64LoadRaw(b *testing.B) {
+	var x atomic.Int64
+	var s int64
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkint64 = s
+}
+
+func BenchmarkAtomicInt64StoreRaw(b *testing.B) {
+	var x atomic.Int64
+	for i := 0; i < b.N; i++ {
+		x.Store(int64(i))
+	}
+}
+
+func BenchmarkAtomicInt64AddRaw(b *testing.B) {
+	var x atomic.Int64
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicInt64CASRaw(b *testing.B) {
+	var x atomic.Int64
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(int64(i), int64(i+1))
+	}
+}
+
+func BenchmarkAtomicInt64LoadReal(b *testing.B) {
+	var x dst.Int64
+	var s int64
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkint64 = s
+}
+
+func BenchmarkAtomicInt64StoreReal(b *testing.B) {
+	var x dst.Int64
+	for i := 0; i < b.N; i++ {
+		x.Store(int64(i))
+	}
+}
+
+func BenchmarkAtomicInt64AddReal(b *testing.B) {
+	var x dst.Int64
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicInt64CASReal(b *testing.B) {
+	var x dst.Int64
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(int64(i), int64(i+1))
+	}
+}
+
+func BenchmarkAtomicUint32LoadRaw(b *testing.B) {
+	var x atomic.Uint32
+	var s uint32
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuint32 = s
+}
+
+func BenchmarkAtomicUint32StoreRaw(b *testing.B) {
+	var x atomic.Uint32
+	for i := 0; i < b.N; i++ {
+		x.Store(uint32(i))
+	}
+}
+
+func BenchmarkAtomicUint32AddRaw(b *testing.B) {
+	var x atomic.Uint32
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUint32CASRaw(b *testing.B) {
+	var x atomic.Uint32
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uint32(i), uint32(i+1))
+	}
+}
+
+func BenchmarkAtomicUint32LoadReal(b *testing.B) {
+	var x dst.Uint32
+	var s uint32
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuint32 = s
+}
+
+func BenchmarkAtomicUint32StoreReal(b *testing.B) {
+	var x dst.Uint32
+	for i := 0; i < b.N; i++ {
+		x.Store(uint32(i))
+	}
+}
+
+func BenchmarkAtomicUint32AddReal(b *testing.B) {
+	var x dst.Uint32
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUint32CASReal(b *testing.B) {
+	var x dst.Uint32
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uint32(i), uint32(i+1))
+	}
+}
+
+func BenchmarkAtomicUint64LoadRaw(b *testing.B) {
+	var x atomic.Uint64
+	var s uint64
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuint64 = s
+}
+
+func BenchmarkAtomicUint64StoreRaw(b *testing.B) {
+	var x atomic.Uint64
+	for i := 0; i < b.N; i++ {
+		x.Store(uint64(i))
+	}
+}
+
+func BenchmarkAtomicUint64AddRaw(b *testing.B) {
+	var x atomic.Uint64
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUint64CASRaw(b *testing.B) {
+	var x atomic.Uint64
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uint64(i), uint64(i+1))
+	}
+}
+
+func BenchmarkAtomicUint64LoadReal(b *testing.B) {
+	var x dst.Uint64
+	var s uint64
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuint64 = s
+}
+
+func BenchmarkAtomicUint64StoreReal(b *testing.B) {
+	var x dst.Uint64
+	for i := 0; i < b.N; i++ {
+		x.Store(uint64(i))
+	}
+}
+
+func BenchmarkAtomicUint64AddReal(b *testing.B) {
+	var x dst.Uint64
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUint64CASReal(b *testing.B) {
+	var x dst.Uint64
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uint64(i), uint64(i+1))
+	}
+}
+
+func BenchmarkAtomicUintptrLoadRaw(b *testing.B) {
+	var x atomic.Uintptr
+	var s uintptr
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuintptr = s
+}
+
+func BenchmarkAtomicUintptrStoreRaw(b *testing.B) {
+	var x atomic.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.Store(uintptr(i))
+	}
+}
+
+func BenchmarkAtomicUintptrAddRaw(b *testing.B) {
+	var x atomic.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUintptrCASRaw(b *testing.B) {
+	var x atomic.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uintptr(i), uintptr(i+1))
+	}
+}
+
+func BenchmarkAtomicUintptrLoadReal(b *testing.B) {
+	var x dst.Uintptr
+	var s uintptr
+	for i := 0; i < b.N; i++ {
+		s += x.Load()
+	}
+	sinkuintptr = s
+}
+
+func BenchmarkAtomicUintptrStoreReal(b *testing.B) {
+	var x dst.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.Store(uintptr(i))
+	}
+}
+
+func BenchmarkAtomicUintptrAddReal(b *testing.B) {
+	var x dst.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.Add(1)
+	}
+}
+
+func BenchmarkAtomicUintptrCASReal(b *testing.B) {
+	var x dst.Uintptr
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(uintptr(i), uintptr(i+1))
+	}
+}
+
+func BenchmarkAtomicBoolLoadRaw(b *testing.B) {
+	var x atomic.Bool
+	n := 0
+	for i := 0; i < b.N; i++ {
+		if x.Load() {
+			n++
+		}
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicBoolStoreRaw(b *testing.B) {
+	var x atomic.Bool
+	for i := 0; i < b.N; i++ {
+		x.Store(i&1 == 0)
+	}
+}
+
+func BenchmarkAtomicBoolCASRaw(b *testing.B) {
+	var x atomic.Bool
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(i&1 == 0, i&1 != 0)
+	}
+}
+
+func BenchmarkAtomicPointerLoadRaw(b *testing.B) {
+	var x atomic.Pointer[int]
+	v := new(int)
+	x.Store(v)
+	n := 0
+	for i := 0; i < b.N; i++ {
+		n += *x.Load()
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicPointerStoreRaw(b *testing.B) {
+	var x atomic.Pointer[int]
+	v := new(int)
+	for i := 0; i < b.N; i++ {
+		x.Store(v)
+	}
+}
+
+func BenchmarkAtomicPointerCASRaw(b *testing.B) {
+	var x atomic.Pointer[int]
+	v, u := new(int), new(int)
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(v, u)
+		v, u = u, v
+	}
+}
+
+func BenchmarkAtomicValueLoadRaw(b *testing.B) {
+	var x atomic.Value
+	x.Store(1)
+	n := 0
+	for i := 0; i < b.N; i++ {
+		n += x.Load().(int)
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicValueStoreRaw(b *testing.B) {
+	var x atomic.Value
+	for i := 0; i < b.N; i++ {
+		x.Store(1)
+	}
+}
+
+func BenchmarkAtomicValueCASRaw(b *testing.B) {
+	var x atomic.Value
+	x.Store(1)
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(1, 1)
+	}
+}
+
+func BenchmarkAtomicBoolLoadReal(b *testing.B) {
+	var x dst.Bool
+	n := 0
+	for i := 0; i < b.N; i++ {
+		if x.Load() {
+			n++
+		}
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicBoolStoreReal(b *testing.B) {
+	var x dst.Bool
+	for i := 0; i < b.N; i++ {
+		x.Store(i&1 == 0)
+	}
+}
+
+func BenchmarkAtomicBoolCASReal(b *testing.B) {
+	var x dst.Bool
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(i&1 == 0, i&1 != 0)
+	}
+}
+
+func BenchmarkAtomicPointerLoadReal(b *testing.B) {
+	var x dst.Pointer[int]
+	v := new(int)
+	x.Store(v)
+	n := 0
+	for i := 0; i < b.N; i++ {
+		n += *x.Load()
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicPointerStoreReal(b *testing.B) {
+	var x dst.Pointer[int]
+	v := new(int)
+	for i := 0; i < b.N; i++ {
+		x.Store(v)
+	}
+}
+
+func BenchmarkAtomicPointerCASReal(b *testing.B) {
+	var x dst.Pointer[int]
+	v, u := new(int), new(int)
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(v, u)
+		v, u = u, v
+	}
+}
+
+func BenchmarkAtomicValueLoadReal(b *testing.B) {
+	var x dst.Value
+	x.Store(1)
+	n := 0
+	for i := 0; i < b.N; i++ {
+		n += x.Load().(int)
+	}
+	sinkint = n
+}
+
+func BenchmarkAtomicValueStoreReal(b *testing.B) {
+	var x dst.Value
+	for i := 0; i < b.N; i++ {
+		x.Store(1)
+	}
+}
+
+func BenchmarkAtomicValueCASReal(b *testing.B) {
+	var x dst.Value
+	x.Store(1)
+	for i := 0; i < b.N; i++ {
+		x.CompareAndSwap(1, 1)
+	}
+}
+
+var (
+	sinkint32   int32
+	sinkint64   int64
+	sinkuint32  uint32
+	sinkuint64  uint64
+	sinkuintptr uintptr
+	sinkint     int
+)
+
+func atomicOps(n int) {
+	var x dst.Int64
+	for i := 0; i < n; i++ {
+		x.Add(int64(x.Load()) & 1)
+	}
+	sinkint64 = x.Load()
+}
+
+// One goroutine's Load and Add, alone in a simulation (no steps).
+func BenchmarkAtomicInt64Sim(b *testing.B) { inSim(b, func(*dst.World) { atomicOps(b.N) }) }

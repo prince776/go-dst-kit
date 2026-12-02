@@ -11,16 +11,21 @@ a law in the package that implements it, with a test.
   time. Each World operation (channel op, lock, sleep, I/O, `Select`) is a
   point where the scheduler may switch to another runnable goroutine,
   chosen by the seed. That includes `Lock` and `RLock`, so races between
-  separate critical sections are explored. Plain memory and `sync/atomic`
-  accesses between World operations are not interleaved, and `-race` can't
+  separate critical sections are explored, and every operation of dst's
+  typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so lock-free races
+  between them are too; one that finds no other goroutine runnable takes
+  no step. Plain memory and `sync/atomic` accesses between World
+  operations are not interleaved, and `-race` can't
   find those races: the hand-off between goroutines orders every step
   before the next, so the race detector sees no two simulated goroutines
   run concurrently. Run the code's ordinary tests, in the real World,
-  under `-race` for data races. A loop that waits on an atomic must call `w.Yield()`
+  under `-race` for data races. A loop that waits on a sync/atomic must call `w.Yield()`
   (runtime.Gosched in the real World): it returns once another goroutine
   has taken a step or time has advanced, so the goroutine waited for runs
   and its timers fire, and a spin no one can end is reported as a
-  deadlock.
+  deadlock. A loop on a dst atomic needs no Yield: after 4 reads of it
+  with nothing else happening the goroutine waits the same way, and a
+  spin no one can end fails the run as a livelock.
 - Half the seeds choose uniformly among runnable goroutines; the other
   half use PCT (probabilistic concurrency testing): random priorities,
   the highest runnable goroutine runs, and at 0 to 2 random steps the

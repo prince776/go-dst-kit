@@ -2,6 +2,7 @@ package sched
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/goid"
@@ -25,13 +26,13 @@ func reuseAfter(t *testing.T, forget bool) (got, task *Task) {
 		if forget {
 			unregister(task)
 		} else {
-			active.Add(-1) // keep the entry, as a missing Delete would
+			atomic.AddInt32(&active, -1) // keep the entry, as a missing Delete would
 		}
 	}()
 	wg.Wait()
 	defer registry.Delete(task.goid)
-	active.Add(1) // lookups happen while some simulation is active
-	defer active.Add(-1)
+	atomic.AddInt32(&active, 1) // lookups happen while some simulation is active
+	defer atomic.AddInt32(&active, -1)
 	for range 100000 {
 		var reused bool
 		var cur *Task

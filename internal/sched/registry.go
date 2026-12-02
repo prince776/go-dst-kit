@@ -32,14 +32,19 @@ import (
 var (
 	registry sync.Map // goid.Cheap() -> *Task
 	loops    sync.Map // goid.Cheap() -> *Scheduler, while its Run runs
-	active   atomic.Int64
+	// active counts the tasks and running loops in the process. A plain
+	// int32 read with atomic.LoadInt32 (not an atomic.Int64's method):
+	// Active is inlined into every dst primitive's real-World path, the
+	// typed atomics' among them, which must stay within the inliner's
+	// budget.
+	active int32
 )
 
 // Foreign reports whether the calling goroutine is none of a running
 // simulation's: not a task's, not a scheduler loop's. Safe from any
 // goroutine; cheap (no load) when no simulation runs.
 func Foreign() bool {
-	if active.Load() == 0 {
+	if atomic.LoadInt32(&active) == 0 {
 		return false // no task anywhere: nothing it could be foreign to
 	}
 	g := goid.Cheap()
@@ -53,7 +58,7 @@ func Foreign() bool {
 // enterLoop records g as s's loop while Run runs. A loop counts in
 // active: its callbacks are within the simulation (CurrentLoop).
 func enterLoop(g uint64, s *Scheduler) {
-	active.Add(1)
+	atomic.AddInt32(&active, 1)
 	loopsRunning.Add(1)
 	loops.Store(g, s)
 }
@@ -61,7 +66,7 @@ func enterLoop(g uint64, s *Scheduler) {
 func leaveLoop(g uint64) {
 	loops.Delete(g)
 	loopsRunning.Add(-1)
-	active.Add(-1)
+	atomic.AddInt32(&active, -1)
 }
 
 // loopsRunning counts the schedulers whose Run runs now.
@@ -70,7 +75,7 @@ var loopsRunning atomic.Int64
 // CurrentLoop returns the scheduler whose Run loop is the calling
 // goroutine (a callback between steps), or nil.
 func CurrentLoop() *Scheduler {
-	if active.Load() == 0 {
+	if atomic.LoadInt32(&active) == 0 {
 		return nil
 	}
 	if v, ok := loops.Load(goid.Cheap()); ok {
@@ -80,7 +85,7 @@ func CurrentLoop() *Scheduler {
 }
 
 func register(t *Task) {
-	active.Add(1)
+	atomic.AddInt32(&active, 1)
 	if t.s != nil {
 		t.s.live.Add(1)
 	}
@@ -92,13 +97,13 @@ func unregister(t *Task) {
 	if t.s != nil {
 		t.s.live.Add(-1)
 	}
-	active.Add(-1)
+	atomic.AddInt32(&active, -1)
 }
 
 // CurrentTask returns the task running on this goroutine, or nil if the
 // goroutine isn't a simulated one.
 func CurrentTask() *Task {
-	if active.Load() == 0 {
+	if atomic.LoadInt32(&active) == 0 {
 		return nil
 	}
 	v, ok := registry.Load(goid.Cheap())
@@ -169,4 +174,4 @@ func callerStack() string {
 // Active reports whether any simulated goroutine (or a scheduler's loop)
 // exists in this process: zero-value primitives check it before paying
 // for a goroutine lookup.
-func Active() bool { return active.Load() > 0 }
+func Active() bool { return activeNow() }

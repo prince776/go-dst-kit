@@ -94,6 +94,7 @@ and why no World reaches it.
 | `time.Sleep(d)` | `w.Sleep(d)` | |
 | `time.NewTimer`, `After`, `AfterFunc`, `NewTicker`, `Tick` | `w.NewTimer(d)`, `w.After(d)`, `w.AfterFunc(d, f)`, `w.NewTicker(d)`, `w.Tick(d)` | timers have `.C`-style channels as `dst.Chan` |
 | `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Pool` | `dst.Mutex`, `dst.RWMutex`, `dst.WaitGroup`, `dst.Once`, `dst.Pool` | zero values work; `wg.Go(w, f)`, `TryLock`, `TryRLock`, `RLocker` too |
+| `sync/atomic`'s `Int32`, `Int64`, `Uint32`, `Uint64`, `Uintptr`, `Bool`, `Pointer[T]`, `Value` | `dst.Int32`, ..., `dst.Pointer[T]`, `dst.Value` | the same methods, zero values and sizes; sync/atomic's own ops in the real World. In a simulation each op is a scheduling point, so lock-free races between atomics are explored, and a spin on one lets time pass. Raw `sync/atomic` still works, but is never interleaved |
 | `sync.OnceFunc`, `OnceValue`, `OnceValues` | `dst.OnceFunc(f)`, `dst.OnceValue(f)`, `dst.OnceValues(f)` | work in a simulation even when made outside one (a package-level variable) |
 | `sync.NewCond(l)`, `sync.Cond` | `dst.NewCond(l)`, `dst.Cond{L: l}` | same semantics: a Signal with no waiter is lost |
 | `context.WithCancel`, `WithTimeout`, `WithDeadline` | `dst.WithCancel(w, ctx)`, `dst.WithTimeout(w, ctx, d)`, `dst.WithDeadline(w, ctx, t)` | `Background`, `WithValue` are fine as they are |
@@ -121,8 +122,11 @@ and why no World reaches it.
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own calls in the real World (no default credentials); interceptor options as `dstgrpc.UnaryInterceptorOption` and kin, which dstmigrate writes; generated stubs are unchanged |
 
-What doesn't wait needs no change: `sync/atomic`, `sync.Map`, encoding,
-`strings`, `errors`, pure computation.
+What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
+`errors`, pure computation. `sync/atomic` works as it is, but the
+simulation never switches goroutines between its operations: use dst's
+typed atomics where a race between atomics matters (a check on one and
+an act on another, a Load and a Store standing for an Add).
 
 ### select
 
