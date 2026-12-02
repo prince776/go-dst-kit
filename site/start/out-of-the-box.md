@@ -22,7 +22,7 @@ random rate in others, so a sweep covers quiet runs and stormy ones
 | `host.power-loss` | the host goes down and back up; its disks keep only what was synced | writes acknowledged before they were durable; recovery that assumes a clean shutdown |
 | `process.kill` | one process dies (`kill -9`, an OOM kill); its host and disk stay up | state that must be rebuilt on restart; work a dead process left half done |
 | `process.terminate` | SIGTERM, a grace period, then a kill | shutdown paths: draining, flushing, handing off |
-| `host.crash` | a kill or a power loss, mixed per seed | both of the above in one fault |
+| `host.crash` | a kill or a power loss, mixed per seed | what `process.kill` and `host.power-loss` catch, from one fault |
 | `host.pause`, `process.pause` | everything stops for a while, then resumes (a VM stall, a long GC) | leases and timeouts that a paused holder outlives |
 | `host.mass-restart` | many hosts restart together | recovery that needs a peer to be up |
 | `host.lose` | a host is gone for good, with its disk (when the test's `OnLoss` allows) | replication that can't lose a member |
@@ -62,8 +62,11 @@ same machinery ([Your own faults](/guides/custom-faults)).
 
 ## Detectors
 
-Faults make bugs happen; these notice them without a check of yours.
-Each fails the seed with the evidence.
+You write the checks: `Always`, `Final`, `Expect`, `Sometimes`, and the
+`check` package's linearizability and prefix checkers for client
+histories ([Checks that mean something](/guides/checks)). Everything else
+is automatic: the detectors below fail a seed with the evidence, without
+a check of yours.
 
 | Detector | What it reports |
 |---|---|
@@ -73,6 +76,7 @@ Each fails the seed with the evidence.
 | Escapes | code that waits outside the World (a real `time.Sleep`, a raw channel or lock, real I/O), found as it happens; `-dst.strict` fails the seed |
 | Misuse | a World operation from a goroutine the World didn't start, a lock held by a dead process, a double unlock |
 | Panics | a panic on any simulated goroutine, with its stack; `OnPanic` makes chosen panics kill the process instead |
+| Data races | under `-race`, a race the race detector finds in a seed fails that seed, with the detector's report |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error ends its worker, and is reported as one failed seed with its output |
 
 [Escapes](/guides/escapes) covers the escape detector and `dstlint`,
@@ -89,7 +93,6 @@ keep the checks honest.
 | Replay | `-dst.seed=N -dst.v` reruns one seed with a log of every step, the same on every machine with the same CPU architecture |
 | Bundles and `dst explain` | a failing seed's events, stacks and timeline in one directory; `dst explain` says what failed, which goroutines were involved, and where to look first; `dst trace`, `dst diff` and `dst replay` read it too |
 | `-dst.breakat` | stops a replay at step N under a debugger |
-| Checks | `Always`, `Final`, `Expect`, `Sometimes`; the `check` package's linearizability and prefix checkers for client histories |
 | Planted bugs | `dsttest.Plants` proves each check fails when its bug is in |
 | Guided exploration | `Explore` forks runs at rare states to find bugs a plain sweep needs thousands of seeds for |
 | `Host.Goroutines` | a host's live goroutines, so a test can check that a `Close` stopped what it started |
@@ -97,7 +100,6 @@ keep the checks honest.
 | Shrinking (experimental) | cuts a failing path down to the faults it needs |
 | `dstmigrate` | rewrites a package onto the World |
 
-Where each is covered: [When a seed fails](/guides/debugging),
-[Checks that mean something](/guides/checks), [Proving your checks
+Where each is covered: [When a seed fails](/guides/debugging), [Proving your checks
 work](/guides/proving-checks), [Finding rare bugs](/guides/guided-exploration),
 [Running in CI](/guides/ci) and [Tools](/reference/tools).
