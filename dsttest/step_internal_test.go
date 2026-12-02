@@ -33,19 +33,35 @@ func stepName(eff string, err error) string {
 }
 
 // stepCall calls point "svc.op", whose operation has effects 1, 2 and 3
-// with a Step between each; honour false ignores Step's error.
-func stepCall(w *dst.World, ctx context.Context, steps, honour bool) string {
+// with a Step between each; honour false ignores Step's error. trace,
+// if given, gets what each Step returned: "." for nil, "x" for
+// ErrStopped, "?" for any other error.
+func stepCall(w *dst.World, ctx context.Context, steps, honour bool, trace ...*string) string {
 	eff := ""
+	step := func(name string) error {
+		err := dst.Step(w, name)
+		for _, r := range trace {
+			switch {
+			case err == nil:
+				*r += "."
+			case errors.Is(err, dst.ErrStopped):
+				*r += "x"
+			default:
+				*r += "?"
+			}
+		}
+		return err
+	}
 	_, err := dst.Call(w, ctx, "svc.op", stepErrs, func() (struct{}, error) {
 		eff += "1"
 		if steps {
-			if err := dst.Step(w, "s1"); err != nil && honour {
+			if err := step("s1"); err != nil && honour {
 				return struct{}{}, err
 			}
 		}
 		eff += "2"
 		if steps {
-			if err := dst.Step(w, "s2"); err != nil && honour {
+			if err := step("s2"); err != nil && honour {
 				return struct{}{}, err
 			}
 		}
@@ -62,10 +78,12 @@ func stepCall(w *dst.World, ctx context.Context, steps, honour bool) string {
 // doesn't come at either Step, or no call goes through to the end; a stop
 // that crashes the service host (StopCrash 1) doesn't kill its process
 // and leave the caller without a reply (ctx.Err()); or (cooperative) an
-// operation that ignores Step's error doesn't run on.
+// operation that ignores Step's error doesn't run on, or a Step after the
+// one that stopped the call doesn't return ErrStopped too.
 func TestStepsStopThere(t *testing.T) {
 	seen := map[string]int{}
 	ignoring := map[string]int{}
+	afterStop := map[string]int{} // each ignoring call's Steps: "." nil, "x" ErrStopped
 	crashed := map[string]int{}
 	for seed := uint64(1); seed <= 10; seed++ {
 		o := Options{Faults: fault.Enable(fault.Points), Points: map[string]Point{"svc.op": {Stop: 1}}, FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
@@ -73,7 +91,9 @@ func TestStepsStopThere(t *testing.T) {
 			h.Host("a", func(w *dst.World) {
 				for h.Phase() == Faulty {
 					seen[stepCall(w, context.Background(), true, true)]++
-					ignoring[stepCall(w, context.Background(), true, false)]++
+					var errs string
+					ignoring[stepCall(w, context.Background(), true, false, &errs)]++
+					afterStop[errs]++
 					w.Sleep(10 * time.Millisecond)
 				}
 			}, NeverCrash())
@@ -112,6 +132,14 @@ func TestStepsStopThere(t *testing.T) {
 	}
 	if ignoring["123 before"] == 0 {
 		t.Errorf("an operation ignoring Step's error didn't run on (the stop is cooperative): %v", ignoring)
+	}
+	for k := range afterStop {
+		if !slices.Contains([]string{"..", ".x", "xx"}, k) {
+			t.Errorf("an operation's Steps returned %q (%d times): after a stop, every Step must return ErrStopped", k, afterStop[k])
+		}
+	}
+	if afterStop["xx"] == 0 {
+		t.Errorf("no call stopped at its first Step and took another: %v", afterStop)
 	}
 	for k := range crashed {
 		if !slices.Contains([]string{"1 deadline dead true", "12 deadline dead true", "123 after dead false", "123 nil dead false", " before dead true"}, k) {
