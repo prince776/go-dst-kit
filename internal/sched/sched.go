@@ -295,7 +295,6 @@ type Scheduler struct {
 	failMu   sync.Mutex // a goroutine outside the World may report misuse
 	failure  error
 	machines []*Machine
-	calls    uint64 // scheduling calls, for sampling the identity check
 	// PCT state.
 	pctRng   *rand.Rand
 	drops    []uint64 // steps at which the running task's priority drops
@@ -1129,36 +1128,25 @@ func (e *PanicError) Error() string {
 // caller lets go on with its operation a no-op
 // ([foreign-caller-survives]); it doesn't return to a goroutine of a run.
 //
-// The task must still be in the running state (an operation made on its
-// behalf by another goroutine changes that), and the caller must be the
-// task's goroutine: compared on every call where goid is cheap (amd64 and
-// arm64: a few nanoseconds, two atomic loads, so a goroutine of no run
-// reads nothing the loop writes), on every 256th elsewhere (about 2µs and
-// a process-wide lock there).
+// The caller must be the task's goroutine, compared on every call with
+// two atomic loads, so a goroutine of no run reads nothing the loop
+// writes: a few nanoseconds where goid is cheap (amd64 and arm64), about
+// 2µs and a process-wide lock elsewhere (the purego build, 386), where
+// simulations run slower for it. And the task must still be in the
+// running state.
 func (s *Scheduler) Current() *Task {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
 		}
 	}
-	var t *Task
-	if goid.Fast {
-		t = s.running.Load()
-		if t == nil || t.goidShared.Load() != goid.Cheap() {
-			s.stranger()
-			return nil
-		}
-	} else {
-		t = s.cur
-		if t == nil {
-			s.stranger()
-			return nil
-		}
-		s.calls++
-		if (t.state != running || s.calls%256 == 0) && goid.Cheap() != t.goid {
-			s.stranger()
-			return nil
-		}
+	// Every call, on every platform: a caller passed as the holder would
+	// park the holder's task from its own goroutine and take its wake-up
+	// ([foreign-caller-survives]).
+	t := s.running.Load()
+	if t == nil || t.goidShared.Load() != goid.Cheap() {
+		s.stranger()
+		return nil
 	}
 	if s.hooking {
 		s.raise(&MisuseError{msg: hookMisuse, Stack: callerStack()})
