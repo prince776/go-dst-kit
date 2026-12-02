@@ -453,9 +453,11 @@ func parseSize(s string) (uint64, error) {
 // answering for it. It reads every value of the options but functions,
 // channels and what pointers point to (which may differ between
 // processes, as may FirstSeed, which -dst.first=random draws per process,
-// and Corpus, a t.TempDir() perhaps, which only the test's process uses).
+// Corpus, a t.TempDir() perhaps, and Parallel, which defaults to the
+// process's GOMAXPROCS (a worker's is its share): only the test's process
+// uses them).
 func optionsTag(o Options) string {
-	o.FirstSeed, o.Corpus = 0, ""
+	o.FirstSeed, o.Corpus, o.Parallel = 0, "", 0
 	var b strings.Builder
 	describe(&b, reflect.ValueOf(o), 0)
 	h := fnv.New64a()

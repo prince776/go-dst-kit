@@ -3,12 +3,14 @@ package dsttest
 import (
 	"encoding/gob"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -615,5 +617,51 @@ func TestWorkerSameCall(t *testing.T) {
 	}()
 	if !strings.Contains(ft.fatal, "reached a different call") {
 		t.Fatalf("a worker with other options answered: %q", ft.fatal)
+	}
+}
+
+// Verifies: [worker-gomaxprocs]
+// Fails if a worker of 2, the environment not setting GOMAXPROCS, runs
+// with other than max(1, P/2) (P this process's); or one of the default
+// P workers with other than 1; or one whose environment sets GOMAXPROCS=3
+// with other than 3; or a worker refuses its sweep because its Parallel's
+// default (its GOMAXPROCS) differs from this process's.
+func TestWorkerGOMAXPROCS(t *testing.T) {
+	needWorkers(t)
+	p := runtime.GOMAXPROCS(0)
+	if p < 2 && !execution.IsWorker() { // a worker's own is its share: it goes on to the sweeps
+		t.Skip("with GOMAXPROCS 1 a worker's share is the same as this process's")
+	}
+	if f := flag.Lookup("test.cpu"); f != nil && f.Value.String() != "" {
+		t.Skip("-test.cpu chooses the workers' GOMAXPROCS")
+	}
+	procs := func(h *Harness) {
+		h.Host("a", func(w *dst.World) { w.Sleep(time.Millisecond) })
+		h.Final("procs", func(*dst.World) error { h.Note("procs", runtime.GOMAXPROCS(0)); return nil })
+	}
+	o := Options{Seeds: 4, Parallel: 2, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+	// Both sweeps first, then the checks.
+	t.Setenv("GOMAXPROCS", "")
+	os.Unsetenv("GOMAXPROCS")
+	shared := Sweep(t, o, procs)
+	byDefault := o
+	byDefault.Parallel = 0 // P workers
+	one := Sweep(t, byDefault, procs)
+	t.Setenv("GOMAXPROCS", "3")
+	chosen := Sweep(t, byDefault, procs)
+	for _, c := range []struct {
+		name string
+		rep  Report
+		want int
+	}{{"unset", shared, max(1, p/2)}, {"unset, default Parallel", one, 1}, {"GOMAXPROCS=3", chosen, 3}} {
+		got := NotesOf[int](c.rep, "procs")
+		if len(got) != o.Seeds {
+			t.Fatalf("%s: %d notes, want %d: %+v", c.name, len(got), o.Seeds, c.rep.Failed)
+		}
+		for _, g := range got {
+			if g != c.want {
+				t.Errorf("%s: a worker ran with GOMAXPROCS %d, want %d (this process: %d)", c.name, g, c.want, p)
+			}
+		}
 	}
 }

@@ -581,7 +581,9 @@ if dsttest.SumNotes[int](rep, "restarts") == 0 {
 reports**, in a fixed order: not inside a range over a map, and not only
 when an earlier report says so. A worker numbers the calls as the test
 did; one that reaches a call with other options fails the sweep, saying
-so.
+so. A worker runs with its share of the cores (GOMAXPROCS max(1, P/n),
+unless you set GOMAXPROCS or -test.cpu): don't derive a call's options,
+or whether the test runs, from `runtime.GOMAXPROCS` or `runtime.NumCPU`.
 
 ## Workload features
 

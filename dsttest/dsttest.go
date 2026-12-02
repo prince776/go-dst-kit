@@ -235,6 +235,9 @@
 //     than the test's (the test took another path in a new process) is
 //     refused: the sweep fails, saying so, rather than the worker
 //     answering for it.
+//   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
+//     -test.cpu is given), each of a sweep's n workers runs with
+//     GOMAXPROCS max(1, P/n), P the test process's.
 //   - [path-roundtrip] A path parses back from its string as itself.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it

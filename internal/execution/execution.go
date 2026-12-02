@@ -28,6 +28,10 @@
 //   - [worker-recycle] A worker past its budget is replaced.
 //   - [no-seed-in-coordinator] Under Workers, no job runs in the
 //     coordinator.
+//   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or the
+//     command line -test.cpu), each of n workers runs with GOMAXPROCS
+//     max(1, P/n), P this process's: a run is one goroutine at a time,
+//     and n workers of P each would contend for P cores.
 package execution
 
 import (
@@ -40,6 +44,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/metrics"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -287,6 +292,7 @@ func (e *workers) start() (*worker, error) {
 	e.nextID++
 	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
 	w.cmd = command(e.spawn, workerEnv+"=1")
+	w.cmd.Env = append(w.cmd.Env, workerProcs(e.n)...)
 	w.cmd.Stdout, w.cmd.Stderr = w.out, w.out
 	w.cmd.ExtraFiles = []*os.File{jobsR, resW} // fd 3, fd 4
 	if err := w.cmd.Start(); err != nil {
@@ -608,6 +614,19 @@ func command(sp Spawn, env ...string) *exec.Cmd {
 	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
 	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
 	return cmd
+}
+
+// workerProcs is the GOMAXPROCS a worker of n gets, as an environment
+// entry ([worker-gomaxprocs]): none when the user chose it (the
+// environment's GOMAXPROCS, or -test.cpu, which the worker inherits).
+func workerProcs(n int) []string {
+	if _, set := os.LookupEnv("GOMAXPROCS"); set {
+		return nil
+	}
+	if f := flag.Lookup("test.cpu"); f != nil && f.Value.String() != "" {
+		return nil
+	}
+	return []string{"GOMAXPROCS=" + strconv.Itoa(max(1, runtime.GOMAXPROCS(0)/max(n, 1)))}
 }
 
 // dropped are the test binary's flags a child doesn't inherit.
