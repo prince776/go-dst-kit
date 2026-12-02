@@ -2,7 +2,7 @@ package dst_test
 
 // Three-tier performance comparison: each operation done with bare Go
 // (Raw), through the real World (Real), and in a simulated World (Sim).
-// Results (Apple M1, Go 1.25) are recorded in PLAN.md.
+// Results (Apple M1, Go 1.25) are in docs/perf.md.
 
 import (
 	"bufio"

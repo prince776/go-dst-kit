@@ -1,3 +1,6 @@
+// WriteFile is adapted from Go's os/file.go: Copyright 2009 The Go
+// Authors, under the BSD-style license in third_party/go/LICENSE.
+
 package dst
 
 import (

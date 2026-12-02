@@ -166,8 +166,8 @@ every planted bug is caught, for the right reason.
 | [twophase](examples/twophase): two-phase commit | participant decides alone, decision sent before logged, prepare not logged |
 | [workerpool](examples/workerpool): bounded parallel map | `wg.Add` in the worker, goroutine leak on error, channel closed early |
 
-Building them also found bugs in this library's own adapters and harnesses
-(see [PLAN.md](PLAN.md#findings)).
+Building them also found bugs in this library's own adapters and
+harnesses.
 
 ## Adopted on real systems
 
@@ -263,5 +263,7 @@ both Worlds to keep them honest.
 
 ## Status
 
-Pre-release: the API may still change. See [PLAN.md](PLAN.md) for what's
-done, the decisions behind it, and what's next. Apache-2.0.
+Pre-release: v0.3.0 will be the first public release. Until v1.0.0 a
+minor release may break the API, and the [changelog](CHANGELOG.md) lists
+every breaking change ([compatibility](docs/compatibility.md)).
+Apache-2.0.
