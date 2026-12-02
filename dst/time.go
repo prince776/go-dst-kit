@@ -32,7 +32,9 @@ func (w *World) NewTimer(d time.Duration) *Timer {
 		return &Timer{C: RecvOnly(t.C), real: t}
 	}
 	t := &Timer{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w}
-	t.arm(d)
+	if w.s.Owns() { // else another run's World ([misuse-reported])
+		t.arm(d)
+	}
 	return t
 }
 
@@ -43,7 +45,9 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 	}
 	nilFunc(fn == nil, "World.AfterFunc")
 	t := &Timer{w: w, fn: fn}
-	t.arm(d)
+	if w.s.Owns() {
+		t.arm(d)
+	}
 	return t
 }
 
@@ -86,6 +90,9 @@ func (t *Timer) Stop() bool {
 	if t.real != nil {
 		return t.real.Stop()
 	}
+	if !t.w.s.Owns() {
+		return false // a timer of another run ([misuse-reported])
+	}
 	stopped := t.ev.Stop()
 	if t.C.sim != nil {
 		if _, _, got := t.C.sim.TryRecv(); got {
@@ -99,6 +106,9 @@ func (t *Timer) Stop() bool {
 func (t *Timer) Reset(d time.Duration) bool {
 	if t.real != nil {
 		return t.real.Reset(d)
+	}
+	if !t.w.s.Owns() {
+		return false
 	}
 	active := t.Stop()
 	t.arm(d)
@@ -125,7 +135,9 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 		return &Ticker{C: RecvOnly(t.C), real: t}
 	}
 	t := &Ticker{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w, d: d}
-	t.arm()
+	if w.s.Owns() {
+		t.arm()
+	}
 	return t
 }
 
@@ -143,6 +155,9 @@ func (t *Ticker) Stop() {
 		t.real.Stop()
 		return
 	}
+	if !t.w.s.Owns() {
+		return
+	}
 	t.ev.Stop()
 	t.C.sim.TryRecv()
 }
@@ -154,6 +169,9 @@ func (t *Ticker) Reset(d time.Duration) {
 	}
 	if t.real != nil {
 		t.real.Reset(d)
+		return
+	}
+	if !t.w.s.Owns() {
 		return
 	}
 	t.Stop()
