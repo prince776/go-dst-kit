@@ -42,7 +42,7 @@ type Host struct {
 // HostOption configures a host.
 type HostOption func(*Host)
 
-// NeverCrash exempts a machine from the runner's crashes: faults never
+// NeverCrash exempts a host from the runner's crashes: faults never
 // power it off, kill it or lose it (fault.Host.Spared), and its disks
 // inject no errors and never lose power inside an I/O call. It can still
 // be partitioned and paused, and the test can still crash it with
@@ -57,7 +57,7 @@ func Env(kv ...string) HostOption {
 	return func(m *Host) { m.env = append(m.env, kv...) }
 }
 
-// Labels labels the machine's host (fault.Labeled picks hosts by label:
+// Labels labels the host (fault.Labeled picks hosts by label:
 // "role": "leader-candidate").
 func Labels(kv map[string]string) HostOption {
 	return func(m *Host) {
@@ -70,7 +70,7 @@ func Labels(kv map[string]string) HostOption {
 
 // Device gives the host a named device: mk makes it, once, before the
 // host boots, with an Env named "HOST/name" (its streams, markers and
-// faults its own), on the host's devices machine (sim.Env). The host's
+// faults its own), on the host (sim.Env). The host's
 // processes reach it with dst.Device[T](w, name) (dst.Devices,
 // dst.OnlyDevice); in production, realworld.Options.Devices gives the
 // real one under the same name. It hears of the host's power losses
@@ -148,7 +148,7 @@ func Named(name string) MountOption {
 	return func(ms *mountSpec) { ms.name = name }
 }
 
-// DefaultDisk is the disk dsttest gives a machine: a simdisk with this
+// DefaultDisk is the disk dsttest gives a host: a simdisk with this
 // run's faults (the disk faults it asks about, package faults', a slow disk's
 // latency, none of the crash faults under NeverCrash). env must be the
 // one dsttest gave RootDisk's or Disk's function, for a wrapper
@@ -238,7 +238,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 // disk.power-loss-in-io, or a test's own device's), after a downtime
 // exponential around the run's SelfCrashRestart mean
 // ([io-power-loss-restarts]): a supervisor brings it back, as after any
-// crash. Only in the fault phase (the runner restarts every machine when
+// crash. Only in the fault phase (the runner restarts every host when
 // it ends), and only if m is still down from this loss when the time
 // comes. The downtimes come from a stream of their own.
 func (h *Harness) restartAfterPowerLoss(m *Host) {
@@ -251,7 +251,7 @@ func (h *Harness) restartAfterPowerLoss(m *Host) {
 	down := time.Duration(h.ioLossRand.ExpFloat64() * float64(h.settings.SelfCrashRestart))
 	inc := m.m.M.Incarnation
 	h.Logf("inject: %s lost power inside an I/O call; restart in %v", m.Name(), down)
-	// On the test machine, as the injector's own work: not a workload
+	// On the test's host, as the injector's own work: not a workload
 	// goroutine (the recovery phase doesn't wait for it).
 	w := h.test.World
 	h.sim.S.Spawn(h.test.M, "inject/ioloss", func() {
@@ -263,7 +263,7 @@ func (h *Harness) restartAfterPowerLoss(m *Host) {
 	})
 }
 
-// mountNote names a mounted disk for the log ("" for a machine's root
+// mountNote names a mounted disk for the log ("" for a host's root
 // disk), by its directory.
 func mountNote(dir string) string {
 	if dir != "" {
@@ -272,9 +272,9 @@ func mountNote(dir string) string {
 	return ""
 }
 
-// machineOf is the test's machine running on sm (nil for the test
-// machine).
-// machineNamed is the machine (host) named name, or nil.
+// machineOf is the test's host running on sm (nil for the test
+// host).
+// machineNamed is the host named name, or nil.
 func (h *Harness) machineNamed(name string) *Host {
 	for _, m := range h.machines {
 		if m.m.Name == name {
@@ -293,8 +293,8 @@ func (h *Harness) machineOf(sm *sched.Machine) *Host {
 	return nil
 }
 
-// drawClock picks a machine's clock from its own random stream, so adding
-// a machine never changes another's clock.
+// drawClock picks a host's clock from its own random stream, so adding
+// a host never changes another's clock.
 func (h *Harness) drawClock(name string) sched.Clock {
 	c := h.opts.Clock
 	if c.Synchronized {
@@ -314,23 +314,23 @@ func (h *Harness) drawClock(name string) sched.Clock {
 	return sched.Clock{Offset: offset, Rate: 1 + draw(c.MaxDrift)}
 }
 
-// Clock reports the machine's clock: local time = offset + rate x true
+// Clock reports the host's clock: local time = offset + rate x true
 // time.
 func (m *Host) Clock() (offset time.Duration, rate float64) {
 	c := m.m.M.Clock()
 	return c.Offset, c.Rate
 }
 
-// Name is the machine's name (its network host).
+// Name is the host's name (its network address too).
 func (m *Host) Name() string { return m.m.Name }
 
-// World is the machine's World.
+// World is the host's World.
 func (m *Host) World() *dst.World { return m.m.World }
 
-// Dead reports whether the machine is crashed.
+// Dead reports whether the host is crashed.
 func (m *Host) Dead() bool { return m.h.sim.S.Reads() && m.m.Dead() } // [foreign-reads-fail]
 
-// Crash crashes the machine now.
+// Crash crashes the host now.
 func (m *Host) Crash() {
 	if !m.m.Dead() {
 		m.h.Sometimes("host crashed")
@@ -338,7 +338,7 @@ func (m *Host) Crash() {
 	}
 }
 
-// Kill kills the machine's process now: like Crash, but its host stays
+// Kill kills the host's process now: like Crash, but its host stays
 // up, so its disk keeps everything written (synced or not).
 func (m *Host) Kill() {
 	if !m.m.Dead() {
@@ -347,10 +347,10 @@ func (m *Host) Kill() {
 	}
 }
 
-// Goroutines returns the names of the machine's live goroutines in its
+// Goroutines returns the names of the host's live goroutines in its
 // current incarnation, sorted: those started (with World.Go or GoNamed,
 // or its boot) that haven't returned, parked ones included. A crashed
-// incarnation's goroutines aren't listed, nor another machine's. A test
+// incarnation's goroutines aren't listed, nor another host's. A test
 // takes it before and after some work to find goroutines the work
 // leaked, such as ones a Close should have stopped.
 func (m *Host) Goroutines() []string { return m.m.M.Live() }
@@ -358,15 +358,15 @@ func (m *Host) Goroutines() []string { return m.m.M.Live() }
 // Waiting is Goroutines with what each parked one waits for ("name: chan
 // recv", "name: sleep until 12.5s"; one that can run is its name alone):
 // for a liveness check's report, where the question is what a stuck
-// machine is blocked on.
+// host is blocked on.
 func (m *Host) Waiting() []string { return m.m.M.Waiting() }
 
-// Killed reports whether the machine's last crash was a kill (its disk
-// kept everything written) rather than a power loss. A machine's start
+// Killed reports whether the host's last crash was a kill (its disk
+// kept everything written) rather than a power loss. A host's start
 // function reads it at boot to judge what must have survived.
 func (m *Host) Killed() bool { return m.m.M.Killed() }
 
-// Pause stops the machine without crashing it: its goroutines don't run,
+// Pause stops the host without crashing it: its goroutines don't run,
 // its timers fire late, while its clock and the network carry on.
 //
 // A freeze holds the host's processes as it found them: one a fault had
@@ -389,7 +389,7 @@ func (m *Host) freeze() {
 	}
 }
 
-// Resume lets a paused machine run again: the processes its freeze
+// Resume lets a paused host run again: the processes its freeze
 // paused, not one a fault paused on its own.
 func (m *Host) Resume() {
 	if !m.frozen {
@@ -404,13 +404,13 @@ func (m *Host) Resume() {
 	m.held = nil
 }
 
-// Paused reports whether the machine is paused: frozen, or its main
+// Paused reports whether the host is paused: frozen, or its main
 // process paused.
 func (m *Host) Paused() bool {
 	return m.h.sim.S.Reads() && !m.m.Dead() && (m.frozen || m.procs[0].Paused())
 }
 
-// Restart restarts a crashed machine.
+// Restart restarts a crashed host.
 func (m *Host) Restart() {
 	if m.m.Dead() && !m.lost {
 		m.frozen, m.held = false, nil // a power loss ended the freeze
@@ -424,9 +424,9 @@ func (m *Host) Restart() {
 	}
 }
 
-// Lose loses the machine for good: it crashes (if it hasn't) and never
+// Lose loses the host for good: it crashes (if it hasn't) and never
 // restarts, with its disk; a restart already scheduled does nothing. A
-// system replaces a lost machine with a new one (another Machine, empty).
+// system replaces a lost host with a new one (another Machine, empty).
 func (m *Host) Lose() {
 	if m.lost {
 		return
@@ -436,10 +436,10 @@ func (m *Host) Lose() {
 	m.h.Sometimes("host lost")
 }
 
-// Lost reports whether the machine was lost for good.
+// Lost reports whether the host was lost for good.
 func (m *Host) Lost() bool { return m.lost }
 
-// OpenFiles lists the files and directories the machine's process has
+// OpenFiles lists the files and directories the host's process has
 // open, on all its disks, by the names it opened them with (once per
 // handle, sorted). A crash or kill closes them all. For checks that a
 // system closes what it opens.
@@ -454,6 +454,6 @@ func (m *Host) OpenFiles() []string {
 	return names
 }
 
-// Faulted reports whether the fault name has hit the machine (its host,
-// its process or one of its disks) so far in this run.
+// Faulted reports whether the fault name has hit the host (the host,
+// a process of it or one of its disks) so far in this run.
 func (m *Host) Faulted(name string) bool { return m.h.hit[name][m.Name()] }

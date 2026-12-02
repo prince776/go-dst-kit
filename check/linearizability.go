@@ -1,6 +1,13 @@
 // Package check holds oracles every simulation needs: a linearizability
-// checker over client histories, a key-value model for it, and a history
-// recorder that understands operations with unknown outcomes (timeouts).
+// checker over client histories, a key-value model for it, a history
+// recorder that understands operations with unknown outcomes (timeouts),
+// and Prefix, which checks that a store recovered from a crash to a prefix
+// of its writes.
+//
+// Which one: Linearizable when clients read and write concurrently and
+// each read must see the latest acknowledged write (record the history
+// with History); Prefix when the question is what a crash may lose (a
+// log, a WAL, an append-only store).
 //
 // Protocol-specific invariants (one leader per term, identical logs) belong
 // in the test that knows the protocol (dsttest's Always and Final).

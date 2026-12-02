@@ -65,7 +65,7 @@ type Options struct {
 	// KeepGoing reports every failing seed instead of stopping after the
 	// first few.
 	KeepGoing bool
-	// Clock bounds the machines' clocks (see ClockOptions).
+	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,
@@ -130,10 +130,10 @@ type Options struct {
 	Network func(env sim.Env) device.Network
 }
 
-// ClockOptions bound the machines' clocks. Each machine's clock starts
+// ClockOptions bound the hosts' clocks. Each host's clock starts
 // within MaxOffset of true time and runs at a rate within MaxDrift of 1,
-// drawn per machine and seed (a quarter of the draws sit exactly at a
-// bound); it keeps going across restarts. The test machine, and with it
+// drawn per host and seed (a quarter of the draws sit exactly at a
+// bound); it keeps going across restarts. The test's host, and with it
 // every invariant, uses true time.
 //
 // The defaults are close to NTP-synced servers: 10ms and 100ppm. Set
@@ -141,7 +141,7 @@ type Options struct {
 type ClockOptions struct {
 	MaxOffset    time.Duration
 	MaxDrift     float64
-	Synchronized bool // every machine reads true time
+	Synchronized bool // every host reads true time
 }
 
 func (o *Options) defaults() {

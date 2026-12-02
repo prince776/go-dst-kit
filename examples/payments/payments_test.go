@@ -14,8 +14,10 @@ import (
 
 func harness(bugs payments.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		bank := payments.NewBank()
+		// #region service
+		bank := payments.NewBank() // outside the host's start: its ledger outlives an outage
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })
+		// #endregion service
 		orders := 0
 		h.Host("shop", func(w *dst.World) {
 			p := payments.NewPayer(w, bank, bugs)

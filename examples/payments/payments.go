@@ -88,6 +88,7 @@ func (p *Payer) Pay(order string) {
 		key = ""
 	}
 	for attempt := 1; ; attempt++ {
+		// #region call
 		ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
 		_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
 			func() (struct{}, error) { // the bank's side of a transfer
@@ -101,6 +102,7 @@ func (p *Payer) Pay(order string) {
 				return struct{}{}, nil
 			})
 		cancel()
+		// #endregion call
 		if err == nil {
 			return
 		}

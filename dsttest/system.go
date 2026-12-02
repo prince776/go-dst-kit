@@ -31,13 +31,14 @@ import (
 // begins something tags it with the fault in progress, for the timeline.
 
 // system is the run's fault.System; with only, the system an AtBoot
-// fault sees as that machine boots: its host, process and devices alone.
+// fault sees as a process boots: its host, the process and the host's
+// devices alone.
 type system struct {
 	h    *Harness
 	only *Host
 }
 
-// machines are the machines the system has.
+// hosts are the hosts the system has.
 func (s system) machines() []*Host {
 	if s.only != nil {
 		return []*Host{s.only}
@@ -138,7 +139,7 @@ func (g gate) Delay(back bool) time.Duration {
 
 func (s system) Elapsed() time.Duration { return s.h.inject.Elapsed() }
 
-// hostT is a machine as a fault.Host.
+// hostT is a host as a fault.Host.
 type hostT struct{ m *Host }
 
 func (t hostT) Name() string              { return t.m.Name() }
@@ -149,7 +150,7 @@ func (t hostT) Lost() bool                { return t.m.lost }
 func (t hostT) Spared() bool              { return t.m.neverCrash }
 
 // Losable asks the test's OnLoss; a fault that asks with no OnLoss fails
-// the run: nothing says which machines a loss may take.
+// the run: nothing says which hosts a loss may take.
 func (t hostT) Losable() bool {
 	h := t.m.h
 	if h.canLose == nil {
@@ -196,7 +197,7 @@ func (t hostT) Clock() fault.Clock { return clockT(t) }
 
 func (t hostT) PowerOff() bool {
 	m := t.m
-	// A service host's outage isn't a machine going down: MaxDown leaves
+	// A service host's outage isn't a host going down: MaxDown leaves
 	// it out ([limits-hold]).
 	if m.neverCrash || m.lost || m.Dead() || !m.service && !m.h.limitDown(m) {
 		m.h.inject.Refused("")
@@ -378,10 +379,10 @@ func (t procT) Restart() {
 	}
 }
 
-// clockT is a machine's clock as a fault.Clock.
+// clockT is a host's clock as a fault.Clock.
 type clockT struct{ m *Host }
 
-// Step moves the machine's wall clock (w.Now) by d, its local clock
+// Step moves the host's wall clock (w.Now) by d, its local clock
 // staying put; a run whose faults don't declare fault.StepsClocks fails,
 // once: its times carry no era, so Since couldn't stay monotonic.
 func (c clockT) Step(d time.Duration) {
@@ -401,7 +402,7 @@ func (c clockT) Steps() time.Duration  { return c.m.m.M.Era().Steps }
 func (c clockT) Offset() time.Duration { o, _ := c.m.Clock(); return o }
 func (c clockT) Rate() float64         { _, r := c.m.Clock(); return r }
 
-// devT is one of a machine's disks as a fault.Device: "db1/disk", or
+// devT is one of a host's disks as a fault.Device: "db1/disk", or
 // "db1/disk@/wal" for the one mounted at /wal.
 type devT struct {
 	m *Host
@@ -536,7 +537,7 @@ func (h *Harness) unblock(from, to string) {
 	}
 }
 
-// down reports whether a machine counts as down for MaxDown: crashed,
+// down reports whether a host counts as down for MaxDown: crashed,
 // killed, lost or frozen.
 func (m *Host) down() bool { return m.Dead() || m.lost || m.Paused() || m.terminating() }
 
@@ -547,7 +548,7 @@ func (m *Host) down() bool { return m.Dead() || m.lost || m.Paused() || m.termin
 func (m *Host) terminating() bool { return m.procs[0].terminating() }
 
 // mayGoDown reports whether MaxDown lets m go down now: it is down
-// already, or fewer than MaxDown machines are.
+// already, or fewer than MaxDown hosts are.
 func (h *Harness) mayGoDown(m *Host) bool {
 	if h.maxDown < 0 || m.down() {
 		return true

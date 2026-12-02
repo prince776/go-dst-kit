@@ -21,6 +21,7 @@ const MaxSessions = 4
 // NewFake returns an HSM with no sessions.
 func NewFake(env sim.Env) *Fake { return &Fake{env: env, sessions: map[int]string{}} }
 
+// #region open
 // Open logs the caller in: a new session, its own.
 func (f *Fake) Open() (int, error) {
 	f.env.World().Gosched()
@@ -31,6 +32,8 @@ func (f *Fake) Open() (int, error) {
 	f.sessions[f.next] = f.env.Caller()
 	return f.next, nil
 }
+
+// #endregion open
 
 // Sign signs msg in session.
 func (f *Fake) Sign(session int, msg string) (string, error) {
@@ -44,6 +47,7 @@ func (f *Fake) Sign(session int, msg string) (string, error) {
 	return "sig(" + msg + ")", nil
 }
 
+// #region lifecycle
 // ProcessGone ends the dead process's sessions; Crash ends them all.
 func (f *Fake) ProcessGone(p string) {
 	for id, owner := range f.sessions {
@@ -53,3 +57,5 @@ func (f *Fake) ProcessGone(p string) {
 	}
 }
 func (f *Fake) Crash() { clear(f.sessions) }
+
+// #endregion lifecycle

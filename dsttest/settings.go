@@ -16,7 +16,7 @@ import (
 )
 
 // DefaultFaults is a new Mix of every built-in fault but host.lose (only a system
-// that replaces lost machines can take it: see Harness.OnLoss),
+// that replaces lost hosts can take it: see Harness.OnLoss),
 // host.mass-restart and disk.corrupt (opt-in, for systems that expect
 // them), process.kill (opt-in), link.cut-one-way (link.cut's own cuts
 // are one way in half the runs) and points.latency (for a Mix without
@@ -32,7 +32,7 @@ func DefaultFaults() fault.Mix {
 }
 
 // Settings are a run's settings that aren't faults: the scheduler, the
-// clocks' start, what the machines report, the network's and the disks'
+// clocks' start, what the hosts report, the network's and the disks'
 // constant behaviour. Each is drawn from a stream of its own ("run/NAME"
 // from the root seed), so turning a fault on or off moves none of them.
 type Settings struct {
@@ -44,7 +44,7 @@ type Settings struct {
 	// a month or a new year, so the boundary falls inside the run.
 	Start time.Time
 
-	// GOMAXPROCS and NumCPU are what the machines' Worlds report
+	// GOMAXPROCS and NumCPU are what the hosts' Worlds report
 	// (w.GOMAXPROCS, w.NumCPU): 1, 2, 4 or 8, and at least that.
 	GOMAXPROCS, NumCPU int
 
@@ -59,7 +59,7 @@ type Settings struct {
 	// RestartDelay is how long a process that died of a panic (OnPanic)
 	// stays down: 10ms to 2s.
 	RestartDelay time.Duration
-	// SelfCrashRestart is the mean time a machine that lost power from
+	// SelfCrashRestart is the mean time a host that lost power from
 	// inside its own device's call (sim.Env.CrashSelf) stays down,
 	// each downtime exponential around it: 10ms to 2s, uniform.
 	SelfCrashRestart time.Duration

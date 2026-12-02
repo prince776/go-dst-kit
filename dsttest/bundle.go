@@ -77,7 +77,7 @@ func (r *recorder) logf(format string, args ...any) {
 	r.events = append(r.events, e)
 }
 
-// whereIs names the host and process a scheduler machine is.
+// whereIs names the host and process a sched.Machine is.
 func (h *Harness) whereIs(sm *sched.Machine) (host, process string) {
 	if sm == nil {
 		return "", ""

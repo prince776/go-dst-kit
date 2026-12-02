@@ -74,7 +74,7 @@ func (h *Harness) Always(name string, fn func() error) {
 }
 
 // Final registers a check that runs after the recovery phase, in a
-// goroutine of the test machine (it may use the World: talk to the
+// goroutine of the test's host (it may use the World: talk to the
 // system, wait with deadlines).
 func (h *Harness) Final(name string, fn func(w *dst.World) error) {
 	nilFunc(fn == nil, "Harness.Final("+strconv.Quote(name)+")")
