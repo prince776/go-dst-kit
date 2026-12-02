@@ -3,6 +3,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -101,7 +102,7 @@ func TestPanicReported(t *testing.T) {
 		w.Sleep(time.Second)
 	})
 	var pe *sched.PanicError
-	if !errors.As(r.Err, &pe) || !strings.Contains(pe.Task, "closer") || pe.Value != "send on closed channel" {
+	if !errors.As(r.Err, &pe) || !strings.Contains(pe.Task, "closer") || fmt.Sprint(pe.Value) != "send on closed channel" {
 		t.Fatalf("got %v", r.Err)
 	}
 	if first := strings.SplitN(pe.Stack, "\n", 2)[0]; !strings.Contains(first, "sched_test.boom") {
