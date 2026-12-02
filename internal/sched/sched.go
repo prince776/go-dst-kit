@@ -289,13 +289,23 @@ type Scheduler struct {
 	// such a yield (which wakes no one).
 	spinners []*Task
 	spinStep bool
-	handoff  chan struct{}
-	hash     uint64
-	steps    uint64
-	checks   []uint64
-	failMu   sync.Mutex // a goroutine outside the World may report misuse
-	failure  error
-	machines []*Machine
+	// epoch moves whenever anything but one task's atomic operations
+	// happens: a timer fires, or a step ends that another task took or
+	// that didn't end at an atomic operation (AtomicPoint). atomicStep
+	// says the step under way ended at one; lastStepper took the last
+	// step. fruitless counts the times only AtomicPoint's spinners could
+	// be woken, with no step or timer between that did anything else.
+	epoch       uint64
+	atomicStep  bool
+	lastStepper *Task
+	fruitless   int
+	handoff     chan struct{}
+	hash        uint64
+	steps       uint64
+	checks      []uint64
+	failMu      sync.Mutex // a goroutine outside the World may report misuse
+	failure     error
+	machines    []*Machine
 	// PCT state.
 	pctRng   *rand.Rand
 	drops    []uint64 // steps at which the running task's priority drops
@@ -658,6 +668,13 @@ type Task struct {
 	// call is the dst.Call whose operation the task is running (dst.Step
 	// finds it here), or nil.
 	call any
+	// The task's atomic reads since the run's epoch last moved
+	// (AtomicPoint): spinAddr is the first variable it read then, and
+	// spinN how often it has read it since.
+	spinEpoch uint64
+	spinAddr  uintptr
+	spinN     int
+	softSpin  bool // parked in spinners by AtomicPoint, not YieldToOthers
 }
 
 // SetCall sets the call whose operation the task runs (dst.Call's, for
@@ -723,6 +740,7 @@ func New(opts Options) *Scheduler {
 		opts.BusyAfter = 2 * time.Second
 	}
 	s := &Scheduler{
+		epoch:   1, // a task's spinEpoch 0 is "no count"
 		opts:    opts,
 		handoff: make(chan struct{}),
 		abort:   make(chan struct{}),
@@ -1446,6 +1464,108 @@ func (s *Scheduler) Park(why string) {
 	}
 }
 
+// spinReads is how often a task may read one atomic variable, with
+// nothing else happening, before AtomicPoint parks it as spinning;
+// spinLimit is how many times in a row only such spinners may be woken
+// before the run is a livelock.
+const (
+	spinReads = 4
+	spinLimit = 1000
+)
+
+// AtomicPoint is the scheduling point before an atomic operation (dst's
+// typed atomics) on the variable at addr by the task holding the baton;
+// write says it writes (a compare-and-swap reads, and reports a write
+// with AtomicWrote). The caller is a task of this run (dst calls it only
+// for one: from the loop or a goroutine of no run an atomic operation is
+// a plain one, [atomic-plain-off-task]); Current's rules apply to it (a
+// goroutine of a run that is over halts here). In a crash hook it
+// returns at once.
+//
+// Another task may run first, as at Yield ([atomic-is-a-scheduling-
+// point]), unless no other task is runnable: then nothing could run in
+// between, and the task goes on without a step ([atomic-skip-when-
+// alone]). A task that reads the first variable it read spinReads times
+// with nothing else happening (the epoch unmoved) is spinning: it parks
+// until another task takes a step or a timer fires, so time advances
+// under a spin-wait; when nothing else can happen it goes on instead of
+// a deadlock ([atomic-spin-progresses]).
+func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
+	if s.hooking {
+		return // a crash hook's: it only releases state
+	}
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	if write {
+		t.spinEpoch = 0 // progress: its next read starts a count
+	} else {
+		if t.spinEpoch != s.epoch {
+			t.spinEpoch, t.spinAddr, t.spinN = s.epoch, addr, 0
+		}
+		if addr == t.spinAddr {
+			t.spinN++
+		}
+		if t.spinN >= spinReads {
+			t.spinN = 0
+			s.atomicStep = true
+			t.state = parked
+			t.softSpin = true
+			t.blocked = "spinning on an atomic (waiting for another goroutine to act, or for time to pass)"
+			s.spinners = append(s.spinners, t)
+			s.spinStep = true
+			s.noteSite(t)
+			s.handOff(t)
+			t.awaitBaton()
+			t.blocked = ""
+			if t.killed {
+				t.end()
+			}
+			return
+		}
+	}
+	if len(s.runnable) == 0 {
+		return // no one else could run first ([atomic-skip-when-alone])
+	}
+	s.atomicStep = true
+	t.state = runnable
+	s.runnable = append(s.runnable, t)
+	s.noteSite(t)
+	s.handOff(t)
+	t.awaitBaton()
+	if t.killed {
+		t.end()
+	}
+}
+
+// AtomicWrote tells the scheduler that the task holding the baton wrote
+// with an atomic operation whose AtomicPoint said it only reads (a
+// compare-and-swap that swapped): it isn't spinning.
+func (s *Scheduler) AtomicWrote() {
+	if t := s.cur; t != nil && s.HeldByCaller() {
+		t.spinEpoch = 0
+	}
+}
+
+// wakeSoftSpinners makes AtomicPoint's spinners runnable, and reports
+// whether there were any.
+func (s *Scheduler) wakeSoftSpinners() bool {
+	woke := false
+	kept := s.spinners[:0]
+	for _, t := range s.spinners {
+		if t.softSpin {
+			t.softSpin = false
+			s.Ready(t)
+			woke = woke || t.state == runnable
+			continue
+		}
+		kept = append(kept, t)
+	}
+	s.spinners = kept
+	return woke
+}
+
 // Yield is a scheduling point: the current task stays runnable, but the
 // seed may run another first. It reports whether the caller is the run's
 // task: false only to a goroutine of no run, whose operation (the one
@@ -1496,6 +1616,7 @@ func (s *Scheduler) wakeSpinners() {
 		return
 	}
 	for _, t := range s.spinners {
+		t.softSpin = false
 		s.Ready(t)
 	}
 	s.spinners = s.spinners[:0]
@@ -1814,6 +1935,13 @@ func (s *Scheduler) Run(done func() bool) error {
 			}
 			s.running.Store(nil)
 			s.cur = nil
+			if t != s.lastStepper || !s.atomicStep {
+				s.epoch++
+			}
+			if !s.spinStep {
+				s.fruitless = 0
+			}
+			s.lastStepper, s.atomicStep = t, false
 			if !s.spinStep {
 				s.wakeSpinners()
 			}
@@ -1844,8 +1972,20 @@ func (s *Scheduler) Run(done func() bool) error {
 			fn := e.fn
 			e.fn = nil
 			s.callback(fmt.Sprintf("a timer callback at t=%v", s.now), e.owner, fn)
+			s.epoch++
+			s.fruitless = 0
 			s.wakeSpinners()
 			s.afterStep()
+			continue
+		}
+		// Only spinners of AtomicPoint could go on: they do, as a spin on
+		// an atomic isn't a deadlock ([atomic-spin-progresses]), until
+		// spinning is all that has happened for spinLimit rounds.
+		if s.wakeSoftSpinners() {
+			if s.fruitless++; s.fruitless > spinLimit {
+				s.Fail(&LimitError{fmt.Sprintf("goroutines spun on atomics %d times at t=%v with nothing else able to happen: no other goroutine runnable and no timer pending (%s)", spinLimit, s.now, s.busiest())})
+				break
+			}
 			continue
 		}
 		s.Fail(s.deadlock())

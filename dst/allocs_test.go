@@ -9,6 +9,7 @@ import (
 	randv2 "math/rand/v2"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,6 +59,26 @@ func TestRealPathAllocs(t *testing.T) {
 		dp  = dst.Pool{New: func() any { return new(int) }}
 		sof = sync.OnceFunc(func() {})
 		dof = dst.OnceFunc(func() {})
+	)
+	var (
+		si32 atomic.Int32
+		di32 dst.Int32
+		si64 atomic.Int64
+		di64 dst.Int64
+		su32 atomic.Uint32
+		du32 dst.Uint32
+		su64 atomic.Uint64
+		du64 dst.Uint64
+		sup  atomic.Uintptr
+		dup  dst.Uintptr
+		sb   atomic.Bool
+		db   dst.Bool
+		sptr atomic.Pointer[int]
+		dptr dst.Pointer[int]
+		sv   atomic.Value
+		dv   dst.Value
+		pv   = new(int)
+		pu   = new(int)
 	)
 	sink := 0
 	var h selectHandler
@@ -138,6 +159,103 @@ func TestRealPathAllocs(t *testing.T) {
 		{"WithCancelCause+cancel", func() { _, c := context.WithCancelCause(context.Background()); c(nil) }, func() { _, c := dst.WithCancelCause(w, context.Background()); c(nil) }, 0},
 		{"AfterFunc(ctx)+stop", func() { context.AfterFunc(context.Background(), func() {})() }, func() { dst.AfterDone(context.Background(), func() {})() }, 0},
 		{"rand/v2 IntN", func() { sink += randv2.IntN(10) }, func() { sink += w.Rand().IntN(10) }, 0},
+		// The typed atomics ([atomic-is-sync-atomic]).
+		{"Int32 ops", func() {
+			si32.Store(1)
+			si32.Add(1)
+			si32.Swap(2)
+			si32.CompareAndSwap(2, 3)
+			si32.And(1)
+			si32.Or(2)
+			sink += int(si32.Load())
+		},
+			func() {
+				di32.Store(1)
+				di32.Add(1)
+				di32.Swap(2)
+				di32.CompareAndSwap(2, 3)
+				di32.And(1)
+				di32.Or(2)
+				sink += int(di32.Load())
+			}, 0},
+		{"Int64 ops", func() {
+			si64.Store(1)
+			si64.Add(1)
+			si64.Swap(2)
+			si64.CompareAndSwap(2, 3)
+			si64.And(1)
+			si64.Or(2)
+			sink += int(si64.Load())
+		},
+			func() {
+				di64.Store(1)
+				di64.Add(1)
+				di64.Swap(2)
+				di64.CompareAndSwap(2, 3)
+				di64.And(1)
+				di64.Or(2)
+				sink += int(di64.Load())
+			}, 0},
+		{"Uint32 ops", func() {
+			su32.Store(1)
+			su32.Add(1)
+			su32.Swap(2)
+			su32.CompareAndSwap(2, 3)
+			su32.And(1)
+			su32.Or(2)
+			sink += int(su32.Load())
+		},
+			func() {
+				du32.Store(1)
+				du32.Add(1)
+				du32.Swap(2)
+				du32.CompareAndSwap(2, 3)
+				du32.And(1)
+				du32.Or(2)
+				sink += int(du32.Load())
+			}, 0},
+		{"Uint64 ops", func() {
+			su64.Store(1)
+			su64.Add(1)
+			su64.Swap(2)
+			su64.CompareAndSwap(2, 3)
+			su64.And(1)
+			su64.Or(2)
+			sink += int(su64.Load())
+		},
+			func() {
+				du64.Store(1)
+				du64.Add(1)
+				du64.Swap(2)
+				du64.CompareAndSwap(2, 3)
+				du64.And(1)
+				du64.Or(2)
+				sink += int(du64.Load())
+			}, 0},
+		{"Uintptr ops", func() {
+			sup.Store(1)
+			sup.Add(1)
+			sup.Swap(2)
+			sup.CompareAndSwap(2, 3)
+			sup.And(1)
+			sup.Or(2)
+			sink += int(sup.Load())
+		},
+			func() {
+				dup.Store(1)
+				dup.Add(1)
+				dup.Swap(2)
+				dup.CompareAndSwap(2, 3)
+				dup.And(1)
+				dup.Or(2)
+				sink += int(dup.Load())
+			}, 0},
+		{"Bool ops", func() { sb.Store(true); sb.Swap(false); sb.CompareAndSwap(false, true); _ = sb.Load() },
+			func() { db.Store(true); db.Swap(false); db.CompareAndSwap(false, true); _ = db.Load() }, 0},
+		{"Pointer ops", func() { sptr.Store(pv); sptr.Swap(pu); sptr.CompareAndSwap(pu, pv); sink += *sptr.Load() },
+			func() { dptr.Store(pv); dptr.Swap(pu); dptr.CompareAndSwap(pu, pv); sink += *dptr.Load() }, 0},
+		{"Value ops", func() { sv.Store(pv); sv.Swap(pu); sv.CompareAndSwap(pu, pv); sink += *sv.Load().(*int) },
+			func() { dv.Store(pv); dv.Swap(pu); dv.CompareAndSwap(pu, pv); sink += *dv.Load().(*int) }, 0},
 		{"rand/v2 N", func() { sink += randv2.N(10) }, func() { sink += dst.N(w.Rand(), 10) }, 0},
 		{"math/rand Intn", func() { sink += rand.Intn(10) }, func() { sink += w.MathRand().Intn(10) }, 0},
 		{"io.Pipe", func() { r, wr := io.Pipe(); r.Close(); wr.Close() }, func() { r, wr := dst.Pipe(w); r.Close(); wr.Close() }, 1}, // both ends, in one value
