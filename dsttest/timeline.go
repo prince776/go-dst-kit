@@ -170,7 +170,7 @@ func (h *Harness) Timeline() Timeline {
 		c := h.tags[tagKey{target, sp.From}]
 		add(c.N, c.Fault, what, target, sp)
 	}
-	for _, m := range h.machines {
+	for _, m := range h.hosts {
 		for _, sp := range m.m.M.Downtime() {
 			tagged(Down, m.Name(), sim.Span(sp))
 		}

@@ -14,7 +14,7 @@ import (
 
 var (
 	flagExplore   = flag.Int("dst.explore", 0, "explore with this many guided runs instead of sweeping seeds (see Explore)")
-	flagExploreBy = flag.String("dst.explore.by", "", `what exploration steers by: a comma-separated set of "markers", "order" and "pairs" (default all)`)
+	flagExploreBy = flag.String("dst.explore.by", "", `what exploration steers by: a comma-separated set of "markers", "order", "pairs", "states" and "progress" (default all)`)
 )
 
 // Explore is guided exploration: instead of only fresh seeds, a share of

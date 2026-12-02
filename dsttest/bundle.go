@@ -85,7 +85,7 @@ func (h *Harness) whereIs(sm *sched.Machine) (host, process string) {
 	if h.test != nil && sm == h.test.M {
 		return "test", ""
 	}
-	for _, m := range h.machines {
+	for _, m := range h.hosts {
 		for _, p := range m.procs {
 			if p.p.M == sm {
 				return m.Name(), p.Name()
@@ -121,7 +121,7 @@ func (r *recorder) failing(h *Harness, site string) {
 			fmt.Fprintf(&b, "  %s\n", g)
 		}
 	}
-	for _, m := range h.machines {
+	for _, m := range h.hosts {
 		for _, p := range m.procs {
 			state := "running"
 			switch {
@@ -157,7 +157,7 @@ func (r *recorder) done(h *Harness) {
 	r.timeline = h.Timeline()
 	r.start = h.World().Now().Add(-h.sim.S.Now())
 	r.hosts = []string{"test"}
-	for _, m := range h.machines {
+	for _, m := range h.hosts {
 		r.hosts = append(r.hosts, m.Name())
 	}
 }

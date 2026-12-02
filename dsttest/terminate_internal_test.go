@@ -75,7 +75,7 @@ func TestTerminateExits(t *testing.T) {
 		}
 		for _, kind := range []string{"drains", "ignores", "deaf", "stopped"} {
 			var m *Host
-			for _, x := range h0.machines {
+			for _, x := range h0.hosts {
 				if x.Name() == kind {
 					m = x
 				}
@@ -149,7 +149,7 @@ func TestTerminateCountsAsDown(t *testing.T) {
 		if res.Err != nil {
 			t.Fatalf("seed %d: %v", seed, res.Err)
 		}
-		for _, m := range h0.machines {
+		for _, m := range h0.hosts {
 			down := m.m.M.Downtime()
 			for i, sig := range sigs[m.Name()] {
 				if i >= len(down) {
@@ -197,7 +197,7 @@ func TestTerminateEndsWithPhase(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 	end := h0.inject.Start() + 3*time.Second
-	down := h0.machines[0].m.M.Downtime()
+	down := h0.hosts[0].m.M.Downtime()
 	if len(down) != 1 || down[0].Open || down[0].From != end || down[0].To != end {
 		t.Fatalf("downtime %+v, want one instant at the phase's end %v", down, end)
 	}

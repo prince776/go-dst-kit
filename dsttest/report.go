@@ -47,7 +47,7 @@ func (h *Harness) describe() []string {
 	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
 		out = append(out, "network: "+d.Describe())
 	}
-	for _, m := range h.machines {
+	for _, m := range h.hosts {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[sim.Describer](disk); ok {
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
