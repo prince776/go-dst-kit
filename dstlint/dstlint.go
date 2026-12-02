@@ -176,18 +176,28 @@
 //     computes, logs or reads the clock is not.
 //   - [flags-setup-state] In a _test.go file of any package, a setup
 //     given to dsttest.Run, Sweep or Explore, or a Runner's Run (a
-//     function literal, or a function of the package), that writes a
+//     function literal, a function of the package, a local variable
+//     holding a literal, or what a factory returns), that writes a
 //     variable declared outside it (the test function's, or a package's:
 //     assigns, increments, appends to, sets an element or field of,
-//     deletes from or clears, or changes through sync/atomic or a
-//     sync.Map) is reported, also from a goroutine it starts. Not
-//     reported: state the setup makes, reads, RunSeed and RunPath (one
-//     seed, in this process), a non-test file.
+//     deletes from or clears, changes through sync/atomic or a sync.Map,
+//     or hands its address, or itself if a pointer or map, to a function
+//     of the package that writes through it, at any depth) is reported,
+//     also from a goroutine it starts, when the test function reads the
+//     variable after the run (later, in a defer, or in a loop around the
+//     run) or, for a package's variable, another test reads it. Not
+//     reported: state the setup makes, a variable never read after the
+//     run, a package variable only the package's code reads, a helper
+//     that rebinds its parameter or only reads through it, RunSeed and
+//     RunPath (one seed, in this process), a non-test file.
 //   - [flags-run-order] In a _test.go file of any package, a call to
 //     dsttest.Run, Sweep or Explore, or a Runner's Run, inside a range
 //     over a map, or inside an if, switch or loop whose condition reads a
 //     dsttest Report or Result, is reported, up to the subtest (testing's
-//     Run) it is in. Not reported: the call in an if's init, under a
+//     Run) it is in; so is a t.Fatal*, FailNow, Skip*, runtime.Goexit or
+//     return under an if reading a Report or Result when the same
+//     function makes a run after it (a worker sees earlier reports
+//     empty). Not reported: the call in an if's init, under a
 //     condition that reads no result, or in a subtest run per map entry.
 //   - [flags-hidden-order] In an opted-in package, maphash.MakeSeed,
 //     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of
@@ -414,6 +424,7 @@ func run(pass *analysis.Pass) (any, error) {
 		globals = mutableGlobals(pass)
 		worldFns = worldFuncs(pass)
 	}
+	writeFns := writers(pass)
 	for _, f := range pass.Files {
 		ex := excuses(pass, f)
 		// report makes rule's reporter: excusable unless the rule is
@@ -446,7 +457,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
-			setupState(pass, f, report(ruleSetupState))
+			setupState(pass, f, writeFns, report(ruleSetupState))
 			runOrder(pass, f, report(ruleRunOrder))
 		}
 		if simulated {

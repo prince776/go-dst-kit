@@ -2,6 +2,7 @@ package dstlint
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
@@ -23,6 +24,17 @@ func runOrder(pass *analysis.Pass, f *ast.File, report reporter) {
 		if n == nil {
 			stack = stack[:len(stack)-1]
 			return true
+		}
+		if ifs, ok := n.(*ast.IfStmt); ok && readsResult(pass, ifs.Cond) {
+			if encl := enclosingBody(stack); encl != nil && runAfter(pass, encl, ifs.End()) {
+				for _, br := range []ast.Stmt{ifs.Body, ifs.Else} {
+					if stop := stops(pass, br); stop != nil {
+						report(stop.Pos(), "the test stops on an earlier run's result before a later run: in a sweep's worker the earlier "+
+							"reports are empty, so the test stops before it reaches the run the worker is for; make every call unconditionally "+
+							"and in a fixed order first, then assert")
+					}
+				}
+			}
 		}
 		if call, ok := n.(*ast.CallExpr); ok && runsSeeds(pass, call) {
 			if why := conditional(pass, stack, call); why != "" {
@@ -101,4 +113,54 @@ func readsResult(pass *analysis.Pass, e ast.Expr) bool {
 		return !found
 	})
 	return found
+}
+
+// runAfter reports whether encl makes a run (Run, Sweep, Explore, a
+// Runner's Run) after pos.
+func runAfter(pass *analysis.Pass, encl *ast.BlockStmt, pos token.Pos) bool {
+	found := false
+	ast.Inspect(encl, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && !found && c.Pos() >= pos && runsSeeds(pass, c) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// stops returns the first statement in s (not in a function literal)
+// that ends the test function: testing's Fatal*, FailNow or Skip*,
+// runtime.Goexit, or a return.
+func stops(pass *analysis.Pass, s ast.Stmt) ast.Node {
+	if s == nil {
+		return nil
+	}
+	var stop ast.Node
+	ast.Inspect(s, func(n ast.Node) bool {
+		if stop != nil {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			stop = n
+		case *ast.CallExpr:
+			if fn := callee(pass, n); fn != nil && fn.Pkg() != nil {
+				switch fn.Pkg().Path() {
+				case "testing":
+					switch fn.Name() {
+					case "Fatal", "Fatalf", "FailNow", "Skip", "Skipf", "SkipNow":
+						stop = n
+					}
+				case "runtime":
+					if fn.Name() == "Goexit" {
+						stop = n
+					}
+				}
+			}
+		}
+		return stop == nil
+	})
+	return stop
 }

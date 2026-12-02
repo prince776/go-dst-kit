@@ -119,13 +119,17 @@ iteration) and `[hidden-order]` (`maphash.MakeSeed`,
 `runtime.NumGoroutine`, ordering by address). In every package's
 `_test.go` files, `[setup-state]` reports a setup given to
 `dsttest.Run`, `Sweep` or `Explore` that writes a variable declared
-outside it: seeds run in worker processes, so the write stays there and
-an assertion on it after the sweep passes on the value it started with.
+outside it which the test reads after the run (directly, or through a
+pointer it hands a helper of the package that writes through it):
+seeds run in worker processes, so the write stays there and an
+assertion on it after the sweep passes on the value it started with.
 Report per-run observations with `h.Note`, or use `h.Count` or a check
 inside the run. `[run-order]` reports a run made only on some paths
 (inside a range over a map, or an if, switch or loop whose condition
-reads an earlier run's result): a worker finds its Runner by the order
-of the test function's runs. Excuse a line with
+reads an earlier run's result), and a `t.Fatal`, `Skip` or `return` on
+an earlier run's result before a later run: a worker finds its Runner
+by the test's full name and the order of its runs, and sees the earlier
+runs' reports empty. Excuse a line with
 `//dst:ok why` (every rule on it) or `//dst:ok now-sub: why` (only the
 rules named), at the end of the line or alone on the line above;
 `-disable=now-sub,unset-world` turns rules off. Two rules concern the

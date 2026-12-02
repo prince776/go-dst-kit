@@ -176,20 +176,32 @@ func TestCgoImport(t *testing.T) {
 
 // Verifies: [flags-setup-state]
 // Fails if: a setup given to dsttest.Run, Sweep, Explore or a Runner's
-// Run (a function literal, or a function of the package) that assigns,
-// increments, appends to, sets an element or field of, deletes from, or
-// changes through sync/atomic or a sync.Map a variable declared outside
-// it (the test function's or a package's), in a _test.go file, goes
-// unreported, also from a goroutine the setup starts; or one is reported
-// that is fine: state made inside the setup, reads, RunSeed (one seed in
-// this process), a non-test file, an excused line.
+// Run (a function literal, a function of the package, a local variable
+// holding a literal, or what a local or package factory returns) that
+// assigns, increments, appends to, sets an element or field of, deletes
+// from, calls a pointer-receiver method of the package on, or changes
+// through sync/atomic or a sync.Map a variable declared outside it, or
+// hands its address (or a map) to a package function that writes
+// through it (directly, through a method on it, by handing it on, or
+// variadically), in a _test.go file, goes unreported when the test reads
+// the variable after the run (or, for a package variable, another test
+// reads it), also from a goroutine the setup starts; or one is reported
+// that is fine: state made inside the setup or the factory, a variable
+// read only before the run or overwritten after it, a package variable
+// only the package's code reads, a helper that rebinds or only reads its
+// pointer parameter, RunSeed (one seed in this process), a non-test
+// file, an excused line.
 //
 // Verifies: [flags-run-order]
 // Fails if: a run inside a map range, or inside an if (either branch),
 // a for loop or a switch whose condition or cases read a Report, goes
-// unreported, also inside a subtest's function; or one is reported that
-// is fine: a run in a slice range, under a condition reading no result,
-// in an if's init, or in a subtest (t.Run) per map entry.
+// unreported, also inside a subtest's function; or a t.Fatalf, SkipNow
+// or return under an if (either branch) reading a Report, with a run
+// after it in the same function, goes unreported; or one is reported
+// that is fine: a run in a slice range, under a condition reading no
+// result, in an if's init, or in a subtest (t.Run) per map entry; a
+// t.Error, a stop under a condition reading no result, a subtest's stop,
+// a stop with no run after it.
 func TestSetupState(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "setupstate")
 }
