@@ -253,7 +253,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Mark:   func(marker string) { h.Sometimes(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
 		PowerLoss: func(host, fault string) bool {
-			m := h.machineNamed(host)
+			m := h.hostNamed(host)
 			if m == nil {
 				return true
 			}
@@ -372,7 +372,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	h.points = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
 	h.points.Gate = func(caller, svc string) points.Gate {
-		if m := h.machineNamed(svc); m != nil && m.service {
+		if m := h.hostNamed(svc); m != nil && m.service {
 			return gate{h, caller, svc, m}
 		}
 		return nil
@@ -400,7 +400,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.phase = Recovery
 		h.sim.Net.StopFaults() // first, so the last heal resets nothing
 		h.Heal()
-		for _, m := range h.machines {
+		for _, m := range h.hosts {
 			for _, d := range m.m.Disks {
 				d.StopFaults() // no more power loss inside I/O
 			}

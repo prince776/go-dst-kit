@@ -228,7 +228,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 	m.m = sm
 	m.procs = []*Process{{h: h, host: m, p: sm.Procs[0]}}
 	h.supervise(m.procs[0])
-	h.machines = append(h.machines, m)
+	h.hosts = append(h.hosts, m)
 	sm.Boot()
 	return m
 }
@@ -272,11 +272,11 @@ func mountNote(dir string) string {
 	return ""
 }
 
-// machineOf is the test's host running on sm (nil for the test
+// hostOf is the test's host running on sm (nil for the test
 // host).
-// machineNamed is the host named name, or nil.
-func (h *Harness) machineNamed(name string) *Host {
-	for _, m := range h.machines {
+// hostNamed is the host named name, or nil.
+func (h *Harness) hostNamed(name string) *Host {
+	for _, m := range h.hosts {
 		if m.m.Name == name {
 			return m
 		}
@@ -284,8 +284,8 @@ func (h *Harness) machineNamed(name string) *Host {
 	return nil
 }
 
-func (h *Harness) machineOf(sm *sched.Machine) *Host {
-	for _, m := range h.machines {
+func (h *Harness) hostOf(sm *sched.Machine) *Host {
+	for _, m := range h.hosts {
 		if m.m.M == sm {
 			return m
 		}

@@ -39,16 +39,16 @@ type system struct {
 }
 
 // hosts are the hosts the system has.
-func (s system) machines() []*Host {
+func (s system) hosts() []*Host {
 	if s.only != nil {
 		return []*Host{s.only}
 	}
-	return s.h.machines
+	return s.h.hosts
 }
 
 func (s system) Hosts() []fault.Host {
 	var out []fault.Host
-	for _, m := range s.machines() {
+	for _, m := range s.hosts() {
 		if !m.service {
 			out = append(out, hostT{m})
 		}
@@ -58,7 +58,7 @@ func (s system) Hosts() []fault.Host {
 
 func (s system) Processes() []fault.Process {
 	var out []fault.Process
-	for _, m := range s.machines() {
+	for _, m := range s.hosts() {
 		if !m.service {
 			out = append(out, hostT{m}.Processes()...)
 		}
@@ -68,7 +68,7 @@ func (s system) Processes() []fault.Process {
 
 func (s system) Links() []fault.Link {
 	names := []string{"test"}
-	for _, m := range s.h.machines {
+	for _, m := range s.h.hosts {
 		names = append(names, m.Name())
 	}
 	var out []fault.Link
@@ -84,7 +84,7 @@ func (s system) Links() []fault.Link {
 
 func (s system) Devices() []fault.Device {
 	var out []fault.Device
-	for _, m := range s.machines() {
+	for _, m := range s.hosts() {
 		out = append(out, hostT{m}.Devices()...)
 	}
 	return out
@@ -96,7 +96,7 @@ func (s system) Devices() []fault.Device {
 func (s system) Services() []fault.Host {
 	var out []fault.Host
 	hosts := map[string]bool{}
-	for _, m := range s.h.machines {
+	for _, m := range s.h.hosts {
 		if m.service {
 			out = append(out, hostT{m})
 			hosts[m.Name()] = true
@@ -554,7 +554,7 @@ func (h *Harness) mayGoDown(m *Host) bool {
 		return true
 	}
 	n := 0
-	for _, o := range h.machines {
+	for _, o := range h.hosts {
 		if !o.service && o.down() { // services aside, as MaxDown's doc says
 			n++
 		}

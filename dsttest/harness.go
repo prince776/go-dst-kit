@@ -65,7 +65,7 @@ type hooks struct {
 
 // hostState is the system: its hosts and the links between them.
 type hostState struct {
-	machines   []*Host
+	hosts      []*Host
 	spared     map[string]bool          // NeverCrash hosts, by name (for their disks)
 	svcDown    map[string]bool          // services in an outage
 	ioLossRand *rand.Rand               // restartAfterPowerLoss's downtimes
@@ -165,11 +165,11 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	if h.onPanic == nil {
 		return false
 	}
-	i := slices.IndexFunc(h.machines, func(m *Host) bool { return m.m.M == t.Machine })
-	if i < 0 || h.machines[i].neverCrash || h.machines[i].lost || !h.onPanic(v) {
+	i := slices.IndexFunc(h.hosts, func(m *Host) bool { return m.m.M == t.Machine })
+	if i < 0 || h.hosts[i].neverCrash || h.hosts[i].lost || !h.onPanic(v) {
 		return false
 	}
-	m := h.machines[i]
+	m := h.hosts[i]
 	h.Logf("a panic killed the process of %s: %v", m.Name(), v)
 	h.Sometimes("a process died of a panic")
 	down := h.settings.RestartDelay
@@ -181,7 +181,7 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 }
 
 // Hosts lists the hosts, in the order they were added.
-func (h *Harness) Hosts() []*Host { return h.machines }
+func (h *Harness) Hosts() []*Host { return h.hosts }
 
 // World is the World of the test's host, which never crashes and is
 // where workload goroutines run.
