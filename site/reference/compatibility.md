@@ -1,8 +1,31 @@
 # Compatibility
 
-What go-dst-kit promises from v1.0.0 on, and what it doesn't.
+What go-dst-kit promises before v1, what it will promise from v1.0.0,
+and what it doesn't.
+
+## Before v1: the 0.x policy
+
+v0.3.0 is the first public release; v0.1.0 and v0.2.x were pre-release,
+and v0.3.0 retracts them. Until v1.0.0, every module (the root,
+`dstgrpc`, `dstlint`, `contrib`) follows the same policy:
+
+- A minor release (v0.4.0) may break the API. A patch release (v0.3.1)
+  doesn't.
+- The CHANGELOG lists every breaking change, each removed or renamed
+  name with what replaces it.
+- The laws hold as described below, except that a minor release may
+  retire or weaken one; the release notes say so.
+
+## The bar for v1
+
+v1.0.0 comes when both of these hold:
+
+- at least three adoptions by people outside the project;
+- a full minor release cycle has passed with no breaking change.
 
 ## Packages
+
+From v1.0.0, each package promises this:
 
 | Package | Status | Promise |
 |---|---|---|
@@ -28,16 +51,12 @@ builds against v1.y for y > x, except where it relied on a bug, on
 something documented as unspecified, or on unkeyed struct literals of
 the kit's types.
 
-**Deprecated names stay until v2.** `dsttest.Machine`, `MachineOption`,
-`Harness.Machine` and `Harness.Machines` are aliases of the Host names;
-they keep working, and `dstmigrate -hosts` renames them for you.
-
 ## Behaviour: the laws
 
 The package docs list each package's laws: the `Verified:` statements,
 each with a test that fails if it stops holding. They are the behavioural
-contract. A v1 release can add laws; it doesn't retire or weaken one
-except to fix a bug in the law itself, and the release notes say so.
+contract. From v1, a release can add laws; it doesn't retire or weaken
+one except to fix a bug in the law itself, and the release notes say so.
 
 Behaviour no law states (how many steps a scenario takes, which seed
 finds a given bug, the order of log lines, the text of error messages)
@@ -81,5 +100,5 @@ breaks either is known before the kit claims support for it.
 ## Modules and tags
 
 The repository holds four modules: the root, `dstgrpc`, `dstlint` and
-`contrib`. Each is versioned on its own (tags `v1.0.0`, `dstgrpc/v…`,
-`dstlint/v…`, `contrib/v…`); [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
+`contrib`. Each is versioned on its own (tags `v0.3.0`, `dstgrpc/v…`,
+`dstlint/v…`, `contrib/v…`), and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.

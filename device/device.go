@@ -39,7 +39,7 @@
 //     go-dst-kit but dst, device, sim, fault and faults (the faults they
 //     ask about): a test's own device can do whatever ours do.
 //   - [streams-namespaced] Two devices drawing from the same label (two
-//     machines' disks, a root disk and a mount, a disk and the network)
+//     hosts' disks, a root disk and a mount, a disk and the network)
 //     get streams of their own, none the runner's; the built-ins' streams
 //     are exactly the labels they drew from before this package.
 package device
@@ -88,10 +88,10 @@ type (
 	// per handle (Host.OpenFiles).
 	OpenFileLister interface{ OpenFiles() []string }
 	// Mounter is a root disk that can hold other disks' mount points:
-	// before the machine boots, the runner calls PrepareMount for each
+	// before the host boots, the runner calls PrepareMount for each
 	// mount's directory (and its parents), which must then exist as
 	// directories, durably, with no fault drawn and no scheduling point
-	// (simdisk creates them as already synced). A machine with mounts
+	// (simdisk creates them as already synced). A host with mounts
 	// needs a root disk that is a Mounter.
 	Mounter interface{ PrepareMount(dir string) }
 )
@@ -157,7 +157,7 @@ type Period struct {
 // What the runner reports about a network, from the network itself when
 // it has these (h.Link); see each for what the runner reports without.
 type (
-	// LinkReporter describes the link from one machine to another, for
+	// LinkReporter describes the link from one host to another, for
 	// checks with a bound on delay: its added latency (beyond the swarm's
 	// MinLatency and MeanLatency), its chance of losing a segment, whether
 	// it drops datagrams. Without it, h.Link reports a link that adds

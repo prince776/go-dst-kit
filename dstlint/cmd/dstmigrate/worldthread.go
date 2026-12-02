@@ -159,7 +159,7 @@ func (m *migrator) configParam(fd *ast.FuncDecl) string {
 // worldFallback starts fd's body with the World from the config field
 // (expression from), through dst.Or: when it's nil, the World the code
 // runs on (the real one in production; inside a simulation the
-// machine's, and the run reports the site). A marker statement
+// process's, and the run reports the site). A marker statement
 // here, which spliceWorld writes out, so the body's comments stay where
 // they were and a blank line follows.
 func (m *migrator) worldFallback(fd *ast.FuncDecl, from string) {

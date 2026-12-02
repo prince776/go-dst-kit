@@ -607,7 +607,7 @@ type ClientConn interface {
 	Close() error
 }
 
-// NewClient returns a client for target ("machine:port" in a simulated
+// NewClient returns a client for target ("host:port" in a simulated
 // World).
 func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, error) {
 	cc := &client{w: w, target: target}

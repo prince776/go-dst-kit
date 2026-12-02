@@ -145,7 +145,7 @@ type SettingsReporter interface {
 }
 
 // ClockStepper is an Injector that may step hosts' clocks (Clock.Step):
-// in a run it is on, the runner tags every machine's times by era, which
+// in a run it is on, the runner tags every host's times by era, which
 // a step needs (a Step in a run with none on fails the run). A
 // declaration says so with StepsClocks.
 type ClockStepper interface {

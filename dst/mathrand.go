@@ -12,7 +12,7 @@ import (
 // In the real World each method is math/rand's own function, so Seed,
 // the module's go version and the GODEBUG settings (randautoseed,
 // randseednop) mean what they always have. In a simulated World they draw
-// from the machine's stream "math/rand", and Seed restarts that stream
+// from the process's stream "math/rand", and Seed restarts that stream
 // from its argument (deterministic either way).
 type MathRand interface {
 	Int() int
@@ -70,7 +70,7 @@ func (realMathRand) Read(p []byte) (int, error) { return mrand.Read(p) }
 //lint:ignore SA1019 math/rand.Seed is what this stands for
 func (realMathRand) Seed(seed int64) { mrand.Seed(seed) }
 
-// simMathRand is math/rand's API over a machine's stream; v1's panics
+// simMathRand is math/rand's API over a process's stream; v1's panics
 // for bad arguments keep their messages.
 type simMathRand struct{ r *rand.Rand }
 

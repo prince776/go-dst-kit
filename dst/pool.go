@@ -10,11 +10,11 @@ import (
 
 // Pool is sync.Pool for code that runs in a World. In the real World it
 // is a sync.Pool (a goroutine outside every simulation pays one atomic
-// load more). Inside a simulation each machine (a process) has a pool of
-// its own for every Pool, emptied when the machine crashes, so an object
+// load more). Inside a simulation each process has a pool of
+// its own for every Pool, emptied when the process crashes, so an object
 // never crosses into another simulation (a pool is usually a
 // package-level variable, shared by every simulation in the process) or
-// another machine. Within it, Get and Put behave as sync.Pool's may, each
+// another process. Within it, Get and Put behave as sync.Pool's may, each
 // choice drawn from the run's randomness: Get returns one of the objects
 // Put, chosen at random, three times in four when there are any, and
 // otherwise New's result (nil for a nil New); Put keeps up to 32 objects,
@@ -24,14 +24,14 @@ import (
 //
 // Verified:
 //   - [pools-dont-cross-seeds] An object Put in one simulation is never
-//     returned by Get in another, nor on another machine, nor on the same
-//     machine after it crashed; from a goroutine or from a callback the
-//     scheduler runs between steps (a timer), which uses its machine's
+//     returned by Get in another, nor in another process, nor in the same
+//     process after it crashed; from a goroutine or from a callback the
+//     scheduler runs between steps (a timer), which uses its process's
 //     pool (the simulation's own for its own callbacks), never the
 //     process-wide one. In the real World, Put then Get can
 //     return the same object.
 //   - [pools-reuse] Inside a simulation, Get returns an object Put
-//     earlier on the same machine on some seeds and New's on others, and
+//     earlier in the same process on some seeds and New's on others, and
 //     which one is a function of the seed: a seed replays its choices.
 type Pool struct {
 	// New, if set, makes a value when Get would return nil, as
@@ -42,8 +42,8 @@ type Pool struct {
 }
 
 // simPlace is where a simulated caller's pool lives: its scheduler and
-// machine (a goroutine's, or for a callback the loop runs between steps,
-// the machine that set it, nil for the simulation's own); ok false
+// process (a goroutine's, or for a callback the loop runs between steps,
+// the process that set it, nil for the simulation's own); ok false
 // outside every simulation, where the process-wide sync.Pool serves.
 func simPlace() (s *sched.Scheduler, m *sched.Machine, ok bool) {
 	if !sched.Active() {
@@ -58,7 +58,7 @@ func simPlace() (s *sched.Scheduler, m *sched.Machine, ok bool) {
 	return nil, nil, false
 }
 
-// simPool is one Pool's objects on one machine incarnation.
+// simPool is one Pool's objects on one process incarnation.
 type simPool struct{ items []any }
 
 type poolKey struct {
@@ -72,8 +72,8 @@ type poolRandKey struct {
 	inc int
 }
 
-// local is the calling task's machine's pool for p, and the stream its
-// choices draw from: one per machine incarnation, shared by its Pools.
+// local is the calling task's process's pool for p, and the stream its
+// choices draw from: one per process incarnation, shared by its Pools.
 func (p *Pool) local(s *sched.Scheduler, m *sched.Machine) (*simPool, *rand.Rand) {
 	name, inc := "", 0
 	if m != nil {

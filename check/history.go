@@ -31,7 +31,7 @@ import (
 //   - [times-are-the-worlds] Call and return times come from the World's
 //     clock, so they are simulated times in a simulation. They are
 //     durations since NewHistory read by w.Since, so a step of the
-//     machine's clock (clock.step) neither reorders nor inverts them.
+//     host's clock (clock.step) neither reorders nor inverts them.
 //   - [same-instant-ordered] Two events recorded at the same instant keep
 //     the order they were recorded in: an operation invoked after another
 //     returned (one client's next operation, which in a simulation

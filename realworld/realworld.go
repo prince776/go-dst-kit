@@ -89,7 +89,7 @@ func New(opts Options) *dst.World {
 //
 // It is for an entry point, where the real World is meant. Code given a
 // World that may be nil (a library's Config field) falls back with
-// dst.Or instead, which is this World in production and the machine's
+// dst.Or instead, which is this World in production and the process's
 // inside a simulation (reported as a warning), where falling back to
 // Default would silently run the real World:
 //

@@ -101,7 +101,7 @@ type Skipper interface {
 
 // System is everything a fault can see.
 type System interface {
-	Hosts() []Host // machines, in creation order (services aside)
+	Hosts() []Host // in creation order (services aside)
 	Processes() []Process
 	// Links is every ordered pair of distinct nodes (hosts, and the test's
 	// own node), the test's node first.

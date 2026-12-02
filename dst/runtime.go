@@ -4,7 +4,7 @@ import "runtime"
 
 // GOMAXPROCS returns runtime.GOMAXPROCS(0): how many goroutines may run
 // at once. A simulated World runs one at a time whatever it reports, and
-// reports its seed's draw (1, 2, 4 or 8, the same on every machine), so
+// reports its seed's draw (1, 2, 4 or 8, the same on every host), so
 // code that sizes itself by it (shard counts, worker pools) is explored
 // at several sizes and replays at one. To set it, call
 // runtime.GOMAXPROCS(n) as before: a simulation ignores it.
@@ -15,7 +15,7 @@ import "runtime"
 //     to GOMAXPROCS.
 //   - [procs-drawn-per-seed] In a simulated World they are the seed's
 //     draw (dsttest.Settings.GOMAXPROCS and NumCPU): GOMAXPROCS from 1, 2,
-//     4 and 8, NumCPU at least that, the same on every machine and in
+//     4 and 8, NumCPU at least that, the same on every host and in
 //     every replay, whatever the process's own counts are.
 func (w *World) GOMAXPROCS() int {
 	if w.s == nil {

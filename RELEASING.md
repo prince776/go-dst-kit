@@ -13,6 +13,22 @@ In the tree, `dstgrpc` and `contrib` build against the root beside them
 (a `replace => ../`). A module's tag must not depend on the replace: its
 `require` names a root version that is already tagged.
 
+## Versions
+
+v0.3.0 is the first public release, and every module takes it:
+`v0.3.0`, `dstgrpc/v0.3.0`, `dstlint/v0.3.0`, `contrib/v0.3.0`. The
+earlier tags (`v0.1.0`, `v0.2.0`, `dstgrpc/v0.1.0`, `dstgrpc/v0.2.0`,
+`dstlint/v0.1.0`) were pre-release, and v0.3.0 retracts them.
+
+Until v0.3.0, tag a module only when an adopter must fetch a version of
+it (a `go get` from outside the repository): the next `v0.2.x` of that
+module alone (`v0.2.1`, `dstgrpc/v0.2.1`, ...). v0.3.0 retracts those
+too.
+
+After v0.3.0 the 0.x policy holds ([the compatibility
+page](docs/compatibility.md)): a minor release may break the API, a
+patch release doesn't, and the CHANGELOG lists every breaking change.
+
 ## Before tagging
 
 1. CI is green on the commit to tag (every module, both Go releases, the
@@ -23,26 +39,54 @@ In the tree, `dstgrpc` and `contrib` build against the root beside them
    machine, Go release and commit.
 3. The release notes list every law added, reworded or retired
    (`Verified:` lines; `git diff <previous tag> -- '*.go' | grep -A3 Verified`).
+4. The CHANGELOG's "Unreleased" heading becomes the version and date, and
+   lists every breaking change with what replaces it.
 
-## Order for v1.0.0
+## Retracting the pre-release tags
 
-1. **Root `v1.0.0`.** `contrib/go.mod` already requires it (the replace
-   makes that work before the tag exists).
-2. **`dstgrpc` at its next version.** Set its require to
-   `github.com/prince776/go-dst-kit v1.0.0`, run `go mod tidy` with
-   `GOFLAGS=-mod=mod` and no replace in effect (`GOWORK=off`, replace
-   commented out) to check it resolves from the proxy, commit, tag
-   `dstgrpc/vX.Y.Z`.
-3. **`dstlint` at its next version.** Tag `dstlint/vX.Y.Z` (it doesn't
-   depend on the root). The README and docs run `dstlint` and `dstmigrate` as
-   `go run .../dstlint/cmd/...@latest`, which resolves to the newest
-   dstlint tag: until one holds `cmd/dstmigrate` (`dstlint/v0.1.0`
-   predates it) and today's rules, those commands fail or lint by old
-   rules for anyone outside the repository. Tag before announcing.
-4. **`contrib/v0.1.0`.** Drop the replace from `contrib/go.mod`, run
-   `go mod tidy` (it now fetches root v1.0.0 from the proxy), commit, tag
-   `contrib/v0.1.0`. Put the replace back on main after the tag if
-   in-tree work needs it again.
+The v0.3.0 commit of each module adds a `retract` directive to its
+go.mod, so `go get` skips the pre-release versions and `go list -m -u`
+flags them. A `v0.2.N` below is the last `v0.2.x` tag of that module
+when v0.3.0 is made (`v0.2.0` if there were no interim tags):
+
+```
+// Pre-release versions, before the first public release (v0.3.0).
+retract [v0.1.0, v0.2.N]
+```
+
+| Module | Directive |
+|---|---|
+| root | `retract [v0.1.0, v0.2.N]` |
+| `dstgrpc` | `retract [v0.1.0, v0.2.N]` |
+| `dstlint` | `retract [v0.1.0, v0.2.N]` (`retract v0.1.0` if no `dstlint/v0.2.x` was tagged) |
+| `contrib` | none, unless a `contrib/v0.2.x` was tagged: then `retract [v0.2.0, v0.2.N]` |
+
+The directives are added at release, not before. The go command reads
+retractions from a module's newest version, so an interim `v0.2.x`
+tagged with them would retract itself.
+
+## Order for v0.3.0
+
+1. **Root `v0.3.0`.** Add its retract directive, commit, tag `v0.3.0`,
+   push the tag, and check `go list -m github.com/prince776/go-dst-kit@v0.3.0`
+   resolves.
+2. **`dstgrpc/v0.3.0`.** Set its require to
+   `github.com/prince776/go-dst-kit v0.3.0` and add its retract
+   directive. Run `go mod tidy` with `GOFLAGS=-mod=mod` and no replace
+   in effect (`GOWORK=off`, the replace commented out) to check it
+   resolves from the proxy, put the replace back, commit, tag
+   `dstgrpc/v0.3.0`.
+3. **`dstlint/v0.3.0`.** It doesn't depend on the root: add its retract
+   directive, commit, tag. The README and docs run `dstlint` and
+   `dstmigrate` as `go run .../dstlint/cmd/...@latest`, which resolves
+   to the newest dstlint tag. Until one holds `cmd/dstmigrate`
+   (`dstlint/v0.1.0` predates it) and today's rules, those commands
+   fail, or lint by old rules, for anyone outside the repository. Tag
+   before announcing.
+4. **`contrib/v0.3.0`.** Its require already names root `v0.3.0` (the
+   replace makes that work before the tag exists). Run `go mod tidy` with
+   the replace commented out (it now fetches root v0.3.0 from the proxy),
+   put the replace back, commit, tag `contrib/v0.3.0`.
 
 Push each tag as it's made (`git push origin <tag>`) and check
 `go list -m github.com/prince776/go-dst-kit/<module>@<version>` resolves

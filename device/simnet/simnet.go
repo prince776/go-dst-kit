@@ -1,4 +1,4 @@
-// Package simnet is a simulated network between machines: TCP-like
+// Package simnet is a simulated network between hosts: TCP-like
 // connections with seeded latency, partitions and resets, implementing
 // net.Listener and net.Conn so code written against the net package runs
 // on it.
@@ -14,8 +14,8 @@
 //     a reset.
 //   - A partition stalls a connection (like TCP retransmitting): nothing
 //     crosses it, and after Heal everything held arrives, in order.
-//   - A crashed machine is silent (power loss sends nothing): its peers'
-//     reads wait, until their deadlines or until the machine restarts and
+//   - A crashed host is silent (power loss sends nothing): its peers'
+//     reads wait, until their deadlines or until the host restarts and
 //     answers their next packet with a reset.
 //   - A killed process's host stays up, and its kernel closes the
 //     process's sockets: what was written is still delivered, then a FIN
@@ -45,8 +45,8 @@
 //     the connection answers its next packet with a reset), else it
 //     carries on with what was held.
 //
-// Addresses are "machine:port"; "localhost" is the dialing machine. A
-// machine named by an IP literal in canonical form ("10.0.0.1") has the
+// Addresses are "host:port"; "localhost" is the dialing host. A
+// host named by an IP literal in canonical form ("10.0.0.1") has the
 // net package's address types: *net.TCPAddr for listeners and
 // connections, *net.UDPAddr for sockets and datagrams' sources, so code
 // that type-asserts them works; other names are host:port names.
@@ -66,7 +66,7 @@
 //     didn't cross never are; with 0, none is.
 //   - [partition-stalls] Nothing crosses a partition; after Heal,
 //     everything held arrives in order.
-//   - [crash-is-silent] A crashed machine's peers see no EOF; after it
+//   - [crash-is-silent] A crashed host's peers see no EOF; after it
 //     restarts, their next write leads to a reset.
 //   - [power-loss-drops-held] What a partition holds of a host's writes
 //     dies with the host's power: after Heal its peer receives none of
@@ -75,7 +75,7 @@
 //   - [kill-closes-sockets] A killed process's peers read what it wrote,
 //     then EOF (a reset where it left input unread: [close-unread-resets]),
 //     at once; their next write is reset; dials to it are
-//     refused. Peers of a powered-off machine meanwhile see silence. A
+//     refused. Peers of a powered-off host meanwhile see silence. A
 //     dial its process didn't live to see connect never connects.
 //   - [dial-arrives-once] One Dial makes at most one connection: a Heal
 //     or Unblock sends again only a SYN (or reply) the partition dropped,
@@ -106,7 +106,7 @@
 //     a FIN: the peer reads what was written before, unless the reset
 //     overtakes it unread, then ECONNRESET, never EOF; a close with
 //     nothing unread sends a FIN.
-//   - [ip-hosts] A machine named by an IP literal in canonical form has
+//   - [ip-hosts] A host named by an IP literal in canonical form has
 //     *net.TCPAddr addresses (listener, both ends of a connection) and
 //     *net.UDPAddr ones (a socket's local address, a datagram's source, a
 //     connected socket's peer), with that IP and the port; dialing or
@@ -225,7 +225,7 @@ func (n *Network) Link(from, to string) device.LinkInfo {
 // "link lost a segment", "connection reset at heal".
 func (n *Network) note(event string) { n.env.Mark(event) }
 
-// Network connects machines.
+// Network connects hosts.
 type Network struct {
 	env     sim.Env
 	w       *dst.World     // the fabric's: true time
@@ -245,7 +245,7 @@ type Network struct {
 	pruneAt int           // newConn prunes once pipes reach this many
 }
 
-// New returns a network with no machines. Its streams are env's: Rand("")
+// New returns a network with no hosts. Its streams are env's: Rand("")
 // for its own draws, "udp-links" for lossy links' datagrams, and
 // ConfigRand("link/A>B") for each link's behaviour.
 func New(env sim.Env, opts Options) *Network {
@@ -262,7 +262,7 @@ func New(env sim.Env, opts Options) *Network {
 	return n
 }
 
-// Host is one machine's attachment to the network; it implements dst.Net.
+// Host is one host's attachment to the network; it implements dst.Net.
 type Host struct {
 	n         *Network
 	name      string
@@ -280,7 +280,7 @@ func (h *Host) passed(deadline time.Time) bool { return h.w.Until(deadline) <= 0
 // left is how long until the host's clock reaches deadline.
 func (h *Host) left(deadline time.Time) time.Duration { return h.w.Until(deadline) }
 
-// Attach connects machine m to the network under its name; the dst.Net
+// Attach connects host m to the network under its name; the dst.Net
 // it returns is a *Host.
 func (n *Network) Attach(m sim.Host) dst.Net {
 	h := &Host{n: n, name: m.Name(), m: m, w: m.World(), listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
@@ -358,7 +358,7 @@ func (n *Network) sortedHosts() []*Host {
 	return hs
 }
 
-// Block stops traffic from one machine to another (one way).
+// Block stops traffic from one host to another (one way).
 func (n *Network) Block(from, to string) {
 	n.blocked[[2]string{from, to}] = true
 	n.env.Logf("network: block %s -> %s", from, to)
@@ -407,7 +407,7 @@ func (n *Network) Heal() {
 	}
 }
 
-// Unblock lets traffic from one machine to another flow again (one
+// Unblock lets traffic from one host to another flow again (one
 // way), held traffic first; a connection between them that is then
 // blocked neither way may be reset (faults.LinkHealReset()), as at Heal.
 func (n *Network) Unblock(from, to string) {
@@ -573,7 +573,7 @@ type listener struct {
 	closed bool
 }
 
-// Listen is net.Listen on this machine.
+// Listen is net.Listen on this host.
 func (h *Host) Listen(network, address string) (net.Listener, error) {
 	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
@@ -949,7 +949,7 @@ func (p *pipe) deliver() {
 			continue
 		}
 		if to.h.m.Boots() != to.inc || (to.closed && !seg.fin) {
-			// The machine restarted, or this end was closed: it answers
+			// The host restarted, or this end was closed: it answers
 			// with a reset, behind whatever it already sent.
 			p.segs = nil
 			to.out.push(segment{rst: true})
