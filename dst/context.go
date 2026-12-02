@@ -181,10 +181,12 @@ func (c *simCtx) link() {
 // database/sql or pgx cancel watcher (go func() { <-ctx.Done(); ... })
 // is the usual one; dst.AfterDone is the World's way. Value isn't
 // checked: reading an immutable value decides nothing.
-func (c *simCtx) foreign(method string) {
-	if sched.Foreign() {
-		c.w.s.Escape("a goroutine started outside the World (a raw go statement: a library's cancel watcher?) called " + method + " on a simulated context; it would wake at a real moment, beside the simulation. Use dst.AfterDone, or start it with dst.Go")
+func (c *simCtx) foreign(method string) bool {
+	if !sched.Foreign() {
+		return false
 	}
+	c.w.s.Escape("a goroutine started outside the World (a raw go statement: a library's cancel watcher?) called " + method + " on a simulated context; it would wake at a real moment, beside the simulation. Use dst.AfterDone, or start it with dst.Go")
+	return true // the run has failed; the goroutine goes on ([foreign-caller-survives])
 }
 
 func (c *simCtx) Deadline() (time.Time, bool) {
@@ -196,7 +198,12 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
-func (c *simCtx) Err() error            { c.foreign("Err"); return c.err }
+func (c *simCtx) Err() error {
+	if c.foreign("Err") {
+		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
+	}
+	return c.err
+}
 
 func (c *simCtx) Value(key any) any {
 	if key == (simCtxKey{}) {

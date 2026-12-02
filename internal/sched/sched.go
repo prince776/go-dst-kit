@@ -1770,7 +1770,9 @@ func (s *Scheduler) Run(done func() bool) error {
 					s.parkedN++
 				}
 				s.running.Store(nil)
-				s.stopped, s.cur = true, nil
+				// s.cur stays: the holder may still read it, and nothing
+				// orders this write after its reads.
+				s.stopped = true
 				return s.Err()
 			case <-s.handoff:
 			}
