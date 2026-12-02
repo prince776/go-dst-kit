@@ -76,8 +76,10 @@ type Failure struct {
 	// that ran in that step starts there.
 	Task    string `json:"task,omitempty"`
 	Resumed string `json:"resumed,omitempty"`
-	Step    uint64 `json:"step"`    // the step it failed at
-	Time    int64  `json:"time_ns"` // and when, in simulated time since the run's start
+	// ResumedAt is Resumed's file and line ("/path/x.go:12"), when known.
+	ResumedAt string `json:"resumed_at,omitempty"`
+	Step      uint64 `json:"step"`    // the step it failed at
+	Time      int64  `json:"time_ns"` // and when, in simulated time since the run's start
 }
 
 // Fault is one enabled fault: on, with its settings, or off.
@@ -88,6 +90,16 @@ type Fault struct {
 }
 
 // Event is one thing the run logged.
+// SplitTask splits a task as Failure.Task names it ("host/name#id", or
+// "name#id" in a run of one machine) into its host and goroutine name.
+func SplitTask(task string) (host, name string) {
+	name, _, _ = strings.Cut(task, "#")
+	if h, n, ok := strings.Cut(name, "/"); ok {
+		return h, n
+	}
+	return "", name
+}
+
 type Event struct {
 	Step      uint64 `json:"step"`
 	Time      int64  `json:"t_ns"`

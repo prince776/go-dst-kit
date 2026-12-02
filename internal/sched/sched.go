@@ -190,7 +190,8 @@ type Options struct {
 }
 
 // StepRecord is one step of a run (Options.RecordSteps): the fingerprint
-// after it, when it ran, the task it ran, the site that task resumed at,
+// after it, when it ran, the task it ran (Task.String: "host/name#id"),
+// the site that task resumed at,
 // and the site where the task before it handed off (what ran between the
 // two steps is the code from that task's resume site to that handoff).
 type StepRecord struct {
@@ -1751,7 +1752,7 @@ func (s *Scheduler) Run(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.Name, Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash()})
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash()})
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)

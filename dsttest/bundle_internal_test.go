@@ -272,3 +272,37 @@ func TestBundleFormat(t *testing.T) {
 		t.Fatalf("a 2.0 bundle: %v", err)
 	}
 }
+
+// Verifies: [bundle-stacks-the-run]
+// stacks.txt lists in full only the run's goroutines (its tasks', found
+// by sched.(*Task).main's receiver), at most maxStacks of them, and says
+// what it left out. Fails if another goroutine's stack is kept, one of
+// the run's is dropped under the cap, the cap isn't kept, or a note is
+// missing.
+func TestBundleStacksTheRun(t *testing.T) {
+	var tasks []*sched.Task
+	for range maxStacks + 2 {
+		tasks = append(tasks, new(sched.Task))
+	}
+	block := func(id int, recv string) string {
+		return fmt.Sprintf("goroutine %d [select]:\nexample.com/x.f()\n\t/x.go:1 +0x1\ngithub.com/prince776/go-dst-kit/internal/sched.(*Task).main(%s, 0x2)\n\t/s.go:9 +0x1\n", id, recv)
+	}
+	var all []string
+	for i, tk := range tasks {
+		all = append(all, block(100+i, fmt.Sprintf("%p", tk)))
+	}
+	all = append(all, block(1, "0xdead0"), "goroutine 2 [chan receive]:\ntesting.tRunner()\n\t/t.go:1 +0x1\n")
+	got := runStacks(strings.Join(all, "\n"), tasks)
+	if n := len(regexp.MustCompile(`(?m)^goroutine \d+ `).FindAllString(got, -1)); n != maxStacks {
+		t.Errorf("%d stacks kept, want %d", n, maxStacks)
+	}
+	if strings.Contains(got, "goroutine 1 ") || strings.Contains(got, "goroutine 2 ") {
+		t.Errorf("another goroutine's stack is kept")
+	}
+	if !strings.Contains(got, "goroutine 100 ") || !strings.Contains(got, fmt.Sprintf("goroutine %d ", 100+maxStacks-1)) || strings.Contains(got, fmt.Sprintf("goroutine %d ", 100+maxStacks)) {
+		t.Errorf("not the first %d of the run's goroutines", maxStacks)
+	}
+	if !strings.Contains(got, "(2 more of the run's goroutines: only the first 500 are listed)") || !strings.Contains(got, "(2 goroutines not the run's left out") {
+		t.Errorf("the notes are missing:\n%s", got[max(0, len(got)-300):])
+	}
+}

@@ -132,7 +132,7 @@ func (r *recorder) failing(h *Harness, site string) {
 	}
 	all := make([]byte, 4<<20)
 	all = all[:runtime.Stack(all, true)]
-	fmt.Fprintf(&b, "\n%s\n%s\n", stacksAll, all)
+	fmt.Fprintf(&b, "\n%s\n%s\n", stacksAll, runStacks(string(all), h.sim.S.Tasks()))
 	r.stacks = b.String()
 }
 
@@ -286,12 +286,13 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 		}
 		if k := m.Failure.Step; k >= 1 && k <= uint64(len(r.stepLog)) {
 			s := r.stepLog[k-1]
-			m.Failure.Task, m.Failure.Resumed = s.Task, sched.SiteName(s.Resume)
+			m.Failure.Task, m.Failure.Resumed, m.Failure.ResumedAt = s.Task, sched.SiteName(s.Resume), sched.SiteFile(s.Resume)
 		}
 	}
 	events := slices.Clone(rec.events)
 	if r.Err != nil {
-		events = append(events, bundle.Event{Step: m.Failure.Step, Time: m.Failure.Time, Kind: "check", Msg: "failed: " + r.Err.Error(),
+		host, name := bundle.SplitTask(m.Failure.Task) // the goroutine that took the failing step
+		events = append(events, bundle.Event{Step: m.Failure.Step, Time: m.Failure.Time, Host: host, Goroutine: name, Kind: "check", Msg: "failed: " + r.Err.Error(),
 			Attrs: map[string]string{"kind": m.Failure.Kind, "check": m.Failure.Check}})
 	}
 	var tl []bundle.Entry
@@ -320,3 +321,46 @@ func errString(err error) string {
 	}
 	return err.Error()
 }
+
+// maxStacks bounds the goroutines stacks.txt lists in full.
+const maxStacks = 500
+
+// runStacks is the stacks of the run's goroutines among all (a Go stack
+// dump: "goroutine N [state]:" blocks; a task's goroutine is the one whose
+// stack has its sched.(*Task).main, with the task as receiver), the first
+// maxStacks of them: a process that ran other seeds holds their halted
+// goroutines too, and a large system's run holds thousands. A note says
+// what was left out.
+func runStacks(all string, tasks []*sched.Task) string {
+	ours := map[string]bool{}
+	for _, t := range tasks {
+		ours[fmt.Sprintf("%p", t)] = true
+	}
+	var kept []string
+	other, over := 0, 0
+	for i, g := range strings.Split(all, "\n\ngoroutine ") {
+		if i > 0 {
+			g = "goroutine " + g
+		}
+		m := taskMain.FindStringSubmatch(g)
+		switch {
+		case m == nil || !ours[m[1]]:
+			other++
+		case len(kept) >= maxStacks:
+			over++
+		default:
+			kept = append(kept, strings.TrimRight(g, "\n"))
+		}
+	}
+	out := strings.Join(kept, "\n\n")
+	if over > 0 {
+		out += fmt.Sprintf("\n\n(%d more of the run's goroutines: only the first %d are listed)", over, maxStacks)
+	}
+	if other > 0 {
+		out += fmt.Sprintf("\n\n(%d goroutines not the run's left out: the runner's, the test's, other seeds' halted ones)", other)
+	}
+	return out
+}
+
+// taskMain finds a task's goroutine's bottom frame, and the task.
+var taskMain = regexp.MustCompile(`internal/sched\.\(\*Task\)\.main\((0x[0-9a-f]+)`)

@@ -135,8 +135,12 @@ func lineOf(t *testing.T, mark string) string {
 // to look. On a broken Always (counter), it names the check, ranks first
 // the code the failing step ran (where its goroutine resumed: the loop's
 // Sleep, just before the increment) and the check's own line second, and
-// names a.main as the goroutine that took the failing step. Fails if
-// any of those is ranked or named otherwise.
+// names a.main, on host a, as the goroutine that took the failing step;
+// it lists at most 5 places, each by file:line. A failing goroutine that
+// logged nothing is named with its host (from the task, "host/name#id"),
+// as is the failure's event (trace's failure line);
+// and only involved goroutines' waits are listed. Fails if any of those
+// is ranked or named otherwise.
 func TestExplainPointsHome(t *testing.T) {
 	b, err := bundle.Read(bundleFor(t, "TestFixtureLedger", ledger))
 	if err != nil {
@@ -158,12 +162,45 @@ func TestExplainPointsHome(t *testing.T) {
 	if x.Kind != "always" || x.Check != "count under 30" || len(x.Sources) < 2 || x.Sources[0].At != lineOf(t, "// the step") || x.Sources[1].At != lineOf(t, "// the check") {
 		t.Fatalf("counter: kind %s check %q sources %+v; want the step's line %s, then the check's %s", x.Kind, x.Check, x.Sources, lineOf(t, "// the step"), lineOf(t, "// the check"))
 	}
-	if len(x.Workers) == 0 || x.Workers[0].Name != "a.main" || x.Workers[0].Why != "took the failing step" {
-		t.Fatalf("counter: goroutines %+v, want a.main, which took the failing step", x.Workers)
+	if len(x.Workers) == 0 || x.Workers[0].Name != "a.main" || x.Workers[0].Where != "a" || x.Workers[0].Why != "took the failing step" {
+		t.Fatalf("counter: goroutines %+v, want a.main on a, which took the failing step", x.Workers)
 	}
-	var out bytes.Buffer
-	if code := run([]string{"explain", "-json", cdir}, &out, &out); code != 0 || !strings.Contains(out.String(), `"check": "count under 30"`) {
-		t.Fatalf("explain -json: exit %d\n%s", code, out.String())
+	if fe := b.Events[failureIndex(b.Events)]; fe.Host != "a" || fe.Goroutine != "a.main" {
+		t.Errorf("counter: the failure's event is on %q, goroutine %q; want a, a.main (dst trace's failure line)", fe.Host, fe.Goroutine)
+	}
+	for _, xs := range []Explanation{explain(b, time.Second, 5), x} {
+		if len(xs.Sources) > maxSources {
+			t.Errorf("%d places to look first, want at most %d", len(xs.Sources), maxSources)
+		}
+		for _, s := range xs.Sources {
+			if !regexp.MustCompile(`\.go:\d+$`).MatchString(s.At) {
+				t.Errorf("a place to look first isn't file:line first: %+v", s)
+			}
+		}
+	}
+	// The failing goroutine logged nothing: its host is the task's. The
+	// step it took resumed in a function no stack holds: its file:line is
+	// the bundle's (resumed_at). Of the goroutines waiting, only the
+	// involved ones' waits are listed, up to maxSources places.
+	stacks := "== the failing goroutine (Go stack) ==\ngoroutine 9 [running]:\n\n== every goroutine (Go stacks) =="
+	for i := range 7 {
+		stacks += fmt.Sprintf("\ngoroutine %d [select]:\nexample.com/store.(*Store).wait%d(0x1)\n\t/src/store/store.go:%d +0x10\nexample.com/store.(*Store).Serve.func1()\n\t/src/store/store.go:30 +0x10\n", 20+i, i, 40+i)
+	}
+	stacks += "\ngoroutine 40 [select]:\nexample.com/other.wait()\n\t/src/other/other.go:7 +0x10\nexample.com/other.Loop()\n\t/src/other/other.go:3 +0x10\n"
+	syn := &bundle.Bundle{Stacks: stacks, Manifest: bundle.Manifest{Failure: bundle.Failure{Kind: "always", Task: "store/store.(*Store).Serve.func1#33", Step: 9,
+		Resumed: "example.com/store.(*Store).handle:60", ResumedAt: "/src/store/handle.go:60"}},
+		Events: []bundle.Event{{Step: 3, Host: "store", Goroutine: "store.main", Kind: "sched", Msg: "spawn store/store.(*Store).Serve.func1#33"}, {Step: 9, Kind: "check", Msg: "failed"}}}
+	sx := explain(syn, time.Second, 5)
+	if len(sx.Workers) == 0 || sx.Workers[0].Name != "store.(*Store).Serve.func1" || sx.Workers[0].Where != "store" {
+		t.Errorf("a failing goroutine that logged nothing: %+v, want store.(*Store).Serve.func1 on store", sx.Workers)
+	}
+	if len(sx.Sources) != maxSources || sx.Sources[0].At != "/src/store/handle.go:60" || sx.MoreSources != 3 {
+		t.Errorf("places to look first %+v (%d more), want the resumed site's /src/store/handle.go:60, then the involved goroutine's waits, %d in all, and 3 more", sx.Sources, sx.MoreSources, maxSources)
+	}
+	for _, src := range sx.Sources {
+		if strings.Contains(src.At, "other") {
+			t.Errorf("an uninvolved goroutine's wait is listed: %+v", src)
+		}
 	}
 }
 

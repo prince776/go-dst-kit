@@ -47,7 +47,7 @@ func TestBreakAtStopsThere(t *testing.T) {
 			calls++
 			me := sched.CurrentTask() // this goroutine's task (by goroutine id)
 			s := me.Sched()
-			step, task = s.Steps(), s.Running().Name
+			step, task = s.Steps(), s.Running().String()
 			own = me == s.Running()
 		}
 		r := RunPath(Path{Seed: 7}, o, breakSetup, nil)

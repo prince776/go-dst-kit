@@ -210,6 +210,8 @@
 //     the seed writes none, and says so.
 //   - [bundle-zero-cost] A passing sweep records nothing; a failing one
 //     reruns one seed with a recorder.
+//   - [bundle-stacks-the-run] A bundle's stacks.txt lists in full only
+//     the run's goroutines, at most 500, and says what it left out.
 //   - [bundle-complete] A bundle names the failed check, its kind and
 //     step, holds the failure as its last event, every logged line with
 //     its step, host and process, an event for every fault event of the

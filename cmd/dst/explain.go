@@ -27,6 +27,9 @@ type Explanation struct {
 	Faults  []ActiveFault `json:"faults_active"`
 	Workers []Goroutine   `json:"goroutines"`
 	Sources []Source      `json:"look_first"`
+	// MoreSources counts the waits of involved goroutines past the
+	// first maxSources places.
+	MoreSources int `json:"more_look_first,omitempty"`
 }
 
 // ActiveFault is a fault active in the window before the failure.
@@ -114,12 +117,12 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 			why[k] = w
 		}
 	}
-	if f.Task != "" { // the task's name; its host from its events
-		name, _, _ := strings.Cut(f.Task, "#")
-		e := bundle.Event{Goroutine: name}
+	if f.Task != "" { // the task ("host/name#id"); its process from its last event, if it logged
+		host, name := bundle.SplitTask(f.Task)
+		e := bundle.Event{Goroutine: name, Host: host}
 		for i := fi - 1; i >= 0; i-- {
-			if b.Events[i].Goroutine == name {
-				e = b.Events[i]
+			if ev := b.Events[i]; ev.Goroutine == name && (host == "" || ev.Host == host) {
+				e = ev
 				break
 			}
 		}
@@ -144,7 +147,11 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		slices.Reverse(recent)
 		x.Workers = append(x.Workers, Goroutine{Name: k.name, Where: k.where, Why: why[k], Recent: recent})
 	}
-	x.Sources = sources(b.Stacks, f.Site, f.Resumed)
+	var involved []string // the goroutines involved, by name, most first
+	for _, g := range x.Workers {
+		involved = append(involved, g.Name)
+	}
+	x.Sources, x.MoreSources = sources(b.Stacks, f.Site, f.Resumed, f.ResumedAt, involved)
 	return x
 }
 
@@ -212,12 +219,18 @@ func user(fr frame) bool {
 	return pkg != "github.com/prince776/go-dst-kit"
 }
 
+// maxSources is how many places to look at explain lists.
+const maxSources = 5
+
 // sources ranks the places to look at: the failing goroutine's own user
 // frames, innermost first (a panic's, a Fail's); the code the failing
 // step ran (from where its goroutine resumed, to its next World call);
-// the failed check's definition; then where each other goroutine waits
-// (its innermost user frame).
-func sources(stacks, site, resumed string) []Source {
+// the failed check's definition; then where each goroutine involved in
+// the failure waits (its innermost user frame), most involved first
+// (involved: their names, as the events give them: their start
+// functions). It keeps the first maxSources, and says how many waits it
+// dropped.
+func sources(stacks, site, resumed, resumedAt string, involved []string) ([]Source, int) {
 	out := []Source{}
 	seen := map[string]bool{}
 	add := func(s Source) {
@@ -242,6 +255,9 @@ func sources(stacks, site, resumed string) []Source {
 		if file := fileOf(stacks, fn); file != "" { // its file, from a frame of the same function
 			at = file + ":" + line
 		}
+		if resumedAt != "" { // the bundle's own record of it
+			at = resumedAt
+		}
 		if user(frame{fn: fn, at: at}) {
 			add(Source{At: at, Func: fn, Why: "the failing step ran from here (to its goroutine's next World call)"})
 		}
@@ -249,18 +265,54 @@ func sources(stacks, site, resumed string) []Source {
 	if site != "" {
 		add(Source{At: site, Why: "the check that failed"})
 	}
+	// Each goroutine's wait (its innermost user frame), by its start
+	// function (its outermost user frame).
+	waits := map[string][]Source{}
 	for _, g := range strings.Split(rest, "\n\ngoroutine ") {
+		var inner, start *frame
 		for _, fr := range frames(g) {
 			if outerFrame(fr.fn) {
+				inner = nil
 				break // the runner's own goroutine (or the test's): not one of the system's
 			}
 			if user(fr) {
-				add(Source{At: fr.at, Func: fr.fn, Why: "where a goroutine waits"})
-				break
+				if inner == nil {
+					inner = &fr
+				}
+				start = &fr
 			}
 		}
+		if inner != nil {
+			name := shortFunc(start.fn)
+			waits[name] = append(waits[name], Source{At: inner.at, Func: inner.fn, Why: "where " + name + " waits"})
+		}
 	}
-	return out
+	var dropped int
+	for _, name := range involved {
+		for _, s := range waits[name] {
+			if len(out) >= maxSources {
+				if !seen[s.At] {
+					seen[s.At] = true
+					dropped++
+				}
+				continue
+			}
+			add(s)
+		}
+	}
+	if len(out) > maxSources { // the failing goroutine's own frames alone
+		out = out[:maxSources]
+	}
+	return out, dropped
+}
+
+// shortFunc is a function's name as a goroutine's is: its package's last
+// path element and the name ("lease.(*Store).Serve.func1").
+func shortFunc(fn string) string {
+	if i := strings.LastIndex(fn, "/"); i >= 0 {
+		return fn[i+1:]
+	}
+	return fn
 }
 
 // cutLine splits "pkg.func:line".
@@ -355,8 +407,11 @@ func writeExplanation(out io.Writer, x Explanation) {
 	for i, s := range x.Sources {
 		fn := ""
 		if s.Func != "" {
-			fn = "  " + s.Func
+			fn = "  " + shortFunc(s.Func)
 		}
 		fmt.Fprintf(out, "  %d. %s%s  (%s)\n", i+1, s.At, fn, s.Why)
+	}
+	if x.MoreSources > 0 {
+		fmt.Fprintf(out, "  (and where %d more involved goroutines wait: stacks.txt)\n", x.MoreSources)
 	}
 }
