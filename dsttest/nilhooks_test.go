@@ -2,7 +2,6 @@ package dsttest_test
 
 import (
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,14 +16,13 @@ import (
 // with a nil lost, OnCorrupt, OnPanic) isn't taken as none: it fails the
 // run, under losses, corruption and crashes.
 func TestNilHooks(t *testing.T) {
-	var bad []string
-	var mu sync.Mutex // seeds run in parallel
-	panicsNaming := func(api string, f func()) {
+	// A registration that doesn't panic as it should fails its run
+	// (h.Failf): the seeds run in worker processes, so a variable of the
+	// test's that setup wrote wouldn't reach the test.
+	panicsNaming := func(h *dsttest.Harness, api string, f func()) {
 		defer func() {
 			if s, _ := recover().(string); !strings.Contains(s, api) || !strings.Contains(s, "nil func") {
-				mu.Lock()
-				bad = append(bad, api+": "+s)
-				mu.Unlock()
+				h.Failf("%s: didn't panic naming the API and \"nil func\": %q", api, s)
 			}
 		}()
 		f()
@@ -32,11 +30,10 @@ func TestNilHooks(t *testing.T) {
 	opts := dsttest.Options{Seeds: 10, Faults: fault.Enable("host.power-loss", "host.lose", "disk.corrupt", "points.latency"),
 		FaultPhase: time.Second, RecoveryPhase: time.Second}
 	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
-		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
-		panicsNaming(`Harness.Host("m")`, func() { h.Host("m", nil) })
-		panicsNaming("Harness.Go", func() { h.Go(nil) })
-		panicsNaming(`Harness.Always("a")`, func() { h.Always("a", nil) })
-		panicsNaming(`Harness.Final("f")`, func() { h.Final("f", nil) })
+		panicsNaming(h, `Harness.Host("m")`, func() { h.Host("m", nil) })
+		panicsNaming(h, "Harness.Go", func() { h.Go(nil) })
+		panicsNaming(h, `Harness.Always("a")`, func() { h.Always("a", nil) })
+		panicsNaming(h, `Harness.Final("f")`, func() { h.Final("f", nil) })
 		h.State(nil)
 		h.Progress("p", nil)
 		h.OnLoss(func(*dsttest.Host) bool { return true }, nil)
@@ -54,10 +51,7 @@ func TestNilHooks(t *testing.T) {
 			})
 		}
 	})
-	if len(bad) > 0 {
-		t.Fatalf("%d registrations didn't panic naming the API:\n%s", len(bad), strings.Join(bad, "\n"))
-	}
 	if !rep.OK() {
-		t.Fatalf("nil optional hooks failed the sweep: %v", rep.Failed[0].Err)
+		t.Fatalf("a nil start, workload or check didn't panic naming its call, or a nil optional hook failed the sweep: %v", rep.Failed[0].Err)
 	}
 }
