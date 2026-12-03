@@ -6,9 +6,18 @@
 # (planted bugs and measurements keep their numbers), but seeds cost from
 # milliseconds to seconds, so one -dst.seeds for ./... would leave cheap
 # tests short and dear ones hours long. Every test named here calls
-# dsttest.Run. Counts are sized to about three and a half minutes each on
-# a GitHub runner, about an hour in all (measured 2026-12-03); raise one
-# when its test gets cheaper.
+# dsttest.Run. Counts are sized to about two and a half minutes each on a
+# GitHub runner, from the per-entry times of the first nightly (run
+# 47162139362, 2026-12-03: 24 minutes for the old counts), capped at
+# 50000 seeds (a cheap test's every result is kept for the report):
+# about 35 minutes in all. Raise one when its test gets cheaper.
+#
+# The tutorial: ch1 and ch7 only. Each chapter's store is the one before
+# it plus a step (ch7 holds all of them) and each chapter's faults the
+# ones before plus its own (ch7 turns on all of them, per seed in any
+# combination), so ch7's sweep runs ch2-ch6's code under their faults
+# too; their own tests still run on every push. ch1 is the store with no
+# faults and costs seconds.
 #
 #   scripts/nightly.sh            run them all
 #   scripts/nightly.sh ch4 wal    run the entries whose package matches
@@ -17,29 +26,24 @@ cd "$(dirname "$0")/../examples"
 
 # package             test                  seeds
 entries='
-./blobfs              TestSyncedSurvives    20000
-./consumer            TestConsumer          13500
-./dedupe              TestExactlyOnce       20000
-./escapes             TestEscapes           20000
-./gcounter            TestGCounter          5500
-./heartbeat           TestHeartbeat         16500
-./hsm                 TestHSM               10000
-./lease               TestLease             9500
-./lease               TestLeaseClockSteps   17500
-./objstore            TestObjstore          8500
-./payments            TestPayments          20000
-./quickstart          TestNotes             4500
-./sidecar             TestSidecar           10000
-./tutorial/ch1        TestStore             20000
-./tutorial/ch2        TestStore             4000
-./tutorial/ch3        TestStore             6000
-./tutorial/ch4        TestStore             3500
-./tutorial/ch5        TestStore             2000
-./tutorial/ch6        TestStore             1900
-./tutorial/ch7        TestStore             2000
-./twophase            TestTwoPhase          20000
-./wal                 TestWAL               20000
-./workerpool          TestMap               20000
+./blobfs              TestSyncedSurvives    50000
+./consumer            TestConsumer          31000
+./dedupe              TestExactlyOnce       50000
+./escapes             TestEscapes           50000
+./gcounter            TestGCounter          13000
+./heartbeat           TestHeartbeat         43000
+./hsm                 TestHSM               22000
+./lease               TestLease             22000
+./lease               TestLeaseClockSteps   43000
+./objstore            TestObjstore          19000
+./payments            TestPayments          50000
+./quickstart          TestNotes             11000
+./sidecar             TestSidecar           25000
+./tutorial/ch1        TestStore             50000
+./tutorial/ch7        TestStore             5300
+./twophase            TestTwoPhase          50000
+./wal                 TestWAL               50000
+./workerpool          TestMap               50000
 '
 
 failed=()
