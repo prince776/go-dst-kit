@@ -71,7 +71,7 @@
 //     one-path flags (-dst.seed, -dst.path, -dst.v, -dst.breakat) are
 //     Run's alone too: Run replays that path, a Sweep, Explore or Plants
 //     runs its own seeds and says so (dsttest.RunPath replays a path one
-//     of them reported). -dst.explore and -dst.explore.by still reach
+//     of them reported). -dst.explore and -dst.exploreby still reach
 //     Run, Explore and Plants; a Sweep is never guided, and says so in
 //     the test's log when Options.Explore.Runs or -dst.explore is set.
 //   - [host-and-process] A host's processes (Harness.Process) share its
@@ -345,7 +345,7 @@
 //     incarnation left in it (a sweep's parallel seeds share it too).
 //     Only what a process builds in its start function is fresh at a
 //     restart. State that must die with a process belongs to an instance
-//     the start function makes (dstlint's [flags-mutable-global] reports
+//     the start function makes (dstlint's [flags-global-mutable] reports
 //     the package-level kind).
 //   - [host-pause-holds] A host freeze holds the host's processes as it found
 //     them: its thaw resumes only those it paused (one a process.pause

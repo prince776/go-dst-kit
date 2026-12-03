@@ -2225,7 +2225,10 @@ decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;
-- `//dst:ok rule: why` excuses one line.
+- `//dst:ok rule: why` excuses one line of that rule, `//dst:ok why` of
+  every rule. A reason that starts with a word and a colon (`Note: ...`)
+  reads as rules, and dstlint reports the unknown one; write
+  `//dst:ok: Note: ...` to excuse every rule with it.
 
 `-scope` prints each package's verdict and why. When none of the
 packages it was given is in scope, dstlint says it checked nothing.
@@ -5086,7 +5089,7 @@ registered flags disagree.
 | `-dst.seed=N` | | run only this seed |
 | `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
-| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
+| `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
 `-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
 the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they
@@ -5094,7 +5097,7 @@ were given: a planted bug or a measurement means the numbers it set.
 When a flag is set, each of those says once in `-v` output that it kept
 its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
 `dsttest.RunPath` replays a path a `Sweep` reported. `-dst.explore` and
-`-dst.explore.by` reach `Run`, `Explore` and `Plants`.
+`-dst.exploreby` reach `Run`, `Explore` and `Plants`.
 
 ## What a run reports
 
@@ -5660,6 +5663,10 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| dstlint rules `current`, `ctx-watcher`, `shared-primitive`, `mutable-global` | `dst-current`, `context-watcher`, `global-primitive`, `global-mutable` (a `//dst:ok` naming an old one excuses nothing and is reported with the new name) |
+| `dstlint.Rules` (a mutable slice) | `dstlint.Rules()` |
+| `//dst:ok Note: why` (any capitalised word and a colon) excused every rule | it reads as rules, as `note: why` always did: the unknown one is reported. `//dst:ok: why` excuses every rule with a reason read as is |
+| `-dst.explore.by` | `-dst.exploreby` |
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
 | `faults.Disk()` | `faults.PowerLossEffects()` |
@@ -7837,10 +7844,10 @@ Verified:
     seeds, first seed and KeepGoing they were given, and say so in the test's
     log when one of the flags is set. The one-path flags (-dst.seed, -dst.path,
     -dst.v, -dst.breakat) are Run's alone too: Run replays that path, a Sweep,
-    Explore or Plants runs its own seeds and says so (dsttest.RunPath replays
-    a path one of them reported). -dst.explore and -dst.explore.by still reach
-    Run, Explore and Plants; a Sweep is never guided, and says so in the test's
-    log when Options.Explore.Runs or -dst.explore is set.
+    Explore or Plants runs its own seeds and says so (dsttest.RunPath replays a
+    path one of them reported). -dst.explore and -dst.exploreby still reach Run,
+    Explore and Plants; a Sweep is never guided, and says so in the test's log
+    when Options.Explore.Runs or -dst.explore is set.
   - [host-and-process] A host's processes (Harness.Process) share its clock,
     disks and address and fail apart: a kill ends one process, whose disks
     release its locks and handles (keeping the page cache, what it wrote
@@ -8087,7 +8094,7 @@ Verified:
     and a restarted process sees what its dead incarnation left in it (a sweep's
     parallel seeds share it too). Only what a process builds in its start
     function is fresh at a restart. State that must die with a process belongs
-    to an instance the start function makes (dstlint's [flags-mutable-global]
+    to an instance the start function makes (dstlint's [flags-global-mutable]
     reports the package-level kind).
   - [host-pause-holds] A host freeze holds the host's processes as it found
     them: its thaw resumes only those it paused (one a process.pause holds
@@ -9280,7 +9287,7 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
 
     It runs opts.Explore.Runs runs (default opts.Seeds) and reports as Sweep
     does, Results in run order. Like Sweep it runs opts as written but for
-    -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
+    -dst.explore and -dst.exploreby ([seed-flags-shape-run]).
 
 func Run(t testing.TB, opts Options, setup func(h *Harness)) Report
     Run sweeps seeds as a test, failing t for failing seeds, nondeterminism and

@@ -10,7 +10,7 @@ import (
 )
 
 // mutableGlobals finds the package's package-level variables written
-// outside init in its non-test files ([flags-mutable-global]): each
+// outside init in its non-test files ([flags-global-mutable]): each
 // declaring identifier, with the position of its first such write.
 func mutableGlobals(pass *analysis.Pass) map[*ast.Ident]token.Pos {
 	decl := map[types.Object]*ast.Ident{}

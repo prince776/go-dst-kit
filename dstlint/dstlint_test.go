@@ -10,7 +10,7 @@ import (
 	"github.com/prince776/go-dst-kit/dstlint"
 )
 
-// Verifies: [flags-escapes], [respects-opt-in], [respects-ok], [flags-current]
+// Verifies: [flags-escapes], [respects-opt-in], [respects-ok], [flags-dst-current]
 // Fails if: an escape in an opted-in package, or in one that imports dst
 // without a marker, goes unreported; a package out of scope (marked
 // //dst:real, or importing dst only in its tests) is reported for
@@ -37,7 +37,7 @@ func TestUnsetWorld(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "unsetworld")
 }
 
-// Verifies: [flags-shared-primitive], [respects-ok]
+// Verifies: [flags-global-primitive], [respects-ok]
 // Fails if: a package-level variable that is or holds a waiting dst
 // primitive (directly, in a var block, through NewCond, in an array or a
 // nested struct) goes unreported, or one is reported that doesn't (a
@@ -70,7 +70,7 @@ func TestNowSub(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "nowsub")
 }
 
-// Verifies: [flags-ctx-watcher], [flags-real-clock-methods]
+// Verifies: [flags-context-watcher], [flags-real-clock-methods]
 // Fails if: a go statement capturing a context, or a Done channel taken
 // before it, or passing a context, isn't reported with the cancel-watcher
 // fix (even excused with //dst:ok), including through a local function
@@ -83,7 +83,7 @@ func TestCtxWatcherAndRealClockMethods(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "ctxwatch")
 }
 
-// Verifies: [flags-mutable-global], [respects-ok], [respects-opt-in]
+// Verifies: [flags-global-mutable], [respects-ok], [respects-opt-in]
 // Fails if: a package-level variable written outside init (incremented,
 // assigned, an element set or appended to, a field set, deleted from,
 // changed through atomic.Int64.Add or sync.Map.Store, a pointer
@@ -100,7 +100,11 @@ func TestMutableGlobal(t *testing.T) {
 // line doesn't excuse the next; "rule: why" excuses another rule, or
 // doesn't excuse its own; a //dst:ok with no reason (or none after the
 // rule), or naming an unknown rule, excuses anything or isn't reported;
-// //dst:okay excuses; or a report lacks its rule's name.
+// //dst:okay excuses; a leading "Note:" (any case, or several words
+// with commas) excuses every rule instead of being reported; the report
+// of an unknown or renamed rule doesn't say how to write a bare reason;
+// or //dst:ok: why doesn't excuse every rule; or a report lacks its
+// rule's name.
 func TestOkScope(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "okscope")
 }
@@ -118,7 +122,7 @@ func TestNetEscapes(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "netescape")
 }
 
-// Verifies: [flags-escapes], [flags-current]
+// Verifies: [flags-escapes], [flags-dst-current]
 // Fails if: a dot import of a listed package or of dst goes unreported,
 // or a name reached through one (a function, a type, dst.Current) does.
 func TestDotImport(t *testing.T) {

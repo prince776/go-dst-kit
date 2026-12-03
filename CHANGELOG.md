@@ -82,6 +82,10 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| dstlint rules `current`, `ctx-watcher`, `shared-primitive`, `mutable-global` | `dst-current`, `context-watcher`, `global-primitive`, `global-mutable` (a `//dst:ok` naming an old one excuses nothing and is reported with the new name) |
+| `dstlint.Rules` (a mutable slice) | `dstlint.Rules()` |
+| `//dst:ok Note: why` (any capitalised word and a colon) excused every rule | it reads as rules, as `note: why` always did: the unknown one is reported. `//dst:ok: why` excuses every rule with a reason read as is |
+| `-dst.explore.by` | `-dst.exploreby` |
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
 | `faults.Disk()` | `faults.PowerLossEffects()` |

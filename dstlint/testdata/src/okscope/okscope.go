@@ -37,3 +37,14 @@ func malformed() {
 	time.Sleep(time.Second) //dst:ok no-such-rule: a typo // want `//dst:ok names an unknown rule "no-such-rule"` `time.Sleep escapes the World`
 	time.Sleep(time.Second) //dst:okay is not an excuse // want `time.Sleep escapes the World`
 }
+
+// A leading word and a colon reads as rules, whatever its case: neither
+// form silently excuses every rule. //dst:ok: reads its reason as is.
+func wordColon() {
+	time.Sleep(time.Second) //dst:ok note: legacy // want `//dst:ok names an unknown rule "note".*write //dst:ok: why to excuse every rule` `time.Sleep escapes the World`
+	time.Sleep(time.Second) //dst:ok Note: legacy // want `//dst:ok names an unknown rule "Note"` `time.Sleep escapes the World`
+	time.Sleep(time.Second) //dst:ok TODO,later: legacy // want `//dst:ok names an unknown rule "TODO"` `time.Sleep escapes the World`
+	time.Sleep(time.Second) //dst:ok current: renamed // want `//dst:ok names rule "current", renamed "dst-current"` `time.Sleep escapes the World`
+	time.Sleep(time.Second) //dst:ok: Note: a legacy path no World reaches
+	time.Sleep(time.Second) //dst:ok: // want `//dst:ok needs a reason` `time.Sleep escapes the World`
+}
