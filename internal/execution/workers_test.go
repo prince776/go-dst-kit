@@ -61,6 +61,14 @@ func TestFakeWorker(t *testing.T) {
 		case "out-of-turn": // answers a job it wasn't given, then its own
 			w.Send(wire.Msg{Type: wire.Done, ID: m.ID + 1000, Body: []byte("not mine")})
 			w.Send(done)
+		case "race-late": // counts a race in its answer; the report comes down the other pipe after it
+			done.Usage.Races = 1
+			w.Send(done)
+			time.Sleep(300 * time.Millisecond)
+			fmt.Fprintln(os.Stderr, "==================\nWARNING: DATA RACE\nWrite at 0x1 by goroutine 9:\n==================")
+		case "race-silent": // counts a race and prints nothing
+			done.Usage.Races = 1
+			w.Send(done)
 		case "hang": // never answers, never ends
 			fmt.Println("this worker hangs on its job")
 			select {}
@@ -260,5 +268,33 @@ func TestHungWorkerIsOneJob(t *testing.T) {
 	r = do(t, "hang-before-hello", 1, 1, patience)
 	if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "hung before it was ready") || !strings.Contains(r.err.Error(), "goroutine ") || len(r.outcomes) != 0 {
 		t.Errorf("a worker hung before its hello: hung %v, err %.300v, outcomes %+v; want Do failing, saying it hung, with its goroutines", r.hung, r.err, r.outcomes)
+	}
+}
+
+// Verifies: [worker-races-reported] (the relay: dsttest's test has the
+// race detector itself)
+// Fails if: a job whose worker counted a data race comes back with no
+// report when the report's text reaches this process after the answer
+// (two pipes, two goroutines: under load the answer wins), or with none
+// at all when the text never comes: a counted race must never be
+// dropped. Or, the negative case, a job of a worker that counted none
+// has one.
+func TestRaceReportIsNeverDropped(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	r := do(t, "race-late", 1, 1, patience)
+	if r.hung || r.err != nil || len(r.outcomes) != 1 || !strings.Contains(r.outcomes[0].Race, "WARNING: DATA RACE\nWrite at 0x1") {
+		t.Fatalf("a report that arrives after the answer: hung %v, err %v, outcomes %+v; want the job's Race to hold it", r.hung, r.err, r.outcomes)
+	}
+	defer func(d time.Duration) { raceReportWait = d }(raceReportWait)
+	raceReportWait = 200 * time.Millisecond
+	r = do(t, "race-silent", 1, 1, patience)
+	if r.hung || r.err != nil || len(r.outcomes) != 1 || !strings.Contains(r.outcomes[0].Race, "reported a DATA RACE in this job") {
+		t.Fatalf("a race counted with no report: hung %v, err %v, outcomes %+v; want the job's Race to say so", r.hung, r.err, r.outcomes)
+	}
+	r = do(t, "serve", 1, 1, patience)
+	if r.hung || r.err != nil || len(r.outcomes) != 1 || r.outcomes[0].Race != "" {
+		t.Fatalf("no race counted: hung %v, err %v, outcomes %+v", r.hung, r.err, r.outcomes)
 	}
 }
