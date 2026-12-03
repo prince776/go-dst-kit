@@ -513,6 +513,12 @@ func New(env sim.Env, opts Options) *Disk {
 	return f
 }
 
+// umask is the simulated process's file mode creation mask: 022, the
+// default of every common Linux distribution and of macOS, so a file made
+// with perm 0666 (os.Create) is 0644 and a directory made with 0777 is
+// 0755, as they are on a real system ([behaves-like-os]).
+const umask = 0o022
+
 func (f *Disk) newInode(dir bool, mode fs.FileMode) *inode {
 	f.nextIno++
 	ino := &inode{id: f.nextIno, dir: dir, mode: mode, modTime: f.now()}
@@ -819,7 +825,7 @@ func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, erro
 		if err := f.createErr("create"); err != nil {
 			return nil, pathErr("open", name, err)
 		}
-		ino = f.newInode(false, perm&fs.ModePerm)
+		ino = f.newInode(false, perm&fs.ModePerm&^umask)
 		d.liveDents[base] = ino
 		d.modTime = f.now()
 		f.issue(&op{kind: opCreate, dir: d, name: base, ino: ino})
@@ -865,7 +871,7 @@ func (f *Disk) Mkdir(name string, perm fs.FileMode) error {
 	if err := f.createErr("mkdir"); err != nil {
 		return pathErr("mkdir", name, err)
 	}
-	ino := f.newInode(true, fs.ModeDir|perm&fs.ModePerm)
+	ino := f.newInode(true, fs.ModeDir|perm&fs.ModePerm&^umask)
 	d.liveDents[base] = ino
 	f.issue(&op{kind: opCreate, dir: d, name: base, ino: ino})
 	f.powerLoss()
