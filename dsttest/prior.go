@@ -155,12 +155,18 @@ func writePrior(r *runner) (string, error) {
 }
 
 // onPath reports whether a worker for runner self meets runner p: p's
-// test is self's, one self's is a subtest of, or a subtest of self's.
+// test is self's, one self's is a subtest of, or a subtest of self's,
+// by name (what the worker goes by: a testing.TB may give another
+// test's) and, where both have one, by the testing.T behind them (this
+// execution of the test, not an earlier one with -count).
 func onPath(p, self *priorRun) bool {
+	if !namesOnPath(p.Name, self.Name) {
+		return false
+	}
 	if p.chain != nil && self.chain != nil {
 		return p.chain[0] == self.chain[0] || containsPtr(self.chain, p.chain[0]) || containsPtr(p.chain, self.chain[0])
 	}
-	return namesOnPath(p.Name, self.Name)
+	return true
 }
 
 func containsPtr(chain []unsafe.Pointer, p unsafe.Pointer) bool {
