@@ -19,6 +19,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [7. CI and guided exploration](tutorial/7-ci-and-guided-exploration.md): The test is finished.
 - [What you get out of the box](start/out-of-the-box.md): A test names its faults, its checks and a workload.
 - [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds as you would.
+- [FAQ](start/faq.md): What newcomers ask first.
 
 ## Guides: adopting
 
@@ -72,7 +73,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [What it found](case-studies/index.md): Each adoption migrated a real project onto a World (mostly with `dstmigrate`), modelled the faults in its contract, added workloads and checks proven on planted bugs, and swept seeds.
 - [Worked example: yamux](case-studies/yamux.md): yamux multiplexes streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
 - [Limits](limits.md): What a passing sweep doesn't tell you.
-- [Related work](related-work.md): Researched November 2026, updated for the World design.
+- [Related work](related-work.md): Each project's claims were checked against its own documentation on 2026-12-04.
 
 ## API
 

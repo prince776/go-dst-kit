@@ -1,7 +1,8 @@
 # Related work
 
 
-Researched November 2026, updated for the World design.
+Each project's claims were checked against its own documentation on
+2026-12-04.
 
 ## What DST is
 
@@ -26,19 +27,20 @@ does it for workflow code, `dst.World` for whole services.
 translation (gosim), single-threaded WebAssembly with a patched Go
 runtime (Polar Signals), or a deterministic hypervisor (Antithesis).
 
-| Approach | Determinism | Code changes | Status for Go (Nov 2026) |
+| Approach | Determinism | Code changes | Status for Go (Dec 2026) |
 |---|---|---|---|
-| **World substitution** (this library): real goroutines run one at a time on a seeded scheduler, behind `dst` APIs | complete for code that uses the World; map order excepted (detected) | mechanical substitution, package by package | relies on the runtime only for goroutine IDs from `runtime.Stack` |
+| **World substitution** (this library): real goroutines run one at a time on a seeded scheduler, behind `dst` APIs | complete for code that uses the World; map order excepted (detected) | mechanical substitution, package by package | relies on the runtime's internals only for goroutine identity (the g pointer on amd64 and arm64, `runtime.Stack` elsewhere) |
 | **Sans-IO state machines** (go-dst-kit v0, TigerBeetle, FoundationDB) | complete | restructure the core | stable, but a rewrite |
-| [gosim](https://github.com/jellevandenhooff/gosim): rewrites your code *and the standard library* onto a cooperative seeded scheduler with simulated syscalls, machines, network and disk | complete (seeded scheduler, deterministic maps, fake time) | none; it has run a 3-node etcd cluster | experimental; upstream pinned to Go 1.23, quiet since Dec 2024; forks for 1.25–1.27 are partial |
-| [Polar Signals](https://www.polarsignals.com/blog/posts/2024/05/28/mostly-dst-in-go): `GOOS=wasip1` (one OS thread, no async preemption), `-tags=faketime`, a ~10-line runtime patch to seed the runtime's RNG | "mostly": occasional divergence they couldn't explain | must build for wasip1; a forked toolchain | found 3 data-loss and 2 duplication bugs in FrostDB |
-| [Antithesis](https://antithesis.com): deterministic hypervisor over containers, coverage-guided exploration | complete, at the VM level | none (optional SDK assertions) | commercial; WarpStream found a long-lived race in 233 s and a rare data-loss bug |
-| [`testing/synctest`](https://go.dev/blog/testing-time) (Go 1.25) | fake time only; goroutine order is still random | fake net and fs needed | good for flake-free timeout tests; not DST on its own |
-| [proposal #82785 `runtime/bubble`](https://github.com/golang/go/issues/82785): host-stepped goroutines, select and timers on synctest's machinery | scheduling, select and time; maps and addresses excluded | none | open proposal; its 2019 predecessor (#33702) was declined |
+| [gosim](https://github.com/jellevandenhooff/gosim): translates your code *and the standard library* to run on a deterministic scheduler, simulating at the system-call level: machines, network and filesystem | complete (seeded scheduler, deterministic maps, fake time) | none; its README runs and partitions a 3-node etcd cluster | experimental by its own README (the API will change); its go.mod targets Go 1.23, last commit December 2024 |
+| [Polar Signals](https://www.polarsignals.com/blog/posts/2024/05/28/mostly-dst-in-go): `GOOS=wasip1` (one OS thread, no async preemption), `-tags=faketime`, a ~10-line runtime patch to seed the runtime's RNG | "mostly": occasional divergence they had not yet investigated | must build for wasip1; a forked toolchain | found 3 data-loss and 2 duplication bugs in FrostDB |
+| [Antithesis](https://antithesis.com): a deterministic hypervisor runs your containers on one core, with feedback-guided exploration | complete, at the VM level | none to the code (it runs as containers; optional SDK assertions) | commercial; [WarpStream](https://www.warpstream.com/blog/deterministic-simulation-testing-for-our-entire-saas) found a data race present since the project's first month in 233 s, and a rare data-loss bug |
+| [`testing/synctest`](https://pkg.go.dev/testing/synctest) (Go 1.25; [blog](https://go.dev/blog/testing-time)) | fake time inside a bubble; goroutine scheduling isn't seeded or controlled | none for time; its docs say to use a fake network such as `net.Pipe` | flake-free tests of timeouts and concurrency, built in; not DST on its own |
+| [proposal #82785 `runtime/bubble`](https://github.com/golang/go/issues/82785): host-stepped goroutines, select and timers on synctest's machinery | scheduling, select, timers and `math/rand` (mutex and cond deferred); map order and addresses excluded | none | open proposal; its 2019 predecessor (#33702) was closed as not actionable |
 
 **Why go-dst-kit substitutes the API.** Migrating is a substitution a
-linter can check, not a redesign. It is fully deterministic today,
-independent of ever-changing runtime internals. The examples simulate
+linter can check, not a redesign. It is deterministic today for code on
+the World (map order aside, which the determinism check reports), and
+needs nothing from the runtime but goroutine identity. The examples simulate
 1,500 to 14,000 times faster than real time; in-process invariants see
 every replica on every step, not just the client's view.
 
@@ -70,10 +72,11 @@ gosim or Antithesis; for timeout tests, `synctest`.
 
 ## Who does what
 
-**FoundationDB (C++).** Flow, a C++ actor extension compiled to
-callbacks, simulates the whole cluster on one thread with shimmed
-network, disk and time. `BUGGIFY` turns on rare code paths only in
-simulation. No packet touched a real network for the first 18 months.
+**FoundationDB (C++).** Flow (first an actor extension compiled to C++
+callbacks, now C++ coroutines) runs in production and in deterministic
+simulation, where a whole cluster runs in one single-threaded process
+with simulated network, disks and time. `BUGGIFY` turns on rare code
+paths only in simulation.
 ([testing docs](https://apple.github.io/foundationdb/testing.html),
 [Will Wilson's talk](https://alex-ii.github.io/notes/2018/04/29/distributed_systems_with_deterministic_simulation.html))
 
@@ -105,10 +108,14 @@ backend for it; `dst.World` is go-dst-kit's equivalent.
 replaces tokio deterministically and overrides libc `getrandom` and
 `clock_gettime`, so dependencies behave.
 [turmoil](https://github.com/tokio-rs/turmoil) simulates hosts and a
-network on a single-threaded runtime. [S2](https://s2.dev/blog/dst)
-combines them, plus a CI meta-test rerunning each seed and diffing trace
-logs byte for byte; it found 17 notable bugs. loom and shuttle do
-concurrency model checking, not whole-system DST.
+network and a filesystem on a single thread, injecting latency, drops,
+partitions, crashes and torn writes. [S2](https://s2.dev/blog/dst) uses
+turmoil plus madsim-style libc overrides (its `mad-turmoil` crate), and
+a CI meta-test that reruns each seed and compares TRACE logs byte for
+byte; its tally is 17 notable bugs. [loom](https://github.com/tokio-rs/loom)
+(exhaustive model checking) and [shuttle](https://github.com/awslabs/shuttle)
+(randomized concurrency testing) explore thread interleavings, not
+whole-system faults.
 
 **Go.** [Temporal's Go SDK](https://github.com/temporalio/sdk-go) is
 the World approach for workflow code, with a static analyzer
@@ -119,7 +126,8 @@ libraries in this style:
 [gosimnet](https://github.com/glycerine/gosimnet).
 
 **Hypervisor level.** Antithesis injects faults into a deterministic
-container fleet, branching from snapshots toward rare behaviour.
+container fleet, branching from earlier points in a run toward rare
+behaviour.
 WarpStream ran its whole SaaS under it: about 280 application hours in 6
 wall hours.
 

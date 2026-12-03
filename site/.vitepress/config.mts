@@ -43,6 +43,7 @@ export default defineConfig({
           },
           { text: 'What you get out of the box', link: '/start/out-of-the-box' },
           { text: 'Using with coding agents', link: '/start/agents' },
+          { text: 'FAQ', link: '/start/faq' },
         ],
       },
       {
