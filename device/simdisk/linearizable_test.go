@@ -211,6 +211,7 @@ func TestDiskIsTheModel(t *testing.T) {
 	}
 }
 
+// Verifies: [behaves-like-os]
 // FuzzDiskIsTheModel is TestDiskIsTheModel with the operations chosen by
 // the fuzzer's bytes: up to 200 of them on a simulated disk.
 func FuzzDiskIsTheModel(f *testing.F) {
