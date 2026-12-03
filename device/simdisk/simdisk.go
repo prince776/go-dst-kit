@@ -111,7 +111,12 @@
 //     operation it lost, "a crash lost an unsynced truncate" and so on
 //     (guidance features).
 //   - [behaves-like-os] Without crashes, every operation matches the os
-//     package (the FS contract suite passes against both).
+//     package (the FS contract suite passes against both; and on random
+//     sequences of operations every result and the final tree are
+//     internal/fsmodel's, which the same sequences hold to the operating
+//     system). Where Linux and macOS differ (the order errors are found
+//     in by Link and Rename, Preallocate and Fdatasync on a closed
+//     handle) the disk is Linux.
 //   - [append-is-atomic] A write is one step: Writes through O_APPEND
 //     handles, or through one shared handle, never land at one offset,
 //     however many goroutines write at once and whether or not the disk
@@ -932,7 +937,12 @@ func (f *Disk) RemoveAll(name string) error {
 			}
 		}
 	}
-	return f.Remove(name)
+	// Gone meanwhile (another goroutine removed it while this one waited
+	// its turn): os.RemoveAll calls that done, never an error.
+	if err := f.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Rename is os.Rename: atomic, replacing a file at newpath, and refusing
@@ -948,15 +958,17 @@ func (f *Disk) Rename(oldpath, newpath string) error {
 	if err != nil {
 		return linkErr(err)
 	}
-	ino, err := f.lookup(op1)
-	if err != nil {
-		return linkErr(err)
-	}
+	// Both directories first, then the old name, as Linux (macOS looks
+	// for the old name first).
 	d1, b1, err := f.parent(op1)
 	if err != nil {
 		return linkErr(err)
 	}
 	d2, b2, err := f.parent(op2)
+	if err != nil {
+		return linkErr(err)
+	}
+	ino, err := f.lookup(op1)
 	if err != nil {
 		return linkErr(err)
 	}
@@ -969,6 +981,9 @@ func (f *Disk) Rename(oldpath, newpath string) error {
 		}
 		if target == ino {
 			return nil
+		}
+		if ino.dir && strings.HasPrefix(op2+"/", op1+"/") {
+			return linkErr(syscall.EINVAL) // into itself: Linux says so before it looks at what is there
 		}
 		if ino.dir {
 			return linkErr(syscall.ENOTDIR)
@@ -1006,15 +1021,17 @@ func (f *Disk) Link(oldname, newname string) error {
 	if err != nil {
 		return linkErr(err)
 	}
-	if ino.dir {
-		return linkErr(syscall.EPERM) // Linux refuses hard links to directories
-	}
 	d, base, err := f.parent(p2)
 	if err != nil {
 		return linkErr(err)
 	}
 	if _, ok := d.liveDents[base]; ok {
-		return linkErr(fs.ErrExist)
+		return linkErr(syscall.EEXIST)
+	}
+	if ino.dir {
+		// Linux refuses hard links to directories, after it has looked
+		// at the new name (macOS before).
+		return linkErr(syscall.EPERM)
 	}
 	if f.room() == 0 {
 		f.noSpace()

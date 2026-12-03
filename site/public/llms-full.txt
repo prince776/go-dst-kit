@@ -12056,7 +12056,11 @@ Verified:
   - [crash-lost-kinds] A crash marks exactly the kinds of unsynced operation it
     lost, "a crash lost an unsynced truncate" and so on (guidance features).
   - [behaves-like-os] Without crashes, every operation matches the os package
-    (the FS contract suite passes against both).
+    (the FS contract suite passes against both; and on random sequences of
+    operations every result and the final tree are internal/fsmodel's, which the
+    same sequences hold to the operating system). Where Linux and macOS differ
+    (the order errors are found in by Link and Rename, Preallocate and Fdatasync
+    on a closed handle) the disk is Linux.
   - [append-is-atomic] A write is one step: Writes through O_APPEND handles, or
     through one shared handle, never land at one offset, however many goroutines
     write at once and whether or not the disk stalls them, as on Linux (the
