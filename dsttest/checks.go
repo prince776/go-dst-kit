@@ -16,16 +16,16 @@ import (
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
-// ProgressLevel is one level of a progress quantity (Harness.Progress).
-type ProgressLevel struct {
+// levelMark is one level of a progress quantity (Harness.Progress).
+type levelMark struct {
 	Name  string
 	Level int
 }
 
-func (p ProgressLevel) String() string { return fmt.Sprintf("%s at level %d", p.Name, p.Level) }
+func (p levelMark) String() string { return fmt.Sprintf("%s at level %d", p.Name, p.Level) }
 
 // key is the level's feature key: the order exploration visits levels in.
-func (p ProgressLevel) key() string { return p.Name + "\x00" + strconv.Itoa(p.Level) }
+func (p levelMark) key() string { return p.Name + "\x00" + strconv.Itoa(p.Level) }
 
 // statesLine is Run's summary of the sweep's states (Harness.State) and
 // progress quantities (Harness.Progress): "states: N distinct; progress

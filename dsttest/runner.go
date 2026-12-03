@@ -23,13 +23,13 @@ import (
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
-// Runner runs a test's paths: in worker processes of the test binary
-// (re-run up to the Runner's creation), or, where that isn't possible, in
+// runner runs a test's paths: in worker processes of the test binary
+// (re-run up to the runner's creation), or, where that isn't possible, in
 // this process. Run, Sweep, Explore and Plants are built on it; a tool
 // that runs many paths of a test (a shrinker) uses one directly.
 //
 // In a worker, the test function runs again from the start: its code
-// before the call that made the Runner runs once per worker, and Runners
+// before the call that made the runner runs once per worker, and Runners
 // made earlier in it (and Run, Sweep and Explore calls) do nothing and
 // return empty reports. Keep expensive setup in the setup function, or
 // behind a sync.Once, and don't fail the test on an earlier call's empty
@@ -39,12 +39,12 @@ import (
 // the kit's own error types (InvariantError, FinalError, ...) but an
 // error of the program's own comes back as its text: errors.Is against
 // the program's sentinel doesn't match it.
-type Runner struct {
+type runner struct {
 	t      testing.TB
 	opts   Options
 	setup  func(h *Harness)
 	ex     execution.Executor
-	skip   bool // a Runner in a worker that isn't the worker's: does nothing
+	skip   bool // a runner in a worker that isn't the worker's: does nothing
 	nextID uint64
 	hits0  map[string]int64 // in this process: the plant counters at the start
 }
@@ -107,14 +107,14 @@ func heldTB(v reflect.Value, depth int) testing.TB {
 	return nil
 }
 
-// NewRunner returns a Runner for test t's paths under opts and setup. In
-// a worker process for one of t's Runners, it serves that Runner's
+// newRunner returns a runner for test t's paths under opts and setup. In
+// a worker process for one of t's Runners, it serves that runner's
 // requests and exits the process, so the test's code after it never runs
 // there.
-func NewRunner(t testing.TB, opts Options, setup func(h *Harness)) *Runner {
+func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
-	r := &Runner{t: t, opts: opts, setup: setup}
+	r := &runner{t: t, opts: opts, setup: setup}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()
 	n := runners[key]
@@ -205,15 +205,15 @@ func usage() wire.Usage {
 	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All()}
 }
 
-// Close ends the Runner's workers.
-func (r *Runner) Close() {
+// Close ends the runner's workers.
+func (r *runner) Close() {
 	if r.ex != nil {
 		r.ex.Close()
 	}
 }
 
 // Run runs paths under variant v and returns their Results, in order.
-func (r *Runner) Run(paths []Path, v Variant) []Result {
+func (r *runner) Run(paths []Path, v variant) []Result {
 	out := make([]Result, len(paths))
 	if r.skip {
 		return out
@@ -240,7 +240,7 @@ type followUp struct {
 // reqs, or for a follow-up out returned, numbered on after them in the
 // order returned. Follow-ups run before the requests not yet started;
 // stop drops those.
-func (r *Runner) run(reqs []request, out func(i int, rr resultRecord, worker int) (more []followUp, stop bool)) {
+func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int) (more []followUp, stop bool)) {
 	index := map[uint64]int{}
 	paths := map[uint64]string{}
 	n := 0
@@ -284,12 +284,12 @@ func (r *Runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 		return mj, stop
 	})
 	if err != nil {
-		r.t.Fatalf("dsttest: %v\nThe workers run the test function again up to the call that made this Runner (Run, Sweep, Explore, Plants): it must get there the same way in a new process (see Runner).", err)
+		r.t.Fatalf("dsttest: %v\nThe workers run the test function again up to the call that made this runner (Run, Sweep, Explore, Plants): it must get there the same way in a new process (see runner).", err)
 	}
 }
 
 // handle runs one request: the same in a worker and in-process.
-func (r *Runner) handle(body []byte) []byte {
+func (r *runner) handle(body []byte) []byte {
 	var rr resultRecord
 	q, err := decodeRequest(body)
 	if err != nil {
@@ -329,7 +329,7 @@ func (r *Runner) handle(body []byte) []byte {
 // determinism, and a nondeterministic one four more times, recording
 // every step, to find where (pinpoint). Without KeepGoing it stops
 // starting runs after a failure: those not run have a zero Seed.
-func (r *Runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Divergence) {
+func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Divergence) {
 	results := make([]Result, len(paths))
 	divs := make([]*Divergence, len(paths))
 	if r.skip {
@@ -383,7 +383,7 @@ func (r *Runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 // bundle writes the bundle of a failing Result r, rerunning its path
 // with a recorder where the runs run: its directory, or why there is
 // none.
-func (r *Runner) bundle(res Result) (string, error) {
+func (r *runner) bundle(res Result) (string, error) {
 	dir := bundleDir(r.t.Name(), res.Path)
 	if dir == "" || r.skip {
 		return "", nil
@@ -407,9 +407,9 @@ func (r *Runner) bundle(res Result) (string, error) {
 	return dir, nil
 }
 
-// reached is how often each plant switch was reached by the Runner's
+// reached is how often each plant switch was reached by the runner's
 // runs so far.
-func (r *Runner) reached(names []string) []int64 {
+func (r *runner) reached(names []string) []int64 {
 	out := make([]int64, len(names))
 	if r.skip {
 		return out
@@ -506,7 +506,7 @@ func parseSize(s string) (uint64, error) {
 	return n * mult, err
 }
 
-// optionsTag names a Runner's options, so a worker that reached a Runner
+// optionsTag names a runner's options, so a worker that reached a runner
 // with other options than the test's (a test that takes another path in
 // a new process: a map's order, the environment) is refused rather than
 // answering for it. It reads every value of the options but functions,

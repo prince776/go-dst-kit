@@ -67,7 +67,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	keptOwnSeeds(t, "Plants", opts)
 	t.Run("none", func(t *testing.T) {
 		t.Setenv("DSTBUG", "")
-		r := NewRunner(t, opts, setup)
+		r := newRunner(t, opts, setup)
 		defer r.Close()
 		if r.skip {
 			return
@@ -102,7 +102,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			for i := range names {
 				names[i] = strings.TrimSpace(names[i])
 			}
-			r := NewRunner(t, o, su)
+			r := newRunner(t, o, su)
 			defer r.Close()
 			if r.skip {
 				return
@@ -237,7 +237,7 @@ func firstLine(err error) string {
 
 // sweepOrExplore is Explore with Options.Explore or -dst.explore, else
 // Sweep, as Run decides.
-func (r *Runner) sweepOrExplore() Report {
+func (r *runner) sweepOrExplore() Report {
 	if r.opts.Explore > 0 || *flagExplore > 0 {
 		return r.explore()
 	}

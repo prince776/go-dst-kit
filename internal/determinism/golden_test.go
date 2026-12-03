@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/internal/runhook"
 )
 
 var update = flag.Bool("update", false, "re-record testdata/golden.txt: the torture program's history per seed")
@@ -66,10 +67,15 @@ func inWorkers(t *testing.T, n int) []string {
 	for seed := uint64(1); seed <= uint64(n); seed++ {
 		paths = append(paths, dsttest.Path{Seed: seed})
 	}
-	r := dsttest.NewRunner(t, options(), torture(""))
+	r := runhook.New(t, options(), torture(""))
 	defer r.Close()
+	var ps []any
+	for _, p := range paths {
+		ps = append(ps, p)
+	}
 	var out []string
-	for _, res := range r.Run(paths, dsttest.Variant{}) {
+	for _, x := range r.Run(ps, nil, 0) {
+		res := x.(dsttest.Result)
 		if res.Err != nil {
 			t.Fatalf("seed %d, in a worker: %v", res.Seed, res.Err)
 		}

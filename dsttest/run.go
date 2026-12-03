@@ -127,40 +127,20 @@ type Result struct {
 	Warnings []Warning
 	// Faults are the enabled faults, each on or off in this run, with its
 	// settings; Settings the run's other settings.
-	Faults      []FaultState
-	Settings    Settings
+	Faults   []FaultState
+	Settings Settings
+	// Fingerprint identifies the run's history: two runs with the same
+	// one took the same steps (the determinism check compares them).
 	Fingerprint uint64
-	Checkpoints []uint64
 	Steps       uint64
 	SimTime     time.Duration
-	Wall        time.Duration   // the run's wall-clock time (set by the Runner: Run, Sweep, Explore)
+	Wall        time.Duration   // the run's wall-clock time (set by the runner: Run, Sweep, Explore)
 	Features    map[string]bool // the workload features the run asked about, and whether they were on
 	Coverage    map[string]int
-	Expect      []string
-	// Path is the run's path; Forked how many of its forks the run reached
-	// (a fork whose anchor never came leaves the rest unapplied).
-	Path      Path
-	Forked    int
-	ForkSteps []uint64 // the step each reached fork was applied at
-	// FirstMarks is the step at which each Sometimes marker was first
-	// reached: where an explorer forks to go further from there.
-	FirstMarks map[string]uint64
-	// FirstPairs is the step at which each interleaving pair first ran
-	// (recorded only when exploring by pairs): a pair is the code site
-	// where one goroutine handed off and the site where the next resumed.
-	FirstPairs map[uint64]uint64
-	// FirstStates is the step at which each abstract state (Harness.State)
-	// was first reached in the run, keyed by the state's hash.
-	FirstStates map[uint64]uint64
-	// FirstProgress is the step at which each progress quantity's
-	// high-water mark (Harness.Progress) first reached each level;
-	// ProgressMax is each quantity's highest value.
-	FirstProgress map[ProgressLevel]uint64 `json:"-"`
-	// Via is, for a run Explore forked, the feature it was forked to go on
-	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
-	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
-	// for a fresh seed or a sweep's run.
-	Via         string
+	// Path is the run's path.
+	Path Path
+	// ProgressMax is each progress quantity's highest value
+	// (Harness.Progress).
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
@@ -180,7 +160,34 @@ type Result struct {
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process);
 	// "fail" for any other error, "" for a pass.
-	Kind    string
+	Kind string
+
+	// What exploration and the determinism check read; they cross the
+	// worker pipe in a runRecord.
+	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
+	expect      []string // the setup's Expect names
+	// forked is how many of Path's forks the run reached (a fork whose
+	// anchor never came leaves the rest unapplied).
+	forked    int
+	forkSteps []uint64 // the step each reached fork was applied at
+	// firstMarks is the step at which each Sometimes marker was first
+	// reached: where an explorer forks to go further from there.
+	firstMarks map[string]uint64
+	// firstPairs is the step at which each interleaving pair first ran
+	// (recorded only when exploring by pairs): a pair is the code site
+	// where one goroutine handed off and the site where the next resumed.
+	firstPairs map[uint64]uint64
+	// firstStates is the step at which each abstract state (Harness.State)
+	// was first reached in the run, keyed by the state's hash.
+	firstStates map[uint64]uint64
+	// firstProgress is the step at which each progress quantity's
+	// high-water mark (Harness.Progress) first reached each level.
+	firstProgress map[levelMark]uint64
+	// via is, for a run Explore forked, the feature it was forked to go on
+	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
+	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
+	// for a fresh seed or a sweep's run.
+	via     string
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
 	sites   map[uint64]string  // the names of stepLog's sites, from the process it ran in
@@ -200,13 +207,13 @@ type FaultEvent struct {
 //
 // A run leaves the goroutines that didn't return parked for good, in the
 // process it ran in: a test running many seeds runs them with Sweep, or a
-// Runner, whose worker processes are replaced as those pile up.
+// runner, whose worker processes are replaced as those pile up.
 func RunSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
 	return RunPath(Path{Seed: seed}, opts, setup, logf)
 }
 
 // RunPath runs one path (a seed, with forks), in this process, and
-// returns its result: as a Runner's worker would (its Err through the
+// returns its result: as a runner's worker would (its Err through the
 // same encoding: the kit's error types kept, the program's as text). See
 // RunSeed.
 func RunPath(p Path, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result {
@@ -322,9 +329,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				for lv > h.progressTop[i] {
 					h.progressTop[i]++
 					if h.firstProgress == nil {
-						h.firstProgress = map[ProgressLevel]uint64{}
+						h.firstProgress = map[levelMark]uint64{}
 					}
-					h.firstProgress[ProgressLevel{p.name, h.progressTop[i]}] = h.sim.S.Steps()
+					h.firstProgress[levelMark{p.name, h.progressTop[i]}] = h.sim.S.Steps()
 				}
 				if v > h.progressMax[p.name] {
 					if h.progressMax == nil {
@@ -442,10 +449,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.done(h)
 	}
-	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, Checkpoints: r.Checkpoints,
-		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, Expect: h.expect, Features: h.features,
-		Path: path, Forked: h.sim.S.ForksApplied(), ForkSteps: h.sim.S.ForkSteps(), FirstMarks: h.sim.S.FirstMarks(), FirstPairs: h.sim.S.FirstPairs(),
-		FirstStates: h.firstStates, FirstProgress: h.firstProgress, ProgressMax: h.progressMax,
+	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, checkpoints: r.Checkpoints,
+		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, expect: h.expect, Features: h.features,
+		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
+		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
@@ -460,7 +467,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	return res
 }
 
-// Sweep runs the seeds of test t and returns the report (see Runner for
+// Sweep runs the seeds of test t and returns the report (see runner for
 // where they run), for a test that judges the report itself: a planted
 // bug, a measurement. It runs opts as written: -dst.seeds, -dst.first and
 // -dst.keepgoing shape Run alone, and Sweep logs that it kept its own
@@ -469,12 +476,12 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	keptOwnSeeds(t, "Sweep", opts)
-	r := NewRunner(t, opts, setup)
+	r := newRunner(t, opts, setup)
 	defer r.Close()
 	return r.sweep()
 }
 
-func (r *Runner) sweep() Report {
+func (r *runner) sweep() Report {
 	if r.skip {
 		return Report{}
 	}
@@ -536,8 +543,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 				t.Errorf("dsttest: -dst.json: %v", err)
 			}
 		}
-		if len(r.Path.Forks) > 0 && r.Forked < len(r.Path.Forks) {
-			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.Forked, len(r.Path.Forks))
+		if len(r.Path.Forks) > 0 && r.forked < len(r.Path.Forks) {
+			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.forked, len(r.Path.Forks))
 		}
 		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s\ntrace: %016x", r.Seed, outcome(r), r.SimTime, r.Steps, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint)
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
@@ -552,9 +559,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
 	opts.runFlags()
-	run := NewRunner(t, opts, setup)
+	run := newRunner(t, opts, setup)
 	if run.skip {
-		return Report{} // a worker's earlier call: see Runner
+		return Report{} // a worker's earlier call: see runner
 	}
 	defer run.Close()
 	call := runCall(t)

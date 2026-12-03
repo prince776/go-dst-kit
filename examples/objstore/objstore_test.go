@@ -115,7 +115,7 @@ func TestPlantedBugs(t *testing.T) {
 // caught.
 func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 	// In a fixed order: a sweep's worker finds its sweep by the order of
-	// the test's calls (see dsttest.Runner).
+	// the test's calls (see dsttest's "Worker processes").
 	for _, c := range []struct {
 		name string
 		bugs objstore.Bugs

@@ -89,9 +89,9 @@ func compare(a, b Result) *Divergence {
 		return nil
 	}
 	d := &Divergence{Seed: a.Seed, A: outcome(a), B: outcome(b)}
-	n := min(len(a.Checkpoints), len(b.Checkpoints))
+	n := min(len(a.checkpoints), len(b.checkpoints))
 	for i := 0; i < n; i++ {
-		if a.Checkpoints[i] != b.Checkpoints[i] {
+		if a.checkpoints[i] != b.checkpoints[i] {
 			d.Step = uint64(i+1) * 1000
 			return d
 		}

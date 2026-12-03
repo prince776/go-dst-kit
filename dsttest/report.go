@@ -140,10 +140,10 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 				rep.CoverageSeeds[k]++
 			}
 		}
-		for _, e := range r.Expect {
+		for _, e := range r.expect {
 			expect[e] = true
 		}
-		for k := range r.FirstStates {
+		for k := range r.firstStates {
 			states[k] = true
 		}
 		for k, v := range r.ProgressMax {

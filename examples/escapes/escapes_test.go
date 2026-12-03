@@ -83,7 +83,7 @@ func TestPlantedRealRateLimiter(t *testing.T) {
 	o := opts(1, false)
 	o.FaultPhase = time.Second // a few queries, each waiting 500ms of real time
 	rep := dsttest.Sweep(t, o, harness(escapes.Bugs{RealRateLimiter: true}))
-	// Both sweeps first, then the checks (see dsttest.Runner).
+	// Both sweeps first, then the checks (see dsttest's "Worker processes").
 	stalled(t, strict, "select", "rate.(*Limiter)")
 	if !rep.OK() || len(rep.Escapes) == 0 || rep.Escapes[0].What != "select" {
 		var err error

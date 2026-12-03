@@ -25,16 +25,16 @@ const (
 	wantBundle      // a bundle, written to the request's directory
 )
 
-// Variant changes a run's options for one request: the faults switched
+// variant changes a run's options for one request: the faults switched
 // off (fault.Mix.Off) and, if not 0, the fault phase. What a shrinker
 // varies; a worker applies it to its own copy of the options (options
 // hold functions, so they don't travel).
-type Variant struct {
+type variant struct {
 	Off        []string
 	FaultPhase time.Duration
 }
 
-func (v Variant) apply(o Options) Options {
+func (v variant) apply(o Options) Options {
 	if len(v.Off) > 0 {
 		o.Faults = o.Faults.Off(v.Off...)
 	}
@@ -52,15 +52,16 @@ type request struct {
 	// Fingerprint is the run being bundled's: a rerun that doesn't
 	// reproduce it writes no bundle.
 	Fingerprint uint64
-	Variant     Variant
+	Variant     variant
 	Pairs       bool // record interleaving pairs (exploring)
 }
 
 type resultRecord struct {
-	R      Result // its Err, Notes and FirstProgress nil: they travel below
+	R      Result    // its Err, Notes and unexported fields nil: they travel below
+	Run    runRecord // R's unexported fields, but firstProgress
 	Error  *errRecord
 	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
-	Prog   []progressRecord   // R.FirstProgress (a map JSON can't key)
+	Prog   []progressRecord   // R.firstProgress (a map JSON can't key)
 	Checks []string           // the Always and Final checks the harness registered
 	Steps  []sched.StepRecord // wantSteps
 	Sites  map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
@@ -190,7 +191,7 @@ type noteRecord struct {
 }
 
 type progressRecord struct {
-	Level ProgressLevel
+	Level levelMark
 	Step  uint64
 }
 
@@ -208,7 +209,22 @@ func decodeRequest(body []byte) (request, error) {
 	return q, err
 }
 
+// runRecord is a Result's unexported fields, which JSON doesn't carry:
+// what exploration and the determinism check read across the pipe.
+type runRecord struct {
+	Checkpoints []uint64
+	Expect      []string
+	Forked      int
+	ForkSteps   []uint64
+	Marks       map[string]uint64
+	Pairs       map[uint64]uint64
+	States      map[uint64]uint64
+	Via         string
+}
+
 func encodeResult(rr resultRecord) []byte {
+	r := &rr.R
+	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via}
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -219,10 +235,10 @@ func encodeResult(rr resultRecord) []byte {
 		rr.Notes = append(rr.Notes, noteRecord{n.Key, b.Bytes()})
 	}
 	rr.R.Notes = nil
-	for l, step := range rr.R.FirstProgress {
+	for l, step := range rr.R.firstProgress {
 		rr.Prog = append(rr.Prog, progressRecord{l, step})
 	}
-	rr.R.FirstProgress = nil
+	rr.R.firstProgress = nil
 	b, err := json.Marshal(rr)
 	if err != nil {
 		panic("dsttest: encoding a result: " + err.Error())
@@ -236,6 +252,8 @@ func decodeResult(body []byte) (resultRecord, error) {
 		return rr, err
 	}
 	rr.R.Err = rr.Error.decode()
+	r, x := &rr.R, rr.Run
+	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {
 		var box noteBox
@@ -245,9 +263,9 @@ func decodeResult(body []byte) (resultRecord, error) {
 		rr.R.Notes = append(rr.R.Notes, Note{Key: n.Key, Value: box.V})
 	}
 	if rr.Prog != nil {
-		rr.R.FirstProgress = map[ProgressLevel]uint64{}
+		rr.R.firstProgress = map[levelMark]uint64{}
 		for _, p := range rr.Prog {
-			rr.R.FirstProgress[p.Level] = p.Step
+			rr.R.firstProgress[p.Level] = p.Step
 		}
 	}
 	return rr, nil

@@ -64,8 +64,8 @@ func TestFork(t *testing.T) {
 	if rb.Err != nil || rf.Err != nil {
 		t.Fatal(rb.Err, rf.Err)
 	}
-	if rf.Forked != 1 || rb.Forked != 0 {
-		t.Fatalf("forks applied: forked %d, base %d", rf.Forked, rb.Forked)
+	if dsttest.ForkedOf(rf) != 1 || dsttest.ForkedOf(rb) != 0 {
+		t.Fatalf("forks applied: forked %d, base %d", dsttest.ForkedOf(rf), dsttest.ForkedOf(rb))
 	}
 	if !slices.Equal(base.before, forked.before) {
 		t.Errorf("the run before the anchor changed")
@@ -88,24 +88,24 @@ func TestFork(t *testing.T) {
 	// A fork whose anchor never comes changes nothing, and is reported.
 	var never forkObs
 	rn := dsttest.RunPath(dsttest.Path{Seed: 3}.Then(dsttest.Fork{Marker: "no such marker", N: 1, Seed: 77}), forkOpts, forkWorkload(&never), nil)
-	if rn.Forked != 0 || !slices.Equal(never.after, base.after) {
-		t.Errorf("an unreached fork: applied %d, run unchanged %v", rn.Forked, slices.Equal(never.after, base.after))
+	if dsttest.ForkedOf(rn) != 0 || !slices.Equal(never.after, base.after) {
+		t.Errorf("an unreached fork: applied %d, run unchanged %v", dsttest.ForkedOf(rn), slices.Equal(never.after, base.after))
 	}
 
 	// A step anchor: the same before the step, different after.
 	var stepped forkObs
 	rs := dsttest.RunPath(dsttest.Path{Seed: 3}.Then(dsttest.Fork{Step: rb.Steps / 2, Seed: 5}), forkOpts, forkWorkload(&stepped), nil)
-	if len(rb.Checkpoints) < 2 {
-		t.Fatalf("%d steps, %d checkpoints: too short a run", rb.Steps, len(rb.Checkpoints))
+	if len(dsttest.CheckpointsOf(rb)) < 2 {
+		t.Fatalf("%d steps, %d checkpoints: too short a run", rb.Steps, len(dsttest.CheckpointsOf(rb)))
 	}
 	// (The trace hashes scheduling, not values: one goroutine's schedule
 	// is forced, so compare what was drawn.)
 	n := len(stepped.after)
-	if rs.Forked != 1 || !slices.Equal(stepped.before, base.before) || slices.Equal(stepped.after[n/2:], base.after[n/2:]) {
-		t.Errorf("a step fork: applied %d, before kept %v, end changed %v", rs.Forked,
+	if dsttest.ForkedOf(rs) != 1 || !slices.Equal(stepped.before, base.before) || slices.Equal(stepped.after[n/2:], base.after[n/2:]) {
+		t.Errorf("a step fork: applied %d, before kept %v, end changed %v", dsttest.ForkedOf(rs),
 			slices.Equal(stepped.before, base.before), !slices.Equal(stepped.after[n/2:], base.after[n/2:]))
 	}
-	if m, ok := rb.FirstMarks["round 50"]; !ok || m == 0 {
-		t.Errorf("first marks: %v", rb.FirstMarks)
+	if m, ok := dsttest.FirstMarksOf(rb)["round 50"]; !ok || m == 0 {
+		t.Errorf("first marks: %v", dsttest.FirstMarksOf(rb))
 	}
 }

@@ -63,7 +63,7 @@ func TestCorpus(t *testing.T) {
 	check := func(name string, buggy, changed, save bool, wantErr, wantLog string) {
 		t.Helper()
 		ft := &fakeT{}
-		r := NewRunner(t, opts, setup(buggy, changed))
+		r := newRunner(t, opts, setup(buggy, changed))
 		defer r.Close()
 		replayCorpus(ft, "TestX/sub", r, save)
 		got := strings.Join(ft.errs, "\n")
@@ -103,7 +103,7 @@ func TestCorpus(t *testing.T) {
 		os.WriteFile(file, without, 0o644)
 	}
 	ft = &fakeT{}
-	r := NewRunner(t, opts, setup(true, false))
+	r := newRunner(t, opts, setup(true, false))
 	defer r.Close()
 	replayCorpus(ft, "TestX/sub", r, false)
 	if got := strings.Join(ft.errs, "\n"); len(ft.errs) != len(files) || !strings.Contains(got, "drifted: the code changed since it was saved") || strings.Contains(got, "Go ") {

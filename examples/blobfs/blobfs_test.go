@@ -173,7 +173,7 @@ func TestMarksSteer(t *testing.T) {
 	o.FaultPhase, o.RecoveryPhase = 3*time.Second, 3*time.Second
 	// Every sweep and exploration first, then the checks: the seeds run in
 	// workers that run this test up to each, and a call made only when an
-	// earlier one's report says so would move the rest (see dsttest.Runner).
+	// earlier one's report says so would move the rest (see dsttest's "Worker processes").
 	type round struct {
 		first                  uint64
 		sweep, guided, keeping dsttest.Report

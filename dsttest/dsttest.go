@@ -43,6 +43,21 @@
 // (with -tags when the test binary was built with them), which reruns
 // exactly that seed with an event log.
 //
+// # Worker processes
+//
+// A sweep's seeds run in worker processes of the test binary, each of
+// which runs the test function again from the start up to the sweep it
+// serves: code before that call runs once per worker, and the Run, Sweep
+// and Explore calls before it do nothing and return empty reports. So
+// make every call first, in a fixed order, then assert on the reports;
+// keep expensive setup in the setup function, or behind a sync.Once; and
+// don't fail the test on an earlier call's empty report. Where workers
+// aren't possible (Windows, -dst.inprocess), seeds run in this process,
+// with the same results ([exec-same]). A Result's Err keeps the kit's
+// own error types (InvariantError, FinalError, ...); an error of the
+// program's own comes back as its text, so errors.Is against the
+// program's sentinel doesn't match it.
+//
 // The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first,
 // -dst.v, and the rest) are listed with go test -args -help, and in the
 // site's flags reference. The sweep flags (-dst.seeds, -dst.first,
@@ -270,7 +285,7 @@
 //     whole, in seed order and each run's in order, the same from worker
 //     processes as in the test's own; a value that can't cross processes
 //     fails its run, saying so.
-//   - [worker-same-call] A worker that reached a Runner with other options
+//   - [worker-same-call] A worker that reached a runner with other options
 //     than the test's (the test took another path in a new process) is
 //     refused: the sweep fails, saying so, rather than the worker
 //     answering for it.
@@ -304,10 +319,11 @@
 //   - [run-prints-progress] Run's summary says how many distinct states
 //     the sweep reached (Harness.State) and each progress quantity's
 //     highest value (Harness.Progress), when the setup registers them.
-//   - [via-readable] A forked run's Result.Via names the feature it was
-//     forked for in words, never with a NUL: "o:A then B", "g:NAME at
-//     level N" (and "m:", "p:", "s:" as before); FirstProgress is keyed
-//     by ProgressLevel, whose String reads the same way.
+//   - [via-readable] A forked run's record of the feature it was forked
+//     for (its via, kept for exploration and the tests) is in words,
+//     never with a NUL: "o:A then B", "g:NAME at level N" (and "m:",
+//     "p:", "s:" as before); its progress levels' String reads the same
+//     way.
 //   - [carriers-earliest] A feature's carriers are the runs that reached
 //     it earliest (a later one replaces none), so its forks get the most of
 //     the run.

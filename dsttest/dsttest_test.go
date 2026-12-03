@@ -81,7 +81,7 @@ var crashes = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss"
 // Fails if: the runner misses a log that acks before fsync, flags the
 // correct log, or a failing seed doesn't replay identically.
 func TestFindsLostWrites(t *testing.T) {
-	// Both sweeps first, then the checks (see dsttest.Runner).
+	// Both sweeps first, then the checks (see dsttest.runner).
 	correct := dsttest.Sweep(t, crashes, logSetup(true))
 	rep := dsttest.Sweep(t, crashes, logSetup(false))
 	if !correct.OK() {
@@ -632,7 +632,7 @@ func TestSkewExplores(t *testing.T) {
 		return all
 	}
 	const maxOff, maxDrift = 5 * time.Millisecond, 0.01
-	// Both sweeps first, then the checks (see dsttest.Runner).
+	// Both sweeps first, then the checks (see dsttest.runner).
 	skewed, synced := collect(dsttest.ClockOptions{MaxOffset: maxOff, MaxDrift: maxDrift}), collect(dsttest.ClockOptions{Synchronized: true})
 	var fast, slow, atBound bool
 	for _, c := range skewed {
@@ -1574,7 +1574,7 @@ func TestGrayUDP(t *testing.T) {
 		})
 		return rep, dsttest.SumNotes[int](rep, "tcp failed")
 	}
-	// Both sweeps first, then the checks (see dsttest.Runner).
+	// Both sweeps first, then the checks (see dsttest.runner).
 	rep, tcpFailed := sweep(fault.Enable(faults.Gray()...))
 	network, _ := sweep(fault.Enable(faults.Network()...))
 	if !rep.OK() {
@@ -2035,7 +2035,7 @@ func TestCorruptClass(t *testing.T) {
 			})
 		})
 	}
-	// Both sweeps first, then the checks (see dsttest.Runner).
+	// Both sweeps first, then the checks (see dsttest.runner).
 	with, without := sweep(fault.Enable("disk.corrupt")), sweep(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...))
 	kindsOf := func(rep dsttest.Report) map[string]int {
 		if len(rep.Failed) > 0 {

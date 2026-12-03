@@ -227,7 +227,7 @@ func bundleDir(test string, p Path) string {
 
 // writeBundle reruns r's path with a recorder, here, and writes its
 // bundle: its directory, or why there is none. (Run writes bundles with
-// its Runner, where its runs run: Runner.bundle.)
+// its runner, where its runs run: runner.bundle.)
 func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (string, error) {
 	dir := bundleDir(test, r.Path)
 	if dir == "" {

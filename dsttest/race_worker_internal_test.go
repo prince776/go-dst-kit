@@ -39,11 +39,11 @@ func TestWorkerRacesReported(t *testing.T) {
 	}
 	paths := []Path{{Seed: 1}, {Seed: 2}, {Seed: 3}}
 	opts := Options{Parallel: 1, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}
-	r := NewRunner(t, opts, prog(true))
-	res := r.Run(paths, Variant{})
+	r := newRunner(t, opts, prog(true))
+	res := r.Run(paths, variant{})
 	r.Close()
-	clean := NewRunner(t, opts, prog(false))
-	cres := clean.Run(paths, Variant{})
+	clean := newRunner(t, opts, prog(false))
+	cres := clean.Run(paths, variant{})
 	clean.Close()
 	for i, x := range res {
 		var re *RaceError

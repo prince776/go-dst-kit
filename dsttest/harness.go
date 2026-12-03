@@ -118,7 +118,7 @@ type exploreState struct {
 	// first reached at.
 	progress      []named[func() int64]
 	progressTop   []int
-	firstProgress map[ProgressLevel]uint64
+	firstProgress map[levelMark]uint64
 	progressMax   map[string]int64
 	features      map[string]bool // Feature's draws
 }
@@ -266,7 +266,7 @@ func (h *Harness) Settings() Settings { return h.settings }
 // and whether its configuration is committed). It runs after every
 // scheduling step, as Always does: it may read the system's state but must
 // not use the World, and it must be cheap. Each run records the step at
-// which it first reached each state (Result.FirstStates), a sweep reports
+// which it first reached each state (Result.firstStates), a sweep reports
 // how many distinct states its runs reached (Report.States: a measure of
 // how much of the state space it covers), and exploration steers toward
 // rarely reached states ("states" in ExploreBy), forking just after the
@@ -288,7 +288,7 @@ func (h *Harness) State(fn func() uint64) {
 // after every scheduling step, as State does (it may read the system's
 // state but must not use the World; keep it cheap). A run records the
 // step at which its high-water mark first reached each level
-// (Result.FirstProgress; levels are the value itself up to 8, then four
+// (Result.firstProgress; levels are the value itself up to 8, then four
 // per doubling), a sweep reports the highest value each quantity reached
 // (Report.Progress), and exploration ("progress" in ExploreBy) forks just
 // after a run sets a level, preferring progress to state novelty and both
@@ -313,7 +313,7 @@ func (h *Harness) Expect(names ...string) { h.expect = append(h.expect, names...
 // Note records an observation of this run under key, for the test to read
 // once the sweep is done: Report.Notes (every run's, in seed order),
 // NotesOf, Result.Notes. It is how a setup reports what it saw: the run
-// may run in another process (a worker: see Runner), where a variable of
+// may run in another process (a worker: see runner), where a variable of
 // the test's it writes stays, and the test, reading its own, sees nothing
 // ([notes-cross-processes]).
 //

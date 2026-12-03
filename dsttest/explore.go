@@ -36,7 +36,7 @@ var (
 //   - "progress": a level of a progress quantity's high-water mark
 //     (Harness.Progress): a run that pushed a quantity higher than before.
 //     Forks go just after the step it first reached the level.
-//   - "pairs": an interleaving pair (Result.FirstPairs): one goroutine
+//   - "pairs": an interleaving pair (Result.firstPairs): one goroutine
 //     handing off at one code site and the next resuming at another, an
 //     ordering of the program's goroutines. Forks go just after the step
 //     it first ran (a step anchor).
@@ -70,12 +70,12 @@ var (
 func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	keptOwnSeeds(t, "Explore", opts)
-	r := NewRunner(t, opts, setup)
+	r := newRunner(t, opts, setup)
 	defer r.Close()
 	return r.explore()
 }
 
-func (r *Runner) explore() Report {
+func (r *runner) explore() Report {
 	if r.skip {
 		return Report{}
 	}
@@ -184,14 +184,14 @@ func (r *Runner) explore() Report {
 			if r.Seed == 0 {
 				continue
 			}
-			r.Via = viaString(via[i])
+			r.via = viaString(via[i])
 			results, divs = append(results, r), append(divs, ds[i])
 			if r.Err != nil {
 				stop = !opts.KeepGoing
 			}
 			last := uint64(0)
-			if k := len(r.ForkSteps); k > 0 {
-				last = r.ForkSteps[k-1]
+			if k := len(r.forkSteps); k > 0 {
+				last = r.forkSteps[k-1]
 			}
 			novel := false
 			note := func(name string, at uint64, fk Fork) {
@@ -231,7 +231,7 @@ func (r *Runner) explore() Report {
 			// may cost several barren forks. One that found any other
 			// feature new refunds its own use.
 			climbed := false
-			for _, at := range r.FirstProgress {
+			for _, at := range r.firstProgress {
 				climbed = climbed || at > last
 			}
 			// A failure of a kind already found finds nothing: its root's
@@ -266,7 +266,7 @@ func (r *Runner) explore() Report {
 // Feature classes, in priority order, and their draw weights.
 var classWeight = [3]float64{4, 2, 1}
 
-// viaString is a feature's name as Result.Via shows it: the internal
+// viaString is a feature's name as a Result's via shows it: the internal
 // NUL separators become words.
 func viaString(name string) string {
 	switch {
@@ -301,37 +301,37 @@ type runFeature struct {
 // order.
 func runFeatures(r Result, by map[string]bool) []runFeature {
 	var out []runFeature
-	marks := slices.Sorted(mapsKeys(r.FirstMarks))
+	marks := slices.Sorted(mapsKeys(r.firstMarks))
 	if by["markers"] {
 		for _, m := range marks {
-			out = append(out, runFeature{"m:" + m, r.FirstMarks[m], Fork{Marker: m, N: 1}})
+			out = append(out, runFeature{"m:" + m, r.firstMarks[m], Fork{Marker: m, N: 1}})
 		}
 	}
 	if by["order"] && len(marks) > 1 {
 		// Markers in the order first reached (ties by name).
 		byStep := slices.Clone(marks)
-		slices.SortStableFunc(byStep, func(a, b string) int { return cmp.Compare(r.FirstMarks[a], r.FirstMarks[b]) })
+		slices.SortStableFunc(byStep, func(a, b string) int { return cmp.Compare(r.firstMarks[a], r.firstMarks[b]) })
 		for i := 1; i < len(byStep); i++ {
 			a, b := byStep[i-1], byStep[i]
-			out = append(out, runFeature{"o:" + a + "\x00" + b, r.FirstMarks[b], Fork{Marker: b, N: 1}})
+			out = append(out, runFeature{"o:" + a + "\x00" + b, r.firstMarks[b], Fork{Marker: b, N: 1}})
 		}
 	}
 	if by["states"] {
-		for _, k := range slices.Sorted(maps.Keys(r.FirstStates)) {
-			at := r.FirstStates[k]
+		for _, k := range slices.Sorted(maps.Keys(r.firstStates)) {
+			at := r.firstStates[k]
 			out = append(out, runFeature{"s:" + strconv.FormatUint(k, 16), at, Fork{Step: at}})
 		}
 	}
 	if by["progress"] {
-		levels := slices.SortedFunc(maps.Keys(r.FirstProgress), func(a, b ProgressLevel) int { return cmp.Compare(a.key(), b.key()) })
+		levels := slices.SortedFunc(maps.Keys(r.firstProgress), func(a, b levelMark) int { return cmp.Compare(a.key(), b.key()) })
 		for _, k := range levels {
-			at := r.FirstProgress[k]
+			at := r.firstProgress[k]
 			out = append(out, runFeature{"g:" + k.key(), at, Fork{Step: at}})
 		}
 	}
 	if by["pairs"] {
-		for _, p := range slices.Sorted(maps.Keys(r.FirstPairs)) {
-			at := r.FirstPairs[p]
+		for _, p := range slices.Sorted(maps.Keys(r.firstPairs)) {
+			at := r.firstPairs[p]
 			out = append(out, runFeature{"p:" + strconv.FormatUint(p, 16), at, Fork{Step: at}})
 		}
 	}

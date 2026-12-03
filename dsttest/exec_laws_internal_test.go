@@ -104,8 +104,8 @@ func TestExecSame(t *testing.T) {
 		paths = append(paths, Path{Seed: s})
 	}
 	ref := RunPath(Path{Seed: 4}, richOpts, rich, nil)
-	if at, ok := ref.FirstMarks["tens"]; !ok || at == 0 {
-		t.Fatalf("vacuous: seed 4 never reached the marker: %v", ref.FirstMarks)
+	if at, ok := ref.firstMarks["tens"]; !ok || at == 0 {
+		t.Fatalf("vacuous: seed 4 never reached the marker: %v", ref.firstMarks)
 	}
 	for k := range 6 {
 		p := Path{Seed: 4}.Then(Fork{Marker: "tens", N: 1, Seed: uint64(100 + k), Strike: k%2 == 0})
@@ -130,7 +130,7 @@ func TestExecSame(t *testing.T) {
 		if wantErr[i] != "" {
 			failed++
 		}
-		if want[i].Forked > 0 {
+		if want[i].forked > 0 {
 			forked++
 		}
 		if len(want[i].Features) > 0 {
@@ -140,15 +140,15 @@ func TestExecSame(t *testing.T) {
 	if failed == 0 || forked == 0 || featured == 0 {
 		t.Fatalf("vacuous: %d failing, %d forked, %d with features", failed, forked, featured)
 	}
-	// Every Runner first, then the comparisons: a worker serving a later
-	// Runner gets empty results from the earlier ones (see Runner).
+	// Every runner first, then the comparisons: a worker serving a later
+	// runner gets empty results from the earlier ones (see runner).
 	hows := []how{{"in-process 1", true, 1}, {"in-process 3", true, 3}, {"workers 1", false, 1}, {"workers 3", false, 3}}
 	gots := make([][]Result, len(hows))
 	for k, c := range hows {
 		o := richOpts
 		o.Parallel, o.inProcess = c.workers, c.in
-		r := NewRunner(t, o, rich)
-		gots[k] = r.Run(paths, Variant{})
+		r := newRunner(t, o, rich)
+		gots[k] = r.Run(paths, variant{})
 		r.Close()
 	}
 	for k, c := range hows {
@@ -279,7 +279,7 @@ func TestNotesCrossProcesses(t *testing.T) {
 	o.Seeds, o.KeepGoing = 12, true
 	in := o
 	in.inProcess = true
-	// Both sweeps first (see Runner).
+	// Both sweeps first (see runner).
 	got := map[bool]Report{false: Sweep(t, o, rich), true: Sweep(t, in, rich)}
 	bad := RunSeed(1, Options{}, func(h *Harness) {
 		h.Go(func(w *dst.World) { h.Note("f", func() {}) })
@@ -465,12 +465,12 @@ func TestWorkerRecycle(t *testing.T) {
 	for s := uint64(1); s <= 12; s++ {
 		paths = append(paths, Path{Seed: s})
 	}
-	// Every Runner first (see Runner), then the checks.
+	// Every runner first (see runner), then the checks.
 	res := make([][]Result, len(cases))
 	used := make([]map[int]wire.Usage, len(cases))
 	for i, c := range cases {
-		r := NewRunner(t, Options{Parallel: 1, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, budget: &c.b}, leaky)
-		res[i] = r.Run(paths, Variant{})
+		r := newRunner(t, Options{Parallel: 1, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, budget: &c.b}, leaky)
+		res[i] = r.Run(paths, variant{})
 		used[i] = execution.UsageOf(r.ex)
 		r.Close()
 	}
@@ -519,7 +519,7 @@ var notHere = notIn(rich)
 // Verifies: [no-seed-in-coordinator]
 // Fails if, under workers, any run of a sweep (its determinism reruns and
 // a failing seed's bundle rerun), an exploration, a corpus replay or a
-// Runner's paths runs in the test's own process: each run checks its
+// runner's paths runs in the test's own process: each run checks its
 // process isn't the test's.
 func TestNoSeedInCoordinator(t *testing.T) {
 	needWorkers(t)
@@ -531,8 +531,8 @@ func TestNoSeedInCoordinator(t *testing.T) {
 	saveFailures(ft2, t.Name(), opts, rep)
 	opts.Explore = 20
 	ex := Run(ft, opts, notHere) // the corpus saved above, then exploring
-	r := NewRunner(t, opts, notHere)
-	res := r.Run([]Path{{Seed: 1}, {Seed: 2}}, Variant{Off: []string{"link.cut"}})
+	r := newRunner(t, opts, notHere)
+	res := r.Run([]Path{{Seed: 1}, {Seed: 2}}, variant{Off: []string{"link.cut"}})
 	r.Close()
 	for _, x := range append(append(rep.Results, ex.Results...), res...) {
 		if x.Err != nil && strings.Contains(x.Err.Error(), "ran in the coordinator") {
@@ -597,7 +597,7 @@ func (f *fatalTB) Fatalf(format string, args ...any) {
 }
 
 // Verifies: [worker-same-call]
-// Fails if a worker that reached its Runner with other options than the
+// Fails if a worker that reached its runner with other options than the
 // test's (the test takes another path in a new process) answers for it,
 // rather than the sweep failing, saying so.
 func TestWorkerSameCall(t *testing.T) {

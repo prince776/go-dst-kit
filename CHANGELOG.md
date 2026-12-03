@@ -74,6 +74,16 @@ release:
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
 
+### Renamed and removed in v0.3.0
+
+From the pre-release API review: old name, then what replaces it. Most
+are mechanical; sed them in a fork.
+
+| Was | Now |
+|---|---|
+| `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
+
 ### Behaviour that changed under the same name
 
 - Seeds run in **worker processes**, so a setup function's writes to the

@@ -112,7 +112,7 @@ func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dstt
 func TestExploreFindsWhatASweepMisses(t *testing.T) {
 	o := exploreOpts
 	sweep, _ := toFirstFailure(t, o, "sweep", twoRare)
-	// Every exploration first, then the checks (see dsttest.Runner).
+	// Every exploration first, then the checks (see dsttest.runner).
 	bys := []string{"markers", ""}
 	runsBy, firstsBy := make([]int, len(bys)), make([][]dsttest.Result, len(bys))
 	for i, by := range bys {
@@ -299,7 +299,7 @@ func TestExploreSpreadsOverRoots(t *testing.T) {
 		}
 		return rep, most, noted
 	}
-	// Both explorations first, then the checks (see dsttest.Runner).
+	// Both explorations first, then the checks (see dsttest.runner).
 	capped, most, err := explore(0) // the default, 8
 	uncapped, mostUncapped, errUncapped := explore(1 << 30)
 	if err = errors.Join(err, errUncapped); err != nil {
@@ -371,8 +371,8 @@ func TestExploreByProgress(t *testing.T) {
 			t.Errorf("root %d: the sweep's highest level is %d, want 3 to 6", root, top)
 		}
 		for _, r := range sw.Results {
-			if r.Via != "" {
-				t.Errorf("a sweep's run %v has Via %q", r.Path, r.Via)
+			if dsttest.ViaOf(r) != "" {
+				t.Errorf("a sweep's run %v has Via %q", r.Path, dsttest.ViaOf(r))
 				break
 			}
 		}
@@ -397,8 +397,8 @@ func TestExploreByProgress(t *testing.T) {
 	if len(f.Path.Forks) == 0 || f.Path.Forks[len(f.Path.Forks)-1].Step == 0 {
 		t.Errorf("the failure %v isn't a fork at a step", f.Path)
 	}
-	if !strings.HasPrefix(f.Via, "g:level") {
-		t.Errorf("the failure %v was forked for %q, want a level of \"level\"", f.Path, f.Via)
+	if !strings.HasPrefix(dsttest.ViaOf(f), "g:level") {
+		t.Errorf("the failure %v was forked for %q, want a level of \"level\"", f.Path, dsttest.ViaOf(f))
 	}
 	if r := dsttest.RunPath(f.Path, fo, gates, nil); r.Err == nil {
 		t.Errorf("path %v passed on replay", f.Path)
@@ -909,21 +909,22 @@ func TestViaReadable(t *testing.T) {
 	form := regexp.MustCompile(`^(m:.+|o:.+ then .+|p:[0-9a-f]+|s:[0-9a-f]+|g:.+ at level [0-9]+)$`)
 	seen := map[byte]int{}
 	for _, r := range rep.Results {
-		if r.Via == "" {
+		if dsttest.ViaOf(r) == "" {
 			continue
 		}
-		if strings.ContainsRune(r.Via, 0) || !form.MatchString(r.Via) {
-			t.Fatalf("run %v: Via %q", r.Path, r.Via)
+		if strings.ContainsRune(dsttest.ViaOf(r), 0) || !form.MatchString(dsttest.ViaOf(r)) {
+			t.Fatalf("run %v: Via %q", r.Path, dsttest.ViaOf(r))
 		}
-		seen[r.Via[0]]++
+		seen[dsttest.ViaOf(r)[0]]++
 	}
 	if seen['o'] == 0 || seen['g'] == 0 {
 		t.Fatalf("vacuous: forks by kind %v", seen)
 	}
 	for _, r := range rep.Results {
-		for l := range r.FirstProgress {
-			if got, want := l.String(), fmt.Sprintf("%s at level %d", l.Name, l.Level); got != want || l.Name != "level" {
-				t.Fatalf("a progress level reads %q, want %q", got, want)
+		got, want, names := dsttest.ProgressLevelsOf(r)
+		for i := range got {
+			if got[i] != want[i] || names[i] != "level" {
+				t.Fatalf("a progress level reads %q, want %q", got[i], want[i])
 			}
 		}
 	}

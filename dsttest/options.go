@@ -100,7 +100,7 @@ type Options struct {
 	// ExploreBy is what guided runs steer by, a comma-separated set of
 	// "markers" (Sometimes), "order" (pairs of markers in the order runs
 	// first reached them), "pairs" (interleaving pairs: see
-	// Result.FirstPairs), "states" (abstract states: Harness.State) and
+	// Result.firstPairs), "states" (abstract states: Harness.State) and
 	// "progress" (high-water marks: Harness.Progress). Default all five
 	// (-dst.explore.by).
 	ExploreBy string
@@ -117,8 +117,8 @@ type Options struct {
 	onBreak func()
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
-	// inProcess makes a Runner run in this process (the kit's tests of
-	// other things that chain sweeps: see Runner).
+	// inProcess makes a runner run in this process (the kit's tests of
+	// other things that chain sweeps: see runner).
 	inProcess bool
 	// budget replaces the workers' budget (tests only).
 	budget *execution.Budget

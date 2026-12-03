@@ -201,7 +201,7 @@ func TestWallClockLeaseNeedsSteps(t *testing.T) {
 // The clock bugs need skew: with synchronized clocks they pass.
 func TestClockBugsNeedSkew(t *testing.T) {
 	// In a fixed order: a sweep's worker finds its sweep by the order of
-	// the test's calls (see dsttest.Runner).
+	// the test's calls (see dsttest's "Worker processes").
 	for _, c := range []struct {
 		name string
 		bugs lease.Bugs

@@ -222,7 +222,7 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 	o2 := dsttest.Options{Faults: fault.Enable("host.pause"), FaultPhase: time.Second, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1}
 	q := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Step: 30, Seed: 5}}, Drop: []int{1}}
 	// Both shrinks first, then the checks (each runs in workers that run
-	// this test up to it: see dsttest.Runner).
+	// this test up to it: see dsttest's "Worker processes").
 	s := shrink.Run(t, o, setup, p, 3)    // the original, host.power-loss off (no failure), the last fork dropped
 	s2 := shrink.Run(t, o2, always, q, 3) // the original, host.pause off, the fork dropped
 	if s.Tries != 3 {

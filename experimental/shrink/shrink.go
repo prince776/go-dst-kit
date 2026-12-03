@@ -58,6 +58,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/runhook"
 )
 
 // defaultFaultPhase is dsttest's default Options.FaultPhase, which Run
@@ -128,15 +129,15 @@ func Run(t testing.TB, opts dsttest.Options, setup func(h *dsttest.Harness), p d
 		budget = 100
 	}
 	s := Result{Path: p, Faults: opts.Faults, FaultPhase: opts.FaultPhase}
-	// The runs go through t's Runner (worker processes, see
-	// dsttest.Runner); what a try varies, the faults switched off and the
-	// fault phase, travels as a Variant.
-	runner := dsttest.NewRunner(t, opts, setup)
+	// The runs go through dsttest's runner for t (its worker processes:
+	// see dsttest's "Worker processes"); what a try varies, the faults
+	// switched off and the fault phase, travels with each run.
+	runner := runhook.New(t, opts, setup)
 	defer runner.Close()
 	var off []string // the faults switched off, as s.Faults has them off
 	run := func(p dsttest.Path, off []string, phase time.Duration) dsttest.Result {
 		s.Tries++
-		return runner.Run([]dsttest.Path{p}, dsttest.Variant{Off: off, FaultPhase: phase})[0]
+		return runner.Run([]any{p}, off, phase)[0].(dsttest.Result)
 	}
 	s.From = run(p, off, s.FaultPhase)
 	s.Shrunk = s.From

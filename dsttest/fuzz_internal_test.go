@@ -48,7 +48,7 @@ func FuzzParsePath(f *testing.F) {
 // (an answer that changes as it crosses a process).
 func FuzzDecodeResult(f *testing.F) {
 	f.Add(encodeResult(resultRecord{R: Result{Seed: 3, Steps: 9, Fingerprint: 7, Err: &EndedError{Seed: 3, How: "exit status 3", Output: "x"}, Notes: []Note{{Key: "k", Value: 4}}}}))
-	f.Add(encodeResult(resultRecord{R: Result{Seed: 1, Err: &FinalError{Name: "f"}, FirstProgress: map[ProgressLevel]uint64{{Name: "p", Level: 2}: 5}}}))
+	f.Add(encodeResult(resultRecord{R: Result{Seed: 1, Err: &FinalError{Name: "f"}, firstProgress: map[levelMark]uint64{{Name: "p", Level: 2}: 5}}}))
 	f.Add([]byte(`{"R":{"Seed":1},"Error":{"Type":"no such type","Text":"t"},"Notes":[{"Key":"k","Value":"AAAA"}],"Prog":[{}]}`))
 	f.Add([]byte(`{"R":null,"Notes":null}`))
 	f.Add([]byte(`[`))
@@ -67,7 +67,7 @@ func FuzzDecodeResult(f *testing.F) {
 		if a, b := errText(rr.R.Err), errText(again.R.Err); a != b {
 			t.Fatalf("the error changed crossing again: %q then %q\n%s", a, b, body)
 		}
-		if rr.R.Seed != again.R.Seed || rr.R.Steps != again.R.Steps || rr.R.Fingerprint != again.R.Fingerprint || len(rr.R.Notes) != len(again.R.Notes) || len(rr.R.FirstProgress) != len(again.R.FirstProgress) || len(rr.R.FirstProgress) > 0 && !reflect.DeepEqual(rr.R.FirstProgress, again.R.FirstProgress) {
+		if rr.R.Seed != again.R.Seed || rr.R.Steps != again.R.Steps || rr.R.Fingerprint != again.R.Fingerprint || len(rr.R.Notes) != len(again.R.Notes) || len(rr.R.firstProgress) != len(again.R.firstProgress) || len(rr.R.firstProgress) > 0 && !reflect.DeepEqual(rr.R.firstProgress, again.R.firstProgress) {
 			t.Fatalf("the result changed crossing again:\n was %+v\n now %+v", rr.R, again.R)
 		}
 	})

@@ -5643,6 +5643,16 @@ release:
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
 
+### Renamed and removed in v0.3.0
+
+From the pre-release API review: old name, then what replaces it. Most
+are mechanical; sed them in a fork.
+
+| Was | Now |
+|---|---|
+| `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
+
 ### Behaviour that changed under the same name
 
 - Seeds run in **worker processes**, so a setup function's writes to the
@@ -5674,6 +5684,10 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **`dst.Mutex.TryLock` is a scheduling point in a simulation**, as
+  `Lock` and `RWMutex.TryLock` already were: another goroutine may run
+  before it tries. Seeds of code that calls it run a different schedule,
+  so a failing seed found before this may replay differently.
 - **The watchdog counts CPU for a computing goroutine.** It still fails
   a run whose goroutine holds the simulation for 10s of wall time, but a
   goroutine computing (not blocked) fails only if the process used half
@@ -6213,7 +6227,8 @@ Migrating code is a mechanical substitution:
     sync.OnceFunc/OnceValue dst.OnceFunc / dst.OnceValue / dst.OnceValues
     context.WithTimeout     dst.WithTimeout(w, ctx, d) (and the Cause variants)
     context.AfterFunc       dst.AfterDone(ctx, f)
-    runtime.Gosched         w.Yield()
+    runtime.Gosched         w.Yield() in a spin on another goroutine; w.Gosched() in a loop that progresses
+    atomic.Int64, Bool, ... dst.Int64, dst.Bool, ... (each operation a scheduling point)
     math/rand/v2            w.Rand() (rand.N: dst.N(w.Rand(), n))
     math/rand (v1)          w.MathRand()
     crypto/rand.Read        w.Rand().CryptoRead (Reader: dst.CryptoReader(w), Text: dst.CryptoText(w))
@@ -7045,6 +7060,9 @@ type MathRand interface {
     the process's stream "math/rand", and Seed restarts that stream from its
     argument (deterministic either way).
 
+    The World implements it; it may gain methods (as math/rand's functions do),
+    so code outside go-dst-kit must not.
+
 type Mutex struct {
 	// Has unexported fields.
 }
@@ -7061,8 +7079,9 @@ type Mutex struct {
     code (a package-level mutex in code under test would be).
 
     Verified:
-      - [lock-is-a-scheduling-point] Another goroutine may run before Lock
-        acquires. So a lost update across two locked sections is found.
+      - [lock-is-a-scheduling-point] Another goroutine may run before Lock or
+        TryLock (of a Mutex or an RWMutex) acquires. So a lost update across two
+        locked sections is found.
       - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock (of
         a Mutex or RWMutex) and a WaitGroup's Done don't touch their primitive
         once they have released it, as sync's don't: whoever goes next (the next
@@ -7090,8 +7109,9 @@ func (m *Mutex) Lock()
     Lock is (*sync.Mutex).Lock.
 
 func (m *Mutex) TryLock() bool
-    TryLock is (*sync.Mutex).TryLock. In a simulation it records the run it was
-    taken under, as Lock does (checkShared).
+    TryLock is (*sync.Mutex).TryLock. In a simulated World it is a scheduling
+    point, as Lock is ([lock-is-a-scheduling-point]), and it records the run it
+    was taken under, as Lock does.
 
 func (m *Mutex) Unlock()
     Unlock is (*sync.Mutex).Unlock.
@@ -7294,6 +7314,9 @@ type Rand interface {
     reader and use system randomness, and before that some read an extra byte at
     random. Give simulated hosts fixed keys.
 
+    The World implements it; it may gain methods (as math/rand/v2's Rand does),
+    so code outside go-dst-kit must not.
+
 type TempMaker interface {
 	MkdirTemp(dir, pattern string) (string, error)
 	CreateTemp(dir, pattern string) (File, error)
@@ -7482,7 +7505,8 @@ func (g *WaitGroup) Done()
 
 func (g *WaitGroup) Go(w *World, fn func())
     Go is (*sync.WaitGroup).Go: it runs fn in a new goroutine of w and counts
-    it.
+    it. It takes the World, which sync's doesn't, because the goroutine must be
+    the World's (w.Go) for a simulation to run it.
 
 func (g *WaitGroup) Wait()
     Wait is (*sync.WaitGroup).Wait.
@@ -7750,6 +7774,20 @@ prints:
 (with -tags when the test binary was built with them), which reruns exactly that
 seed with an event log.
 
+# Worker processes
+
+A sweep's seeds run in worker processes of the test binary, each of which runs
+the test function again from the start up to the sweep it serves: code before
+that call runs once per worker, and the Run, Sweep and Explore calls before it
+do nothing and return empty reports. So make every call first, in a fixed order,
+then assert on the reports; keep expensive setup in the setup function, or
+behind a sync.Once; and don't fail the test on an earlier call's empty report.
+Where workers aren't possible (Windows, -dst.inprocess), seeds run in this
+process, with the same results ([exec-same]). A Result's Err keeps the kit's
+own error types (InvariantError, FinalError, ...); an error of the program's
+own comes back as its text, so errors.Is against the program's sentinel doesn't
+match it.
+
 The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first, -dst.v,
 and the rest) are listed with go test -args -help, and in the site's flags
 reference. The sweep flags (-dst.seeds, -dst.first, -dst.keepgoing) shape Run,
@@ -7959,7 +7997,7 @@ Verified:
   - [notes-cross-processes] A run's notes (Harness.Note) reach the test whole,
     in seed order and each run's in order, the same from worker processes as in
     the test's own; a value that can't cross processes fails its run, saying so.
-  - [worker-same-call] A worker that reached a Runner with other options than
+  - [worker-same-call] A worker that reached a runner with other options than
     the test's (the test took another path in a new process) is refused:
     the sweep fails, saying so, rather than the worker answering for it.
   - [worker-explains-early-end] A worker whose test ends before the Runner it
@@ -7989,10 +8027,10 @@ Verified:
   - [run-prints-progress] Run's summary says how many distinct states the
     sweep reached (Harness.State) and each progress quantity's highest value
     (Harness.Progress), when the setup registers them.
-  - [via-readable] A forked run's Result.Via names the feature it was forked
-    for in words, never with a NUL: "o:A then B", "g:NAME at level N" (and "m:",
-    "p:", "s:" as before); FirstProgress is keyed by ProgressLevel, whose String
-    reads the same way.
+  - [via-readable] A forked run's record of the feature it was forked for (its
+    via, kept for exploration and the tests) is in words, never with a NUL:
+    "o:A then B", "g:NAME at level N" (and "m:", "p:", "s:" as before);
+    its progress levels' String reads the same way.
   - [carriers-earliest] A feature's carriers are the runs that reached it
     earliest (a later one replaces none), so its forks get the most of the run.
   - [faults-numbered] Every injection of a fault (a built-in or the test's own)
@@ -8189,11 +8227,23 @@ func DefaultDisk(env sim.Env) device.Disk
     dsttest gave RootDisk's or Disk's function, for a wrapper that adds to ours.
 
 func DefaultFaults() fault.Mix
-    DefaultFaults is a new Mix of every built-in fault but host.lose (only
-    a system that replaces lost hosts can take it: see Harness.OnLoss),
-    host.mass-restart and disk.corrupt (opt-in, for systems that expect them),
-    process.kill (opt-in), link.cut-one-way (link.cut's own cuts are one way
-    in half the runs) and points.latency (for a Mix without fault points). Gray
+    DefaultFaults is a new Mix of the built-in faults most systems should
+    survive, and fault points:
+
+        host.power-loss host.pause host.slow
+        link.cut link.reset link.udp-loss link.udp-dup link.latency-spike
+        link.slow link.lossy link.heal-reset link.udp-block
+        disk.full disk.errors.* disk.stall disk.slow
+        disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered
+        service.outage
+
+    Left out, to enable by name: host.lose (only a system that replaces lost
+    hosts can take it: see Harness.OnLoss), host.mass-restart and disk.corrupt
+    (for systems that expect them), process.kill, process.terminate,
+    process.pause and host.crash (process lifecycles a test opts into),
+    link.cut-one-way (link.cut's own cuts are one way in half the runs),
+    clock.step and clock.boot-step (clocks stepped, for systems that read the
+    wall clock), and points.latency (for a Mix without fault points). Gray
     failure is in: a correct system's timeouts must outlast its slowest path,
     and slow links and disks stay slow in the recovery phase. It is a Mix,
     so a test extends it: DefaultFaults().Enable("host.lose").Off("link.slow").
@@ -8204,8 +8254,9 @@ func DefaultNetwork(env sim.Env) device.Network
     Options.Network, for a wrapper that adds to ours.
 
 func IsDeadlock(err error) bool
-    IsDeadlock reports whether err is a deadlock report: every goroutine
-    blocked, or workload goroutines stuck for good (not merely slow).
+    IsDeadlock reports whether err is a deadlock report: every goroutine blocked
+    (a DeadlockError), or workload goroutines stuck for good (a StuckError
+    naming them; "unfinished", merely slow, isn't one).
 
 func NotesOf[T any](r Report, key string) []T
     NotesOf is Report.Notes, each value a T. It panics on a value of another
@@ -8487,7 +8538,7 @@ func (h *Harness) Note(key string, value any)
     Note records an observation of this run under key, for the test to read
     once the sweep is done: Report.Notes (every run's, in seed order),
     NotesOf, Result.Notes. It is how a setup reports what it saw: the run
-    may run in another process (a worker: see Runner), where a variable of
+    may run in another process (a worker: see runner), where a variable of
     the test's it writes stays, and the test, reading its own, sees nothing
     ([notes-cross-processes]).
 
@@ -8552,7 +8603,7 @@ func (h *Harness) Progress(name string, fn func() int64)
     how long it has had no leader, or how many stress conditions hold at once).
     It runs after every scheduling step, as State does (it may read the system's
     state but must not use the World; keep it cheap). A run records the step at
-    which its high-water mark first reached each level (Result.FirstProgress;
+    which its high-water mark first reached each level (Result.firstProgress;
     levels are the value itself up to 8, then four per doubling), a sweep
     reports the highest value each quantity reached (Report.Progress), and
     exploration ("progress" in ExploreBy) forks just after a run sets a level,
@@ -8603,7 +8654,7 @@ func (h *Harness) State(fn func() uint64)
     whether its configuration is committed). It runs after every scheduling
     step, as Always does: it may read the system's state but must not use the
     World, and it must be cheap. Each run records the step at which it first
-    reached each state (Result.FirstStates), a sweep reports how many distinct
+    reached each state (Result.firstStates), a sweep reports how many distinct
     states its runs reached (Report.States: a measure of how much of the state
     space it covers), and exploration steers toward rarely reached states
     ("states" in ExploreBy), forking just after the step a run first reached
@@ -8929,7 +8980,7 @@ type Options struct {
 	// ExploreBy is what guided runs steer by, a comma-separated set of
 	// "markers" (Sometimes), "order" (pairs of markers in the order runs
 	// first reached them), "pairs" (interleaving pairs: see
-	// Result.FirstPairs), "states" (abstract states: Harness.State) and
+	// Result.firstPairs), "states" (abstract states: Harness.State) and
 	// "progress" (high-water marks: Harness.Progress). Default all five
 	// (-dst.explore.by).
 	ExploreBy string
@@ -9065,7 +9116,7 @@ func (p *Process) Dead() bool
     Dead reports whether the process is down (killed, or its host off).
 
 func (p *Process) Goroutines() []string
-    Goroutines and Waiting are Host's, for this process alone.
+    Goroutines is Host's Goroutines, for this process alone.
 
 func (p *Process) Host() *Host
     Host is the host the process runs on.
@@ -9087,25 +9138,21 @@ func (p *Process) Pause()
     Pause freezes the process alone (SIGSTOP, a GC pause); Resume thaws it.
 
 func (p *Process) Paused() bool
+    Paused reports whether the process is paused (by Pause, its host's freeze,
+    or a fault).
 
 func (p *Process) Restart()
     Restart starts a dead process again, if its host is up. On a frozen host it
     starts frozen, held by the freeze ([freeze-holds]).
 
 func (p *Process) Resume()
+    Resume thaws a process Pause paused.
 
 func (p *Process) Waiting() []string
+    Waiting is Host's Waiting, for this process alone.
 
 func (p *Process) World() *dst.World
     World is the process's World.
-
-type ProgressLevel struct {
-	Name  string
-	Level int
-}
-    ProgressLevel is one level of a progress quantity (Harness.Progress).
-
-func (p ProgressLevel) String() string
 
 type RaceError struct {
 	Seed   uint64
@@ -9157,7 +9204,7 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
       - "progress": a level of a progress quantity's high-water mark
         (Harness.Progress): a run that pushed a quantity higher than before.
         Forks go just after the step it first reached the level.
-      - "pairs": an interleaving pair (Result.FirstPairs): one goroutine handing
+      - "pairs": an interleaving pair (Result.firstPairs): one goroutine handing
         off at one code site and the next resuming at another, an ordering of
         the program's goroutines. Forks go just after the step it first ran (a
         step anchor).
@@ -9196,7 +9243,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report
     runs that one path instead (with -dst.v, printing its event log).
 
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report
-    Sweep runs the seeds of test t and returns the report (see Runner for
+    Sweep runs the seeds of test t and returns the report (see runner for
     where they run), for a test that judges the report itself: a planted bug,
     a measurement. It runs opts as written: -dst.seeds, -dst.first and
     -dst.keepgoing shape Run alone, and Sweep logs that it kept its own numbers
@@ -9220,40 +9267,20 @@ type Result struct {
 	Warnings []Warning
 	// Faults are the enabled faults, each on or off in this run, with its
 	// settings; Settings the run's other settings.
-	Faults      []FaultState
-	Settings    Settings
+	Faults   []FaultState
+	Settings Settings
+	// Fingerprint identifies the run's history: two runs with the same
+	// one took the same steps (the determinism check compares them).
 	Fingerprint uint64
-	Checkpoints []uint64
 	Steps       uint64
 	SimTime     time.Duration
-	Wall        time.Duration   // the run's wall-clock time (set by Sweep)
+	Wall        time.Duration   // the run's wall-clock time (set by the runner: Run, Sweep, Explore)
 	Features    map[string]bool // the workload features the run asked about, and whether they were on
 	Coverage    map[string]int
-	Expect      []string
-	// Path is the run's path; Forked how many of its forks the run reached
-	// (a fork whose anchor never came leaves the rest unapplied).
-	Path      Path
-	Forked    int
-	ForkSteps []uint64 // the step each reached fork was applied at
-	// FirstMarks is the step at which each Sometimes marker was first
-	// reached: where an explorer forks to go further from there.
-	FirstMarks map[string]uint64
-	// FirstPairs is the step at which each interleaving pair first ran
-	// (recorded only when exploring by pairs): a pair is the code site
-	// where one goroutine handed off and the site where the next resumed.
-	FirstPairs map[uint64]uint64
-	// FirstStates is the step at which each abstract state (Harness.State)
-	// was first reached in the run, keyed by the state's hash.
-	FirstStates map[uint64]uint64
-	// FirstProgress is the step at which each progress quantity's
-	// high-water mark (Harness.Progress) first reached each level;
-	// ProgressMax is each quantity's highest value.
-	FirstProgress map[ProgressLevel]uint64 `json:"-"`
-	// Via is, for a run Explore forked, the feature it was forked to go on
-	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
-	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
-	// for a fresh seed or a sweep's run.
-	Via         string
+	// Path is the run's path.
+	Path Path
+	// ProgressMax is each progress quantity's highest value
+	// (Harness.Progress).
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
@@ -9271,8 +9298,8 @@ type Result struct {
 	Notes []Note
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "misuse", "limit", "ended" (the run ended its process); "fail" for
-	// any other error, "" for a pass.
+	// "race", "misuse", "limit", "ended" (the run ended its process);
+	// "fail" for any other error, "" for a pass.
 	Kind string
 
 	// Has unexported fields.
@@ -9281,7 +9308,7 @@ type Result struct {
 
 func RunPath(p Path, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result
     RunPath runs one path (a seed, with forks), in this process, and returns
-    its result: as a Runner's worker would (its Err through the same encoding:
+    its result: as a runner's worker would (its Err through the same encoding:
     the kit's error types kept, the program's as text). See RunSeed.
 
 func RunSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format string, args ...any)) Result
@@ -9290,41 +9317,11 @@ func RunSeed(seed uint64, opts Options, setup func(h *Harness), logf func(format
 
     A run leaves the goroutines that didn't return parked for good,
     in the process it ran in: a test running many seeds runs them with Sweep,
-    or a Runner, whose worker processes are replaced as those pile up.
+    or a runner, whose worker processes are replaced as those pile up.
 
 func (r Result) FaultsLine() string
     FaultsLine is the report's line of the run's faults: the ones on, with their
     settings, then how many are off ("12 off").
-
-type Runner struct {
-	// Has unexported fields.
-}
-    Runner runs a test's paths: in worker processes of the test binary (re-run
-    up to the Runner's creation), or, where that isn't possible, in this
-    process. Run, Sweep, Explore and Plants are built on it; a tool that runs
-    many paths of a test (a shrinker) uses one directly.
-
-    In a worker, the test function runs again from the start: its code before
-    the call that made the Runner runs once per worker, and Runners made
-    earlier in it (and Run, Sweep and Explore calls) do nothing and return empty
-    reports. Keep expensive setup in the setup function, or behind a sync.Once,
-    and don't fail the test on an earlier call's empty report.
-
-    Results from either are the same ([exec-same]); a Result's Err keeps the
-    kit's own error types (InvariantError, FinalError, ...) but an error of
-    the program's own comes back as its text: errors.Is against the program's
-    sentinel doesn't match it.
-
-func NewRunner(t testing.TB, opts Options, setup func(h *Harness)) *Runner
-    NewRunner returns a Runner for test t's paths under opts and setup. In a
-    worker process for one of t's Runners, it serves that Runner's requests and
-    exits the process, so the test's code after it never runs there.
-
-func (r *Runner) Close()
-    Close ends the Runner's workers.
-
-func (r *Runner) Run(paths []Path, v Variant) []Result
-    Run runs paths under variant v and returns their Results, in order.
 
 type SeedRecord struct {
 	Kind   string `json:"kind"`   // "seed"
@@ -9459,15 +9456,6 @@ func (t Timeline) Quiet(from, until time.Time, hosts ...string) Intervals
 func (t Timeline) Without(what ...string) Timeline
     Without is the entries that are none of the kinds what lists: for a Quiet
     that allows for some (a check whose bound covers a slow link).
-
-type Variant struct {
-	Off        []string
-	FaultPhase time.Duration
-}
-    Variant changes a run's options for one request: the faults switched off
-    (fault.Mix.Off) and, if not 0, the fault phase. What a shrinker varies;
-    a worker applies it to its own copy of the options (options hold functions,
-    so they don't travel).
 
 type Warning struct {
 	// Kind is "blocked" (waiting outside the World: an escape) or "busy"
@@ -10683,7 +10671,7 @@ runner doesn't give everyone ([no-special-access]). Their names are the dotted
 families a test enables (fault.Enable):
 
     host.power-loss host.pause host.lose host.mass-restart host.slow
-    process.kill process.terminate                            (process.terminate: not in dsttest.DefaultFaults())
+    process.kill process.terminate process.pause
     host.crash (process.kill or host.power-loss, mixed per run: one schedule)
     link.cut (a share of them one way) link.cut-one-way
     link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
@@ -10693,8 +10681,10 @@ families a test enables (fault.Enable):
     disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
     disk.dirs-unordered disk.slow                             (properties)
     service.outage
-    clock.step clock.boot-step                                (not in dsttest.DefaultFaults())
+    clock.step clock.boot-step
     points.latency                                            (fault points' latency alone)
+
+dsttest.DefaultFaults() enables most of them; its doc lists those it leaves out.
 
 A device honours the per-call and property faults it asks about (env.Happens,
 env.Has): simdisk the disk ones, simnet the link ones. A test's own disk may ask
@@ -10749,33 +10739,50 @@ func DiskCorrupt() fault.Fault
     a crashed host's disk too, before its recovery reads it).
 
 func DiskDirsUnordered() *fault.PropertyFault
-    Properties a disk asks about, once per disk. directory changes survive per
-    name, not as one journal
+    DiskDirsUnordered makes a disk's directory changes survive a crash per name,
+    not as one journal.
 
 func DiskErrorsClose() *fault.CallFault
+    DiskErrorsClose fails a Close with EIO; the file is closed anyway,
+    as close(2) releases the descriptor whatever it returns.
+
 func DiskErrorsDirFsync() *fault.CallFault
+    DiskErrorsDirFsync fails a directory Sync with pending changes with EIO,
+    making none of them durable (they stay pending).
+
 func DiskErrorsFsync() *fault.CallFault
+    DiskErrorsFsync fails a file Sync with unsynced writes with EIO;
+    those writes never become durable, and the next Sync succeeds (Linux's
+    writeback-error semantics).
+
 func DiskErrorsMeta() *fault.CallFault
-    create, mkdir, link, rename, remove, stat, readdir: EIO
+    DiskErrorsMeta fails a create, mkdir, link, rename, remove, stat or readdir
+    with EIO, doing nothing.
 
 func DiskErrorsNoSpace() *fault.CallFault
-    create, mkdir, link: ENOSPC with bytes free
+    DiskErrorsNoSpace fails a create, mkdir or link with ENOSPC while bytes are
+    free (a full inode table).
 
 func DiskErrorsRead() *fault.CallFault
+    DiskErrorsRead fails a read with EIO, reading nothing.
+
 func DiskErrorsWrite() *fault.CallFault
+    DiskErrorsWrite fails a write with EIO, writing nothing.
+
 func DiskFull() *fault.ScheduledFault
     DiskFull fills a disk: it holds no more than it does now until the faults
     stop.
 
 func DiskHoles() *fault.CallFault
-    a file written back out of order, per crash and file
+    DiskHoles writes a file's unsynced pages back out of order at a crash,
+    leaving holes, once per crash and file.
 
 func DiskPowerLossInIO() *fault.CallFault
-    Per-call faults a disk asks about. the runner restarts the host
-    (Settings.SelfCrashRestart)
+    DiskPowerLossInIO loses power inside a disk I/O call; the runner restarts
+    the host (Settings.SelfCrashRestart).
 
 func DiskSlow() *fault.PropertyFault
-    fsync this many times slower
+    DiskSlow makes a disk's fsyncs 10 to 100 times slower.
 
 func DiskStall() fault.Fault
     DiskStall makes some disks stop answering now and then, each on its own
@@ -10784,7 +10791,8 @@ func DiskStall() fault.Fault
     100ms); a stall ends by the end of the phase.
 
 func DiskTorn() *fault.CallFault
-    the first lost write survives in part, per crash and file
+    DiskTorn makes the first write a crash loses survive in part (a torn write),
+    per crash and file.
 
 func Gray() []string
     Gray is gray failure: slow or flaky rather than down. In a third of runs
@@ -10840,30 +10848,32 @@ func LinkCutOneWay() *fault.ScheduledFault
     in dsttest.DefaultFaults(): LinkCut's one-way cuts are).
 
 func LinkHealReset() *fault.CallFault
-    a connection across a partition reset at its heal
+    LinkHealReset resets, when a partition heals, a connection that was across
+    it.
 
 func LinkLatencySpike() *fault.PropertyFault
-    the network's mean latency x20
+    LinkLatencySpike multiplies the network's mean latency by 20, for the whole
+    run.
 
 func LinkLossy() *fault.PropertyFault
-    segment loss
+    LinkLossy loses a share of a link's segments and datagrams: TCP retransmits,
+    so a loss delays the stream; a datagram is gone.
 
 func LinkReset() *fault.CallFault
-    Per-call faults a network asks about. a connection reset, per segment
-    written
+    LinkReset resets a connection, per segment written (an RST mid-stream).
 
 func LinkSlow() *fault.PropertyFault
-    Properties a network asks about, per link ("a>b") or once (""). added
-    latency
+    LinkSlow adds latency to a link.
 
 func LinkUDPBlock() *fault.PropertyFault
-    every datagram dropped, TCP flows
+    LinkUDPBlock drops every datagram on a link while TCP still flows (a
+    firewall rule).
 
 func LinkUDPDup() *fault.CallFault
-    a datagram delivered twice
+    LinkUDPDup delivers a datagram twice.
 
 func LinkUDPLoss() *fault.CallFault
-    a datagram lost
+    LinkUDPLoss loses a datagram.
 
 func Network() []string
     Network is the network's own faults: connection resets, datagrams lost and
@@ -11069,7 +11079,7 @@ Package dsthttp runs net/http code in a World: your http.Handlers and
 http.Client calls stay unchanged; only how the server is started and which
 transport the client uses come from here.
 
-    go dsthttp.Serve(w, ln, mux)                          // instead of http.Serve(ln, mux)
+    w.Go(func() { dsthttp.Serve(w, ln, mux) })              // instead of go http.Serve(ln, mux)
     client := &http.Client{Transport: dsthttp.Transport(w)} // instead of http.DefaultClient
 
 In the real World these are http.Serve and http.DefaultTransport (with
@@ -11123,7 +11133,8 @@ func ListenAndServe(w *dst.World, addr string, h http.Handler) error
     real World with the operating system's network).
 
 func Serve(w *dst.World, ln net.Listener, h http.Handler) error
-    Serve accepts connections on ln and serves each with h, until ln fails.
+    Serve accepts connections on ln and serves each with h, until ln fails. It
+    blocks: start it with w.Go, not a go statement, so the simulation runs it.
 
 func Transport(w *dst.World) http.RoundTripper
     Transport is the http.RoundTripper for w.
@@ -11439,10 +11450,10 @@ type LifecycleCheck struct {
 	Setup func(h *dsttest.Harness) func(w *dst.World)
 }
     A LifecycleCheck holds a simulated network to what the runner tells
-    it (device.Network): partitions and their heal, a host's power loss,
-    a process's death. Fn runs in the fault phase of a run with hosts it adds
-    itself, from a workload goroutine of the test's host ("test", which never
-    crashes); it fails by panicking with a Failure.
+    it (device.Network): partitions and their heal, a host's power loss, a
+    process's death. Setup adds the hosts it needs and returns the check, which
+    runs in the fault phase of the run, from a workload goroutine of the test's
+    host ("test", which never crashes); it fails by panicking with a Failure.
 ```
 
 ## package github.com/prince776/go-dst-kit/device/simdisk
@@ -11721,8 +11732,9 @@ func (f *FS) Corrupt() (c Corruption, ok bool)
     ok is false if no file has two bytes of data. OnCorrupt, if set, is told.
 
 func (f *FS) Crash()
-    Crash is a power loss: every handle is stale, every lock free, and what
-    wasn't durable may be lost.
+    Crash is a power loss: it empties the page cache, keeping a seeded, legal
+    subset of the pending operations; every handle is stale, every lock free,
+    and what wasn't durable may be lost.
 
 func (f *FS) CreateTemp(dir, pattern string) (dst.File, error)
     CreateTemp is os.CreateTemp (dst.TempMaker).
@@ -11773,13 +11785,10 @@ func (f *FS) PrepareMount(dir string)
     PrepareMount creates dir and its parents, durably (device.Mounter).
 
 func (f *FS) ProcessGone(p string)
-    Crash empties the page cache: a seeded, legal subset of the pending
-    operations survives, and every open handle goes stale. After a kill (the
-    process died, the host didn't) the page cache survives: handles go stale,
-    and everything written stays visible and stays pending, so a later power
-    loss may still lose it. ProcessGone releases what process p held, as the
-    kernel does when a process dies: its handles are stale, its locks free.
-    The page cache survives, unsynced writes included.
+    ProcessGone releases what process p held, as the kernel does when a process
+    dies (a kill: the host stays up): its handles are stale, its locks free.
+    The page cache survives: everything written stays visible and stays pending,
+    unsynced writes included, so a later power loss (Crash) may still lose it.
 
 func (f *FS) ReadDir(name string) ([]fs.DirEntry, error)
     ReadDir is os.ReadDir: entries sorted by name.
@@ -12022,10 +12031,11 @@ Verified:
     Other names keep host:port names.
 
 UDP (udp.go) is datagrams: whole or not at all, each after its own latency,
-lost or duplicated at Options' rates; partitions, crashed hosts and unbound
-ports drop them. Unlike a real kernel, a datagram to an unbound port draws no
-ICMP error, and addresses are host:port names, not *net.UDPAddr, unless the host
-is named by an IP. Its laws are verified through simworld.
+lost or duplicated at the rates the link.udp-loss and link.udp-dup faults draw;
+partitions, crashed hosts and unbound ports drop them. Unlike a real kernel,
+a datagram to an unbound port draws no ICMP error, and addresses are host:port
+names, not *net.UDPAddr, unless the host is named by an IP. Its laws are
+verified by running simnet in whole simulations (its tests and devicetest's).
 
 Depends on: dst, device
 
@@ -12106,7 +12116,7 @@ func (n *Network) Partitioned() bool
 func (n *Network) ProcessGone(p string)
     ProcessGone closes the sockets of process p (a kill), as the kernel closes
     them: what it wrote is still sent, then a FIN; data arriving later is
-    answered with a reset (see deliver); its ports are free.
+    answered with a reset; its ports are free.
 
 func (n *Network) StopFaults()
     StopFaults turns off random connection resets (the runner's recovery phase).

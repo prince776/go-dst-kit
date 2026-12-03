@@ -113,7 +113,7 @@ func newEntry(r Result) corpusEntry {
 	if r.Err != nil {
 		e.Kept = "failed: " + strings.SplitN(r.Err.Error(), "\n", 2)[0]
 	}
-	for _, c := range r.Checkpoints {
+	for _, c := range r.checkpoints {
 		e.Checkpoints = append(e.Checkpoints, fmt.Sprintf("%016x", c))
 	}
 	return e
@@ -143,7 +143,7 @@ func upgraded(e corpusEntry) string {
 // diverged is the first checkpoint step where r's run left the entry's,
 // or "" if the checkpoints don't say.
 func diverged(e corpusEntry, r Result, every uint64) string {
-	for i, c := range r.Checkpoints {
+	for i, c := range r.checkpoints {
 		if i >= len(e.Checkpoints) || fmt.Sprintf("%016x", c) != e.Checkpoints[i] {
 			if i == 0 {
 				return "before step " + fmt.Sprint(every)
@@ -157,7 +157,7 @@ func diverged(e corpusEntry, r Result, every uint64) string {
 // replayCorpus replays test's saved entries: a failing one fails the test
 // (exact, or drifted if the code changed since), a drifted one that passes
 // is logged. With save, drifted entries get the current trace.
-func replayCorpus(t logger, test string, run *Runner, save bool) {
+func replayCorpus(t logger, test string, run *runner, save bool) {
 	t.Helper()
 	dir := corpusDir(run.opts, test)
 	entries, err := loadCorpus(dir)
@@ -176,7 +176,7 @@ func replayCorpus(t logger, test string, run *Runner, save bool) {
 		}
 		files, paths = append(files, file), append(paths, p)
 	}
-	results := run.Run(paths, Variant{})
+	results := run.Run(paths, variant{})
 	for k, file := range files {
 		e, p, r := entries[file], paths[k], results[k]
 		exact := fmt.Sprintf("%016x", r.Fingerprint) == e.Trace
