@@ -133,7 +133,7 @@ type Result struct {
 	Checkpoints []uint64
 	Steps       uint64
 	SimTime     time.Duration
-	Wall        time.Duration   // the run's wall-clock time (set by Sweep)
+	Wall        time.Duration   // the run's wall-clock time (set by the Runner: Run, Sweep, Explore)
 	Features    map[string]bool // the workload features the run asked about, and whether they were on
 	Coverage    map[string]int
 	Expect      []string
@@ -178,8 +178,8 @@ type Result struct {
 	Notes []Note
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "misuse", "limit", "ended" (the run ended its process); "fail" for
-	// any other error, "" for a pass.
+	// "race", "misuse", "limit", "ended" (the run ended its process);
+	// "fail" for any other error, "" for a pass.
 	Kind    string
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
@@ -615,7 +615,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 }
 
 // IsDeadlock reports whether err is a deadlock report: every goroutine
-// blocked, or workload goroutines stuck for good (not merely slow).
+// blocked (a DeadlockError), or workload goroutines stuck for good (a
+// StuckError naming them; "unfinished", merely slow, isn't one).
 func IsDeadlock(err error) bool {
 	var d *DeadlockError
 	var s *StuckError

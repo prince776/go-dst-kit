@@ -22,7 +22,8 @@
 //	sync.OnceFunc/OnceValue dst.OnceFunc / dst.OnceValue / dst.OnceValues
 //	context.WithTimeout     dst.WithTimeout(w, ctx, d) (and the Cause variants)
 //	context.AfterFunc       dst.AfterDone(ctx, f)
-//	runtime.Gosched         w.Yield()
+//	runtime.Gosched         w.Yield() in a spin on another goroutine; w.Gosched() in a loop that progresses
+//	atomic.Int64, Bool, ... dst.Int64, dst.Bool, ... (each operation a scheduling point)
 //	math/rand/v2            w.Rand() (rand.N: dst.N(w.Rand(), n))
 //	math/rand (v1)          w.MathRand()
 //	crypto/rand.Read        w.Rand().CryptoRead (Reader: dst.CryptoReader(w), Text: dst.CryptoText(w))

@@ -489,7 +489,7 @@ var (
 	flagPath      = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
 	flagSeeds     = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
 	flagFirst     = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
-	flagVerbose   = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
+	flagVerbose   = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
 	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS)")
 	flagStrict    = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep      = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")

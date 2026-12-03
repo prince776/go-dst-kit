@@ -15,6 +15,9 @@ import (
 // whatever reader you pass: since Go 1.26 most crypto functions ignore the
 // reader and use system randomness, and before that some read an extra
 // byte at random. Give simulated hosts fixed keys.
+//
+// The World implements it; it may gain methods (as math/rand/v2's Rand
+// does), so code outside go-dst-kit must not.
 type Rand interface {
 	// math/rand/v2's top-level functions, by the same names.
 	Int() int

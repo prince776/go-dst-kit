@@ -66,8 +66,10 @@ type Manifest struct {
 // Failure is what failed.
 type Failure struct {
 	Error string `json:"error"`
-	// Kind is the check's kind: "always", "final", "fail" (Fail, Failf),
-	// "deadlock", "stuck", "escape", "panic", "unfinished", "other".
+	// Kind is the failure's kind: "always", "final" (a check: Check names
+	// it), "stuck", "unfinished", "deadlock", "escape", "panic", "race",
+	// "ended" (the process ended), "misuse", "limit", or "fail" (Fail,
+	// Failf, and any other error).
 	Kind  string `json:"kind"`
 	Check string `json:"check,omitempty"` // the check's name (Always, Final)
 	Site  string `json:"site,omitempty"`  // the check's file:line (Always, Final)

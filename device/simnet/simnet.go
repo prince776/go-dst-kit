@@ -125,11 +125,12 @@
 //     names.
 //
 // UDP (udp.go) is datagrams: whole or not at all, each after its own
-// latency, lost or duplicated at Options' rates; partitions, crashed
-// hosts and unbound ports drop them. Unlike a real kernel, a datagram to
-// an unbound port draws no ICMP error, and addresses are host:port names,
-// not *net.UDPAddr, unless the host is named by an IP. Its laws are
-// verified through simworld.
+// latency, lost or duplicated at the rates the link.udp-loss and
+// link.udp-dup faults draw; partitions, crashed hosts and unbound ports
+// drop them. Unlike a real kernel, a datagram to an unbound port draws no
+// ICMP error, and addresses are host:port names, not *net.UDPAddr, unless
+// the host is named by an IP. Its laws are verified by running simnet in
+// whole simulations (its tests and devicetest's).
 //
 // Depends on: dst, device
 package simnet
@@ -301,7 +302,7 @@ func (n *Network) Attach(m sim.Host) dst.Net {
 
 // ProcessGone closes the sockets of process p (a kill), as the kernel
 // closes them: what it wrote is still sent, then a FIN; data arriving
-// later is answered with a reset (see deliver); its ports are free.
+// later is answered with a reset; its ports are free.
 func (n *Network) ProcessGone(p string) {
 	if n.deaths == nil {
 		n.deaths = map[string]int{}

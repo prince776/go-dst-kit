@@ -442,7 +442,8 @@ func (g *WaitGroup) simSched() *sched.Scheduler {
 func (g *WaitGroup) Done() { g.Add(-1) }
 
 // Go is (*sync.WaitGroup).Go: it runs fn in a new goroutine of w and
-// counts it.
+// counts it. It takes the World, which sync's doesn't, because the
+// goroutine must be the World's (w.Go) for a simulation to run it.
 func (g *WaitGroup) Go(w *World, fn func()) {
 	if w.s == nil {
 		g.wg.Go(fn)

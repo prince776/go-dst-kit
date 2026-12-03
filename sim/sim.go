@@ -149,7 +149,9 @@ type Span struct {
 	Open     bool
 }
 
-// Host is one host as a fabric sees it (device.Network's Attach).
+// Host is one host as a fabric sees it (device.Network's Attach). The
+// runner implements it; it may gain methods, so code outside go-dst-kit
+// must not.
 type Host interface {
 	Name() string
 	// World runs on the host's clock: a deadline its processes set

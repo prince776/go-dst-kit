@@ -1448,14 +1448,11 @@ func plural(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-// Crash empties the page cache: a seeded, legal subset of the pending
-// operations survives, and every open handle goes stale. After a kill
-// (the process died, the host didn't) the page cache survives: handles go
-// stale, and everything written stays visible and stays pending, so a
-// later power loss may still lose it.
 // ProcessGone releases what process p held, as the kernel does when a
-// process dies: its handles are stale, its locks free. The page cache
-// survives, unsynced writes included.
+// process dies (a kill: the host stays up): its handles are stale, its
+// locks free. The page cache survives: everything written stays visible
+// and stays pending, unsynced writes included, so a later power loss
+// (Crash) may still lose it.
 func (f *FS) ProcessGone(p string) {
 	for h := range f.open {
 		if h.owner == p {
@@ -1471,8 +1468,9 @@ func (f *FS) ProcessGone(p string) {
 	f.env.Logf("disk %s kept its page cache (%s died): %d unsynced operations still pending", f.name, p, len(f.pending))
 }
 
-// Crash is a power loss: every handle is stale, every lock free, and what
-// wasn't durable may be lost.
+// Crash is a power loss: it empties the page cache, keeping a seeded,
+// legal subset of the pending operations; every handle is stale, every
+// lock free, and what wasn't durable may be lost.
 func (f *FS) Crash() {
 	f.gen++
 	f.open = nil

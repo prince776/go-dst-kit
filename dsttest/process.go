@@ -130,12 +130,19 @@ func (p *Process) Pause() {
 		p.h.sim.S.Pause(p.p.M)
 	}
 }
-func (p *Process) Resume()      { p.h.sim.S.Resume(p.p.M) }
+
+// Resume thaws a process Pause paused.
+func (p *Process) Resume() { p.h.sim.S.Resume(p.p.M) }
+
+// Paused reports whether the process is paused (by Pause, its host's
+// freeze, or a fault).
 func (p *Process) Paused() bool { return p.h.sim.S.Reads() && p.p.M.Paused() }
 
-// Goroutines and Waiting are Host's, for this process alone.
+// Goroutines is Host's Goroutines, for this process alone.
 func (p *Process) Goroutines() []string { return p.p.M.Live() }
-func (p *Process) Waiting() []string    { return p.p.M.Waiting() }
+
+// Waiting is Host's Waiting, for this process alone.
+func (p *Process) Waiting() []string { return p.p.M.Waiting() }
 
 // terminating reports whether the process has been sent SIGTERM and
 // hasn't exited yet (it goes down at its exit or grace: MaxDown counts it).

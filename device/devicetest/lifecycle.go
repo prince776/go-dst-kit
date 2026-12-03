@@ -18,9 +18,10 @@ import (
 
 // A LifecycleCheck holds a simulated network to what the runner tells it
 // (device.Network): partitions and their heal, a host's power loss, a
-// process's death. Fn runs in the fault phase of a run with hosts it
-// adds itself, from a workload goroutine of the test's host ("test",
-// which never crashes); it fails by panicking with a Failure.
+// process's death. Setup adds the hosts it needs and returns the check,
+// which runs in the fault phase of the run, from a workload goroutine of
+// the test's host ("test", which never crashes); it fails by panicking
+// with a Failure.
 type LifecycleCheck struct {
 	Name  string
 	Setup func(h *dsttest.Harness) func(w *dst.World)

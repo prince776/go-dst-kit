@@ -14,6 +14,9 @@ import (
 // randseednop) mean what they always have. In a simulated World they draw
 // from the process's stream "math/rand", and Seed restarts that stream
 // from its argument (deterministic either way).
+//
+// The World implements it; it may gain methods (as math/rand's functions
+// do), so code outside go-dst-kit must not.
 type MathRand interface {
 	Int() int
 	Intn(n int) int
