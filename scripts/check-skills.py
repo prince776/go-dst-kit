@@ -47,7 +47,9 @@ for f in (root / "cmd/dst").glob("*.go"):
 
 def help_flags(cmd):
     with tempfile.TemporaryDirectory() as d:
-        b = sh(["go", "build", "-o", d + "/x", "./cmd/" + cmd], cwd=root / "dstlint")
+        # dstlint's Go floor is above the core's: let go pick its toolchain.
+        env = dict(os.environ, GOTOOLCHAIN="auto")
+        b = subprocess.run(["go", "build", "-o", d + "/x", "./cmd/" + cmd], cwd=root / "dstlint", capture_output=True, text=True, env=env)
         if b.returncode:
             bad.append(f"building {cmd}: {b.stderr.strip()}")
             return set()

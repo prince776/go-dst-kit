@@ -39,7 +39,7 @@ From v1.0.0, each package promises this:
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `current`, `ctx-watcher`, `real-clock`, `shared-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `mutable-global`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `experimental/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
@@ -145,6 +145,11 @@ parked accumulate until it ends.
 The current and the previous stable Go release, with Go 1.25 as the
 floor: CI tests 1.25.x and the latest stable. When a Go release ends a
 version's support, the next minor release of the kit may raise the floor.
+
+`dstlint` and `dstmigrate` (module `.../dstlint`) need Go 1.26 or later:
+they read the go command's export data through x/tools, whose versions
+that read Go 1.27's need Go 1.26 to build. CI tests them on 1.26.x and
+the latest stable. They lint and migrate code whose go.mod says 1.25.
 
 The kit reads goroutine identity from the runtime's internals (the g
 pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both

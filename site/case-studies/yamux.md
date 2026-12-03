@@ -16,7 +16,7 @@ adopted it from these docs alone, on a local branch.
 ## 2. Migrate
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -tests \
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -tests \
   -test-world 'realworld.Default()' \
   -world-field 'Config.World' \
   -world 'Session=$.world,Stream=$.session.world' .

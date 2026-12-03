@@ -88,6 +88,11 @@ The current and previous stable Go releases, with a floor of Go 1.25.
 CI tests 1.25.x and the latest stable. When Go drops a version, the kit's
 next minor release may raise the floor.
 
+`dstlint` and `dstmigrate` need Go 1.26 or later: the x/tools versions
+that read Go 1.27's export data need Go 1.26 to build. CI tests them on
+1.26.x and the latest stable. They lint and migrate code whose go.mod
+says 1.25.
+
 Goroutine identity comes from the runtime's internals (the g pointer by
 assembly on amd64 and arm64, `runtime.Stack` elsewhere). CI tests both
 paths on every supported release, so a breaking Go release is caught

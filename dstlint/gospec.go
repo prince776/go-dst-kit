@@ -30,13 +30,6 @@ const (
 		"in the one test process (a panic on the second boot, or processes mixing their state); register once in init, or keep a registry per instance"
 )
 
-// processFuncs are os's process identity and environment: one per test
-// process, shared by every simulated host.
-var processFuncs = map[string]string{
-	"Getpid": "w.Getpid()", "Getppid": "w.Getppid()", "Hostname": "w.Hostname()", "ExpandEnv": "w.ExpandEnv", "Getenv": "w.Getenv", "LookupEnv": "w.LookupEnv",
-	"Setenv": "w.Setenv", "Unsetenv": "w.Unsetenv", "Environ": "w.Environ()", "Clearenv": "w.Clearenv()",
-}
-
 // registries are functions (and variables) that register in a
 // process-global registry: fine in init, not in code a process runs at
 // every boot.
@@ -155,8 +148,6 @@ func runtimeUse(pass *analysis.Pass, id *ast.Ident, registering bool, report fun
 	case path == "runtime" && (name == "SetFinalizer" || name == "AddCleanup"), path == "weak" && name == "Make":
 		report(ruleGCTiming)(at, "%s depends on when the collector runs, which other parallel seeds' allocations move: what it does happens "+
 			"at a moment no seed decides, outside the World; close or release explicitly (docs/migrating.md)", qualified(obj.Pkg().Name(), recv, name))
-	case path == "os" && recv == "" && processFuncs[name] != "":
-		report(ruleProcess)(at, "os.%s is the test process's, shared by every simulated host and seed; use the World's: %s", name, processFuncs[name])
 	case registering && recv == "" && (registries[path][name] || path == promauto && strings.HasPrefix(name, "New")):
 		report(ruleProcess)(at, "%s %s", qualified(obj.Pkg().Name(), recv, name), registryAdvice)
 	case path == "sync" && recv == "Map" && name == "Range",

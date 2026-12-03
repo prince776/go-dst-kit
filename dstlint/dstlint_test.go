@@ -11,12 +11,14 @@ import (
 )
 
 // Verifies: [flags-escapes], [respects-opt-in], [respects-ok], [flags-current]
-// Fails if: an escape in an opted-in package goes unreported, a package
-// without //dst:simulated is reported for anything but dst.Current, a use
+// Fails if: an escape in an opted-in package, or in one that imports dst
+// without a marker, goes unreported; a package out of scope (marked
+// //dst:real, or importing dst only in its tests) is reported for
+// anything but dst.Current; a use
 // of dst.Current goes unreported in either kind of package, or //dst:ok
 // doesn't suppress.
 func TestAnalyzer(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "sim", "plain")
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "sim", "plain", "implicit", "testonly")
 }
 
 // Verifies: [flags-unset-world], [respects-ok]
@@ -204,4 +206,13 @@ func TestCgoImport(t *testing.T) {
 // a stop with no run after it.
 func TestSetupState(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "setupstate")
+}
+
+// Verifies: [flags-atomic], [flags-step-result]
+// Fails if: a sync/atomic function or type goes unreported in a
+// simulated package, dst's typed atomic is reported, an excused line is
+// reported; or dst.Step's result thrown away (a statement, _ =, defer)
+// goes unreported, or a checked or kept one is reported.
+func TestAtomicAndStepResult(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "atomics", "stepresult")
 }

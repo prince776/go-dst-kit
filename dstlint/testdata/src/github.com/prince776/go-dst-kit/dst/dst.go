@@ -51,3 +51,10 @@ type Ticker struct{ C Chan[int] }
 type Rand interface{ IntN(n int) int }
 
 func (w *World) Rand() Rand { return nil }
+
+// Step is a stop point inside a Call's operation.
+func Step(w *World, name string) error { return nil }
+
+type Int64 struct{ v int64 }
+
+func (x *Int64) Add(d int64) int64 { return 0 }

@@ -20,8 +20,12 @@ green. Page names below are the site's (`llms-full.txt` holds them all);
    trust it blind. In production pass `realworld.New(realworld.Options{})`,
    an exact passthrough to std.
 3. **Lint.** Run `dstlint ./...` (`-json` for a machine-readable report)
-   until it's clean. Each finding is an escape the simulation can't see.
-   Site page `guides/escapes` says how each kind is caught.
+   until it's clean. It checks every package whose code imports dst;
+   `dstlint -scope ./...` says which it checked and why. Each finding is
+   an escape the simulation can't see: fix it, or excuse a deliberate
+   line with `//dst:ok rule: why` (`//dst:real` for a package that only
+   wires up the real World). Site page `guides/escapes` says how each
+   kind is caught.
 4. **Write the test.** Skill `write-sim-test`: servers on hosts, clients in
    the workload, checks named for what they guarantee.
 5. **Prove the checks.** Plant one bug per check behind `dstbugs` (skill

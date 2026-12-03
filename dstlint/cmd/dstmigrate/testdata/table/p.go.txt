@@ -1,0 +1,129 @@
+// Package table uses what the substitution table says dstmigrate
+// rewrites and the table's own tests didn't find elsewhere; and every case
+// of sync/atomic, rewritten and kept.
+package table
+
+import (
+	"context"
+	"io"
+	"io/ioutil"
+	mrand "math/rand"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type T struct {
+	mu     sync.RWMutex
+	tick   *time.Ticker
+	pw     *io.PipeWriter
+	hits   int64        // every use atomic: becomes dst.Int64
+	n32    int32        // too
+	mixed  int64        // read plainly below: stays, reported
+	a, b   uint32       // b is read plainly: both stay, reported
+	ready  atomic.Bool  // dst.Bool
+	cur    atomic.Value // dst.Value
+	handed atomic.Int64 // handed to a func value of this package: dst.Int64 there too
+	u32    uint32
+	u64    uint64
+	up     uintptr
+	ti32   atomic.Int32
+	tu32   atomic.Uint32
+	tu64   atomic.Uint64
+	tup    atomic.Uintptr
+	tp     atomic.Pointer[int]
+}
+
+var Exported int64   // exported: stays, reported
+var started int64 = 1 // has a value: stays, reported
+
+func (t *T) Use(ctx context.Context, sink func(*atomic.Int64)) {
+	ctx2, cancel := context.WithDeadline(ctx, time.Now().Add(time.Second))
+	defer cancel()
+	ctx3, cancel3 := context.WithDeadlineCause(ctx2, time.Now(), nil)
+	defer cancel3()
+	_ = ctx3
+	_, _ = ioutil.ReadFile("f")
+	_ = mrand.ExpFloat64() + mrand.Float64() + float64(mrand.Float32()) + float64(mrand.Int31()) + float64(mrand.Int31n(3)) + float64(mrand.Uint32())
+	mrand.Seed(1)
+	_ = mrand.Perm(3)
+	mrand.Shuffle(2, func(i, j int) {})
+	_ = rand.ExpFloat64() + rand.Float64() + float64(rand.Float32()) + float64(rand.Int32()) + float64(rand.Int32N(3)) + float64(rand.Int64())
+	_ = rand.Int64N(3) + int64(rand.IntN(3)) + int64(rand.Uint32()) + int64(rand.Uint32N(3)) + int64(rand.UintN(3))
+	_ = rand.Perm(3)
+	rand.Shuffle(2, func(i, j int) {})
+	_, _ = net.ListenPacket("udp", ":0")
+	_, _ = http.Head("http://x")
+	_, _ = http.Post("http://x", "", nil)
+	_, _ = http.PostForm("http://x", nil)
+	_ = http.ListenAndServe(":0", nil)
+	_ = http.DefaultTransport
+	f := sync.OnceFunc(func() {})
+	g := sync.OnceValues(func() (int, error) { return 0, nil })
+	f()
+	_, _ = g()
+	time.AfterFunc(time.Second, func() {})
+	_ = time.NewTimer(time.Second)
+	t.tick = time.NewTicker(time.Second)
+	_ = time.Until(time.Now())
+	t.mu.RLock()
+	t.mu.RUnlock()
+
+	atomic.AddInt64(&t.hits, 1)
+	_ = atomic.LoadInt64(&t.hits)
+	atomic.StoreInt64(&t.hits, 2)
+	_ = atomic.SwapInt64(&t.hits, 3)
+	_ = atomic.CompareAndSwapInt64(&t.hits, 3, 4)
+	_ = atomic.AndInt64(&t.hits, 1)
+	_ = atomic.OrInt64(&t.hits, 2)
+	atomic.AddInt32(&t.n32, 1)
+	_ = atomic.LoadInt32(&t.n32)
+	atomic.StoreInt32(&t.n32, 2)
+	_ = atomic.SwapInt32(&t.n32, 3)
+	_ = atomic.CompareAndSwapInt32(&t.n32, 3, 4)
+	_ = atomic.AndInt32(&t.n32, 1)
+	_ = atomic.OrInt32(&t.n32, 2)
+	atomic.AddInt64(&t.mixed, 1)
+	_ = t.mixed + 1
+	atomic.AddUint32(&t.a, 1)
+	atomic.AddUint32(&t.b, 1)
+	_ = t.b
+	t.ready.Store(true)
+	t.cur.Store(1)
+	sink(&t.handed)
+	atomic.AddUint32(&t.u32, 1)
+	_ = atomic.LoadUint32(&t.u32)
+	atomic.StoreUint32(&t.u32, 2)
+	_ = atomic.SwapUint32(&t.u32, 3)
+	_ = atomic.CompareAndSwapUint32(&t.u32, 3, 4)
+	_ = atomic.AndUint32(&t.u32, 1)
+	_ = atomic.OrUint32(&t.u32, 2)
+	atomic.AddUint64(&t.u64, 1)
+	_ = atomic.LoadUint64(&t.u64)
+	atomic.StoreUint64(&t.u64, 2)
+	_ = atomic.SwapUint64(&t.u64, 3)
+	_ = atomic.CompareAndSwapUint64(&t.u64, 3, 4)
+	_ = atomic.AndUint64(&t.u64, 1)
+	_ = atomic.OrUint64(&t.u64, 2)
+	atomic.AddUintptr(&t.up, 1)
+	_ = atomic.LoadUintptr(&t.up)
+	atomic.StoreUintptr(&t.up, 2)
+	_ = atomic.SwapUintptr(&t.up, 3)
+	_ = atomic.CompareAndSwapUintptr(&t.up, 3, 4)
+	_ = atomic.AndUintptr(&t.up, 1)
+	_ = atomic.OrUintptr(&t.up, 2)
+	t.ti32.Add(1)
+	t.tu32.Add(1)
+	t.tu64.Add(1)
+	t.tup.Add(1)
+	t.tp.Store(nil)
+	atomic.AddInt64(&Exported, 1)
+	atomic.AddInt64(&started, 1)
+	var p unsafePointerHolder
+	_ = p
+}
+
+type unsafePointerHolder struct{}

@@ -44,12 +44,14 @@ that a bundle is written, and its replay command, are stable.
 Rewrites a package onto a World, in place.
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world 'Server=$.w' ./pkg
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
-a World in. `-map` rewrites calls to your own wrappers (of the clock or
+a World in: the summary lists each `__w` by line and column, and counts
+them. It marks each package it rewrites `//dst:simulated`, and says so.
+A second run on the result changes nothing. `-map` rewrites calls to your own wrappers (of the clock or
 anything else needing a World) into calls of a function taking the
 World, then a method's receiver:
 
@@ -109,13 +111,15 @@ it was found with. After regenerating, find them again with a sweep.
 
 ## dstlint
 
-Reports escapes in packages marked `//dst:simulated`: standard-library
-calls with a World substitute, raw `go` statements, package-level
-primitives, pools whose `New` makes World-bound values, and every
-`dst.Current`.
+Reports escapes in simulated code (a package whose non-test files
+import `dst`, or marked `//dst:simulated`; [the rule](/guides/escapes#dstlint)):
+standard-library calls with a World substitute, raw `go` statements,
+package-level primitives, pools whose `New` makes World-bound values,
+and every `dst.Current`. `-scope` says which packages it checked and
+why; `-disable` turns rules off by name.
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't

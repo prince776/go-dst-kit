@@ -2008,7 +2008,7 @@ World. `dstlint` reports every use.
 ## Step 2: let dstmigrate do the substitutions
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate \
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
 
@@ -2026,9 +2026,14 @@ The rewrite is in place:
 | `os.OpenFile(...)`, `os.Rename(...)` | `w.FS().OpenFile(...)`, `w.FS().Rename(...)` |
 | `net.Listen`, `net.Dial` | `w.Net().Listen`, `w.Net().Dial` |
 | `rand.IntN(n)` | `w.Rand().IntN(n)` |
+| `atomic.AddInt64(&s.n, 1)` on a field only atomics touch | `s.n.Add(1)`, with `n dst.Int64` |
 
 Where it finds no World it writes `__w`, which won't compile, rather than
-escape silently. Useful flags:
+escape silently: its summary lists each by line and column. Every row it
+can make is in [Substitutions](reference/substitutions.md); what it
+can't, it keeps and reports, with why.
+
+Useful flags:
 
 - `-tests` also migrates `_test.go` files; `-test-world` names their
   World (often the real one).
@@ -2059,15 +2064,20 @@ On the real World `Select` costs about 4× a native `select`
 
 ## Step 3: find what escaped
 
-Mark the package simulated, in any file, and run the linter:
+dstmigrate marked each package it rewrote as simulated, with a comment
+in one of its files:
 
 ```go
 //
 //dst:simulated
 package store
 ```
+A package whose code imports `dst` is checked with or without it ([what
+dstlint checks](guides/escapes.md#dstlint)). Run the linter:
+
+
 ```text
-$ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+$ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 …/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 
@@ -2181,16 +2191,31 @@ The example's other two escapes are blocked warnings: `x/time/rate`'s
 
 ## dstlint
 
-Run it on packages marked `//dst:simulated`:
+```
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
+```
 
-```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
-```
+It checks **simulated code**: a package one of whose non-test files
+imports `dst`, or any of whose files has a `//dst:simulated` comment
+(`dstmigrate` writes one into each package it rewrites). A `_test.go`
+file is checked only when it imports a go-dst-kit package: a package's
+ordinary tests run in the real World. Two opt-outs, each a written-down
+decision:
+
+- `//dst:real` in any file of a package takes the whole package out, for
+  one that imports `dst` only to wire up the real World;
+- `//dst:ok rule: why` excuses one line.
+
+`-scope` prints each package's verdict and why. When none of the
+packages it was given is in scope, dstlint says it checked nothing.
 
 It reports raw goroutines, channels, selects, the clock, sync
-primitives, context timers, global randomness and os, net, net/http and
-gRPC entry points, with their World replacements. Two rules target
-these escapes:
+primitives, `sync/atomic` (`[atomic]`: dst's typed atomics are
+explored), context timers, global randomness and os, net, net/http and
+gRPC entry points, with their World replacements
+([Substitutions](reference/substitutions.md) is the same table), and a
+`dst.Step` whose error is thrown away (`[step-result]`). Two rules
+target these escapes:
 
 - a `go` statement whose function captures a context or Done channel,
   or is passed a context, with `dst.AfterDone` as the fix; `//dst:ok`
@@ -4421,16 +4446,17 @@ Everything that waits or is nondeterministic, and its World form.
 [`dstmigrate`](guides/migrating.md) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
+<!-- generated: dstlint/internal/subst (go test -run TestPage -update) -->
 | Go | World | Notes |
 |---|---|---|
 | `go f()` | `w.Go(f)` | `w.GoNamed("name", f)` names it in reports |
 | `make(chan T, n)` | `dst.MakeChan[T](w, n)` | the zero `Chan` is a nil channel |
 | `c <- v`, `v, ok := <-c`, `close(c)` | `c.Send(v)`, `v, ok := c.Recv()`, `c.Close()` | same panics as Go (send on closed, close twice) |
-| `for v := range c` | `for v := range c.All()` | |
+| `for v := range c` | `for v := range c.All()` |  |
 | `select` | `dst.Select(w, cases...)` | see [select](guides/migrating.md#select) |
-| `<-ctx.Done()` | `dst.Done(ctx).Recv()` or `dst.OnDone(ctx, fn)` | |
+| `<-ctx.Done()` | `dst.Done(ctx).Recv()` or `dst.OnDone(ctx, fn)` |  |
 | `time.Now`, `Since`, `Until` | `w.Now()`, `w.Since(t)`, `w.Until(t)` | `time.Time` and `time.Duration` are unchanged |
-| `time.Sleep(d)` | `w.Sleep(d)` | |
+| `time.Sleep(d)` | `w.Sleep(d)` |  |
 | `time.NewTimer`, `After`, `AfterFunc`, `NewTicker`, `Tick` | `w.NewTimer(d)`, `w.After(d)`, `w.AfterFunc(d, f)`, `w.NewTicker(d)`, `w.Tick(d)` | timers' `.C` channels are `dst.Chan`s |
 | `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Pool` | `dst.Mutex`, `dst.RWMutex`, `dst.WaitGroup`, `dst.Once`, `dst.Pool` | zero values work; `wg.Go(w, f)`, `TryLock`, `TryRLock`, `RLocker` too |
 | `sync.OnceFunc`, `OnceValue`, `OnceValues` | `dst.OnceFunc(f)`, `dst.OnceValue(f)`, `dst.OnceValues(f)` | work in a simulation even when made outside one (a package-level var) |
@@ -4441,6 +4467,8 @@ is for reading its output and for what it leaves to you.
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has progressed or time has advanced; a spin no one can end is a deadlock |
 | `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: simulated time jumps to the next timer, or the run hangs if that timer ends it |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | in a simulation the seed draws 1, 2, 4 or 8 (NumCPU at least that), exploring shard counts and pool sizes; the runtime's in the real World. `runtime.GOMAXPROCS(n)` stays: a simulation ignores it |
+| `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Environ`, `Clearenv`, `ExpandEnv`, `Getpid`, `Getppid`, `Hostname`, `os.Exit` | `w.Getenv(k)`, ..., `w.Exit(code)` | os's in the real World; in a simulation each process has its own environment, pid and host name, and `Exit` ends only its process |
+| `signal.NotifyContext`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | a simulation sends only SIGTERM (`process.terminate`), only to a `NotifyContext`; dstlint reports the rest |
 | `math/rand/v2` (`rand.N`) | `w.Rand()`, same names (`dst.N(w.Rand(), n)`) | seeded per machine in simulation |
 | `math/rand` (v1) | `w.MathRand()`, same names | math/rand itself in the real World: `Seed` and the GODEBUGs keep their meaning |
 | `crypto/rand.Read`, `Reader`, `Text` | `w.Rand().CryptoRead`, `dst.CryptoReader(w)`, `dst.CryptoText(w)` | crypto/rand in the real World; seeded in simulation. Crypto key generation doesn't replay whatever the reader: give simulated machines fixed keys |
@@ -4451,15 +4479,20 @@ is for reading its output and for what it leaves to you.
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
+| `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
+| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
+<!-- end generated -->
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
-switches goroutines between its operations; where that race matters, use
-dst's typed atomics.
+switches goroutines between its operations, so dstlint reports it
+(`[atomic]`) and dstmigrate rewrites what it can to dst's typed
+atomics. The table is generated from the one dstlint and dstmigrate
+both read (`dstlint/internal/subst`).
 
 ## What still escapes
 
@@ -5150,12 +5183,14 @@ that a bundle is written, and its replay command, are stable.
 Rewrites a package onto a World, in place.
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -world 'Server=$.w' ./pkg
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
-a World in. `-map` rewrites calls to your own wrappers (of the clock or
+a World in: the summary lists each `__w` by line and column, and counts
+them. It marks each package it rewrites `//dst:simulated`, and says so.
+A second run on the result changes nothing. `-map` rewrites calls to your own wrappers (of the clock or
 anything else needing a World) into calls of a function taking the
 World, then a method's receiver:
 
@@ -5215,13 +5250,15 @@ it was found with. After regenerating, find them again with a sweep.
 
 ## dstlint
 
-Reports escapes in packages marked `//dst:simulated`: standard-library
-calls with a World substitute, raw `go` statements, package-level
-primitives, pools whose `New` makes World-bound values, and every
-`dst.Current`.
+Reports escapes in simulated code (a package whose non-test files
+import `dst`, or marked `//dst:simulated`; [the rule](guides/escapes.md#dstlint)):
+standard-library calls with a World substitute, raw `go` statements,
+package-level primitives, pools whose `New` makes World-bound values,
+and every `dst.Current`. `-scope` says which packages it checked and
+why; `-disable` turns rules off by name.
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
@@ -5342,6 +5379,11 @@ entries.
 The current and previous stable Go releases, with a floor of Go 1.25.
 CI tests 1.25.x and the latest stable. When Go drops a version, the kit's
 next minor release may raise the floor.
+
+`dstlint` and `dstmigrate` need Go 1.26 or later: the x/tools versions
+that read Go 1.27's export data need Go 1.26 to build. CI tests them on
+1.26.x and the latest stable. They lint and migrate code whose go.mod
+says 1.25.
 
 Goroutine identity comes from the runtime's internals (the g pointer by
 assembly on amd64 and arm64, `runtime.Stack` elsewhere). CI tests both
@@ -5486,6 +5528,12 @@ seed in a worker process, and pluggable disks, networks and devices. Code writte
 against v0.2.0 needs the changes below; each removed or renamed name is
 listed with what replaces it.
 
+### Go releases
+
+The core module needs Go 1.25. `dstlint` and `dstmigrate` (module
+`.../dstlint`) now need Go 1.26, so they work on Go 1.27 (x/tools
+v0.53).
+
 ### Flags
 
 | Flag | Change |
@@ -5546,6 +5594,21 @@ release:
   report per-run values with `Harness.Note` and read them from the
   `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
   `Sweep` and `Explore` call first, in a fixed order, then assert.
+- **dstlint has two new rules**: `atomic` reports `sync/atomic` in
+  simulated code (dst's typed atomics take a scheduling point at each
+  operation), and `step-result` reports a `dst.Step` whose error is
+  thrown away. dstmigrate rewrites a variable or field only atomics touch
+  to dst's typed atomic, and atomic's types to dst's, and reports the
+  rest. Turn either off with `-disable`.
+- **dstlint checks every package that imports `dst`**, not only those
+  marked `//dst:simulated`: a package one of whose non-test files
+  imports `dst` is simulated code. `//dst:real` opts a package out, and
+  a `_test.go` file is checked only when it imports a go-dst-kit
+  package. A project linted clean before may get new reports in its
+  unmarked packages: excuse deliberate lines with `//dst:ok rule: why`,
+  or mark a wiring-only package `//dst:real`. `dstlint -scope` shows the
+  verdict for each package; dstmigrate now marks the packages it
+  rewrites.
 - The runner's output says **host** and **process**: coverage markers
   are `host crashed`, `process killed`, `host paused`, `host lost`,
   `process terminated`, `a host has a slow disk`; the event log's clock
@@ -5669,7 +5732,7 @@ adopted it from these docs alone, on a local branch.
 ## 2. Migrate
 
 ```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate -tests \
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -tests \
   -test-world 'realworld.Default()' \
   -world-field 'Config.World' \
   -world 'Session=$.world,Stream=$.session.world' .

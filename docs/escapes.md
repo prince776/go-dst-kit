@@ -96,11 +96,23 @@ an AWS SDK-style retryer sleeps between attempts with `time.Sleep`
 
 ## dstlint
 
-Run it on packages marked `//dst:simulated`:
-
 ```
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
+
+It checks **simulated code**: a package one of whose non-test files
+imports `dst`, or any of whose files has a `//dst:simulated` comment
+(`dstmigrate` writes one into each package it rewrites). A `_test.go`
+file is checked only when it imports a go-dst-kit package: a package's
+ordinary tests run in the real World. Two opt-outs, each a written-down
+decision:
+
+- `//dst:real` in any file of a package takes the whole package out, for
+  one that imports `dst` only to wire up the real World;
+- `//dst:ok rule: why` excuses one line.
+
+`-scope` prints each package's verdict and why. When none of the
+packages it was given is in scope, dstlint says it checked nothing.
 
 It reports raw goroutines, channels, selects, the clock, sync
 primitives, context timers, global randomness and the os, os/exec, net
@@ -108,7 +120,9 @@ primitives, context timers, global randomness and the os, os/exec, net
 httptest) and gRPC entry points, each with its World replacement and its
 rule's name in brackets (`[escape]`, `[current]`, `[ctx-watcher]`,
 `[real-clock]`, `[shared-primitive]`, `[pooled-world-value]`,
-`[now-sub]`, `[unset-world]`, `[mutable-global]`). It also reports what
+`[now-sub]`, `[unset-world]`, `[mutable-global]`, `[atomic]`: sync/atomic,
+where dst's typed atomics would be explored, and `[step-result]`:
+`dst.Step`'s error thrown away). It also reports what
 the Go runtime gives each real process and a simulation's one test
 process can't (migrating.md §3): `[exit]` (`os.Exit`, `log.Fatal`, a
 logger's Fatal; `log.Panic`), `[iter-pull]`, `[cgo]`, `[gc-timing]`
