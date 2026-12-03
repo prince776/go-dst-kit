@@ -408,6 +408,11 @@ func (f *FS) Rename(oldpath, newpath string) error {
 	if !ok {
 		return lerr(fs.ErrNotExist)
 	}
+	if t, ok := f.live[n]; ok && t.dir {
+		// os.Rename's rule, not rename(2)'s: an existing directory as the
+		// new name is refused, even the old name itself.
+		return lerr(syscall.EEXIST)
+	}
 	if o == n {
 		return nil
 	}
@@ -417,14 +422,9 @@ func (f *FS) Rename(oldpath, newpath string) error {
 	if err := f.parentDir(n); err != nil {
 		return lerr(err)
 	}
-	if t, ok := f.live[n]; ok {
-		switch {
-		case t.dir && !ino.dir:
-			return lerr(syscall.EISDIR)
-		case !t.dir && ino.dir:
+	if _, ok := f.live[n]; ok {
+		if ino.dir {
 			return lerr(syscall.ENOTDIR)
-		case t.dir && len(f.under(n)) > 0:
-			return lerr(syscall.ENOTEMPTY)
 		}
 		f.del(n)
 	}
