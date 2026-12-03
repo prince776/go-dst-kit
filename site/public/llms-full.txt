@@ -4429,25 +4429,28 @@ correctness.
 ## What it costs
 
 Tutorial chapter 5's `TestStore` (a replicated store, every fault), on
-a GitHub-hosted Linux runner (4 cores, 16 GB, otherwise idle), Go
-1.27.4, 4 workers; the mean of two rounds, which agreed within 4%:
+a GitHub-hosted Linux runner (4 cores, otherwise idle), Go 1.27.4, 4
+workers; the mean of two rounds, which agreed within 4%:
 
-| Seeds | | Wall | CPU | Peak memory, all processes |
-|---|---|---|---|---|
-| 100 | workers | 5.5s | 20.1s | 242 MB |
-| 100 | one process | 5.5s | 20.3s | 184 MB |
-| 2,000 | workers | 91.7s | 350s | 1.0 GB |
-| 2,000 | one process | 97.1s | 366s | 3.6 GB |
+| Seeds | | Wall | CPU |
+|---|---|---|---|
+| 100 | workers | 5.5s | 20.1s |
+| 100 | one process | 5.5s | 20.3s |
+| 2,000 | workers | 91.7s | 350s |
+| 2,000 | one process | 97.1s | 366s |
 
 Workers cost nothing in time; on long sweeps they are slightly faster,
-since their heaps stay small. Short sweeps pay each worker's baseline
-memory; one process grows with every seed's halted goroutines and
-doesn't give it back. To rerun (Linux):
+since their heaps stay small. To rerun (Linux):
 
 ```sh
 scripts/measure-workers.sh 2000 workers
 scripts/measure-workers.sh 2000 inprocess
 ```
+
+Memory, from an earlier measurement on a loaded Mac (to be
+re-measured): 2,000 seeds took about 0.3 GB with workers against 3.75
+GB in one process, which keeps every seed's halted goroutines; 100
+seeds, 47 MB against 238 MB.
 
 ## What we chose not to do
 
