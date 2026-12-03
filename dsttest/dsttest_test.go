@@ -2097,7 +2097,11 @@ func TestCorruptStrikesDownHosts(t *testing.T) {
 // Fails if: a machine that loses power inside an I/O call during the
 // fault phase stays down for the rest of it (only the runner's restart at
 // the phase's end brings it back), in any seed where that happened; or,
-// against vacuity, no seed of 40 loses power inside I/O.
+// against vacuity, no seed of 40 loses power inside I/O. Or the
+// workload's random numbers differ between a run with power losses
+// inside I/O and the same seed without (the downtimes drawn from the
+// test's World's stream, where they have one of their own), in any of 10
+// seeds; against vacuity, 3 or more of them must have such a loss.
 func TestIOPowerLossRestarts(t *testing.T) {
 	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.Disk()...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		boots := 0
@@ -2134,6 +2138,53 @@ func TestIOPowerLossRestarts(t *testing.T) {
 		t.Fatal("vacuous: no seed lost power inside an I/O call")
 	}
 	t.Logf("%d of 40 seeds lost power inside I/O; every one came back within the fault phase", losses)
+
+	// A stream of its own: the downtimes' draws move no one else's. The
+	// workload's numbers (the test's World's stream) are the same with
+	// power losses inside I/O as without.
+	draws := func(seed uint64, mix fault.Mix) (drawn string, lost int) {
+		r := dsttest.RunSeed(seed, dsttest.Options{Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}, func(h *dsttest.Harness) {
+			h.Host("a", func(w *dst.World) {
+				f, err := w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+				if err != nil {
+					panic(err)
+				}
+				for {
+					f.Write([]byte("x"))
+					f.Sync()
+					w.Sleep(time.Millisecond)
+				}
+			})
+			h.Go(func(w *dst.World) {
+				for h.Phase() == dsttest.Faulty {
+					drawn += fmt.Sprint(w.Rand().Uint64(), " ")
+					w.Sleep(50 * time.Millisecond)
+				}
+			})
+		}, nil)
+		if r.Err != nil {
+			t.Fatalf("seed %d: %v", seed, r.Err)
+		}
+		return drawn, r.Coverage["fault: disk.power-loss-in-io"]
+	}
+	compared := 0
+	for seed := uint64(1); seed <= 10; seed++ {
+		with, lost := draws(seed, alwaysOn("disk.power-loss-in-io"))
+		without, never := draws(seed, fault.Mix{})
+		if never != 0 {
+			t.Fatalf("seed %d: power lost inside I/O with the fault off", seed)
+		}
+		if lost == 0 {
+			continue
+		}
+		compared++
+		if with != without {
+			t.Fatalf("seed %d: the workload drew other numbers in a run with %d power losses inside I/O than in one with none: the downtimes aren't drawn from a stream of their own\n  with    %s\n  without %s", seed, lost, with, without)
+		}
+	}
+	if compared < 3 {
+		t.Fatalf("vacuous: only %d of 10 seeds lost power inside I/O", compared)
+	}
 }
 
 // Verifies: [run-prints-progress]
