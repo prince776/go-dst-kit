@@ -15,11 +15,13 @@ must equal that region exactly.
   check-samples.py --record     rerun them and rewrite the lines that changed
 
 A recorded block is a ```text block after a marker line,
-<!-- recorded: DIR -->, DIR relative to the repository. Each "$ " line in
-it is a command, run in DIR (a leading "dst" is the repository's cmd/dst;
+<!-- recorded: DIR -->, DIR relative to the repository, or
+<!-- recorded: DIR | COMMAND --> for a block that shows output only. Each
+"$ " line in it is a command, run in DIR (a leading "dst" is the repository's cmd/dst;
 "go install" lines are skipped); the lines after it are an excerpt of its
 output: each must match a line of the output, in order ("..." lines and
-lines left out are elisions). Lines are compared with leading space and
+lines left out are elisions; a line ending in "..." is cut short; a long
+line may be wrapped onto more-indented lines). Lines are compared with leading space and
 runs of spaces ignored, a "file_test.go:N: " prefix and the repository's
 path dropped, and
 wall-clock values masked (a sweep's "in 1.2s (343x)", a test's "(0.20s)",
@@ -98,6 +100,8 @@ def shape(line):
 
 def matches(page, out):
     p = norm(page)
+    if p.endswith("..."):  # a line cut short
+        p = p[:-3] + "…"
     if "…" not in p:
         return p == norm(out)
     return re.fullmatch(".*?".join(re.escape(x) for x in p.split("…")), norm(out)) is not None
@@ -134,12 +138,14 @@ def recorded(update):
     subprocess.run(["go", "build", "-o", dstbin, "./cmd/dst"], cwd=root, check=True)
     problems, changed = [], 0
     try:
-        for md in sorted((site / "tutorial").glob("*.md")):
+        for md in sorted(site.rglob("*.md")):
+            if "node_modules" in md.parts or ".vitepress" in md.parts:
+                continue
             lines = md.read_text().splitlines()
             rel = md.relative_to(site)
             dirty, bundles = False, []
             for n, line in enumerate(lines):
-                m = re.match(r"<!-- recorded: (\S+) -->$", line)
+                m = re.match(r"<!-- recorded: (\S+)(?: \| (.+?))? -->$", line)
                 if not m:
                     continue
                 start = n + 1
@@ -147,7 +153,7 @@ def recorded(update):
                     problems.append(f"{rel}:{n + 1}: the recorded marker isn't followed by a text block")
                     continue
                 end = lines.index("```", start + 1)
-                cmds = []
+                cmds = [(m.group(2), [])] if m.group(2) else []
                 for i in range(start + 1, end):
                     if lines[i].startswith("$ "):
                         cmds.append((lines[i][2:], []))
@@ -155,10 +161,31 @@ def recorded(update):
                         cmds[-1][1].append(i)
                 for cmd, excerpt, out in run_block(cmds, root / m.group(1), env, dstbin, bundles):
                     at = 0
-                    for i in excerpt:
+                    skip = set()
+                    for x, i in enumerate(excerpt):
+                        if i in skip:
+                            continue
                         j = next((k for k in range(at, len(out)) if matches(lines[i], out[k])), None)
                         if j is not None:
                             at = j + 1
+                            continue
+                        # A long output line the page wraps: this line and its
+                        # more-indented continuations, joined.
+                        cont = []
+                        for i2 in excerpt[x + 1:]:
+                            if i2 != (cont[-1] if cont else i) + 1 or len(lines[i2]) - len(lines[i2].lstrip()) <= len(lines[i]) - len(lines[i].lstrip()):
+                                break
+                            cont.append(i2)
+                        joined = None
+                        for c in range(len(cont), 0, -1):
+                            text = " ".join(lines[k].strip() for k in [i] + cont[:c])
+                            j = next((k for k in range(at, len(out)) if matches(text, out[k])), None)
+                            if j is not None:
+                                joined = (c, j)
+                                break
+                        if joined:
+                            skip.update(cont[:joined[0]])
+                            at = joined[1] + 1
                             continue
                         k = next((k for k in range(at, len(out)) if shape(out[k]) == shape(lines[i])), None)
                         where = f"{rel}:{i + 1} (the block at line {start + 1}, $ {cmd})"

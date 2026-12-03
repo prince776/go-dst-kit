@@ -41,7 +41,7 @@ $ go test -run TestStore -v
 ```
 
 A simulated `Sleep` just moves a virtual clock, so 100 runs of 20
-seconds (the default phases) take 17 milliseconds.
+seconds each (the default phases) take milliseconds of real time.
 
 ## Breaking it
 

@@ -61,6 +61,7 @@ exports that gauge:
 
 `-dst.explore=N` runs N guided runs in place of the sweep:
 
+<!-- recorded: examples/tutorial/ch7 -->
 ```text
 $ go test -run TestStore -v -dst.explore=300
     300 seeds from 1: 1h40m0s simulated in 13.735s (437x), 22239311 steps
