@@ -282,7 +282,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 		}
 	}
 	for _, f := range r.Faults {
-		m.Faults = append(m.Faults, bundle.Fault{Name: f.Name, On: f.On, Settings: f.Settings})
+		m.Faults = append(m.Faults, bundle.Fault{Name: f.Name, On: f.On, Settings: f.Summary})
 	}
 	if r.Err != nil {
 		m.Failure = failureOf(r.Err)

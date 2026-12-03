@@ -21,7 +21,7 @@ settings: sched uniform, start 2030-06-20T23:59:59.016723994Z, GOMAXPROCS 8, Num
           net latency 50µs+765µs, disk{ordered false, fsync 4µs}
 ```
 
-`h.Settings()`, `h.FaultSettings(name)`, `h.On(name)` and `h.Rate(name)`
+`h.Settings()`, `h.FaultSettings(name)`, `h.FaultOn(name)` and `h.FaultSummary(name)`
 give checks the same values.
 
 ## Independent streams

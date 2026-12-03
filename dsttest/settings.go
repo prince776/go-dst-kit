@@ -129,7 +129,7 @@ func drawSettings(seed uint64, runLen time.Duration) Settings {
 type FaultState struct {
 	Name     string
 	On       bool
-	Settings string // its Summary, when on
+	Summary string // its Summary, when on
 }
 
 // FaultsLine is the report's line of the run's faults: the ones on, with
@@ -143,7 +143,7 @@ func faultsLine(fs []FaultState) string {
 	off := 0
 	for _, f := range fs {
 		if f.On {
-			on = append(on, f.Name+" ("+f.Settings+")")
+			on = append(on, f.Name+" ("+f.Summary+")")
 		} else {
 			off++
 		}

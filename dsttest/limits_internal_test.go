@@ -463,7 +463,7 @@ func cmpOr(errs ...error) error {
 }
 
 // Verifies: [rate-is-the-runs]
-// Fails if: h.Rate isn't a Set rate (0.3 for link.reset), the share Set
+// Fails if: h.FaultSettings(name).Rate isn't a Set rate (0.3 for link.reset), the share Set
 // for a property (link.slow, 0.4), and 0 for a fault off this run, a
 // scheduled fault, and one not enabled; or m.Timeline isn't the
 // harness's For(m.Name()).
@@ -474,8 +474,8 @@ func TestRateIsTheRuns(t *testing.T) {
 		m := h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
 		h.Final("rates", func(*dst.World) error {
 			for name, want := range map[string]float64{"link.reset": 0.3, "link.slow": 0.4, "disk.errors.fsync": 0, "host.pause": 0, "disk.torn": 0} {
-				if got := h.Rate(name); got != want {
-					return fmt.Errorf("Rate(%s) = %v, want %v", name, got, want)
+				if got := h.FaultSettings(name).Rate; got != want {
+					return fmt.Errorf("FaultSettings(%s).Rate = %v, want %v", name, got, want)
 				}
 			}
 			if got, want := m.Timeline(), h.Timeline().For("a"); !reflect.DeepEqual(got, want) || len(got) == 0 {
@@ -523,7 +523,7 @@ func TestFaultSettingsAreTheRuns(t *testing.T) {
 					return nil
 				}
 				tl := h.Timeline()
-				if s := h.FaultSettings("host.slow"); h.On("host.slow") {
+				if s := h.FaultSettings("host.slow"); h.FaultOn("host.slow") {
 					for _, m := range h.Hosts() {
 						st := tl.For(m.Name()).By("host.slow")
 						if len(st) < 100 {

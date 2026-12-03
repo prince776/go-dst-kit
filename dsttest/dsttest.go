@@ -421,9 +421,10 @@
 //     process runs inside one of its Down or Paused entries; each
 //     entry a fault began names it and its event (Result.FaultLog's N),
 //     and one the test began names none.
-//   - [rate-is-the-runs] Harness.Rate is the rate a device's Happens
-//     fires at in the run (a per-call fault's, set by the Mix or drawn),
-//     and a property's share; 0 for a fault off this run or scheduled.
+//   - [rate-is-the-runs] Harness.FaultSettings(name).Rate is the rate a
+//     device's Happens fires at in the run (a per-call fault's, set by
+//     the Mix or drawn), and a property's share; 0 for a fault off this
+//     run or scheduled.
 //   - [fault-settings-are-the-runs] Harness.FaultSettings is what the
 //     fault runs with: a built-in's Every and Lasting are the means its
 //     injections' gaps and lengths average (host.slow's stalls and gaps

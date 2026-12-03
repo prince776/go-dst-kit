@@ -87,32 +87,32 @@ func TestSwarmJoints(t *testing.T) {
 	for seed := uint64(1); seed <= n; seed++ {
 		for i, m := range []fault.Mix{mix, lat} {
 			res := runSeed(seed, Options{Faults: m, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}, func(h *Harness) {
-				crash, level := h.On("host.crash"), h.FaultSettings("host.crash").Level
+				crash, level := h.FaultOn("host.crash"), h.FaultSettings("host.crash").Level
 				if i == 1 {
-					see("points.latency on", h.On("points.latency"), 2.0/3)
-					see("points.latency and host.crash on", h.On("points.latency") && crash, 4.0/9)
+					see("points.latency on", h.FaultOn("points.latency"), 2.0/3)
+					see("points.latency and host.crash on", h.FaultOn("points.latency") && crash, 4.0/9)
 					return
 				}
 				see("host.crash off", !crash, 1.0/3)
 				see("host.crash all kills", crash && level == 1, 1.0/6)
 				see("host.crash all power loss", crash && level == 0, 1.0/6)
 				see("host.crash mixed", crash && level > 0 && level < 1, 1.0/3)
-				mass, ml := h.On("host.mass-restart"), h.FaultSettings("host.mass-restart").Level
+				mass, ml := h.FaultOn("host.mass-restart"), h.FaultSettings("host.mass-restart").Level
 				see("host.mass-restart on", mass, 2.0/3)
 				see("host.mass-restart all kills", mass && ml == 1, 1.0/6)
 				see("host.mass-restart all power loss", mass && ml == 0, 1.0/6)
 				on := 0
 				for i, g := range grayKinds {
-					if h.On(g.name) {
+					if h.FaultOn(g.name) {
 						on++
 					}
-					see("gray kind "+g.name, h.On(g.name), kind[i])
+					see("gray kind "+g.name, h.FaultOn(g.name), kind[i])
 				}
 				for c := range byCount {
 					see(fmt.Sprintf("gray kinds on = %d", c), on == c, byCount[c])
 				}
-				see("disk.stall on", h.On("disk.stall"), 0.5)
-				see("disk.stall and disk.slow on", h.On("disk.stall") && h.On("disk.slow"), 0.5*kind[4])
+				see("disk.stall on", h.FaultOn("disk.stall"), 0.5)
+				see("disk.stall and disk.slow on", h.FaultOn("disk.stall") && h.FaultOn("disk.slow"), 0.5*kind[4])
 			}, nil)
 			if res.Err != nil {
 				t.Fatalf("seed %d: %v", seed, res.Err)

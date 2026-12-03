@@ -137,7 +137,7 @@ func TestFaultsNumbered(t *testing.T) {
 			t.Fatalf("seed %d: the marker counts %d of %d acts", seed, n, len(fr.acts))
 		}
 		if !slices.ContainsFunc(r.Faults, func(f dsttest.FaultState) bool {
-			return f.Name == "test.freeze" && f.On && strings.Contains(f.Settings, "every ~20ms")
+			return f.Name == "test.freeze" && f.On && strings.Contains(f.Summary, "every ~20ms")
 		}) {
 			t.Fatalf("seed %d: the report's faults %+v leave test.freeze out", seed, r.Faults)
 		}
@@ -173,7 +173,7 @@ func TestSwarmTurnsEachOff(t *testing.T) {
 		}
 		line := r.FaultsLine()
 		for _, f := range r.Faults {
-			if strings.Contains(line, f.Name+" (") != f.On || f.On && !strings.Contains(line, f.Name+" ("+f.Settings+")") {
+			if strings.Contains(line, f.Name+" (") != f.On || f.On && !strings.Contains(line, f.Name+" ("+f.Summary+")") {
 				t.Fatalf("seed %d: the line %q misreports %+v", seed, line, f)
 			}
 		}
@@ -223,7 +223,7 @@ func TestSetOffOverride(t *testing.T) {
 	}
 	for seed := uint64(1); seed <= 30; seed++ {
 		r := run(seed, dsttest.DefaultFaults().Set("host.pause", fault.OffShare(0), fault.Lasting(7*time.Millisecond, 7*time.Millisecond)))
-		if st, ok := state(r, "host.pause"); !ok || !st.On || !strings.Contains(st.Settings, "for ~7ms") {
+		if st, ok := state(r, "host.pause"); !ok || !st.On || !strings.Contains(st.Summary, "for ~7ms") {
 			t.Fatalf("seed %d: host.pause %+v, want on with Lasting 7ms", seed, st)
 		}
 		if _, ok := state(run(seed, dsttest.DefaultFaults().Off("host.pause")), "host.pause"); ok {

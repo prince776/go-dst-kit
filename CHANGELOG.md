@@ -82,6 +82,10 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
+| `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
+| `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
+| `FaultState.Settings` (a string) | `FaultState.Summary`; `Settings` now means only the run's non-fault settings (`Harness.Settings`, `Result.Settings`) |
 | `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |
 | `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
 | `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
