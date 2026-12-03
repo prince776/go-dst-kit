@@ -3050,6 +3050,12 @@ crash recovery. `trace:` is the run's fingerprint.
 failed check and direction (more applied than acknowledged, or fewer);
 each group is likely one bug.
 
+Without it, a sweep stops starting seeds at its first failure, so its
+`N seeds from F` line counts the seeds already started, and which later
+failures it lists depends on the worker count (`-dst.parallel`, default
+GOMAXPROCS) and timing: a CI runner and a laptop print different ones.
+The first failing seed, and its replay, are the same everywhere.
+
 ## 2. Ask the bundle
 
 A **bundle** holds the seed's events, goroutine stacks at the failure,
