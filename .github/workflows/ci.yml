@@ -183,6 +183,8 @@ jobs:
       - run: python3 site/check-samples.py --recorded
       # Every name a skill gives an agent exists; its complete blocks compile.
       - run: python3 scripts/check-skills.py
+      # scripts/ci-gate.sh has a lane for every job here.
+      - run: scripts/ci-gate.sh --check
       # llms.txt and llms-full.txt are the site and godoc as they are now.
       - run: python3 site/gen-llms.py --check
       - working-directory: site/snippets
