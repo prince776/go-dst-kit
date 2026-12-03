@@ -127,6 +127,9 @@
 //     directory Sync is a barrier for its own directory only. Without
 //     it, in either mode, the survivors are a prefix of all
 //     the changes.
+//   - [dirs-own-stream] Unordered directory changes' decisions
+//     (disk.dirs-unordered) draw only from a stream of their own: turning
+//     it on leaves every file's data, after any crash, as it was.
 //   - [holes-once-per-file] A crash decides holes once per file with
 //     unsynced writes, whatever their number and whether the file was
 //     ever synced: one disk.holes draw and one "files with holes" count

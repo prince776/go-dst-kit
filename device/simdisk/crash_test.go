@@ -689,17 +689,18 @@ func testCrashHoles(t *testing.T, ordered bool) {
 	}
 }
 
-// bystanders plays two rounds of unsynced work and a crash on a disk with
-// holes at holeProb, and returns after each crash the file h (three
-// unsynced pages appended each round: the one file holes can change),
-// and everything holes can't: the files a and b (each round truncates
-// them before writing, and a file with a truncate pending is never
-// written back page by page) and which of the round's names exist. h's
+// bystanders plays two rounds of unsynced work and a crash on a disk of
+// opts (with torn writes at 0.5), and returns after each crash: the file
+// h (three unsynced pages appended each round: the one file holes can
+// change); the files a and b (each round truncates them before writing,
+// and a file with a truncate pending is never written back page by
+// page); and which of the round's new names exist (two creates and a
+// rename, never synced: what unordered directory changes decide). h's
 // writes come first, so in harsh mode its hole draws come before the
 // others' prefixes and tears; in ordered mode, before the next crash's.
-func bystanders(t *testing.T, seed uint64, ordered bool, holeProb float64) (h, rest [2]string) {
+func bystanders(t *testing.T, seed uint64, opts testOpts) (h, files, names [2]string) {
 	t.Helper()
-	opts := testOpts{Ordered: ordered, HoleProb: holeProb, TornWriteProb: 0.5, PageSize: testPage}
+	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	sim := newSim(seed, opts)
 	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 	res := sim.Run(func(*dst.World) {
@@ -734,22 +735,26 @@ func bystanders(t *testing.T, seed uint64, ordered bool, holeProb float64) (h, r
 			write("a", "tu")
 			file("b", os.O_WRONLY, func(f dst.File) error { return f.Truncate(2) })
 			write("b", "klmn")
-			for _, name := range []string{"c", "e"} {
-				file(fmt.Sprint(name, round), os.O_CREATE|os.O_WRONLY, func(f dst.File) error { return nil })
+			c, e, g := fmt.Sprint("c", round), fmt.Sprint("e", round), fmt.Sprint("g", round)
+			for _, name := range []string{c, e} {
+				file(name, os.O_CREATE|os.O_WRONLY, func(f dst.File) error { return nil })
 			}
+			must(fsys.Rename(c, g))
 			disk.Crash()
 			disk.PowerOn()
-			for _, name := range []string{"h", "a", "b", fmt.Sprint("c", round), fmt.Sprint("e", round)} {
+			for _, name := range []string{"h", "a", "b", c, e, g} {
 				b, err := dst.ReadFile(fsys, name)
 				switch {
-				case name == "h":
-					must(err)
-					h[round] = string(b)
 				case errors.Is(err, fs.ErrNotExist):
-					rest[round] += name + " is gone;"
+					names[round] += name + " is gone;"
+				case err != nil:
+					panic(err)
+				case name == "h":
+					h[round] = string(b)
+				case name == "a" || name == "b":
+					files[round] += name + "=" + string(b) + ";"
 				default:
-					must(err)
-					rest[round] += name + "=" + string(b) + ";"
+					names[round] += name + " is there;"
 				}
 			}
 		}
@@ -757,7 +762,7 @@ func bystanders(t *testing.T, seed uint64, ordered bool, holeProb float64) (h, r
 	if res.Err != nil {
 		t.Fatalf("seed %d: %v", seed, res.Err)
 	}
-	return h, rest
+	return h, files, names
 }
 
 // Verifies: [holes-own-stream]
@@ -780,9 +785,10 @@ func TestHolesOwnStream(t *testing.T) {
 		var kinds [2]map[string]bool
 		kinds[0], kinds[1] = map[string]bool{}, map[string]bool{}
 		for seed := uint64(1); seed <= 400; seed++ {
-			hOff, off := bystanders(t, seed, ordered, 0)
-			hOn, on := bystanders(t, seed, ordered, 0.5)
+			hOff, filesOff, namesOff := bystanders(t, seed, testOpts{Ordered: ordered})
+			hOn, filesOn, namesOn := bystanders(t, seed, testOpts{Ordered: ordered, HoleProb: 0.5})
 			for round := range 2 {
+				on, off := [2]string{filesOn[0] + namesOn[0], filesOn[1] + namesOn[1]}, [2]string{filesOff[0] + namesOff[0], filesOff[1] + namesOff[1]}
 				if on[round] != off[round] {
 					t.Fatalf("%s, seed %d, crash %d: with holes at 0.5 what holes can't touch is\n  %q\nwithout holes\n  %q", modeName(ordered), seed, round+1, on[round], off[round])
 				}
@@ -820,6 +826,39 @@ func TestHolesOwnStream(t *testing.T) {
 			t.Fatalf("%s: holes at 0.5 never changed a crash's outcome", modeName(ordered))
 		}
 		t.Logf("%s: holes at 0.5 changed %d of 3000 outcomes", modeName(ordered), changed)
+	}
+}
+
+// Verifies: [dirs-own-stream]
+// Fails if: on a harsh disk, turning disk.dirs-unordered on changes any
+// file's content after either of two crashes (bystanders: three files
+// with unsynced writes, beside directory changes never synced), for any
+// of 400 seeds: a directory change's decision drawn from the disk's main
+// stream shifts the files' prefixes and tears. Against vacuity: the
+// names that survive must differ with it in 20 or more seeds per crash
+// (it does decide something), and the files' contents take 10 or more
+// forms (they are drawn).
+func TestDirsOwnStream(t *testing.T) {
+	var differ [2]int
+	var kinds [2]map[string]bool
+	kinds[0], kinds[1] = map[string]bool{}, map[string]bool{}
+	for seed := uint64(1); seed <= 400; seed++ {
+		hOff, filesOff, namesOff := bystanders(t, seed, testOpts{})
+		hOn, filesOn, namesOn := bystanders(t, seed, testOpts{UnorderedDirs: true})
+		for round := range 2 {
+			if on, off := hOn[round]+";"+filesOn[round], hOff[round]+";"+filesOff[round]; on != off {
+				t.Fatalf("seed %d, crash %d: with unordered directory changes the files are\n  %q\nwithout\n  %q", seed, round+1, on, off)
+			}
+			if namesOn[round] != namesOff[round] {
+				differ[round]++
+			}
+			kinds[round][hOff[round]+";"+filesOff[round]] = true
+		}
+	}
+	for round := range 2 {
+		if differ[round] < 20 || len(kinds[round]) < 10 {
+			t.Fatalf("crash %d: unordered directory changes changed the surviving names in %d of 400 seeds (want 20 or more), and the files took %d forms (want 10 or more)", round+1, differ[round], len(kinds[round]))
+		}
 	}
 }
 
