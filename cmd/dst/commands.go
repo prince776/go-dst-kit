@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/internal/bundle/htmlpage"
 )
 
 // parse splits args into the positional ones (n of them, first) and the
@@ -26,8 +27,10 @@ func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	var pos []string
 	for {
-		if err := fs.Parse(args); err != nil {
-			return nil, err
+		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+			return nil, helpError{fs}
+		} else if err != nil {
+			return nil, usageError{fs, err}
 		}
 		args = fs.Args()
 		if len(args) == 0 {
@@ -37,7 +40,7 @@ func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 		args = args[1:]
 	}
 	if len(pos) != n {
-		return nil, fmt.Errorf("want %d bundle(s), got %d arguments: %q", n, len(pos), pos)
+		return nil, usageError{fs, fmt.Errorf("want %d bundle(s), got %d arguments: %q", n, len(pos), pos)}
 	}
 	return pos, nil
 }
@@ -113,7 +116,7 @@ func traceCmd(args []string, out io.Writer) error {
 
 func diffCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
-	ctx := fs.Int("context", 3, "events shown around the first divergence")
+	around := fs.Int("around", 3, "events shown before and after the first divergence")
 	pos, err := parse(fs, args, 2)
 	if err != nil {
 		return err
@@ -172,10 +175,10 @@ func diffCmd(args []string, out io.Writer) error {
 	if i == len(a.Events) && i == len(b.Events) {
 		if same {
 			fmt.Fprintln(out, "the bundles are the same run")
-		} else {
-			fmt.Fprintf(out, "every one of the %d events is the same\n", i)
+			return nil
 		}
-		return nil
+		fmt.Fprintf(out, "every one of the %d events is the same\n", i)
+		return errDiffer
 	}
 	fmt.Fprintf(out, "first divergence at event %d (step %s in A, %s in B):\n", i, stepAt(a.Events, i), stepAt(b.Events, i))
 	for _, s := range []struct {
@@ -183,7 +186,7 @@ func diffCmd(args []string, out io.Writer) error {
 		evs  []bundle.Event
 	}{{"A", a.Events}, {"B", b.Events}} {
 		fmt.Fprintf(out, "%s:\n", s.name)
-		for j := max(0, i-*ctx); j < min(len(s.evs), i+*ctx+1); j++ {
+		for j := max(0, i-*around); j < min(len(s.evs), i+*around+1); j++ {
 			mark := "  "
 			if j == i {
 				mark = "> "
@@ -194,7 +197,7 @@ func diffCmd(args []string, out io.Writer) error {
 			fmt.Fprintln(out, "> (ends)")
 		}
 	}
-	return nil
+	return errDiffer
 }
 
 func faultState(f bundle.Fault) string {
@@ -354,21 +357,24 @@ func quoteIf(s string) string {
 	return s
 }
 
-// ---- open ----
+// ---- timeline ----
 
-func openCmd(args []string, out io.Writer) error {
-	pos, err := parse(flag.NewFlagSet("open", flag.ContinueOnError), args, 1)
+// timelineCmd writes the bundle's timeline page (index.html) from its
+// manifest and events, and prints its file:// URL; it opens nothing.
+func timelineCmd(args []string, out io.Writer) error {
+	pos, err := parse(flag.NewFlagSet("timeline", flag.ContinueOnError), args, 1)
 	if err != nil {
 		return err
 	}
-	if _, err := bundle.Read(pos[0]); err != nil {
+	b, err := bundle.Read(pos[0])
+	if err != nil {
 		return err
 	}
 	p, err := filepath.Abs(filepath.Join(pos[0], "index.html"))
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(p); err != nil {
+	if err := os.WriteFile(p, htmlpage.Render(b), 0o644); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "file://"+filepath.ToSlash(p))

@@ -732,7 +732,7 @@ github.com/prince776/go-dst-kit/cmd/dst@latest`):
 | `dst diff A B` | two bundles (a fix and no fix, two seeds of a bug): how their runs differ, then the first event where they diverge |
 | `dst replay DIR` | reruns it with `go test` and checks it replays the same run (the same fingerprint) |
 | `dst debug DIR -at STEP` | the `dlv` command that stops at that step |
-| `dst open DIR` | the page's path |
+| `dst timeline DIR` | writes the timeline page and prints its URL |
 
 The bundle's format and the command's output are experimental in v1.
 

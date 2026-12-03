@@ -86,6 +86,9 @@ are mechanical; sed them in a fork.
 | `dstlint.Rules` (a mutable slice) | `dstlint.Rules()` |
 | `//dst:ok Note: why` (any capitalised word and a colon) excused every rule | it reads as rules, as `note: why` always did: the unknown one is reported. `//dst:ok: why` excuses every rule with a reason read as is |
 | `-dst.explore.by` | `-dst.exploreby` |
+| `dst open BUNDLE` | `dst timeline BUNDLE` (writes the page, prints its URL; it never opened a browser) |
+| `dst diff -context N` | `dst diff -around N`, as `trace` spells it |
+| `dst` exit codes: every error 1 | usage errors 2; `diff` exits 1 when the bundles differ (it exited 0), 2 when it can't read one; `dst help`, `-h` |
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
 | `faults.Disk()` | `faults.PowerLossEffects()` |
