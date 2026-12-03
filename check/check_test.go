@@ -182,17 +182,18 @@ func TestLaw_PartitionsIndependently(t *testing.T) {
 	r := newRand(3)
 	m := KVModel()
 	whole := m
+	pass, fail, multi := 0, 0, 0
 	for range 3000 {
 		var h []kvOp
-		for k := range 1 + r.Intn(3) {
+		keys := 1 + r.Intn(3)
+		for k := range keys {
 			part := realHistory(r, 1+r.Intn(6), fmt.Sprintf("k%d", k))
 			if r.Intn(3) == 0 {
 				part = corrupt(r, part)
 			}
 			h = append(h, part...)
 		}
-		r.Perm(len(h)) // interleave by shuffling
-		perm := r.Perm(len(h))
+		perm := r.Perm(len(h)) // interleave by shuffling
 		mixed := make([]kvOp, len(h))
 		for i, p := range perm {
 			mixed[i] = h[p]
@@ -215,6 +216,18 @@ func TestLaw_PartitionsIndependently(t *testing.T) {
 		if got != want {
 			t.Fatalf("partitioned verdict %v, per-key verdicts say %v", got, want)
 		}
+		if want {
+			pass++
+		} else {
+			fail++
+		}
+		if keys > 1 {
+			multi++
+		}
+	}
+	t.Logf("%d linearizable, %d not, %d with more than one key", pass, fail, multi)
+	if pass < 1000 || fail < 400 || multi < 1000 {
+		t.Fatalf("too few cases of one kind: %d linearizable, %d not, %d with more than one key", pass, fail, multi)
 	}
 }
 
