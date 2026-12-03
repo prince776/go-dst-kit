@@ -749,7 +749,7 @@ func TestPointsOnlyInFaultPhase(t *testing.T) {
 // fails a point of a service that isn't down (checked through a quiet
 // configuration: then only outages fail calls, a whole service at once).
 func TestOutagesExplore(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 20, Parallel: 1, Faults: fault.Enable("service.outage"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second},
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(12, 20), Parallel: 1, Faults: fault.Enable("service.outage"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second},
 		func(h *dsttest.Harness) {
 			pointHarness(h)
 			h.Host("pair", func(w *dst.World) {
@@ -1369,7 +1369,7 @@ func TestRestartFromWorkload(t *testing.T) {
 // lost segment, a reset at heal, a slow machine's stall, a slow disk), or a
 // stall, loss or reset happens after the fault phase.
 func TestGrayExplores(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 60, Faults: fault.Enable("link.cut").Enable(faults.Gray()...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(20, 60), Faults: fault.Enable("link.cut").Enable(faults.Gray()...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
 		names := []string{"a", "b", "c", "d"}
 		for _, n := range names {
 			h.Host(n, func(w *dst.World) {
@@ -1462,7 +1462,7 @@ func TestGrayExplores(t *testing.T) {
 func TestGrayUDP(t *testing.T) {
 	events := []string{"link lost a datagram", "link blocked a datagram"}
 	sweep := func(f fault.Mix) (dsttest.Report, int) {
-		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 60, Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(20, 60), Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 			names := []string{"a", "b", "c", "d"}
 			for _, n := range names {
 				h.Host(n, func(w *dst.World) {
@@ -2149,4 +2149,14 @@ func TestMountInTree(t *testing.T) {
 			t.Errorf("Mount(%q) panicked: %s", good, msg)
 		}
 	}
+}
+
+// shortOr is short under -short (CI's -race pass), else full: the seeds
+// a law test sweeps, its -short form still failing on the law's
+// hand-breaks.
+func shortOr(short, full int) int {
+	if testing.Short() {
+		return short
+	}
+	return full
 }
