@@ -86,6 +86,8 @@ network](/guides/devices)).
 - [Faults and the swarm](/internals/faults): each seed's fault mix.
 - [Determinism and replay](/internals/determinism): fingerprints, paths,
   catching nondeterminism.
+- [Runs and worker processes](/internals/execution): where seeds run, why
+  in processes, budgets and what a test must not do.
 - [Guided exploration](/internals/explorer): features, forks, strikes.
 - [Shrinking](/internals/shrinking): reducing a failing run to the faults
   it needs (experimental).

@@ -92,6 +92,7 @@ export default defineConfig({
           { text: 'The simulated network', link: '/internals/network' },
           { text: 'Faults and the swarm', link: '/internals/faults' },
           { text: 'Determinism and replay', link: '/internals/determinism' },
+          { text: 'Runs and worker processes', link: '/internals/execution' },
           { text: 'Guided exploration', link: '/internals/explorer' },
           { text: 'Shrinking (experimental)', link: '/internals/shrinking' },
         ],

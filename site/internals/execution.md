@@ -1,0 +1,193 @@
+# Runs and worker processes
+
+Where a sweep's seeds run, and why in processes of their own.
+
+## Runs, sweeps, workers
+
+A **run** is one seed (or one [path](/internals/determinism)) of a test,
+start to finish, in a simulated World. A **sweep** is a test's many runs:
+`dsttest.Run`, `Sweep`, `Explore` or `Plants`.
+
+The test's own process, the **parent**, runs none of them
+([no-seed-in-coordinator]; a single `-dst.seed` replay runs in it). It
+starts **worker processes**, copies of the test binary, and hands each a
+seed at a time over a pipe; each worker runs it and sends back the Result. The
+parent alone decides what runs next (exploration's forks, determinism
+reruns, a bundle's rerun) and builds the Report.
+
+```text
+ go test ─► parent: the test function ─► Sweep ─┬─► worker 1: seed 1, seed 4, ...
+            decides what runs,                  ├─► worker 2: seed 2, seed 5, ...
+            builds the Report                   └─► worker 3: seed 3, seed 6, ...
+                       ▲                                    │
+                       └──────── one Result per seed ───────┘
+```
+
+`-dst.parallel=N` (`Options.Parallel`, default GOMAXPROCS) is the number
+of workers. A run executes one goroutine at a time, so each of N workers
+gets GOMAXPROCS max(1, P/N), P the parent's, unless you set GOMAXPROCS or
+`-test.cpu` ([worker-gomaxprocs]).
+
+## Why processes
+
+- **A death is one failed seed.** `os.Exit` (even `os.Exit(0)`),
+  `log.Fatal`, a stack overflow, out of memory, concurrent map writes, a
+  signal: each ends its worker, and that seed fails with what the worker
+  printed (`EndedError`). The other seeds run on in a new worker
+  ([process-end-is-one-seed]). In one process, the first of these ends
+  the whole test, and the seed that caused it is lost.
+- **Memory is returned.** A worker is replaced on a budget, and
+  everything its runs left behind goes with it (below).
+- **Parallelism without sharing.** Seeds running at once are in
+  separate processes, sharing no package variable, `sync.Pool` or cache.
+  (Seeds one after another in a worker do share them, which is why
+  `dst.Pool` never pools across seeds.)
+
+## Why one process fills up: kill semantics
+
+When a simulated process is killed or loses power, its goroutines are
+**halted** at their next World operation and never run again: no statement,
+no deferred function. A real `kill -9` runs none either. Go has no way to
+end another goroutine, so a halted goroutine stays parked, with its stack
+and everything it references, until its process exits.
+
+Unwinding instead (running the defers, as `runtime.Goexit` would) is
+wrong, not just unfaithful. On pebble, a killed goroutine's
+`defer pool.Put(buf)` put half-written buffers back into a process-wide
+pool, and later seeds in the same process picked them up: panics and
+nondeterminism in seeds that had done nothing wrong.
+
+So a process that runs many seeds accumulates their halted goroutines.
+A worker is how that memory is given back.
+
+## How a worker finds its sweep
+
+A worker is the test binary run again with `-test.run` naming the test
+(subtests included). It runs the test function from the start, and when
+it reaches the call it serves (counted by the test's name and the order
+of its calls), it serves seeds there and exits; code after the call never
+runs in a worker.
+
+- **Code before the call runs once per worker.** Keep expensive setup in
+  the setup function, or behind a `sync.Once`.
+- **Earlier calls return the parent's reports.** Each `Run`, `Sweep`,
+  `Explore` or `Plants` call before the one served runs nothing in the
+  worker and returns the report it returned in the parent, read from a
+  file the parent writes ([worker-replays-earlier]). A test can assert
+  between sweeps. Reports past 64 MiB in all aren't handed over: those
+  calls return an empty report.
+- **The path must not depend on the process.** A run made or skipped
+  because of the time, randomness, the environment or a map's order
+  differs in the worker. The worker refuses rather than serve the wrong
+  call ([worker-same-path], [worker-same-call]); `dstlint` reports a run
+  in a range over a map (`[run-order]`).
+
+What you see when it goes wrong, in the sweep's failure. A run made
+only in the worker (`if os.Getenv("DSTTEST_WORKER") != ""`, before a
+subtest's sweep):
+
+```text
+dsttest: this worker ran TestExtra again to serve its run 1 of TestExtra/sub, but the
+test took another path than in the test's process: it made run 1 of TestExtra
+(store_test.go:18), which the test's process hadn't made before that run. The runs a
+test makes before a sweep must not depend on what differs between processes (the time,
+randomness, the environment, a map's order) ([worker-same-path]).
+```
+
+A test that stops in the worker before the call it serves
+([worker-explains-early-end]):
+
+```text
+dsttest: this worker ran TestStops again to serve its run 2 of TestStops (runs counted
+from 1), but the test failed before reaching it. Its last run before that, run 1 of
+TestStops (store_test.go:24), returned the report the test's own did. Make the runs, and
+what decides them, independent of what differs between processes (the time, randomness,
+the environment, a map's order) ([worker-explains-early-end]).
+```
+
+## Budgets and recycling
+
+A worker is replaced when it has spent any part of its budget
+(`-dst.budget`, default `runs:1000,parked:4000,heap:1g`)
+([worker-recycle]):
+
+| Part | Measures |
+|---|---|
+| `runs` | runs it has made: seeds, and reruns (determinism, bundles) |
+| `parked` | goroutines its runs left halted for good |
+| `heap` | memory the Go runtime holds from the OS (heap and goroutine stacks), less what it returned |
+
+The worker reports these **after each run's answer**, and the parent
+checks them then; nothing is measured during a run. So:
+
+- **A single run is not bounded.** One run can grow past 1 GiB; the
+  worker is retired after it answers.
+- **A worker is bounded by the budget plus its last run:** under 1 GiB
+  when its last run started, plus that run's peak.
+- **The total** is about N × (1 GiB + the largest run's peak), plus the
+  parent's Reports. A retired worker exits as its replacement starts, so
+  for a moment both exist.
+
+**Hung workers.** A worker's `-test.timeout` is the test's remaining
+time less a margin (a tenth, between 1 and 30 seconds). A run that
+never answers is ended by its own worker's testing package, and fails as
+`seed N hung: its worker gave no answer before the test's timeout`,
+with the worker's goroutines ([hung-seed-says-so]). With no
+`-test.timeout`, there is no limit, as for any test. (A goroutine
+blocked outside the World for 10 seconds is the
+[watchdog's](/internals/scheduler#what-the-scheduler-catches), sooner.)
+
+**Races.** Under `-race`, a data race the detector reports in a worker
+fails the seed that ran then, and no other, with a `RaceError`
+([worker-races-reported]).
+
+## Determinism across workers
+
+A seed's Result is the same in any worker, and in the parent with
+`-dst.inprocess` ([exec-same]): both go through the same encoding. The
+[determinism check](/internals/determinism)'s second run is always in
+another worker, so an input that differs per process (a key generated at
+test start) shows as nondeterminism. A Result's `Err` keeps the kit's
+error types; an error of your own crosses as its text, so `errors.Is`
+against your sentinel doesn't match it.
+
+`-dst.inprocess` runs every seed in the test's own process, for a
+debugger; so does every sweep where workers can't run (Windows). No
+isolation, no recycling, no rerun in another process: not for
+correctness.
+
+## What it costs
+
+Tutorial chapter 5's `TestStore` (a replicated store, every fault), on
+a GitHub-hosted Linux runner (4 cores, 16 GB, otherwise idle), Go
+1.27.4, 4 workers; the mean of two rounds, which agreed within 4%:
+
+| Seeds | | Wall | CPU | Peak memory, all processes |
+|---|---|---|---|---|
+| 100 | workers | 5.5s | 20.1s | 242 MB |
+| 100 | one process | 5.5s | 20.3s | 184 MB |
+| 2,000 | workers | 91.7s | 350s | 1.0 GB |
+| 2,000 | one process | 97.1s | 366s | 3.6 GB |
+
+Workers cost nothing in time; on long sweeps they are slightly faster,
+since their heaps stay small. Short sweeps pay each worker's baseline
+memory; one process grows with every seed's halted goroutines and
+doesn't give it back. To rerun (Linux):
+
+```sh
+scripts/measure-workers.sh 2000 workers
+scripts/measure-workers.sh 2000 inprocess
+```
+
+## What we chose not to do
+
+- **Kill goroutines.** Go can't. Halting at the next World operation is
+  as close as it gets; the process is the unit that can be freed.
+- **Unwind killed goroutines.** Their defers would run code a real crash
+  never runs, and leak state into later seeds (the pebble pools above).
+- **Fork the process per seed.** Go can't fork safely with threads
+  running, and a fresh process per seed costs a start and a rerun of the
+  test function each time. Workers amortize both over up to 1,000 seeds.
+- **Ship closures to workers.** Options and setups hold functions, which
+  can't cross a process; re-running the test function rebuilds them as
+  the test wrote them.

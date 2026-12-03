@@ -54,6 +54,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [The simulated network](internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values.
 - [Faults and the swarm](internals/faults.md): Crash every 500ms and you miss bugs that need one crash in a quiet system.
 - [Determinism and replay](internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything depends on replay.
+- [Runs and worker processes](internals/execution.md): Where a sweep's seeds run, and why in processes of their own.
 - [Guided exploration](internals/explorer.md): A sweep forgets everything between seeds.
 - [Shrinking (experimental)](internals/shrinking.md): A failing run carries every fault class its seed drew, and may be several forks deep.
 
