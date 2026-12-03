@@ -1,0 +1,10 @@
+cell	det k/n (first)	e81a77f k/n (first)	holes runs det/e81a77f	same trace	fails lost	fails new	raced runs (all/failing) on det
+dq.base@TestDSTConcurrentCrashes	6/3000 (143)	6/3000 (143)	935/935	3000/3000	0	0	0/0 []
+dq.base@TestDSTCrashes	2/3000 (84)	2/3000 (84)	888/888	3000/3000	0	0	0/0 []
+dq.close-without-fsync@TestDSTCrashes	383/3000 (4)	383/3000 (4)	941/941	3000/3000	0	0	0/0 []
+dq.read-past-rolled-file@TestDSTConcurrentNoFaults	1494/3000 (4)	0/0 (-)	0/0	0/3000	1494	0	0/0 []
+dq.read-past-rolled-file@TestDSTNoFaults	97/3000 (10)	0/0 (-)	0/0	0/3000	97	0	0/0 []
+dq.rename-without-dir-sync@TestDSTConcurrentCrashes	1512/3000 (1)	1512/3000 (1)	848/848	3000/3000	0	0	0/0 []
+dq.rename-without-dir-sync@TestDSTCrashes	1564/3000 (1)	1564/3000 (1)	744/744	3000/3000	0	0	0/0 []
+dq.reuse-file-after-read-error@TestDSTConcurrentCrashes	8/3000 (143)	8/3000 (143)	935/935	3000/3000	0	0	0/0 []
+dq.reuse-file-without-metadata@TestDSTCrashes	21/3000 (97)	21/3000 (97)	886/886	3000/3000	0	0	0/0 []

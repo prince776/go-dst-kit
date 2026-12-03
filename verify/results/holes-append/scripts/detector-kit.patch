@@ -1,0 +1,46 @@
+diff --git a/device/simdisk/simdisk.go b/device/simdisk/simdisk.go
+index 5875644..54f24a7 100644
+--- a/device/simdisk/simdisk.go
++++ b/device/simdisk/simdisk.go
+@@ -1722,6 +1722,8 @@ type file struct {
+ 	closed   bool
+ 	dirPos   int
+ 	dirOrder []fs.DirEntry
++
++	verifyStale func() // VERIFY detector
+ }
+ 
+ func (h *file) check(opName string) error {
+@@ -1800,9 +1802,18 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
+ 
+ func (h *file) Write(p []byte) (int, error) {
+ 	off := h.off
+-	if h.flag&os.O_APPEND != 0 {
++	app := h.flag&os.O_APPEND != 0
++	if app {
+ 		off = int64(len(h.ino.live))
+ 	}
++	h.verifyStale = func() { // VERIFY detector (scratch only): the offset read before enter() is stale after it
++		if app && off != int64(len(h.ino.live)) {
++			h.fs.env.Mark("VERIFY-RACE stale O_APPEND offset")
++		}
++		if !app && off != h.off {
++			h.fs.env.Mark("VERIFY-RACE stale shared-handle offset")
++		}
++	}
+ 	n, wrote, err := h.writeAt(p, off, "write")
+ 	h.off = off + int64(wrote) // a short write moves the offset by what it wrote, as os does
+ 	return n, err
+@@ -1829,7 +1840,12 @@ func (h *file) WriteAt(p []byte, off int64) (int, error) {
+ // though the bytes were written and the offset moved, as on Linux (the
+ // write, then generic_write_sync).
+ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
++	stale := h.verifyStale
++	h.verifyStale = nil
+ 	h.fs.enter()
++	if stale != nil {
++		stale()
++	}
+ 	if err := h.check(opName); err != nil {
+ 		return 0, 0, err
+ 	}

@@ -1,0 +1,8 @@
+dq.base@TestDSTCrashes@det exit=1 seeds=3000 fails=2 17s
+dq.base@TestDSTConcurrentCrashes@det exit=1 seeds=3000 fails=6 24s
+dq.rename-without-dir-sync@TestDSTCrashes@det exit=1 seeds=3000 fails=1564 17s
+dq.rename-without-dir-sync@TestDSTConcurrentCrashes@det exit=1 seeds=3000 fails=1512 38s
+dq.close-without-fsync@TestDSTCrashes@det exit=1 seeds=3000 fails=383 22s
+dq.reuse-file-without-metadata@TestDSTCrashes@det exit=1 seeds=3000 fails=21 19s
+dq.reuse-file-after-read-error@TestDSTConcurrentCrashes@det exit=1 seeds=3000 fails=8 34s
+DQ-DONE
