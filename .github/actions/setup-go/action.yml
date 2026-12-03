@@ -1,0 +1,43 @@
+name: setup-go with the build cache
+description: >
+  actions/setup-go, plus the module and build caches kept per job, Go release
+  and week. setup-go's own cache keys on a go.sum at the root, which the core
+  module doesn't have (it's std-only), so it never restored: every job built
+  everything, under -race, from nothing.
+inputs:
+  go-version:
+    description: as setup-go's
+    default: ""
+  go-version-file:
+    description: as setup-go's
+    default: ""
+  key:
+    description: the job's own part of the cache key (jobs build different packages)
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ inputs.go-version-file }}
+        cache: false
+    # The key turns over weekly so the build cache follows the code; within
+    # a week the first run of a key saves it and later runs restore it. A
+    # cache that misses is still correct, only slower.
+    - id: week
+      shell: bash
+      run: |
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ${{ steps.week.outputs.gocache }}
+          ${{ steps.week.outputs.gomodcache }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-${{ steps.week.outputs.week }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-
+          go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-

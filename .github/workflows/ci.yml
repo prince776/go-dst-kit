@@ -14,18 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
+          key: library
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
       # dsttest's sweeps take 6 to 9 minutes under -race on CI's runners,
       # near go test's 10m default.
-      - run: go test -race -timeout 20m ./...
+      - run: go test -race -count=1 -timeout 20m ./...
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
-      - run: go test $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
+      - run: go test -count=1 $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
       # The other build-tag sets: the dstbugs build, and the platforms
       # CI doesn't run on (vet type-checks their files, tests included).
       - run: go vet -tags dstbugs ./...
@@ -34,8 +35,8 @@ jobs:
       # internal/goid, the one dependency on the runtime's internals: the
       # portable runtime.Stack path, forced and on an architecture with no
       # assembly for it.
-      - run: go test -tags purego ./internal/goid ./internal/sched
-      - run: CGO_ENABLED=0 GOARCH=386 go test ./internal/goid ./internal/sched
+      - run: go test -count=1 -tags purego ./internal/goid ./internal/sched
+      - run: CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
 
   modules:
     runs-on: ubuntu-latest
@@ -53,11 +54,12 @@ jobs:
             go: "1.26.x"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
+          key: modules-${{ matrix.module }}
       - working-directory: ${{ matrix.module }}
-        run: go vet ./... && go test -race ./...
+        run: go vet ./... && go test -race -count=1 ./...
       # A module of its own builds against the root's public API only: the
       # root's internal packages carry no compatibility promise, and a
       # consumer's newer root would break it (tests may use them).
@@ -76,9 +78,10 @@ jobs:
         go: ["1.26.x", "stable"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
+          key: lint-examples
       - working-directory: dstlint
         run: go build -o "$RUNNER_TEMP/dstlint" ./cmd/dstlint
       - working-directory: examples
@@ -105,10 +108,11 @@ jobs:
       GOPRIVATE: github.com/prince776/go-dst-kit # this commit isn't on the proxy yet
       GOFLAGS: -mod=mod
     steps:
-      - uses: actions/checkout@v4 # for .github/newcomer only
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v4 # .github/newcomer and the setup-go action
+      - uses: ./.github/actions/setup-go
         with:
           go-version: stable
+          key: install
       - run: |
           set -eu
           dir="$RUNNER_TEMP/newcomer"
@@ -121,7 +125,7 @@ jobs:
           go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@"$GITHUB_SHA"
           go mod tidy
           go vet ./...
-          go test ./notes
+          go test -count=1 ./notes
           "$(go env GOPATH)/bin/dstlint" ./notes
           "$(go env GOPATH)/bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
 
@@ -131,9 +135,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
           go-version-file: site/snippets/go.mod
+          key: docs
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -159,9 +164,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
           go-version-file: examples/go.mod
+          key: nightly
       # Each example's correctness test, from a fresh random first seed,
       # every failure listed with its replay (the list and why: the script).
       - run: scripts/nightly.sh
