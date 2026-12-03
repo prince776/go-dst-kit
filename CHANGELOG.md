@@ -129,6 +129,10 @@ it.
 
 ### Behaviour that changed under the same name
 
+- **Guided exploration** no longer counts go-dst-kit's own frames
+  (dsttest's harness, the fault injector) as interleaving-pair sites, so
+  an exploration's runs change once, and then move only when your code
+  moves, not with a kit release ([kit-frames-arent-sites]).
 - Seeds run in **worker processes**, so a setup function's writes to the
   test function's variables aren't seen by the test after the sweep:
   report per-run values with `Harness.Note` and read them from the
