@@ -25,7 +25,11 @@ line may be wrapped onto more-indented lines). Lines are compared with leading s
 runs of spaces ignored, a "file_test.go:N: " prefix and the repository's
 path dropped, and
 wall-clock values masked (a sweep's "in 1.2s (343x)", a test's "(0.20s)",
-a package's "ok ... 0.6s"); "…" in a page line matches anything. A path
+a package's "ok ... 0.6s"), a bundle's temp dir before dst-bundles/
+masked, and in a failing sweep's "N seeds from F: ... steps" line the
+count, simulated time and steps masked (they follow the worker count: the
+sweep stops starting seeds at its first failure); "…" in a page line
+matches anything. A path
 written ".../TestX/N" with "…" in a command is the bundle an earlier
 command of the page printed."""
 import os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -83,13 +87,25 @@ WALL = [
     (re.compile(r"^((?:ok|FAIL)\s+\S+)\s+[0-9.]+s$"), r"\1 <wall>"),
 ]
 PREFIX = re.compile(r"^\s*\S+_test\.go:[0-9]+: ")
+# A bundle's directory: the temp dir before dst-bundles/ is the OS's
+# (/var/folders/... on macOS, /tmp on Linux).
+BUNDLES = re.compile(r"/\S*/dst-bundles/")
+# A failing sweep's summary: it stops starting seeds at the first failure,
+# so how many had started (and their simulated time and steps) follows
+# the worker count and timing. Its first failing seed doesn't: every lower
+# seed had started.
+STOPPED = re.compile(r"^[0-9]+ (seeds? from [0-9]+:) \S+ simulated in <wall>, [0-9]+ steps$")
 
 
-def norm(line):
-    """A line as compared: no file:line prefix, spaces collapsed, wall time masked."""
+def norm(line, failing=False):
+    """A line as compared: no file:line prefix, spaces collapsed, wall time
+    and temp dirs masked, and a failing sweep's seed count."""
     line = " ".join(PREFIX.sub("", line).split())
     for rx, rep in WALL:
         line = rx.sub(rep, line)
+    line = BUNDLES.sub("…/dst-bundles/", line)
+    if failing:
+        line = STOPPED.sub(r"… \1 … simulated in <wall>, … steps", line)
     return line
 
 
@@ -98,13 +114,13 @@ def shape(line):
     return re.sub(r"[0-9a-f]*[0-9][0-9a-f.]*", "#", norm(line))
 
 
-def matches(page, out):
-    p = norm(page)
+def matches(page, out, failing=False):
+    p = norm(page, failing)
     if p.endswith("..."):  # a line cut short
         p = p[:-3] + "…"
     if "…" not in p:
-        return p == norm(out)
-    return re.fullmatch(".*?".join(re.escape(x) for x in p.split("…")), norm(out)) is not None
+        return p == norm(out, failing)
+    return re.fullmatch(".*?".join(re.escape(x) for x in p.split("…")), norm(out, failing)) is not None
 
 
 def run_block(cmds, cwd, env, dstbin, bundles):
@@ -160,12 +176,13 @@ def recorded(update):
                     elif cmds and lines[i].strip() not in ("", "...", "…"):
                         cmds[-1][1].append(i)
                 for cmd, excerpt, out in run_block(cmds, root / m.group(1), env, dstbin, bundles):
+                    failing = any(re.search(r"\bseed [0-9]+ failed", o) for o in out)
                     at = 0
                     skip = set()
                     for x, i in enumerate(excerpt):
                         if i in skip:
                             continue
-                        j = next((k for k in range(at, len(out)) if matches(lines[i], out[k])), None)
+                        j = next((k for k in range(at, len(out)) if matches(lines[i], out[k], failing)), None)
                         if j is not None:
                             at = j + 1
                             continue
@@ -179,7 +196,7 @@ def recorded(update):
                         joined = None
                         for c in range(len(cont), 0, -1):
                             text = " ".join(lines[k].strip() for k in [i] + cont[:c])
-                            j = next((k for k in range(at, len(out)) if matches(text, out[k])), None)
+                            j = next((k for k in range(at, len(out)) if matches(text, out[k], failing)), None)
                             if j is not None:
                                 joined = (c, j)
                                 break
