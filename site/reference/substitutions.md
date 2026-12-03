@@ -4,6 +4,15 @@ Everything that waits or is nondeterministic, and its World form.
 [`dstmigrate`](/guides/migrating) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
+One table (`dstlint/internal/subst`) is the single source: `dstlint`
+reports what it lists, `dstmigrate` rewrites from it, and the table
+below is generated from it. Its tests hold them together: every
+exported function, type and World method of `dst` replaces something
+the table names or is listed as replacing nothing ([table-covers-dst]);
+every rewrite the table claims appears in `dstmigrate`'s tests
+([table-rewrites-tested]); and this page is the table, rendered
+([page-generated]).
+
 <!-- generated: dstlint/internal/subst (go test -run TestPage -update) -->
 | Go | World | Notes |
 |---|---|---|

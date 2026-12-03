@@ -52,15 +52,41 @@ dead one never synced.
 
 - **A full disk stays full** until the faults stop or space is freed. A
   write that doesn't fit writes what fits and fails with `ENOSPC`.
-- **A failed fsync loses the data for good.** It stays readable until a
-  crash, and the *next* fsync succeeds, as on Linux (PostgreSQL's
-  "fsyncgate", 2018), so retrying the fsync is a bug.
+- **A failed fsync loses the data for good.** The writes pending when
+  that `Sync` started stay readable until a crash, then are gone, and the
+  *next* fsync succeeds, as on Linux (PostgreSQL's "fsyncgate", 2018), so
+  retrying the fsync is a bug. Writes made while it was failing, and
+  other files' writes, are unaffected ([fsync-error-forgets]).
 - **Reads, writes and directory operations can fail with `EIO`**, doing
   nothing, after 1ms to 1s (drawn per seed), so retrying without backoff
   is slow, not free.
 
 With gray failure, some disks **stall**: operations block for up to the
 fault phase, then carry on.
+
+## Concurrent use
+
+Without a crash the disk is the `os` package's file system, one
+operation at a time:
+
+- **It behaves like `os`** ([behaves-like-os]): the file-system contract
+  suite passes against both, including the cases where `os` isn't POSIX.
+  `Rename` onto an existing directory fails with `EEXIST`, as
+  `os.Rename` does on every platform (`rename(2)` would replace an empty
+  one).
+- **A write is one step** ([append-is-atomic]): Writes through
+  `O_APPEND` handles, or through one shared handle, never land at one
+  offset, however many goroutines write at once and whether or not the
+  disk stalls them; each takes the file's end, or the handle's offset,
+  when it writes, as Linux's inode lock does.
+- **Every operation is one step** ([linearizable]): whatever goroutines
+  use the disk at once, what they see is what the same operations give
+  run one at a time, in an order that keeps each before those that
+  started after it ended. This holds on a disk that stalls, is slow or
+  fails operations too, where a failed operation did nothing.
+
+[How the models are checked](/internals/models) says how these are
+tested, and what the checks found.
 
 ## Several disks, silent corruption
 

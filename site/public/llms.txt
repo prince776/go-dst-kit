@@ -52,6 +52,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [The scheduler](internals/scheduler.md): Each simulated goroutine is a real goroutine, but only the one holding the baton runs.
 - [The simulated disk](internals/disk.md): Storage bugs live between what a program wrote and what the disk kept.
 - [The simulated network](internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values.
+- [How the models are checked](internals/models.md): A bug the simulation reports is only as real as the simulated disk and network.
 - [Faults and the swarm](internals/faults.md): Crash every 500ms and you miss bugs that need one crash in a quiet system.
 - [Determinism and replay](internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything depends on replay.
 - [Runs and worker processes](internals/execution.md): Where a sweep's seeds run, and why in processes of their own.

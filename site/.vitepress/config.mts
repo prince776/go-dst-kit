@@ -90,6 +90,7 @@ export default defineConfig({
           { text: 'The scheduler', link: '/internals/scheduler' },
           { text: 'The simulated disk', link: '/internals/disk' },
           { text: 'The simulated network', link: '/internals/network' },
+          { text: 'How the models are checked', link: '/internals/models' },
           { text: 'Faults and the swarm', link: '/internals/faults' },
           { text: 'Determinism and replay', link: '/internals/determinism' },
           { text: 'Runs and worker processes', link: '/internals/execution' },
