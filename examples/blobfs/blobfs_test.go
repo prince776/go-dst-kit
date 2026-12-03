@@ -100,7 +100,7 @@ func logOn(bugs blobfs.Bugs, report bool) func(h *dsttest.Harness) {
 
 var crashes = dsttest.Options{Faults: fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...).Enable(faults.Gray()...).With(blobfs.Faults...), DeterminismChecks: -1}
 
-// Verifies: [behaves-like-os]
+// Verifies: [blobfs-behaves-like-os]
 // Fails if: blobfs fails the FS suite; or (negative) NoDelimiter, a
 // listing of every name under a directory, isn't caught by the checks that
 // list directories.

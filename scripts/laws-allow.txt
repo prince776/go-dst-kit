@@ -18,10 +18,6 @@ site/snippets/
 # The install job's copy of the quickstart.
 .github/
 
-# simdisk's and examples/blobfs's are two guarantees of two devices; the
-# example's is the one to rename ([blobfs-behaves-like-os]).
-duplicate behaves-like-os
-
 # Fixtures: run by another test, in a process of their own.
 cmd/dst/dst_test.go TestFixtureLedger
 cmd/dst/dst_test.go TestFixtureCounter

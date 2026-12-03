@@ -31,7 +31,7 @@
 // with the check made for it (see blobfs_test.go).
 //
 // Verified:
-//   - [behaves-like-os] Live operations match the os package's semantics
+//   - [blobfs-behaves-like-os] Live operations match the os package's semantics
 //     (devicetest's FS suite passes).
 //   - [synced-survives] Data a Sync reported durable survives every crash.
 //   - [honours-faults] With none of its faults enabled nothing is
