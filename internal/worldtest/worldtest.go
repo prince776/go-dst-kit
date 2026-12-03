@@ -405,11 +405,13 @@ func rwMutexTry(w *dst.World) {
 	mu.RLock()
 	got := dst.MakeChan[bool](w, 1)
 	release := dst.MakeChan[bool](w, 0)
+	unlocked := dst.MakeChan[bool](w, 1)
 	w.Go(func() {
 		mu.Lock()
 		got.Send(true)
 		release.Recv() // hold it until the checks below are done
 		mu.Unlock()
+		unlocked.Send(true)
 	})
 	// Until the writer waits, TryRLock succeeds; once it waits, it fails.
 	for i := 0; mu.TryRLock(); i++ {
@@ -430,6 +432,11 @@ func rwMutexTry(w *dst.World) {
 	}
 	got.Recv()
 	release.Send(true)
+	// Wait for the writer's Unlock to return: until then sync.RWMutex may
+	// refuse a TryLock (its Unlock lets readers in before it releases the
+	// writers' mutex), so the last TryLock below would assert more than
+	// sync promises.
+	unlocked.Recv()
 	// RLocker is the read side: two holders at once, and a writer refused.
 	l := mu.RLocker()
 	l.Lock()
