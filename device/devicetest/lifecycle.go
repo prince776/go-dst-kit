@@ -27,12 +27,12 @@ type LifecycleCheck struct {
 	Setup func(h *dsttest.Harness) func(w *dst.World)
 }
 
-// NetLifecycle runs NetLifecycleChecks against a simulated network, each
+// NetLifecycle runs the lifecycle checks against a simulated network, each
 // in a run whose network newNet makes, with no faults, for 20 seeds.
 // Failures are reported as Net's are.
 func NetLifecycle(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
-	for _, c := range NetLifecycleChecks {
+	for _, c := range netLifecycleChecks {
 		opts := dsttest.Options{Network: newNet, Seeds: netSeeds, FirstSeed: 1, FaultPhase: time.Minute, RecoveryPhase: time.Second, KeepGoing: true}
 		rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
 			fn := c.Setup(h)
@@ -102,8 +102,8 @@ func readErr(w *dst.World, c net.Conn, d time.Duration) error {
 	return err
 }
 
-// NetLifecycleChecks are the checks of the runner's side of a network.
-var NetLifecycleChecks = []LifecycleCheck{
+// netLifecycleChecks are the checks of the runner's side of a network.
+var netLifecycleChecks = []LifecycleCheck{
 	{"lifecycle/partition-holds", partitionHolds},
 	{"lifecycle/power-loss-is-silent", powerLossIsSilent},
 	{"lifecycle/kill-sends-fin", killSendsFIN},

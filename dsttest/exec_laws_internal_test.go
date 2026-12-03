@@ -141,7 +141,7 @@ func TestExecSame(t *testing.T) {
 		t.Fatalf("vacuous: %d failing, %d forked, %d with features", failed, forked, featured)
 	}
 	// Every runner first, then the comparisons: a worker serving a later
-	// runner gets empty results from the earlier ones (see runner).
+	// runner gets empty results from the earlier ones (see the package doc's "Worker processes").
 	hows := []how{{"in-process 1", true, 1}, {"in-process 3", true, 3}, {"workers 1", false, 1}, {"workers 3", false, 3}}
 	gots := make([][]Result, len(hows))
 	for k, c := range hows {
@@ -279,7 +279,7 @@ func TestNotesCrossProcesses(t *testing.T) {
 	o.Seeds, o.KeepGoing = 12, true
 	in := o
 	in.inProcess = true
-	// Both sweeps first (see runner).
+	// Both sweeps first (see the package doc's "Worker processes").
 	got := map[bool]Report{false: Sweep(t, o, rich), true: Sweep(t, in, rich)}
 	bad := RunSeed(1, Options{}, func(h *Harness) {
 		h.Go(func(w *dst.World) { h.Note("f", func() {}) })
@@ -465,7 +465,7 @@ func TestWorkerRecycle(t *testing.T) {
 	for s := uint64(1); s <= 12; s++ {
 		paths = append(paths, Path{Seed: s})
 	}
-	// Every runner first (see runner), then the checks.
+	// Every runner first (see the package doc's "Worker processes"), then the checks.
 	res := make([][]Result, len(cases))
 	used := make([]map[int]wire.Usage, len(cases))
 	for i, c := range cases {

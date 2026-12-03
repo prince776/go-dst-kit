@@ -58,6 +58,7 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/muxhook"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -184,7 +185,7 @@ type Process struct {
 type MachineOptions struct {
 	Disk simdisk.Options
 	// Mounts are further disks, each at a directory of the machine's tree
-	// (simdisk.Mux): every name at or under it is on that disk.
+	// (simdisk's mux): every name at or under it is on that disk.
 	Mounts map[string]simdisk.Options
 	// NewDisk, if set, makes each of the machine's disks (env.Mount() says
 	// which) instead of simdisk.New(env, its options); env.Defaults is
@@ -332,7 +333,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		}
 		m.Dirs = append(m.Dirs, dirs...)
 		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
-		m.fs = simdisk.NewMux(muxEnv, m.Disks[0], dirs, m.Disks[1:])
+		m.fs = muxhook.New(muxEnv, m.Disks[0], dirs, m.Disks[1:])
 	}
 	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {

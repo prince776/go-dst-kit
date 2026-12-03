@@ -72,7 +72,7 @@ func TestPanicFailStop(t *testing.T) {
 			return nil
 		})
 	})
-	// Every sweep first, then the checks (see dsttest.runner).
+	// Every sweep first, then the checks (see dsttest's "Worker processes").
 	cases := []struct {
 		name       string
 		msg        string

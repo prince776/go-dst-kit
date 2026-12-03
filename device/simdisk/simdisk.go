@@ -52,7 +52,7 @@
 //     power loss ends a stall (the disk resets), and so does StopFaults;
 //     a kill doesn't.
 //   - Open files go stale after a crash.
-//   - A host may have several disks (Mux): a root disk, and disks
+//   - A host may have several disks (mux): a root disk, and disks
 //     mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
@@ -107,9 +107,9 @@
 //     anything: Fill is false on a full disk, Stall false when the disk is
 //     stalled until at least the asked end already; a false one changes
 //     nothing.
-//   - [crash-lost-kinds] OnCrashLost names exactly the kinds of unsynced
-//     operation a crash lost (dsttest marks each, "a crash lost an
-//     unsynced truncate" and so on, as guidance features).
+//   - [crash-lost-kinds] A crash marks exactly the kinds of unsynced
+//     operation it lost, "a crash lost an unsynced truncate" and so on
+//     (guidance features).
 //   - [behaves-like-os] Without crashes, every operation matches the os
 //     package (the FS contract suite passes against both).
 //   - [append-is-atomic] A write is one step: Writes through O_APPEND
@@ -167,14 +167,14 @@
 //     its live and durable content alike, keeping its size; it returns
 //     what it did; it draws from a stream of its own, so a disk that is
 //     never corrupted crashes as before.
-//   - [mounts] With a Mux, every operation on a name at or under a
+//   - [mounts] With a mux, every operation on a name at or under a
 //     mount's directory reaches that disk and no other, so its rules,
 //     fill and stalls are its own; a rename or link between disks fails
 //     with EXDEV, and removing or renaming a mount point with EBUSY; names
 //     in files, entries and errors are the host-tree names; each disk
 //     draws from streams of its own, so adding one changes no other's
 //     crashes.
-//   - [mount-dir-checked] New and NewMux refuse (panic, naming it) a
+//   - [mount-dir-checked] New and newMux refuse (panic, naming it) a
 //     mount directory the processes couldn't name: absolute ("/wal"),
 //     empty, the tree itself, or escaping it; a relative one inside the
 //     tree mounts there.
@@ -271,9 +271,9 @@ type Options struct {
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
 	// Dir, if set, is the directory of the host's tree this disk holds
-	// (a mount point, see Mux): its names are that directory's, and its
+	// (a mount point, see mux): its names are that directory's, and its
 	// root is it. Empty: the disk holds the whole tree. It is relative,
-	// as the processes name files ("wal", not "/wal"): New and NewMux
+	// as the processes name files ("wal", not "/wal"): New and newMux
 	// panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
@@ -300,27 +300,15 @@ type FS struct {
 	pending   []*op              // unsynced operations in issue order
 	locks     map[*inode]lockRec // advisory locks (LockFile) held
 	lockN     int
-	// OnCrashLoss, if set, is told after each crash how many unsynced
-	// operations were lost and whether a write was torn (for coverage).
-	OnCrashLoss func(lost int, torn bool)
-	// OnCrashLost, if set, is told after each crash each kind of unsynced
-	// operation it lost ("write", "truncate", "create", "remove",
-	// "rename"), once per kind.
-	OnCrashLost func(kind string)
-	// OnHoles, if set, is told after a crash that left a file with holes
-	// (for coverage).
-	OnHoles func()
-	// OnCorrupt, if set, is told of each Corrupt.
-	OnCorrupt func(Corruption)
-	// OnDirsUnordered, if set, is told after a crash that kept a directory
-	// change and dropped an earlier one (disk.dirs-unordered; for coverage).
-	OnDirsUnordered func()
-	// OnError, if set, is told of each injected error: "full" (an ENOSPC
-	// from a full disk), "sync", "write" or "read" (an EIO), "meta" (an
-	// EIO from a directory operation), "nospace" (an ENOSPC from a create
-	// or Link with space free), "dirsync" or "close" (an EIO). For
-	// coverage.
-	OnError func(kind string)
+	// The package's tests' view of a crash, beside its markers: how many
+	// unsynced operations were lost and whether a write was torn; each
+	// kind lost ("write", "truncate", "create", "remove", "rename"), once
+	// per kind; holes left; a directory change kept past an earlier
+	// dropped one.
+	onCrashLoss     func(lost int, torn bool)
+	onCrashLost     func(kind string)
+	onHoles         func()
+	onDirsUnordered func()
 	// full: Fill capped the disk at capacity bytes (until StopFaults).
 	full     bool
 	capacity int64
@@ -352,8 +340,7 @@ var (
 // Corrupt corrupts one regular file holding data, chosen from the disk's
 // corrupt stream: a byte flips, or one page takes another page's content
 // (a misdirected write), in reads and across crashes alike ([corrupt]).
-// ok is false if no file has two bytes of data. OnCorrupt, if set, is
-// told.
+// ok is false if no file has two bytes of data.
 func (f *FS) Corrupt() (c Corruption, ok bool) {
 	type cand struct {
 		name string
@@ -411,9 +398,6 @@ func (f *FS) Corrupt() (c Corruption, ok bool) {
 		c = Corruption{File: x.name, Kind: "bit flip", Off: int64(off), Size: 1}
 	}
 	f.env.Logf("disk %s: silent corruption of %s: %s at %d (%d bytes)", f.name, c.File, c.Kind, c.Off, c.Size)
-	if f.OnCorrupt != nil {
-		f.OnCorrupt(c)
-	}
 	return c, true
 }
 
@@ -563,7 +547,7 @@ func (f *FS) ioError(fa *fault.CallFault, kind string) bool {
 
 // metaError decides an injected error in a directory operation, a
 // directory Sync or a Close: the per-call fault fa (env.Happens). kind is
-// "meta", "dirsync", "close" or "nospace", for the log and OnError.
+// "meta", "dirsync", "close" or "nospace", for the log and its marker.
 func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
 	if !f.env.Happens(fa) {
 		return false
@@ -619,18 +603,16 @@ func (f *FS) noSpace() {
 	f.onError("full")
 }
 
-// errorMarks are the markers of the injected errors, by OnError's kind.
+// errorMarks are the markers of the injected errors, by kind: "full" (an
+// ENOSPC from a full disk), "sync", "write" or "read" (an EIO), "meta"
+// (an EIO from a directory operation), "nospace" (an ENOSPC from a
+// create or Link with space free), "dirsync" or "close" (an EIO).
 var errorMarks = map[string]string{"full": "a write found the disk full", "sync": "an fsync failed (EIO)",
 	"write": "a write failed (EIO)", "read": "a read failed (EIO)", "meta": "a directory operation failed (EIO)",
 	"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}
 
-// onError marks an injected error, and tells OnError.
-func (f *FS) onError(kind string) {
-	f.env.Mark(errorMarks[kind])
-	if f.OnError != nil {
-		f.OnError(kind)
-	}
-}
+// onError marks an injected error.
+func (f *FS) onError(kind string) { f.env.Mark(errorMarks[kind]) }
 
 // errLatency is the time a failing operation takes ([error-latency]).
 func (f *FS) errLatency(d time.Duration) {
@@ -1652,8 +1634,8 @@ func (f *FS) Crash() {
 		if torn {
 			f.env.Mark("disk tore a write")
 		}
-		if f.OnCrashLoss != nil {
-			f.OnCrashLoss(lost, torn)
+		if f.onCrashLoss != nil {
+			f.onCrashLoss(lost, torn)
 		}
 	}
 	var kinds [opRename + 1]bool
@@ -1663,21 +1645,21 @@ func (f *FS) Crash() {
 	for k, ok := range kinds {
 		if ok {
 			f.env.Mark("a crash lost an unsynced " + opKind(k).String())
-			if f.OnCrashLost != nil {
-				f.OnCrashLost(opKind(k).String())
+			if f.onCrashLost != nil {
+				f.onCrashLost(opKind(k).String())
 			}
 		}
 	}
 	if holed > 0 {
 		f.env.Mark("disk wrote a file back out of order (holes)")
-		if f.OnHoles != nil {
-			f.OnHoles()
+		if f.onHoles != nil {
+			f.onHoles()
 		}
 	}
 	if reordered {
 		f.env.Mark("disk kept a directory change without an earlier one")
-		if f.OnDirsUnordered != nil {
-			f.OnDirsUnordered()
+		if f.onDirsUnordered != nil {
+			f.onDirsUnordered()
 		}
 	}
 }

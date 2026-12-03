@@ -82,7 +82,7 @@ func TestOrFallsBack(t *testing.T) {
 		}
 	}
 	o := dsttest.Options{Seeds: 4, DeterminismChecks: -1}
-	// Every run first, then the checks (see dsttest.runner).
+	// Every run first, then the checks (see dsttest's "Worker processes").
 	rep := dsttest.Sweep(t, o, setup(false))
 	r := &logRecorder{TB: t}
 	dsttest.Run(r, o, setup(false))

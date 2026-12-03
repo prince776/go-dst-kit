@@ -1,6 +1,6 @@
 // Package devicetest is the contract suite for filesystems and networks:
-// FSChecks hold a dst.FS to the os package's semantics, NetChecks hold a
-// dst.Net to the net package's. The same checks run against the real
+// its file checks hold a dst.FS to the os package's semantics, its network
+// checks a dst.Net to the net package's. The same checks run against the real
 // World's (the OS's), the built-in simulated devices, and any device of a
 // test's own, simulated (FS, Net) or real (RealFS, RealNet), so a device
 // that passes them behaves, to the code above it, like the thing it
@@ -67,23 +67,23 @@ const (
 	netSeeds = 20
 )
 
-// FS runs FSChecks against a simulated disk: each check on the root disk
+// FS runs the file checks against a simulated disk: each check on the root disk
 // newDisk makes for a fresh host, in a dsttest run with no faults, for
 // 5 seeds. Each failure is reported with t.Errorf (the suite never stops
 // t), naming the check and the seed.
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
-	for _, c := range FSChecks {
+	for _, c := range fsChecks {
 		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.RootDisk(newDisk))
 	}
 }
 
-// Net runs NetChecks against a simulated network: each check on a
+// Net runs the network checks against a simulated network: each check on a
 // host of a run whose network newNet makes, with no faults, for 20
 // seeds. Failures are reported as FS's are.
 func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
-	for _, c := range NetChecks {
+	for _, c := range netChecks {
 		simCheck(t, c, netSeeds, dsttest.Options{Network: newNet})
 	}
 }
@@ -115,23 +115,23 @@ func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.
 	}
 }
 
-// RealFS runs FSChecks against a filesystem for the real World: each
+// RealFS runs the file checks against a filesystem for the real World: each
 // check on a World whose FS is newFS() (realworld.Options.FS), which must
 // be empty. Failures are reported as FS's are.
 func RealFS(t testing.TB, newFS func() dst.FS) {
 	t.Helper()
-	for _, c := range FSChecks {
+	for _, c := range fsChecks {
 		if err := realCheck(c, realworld.Options{FS: newFS()}); err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 		}
 	}
 }
 
-// RealNet runs NetChecks against a network for the real World (nil: the
+// RealNet runs the network checks against a network for the real World (nil: the
 // OS's): each check on a World whose Net is network.
 func RealNet(t testing.TB, network dst.Net) {
 	t.Helper()
-	for _, c := range NetChecks {
+	for _, c := range netChecks {
 		if err := realCheck(c, realworld.Options{Net: network}); err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 		}

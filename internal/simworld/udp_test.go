@@ -137,7 +137,8 @@ func TestUDPFaults(t *testing.T) {
 func TestUDPPartitionDrops(t *testing.T) {
 	got := udpRun(t, netOpts{}, sendN(300, 10*time.Millisecond), func(w *dst.World, sim *simworld.Sim, b *simworld.Machine) {
 		w.Sleep(time.Second)
-		sim.SimNet().Partition([]string{"a"}, []string{"b"})
+		sim.SimNet().Block("a", "b")
+		sim.SimNet().Block("b", "a")
 		w.Sleep(time.Second)
 		sim.SimNet().Heal()
 	})

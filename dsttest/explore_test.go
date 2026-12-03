@@ -75,6 +75,11 @@ var exploreOpts = dsttest.Options{FaultPhase: 200 * time.Millisecond, RecoveryPh
 func firsts8() int { return shortOr(4, 8) }
 
 func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dsttest.Harness)) (total int, firsts []dsttest.Result) {
+	return toFirstFailures(t, o, by, setup, firsts8())
+}
+
+// toFirstFailures is toFirstFailure over n explorations or sweeps.
+func toFirstFailures(t testing.TB, o dsttest.Options, by string, setup func(*dsttest.Harness), n int) (total int, firsts []dsttest.Result) {
 	o.KeepGoing = false
 	// In-process: these are statistics of the search (8 explorations or
 	// sweeps a call, up to 32 a test, most stopping within a few hundred
@@ -82,7 +87,7 @@ func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dstt
 	// spend more starting (under -race, about a second an exploration)
 	// than running. [exec-same] covers the workers.
 	o = dsttest.InProcessForTest(o)
-	for k := range uint64(firsts8()) {
+	for k := range uint64(n) {
 		o.FirstSeed = 1 + 4000*k
 		var rep dsttest.Report
 		if by == "sweep" {
@@ -112,7 +117,7 @@ func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dstt
 func TestExploreFindsWhatASweepMisses(t *testing.T) {
 	o := exploreOpts
 	sweep, _ := toFirstFailure(t, o, "sweep", twoRare)
-	// Every exploration first, then the checks (see dsttest.runner).
+	// Every exploration first, then the checks (see dsttest's "Worker processes").
 	bys := []string{"markers", ""}
 	runsBy, firstsBy := make([]int, len(bys)), make([][]dsttest.Result, len(bys))
 	for i, by := range bys {
@@ -213,12 +218,16 @@ func TestExploreByStates(t *testing.T) {
 	if sw := dsttest.Sweep(t, o, twoRareHidden); sw.States != 2 {
 		t.Errorf("the sweep reached %d distinct states, want 2 (A or not)", sw.States)
 	}
-	sweep, _ := toFirstFailure(t, o, "sweep", twoRareHidden)
-	blind, _ := toFirstFailure(t, o, "markers,order,pairs", twoRareHidden)
-	byStates, firsts := toFirstFailure(t, o, "states", twoRareHidden)
-	t.Logf("runs to %d first failures: by states %d, by markers/order/pairs %d, sweeps %d", firsts8(), byStates, blind, sweep)
+	// 8 even under -short: with 4, the blind explorations' total swings
+	// with where their pairs happen to sort (a pair is a hash of code
+	// sites, which any edit to dsttest moves), past the margin.
+	const n = 8
+	sweep, _ := toFirstFailures(t, o, "sweep", twoRareHidden, n)
+	blind, _ := toFirstFailures(t, o, "markers,order,pairs", twoRareHidden, n)
+	byStates, firsts := toFirstFailures(t, o, "states", twoRareHidden, n)
+	t.Logf("runs to %d first failures: by states %d, by markers/order/pairs %d, sweeps %d", n, byStates, blind, sweep)
 	if 2*byStates > sweep || 2*byStates > blind {
-		t.Fatalf("by states %d runs to %d first failures, by the other signals %d, sweeps %d: want under half", byStates, firsts8(), blind, sweep)
+		t.Fatalf("by states %d runs to %d first failures, by the other signals %d, sweeps %d: want under half", byStates, n, blind, sweep)
 	}
 	forks := 0
 	for _, f := range firsts {
@@ -299,7 +308,7 @@ func TestExploreSpreadsOverRoots(t *testing.T) {
 		}
 		return rep, most, noted
 	}
-	// Both explorations first, then the checks (see dsttest.runner).
+	// Both explorations first, then the checks (see dsttest's "Worker processes").
 	capped, most, err := explore(0) // the default, 8
 	uncapped, mostUncapped, errUncapped := explore(1 << 30)
 	if err = errors.Join(err, errUncapped); err != nil {

@@ -82,6 +82,13 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `simdisk.FS` fields `OnCrashLoss`, `OnCrashLost`, `OnHoles`, `OnDirsUnordered` | unexported (the package's tests'); a crash's markers report the same |
+| `simdisk.FS` fields `OnCorrupt`, `OnError` | removed (nothing set them; `Harness.OnCorrupt` and the error markers report the same) |
+| `simdisk.Mux`, `simdisk.NewMux` | unexported: `dsttest.Mount` (a `Host` option) mounts a disk |
+| `simnet.ErrTimeout` | removed: `errors.Is(err, os.ErrDeadlineExceeded)` |
+| `simnet.Network.Partition`, `Partitioned` | unexported: `Harness.Partition` |
+| `simnet.Host` | unexported (it collided with `sim.Host`) |
+| `devicetest.FSChecks`, `NetChecks`, `NetLifecycleChecks` | unexported: `devicetest.FS`, `Net`, `RealFS`, `RealNet`, `NetLifecycle` run them |
 | `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 

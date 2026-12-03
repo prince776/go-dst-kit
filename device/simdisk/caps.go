@@ -56,4 +56,4 @@ func (h *file) MmapRead() ([]byte, func() error, error) {
 }
 
 // FreeSpace is the root disk's.
-func (m *Mux) FreeSpace() (uint64, bool) { return dst.FreeSpace(m.root) }
+func (m *mux) FreeSpace() (uint64, bool) { return dst.FreeSpace(m.root) }

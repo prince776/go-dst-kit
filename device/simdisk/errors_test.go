@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -410,7 +411,7 @@ func TestMetaErrorsOwnStream(t *testing.T) {
 }
 
 // Verifies: [crash-lost-kinds]
-// OnCrashLost names exactly the kinds of unsynced operation a crash lost:
+// A crash marks exactly the kinds of unsynced operation a crash lost:
 // after an unsynced truncate and an unsynced rename, a crash, and a reboot,
 // "truncate" is reported if and only if the file kept its old size, and
 // "rename" if and only if the file kept its old name. Fails on a kind
@@ -422,7 +423,7 @@ func TestCrashLostKinds(t *testing.T) {
 		sim := simworld.New(simworld.Options{Seed: seed})
 		disk := sim.AddMachine("disk", simworld.MachineOptions{})
 		got := map[string]bool{}
-		disk.SimDisk(0).OnCrashLost = func(kind string) { got[kind] = true }
+		simdisk.OnCrashLost(disk.SimDisk(0), func(kind string) { got[kind] = true })
 		var truncKept, renameKept bool
 		res := sim.Run(func(*dst.World) {
 			fsys := disk.World.FS()
@@ -734,9 +735,9 @@ func TestHolesReportExact(t *testing.T) {
 			disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: o.disk()})
 			kinds := map[string]bool{}
 			lost, torn, holes := 0, false, false
-			disk.SimDisk(0).OnCrashLost = func(k string) { kinds[k] = true }
-			disk.SimDisk(0).OnCrashLoss = func(n int, tr bool) { lost, torn = n, tr }
-			disk.SimDisk(0).OnHoles = func() { holes = true }
+			simdisk.OnCrashLost(disk.SimDisk(0), func(k string) { kinds[k] = true })
+			simdisk.OnCrashLoss(disk.SimDisk(0), func(n int, tr bool) { lost, torn = n, tr })
+			simdisk.OnHoles(disk.SimDisk(0), func() { holes = true })
 			var after string
 			res := sim.Run(func(*dst.World) {
 				fsys := disk.World.FS()

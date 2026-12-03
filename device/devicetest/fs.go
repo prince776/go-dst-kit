@@ -17,8 +17,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-// FSChecks run against w.FS() of a fresh World with an empty filesystem.
-var FSChecks = []Check{
+// fsChecks run against w.FS() of a fresh World with an empty filesystem.
+var fsChecks = []Check{
 	{"fs/create-write-read", fsCreateWriteRead},
 	{"fs/open-flags", fsOpenFlags},
 	{"fs/append", fsAppend},

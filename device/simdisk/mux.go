@@ -12,19 +12,20 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/muxhook"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// Mux is one host's tree over several disks: a root disk, and disks
+// mux is one host's tree over several disks: a root disk, and disks
 // mounted at directories of it, like a server with its WAL on a disk of
 // its own. Every operation on a name at or under a mount's directory goes
 // to that disk, the rest to the root ([mounts]). A rename or link between
 // disks fails with EXDEV, and removing or renaming a mount point (or
 // renaming a directory holding one) fails with EBUSY. The disks may be any device.Disk; the root
-// must be a device.Mounter. An error the Mux gives itself reaches the
+// must be a device.Mounter. An error the mux gives itself reaches the
 // disk it names as an operation would on a simdisk (waiting out a stall),
 // and is a scheduling point (Yield) on any other.
-type Mux struct {
+type mux struct {
 	env    sim.Env
 	root   device.Disk
 	mounts []mount // deepest directory first
@@ -35,15 +36,15 @@ type mount struct {
 	d   device.Disk
 }
 
-// NewMux mounts each disk at its directory (dirs[i] for mounts[i]) in
+// newMux mounts each disk at its directory (dirs[i] for mounts[i]) in
 // root's tree, creating the mount point there (durably: it exists before
 // the run starts, PrepareMount).
-func NewMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) *Mux {
+func newMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) *mux {
 	pm, ok := root.(device.Mounter)
 	if !ok {
 		panic("simdisk: a host's root disk must be a device.Mounter to have mounts")
 	}
-	m := &Mux{env: env, root: root}
+	m := &mux{env: env, root: root}
 	for i, d := range mounts {
 		checkMountDir(dirs[i])
 		m.mounts = append(m.mounts, mount{path.Clean(dirs[i]), d})
@@ -72,8 +73,8 @@ func checkMountDir(dir string) {
 // PrepareMount creates dir and its parents, durably (device.Mounter).
 func (f *FS) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
 
-// enter is an operation reaching d that the Mux answers itself.
-func (m *Mux) enter(d device.Disk) {
+// enter is an operation reaching d that the mux answers itself.
+func (m *mux) enter(d device.Disk) {
 	if f, ok := d.(*FS); ok {
 		f.enter()
 		return
@@ -104,7 +105,7 @@ func (f *FS) mkdirDurable(dir string) {
 }
 
 // disk is the disk holding name.
-func (m *Mux) disk(name string) device.Disk {
+func (m *mux) disk(name string) device.Disk {
 	c := path.Clean(name)
 	for _, mt := range m.mounts {
 		if c == mt.dir || strings.HasPrefix(c, mt.dir+"/") {
@@ -115,13 +116,13 @@ func (m *Mux) disk(name string) device.Disk {
 }
 
 // isMount reports whether name is a mount point.
-func (m *Mux) isMount(name string) bool {
+func (m *mux) isMount(name string) bool {
 	c := path.Clean(name)
 	return slices.ContainsFunc(m.mounts, func(mt mount) bool { return mt.dir == c })
 }
 
 // mountsUnder lists the disks mounted at or under dir.
-func (m *Mux) mountsUnder(dir string) []mount {
+func (m *mux) mountsUnder(dir string) []mount {
 	c := path.Clean(dir)
 	var out []mount
 	for _, mt := range m.mounts {
@@ -132,11 +133,11 @@ func (m *Mux) mountsUnder(dir string) []mount {
 	return out
 }
 
-func (m *Mux) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+func (m *mux) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	return m.disk(name).OpenFile(name, flag, perm)
 }
-func (m *Mux) Mkdir(name string, perm fs.FileMode) error { return m.disk(name).Mkdir(name, perm) }
-func (m *Mux) MkdirAll(name string, perm fs.FileMode) error {
+func (m *mux) Mkdir(name string, perm fs.FileMode) error { return m.disk(name).Mkdir(name, perm) }
+func (m *mux) MkdirAll(name string, perm fs.FileMode) error {
 	if d := m.disk(name); d != m.root {
 		// The mount point exists; the rest is the mounted disk's.
 		return d.MkdirAll(name, perm)
@@ -144,7 +145,7 @@ func (m *Mux) MkdirAll(name string, perm fs.FileMode) error {
 	return m.root.MkdirAll(name, perm)
 }
 
-func (m *Mux) Remove(name string) error {
+func (m *mux) Remove(name string) error {
 	if m.isMount(name) {
 		m.enter(m.root)
 		return pathErr("remove", name, syscall.EBUSY)
@@ -155,7 +156,7 @@ func (m *Mux) Remove(name string) error {
 // RemoveAll is os.RemoveAll: a mount under name is emptied, and then,
 // since its mount point can't be removed, the call fails with EBUSY,
 // having removed everything else it could.
-func (m *Mux) RemoveAll(name string) error {
+func (m *mux) RemoveAll(name string) error {
 	under := m.mountsUnder(name)
 	if d := m.disk(name); d != m.root && !m.isMount(name) {
 		return d.RemoveAll(name)
@@ -205,11 +206,11 @@ func (m *Mux) RemoveAll(name string) error {
 	return pathErr("unlinkat", path.Clean(name), syscall.EBUSY)
 }
 
-func (m *Mux) Rename(oldpath, newpath string) error {
+func (m *mux) Rename(oldpath, newpath string) error {
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
 	if len(m.mountsUnder(oldpath)) > 0 || len(m.mountsUnder(newpath)) > 0 {
 		// A mount point, or a directory holding one: Linux moves the
-		// mount with it or refuses; the Mux refuses ([mounts]).
+		// mount with it or refuses; the mux refuses ([mounts]).
 		m.enter(m.root)
 		return linkErr(syscall.EBUSY)
 	}
@@ -222,7 +223,7 @@ func (m *Mux) Rename(oldpath, newpath string) error {
 }
 
 // Link is os.Link (dst.Link): EXDEV between disks.
-func (m *Mux) Link(oldname, newname string) error {
+func (m *mux) Link(oldname, newname string) error {
 	d1, d2 := m.disk(oldname), m.disk(newname)
 	if d1 != d2 {
 		m.enter(d1)
@@ -231,25 +232,31 @@ func (m *Mux) Link(oldname, newname string) error {
 	return dst.Link(d1, oldname, newname)
 }
 
-func (m *Mux) Stat(name string) (fs.FileInfo, error) { return m.disk(name).Stat(name) }
-func (m *Mux) ReadDir(name string) ([]fs.DirEntry, error) {
+func (m *mux) Stat(name string) (fs.FileInfo, error) { return m.disk(name).Stat(name) }
+func (m *mux) ReadDir(name string) ([]fs.DirEntry, error) {
 	return m.disk(name).ReadDir(name)
 }
-func (m *Mux) Chmod(name string, mode fs.FileMode) error { return dst.Chmod(m.disk(name), name, mode) }
-func (m *Mux) Chtimes(name string, atime, mtime time.Time) error {
+func (m *mux) Chmod(name string, mode fs.FileMode) error { return dst.Chmod(m.disk(name), name, mode) }
+func (m *mux) Chtimes(name string, atime, mtime time.Time) error {
 	return dst.Chtimes(m.disk(name), name, atime, mtime)
 }
-func (m *Mux) Truncate(name string, size int64) error { return dst.Truncate(m.disk(name), name, size) }
+func (m *mux) Truncate(name string, size int64) error { return dst.Truncate(m.disk(name), name, size) }
 
 // MkdirTemp is os.MkdirTemp: dir "" is the root disk's tmp.
-func (m *Mux) MkdirTemp(dir, pattern string) (string, error) {
+func (m *mux) MkdirTemp(dir, pattern string) (string, error) {
 	return dst.MkdirTemp(m.disk(dir), dir, pattern)
 }
 
 // CreateTemp is os.CreateTemp: dir "" is the root disk's tmp.
-func (m *Mux) CreateTemp(dir, pattern string) (dst.File, error) {
+func (m *mux) CreateTemp(dir, pattern string) (dst.File, error) {
 	return dst.CreateTemp(m.disk(dir), dir, pattern)
 }
 
 // LockFile is dst.LockFile on the disk holding name.
-func (m *Mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }
+func (m *mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }
+
+func init() {
+	muxhook.New = func(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) dst.FS {
+		return newMux(env, root, dirs, mounts)
+	}
+}

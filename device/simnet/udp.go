@@ -55,7 +55,7 @@ type datagram struct {
 // packetConn is a UDP socket: net.PacketConn.
 type packetConn struct {
 	n           *Network
-	h           *Host
+	h           *host
 	w           *dst.Cond // ReadFrom's
 	inc         int       // the host's boot that owns it
 	owner       string    // the process that owns it
@@ -68,7 +68,7 @@ type packetConn struct {
 }
 
 // ListenPacket is net.ListenPacket on this host (UDP only).
-func (h *Host) ListenPacket(network, address string) (net.PacketConn, error) {
+func (h *host) ListenPacket(network, address string) (net.PacketConn, error) {
 	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
 	if !isUDP(network) {
@@ -84,7 +84,7 @@ func (h *Host) ListenPacket(network, address string) (net.PacketConn, error) {
 	return h.bindUDP(a.port, opErr)
 }
 
-func (h *Host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
+func (h *host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
 	if port == 0 {
 		for h.packets[h.nextPort] != nil {
 			h.nextPort++
@@ -276,7 +276,7 @@ type udpConn struct {
 	peer udpAddr
 }
 
-func (h *Host) dialUDP(network, address string) (net.Conn, error) {
+func (h *host) dialUDP(network, address string) (net.Conn, error) {
 	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "dial", Net: network, Err: err} }
 	to, err := h.resolve(address)

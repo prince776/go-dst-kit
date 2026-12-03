@@ -11,8 +11,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-// NetChecks run against w.Net() of a fresh World.
-var NetChecks = []Check{
+// netChecks run against w.Net() of a fresh World.
+var netChecks = []Check{
 	{"net/echo", netEcho},
 	{"net/stream-in-order", netStream},
 	{"net/concurrent-writes", netConcurrentWrites},
