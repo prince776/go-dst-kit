@@ -1,7 +1,8 @@
 // Command dstmigrate rewrites a package to run in a dst.World: the
 // mechanical part of adopting go-dst-kit.
 //
-// It loads the package with type information and rewrites, in place:
+// It loads the package with type information and rewrites, in place,
+// what the substitution table (dstlint/internal/subst) says it rewrites:
 //
 //   - channel types to dst.Chan[T], make(chan T, n) to dst.MakeChan[T](w, n);
 //   - sends to c.Send(v), receives to c.Recv() (or dstRecv(c) where only
@@ -24,6 +25,10 @@
 //     World's of the same signature (w.Now), or reported;
 //   - go statements to w.Go, evaluating the call's arguments first as go
 //     does, and wg.Go(f) on a sync.WaitGroup to wg.Go(w, f);
+//   - sync/atomic: a variable or field every use of which is an atomic
+//     call (atomic.AddInt64(&s.n, 1)) to dst's typed atomic (s.n.Add(1),
+//     n dst.Int64), and atomic.Int64, Bool, Pointer[T], Value and kin
+//     to dst's; anything else stays and is reported, with why;
 //   - runtime.Gosched to w.Yield (a spin loop must let others run), each
 //     reported: a loop that makes its own progress wants w.Gosched
 //     (-gosched);
@@ -154,6 +159,13 @@
 //     dsthttp.DefaultClient(w).Get, ...), bound where the value is taken;
 //     one whose call takes another shape (os.ReadFile, context.WithTimeout,
 //     a -map function, ...) is reported, as it would stay the real one.
+//   - [atomic-retype] A variable or field sync/atomic's integer functions
+//     use becomes dst's typed atomic, and those calls its methods, only
+//     when it is the package's own, unexported, declared without a value
+//     and apart from variables that stay, and every use of it is an
+//     atomic call's operand; otherwise it stays, reported with the
+//     reason. sync/atomic's types become dst's of the same name unless
+//     the package hands one to another package's function.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -198,6 +210,8 @@ import (
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/imports"
+
+	"github.com/prince776/go-dst-kit/dstlint/internal/subst"
 )
 
 const (
@@ -392,6 +406,7 @@ func main() {
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading}
 		m.missing = missingWorldFields(pkg.Types, worlds)
 		marked := hasMarker(pkg.Syntax)
+		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -544,7 +559,7 @@ func placeholders(src []byte) []string {
 // (when qualified: a dot import's are reported instead).
 var rewrittenPkgs = map[string]bool{"time": true, "sync": true, "context": true, "math/rand": true, "math/rand/v2": true,
 	"crypto/rand": true, "runtime": true, "os": true, "io": true, "io/ioutil": true, "path/filepath": true, "net": true,
-	"net/http": true, grpcPath: true}
+	"net/http": true, grpcPath: true, atomicPath: true}
 
 // pkgName is the import path of the package id names, or "" if it names
 // none: sync for both sync.Mutex and gosync.Mutex.
@@ -578,6 +593,7 @@ type migrator struct {
 	// passes its own connection there, so they stay grpc's.
 	keepGRPC  map[ast.Node]bool
 	warned    map[string]bool
+	atomics   atomicPlan // the package's sync/atomic uses (atomics.go)
 	testWorld string
 	// gosched names the functions (Type.Method, Func) whose
 	// runtime.Gosched stays w.Gosched; a value is set once one is met.
@@ -789,6 +805,7 @@ func (m *migrator) file(f *ast.File) bool {
 	before := m.changes
 	m.mutated = m.mutatedIn(f)
 	m.raw, m.keep = m.rawChans(f)
+	m.atomicDecls(f)
 	for _, im := range f.Imports {
 		if p, _ := strconv.Unquote(im.Path.Value); im.Name != nil && im.Name.Name == "." && rewrittenPkgs[p] {
 			m.warn(im, "a dot import of "+p+": dstmigrate rewrites its names only when they are qualified; import it by name first")
@@ -1242,6 +1259,10 @@ func (m *migrator) decl(d ast.Node) {
 			}
 			// By the package the name resolves to, under any import name
 			// (gosync "sync": [renamed-imports]).
+			if id, ok := n.X.(*ast.Ident); ok && m.pkgName(id) == atomicPath {
+				m.atomicType(id, n)
+				break
+			}
 			if id, ok := n.X.(*ast.Ident); ok && m.pkgName(id) != "" {
 				switch m.pkgName(id) + "." + n.Sel.Name {
 				case "sync.Mutex", "sync.RWMutex", "sync.WaitGroup", "sync.Once", "sync.Cond", "sync.NewCond", "sync.Pool",
@@ -1442,6 +1463,9 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 		m.fileMethod(c, n)
 	}
 	m.grpcMethod(n, s)
+	if m.atomicCall(c, n, s) {
+		return
+	}
 	pkg, ok := s.X.(*ast.Ident)
 	if !ok {
 		return
@@ -1723,32 +1747,52 @@ func (m *migrator) funcValue(c *astutil.Cursor, s *ast.SelectorExpr) {
 	}
 }
 
-// worldProcess are os's process identity, environment and exit
-// functions, which the World has as methods of the same name and
-// signature ([process-calls]).
-var worldProcess = map[string]bool{"Getpid": true, "Getppid": true, "Hostname": true, "Getenv": true, "LookupEnv": true,
-	"Setenv": true, "Unsetenv": true, "Clearenv": true, "Environ": true, "ExpandEnv": true, "Exit": true}
+// The file and process rewrites come from the substitution table
+// (internal/subst): its os, io/ioutil entries.
+var (
+	// worldProcess are os's process identity, environment and exit
+	// functions, which the World has as methods of the same name and
+	// signature ([process-calls]).
+	worldProcess = map[string]bool{}
+	// fsMethods are the package os functions the World's FS has, with the
+	// same signature. Lstat isn't one: the real World's Stat follows
+	// symbolic links, so code that detects or skips them would change
+	// meaning in production (it is reported instead).
+	fsMethods = map[string]string{}
+	// fsHelpers are the os functions package dst has as helpers taking the
+	// FS first.
+	fsHelpers = map[string]string{}
+	// ioutilHelpers are io/ioutil's functions that are os's under other
+	// names, mapped to dst's helper for the os one.
+	ioutilHelpers = map[string]string{}
+	// fsMissing are os functions that touch the filesystem but have no
+	// World equivalent: left as they are, with a warning.
+	fsMissing = map[string]bool{}
+)
 
-// fsMethods are the package os functions the World's FS has, with the
-// same signature. Lstat isn't one: the real World's Stat follows
-// symbolic links, so code that detects or skips them would change
-// meaning in production (it is reported instead).
-var fsMethods = map[string]string{"OpenFile": "OpenFile", "Mkdir": "Mkdir", "MkdirAll": "MkdirAll",
-	"Remove": "Remove", "RemoveAll": "RemoveAll", "Rename": "Rename", "Stat": "Stat", "ReadDir": "ReadDir"}
-
-// fsHelpers are the os (and io/ioutil) functions package dst has as
-// helpers taking the FS first.
-var fsHelpers = map[string]string{"Open": "Open", "Create": "Create", "ReadFile": "ReadFile", "WriteFile": "WriteFile", "Link": "Link",
-	"Chmod": "Chmod", "Chtimes": "Chtimes", "Truncate": "Truncate", "MkdirTemp": "MkdirTemp", "CreateTemp": "CreateTemp", "DirFS": "DirFS"}
-
-// ioutilHelpers are io/ioutil's functions that are os's under other
-// names, mapped to dst's helper for the os one.
-var ioutilHelpers = map[string]string{"ReadFile": "ReadFile", "WriteFile": "WriteFile", "TempDir": "MkdirTemp", "TempFile": "CreateTemp"}
-
-// fsMissing are os functions that touch the filesystem but have no World
-// equivalent: left as they are, with a warning.
-var fsMissing = map[string]bool{"Chown": true, "Lchown": true, "Symlink": true, "Readlink": true, "Chdir": true,
-	"Getwd": true, "Lstat": true, "OpenInRoot": true, "OpenRoot": true, "CopyFS": true}
+func init() {
+	for _, e := range subst.Entries {
+		if e.Kind != subst.Func || len(e.World) == 0 && e.Migrate != subst.Report {
+			continue
+		}
+		w := ""
+		if len(e.World) > 0 {
+			w = e.World[0]
+		}
+		switch {
+		case e.Pkg == "os" && e.Migrate == subst.Report:
+			fsMissing[e.Name] = true
+		case e.Pkg == "os" && e.Migrate == subst.Rewrite && slices.Contains(e.Rows, "process"):
+			worldProcess[e.Name] = true
+		case e.Pkg == "os" && e.Migrate == subst.Rewrite && w == "World.FS":
+			fsMethods[e.Name] = e.Name
+		case e.Pkg == "os" && e.Migrate == subst.Rewrite:
+			fsHelpers[e.Name] = w
+		case e.Pkg == "io/ioutil" && e.Migrate == subst.Rewrite:
+			ioutilHelpers[e.Name] = w
+		}
+	}
+}
 
 // fileCall rewrites a filesystem call of package os (or io/ioutil) to
 // the World's FS: os.Rename(a, b) to w.FS().Rename(a, b), os.Open(name)

@@ -56,7 +56,8 @@ func (f Faulty) Transfer(ctx context.Context, from, to string, n int) error {
    apart, use the same error for both. A read maps both to one error; a
    write is where FailAfter finds bugs.
 2. **Partial operations.** Put a `dst.Step` between the effects of an
-   operation that can stop halfway, and return at once on its error.
+   operation that can stop halfway, and return at once on its error
+   (dstlint's `step-result` rule reports one thrown away).
 3. **Error answers.** `dst.Call` can't make the service *answer* with an
    error (a 429, a failed precondition). For that, call `dst.Inject` in
    the fake and return the error response on `dst.Fail`.

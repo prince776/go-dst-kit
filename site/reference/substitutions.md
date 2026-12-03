@@ -4,16 +4,17 @@ Everything that waits or is nondeterministic, and its World form.
 [`dstmigrate`](/guides/migrating) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
+<!-- generated: dstlint/internal/subst (go test -run TestPage -update) -->
 | Go | World | Notes |
 |---|---|---|
 | `go f()` | `w.Go(f)` | `w.GoNamed("name", f)` names it in reports |
 | `make(chan T, n)` | `dst.MakeChan[T](w, n)` | the zero `Chan` is a nil channel |
 | `c <- v`, `v, ok := <-c`, `close(c)` | `c.Send(v)`, `v, ok := c.Recv()`, `c.Close()` | same panics as Go (send on closed, close twice) |
-| `for v := range c` | `for v := range c.All()` | |
+| `for v := range c` | `for v := range c.All()` |  |
 | `select` | `dst.Select(w, cases...)` | see [select](/guides/migrating#select) |
-| `<-ctx.Done()` | `dst.Done(ctx).Recv()` or `dst.OnDone(ctx, fn)` | |
+| `<-ctx.Done()` | `dst.Done(ctx).Recv()` or `dst.OnDone(ctx, fn)` |  |
 | `time.Now`, `Since`, `Until` | `w.Now()`, `w.Since(t)`, `w.Until(t)` | `time.Time` and `time.Duration` are unchanged |
-| `time.Sleep(d)` | `w.Sleep(d)` | |
+| `time.Sleep(d)` | `w.Sleep(d)` |  |
 | `time.NewTimer`, `After`, `AfterFunc`, `NewTicker`, `Tick` | `w.NewTimer(d)`, `w.After(d)`, `w.AfterFunc(d, f)`, `w.NewTicker(d)`, `w.Tick(d)` | timers' `.C` channels are `dst.Chan`s |
 | `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Pool` | `dst.Mutex`, `dst.RWMutex`, `dst.WaitGroup`, `dst.Once`, `dst.Pool` | zero values work; `wg.Go(w, f)`, `TryLock`, `TryRLock`, `RLocker` too |
 | `sync.OnceFunc`, `OnceValue`, `OnceValues` | `dst.OnceFunc(f)`, `dst.OnceValue(f)`, `dst.OnceValues(f)` | work in a simulation even when made outside one (a package-level var) |
@@ -24,6 +25,8 @@ is for reading its output and for what it leaves to you.
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has progressed or time has advanced; a spin no one can end is a deadlock |
 | `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: simulated time jumps to the next timer, or the run hangs if that timer ends it |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | in a simulation the seed draws 1, 2, 4 or 8 (NumCPU at least that), exploring shard counts and pool sizes; the runtime's in the real World. `runtime.GOMAXPROCS(n)` stays: a simulation ignores it |
+| `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Environ`, `Clearenv`, `ExpandEnv`, `Getpid`, `Getppid`, `Hostname`, `os.Exit` | `w.Getenv(k)`, ..., `w.Exit(code)` | os's in the real World; in a simulation each process has its own environment, pid and host name, and `Exit` ends only its process |
+| `signal.NotifyContext`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | a simulation sends only SIGTERM (`process.terminate`), only to a `NotifyContext`; dstlint reports the rest |
 | `math/rand/v2` (`rand.N`) | `w.Rand()`, same names (`dst.N(w.Rand(), n)`) | seeded per machine in simulation |
 | `math/rand` (v1) | `w.MathRand()`, same names | math/rand itself in the real World: `Seed` and the GODEBUGs keep their meaning |
 | `crypto/rand.Read`, `Reader`, `Text` | `w.Rand().CryptoRead`, `dst.CryptoReader(w)`, `dst.CryptoText(w)` | crypto/rand in the real World; seeded in simulation. Crypto key generation doesn't replay whatever the reader: give simulated machines fixed keys |
@@ -34,15 +37,20 @@ is for reading its output and for what it leaves to you.
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
+| `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
+| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
+<!-- end generated -->
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
-switches goroutines between its operations; where that race matters, use
-dst's typed atomics.
+switches goroutines between its operations, so dstlint reports it
+(`[atomic]`) and dstmigrate rewrites what it can to dst's typed
+atomics. The table is generated from the one dstlint and dstmigrate
+both read (`dstlint/internal/subst`).
 
 ## What still escapes
 

@@ -120,7 +120,9 @@ primitives, context timers, global randomness and the os, os/exec, net
 httptest) and gRPC entry points, each with its World replacement and its
 rule's name in brackets (`[escape]`, `[current]`, `[ctx-watcher]`,
 `[real-clock]`, `[shared-primitive]`, `[pooled-world-value]`,
-`[now-sub]`, `[unset-world]`, `[mutable-global]`). It also reports what
+`[now-sub]`, `[unset-world]`, `[mutable-global]`, `[atomic]`: sync/atomic,
+where dst's typed atomics would be explored, and `[step-result]`:
+`dst.Step`'s error thrown away). It also reports what
 the Go runtime gives each real process and a simulation's one test
 process can't (migrating.md §3): `[exit]` (`os.Exit`, `log.Fatal`, a
 logger's Fatal; `log.Panic`), `[iter-pull]`, `[cgo]`, `[gc-timing]`

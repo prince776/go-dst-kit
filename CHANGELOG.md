@@ -78,6 +78,12 @@ release:
   report per-run values with `Harness.Note` and read them from the
   `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
   `Sweep` and `Explore` call first, in a fixed order, then assert.
+- **dstlint has two new rules**: `atomic` reports `sync/atomic` in
+  simulated code (dst's typed atomics take a scheduling point at each
+  operation), and `step-result` reports a `dst.Step` whose error is
+  thrown away. dstmigrate rewrites a variable or field only atomics touch
+  to dst's typed atomic, and atomic's types to dst's, and reports the
+  rest. Turn either off with `-disable`.
 - **dstlint checks every package that imports `dst`**, not only those
   marked `//dst:simulated`: a package one of whose non-test files
   imports `dst` is simulated code. `//dst:real` opts a package out, and

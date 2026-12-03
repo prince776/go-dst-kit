@@ -924,3 +924,52 @@ func Loose() {
 		t.Errorf("a second run changed the wired package:\n%s\n%s", again, after)
 	}
 }
+
+// Verifies: [atomic-retype], [table-rewrites-tested]
+// The table's sample (testdata/table: everything the substitution table
+// says dstmigrate rewrites that no other test uses, and every sync/atomic
+// case) migrates to exactly p.go.golden, which vets, with the report in
+// report.golden: a variable or field every use of which is an atomic
+// call becomes dst's typed atomic and its calls its methods; one read
+// plainly, sharing a declaration with one that stays, exported, or given
+// a value stays and is reported; sync/atomic's types become dst's.
+// Fails if: the output or the report differs from its golden, or the
+// output doesn't vet.
+func TestMigrateTable(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	td := filepath.Join(filepath.Dir(here), "testdata", "table")
+	src, err := os.ReadFile(filepath.Join(td, "p.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/table\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-world", "T=$.w", ".")
+	cmd.Dir = dir
+	report, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("dstmigrate: %v\n%s", err, report)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	want, _ := os.ReadFile(filepath.Join(td, "p.go.golden"))
+	if string(got) != string(want) {
+		t.Errorf("the migrated sample isn't p.go.golden:\n%s", got)
+	}
+	wantReport, _ := os.ReadFile(filepath.Join(td, "report.golden"))
+	if r := strings.ReplaceAll(string(report), dir+string(filepath.Separator), ""); r != string(wantReport) {
+		t.Errorf("the report isn't report.golden:\n%s", r)
+	}
+	vet := exec.Command("go", "vet", ".")
+	vet.Dir = dir
+	if out, err := vet.CombinedOutput(); err != nil {
+		t.Errorf("the migrated sample doesn't vet: %v\n%s", err, out)
+	}
+}

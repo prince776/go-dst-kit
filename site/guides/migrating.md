@@ -86,9 +86,14 @@ The rewrite is in place:
 | `os.OpenFile(...)`, `os.Rename(...)` | `w.FS().OpenFile(...)`, `w.FS().Rename(...)` |
 | `net.Listen`, `net.Dial` | `w.Net().Listen`, `w.Net().Dial` |
 | `rand.IntN(n)` | `w.Rand().IntN(n)` |
+| `atomic.AddInt64(&s.n, 1)` on a field only atomics touch | `s.n.Add(1)`, with `n dst.Int64` |
 
 Where it finds no World it writes `__w`, which won't compile, rather than
-escape silently. Useful flags:
+escape silently: its summary lists each by line and column. Every row it
+can make is in [Substitutions](/reference/substitutions); what it
+can't, it keeps and reports, with why.
+
+Useful flags:
 
 - `-tests` also migrates `_test.go` files; `-test-world` names their
   World (often the real one).

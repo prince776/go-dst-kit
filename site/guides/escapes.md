@@ -83,9 +83,12 @@ decision:
 packages it was given is in scope, dstlint says it checked nothing.
 
 It reports raw goroutines, channels, selects, the clock, sync
-primitives, context timers, global randomness and os, net, net/http and
-gRPC entry points, with their World replacements. Two rules target
-these escapes:
+primitives, `sync/atomic` (`[atomic]`: dst's typed atomics are
+explored), context timers, global randomness and os, net, net/http and
+gRPC entry points, with their World replacements
+([Substitutions](/reference/substitutions) is the same table), and a
+`dst.Step` whose error is thrown away (`[step-result]`). Two rules
+target these escapes:
 
 - a `go` statement whose function captures a context or Done channel,
   or is passed a context, with `dst.AfterDone` as the fix; `//dst:ok`

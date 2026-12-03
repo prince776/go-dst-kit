@@ -27,6 +27,8 @@
 //   - pooled-world-value: a pooled value holding a World's channel or timer
 //   - now-sub: a comparison of a World's Now with a monotonic time
 //   - unset-world: a struct literal leaving its World unset
+//   - atomic: sync/atomic, where dst's typed atomics would be explored
+//   - step-result: dst.Step's error thrown away
 //   - mutable-global: a package-level variable written outside init
 //   - exit: os.Exit, log.Fatal and loggers' Fatal (and log.Panic), which
 //     end every seed of the test process
@@ -79,6 +81,15 @@
 //     checked and why (//dst:real, //dst:simulated, a non-test file
 //     importing dst, or none); cmd/dstlint says on standard error when
 //     none of the packages it was given is in scope.
+//   - [flags-atomic] In a simulated package, sync/atomic's functions and
+//     types are reported (rule atomic), with dst's typed atomic to use:
+//     they take no scheduling point, so a race across them is never
+//     explored.
+//   - [flags-step-result] A call of dst.Step whose result is thrown away
+//     (a statement, assigned to _, deferred or started with go) is
+//     reported (rule step-result): a stopped call must return at once.
+//     Both come from the substitution table (internal/subst), as every
+//     reported object does.
 //   - [flags-current] Every use of dst.Current is reported, in every
 //     package: it is the last resort for code no World reaches; so is a
 //     dot import of dst, which would hide one.
@@ -229,6 +240,9 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/types/typeutil"
+
+	"github.com/prince776/go-dst-kit/dstlint/internal/subst"
 )
 
 // The rules, by the name reports and excuses use.
@@ -242,11 +256,14 @@ const (
 	ruleNowSub     = "now-sub"
 	ruleUnsetWorld = "unset-world"
 	ruleMutable    = "mutable-global"
+	ruleAtomic     = "atomic"
+	ruleStepResult = "step-result"
 )
 
 // Rules lists every rule's name.
 var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
-	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder}
+	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder,
+	ruleAtomic, ruleStepResult}
 
 // Analyzer reports World escapes in simulated packages (InScope).
 var Analyzer = &analysis.Analyzer{
@@ -265,152 +282,6 @@ var showScope bool
 func init() {
 	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(Rules, ", "))
 	Analyzer.Flags.BoolVar(&showScope, "scope", false, "print, for each package, whether it is simulated code (checked) and why")
-}
-
-// goschedAdvice is runtime.Gosched's replacement, which depends on the loop.
-const goschedAdvice = "w.Yield in a spin waiting for another goroutine, w.Gosched in a loop that makes its own progress"
-
-// noEquivalent is the advice for what the World has no replacement for.
-const noEquivalent = "nothing in the World stands for it: keep it out of simulated code, or excuse it (//dst:ok escape: why)"
-
-// funcs maps package path -> function name -> the World replacement.
-var funcs = map[string]map[string]string{
-	"time": {
-		"Now": "w.Now()", "Sleep": "w.Sleep", "Since": "w.Since", "Until": "w.Until",
-		"After": "w.After", "Tick": "w.Tick", "NewTimer": "w.NewTimer",
-		"NewTicker": "w.NewTicker", "AfterFunc": "w.AfterFunc",
-	},
-	"context": {
-		"WithTimeout": "dst.WithTimeout", "WithDeadline": "dst.WithDeadline",
-		"WithTimeoutCause": "dst.WithTimeoutCause", "WithDeadlineCause": "dst.WithDeadlineCause",
-		"WithCancel": "dst.WithCancel", "WithCancelCause": "dst.WithCancelCause",
-		"AfterFunc": "dst.AfterDone",
-	},
-	"math/rand": {
-		"Int": "w.MathRand()", "Intn": "w.MathRand()", "Int63": "w.MathRand()", "Int63n": "w.MathRand()",
-		"Int31": "w.MathRand()", "Int31n": "w.MathRand()", "Uint32": "w.MathRand()", "Uint64": "w.MathRand()",
-		"Float64": "w.MathRand()", "Float32": "w.MathRand()", "Perm": "w.MathRand()", "Shuffle": "w.MathRand()",
-		"Read": "w.MathRand()", "ExpFloat64": "w.MathRand()", "NormFloat64": "w.MathRand()", "Seed": "w.MathRand()",
-	},
-	"math/rand/v2": {
-		"Int": "w.Rand()", "IntN": "w.Rand()", "Int64": "w.Rand()", "Int64N": "w.Rand()",
-		"Int32": "w.Rand()", "Int32N": "w.Rand()", "Uint32": "w.Rand()", "Uint64": "w.Rand()",
-		"Uint32N": "w.Rand()", "Uint64N": "w.Rand()", "UintN": "w.Rand()", "N": "dst.N(w.Rand(), n)", "Uint": "w.Rand()",
-		"Float64": "w.Rand()", "Float32": "w.Rand()", "Perm": "w.Rand()", "Shuffle": "w.Rand()",
-		"ExpFloat64": "w.Rand()", "NormFloat64": "w.Rand()",
-	},
-	"io":          {"Pipe": "dst.Pipe(w)"},
-	"sync":        {"NewCond": "dst.NewCond", "OnceFunc": "dst.OnceFunc", "OnceValue": "dst.OnceValue", "OnceValues": "dst.OnceValues"},
-	"runtime":     {"Gosched": goschedAdvice, "NumCPU": "w.NumCPU", "GOMAXPROCS": "w.GOMAXPROCS to read it (a set is a hint a simulation ignores: excuse it)"},
-	"crypto/rand": {"Read": "w.Rand().CryptoRead", "Int": "crypto/rand.Int(dst.CryptoReader(w), max)", "Text": "dst.CryptoText(w)"},
-	"os/signal": {"NotifyContext": "dst.NotifyContext", "Notify": "dst.NotifyContext",
-		"Ignore": signalAdvice, "Reset": signalAdvice, "Stop": signalAdvice},
-	"os": {
-		"Open": "dst.Open(w.FS(), ...)", "Create": "dst.Create(w.FS(), ...)", "OpenFile": "w.FS().OpenFile",
-		"ReadFile": "dst.ReadFile(w.FS(), ...)", "WriteFile": "dst.WriteFile(w.FS(), ...)",
-		"Remove": "w.FS().Remove", "RemoveAll": "w.FS().RemoveAll", "Rename": "w.FS().Rename",
-		"Mkdir": "w.FS().Mkdir", "MkdirAll": "w.FS().MkdirAll", "ReadDir": "w.FS().ReadDir",
-		"Stat": "w.FS().Stat", "Lstat": "w.FS().Stat where no symbolic link can be (the real World's Stat follows them)", "Truncate": "dst.Truncate(w.FS(), ...)", "Link": "dst.Link(w.FS(), ...)",
-		"Chmod": "dst.Chmod(w.FS(), ...)", "Chtimes": "dst.Chtimes(w.FS(), ...)", "MkdirTemp": "dst.MkdirTemp(w.FS(), ...)",
-		"CreateTemp": "dst.CreateTemp(w.FS(), ...)", "DirFS": "dst.DirFS(w.FS(), dir)",
-		"Pipe": "dst.Pipe(w)", "OpenRoot": "w.FS() (rooted with realworld.Options.Dir)", "OpenInRoot": "w.FS() (rooted with realworld.Options.Dir)",
-		"Chdir":   "names relative to w.FS()'s root (the working directory is the process's, shared by every simulated host)",
-		"Getwd":   "names relative to w.FS()'s root (the working directory is the process's, shared by every simulated host)",
-		"Symlink": noEquivalent, "Readlink": noEquivalent, "Chown": noEquivalent, "Lchown": noEquivalent,
-		"CopyFS": noEquivalent, "NewFile": noEquivalent,
-	},
-	"os/exec":       {"Command": noEquivalent + " (a real process, on the real clock)", "CommandContext": noEquivalent + " (a real process, on the real clock)"},
-	"path/filepath": {"Walk": "dst.Walk(w.FS(), ...)", "WalkDir": "dst.WalkDir(w.FS(), ...)", "Glob": "dst.Glob(w.FS(), ...)"},
-	"io/ioutil":     {"ReadFile": "dst.ReadFile(w.FS(), ...)", "WriteFile": "dst.WriteFile(w.FS(), ...)", "TempDir": "dst.MkdirTemp(w.FS(), ...)", "TempFile": "dst.CreateTemp(w.FS(), ...)"},
-	"net": {
-		"Dial": "w.Net().Dial", "DialTimeout": "dst.DialTimeout(w, ...)", "Listen": "w.Net().Listen", "Pipe": "dst.NetPipe(w)",
-		"ListenTCP": "w.Net().Listen", "DialTCP": "w.Net().Dial", "ListenPacket": "w.Net().ListenPacket",
-		"ListenUDP": "w.Net().ListenPacket", "DialUDP": "w.Net().Dial",
-		"DialIP": noEquivalent, "ListenIP": noEquivalent, "ListenMulticastUDP": noEquivalent,
-		"DialUnix": noEquivalent, "ListenUnix": noEquivalent, "ListenUnixgram": noEquivalent,
-		"FileConn": noEquivalent, "FileListener": noEquivalent, "FilePacketConn": noEquivalent,
-		"LookupHost": resolveAdvice, "LookupIP": resolveAdvice, "LookupAddr": resolveAdvice, "LookupCNAME": resolveAdvice,
-		"LookupMX": resolveAdvice, "LookupNS": resolveAdvice, "LookupSRV": resolveAdvice, "LookupTXT": resolveAdvice,
-		"LookupPort": resolveAdvice, "ResolveTCPAddr": resolveAdvice, "ResolveUDPAddr": resolveAdvice, "ResolveIPAddr": resolveAdvice,
-	},
-	"net/http": {
-		"ListenAndServe": "dsthttp.ListenAndServe(w, ...)", "Serve": "dsthttp.Serve(w, ...)", "Get": "dsthttp.DefaultClient(w).Get",
-		"Post": "dsthttp.DefaultClient(w).Post", "Head": "dsthttp.DefaultClient(w).Head", "PostForm": "dsthttp.DefaultClient(w).PostForm",
-		"ListenAndServeTLS": "dsthttp.ListenAndServe(w, ...) in simulation (it has no TLS); " + noEquivalent,
-		"ServeTLS":          "dsthttp.Serve(w, ...) in simulation (it has no TLS); " + noEquivalent,
-		"TimeoutHandler":    "a context from dst.WithTimeout(w, r.Context(), d) in the handler (TimeoutHandler's timer is real)",
-	},
-	"net/http/httptest": {
-		"NewServer":          "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
-		"NewUnstartedServer": "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
-		"NewTLSServer":       "dsthttp.Serve(w, ln, h) on ln from w.Net().Listen",
-	},
-	"google.golang.org/grpc": {
-		"NewServer": "dstgrpc.NewServerExact(w, ...)", "NewClient": "dstgrpc.NewClientExact(w, ...)", "Dial": "grpc.NewClient, as dstgrpc.NewClientExact(w, ...)",
-		"DialContext": "grpc.NewClient, as dstgrpc.NewClientExact(w, ...)",
-	},
-}
-
-// signalAdvice is the advice for os/signal beyond NotifyContext: a
-// simulation sends only SIGTERM, only through dst.NotifyContext.
-const signalAdvice = "dst.NotifyContext (a simulation sends SIGTERM only, only to it: an ignored or reset signal is invisible there, " +
-	"and the process dies at once where production would not)"
-
-// resolveAdvice is the advice for name resolution.
-const resolveAdvice = "a host name dialed through w.Net() (the World's network resolves names itself; the real resolver asks real DNS)"
-
-// types maps package path -> type name -> the World replacement.
-var typeNames = map[string]map[string]string{
-	"sync": {
-		"Mutex": "dst.Mutex", "RWMutex": "dst.RWMutex", "WaitGroup": "dst.WaitGroup",
-		"Once": "dst.Once", "Cond": "dst.Cond", "Pool": "dst.Pool",
-	},
-	"time": {"Timer": "dst.Timer", "Ticker": "dst.Ticker"},
-	"net":  {"Dialer": "w.Net().DialContext", "ListenConfig": "w.Net().Listen", "Resolver": resolveAdvice},
-}
-
-// methodEscape is a library method that escapes the World.
-type methodEscape struct {
-	rule, why, use string
-}
-
-// methods maps package path -> type name -> method name -> how it
-// escapes: library methods that read or wait on the real clock, and
-// http.Server's serving methods.
-var methods = map[string]map[string]map[string]methodEscape{
-	"golang.org/x/time/rate": {
-		"Limiter": {
-			"Wait":     {ruleRealClock, "reads the real clock", "contrib/rate's Limiter (x/time/rate on the World's clock)"},
-			"WaitN":    {ruleRealClock, "reads the real clock", "contrib/rate's Limiter"},
-			"Allow":    {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or AllowN(w.Now(), 1)"},
-			"Reserve":  {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or ReserveN(w.Now(), 1)"},
-			"Tokens":   {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or TokensAt(w.Now())"},
-			"SetLimit": {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or SetLimitAt(w.Now(), r)"},
-			"SetBurst": {ruleRealClock, "reads the real clock", "contrib/rate's Limiter, or SetBurstAt(w.Now(), b)"},
-		},
-		"Reservation": {
-			"Delay":  {ruleRealClock, "reads the real clock", "DelayFrom(w.Now())"},
-			"Cancel": {ruleRealClock, "reads the real clock", "CancelAt(w.Now())"},
-		},
-	},
-	"net/http": {"Server": {
-		"Serve":             {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
-		"ServeTLS":          {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
-		"ListenAndServe":    {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
-		"ListenAndServeTLS": {ruleEscape, "serves outside the World (net/http's own goroutines and timers)", serverAdvice},
-	}},
-}
-
-// serverAdvice is the advice for an http.Server's serving methods: the
-// simulation serves with dsthttp, production keeps the server.
-const serverAdvice = "dsthttp.Serve(w, ln, srv.Handler) in simulated code; http.Server's timeouts and Shutdown have no simulated equivalent, " +
-	"so a production path that needs them keeps srv and excuses this line (//dst:ok escape: why)"
-
-// vars maps package path -> variable name -> the World replacement.
-var vars = map[string]map[string]string{
-	"net/http":    {"DefaultClient": "dsthttp.DefaultClient(w)", "DefaultTransport": "dsthttp.Transport(w)"},
-	"crypto/rand": {"Reader": "dst.CryptoReader(w)"},
-	"net":         {"DefaultResolver": resolveAdvice},
 }
 
 const dstPath = "github.com/prince776/go-dst-kit/dst"
@@ -503,7 +374,23 @@ func run(pass *analysis.Pass) (any, error) {
 				return true
 			}
 			switch n := n.(type) {
+			case *ast.ExprStmt:
+				discardedResult(pass, n.X, report)
+			case *ast.DeferStmt:
+				discardedResult(pass, n.Call, report)
+			case *ast.AssignStmt:
+				switch {
+				case len(n.Lhs) == len(n.Rhs):
+					for i, r := range n.Rhs {
+						if isBlank(n.Lhs[i]) {
+							discardedResult(pass, r, report)
+						}
+					}
+				case len(n.Rhs) == 1 && allBlank(n.Lhs):
+					discardedResult(pass, n.Rhs[0], report)
+				}
 			case *ast.GoStmt:
+				discardedResult(pass, n.Call, report)
 				if waitsOnContext(pass, f, n) {
 					report(ruleCtxWatcher)(n.Pos(), "go statement escapes the World; use w.Go: it waits on a context (a cancel watcher?), which wakes it at a real moment; use dst.AfterDone")
 					return true
@@ -561,10 +448,39 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// listed reports whether a package has anything dstlint reports.
-func listed(path string) bool {
-	return funcs[path] != nil || typeNames[path] != nil || vars[path] != nil || methods[path] != nil
+// discardedResult reports a call, its result thrown away, of a function
+// whose result must be used (a subst.Result entry: dst.Step).
+func discardedResult(pass *analysis.Pass, e ast.Expr, report func(rule string) reporter) {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return
+	}
+	fn, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Func)
+	if !ok || fn.Pkg() == nil {
+		return
+	}
+	recv := ""
+	if sig, _ := fn.Type().(*types.Signature); sig != nil && sig.Recv() != nil {
+		recv = recvName(sig.Recv().Type())
+	}
+	if r, found := subst.Lookup(fn.Pkg().Path(), recv, fn.Name()); found && r.Kind == subst.Result {
+		report(r.Rule)(call.Pos(), "%s's result %s; use %s", qualified(lastElem(fn.Pkg().Path()), recv, fn.Name()), r.Why, r.Use)
+	}
 }
+
+func isBlank(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == "_" }
+
+func allBlank(es []ast.Expr) bool {
+	for _, e := range es {
+		if !isBlank(e) {
+			return false
+		}
+	}
+	return true
+}
+
+// listed reports whether a package has anything dstlint reports.
+func listed(path string) bool { return subst.Listed(path) }
 
 // isNamed reports whether t (or what it points to) is the named type
 // path.name.
@@ -626,32 +542,37 @@ func dotImported(pass *analysis.Pass, f *ast.File, id *ast.Ident) bool {
 // listedUse reports id if it names a listed function, type, variable or
 // method.
 func listedUse(pass *analysis.Pass, id *ast.Ident, report func(rule string) reporter) {
-	escape := report(ruleEscape)
 	obj := pass.TypesInfo.Uses[id]
 	if obj == nil || obj.Pkg() == nil {
 		return
 	}
-	path, name := obj.Pkg().Path(), obj.Name()
-	switch obj.(type) {
+	path, name, recv := obj.Pkg().Path(), obj.Name(), ""
+	var kind subst.Kind
+	switch obj := obj.(type) {
 	case *types.Func:
+		kind = subst.Func
 		if sig, _ := obj.Type().(*types.Signature); sig != nil && sig.Recv() != nil {
-			if m, found := methods[path][recvName(sig.Recv().Type())][name]; found {
-				report(m.rule)(id.Pos(), "%s.%s.%s %s; use %s", lastElem(path), recvName(sig.Recv().Type()), name, m.why, m.use)
-			}
-			return // other methods are judged by their receiver's type
-		}
-		if repl, found := funcs[path][name]; found {
-			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
+			kind, recv = subst.Method, recvName(sig.Recv().Type())
 		}
 	case *types.TypeName:
-		if repl, found := typeNames[path][name]; found {
-			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
-		}
+		kind = subst.Type
 	case *types.Var:
-		if repl, found := vars[path][name]; found && !obj.(*types.Var).IsField() {
-			escape(id.Pos(), "%s.%s escapes the World; use %s", lastElem(path), name, repl)
+		if obj.IsField() {
+			return
 		}
+		kind = subst.Var
+	default:
+		return
 	}
+	e, found := subst.Lookup(path, recv, name)
+	if !found || e.Kind != kind || e.Custom || e.Quiet {
+		return
+	}
+	why := e.Why
+	if why == "" {
+		why = "escapes the World"
+	}
+	report(e.Rule)(id.Pos(), "%s %s; use %s", qualified(lastElem(path), recv, name), why, e.Use)
 }
 
 // optedIn reports whether the package's files are simulated code (see

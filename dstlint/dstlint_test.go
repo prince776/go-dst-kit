@@ -207,3 +207,12 @@ func TestCgoImport(t *testing.T) {
 func TestSetupState(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "setupstate")
 }
+
+// Verifies: [flags-atomic], [flags-step-result]
+// Fails if: a sync/atomic function or type goes unreported in a
+// simulated package, dst's typed atomic is reported, an excused line is
+// reported; or dst.Step's result thrown away (a statement, _ =, defer)
+// goes unreported, or a checked or kept one is reported.
+func TestAtomicAndStepResult(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "atomics", "stepresult")
+}

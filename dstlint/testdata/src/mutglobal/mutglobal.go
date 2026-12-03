@@ -7,18 +7,19 @@ import (
 	"time"
 )
 
-var requests int // want `package-level requests is written outside init \(mutglobal.go:41\)`
+var requests int // want `package-level requests is written outside init \(mutglobal.go:42\)`
 
-var cache = map[string]int{} // want `package-level cache is written outside init \(mutglobal.go:42\)`
+var cache = map[string]int{} // want `package-level cache is written outside init \(mutglobal.go:43\)`
 
 var (
-	seen    []string         // want `package-level seen is written outside init \(mutglobal.go:43\)`
-	conf    struct{ n int }  // want `package-level conf is written outside init \(mutglobal.go:44\)`
-	hits    atomic.Int64     // want `package-level hits is written outside init \(mutglobal.go:45\)`
-	byName  sync.Map         // want `package-level byName is written outside init \(mutglobal.go:46\)`
-	gone    = map[int]bool{} // want `package-level gone is written outside init \(mutglobal.go:47\)`
-	current *server          // want `package-level current is written outside init \(mutglobal.go:48\)`
-	inc     int              // want `package-level inc is written outside init \(mutglobal.go:49\)`
+	seen []string        // want `package-level seen is written outside init \(mutglobal.go:44\)`
+	conf struct{ n int } // want `package-level conf is written outside init \(mutglobal.go:45\)`
+	//dst:ok atomic: the case here is the global, not its operations
+	hits    atomic.Int64     // want `package-level hits is written outside init \(mutglobal.go:46\)`
+	byName  sync.Map         // want `package-level byName is written outside init \(mutglobal.go:47\)`
+	gone    = map[int]bool{} // want `package-level gone is written outside init \(mutglobal.go:48\)`
+	current *server          // want `package-level current is written outside init \(mutglobal.go:49\)`
+	inc     int              // want `package-level inc is written outside init \(mutglobal.go:50\)`
 )
 
 // Not reported: set only in the declaration or in init, read only, a

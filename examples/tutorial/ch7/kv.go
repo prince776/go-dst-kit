@@ -34,7 +34,7 @@ type Store struct {
 	done  map[string]int
 	bugs  Bugs
 
-	mirroring atomic.Int64 // writes waiting on the index
+	mirroring atomic.Int64 //dst:ok atomic: a gauge the test reads between steps; its writers race on nothing
 }
 
 // #region gauge
