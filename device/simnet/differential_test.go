@@ -182,15 +182,21 @@ func runSockScript(w *dst.World, intN func(int) int, steps int, seen map[string]
 		got := ""
 		switch op.kind {
 		case "write":
+			c.SetWriteDeadline(w.Now().Add(10 * time.Second))
 			n, err := c.Write([]byte(op.data))
 			if got = sockErr(err); err == nil && n != len(op.data) {
 				got = fmt.Sprintf("wrote %d of %d", n, len(op.data))
 			}
 		case "read":
 			p := make([]byte, op.n)
+			// Bytes or the end are on their way: 10s is "never came",
+			// reported with the script so far, where a Read with no
+			// deadline would hang the test.
+			wait := 10 * time.Second
 			if op.want == "timeout" {
-				c.SetReadDeadline(w.Now().Add(20 * time.Millisecond))
+				wait = 20 * time.Millisecond
 			}
+			c.SetReadDeadline(w.Now().Add(wait))
 			n, err := io.ReadFull(c, p)
 			c.SetReadDeadline(time.Time{})
 			if got = sockErr(err); err == nil {
@@ -209,7 +215,7 @@ func runSockScript(w *dst.World, intN func(int) int, steps int, seen map[string]
 			}
 		case "recv":
 			p := make([]byte, op.n)
-			wait := 2 * time.Second // it is on its way
+			wait := 10 * time.Second // it is on its way
 			if op.want == "timeout" {
 				wait = 20 * time.Millisecond
 			}

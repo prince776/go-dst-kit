@@ -120,7 +120,8 @@ func netHalfClose(w *dst.World) {
 			return
 		}
 		defer c.Close()
-		req, err := io.ReadAll(c) // to the client's CloseWrite
+		c.SetDeadline(w.Now().Add(30 * time.Second)) // a failure, not a hang
+		req, err := io.ReadAll(c)                    // to the client's CloseWrite
 		if err != nil {
 			served.Send("read: " + err.Error())
 			return
@@ -135,6 +136,7 @@ func netHalfClose(w *dst.World) {
 	c, err := w.Net().Dial("tcp", ln.Addr().String())
 	must(err)
 	defer c.Close()
+	c.SetDeadline(w.Now().Add(30 * time.Second))
 	_, err = c.Write([]byte("request"))
 	must(err)
 	must(dst.CloseWrite(c))
@@ -159,6 +161,7 @@ func netHalfClose(w *dst.World) {
 			return
 		}
 		defer c.Close()
+		c.SetDeadline(w.Now().Add(30 * time.Second))
 		b, err := io.ReadAll(c)
 		if err != nil {
 			got.Send("read: " + err.Error())
