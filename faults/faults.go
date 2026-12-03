@@ -110,10 +110,10 @@ func HostPause() *fault.ScheduledFault { return hostPause }
 var hostPause *fault.ScheduledFault = fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 	fault.AnyHost().Where(func(h fault.Host) bool { return !h.Paused() }),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
-		if !h.Freeze() {
+		if !h.Pause() {
 			return fault.Undo{}
 		}
-		return inj.For(h.Thaw)
+		return inj.For(h.Resume)
 	}, fault.Lasting(10*time.Millisecond, pauseMax))
 
 // ProcessPause freezes one process alone (SIGSTOP, a long GC pause in it)
@@ -149,12 +149,12 @@ var hostSlow fault.Fault = &rhythm[fault.Host]{
 	name: "host.slow", every: [2]time.Duration{10 * time.Millisecond, 100 * time.Millisecond},
 	where: fault.AnyHost().Some(fault.Chance(0, 0.4)),
 	act: func(h fault.Host, d time.Duration) fault.Undo {
-		if !h.Freeze() { // refused if it is paused already
+		if !h.Pause() { // refused if it is paused already
 			return fault.Undo{}
 		}
 		return fault.Undo{After: d, Do: func() {
 			if !h.Lost() {
-				h.Thaw()
+				h.Resume()
 			}
 		}}
 	},
@@ -230,7 +230,7 @@ const (
 	outageMax = 3162278 * time.Microsecond
 )
 
-// LinkCut partitions the nodes: every link across a random split, both
+// LinkCut partitions the hosts: every link across a random split, both
 // ways, until it heals; in half the runs half the cuts are one way
 // (traffic flows from one side only).
 func LinkCut() fault.Fault { return linkCut }

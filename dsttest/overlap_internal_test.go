@@ -50,9 +50,9 @@ func TestOverlapRefused(t *testing.T) {
 			h.unblock("a", "b")
 
 			host := hostT{a}
-			check(host.Freeze(), "the first freeze was refused")
-			check(!host.Freeze(), "a second freeze took effect")
-			host.Thaw()
+			check(host.Pause(), "the first freeze was refused")
+			check(!host.Pause(), "a second freeze took effect")
+			host.Resume()
 			check(!a.Paused(), "the first freeze's undo didn't thaw")
 			check(host.PowerOff(), "the first power-off was refused")
 			check(!host.PowerOff(), "a second power-off took effect")

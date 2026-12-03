@@ -141,11 +141,11 @@ func powerLossIsSilent(h *dsttest.Harness) func(w *dst.World) {
 	return func(w *dst.World) {
 		c := dialB(w)
 		w.Sleep(100 * time.Millisecond)
-		b.Crash()
+		b.PowerOff()
 		if err := readErr(w, c, time.Second); !errors.Is(err, os.ErrDeadlineExceeded) {
 			failf("a read from a powered-off host: %v, want silence until the deadline", err)
 		}
-		b.Restart()
+		b.PowerOn()
 		w.Sleep(100 * time.Millisecond)
 		c.Write([]byte("are you there?"))
 		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
@@ -186,8 +186,8 @@ func nothingCrossesBoots(h *dsttest.Harness) func(w *dst.World) {
 		h.Partition([]string{"test"}, []string{"b"})
 		c.Write([]byte("for the old boot"))
 		w.Sleep(100 * time.Millisecond)
-		b.Crash()
-		b.Restart()
+		b.PowerOff()
+		b.PowerOn()
 		w.Sleep(100 * time.Millisecond)
 		h.Heal()
 		w.Sleep(time.Second)
@@ -223,7 +223,7 @@ func sendersPowerLossDropsHeld(h *dsttest.Harness) func(w *dst.World) {
 		for !wrote {
 			w.Sleep(time.Millisecond)
 		}
-		a.Crash()
+		a.PowerOff()
 		h.Heal()
 		w.Sleep(time.Second)
 		if len(got) > 0 {

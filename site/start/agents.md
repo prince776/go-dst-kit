@@ -89,7 +89,7 @@ bug, pretty-printed:
     "coverage": {
         "fault: host.power-loss": 4,
         "fault: link.cut": 7,
-        "host crashed": 4,
+        "host powered off": 4,
         "point index.add: fail": 15,
         "point index.add: fail-after": 2
     }

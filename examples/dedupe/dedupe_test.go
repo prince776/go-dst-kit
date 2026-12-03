@@ -54,7 +54,7 @@ func harness(bugs dedupe.Bugs) func(h *dsttest.Harness) {
 			})
 		}
 		h.Final("every message applied exactly once", func(w *dst.World) error {
-			consumer.Crash() // whatever is applied must be durable
+			consumer.PowerOff() // whatever is applied must be durable
 			recs, err := wal.Read(consumer.World().FS(), dedupe.EffectsLog)
 			if err != nil {
 				return err

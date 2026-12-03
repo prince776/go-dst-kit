@@ -175,7 +175,7 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	down := h.settings.RestartDelay
 	h.sim.S.SpawnRoot(h.test.M, "restart after a panic", func() {
 		h.test.World.Sleep(down)
-		m.Restart()
+		m.PowerOn()
 	})
 	return true
 }

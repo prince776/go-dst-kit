@@ -17,12 +17,12 @@ type Target interface {
 }
 
 // Host is a box with an address, devices and a clock, running one or
-// more processes (Processes, the main one first), or a service's node.
+// more processes (Processes, the main one first), or a service (a host of its own on the network).
 type Host interface {
 	Target
 	Labels() map[string]string
 	Up() bool     // powered and not lost
-	Paused() bool // frozen
+	Paused() bool // paused (Pause)
 	Lost() bool   // gone for good
 	// Spared is a host faults never take down (dsttest.NeverCrash()): its
 	// PowerOff, Kill and Lose are refused.
@@ -36,9 +36,9 @@ type Host interface {
 	// hadn't made durable. PowerOn boots it again.
 	PowerOff() bool
 	PowerOn()
-	// Freeze stops it (a VM stall) until Thaw.
-	Freeze() bool
-	Thaw()
+	// Pause stops it (a VM stall) until Resume.
+	Pause() bool
+	Resume()
 	// Lose takes it down for good, with its devices.
 	Lose() bool
 }
@@ -103,8 +103,8 @@ type Skipper interface {
 type System interface {
 	Hosts() []Host // in creation order (services aside)
 	Processes() []Process
-	// Links is every ordered pair of distinct nodes (hosts, and the test's
-	// own node), the test's node first.
+	// Links is every ordered pair of distinct hosts (the test's own
+	// "test" among them), the test's first.
 	Links() []Link
 	Devices() []Device
 	Services() []Host
@@ -247,7 +247,7 @@ func AnyLink() Chooser[Link] {
 	return Chooser[Link]{label: "any link", from: func(sys System) []Link { return sys.Links() }}
 }
 
-// Split is every link across a random split of the nodes into two
+// Split is every link across a random split of the hosts into two
 // non-empty sides, both ways: a partition.
 func Split() Chooser[Link] { return split(false) }
 
@@ -256,7 +256,7 @@ func SplitOneWay() Chooser[Link] { return split(true) }
 
 func split(oneWay bool) Chooser[Link] {
 	c := AnyLink()
-	c.label = "a split of the nodes"
+	c.label = "a split of the hosts"
 	if oneWay {
 		c.label += ", one way"
 	}
@@ -286,14 +286,14 @@ func split(oneWay bool) Chooser[Link] {
 	return c
 }
 
-// Service is the named service's node, when up.
+// Service is the named service, when up.
 func Service(name string) Chooser[Host] {
 	c := AnyService().Where(func(h Host) bool { return h.Name() == name })
 	c.label = "service " + name
 	return c
 }
 
-// AnyService is any service node that is up.
+// AnyService is any service that is up.
 func AnyService() Chooser[Host] {
 	return Chooser[Host]{label: "any service", from: func(sys System) []Host {
 		return slices.DeleteFunc(slices.Clone(sys.Services()), func(h Host) bool { return !h.Up() })

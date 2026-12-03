@@ -45,8 +45,8 @@ type HostOption func(*Host)
 // NeverCrash exempts a host from the runner's crashes: faults never
 // power it off, kill it or lose it (fault.Host.Spared), and its disks
 // inject no errors and never lose power inside an I/O call. It can still
-// be partitioned and paused, and the test can still crash it with
-// m.Crash.
+// be partitioned and paused, and the test can still power it off with
+// m.PowerOff.
 func NeverCrash() HostOption { return func(m *Host) { m.neverCrash = true } }
 
 // Env gives each of the host's processes an environment ("KEY=value"
@@ -258,7 +258,7 @@ func (h *Harness) restartAfterPowerLoss(m *Host) {
 		w.Sleep(down)
 		if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
 			h.Logf("inject: restart %s", m.Name())
-			m.Restart()
+			m.PowerOn()
 		}
 	})
 }
@@ -327,18 +327,19 @@ func (m *Host) Name() string { return m.m.Name }
 // World is the host's World.
 func (m *Host) World() *dst.World { return m.m.World }
 
-// Dead reports whether the host is crashed.
+// Dead reports whether the host is powered off (or lost).
 func (m *Host) Dead() bool { return m.h.sim.S.Reads() && m.m.Dead() } // [foreign-reads-fail]
 
-// Crash crashes the host now.
-func (m *Host) Crash() {
+// PowerOff cuts the host's power now: every process dies, and its disks
+// lose what they hadn't made durable. PowerOn boots it again.
+func (m *Host) PowerOff() {
 	if !m.m.Dead() {
-		m.h.Sometimes("host crashed")
+		m.h.Sometimes("host powered off")
 		m.m.Crash()
 	}
 }
 
-// Kill kills the host's process now: like Crash, but its host stays
+// Kill kills the host's process now: like PowerOff, but its host stays
 // up, so its disk keeps everything written (synced or not).
 func (m *Host) Kill() {
 	if !m.m.Dead() {
@@ -371,7 +372,7 @@ func (m *Host) Killed() bool { return m.m.M.Killed() }
 //
 // A freeze holds the host's processes as it found them: one a fault had
 // already paused (process.pause) stays paused when the host resumes, and
-// one restarted while the host is frozen starts frozen ([freeze-holds]).
+// one restarted while the host is frozen starts frozen ([host-pause-holds]).
 func (m *Host) Pause() {
 	if !m.m.Dead() && !m.frozen {
 		m.h.Sometimes("host paused")
@@ -410,8 +411,8 @@ func (m *Host) Paused() bool {
 	return m.h.sim.S.Reads() && !m.m.Dead() && (m.frozen || m.procs[0].Paused())
 }
 
-// Restart restarts a crashed host.
-func (m *Host) Restart() {
+// PowerOn boots a powered-off host (not a lost one).
+func (m *Host) PowerOn() {
 	if m.m.Dead() && !m.lost {
 		m.frozen, m.held = false, nil // a power loss ended the freeze
 		boot := m.m.Down()            // powered off: this is a boot, not a process restart
@@ -431,7 +432,7 @@ func (m *Host) Lose() {
 	if m.lost {
 		return
 	}
-	m.Crash()
+	m.PowerOff()
 	m.lost = true
 	m.h.Sometimes("host lost")
 }

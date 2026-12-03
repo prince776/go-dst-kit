@@ -174,8 +174,8 @@ func TestAfterKillFails(t *testing.T) {
 			h.Go(func(w *dst.World) {
 				w.Sleep(10 * time.Millisecond)
 				if c.power {
-					a.Crash()
-					a.Restart()
+					a.PowerOff()
+					a.PowerOn()
 				} else {
 					side.Kill()
 					h.Process(a, "user", func(w *dst.World) { c.use(s) })

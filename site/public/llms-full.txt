@@ -882,7 +882,7 @@ fails:
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
 seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
-    faults: link.cut (every ~1.36s, for ~1.1s, a split of the nodes); link.reset (rate 0.0921%)
+    faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
 Four times a cut or reset lost the reply to an applied write, and the
@@ -1042,7 +1042,7 @@ $ go test -run TestStore -v
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      229 times
           ...
-          host crashed                                        63 seeds ( 63.0%)      229 times
+          host powered off                                    63 seeds ( 63.0%)      229 times
 --- PASS: TestStore (1.28s)
 ```
 
@@ -1880,7 +1880,7 @@ bug, pretty-printed:
     "coverage": {
         "fault: host.power-loss": 4,
         "fault: link.cut": 7,
-        "host crashed": 4,
+        "host powered off": 4,
         "point index.add: fail": 15,
         "point index.add: fail-after": 2
     }
@@ -2703,7 +2703,7 @@ locks but must not use the World (no sleeps, channels or `dst.Mutex`).
 Keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.Crash()`, then `m.World().FS()`).
+its disk (`m.PowerOff()`, then `m.World().FS()`).
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](guides/proving-checks.md) match failures by name.
@@ -3065,7 +3065,7 @@ the event log, then rule out the harness ([chapter
 
 ```text
 seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
-    faults: link.cut (every ~1.36s, for ~1.1s, a split of the nodes); link.reset (rate 0.0921%)
+    faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 9d13de7c48480b83
@@ -5660,6 +5660,11 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
+| `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
+| marker `host crashed` | `host powered off` (`h.Expect` names it) |
+| event log `inject: freeze NAME`, `inject: thaw NAME` | `inject: pause NAME`, `inject: resume NAME` |
+| `link.cut`'s summary "a split of the nodes" | "a split of the hosts" |
 | `-dst.json` field `trace`; `"schema": 1` | `fingerprint`; `"schema": 2` (a reader of schema 1 must be updated) |
 | bundle format `dst-bundle/1.0`: manifest `sim_time_ns`, `failure.error`, `failure.time_ns`; events' `t_ns` | `dst-bundle/2.0`: `sim_ns` for each, `failure.message`. `dst` reads 2.x only; a 1.x bundle fails saying to use the dst that wrote it (rerun the seed to write a new one) |
 | `dst explain -json` field `error` | `message` |
@@ -8073,10 +8078,10 @@ Verified:
     function is fresh at a restart. State that must die with a process belongs
     to an instance the start function makes (dstlint's [flags-mutable-global]
     reports the package-level kind).
-  - [freeze-holds] A host freeze holds the host's processes as it found them:
-    its thaw resumes only those it paused (one a process.pause holds stays
-    paused until that ends), a process's own pause, kill or termination is
-    refused while the host is frozen, and a process restarted then starts
+  - [host-pause-holds] A host freeze holds the host's processes as it found
+    them: its thaw resumes only those it paused (one a process.pause holds
+    stays paused until that ends), a process's own pause, kill or termination
+    is refused while the host is frozen, and a process restarted then starts
     frozen.
   - [cut-owners] A cut link stays cut while anything holds it: a fault's heal
     doesn't lift the test's own Partition of the same link (Harness.Heal ends
@@ -8412,11 +8417,11 @@ type Entry struct {
     Target is a host ("db1"), one of its disks ("db1/disk", "db1/disk@/wal"),
     a link one way ("db1>db2"; the test's host is "test"), a service, or "" for
     every link (a network-wide latency spike). Fault is the fault that began it,
-    and N its fault event (as Result.FaultLog and Path.Drop number them); Fault
-    "" is the test's own action (Host.Crash, Partition) or the code's (a panic's
-    restart), and N 0 is no numbered event (a property, all run; a per-call
-    fault, such as a power loss inside an I/O call). To is zero while it lasts;
-    an Injected entry is an instant (To equals From).
+    and N its fault event (as Result.FaultLog and Path.Drop number them);
+    Fault "" is the test's own action (Host.PowerOff, Partition) or the code's
+    (a panic's restart), and N 0 is no numbered event (a property, all run;
+    a per-call fault, such as a power loss inside an I/O call). To is zero while
+    it lasts; an Injected entry is an instant (To equals From).
 
 type Escape struct {
 	Warning
@@ -8748,11 +8753,8 @@ type Host struct {
 func (m *Host) Clock() (offset time.Duration, rate float64)
     Clock reports the host's clock: local time = offset + rate x true time.
 
-func (m *Host) Crash()
-    Crash crashes the host now.
-
 func (m *Host) Dead() bool
-    Dead reports whether the host is crashed.
+    Dead reports whether the host is powered off (or lost).
 
 func (m *Host) Faulted(name string) bool
     Faulted reports whether the fault name has hit the host (the host, a process
@@ -8767,7 +8769,7 @@ func (m *Host) Goroutines() []string
     should have stopped.
 
 func (m *Host) Kill()
-    Kill kills the host's process now: like Crash, but its host stays up,
+    Kill kills the host's process now: like PowerOff, but its host stays up,
     so its disk keeps everything written (synced or not).
 
 func (m *Host) Killed() bool
@@ -8798,17 +8800,21 @@ func (m *Host) Pause()
 
     A freeze holds the host's processes as it found them: one a fault had
     already paused (process.pause) stays paused when the host resumes, and one
-    restarted while the host is frozen starts frozen ([freeze-holds]).
+    restarted while the host is frozen starts frozen ([host-pause-holds]).
 
 func (m *Host) Paused() bool
     Paused reports whether the host is paused: frozen, or its main process
     paused.
 
+func (m *Host) PowerOff()
+    PowerOff cuts the host's power now: every process dies, and its disks lose
+    what they hadn't made durable. PowerOn boots it again.
+
+func (m *Host) PowerOn()
+    PowerOn boots a powered-off host (not a lost one).
+
 func (m *Host) Processes() []*Process
     Processes are the host's processes, its main one first.
-
-func (m *Host) Restart()
-    Restart restarts a crashed host.
 
 func (m *Host) Resume()
     Resume lets a paused host run again: the processes its freeze paused,
@@ -8866,7 +8872,7 @@ func NeverCrash() HostOption
     NeverCrash exempts a host from the runner's crashes: faults never power it
     off, kill it or lose it (fault.Host.Spared), and its disks inject no errors
     and never lose power inside an I/O call. It can still be partitioned and
-    paused, and the test can still crash it with m.Crash.
+    paused, and the test can still power it off with m.PowerOff.
 
 func RootDisk(mk func(env sim.Env) device.Disk) HostOption
     RootDisk gives the host a root disk of the test's own (package device)
@@ -9181,7 +9187,7 @@ func (p *Process) Paused() bool
 
 func (p *Process) Restart()
     Restart starts a dead process again, if its host is up. On a frozen host it
-    starts frozen, held by the freeze ([freeze-holds]).
+    starts frozen, held by the freeze ([host-pause-holds]).
 
 func (p *Process) Resume()
     Resume thaws a process Pause paused.
@@ -10103,7 +10109,7 @@ func AnyProcess() Chooser[Process]
     AnyProcess is any process that is up, on a host that is up.
 
 func AnyService() Chooser[Host]
-    AnyService is any service node that is up.
+    AnyService is any service that is up.
 
 func Devices[T any](name string) Chooser[Device]
     Devices is the devices whose Value (or what it wraps: As) is a T,
@@ -10124,10 +10130,10 @@ func Labeled(key, value string) Chooser[Host]
     Labeled is any host that is up and has label key=value.
 
 func Service(name string) Chooser[Host]
-    Service is the named service's node, when up.
+    Service is the named service, when up.
 
 func Split() Chooser[Link]
-    Split is every link across a random split of the nodes into two non-empty
+    Split is every link across a random split of the hosts into two non-empty
     sides, both ways: a partition.
 
 func SplitOneWay() Chooser[Link]
@@ -10251,7 +10257,7 @@ type Host interface {
 	Target
 	Labels() map[string]string
 	Up() bool     // powered and not lost
-	Paused() bool // frozen
+	Paused() bool // paused (Pause)
 	Lost() bool   // gone for good
 	// Spared is a host faults never take down (dsttest.NeverCrash()): its
 	// PowerOff, Kill and Lose are refused.
@@ -10265,14 +10271,15 @@ type Host interface {
 	// hadn't made durable. PowerOn boots it again.
 	PowerOff() bool
 	PowerOn()
-	// Freeze stops it (a VM stall) until Thaw.
-	Freeze() bool
-	Thaw()
+	// Pause stops it (a VM stall) until Resume.
+	Pause() bool
+	Resume()
 	// Lose takes it down for good, with its devices.
 	Lose() bool
 }
     Host is a box with an address, devices and a clock, running one or more
-    processes (Processes, the main one first), or a service's node.
+    processes (Processes, the main one first), or a service (a host of its own
+    on the network).
 
 type Injection struct {
 	// Has unexported fields.
@@ -10645,8 +10652,8 @@ func UpTo() Spread
 type System interface {
 	Hosts() []Host // in creation order (services aside)
 	Processes() []Process
-	// Links is every ordered pair of distinct nodes (hosts, and the test's
-	// own node), the test's node first.
+	// Links is every ordered pair of distinct hosts (the test's own
+	// "test" among them), the test's first.
 	Links() []Link
 	Devices() []Device
 	Services() []Host
@@ -10877,7 +10884,7 @@ func HostSlow() fault.Fault
     spells now and then, on its own rhythm (a starved CPU).
 
 func LinkCut() fault.Fault
-    LinkCut partitions the nodes: every link across a random split, both ways,
+    LinkCut partitions the hosts: every link across a random split, both ways,
     until it heals; in half the runs half the cuts are one way (traffic flows
     from one side only).
 

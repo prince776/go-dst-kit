@@ -141,9 +141,9 @@ func TestHostAndProcess(t *testing.T) {
 			check(roundTrip(w, c1, r1) == nil, "the main process's echo while the sidecar is paused")
 			side.Resume()
 
-			db.Crash()
+			db.PowerOff()
 			check(main.Dead() && side.Dead(), "after a power loss: main dead %v, sidecar dead %v", main.Dead(), side.Dead())
-			db.Restart()
+			db.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 			check(!main.Dead() && !side.Dead() && sideBoots == 3, "after the power returns: main dead %v, sidecar dead %v, sidecar boots %d", main.Dead(), side.Dead(), sideBoots)
 			reached = true

@@ -347,7 +347,7 @@
 //     restart. State that must die with a process belongs to an instance
 //     the start function makes (dstlint's [flags-mutable-global] reports
 //     the package-level kind).
-//   - [freeze-holds] A host freeze holds the host's processes as it found
+//   - [host-pause-holds] A host freeze holds the host's processes as it found
 //     them: its thaw resumes only those it paused (one a process.pause
 //     holds stays paused until that ends), a process's own pause, kill or
 //     termination is refused while the host is frozen, and a process

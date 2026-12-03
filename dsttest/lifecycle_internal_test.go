@@ -75,9 +75,9 @@ func TestLifecycleOrder(t *testing.T) {
 			log = nil
 			side.Kill()
 			log = append(log, "|")
-			host.Crash()
+			host.PowerOff()
 			log = append(log, "|")
-			host.Restart()
+			host.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 			reached = true
 		})

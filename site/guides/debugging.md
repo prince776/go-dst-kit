@@ -9,7 +9,7 @@ the event log, then rule out the harness ([chapter
 
 ```text
 seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
-    faults: link.cut (every ~1.36s, for ~1.1s, a split of the nodes); link.reset (rate 0.0921%)
+    faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 9d13de7c48480b83

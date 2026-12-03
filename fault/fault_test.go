@@ -33,8 +33,8 @@ func (h *host) Devices() []fault.Device    { return nil }
 func (h *host) Clock() fault.Clock         { return nil }
 func (h *host) PowerOff() bool             { h.off++; h.up = false; return true }
 func (h *host) PowerOn()                   { h.up = true }
-func (h *host) Freeze() bool               { return true }
-func (h *host) Thaw()                      {}
+func (h *host) Pause() bool                { return true }
+func (h *host) Resume()                    {}
 func (h *host) Lose() bool                 { h.lost = true; return true }
 func (h *host) Report(fault string, v any) { h.reports = append(h.reports, v) }
 

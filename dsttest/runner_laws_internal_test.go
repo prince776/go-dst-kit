@@ -30,7 +30,7 @@ func runOK(t *testing.T, o Options, setup func(h *Harness)) Result {
 	return r
 }
 
-// Verifies: [freeze-holds]
+// Verifies: [host-pause-holds]
 // A sidecar paused by process.pause, then its host frozen and thawed:
 // the sidecar stays paused, and the main process runs. While the host is
 // frozen, the sidecar's pause, kill and termination are refused. A
@@ -39,21 +39,21 @@ func runOK(t *testing.T, o Options, setup func(h *Harness)) Result {
 // didn't pause, a process action goes through on a frozen host, a
 // process restarted then runs, or (against vacuity) the freeze or the
 // first pause is refused.
-func TestFreezeHolds(t *testing.T) {
+func TestHostPauseHolds(t *testing.T) {
 	var bad []string
 	runOK(t, quiet, func(h *Harness) {
 		b := h.Host("b", spin)
 		side := h.Process(b, "side", spin)
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond)
-			if !(procT{side}).Pause() || !(hostT{b}).Freeze() {
+			if !(procT{side}).Pause() || !(hostT{b}).Pause() {
 				bad = append(bad, "the pause or the freeze was refused")
 				return
 			}
 			if (procT{side}).Kill() || (procT{side}).Terminate(time.Second) {
 				bad = append(bad, "a process of a frozen host was killed or terminated")
 			}
-			(hostT{b}).Thaw()
+			(hostT{b}).Resume()
 			if !side.Paused() || b.procs[0].Paused() {
 				bad = append(bad, fmt.Sprintf("after the thaw: sidecar paused %v, main paused %v", side.Paused(), b.procs[0].Paused()))
 			}
@@ -62,7 +62,7 @@ func TestFreezeHolds(t *testing.T) {
 				bad = append(bad, "process.pause's Resume left the sidecar paused")
 			}
 			// Killed, then the host frozen, then restarted.
-			if !(procT{side}).Kill() || !(hostT{b}).Freeze() {
+			if !(procT{side}).Kill() || !(hostT{b}).Pause() {
 				bad = append(bad, "the kill or the second freeze was refused")
 				return
 			}
@@ -73,7 +73,7 @@ func TestFreezeHolds(t *testing.T) {
 			if side.Dead() || !side.Paused() {
 				bad = append(bad, fmt.Sprintf("restarted on a frozen host: dead %v, paused %v", side.Dead(), side.Paused()))
 			}
-			(hostT{b}).Thaw()
+			(hostT{b}).Resume()
 			if side.Paused() || b.Paused() {
 				bad = append(bad, "the thaw didn't resume the process restarted under it")
 			}
@@ -452,9 +452,9 @@ func TestAtBootIsPowerOn(t *testing.T) {
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond)
 			a.Kill()
-			a.Restart()
-			b.Crash()
-			b.Restart()
+			a.PowerOn()
+			b.PowerOff()
+			b.PowerOn()
 		})
 	})
 	if len(on) != 1 || on[0] != "b" {

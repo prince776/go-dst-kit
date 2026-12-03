@@ -84,7 +84,7 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 			total := int64(0)
 			var outcomes []map[int64]string
 			for i, m := range machines {
-				m.Crash() // judge the durable state
+				m.PowerOff() // judge the durable state
 				recs, err := wal.Read(m.World().FS(), twophase.LogFile)
 				if err != nil {
 					return err

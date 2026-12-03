@@ -20,14 +20,14 @@ import (
 // targets. A host runs one or more processes (Harness.Process); it is up
 // when it has power and isn't lost, and counts as down for MaxDown when
 // its main process is down, or it is frozen or lost. A freeze holds its
-// processes as it found them ([freeze-holds]).
+// processes as it found them ([host-pause-holds]).
 //
 // Every action that changes something says so (h.inject.Acted), so the
 // injector can tell an injection that did nothing (every action refused: the host was
 // spared, already down, or a limit said no) from one that did. The limits
 // (fault.MaxDown, MaxCut) are enforced here, at the action, so no
 // injector, a test's own included, can break them; the test's own calls
-// (Host.Crash, Partition) aren't limited, but count. Each action that
+// (Host.PowerOff, Partition) aren't limited, but count. Each action that
 // begins something tags it with the fault in progress, for the timeline.
 
 // system is the run's fault.System; with only, the system an AtBoot
@@ -205,7 +205,7 @@ func (t hostT) PowerOff() bool {
 	}
 	m.h.inject.Acted()
 	m.h.Logf("inject: power off %s", m.Name())
-	m.Crash()
+	m.PowerOff()
 	m.h.tagHost(m)
 	return true
 }
@@ -215,27 +215,27 @@ func (t hostT) PowerOn() {
 	if m.Dead() && !m.lost {
 		m.h.inject.Acted()
 		m.h.Logf("inject: power on %s", m.Name())
-		m.Restart()
+		m.PowerOn()
 	}
 }
 
-func (t hostT) Freeze() bool {
+func (t hostT) Pause() bool {
 	m := t.m
 	if m.Dead() || m.frozen || !m.h.limitDown(m) {
 		m.h.inject.Refused("")
 		return false
 	}
 	m.h.inject.Acted()
-	m.h.Logf("inject: freeze %s", m.Name())
+	m.h.Logf("inject: pause %s", m.Name())
 	m.freeze()
 	m.h.tagHost(m)
 	return true
 }
 
-func (t hostT) Thaw() {
+func (t hostT) Resume() {
 	m := t.m
 	if m.frozen && !m.lost && !m.Dead() {
-		m.h.Logf("inject: thaw %s", m.Name())
+		m.h.Logf("inject: resume %s", m.Name())
 		m.Resume()
 	}
 }
@@ -274,7 +274,7 @@ func (m *Host) limitProc(p *Process) bool { return p != m.procs[0] || m.h.limitD
 func (t procT) Kill() bool {
 	p, m := t.p, t.p.host
 	// A frozen host's processes can't be signalled: a freeze holds them
-	// ([freeze-holds]).
+	// ([host-pause-holds]).
 	if m.neverCrash || m.lost || m.frozen || p.Dead() || !m.limitProc(p) {
 		m.h.inject.Refused("")
 		return false
@@ -347,7 +347,7 @@ func (t procT) Pause() bool {
 }
 
 // Resume ends process.pause; on a frozen host the process stays paused,
-// now held by the freeze, until the host resumes ([freeze-holds]).
+// now held by the freeze, until the host resumes ([host-pause-holds]).
 func (t procT) Resume() {
 	p, m := t.p, t.p.host
 	if !p.Paused() || m.lost {
@@ -372,7 +372,7 @@ func (t procT) Restart() {
 		m.h.inject.Acted()
 		m.h.Logf("inject: restart %s", p.Name())
 		if p == m.procs[0] {
-			m.Restart() // the main process: a host that is off powers on
+			m.PowerOn() // the main process: a host that is off powers on
 		} else {
 			p.Restart()
 		}
@@ -459,8 +459,8 @@ func (s svcT) Losable() bool              { return false }
 func (s svcT) Processes() []fault.Process { return nil }
 func (s svcT) Devices() []fault.Device    { return nil }
 func (s svcT) Clock() fault.Clock         { return nil }
-func (s svcT) Freeze() bool               { return false }
-func (s svcT) Thaw()                      {}
+func (s svcT) Pause() bool                { return false }
+func (s svcT) Resume()                    {}
 func (s svcT) Lose() bool                 { return false }
 
 func (s svcT) PowerOff() bool {

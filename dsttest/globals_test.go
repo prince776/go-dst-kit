@@ -37,8 +37,8 @@ func TestGlobalsOutliveProcesses(t *testing.T) {
 			})
 			h.Go(func(w *dst.World) {
 				w.Sleep(55 * time.Millisecond)
-				db.Crash()
-				db.Restart()
+				db.PowerOff()
+				db.PowerOn()
 			})
 		}, nil)
 	if r.Err != nil {

@@ -32,10 +32,10 @@ func ExampleEnable() {
 func ExampleScheduled() {
 	gcPause := fault.Scheduled("app.gc-pause", fault.Every(200*time.Millisecond, time.Second), fault.AnyHost(),
 		func(h fault.Host, inj *fault.Injection) fault.Undo {
-			if !h.Freeze() { // refused: it is down, or paused already
+			if !h.Pause() { // refused: it is down, or paused already
 				return fault.Undo{}
 			}
-			return inj.For(h.Thaw)
+			return inj.For(h.Resume)
 		}, fault.Lasting(10*time.Millisecond, 100*time.Millisecond))
 
 	opts := dsttest.Options{Faults: fault.Enable("app.gc-pause").With(gcPause), FaultPhase: 5 * time.Second}

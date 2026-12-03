@@ -112,7 +112,7 @@ func (p *Process) Kill() {
 }
 
 // Restart starts a dead process again, if its host is up.
-// On a frozen host it starts frozen, held by the freeze ([freeze-holds]).
+// On a frozen host it starts frozen, held by the freeze ([host-pause-holds]).
 func (p *Process) Restart() {
 	if p.Dead() && !p.host.m.Down() {
 		p.p.Restart()

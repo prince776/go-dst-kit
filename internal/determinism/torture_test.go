@@ -92,7 +92,7 @@ func torture(bug string) func(h *dsttest.Harness) {
 			m := h.Hosts()[1+w.Rand().IntN(2)]
 			m.Kill()
 			w.Sleep(time.Duration(w.Rand().IntN(50)) * time.Millisecond)
-			m.Restart()
+			m.PowerOn()
 			d.mix("restarted "+m.Name(), uint64(h.Elapsed()))
 		})
 		h.Final("digest", func(w *dst.World) error {

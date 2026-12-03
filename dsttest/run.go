@@ -415,7 +415,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			// thawed, then restarted if dead, sidecars included
 			// ([recovery-phase]).
 			m.Resume()
-			m.Restart()
+			m.PowerOn()
 			for _, p := range m.procs {
 				if m.lost {
 					break

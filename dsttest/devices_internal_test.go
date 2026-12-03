@@ -97,8 +97,8 @@ func TestDevicesByName(t *testing.T) {
 
 			w.Sleep(500 * time.Millisecond) // the busy fault fires
 			side.Kill()
-			db.Crash()
-			db.Restart()
+			db.PowerOff()
+			db.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 			reached = true
 		})

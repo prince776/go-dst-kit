@@ -76,9 +76,9 @@ func TestTimelineIsFaithful(t *testing.T) {
 					w.Sleep(time.Duration(100+w.Rand().IntN(400)) * time.Millisecond)
 					if m := h.Hosts()[w.Rand().IntN(len(names))]; !m.Dead() && !m.Lost() {
 						ownAt[tagKey{m.Name(), h.sim.S.Now()}] = true
-						m.Crash()
+						m.PowerOff()
 						w.Sleep(20 * time.Millisecond)
-						m.Restart()
+						m.PowerOn()
 					}
 				}
 				if !h.blocked("b", "c") && !h.blocked("c", "b") {

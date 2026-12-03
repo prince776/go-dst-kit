@@ -196,5 +196,5 @@ var mustReach = []string{
 	"fault: process.kill", "fault: process.pause", "fault: link.cut", "fault: link.cut-one-way",
 	"fault: link.udp-loss", "fault: disk.full", "fault: disk.holes", "fault: disk.corrupt",
 	"fault: disk.errors.write", "fault: disk.stall", "fault: clock.step", "fault: service.outage",
-	"a crash lost an unsynced write", "process killed", "host crashed", "link lost a segment",
+	"a crash lost an unsynced write", "process killed", "host powered off", "link lost a segment",
 }

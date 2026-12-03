@@ -67,7 +67,7 @@ fails:
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
 seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
-    faults: link.cut (every ~1.36s, for ~1.1s, a split of the nodes); link.reset (rate 0.0921%)
+    faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
 Four times a cut or reset lost the reply to an applied write, and the

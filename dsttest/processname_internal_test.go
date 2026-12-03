@@ -35,8 +35,8 @@ func TestProcessName(t *testing.T) {
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond)
 			note(w)
-			a.Crash()
-			a.Restart()
+			a.PowerOff()
+			a.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 		})
 	})

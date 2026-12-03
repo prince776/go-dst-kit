@@ -56,7 +56,7 @@ $ go test -run TestStore -v
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      229 times
           ...
-          host crashed                                        63 seeds ( 63.0%)      229 times
+          host powered off                                    63 seeds ( 63.0%)      229 times
 --- PASS: TestStore (1.28s)
 ```
 

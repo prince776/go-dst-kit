@@ -49,7 +49,7 @@ state the run uses must be created inside it.
   that take a `dst.Mutex`. Keep it cheap.
 - `h.Final(name, fn)` runs once, after the workload has finished. It may
   use the World: query the servers, crash them to judge their durable
-  state (`m.Crash()` then read `m.World().FS()`).
+  state (`m.PowerOff()` then read `m.World().FS()`).
 - `h.Sometimes(name)` counts a behaviour; `h.Expect(names...)` fails the
   sweep if one never happened in any seed, so a test can't quietly stop
   exercising what it's for.

@@ -39,7 +39,7 @@ const (
 // "test"), a service, or "" for every link (a network-wide latency
 // spike). Fault is the fault that began it, and N its fault event (as
 // Result.FaultLog and Path.Drop number them); Fault "" is the test's own
-// action (Host.Crash, Partition) or the code's (a panic's restart),
+// action (Host.PowerOff, Partition) or the code's (a panic's restart),
 // and N 0 is no numbered event (a property, all run; a per-call fault,
 // such as a power loss inside an I/O call). To is zero while it lasts; an
 // Injected entry is an instant (To equals From).

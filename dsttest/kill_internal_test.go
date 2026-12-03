@@ -52,8 +52,8 @@ func TestKilledDefersDontWrite(t *testing.T) {
 			side.Kill()
 			w.Sleep(10 * time.Millisecond)
 			check(w, "after the kill")
-			a.Crash()
-			a.Restart()
+			a.PowerOff()
+			a.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 			check(w, "after the power loss")
 		})
@@ -155,8 +155,8 @@ func TestOldIncarnationNeverRuns(t *testing.T) {
 			h.Go(func(w *dst.World) {
 				w.Sleep(10 * time.Millisecond)
 				if power {
-					a.Crash()
-					a.Restart()
+					a.PowerOff()
+					a.PowerOn()
 				} else {
 					side.Kill()
 					side.Restart()

@@ -27,7 +27,7 @@ type freezer struct {
 
 func (fr *freezer) fault(every time.Duration) *fault.ScheduledFault {
 	return fault.Scheduled("test.freeze", fault.Every(every, every), fault.AnyHost(), func(t fault.Host, inj *fault.Injection) fault.Undo {
-		if !t.Freeze() {
+		if !t.Pause() {
 			return fault.Undo{}
 		}
 		fr.mu.Lock()
@@ -37,7 +37,7 @@ func (fr *freezer) fault(every time.Duration) *fault.ScheduledFault {
 			fr.mu.Lock()
 			fr.undos = append(fr.undos, fr.h.Elapsed())
 			fr.mu.Unlock()
-			t.Thaw()
+			t.Resume()
 		}}
 	}, fault.OffShare(0))
 }
@@ -366,10 +366,10 @@ func TestBuiltinCopyRunsTheSame(t *testing.T) {
 	pause := fault.Scheduled("host.pause", fault.Every(500*time.Millisecond, 4500*time.Millisecond),
 		fault.AnyHost().Where(func(h fault.Host) bool { return !h.Paused() }),
 		func(h fault.Host, inj *fault.Injection) fault.Undo {
-			if !h.Freeze() {
+			if !h.Pause() {
 				return fault.Undo{}
 			}
-			return inj.For(h.Thaw)
+			return inj.For(h.Resume)
 		}, fault.Lasting(10*time.Millisecond, 1995262*time.Microsecond))
 	cut := fault.Scheduled("link.cut-one-way", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.SplitOneWay(),
 		func(l fault.Link, inj *fault.Injection) fault.Undo {
@@ -416,10 +416,10 @@ func TestBuiltinCopyRunsTheSame(t *testing.T) {
 func TestUserFaultFacilities(t *testing.T) {
 	freeze := func(every time.Duration, params ...fault.Param) *fault.ScheduledFault {
 		return fault.Scheduled("test.freeze", fault.Every(every, every), fault.AnyHost(), func(t fault.Host, inj *fault.Injection) fault.Undo {
-			if !t.Freeze() {
+			if !t.Pause() {
 				return fault.Undo{}
 			}
-			return fault.Undo{After: 80 * time.Millisecond, Do: t.Thaw}
+			return fault.Undo{After: 80 * time.Millisecond, Do: t.Resume}
 		}, params...)
 	}
 	o := dsttest.Options{FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1,
@@ -495,17 +495,17 @@ func TestSkipIsARefusal(t *testing.T) {
 		busy := fault.Scheduled("test.busy", fault.Every(20*time.Millisecond, 20*time.Millisecond), fault.AnyHost(), func(h fault.Host, inj *fault.Injection) fault.Undo {
 			turn++
 			if turn%2 == 0 {
-				if alsoAct && h.Freeze() {
+				if alsoAct && h.Pause() {
 					inj.Skip("busy")
-					return fault.Undo{After: time.Millisecond, Do: h.Thaw}
+					return fault.Undo{After: time.Millisecond, Do: h.Resume}
 				}
 				inj.Skip("busy")
 				return fault.Undo{}
 			}
-			if !h.Freeze() {
+			if !h.Pause() {
 				return fault.Undo{}
 			}
-			return fault.Undo{After: time.Millisecond, Do: h.Thaw}
+			return fault.Undo{After: time.Millisecond, Do: h.Resume}
 		}, fault.OffShare(0))
 		o := dsttest.Options{FaultPhase: 400 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1,
 			Faults: fault.Mix{}.With(busy)}

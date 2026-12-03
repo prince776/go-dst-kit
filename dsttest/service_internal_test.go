@@ -55,10 +55,10 @@ func TestCallCrossesToServices(t *testing.T) {
 			v, err := call(w, 0)
 			check(v == 42 && err == nil && ran == 1, "a plain call: %d, %v, ran %d", v, err, ran)
 
-			svc.Crash()
+			svc.PowerOff()
 			_, err = call(w, 0)
 			check(errors.Is(err, errRefused) && ran == 1, "a call while the service is off: %v, ran %d", err, ran)
-			svc.Restart()
+			svc.PowerOn()
 
 			h.block("test", "svc")
 			_, err = call(w, 50*time.Millisecond)

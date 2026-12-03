@@ -78,8 +78,8 @@ func ExampleHarness_Host() {
 		})
 		h.Go(func(w *dst.World) {
 			w.Sleep(100 * time.Millisecond)
-			db.Crash()   // power off: the disk keeps what was synced
-			db.Restart() // and on again: start runs from the top
+			db.PowerOff() // power off: the disk keeps what was synced
+			db.PowerOn()  // and on again: start runs from the top
 			w.Sleep(100 * time.Millisecond)
 			_, err := db.World().FS().Stat("marker")
 			fmt.Println("boots:", boots, "marker kept:", err == nil)
@@ -186,7 +186,7 @@ func ExampleHarness_Service() {
 				return dst.Do(w, "bank.deposit", func() error { balance += 10; return nil })
 			}
 			fmt.Println("up:", deposit(), balance)
-			bank.Crash() // the service goes down
+			bank.PowerOff() // the service goes down
 			err := deposit()
 			fmt.Println("down:", err != nil, balance)
 		})

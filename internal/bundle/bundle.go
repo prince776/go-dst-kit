@@ -241,7 +241,7 @@ func Kind(msg string) string {
 		return "point"
 	case strings.HasPrefix(msg, "spawn "), strings.HasPrefix(msg, "kill "), strings.HasPrefix(msg, "restart "),
 		strings.HasPrefix(msg, "pause "), strings.HasPrefix(msg, "resume "), strings.HasPrefix(msg, "goroutine "),
-		strings.HasPrefix(msg, "host "), strings.HasPrefix(msg, "machine "), strings.HasPrefix(msg, "fork "):
+		strings.HasPrefix(msg, "host "), strings.HasPrefix(msg, "fork "):
 		return "sched"
 	}
 	return "user"

@@ -278,7 +278,7 @@ func TestRecoveryPhase(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("host crashed", "fault: link.cut")
+		h.Expect("host powered off", "fault: link.cut")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
@@ -325,7 +325,7 @@ func TestRunReportsReplay(t *testing.T) {
 	}
 	rec = &recorder{TB: t}
 	dsttest.Run(rec, dsttest.InProcessForTest(crashes), logSetup(true))
-	if len(rec.errs) > 0 || !strings.Contains(strings.Join(rec.logs, "\n"), "host crashed") {
+	if len(rec.errs) > 0 || !strings.Contains(strings.Join(rec.logs, "\n"), "host powered off") {
 		t.Fatalf("errors %v, logs %v", rec.errs, rec.logs)
 	}
 }
@@ -365,11 +365,11 @@ func TestCrashEndsWorkloadGoroutines(t *testing.T) {
 				mw.GoNamed("flusher", func() { dst.MakeChan[int](mw, 0).Recv() }) // never
 				switch end {
 				case "crash":
-					m.Crash()
-					m.Restart()
+					m.PowerOff()
+					m.PowerOn()
 				case "kill":
 					m.Kill()
-					m.Restart()
+					m.PowerOn()
 				}
 			})
 		}, nil)
@@ -1370,11 +1370,11 @@ func TestRestartFromWorkload(t *testing.T) {
 		})
 		h.Go(func(w *dst.World) {
 			w.Sleep(100 * time.Millisecond)
-			m.Crash()
+			m.PowerOff()
 			if !m.Dead() {
 				h.Failf("the server is up after Crash")
 			}
-			m.Restart()
+			m.PowerOn()
 		})
 		h.Final("the server booted twice and runs", func(w *dst.World) error {
 			at := ticks
@@ -1743,9 +1743,9 @@ func TestMachineGoroutines(t *testing.T) {
 		_ = other
 		h.Go(func(w *dst.World) {
 			w.Sleep(100 * time.Millisecond)
-			db.Crash()
+			db.PowerOff()
 			snaps = append(snaps, snap{"crashed", db.Goroutines()})
-			db.Restart()
+			db.PowerOn()
 		})
 	}, nil)
 	if r.Err != nil {
