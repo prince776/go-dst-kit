@@ -82,7 +82,10 @@ tagged with them would retract itself.
    to the newest dstlint tag. Until one holds `cmd/dstmigrate`
    (`dstlint/v0.1.0` predates it) and today's rules, those commands
    fail, or lint by old rules, for anyone outside the repository. Tag
-   before announcing.
+   before announcing, and after pushing the tag check, from an empty
+   temporary module and with Go 1.26 or later, that
+   `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`
+   and `.../cmd/dstmigrate@latest` install this version.
 4. **`contrib/v0.3.0`.** Its require already names root `v0.3.0` (the
    replace makes that work before the tag exists). Run `go mod tidy` with
    the replace commented out (it now fetches root v0.3.0 from the proxy),

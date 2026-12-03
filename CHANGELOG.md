@@ -12,6 +12,12 @@ seed in a worker process, and pluggable disks, networks and devices. Code writte
 against v0.2.0 needs the changes below; each removed or renamed name is
 listed with what replaces it.
 
+### Go releases
+
+The core module needs Go 1.25. `dstlint` and `dstmigrate` (module
+`.../dstlint`) now need Go 1.26, so they work on Go 1.27 (x/tools
+v0.53).
+
 ### Flags
 
 | Flag | Change |
