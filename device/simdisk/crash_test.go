@@ -651,7 +651,7 @@ func TestCrashHoles(t *testing.T) {
 func testCrashHoles(t *testing.T, ordered bool) {
 	mode := modeName(ordered)
 	r := rand.New(rand.NewPCG(42, 2))
-	for i := range 1000 {
+	for i := range shortOr(250, 1000) {
 		ops := gen(r, 1+r.IntN(10))
 		for s := range uint64(3) {
 			got, legal := playHoles(t, ops, uint64(i)*8+s, ordered, 0.5)
@@ -795,7 +795,7 @@ func modeName(ordered bool) string {
 func TestCrashIsLegal(t *testing.T) {
 	for _, ordered := range []bool{false, true} {
 		r := rand.New(rand.NewPCG(42, 1))
-		for i := range 2000 {
+		for i := range shortOr(400, 2000) {
 			ops := gen(r, 1+r.IntN(10))
 			for s := range uint64(3) {
 				got, legal := play(t, ops, uint64(i)*8+s, ordered)
@@ -1052,7 +1052,7 @@ func TestLockDiesWithProcess(t *testing.T) {
 // sequence has a state only unordered directory changes allow.
 func TestCrashDirsUnordered(t *testing.T) {
 	r := rand.New(rand.NewPCG(42, 3))
-	for i := range 2000 {
+	for i := range shortOr(400, 2000) {
 		ops := gen(r, 1+r.IntN(10))
 		for s := range uint64(3) {
 			got, legal := playDirs(t, ops, uint64(i)*8+s)
@@ -1185,4 +1185,14 @@ func TestHolesOncePerFile(t *testing.T) {
 	if holed < 20 || holed > 80 {
 		t.Errorf("holes in %d of 100 seeds at disk.holes 0.5: want about half", holed)
 	}
+}
+
+// shortOr is short under -short (CI's -race pass), else full: how many
+// operation sequences a crash test plays, its -short form still failing
+// on the law's hand-breaks.
+func shortOr(short, full int) int {
+	if testing.Short() {
+		return short
+	}
+	return full
 }
