@@ -59,7 +59,7 @@ two it is:
 - **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
   slow step, not an escape.
 
-The run passes with warnings (`Report.Escapes`, logged once per site).
+The run passes with warnings (`Report.Stalls`, logged once per site).
 `-dst.strict` (`Options.StrictEscapes`) fails a run at a blocked
 warning, never at a busy one: busy depends on the machine's speed, and
 failing on it would make CI flaky. Raise `StallWarn` and `BusyAfter` on a

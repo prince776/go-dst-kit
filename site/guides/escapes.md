@@ -43,7 +43,7 @@ without a World operation is reported as:
 - **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
   slow step, not an escape.
 
-Warnings don't fail the run (`Report.Escapes`, logged once per site).
+Warnings don't fail the run (`Report.Stalls`, logged once per site).
 `-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
 busy depends on machine speed. On slow CI, raise `StallWarn` and
 `BusyAfter`.

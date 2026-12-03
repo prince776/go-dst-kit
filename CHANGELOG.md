@@ -82,6 +82,7 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |
 | `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
 | `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
 | marker `host crashed` | `host powered off` (`h.Expect` names it) |

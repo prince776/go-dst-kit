@@ -108,7 +108,7 @@ only Wall's readers see the steps.
   where reading the goroutine's identity costs a few nanoseconds; every
   256th elsewhere).
 
-**Warnings** pass the run, logged once per site in `Report.Escapes`:
+**Warnings** pass the run, logged once per site in `Report.Stalls`:
 
 - a goroutine blocked outside the World for `StallWarn`, with what it
   waits in and where (an escape: `-dst.strict` fails it);

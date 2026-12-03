@@ -75,16 +75,16 @@ type Report struct {
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
-	Escapes       []Escape         // every run's stall warnings, by kind and site
+	Stalls        []Stall          // every run's stall warnings, by kind and site
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
 	Results       []Result // every seed run, in seed order
 }
 
-// Escape is a stall warning (Options.StallWarn) the runs of a sweep had
+// Stall is a stall warning (Options.StallWarn) the runs of a sweep had
 // at one site: Seeds how many runs, First the first of them.
-type Escape struct {
+type Stall struct {
 	Warning
 	Seeds int
 	First uint64
@@ -120,10 +120,10 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		rep.SimTime += r.SimTime
 		rep.Steps += r.Steps
 		for _, w := range r.Warnings {
-			if i := slices.IndexFunc(rep.Escapes, func(e Escape) bool { return e.Kind == w.Kind && e.Site == w.Site }); i >= 0 {
-				rep.Escapes[i].Seeds++
+			if i := slices.IndexFunc(rep.Stalls, func(e Stall) bool { return e.Kind == w.Kind && e.Site == w.Site }); i >= 0 {
+				rep.Stalls[i].Seeds++
 			} else {
-				rep.Escapes = append(rep.Escapes, Escape{Warning: w, Seeds: 1, First: r.Seed})
+				rep.Stalls = append(rep.Stalls, Stall{Warning: w, Seeds: 1, First: r.Seed})
 			}
 		}
 		for _, n := range r.NilWorlds {

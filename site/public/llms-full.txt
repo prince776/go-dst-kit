@@ -2183,7 +2183,7 @@ without a World operation is reported as:
 - **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
   slow step, not an escape.
 
-Warnings don't fail the run (`Report.Escapes`, logged once per site).
+Warnings don't fail the run (`Report.Stalls`, logged once per site).
 `-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
 busy depends on machine speed. On slow CI, raise `StallWarn` and
 `BusyAfter`.
@@ -4675,7 +4675,7 @@ only Wall's readers see the steps.
   where reading the goroutine's identity costs a few nanoseconds; every
   256th elsewhere).
 
-**Warnings** pass the run, logged once per site in `Report.Escapes`:
+**Warnings** pass the run, logged once per site in `Report.Stalls`:
 
 - a goroutine blocked outside the World for `StallWarn`, with what it
   waits in and where (an escape: `-dst.strict` fails it);
@@ -5660,6 +5660,7 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |
 | `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
 | `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
 | marker `host crashed` | `host powered off` (`h.Expect` names it) |
@@ -8423,14 +8424,6 @@ type Entry struct {
     a per-call fault, such as a power loss inside an I/O call). To is zero while
     it lasts; an Injected entry is an instant (To equals From).
 
-type Escape struct {
-	Warning
-	Seeds int
-	First uint64
-}
-    Escape is a stall warning (Options.StallWarn) the runs of a sweep had at one
-    site: Seeds how many runs, First the first of them.
-
 type EscapeError struct {
 	Message string
 	Stack   string
@@ -9221,7 +9214,7 @@ type Report struct {
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
-	Escapes       []Escape         // every run's stall warnings, by kind and site
+	Stalls        []Stall          // every run's stall warnings, by kind and site
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
@@ -9434,6 +9427,14 @@ type Settings struct {
     seed), so turning a fault on or off moves none of them.
 
 func (s Settings) String() string
+
+type Stall struct {
+	Warning
+	Seeds int
+	First uint64
+}
+    Stall is a stall warning (Options.StallWarn) the runs of a sweep had at one
+    site: Seeds how many runs, First the first of them.
 
 type StallError struct{ Warning Warning }
     StallError fails a run under StrictEscapes: a goroutine blocked outside the

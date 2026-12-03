@@ -58,8 +58,8 @@ func opts(seeds int, strict bool) dsttest.Options {
 // each escape is caught.
 func TestEscapes(t *testing.T) {
 	rep := dsttest.Run(t, opts(30, true), harness(escapes.Bugs{}))
-	if len(rep.Escapes) > 0 {
-		t.Fatalf("the World's client was warned of %d escapes: %v", len(rep.Escapes), rep.Escapes[0].Warning)
+	if len(rep.Stalls) > 0 {
+		t.Fatalf("the World's client was warned of %d escapes: %v", len(rep.Stalls), rep.Stalls[0].Warning)
 	}
 }
 
@@ -85,12 +85,12 @@ func TestPlantedRealRateLimiter(t *testing.T) {
 	rep := dsttest.Sweep(t, o, harness(escapes.Bugs{RealRateLimiter: true}))
 	// Both sweeps first, then the checks (see dsttest's "Worker processes").
 	stalled(t, strict, "select", "rate.(*Limiter)")
-	if !rep.OK() || len(rep.Escapes) == 0 || rep.Escapes[0].What != "select" {
+	if !rep.OK() || len(rep.Stalls) == 0 || rep.Stalls[0].What != "select" {
 		var err error
 		if len(rep.Failed) > 0 {
 			err = rep.Failed[0].Err
 		}
-		t.Fatalf("without Strict: failed %v, escapes %+v; want a pass with a select warning", err, rep.Escapes)
+		t.Fatalf("without Strict: failed %v, escapes %+v; want a pass with a select warning", err, rep.Stalls)
 	}
 }
 

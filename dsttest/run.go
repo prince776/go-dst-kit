@@ -587,7 +587,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
 	}
-	for _, e := range rep.Escapes {
+	for _, e := range rep.Stalls {
 		hint := "a blocked goroutine waits in real time: replace the wait with the World's (w.Sleep, a World timer or channel), or -dst.strict fails it"
 		if e.Kind == "busy" {
 			hint = "a slow step, not an escape; raise BusyAfter on a slow machine"

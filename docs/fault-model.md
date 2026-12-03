@@ -110,7 +110,7 @@ a law in the package that implements it, with a test.
   the World didn't start, or from an `Always` invariant (checked on every
   World operation on amd64 and arm64, where reading the goroutine's
   identity costs a few nanoseconds; on every 256th elsewhere).
-- Reported as warnings (the run passes; `Report.Escapes`, logged once per
+- Reported as warnings (the run passes; `Report.Stalls`, logged once per
   site): a goroutine blocked outside the World for `StallWarn`, with what
   it waits in and where (an escape: `-dst.strict` fails it); one busy
   computing for `BusyAfter` (a slow step: never a failure, since it
