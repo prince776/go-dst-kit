@@ -105,3 +105,11 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **`disk.holes` hits a never-synced file at its configured rate.** In
+  an ordered disk's crash, a file that had never been synced drew
+  `disk.holes` once per unsynced write, so it got holes in almost every
+  crash whatever the rate (and the crash took time quadratic in those
+  writes, the event log counting the file once per write in "files with
+  holes"). It now draws once per file, at the rate set. Only seeds with
+  such a crash change, from that crash on; a failing seed found before
+  this may replay differently if its history had one.
