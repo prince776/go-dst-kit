@@ -5425,9 +5425,15 @@ that read Go 1.27's export data need Go 1.26 to build. CI tests them on
 says 1.25.
 
 Goroutine identity comes from the runtime's internals (the g pointer by
-assembly on amd64 and arm64, `runtime.Stack` elsewhere). CI tests both
-paths on every supported release, so a breaking Go release is caught
+assembly on amd64 and arm64, `runtime.Stack` elsewhere). CI tests the
+amd64 assembly and the portable path on every supported release, and the
+arm64 assembly on macOS on the latest, so a breaking Go release is caught
 before the kit claims support.
+
+Where CI tests the core: Linux amd64 on 1.25.x and the latest stable
+(under `-race` on the latest), with the portable goroutine-identity path
+and 386 too; macOS arm64 on the latest stable, without `-race`. Windows
+is vetted (`GOOS=windows go vet`), not tested.
 
 ## Modules and tags
 

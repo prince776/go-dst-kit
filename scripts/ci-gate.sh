@@ -16,7 +16,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
-LANES="library modules lint-examples docs"
+LANES="library macos modules lint-examples docs"
 NIGHTLY="nightly-race nightly-sweep"
 CI_ONLY="install" # needs the commit on GitHub (go get @sha)
 
@@ -121,6 +121,14 @@ docs() {
 	unset GOTOOLCHAIN
 }
 
+macos() {
+	if [ "$(uname)" != Darwin ]; then echo "skip macos: not on a Mac"; return; fi
+	export GOTOOLCHAIN=$GS
+	step "macos: vet" go vet ./...
+	step "macos: test" go test -count=1 ./...
+	unset GOTOOLCHAIN
+}
+
 nightly_race() { step "nightly-race" env GOTOOLCHAIN=$GS go test -race -count=1 -timeout 40m ./...; }
 nightly_sweep() {
 	step "nightly-sweep" env GOTOOLCHAIN=$G scripts/nightly.sh
@@ -131,7 +139,7 @@ lanes=("$@")
 [ ${#lanes[@]} -eq 0 ] && read -ra lanes <<<"$LANES"
 for l in "${lanes[@]}"; do
 	case $l in
-	library | modules | docs) $l ;;
+	library | macos | modules | docs) $l ;;
 	lint-examples) lint_examples ;;
 	nightly-race) nightly_race ;;
 	nightly-sweep) nightly_sweep ;;

@@ -140,6 +140,11 @@ they run in the test's own process: the results are the same, but a seed
 that ends the process ends the test, and the goroutines runs leave
 parked accumulate until it ends.
 
+Where CI tests the core: Linux amd64 on 1.25.x and the latest stable
+(under `-race` on the latest), with the portable goroutine-identity path
+and 386 too; macOS arm64 on the latest stable, without `-race`. Windows
+is vetted (`GOOS=windows go vet`), not tested.
+
 ## Go releases
 
 The current and the previous stable Go release, with Go 1.25 as the
@@ -153,7 +158,7 @@ the latest stable. They lint and migrate code whose go.mod says 1.25.
 
 The kit reads goroutine identity from the runtime's internals (the g
 pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both
-paths are tested in CI on every supported release, so a Go release that
+paths are tested in CI (the arm64 assembly on macOS, on the latest release; amd64 and the portable path on every supported release), so a Go release that
 breaks either is known before the kit claims support for it.
 
 ## Modules and tags

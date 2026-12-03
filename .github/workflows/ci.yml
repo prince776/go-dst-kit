@@ -57,6 +57,20 @@ jobs:
       - run: go test -count=1 -tags purego ./internal/goid ./internal/sched
       - run: CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
 
+  macos:
+    # The core on macOS arm64, the latest Go, without -race: what Linux
+    # amd64 never runs (internal/goid's arm64 assembly, simdisk's and
+    # fscaps' darwin files, the non-Linux file lock).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: stable
+          key: macos
+      - run: go vet ./...
+      - run: go test -count=1 -timeout 20m ./...
+
   modules:
     runs-on: ubuntu-latest
     strategy:
