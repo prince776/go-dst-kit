@@ -97,11 +97,20 @@
 //     stream in each direction (every Write's bytes, whole and in order,
 //     once; EOF after the last when the writer closed), a socket hands
 //     over each datagram sent to it whole, once.
+//   - [net-behaves-like-os] On sequences of socket operations whose
+//     results don't depend on timing (Write, Read, CloseWrite, CloseRead
+//     and Close at a connection's two ends; a datagram sent and received,
+//     into a buffer that may be too small), every result is the one the
+//     operating system's loopback gives: the bytes, EOF, a timeout,
+//     "closed", EPIPE.
+//   - [net-surface-accounted] Every method of *net.TCPConn,
+//     *net.TCPListener and *net.UDPConn is either on the simulated
+//     connection, listener or socket, with what checks it named, or
+//     listed as missing with why.
 //   - [half-close] CloseWrite ends this end's writing only: the peer
 //     reads everything written before it and then EOF (behind a
 //     partition, once it heals), and can go on writing, which this end
-//     reads; this end's later Writes fail with EPIPE, and its Close sends
-//     nothing more. CloseRead ends its reading only: its Reads return
+//     reads; this end's later Writes fail with EPIPE. CloseRead ends its reading only: its Reads return
 //     EOF, what it hadn't read and what arrives later is dropped (the
 //     peer's Writes succeed and hold no window), and it can still write.
 //     Both fail on a closed connection, as (*net.TCPConn)'s do.
