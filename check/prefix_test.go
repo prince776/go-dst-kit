@@ -38,7 +38,7 @@ func newKV(keys int) *check.Prefix[[]uint32, []write] {
 	return p
 }
 
-// Verifies: [recovery-is-a-prefix], [lost-durable-reported]
+// Verifies: [recover-finds-the-prefix], [lost-durable-reported]
 // Fails if: a recovered prefix at or above the floor isn't found (the
 // longest, when two prefixes have one state), a state that is no prefix
 // passes or is taken for a lost one, or a prefix below the floor passes
