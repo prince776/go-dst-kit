@@ -4,9 +4,14 @@
 // the os, os/exec, net (dialing, listening and name resolution), net/http
 // (servers, clients and transports, httptest) and gRPC entry points.
 //
-// A package opts in with a comment in any of its files:
+// A package is simulated code, and checked, when one of its non-test
+// files imports dst, or when any of its files has the comment
 //
 //	//dst:simulated
+//
+// A //dst:real comment in any of its files opts it out (a package that
+// imports dst only to wire up the real World, say). cmd/dstlint says so
+// when none of the packages it was given is in scope.
 //
 // Every use of dst.Current (the calling goroutine's World) is reported
 // in every package, opted in or not: it is a last resort, for leaf code
@@ -67,8 +72,13 @@
 //     that keeps the server's timeouts and Shutdown in production
 //     (dsthttp.Serve in simulation; excuse the production path); the
 //     http.Server type itself is not reported.
-//   - [respects-opt-in] Packages without //dst:simulated aren't reported,
-//     except for dst.Current.
+//   - [respects-opt-in] A package is reported only when it is in scope
+//     (InScope: a non-test file imports dst, or a file says
+//     //dst:simulated, and none says //dst:real), except for dst.Current.
+//   - [says-scope] -scope prints, for each package, whether it is
+//     checked and why (//dst:real, //dst:simulated, a non-test file
+//     importing dst, or none); cmd/dstlint says on standard error when
+//     none of the packages it was given is in scope.
 //   - [flags-current] Every use of dst.Current is reported, in every
 //     package: it is the last resort for code no World reaches; so is a
 //     dot import of dst, which would hide one.
@@ -212,6 +222,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"maps"
 	"regexp"
 	"slices"
@@ -237,18 +248,23 @@ const (
 var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
 	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder}
 
-// Analyzer reports World escapes in packages marked //dst:simulated.
+// Analyzer reports World escapes in simulated packages (InScope).
 var Analyzer = &analysis.Analyzer{
 	Name: "dstlint",
-	Doc:  "report code in //dst:simulated packages that escapes the dst World",
+	Doc:  "report code in simulated packages (importing dst, or marked //dst:simulated) that escapes the dst World",
 	Run:  run,
 }
 
 // disable is the -disable flag: rules not to report.
 var disable string
 
+// showScope is the -scope flag: say, for each package, whether it is
+// simulated code and why.
+var showScope bool
+
 func init() {
 	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(Rules, ", "))
+	Analyzer.Flags.BoolVar(&showScope, "scope", false, "print, for each package, whether it is simulated code (checked) and why")
 }
 
 // goschedAdvice is runtime.Gosched's replacement, which depends on the loop.
@@ -413,7 +429,7 @@ func run(pass *analysis.Pass) (any, error) {
 			off[r] = true
 		}
 	}
-	simulated := optedIn(pass.Files)
+	simulated := optedIn(pass)
 	var setters map[types.Object]bool
 	if simulated {
 		setters = worldSetters(pass)
@@ -426,6 +442,7 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 	writeFns := writers(pass)
 	for _, f := range pass.Files {
+		simulated := simulated && fileInScope(pass, f)
 		ex := excuses(pass, f)
 		// report makes rule's reporter: excusable unless the rule is
 		// ctx-watcher, which //dst:ok can't make deterministic.
@@ -637,17 +654,77 @@ func listedUse(pass *analysis.Pass, id *ast.Ident, report func(rule string) repo
 	}
 }
 
-func optedIn(files []*ast.File) bool {
-	for _, f := range files {
+// optedIn reports whether the package's files are simulated code (see
+// InScope).
+func optedIn(pass *analysis.Pass) bool {
+	in, why := scopeOf(pass)
+	if showScope {
+		fmt.Fprintf(os.Stderr, "dstlint: %s: %s\n", pass.Pkg.Path(), why)
+	}
+	return in
+}
+
+// scopeOf says whether the package is simulated code, and why.
+func scopeOf(pass *analysis.Pass) (bool, string) {
+	var real, marked, imports bool
+	for _, f := range pass.Files {
 		for _, cg := range f.Comments {
 			for _, c := range cg.List {
-				if strings.TrimSpace(c.Text) == "//dst:simulated" {
-					return true
+				switch strings.TrimSpace(c.Text) {
+				case "//dst:simulated":
+					marked = true
+				case "//dst:real":
+					real = true
 				}
 			}
 		}
+		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+			continue
+		}
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == dstPath {
+				imports = true
+			}
+		}
+	}
+	in := InScope(real, marked, imports)
+	switch {
+	case real:
+		return in, "not checked: //dst:real"
+	case marked:
+		return in, "checked: //dst:simulated"
+	case imports:
+		return in, "checked: a non-test file imports dst"
+	}
+	return in, "not checked: no non-test file imports dst, and no //dst:simulated"
+}
+
+// fileInScope reports whether a file of a simulated package is checked:
+// every non-test file, and a _test.go file that imports a go-dst-kit
+// package (a simulation test; a package's ordinary tests run in the real
+// World).
+func fileInScope(pass *analysis.Pass, f *ast.File) bool {
+	if !strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		return true
+	}
+	for _, imp := range f.Imports {
+		if p := strings.Trim(imp.Path.Value, `"`); p == kitPath || strings.HasPrefix(p, kitPath+"/") {
+			return true
+		}
 	}
 	return false
+}
+
+// kitPath is the go-dst-kit module's path.
+const kitPath = "github.com/prince776/go-dst-kit"
+
+// InScope is the rule for which packages are simulated code, given
+// whether any of a package's files has a //dst:real comment, any has a
+// //dst:simulated comment, and any of its non-test files imports dst:
+// //dst:real opts a package out; otherwise it is in if it is marked or
+// imports dst.
+func InScope(real, marked, importsDst bool) bool {
+	return !real && (marked || importsDst)
 }
 
 // lineExcuse is what the //dst:ok comments reaching one line excuse.

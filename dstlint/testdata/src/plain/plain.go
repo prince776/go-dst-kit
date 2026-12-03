@@ -1,3 +1,6 @@
+// Wiring for the real World only: out of scope despite importing dst.
+//
+//dst:real
 package plain
 
 import (

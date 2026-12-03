@@ -64,11 +64,23 @@ The example's other two escapes are blocked warnings: `x/time/rate`'s
 
 ## dstlint
 
-Run it on packages marked `//dst:simulated`:
+```
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
+```
 
-```
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
-```
+It checks **simulated code**: a package one of whose non-test files
+imports `dst`, or any of whose files has a `//dst:simulated` comment
+(`dstmigrate` writes one into each package it rewrites). A `_test.go`
+file is checked only when it imports a go-dst-kit package: a package's
+ordinary tests run in the real World. Two opt-outs, each a written-down
+decision:
+
+- `//dst:real` in any file of a package takes the whole package out, for
+  one that imports `dst` only to wire up the real World;
+- `//dst:ok rule: why` excuses one line.
+
+`-scope` prints each package's verdict and why. When none of the
+packages it was given is in scope, dstlint says it checked nothing.
 
 It reports raw goroutines, channels, selects, the clock, sync
 primitives, context timers, global randomness and os, net, net/http and

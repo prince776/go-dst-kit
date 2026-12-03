@@ -68,7 +68,7 @@ World. `dstlint` reports every use.
 ## Step 2: let dstmigrate do the substitutions
 
 ```sh
-go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate \
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
 
@@ -110,13 +110,17 @@ On the real World `Select` costs about 4× a native `select`
 
 ## Step 3: find what escaped
 
-Mark the package simulated, in any file, and run the linter:
+dstmigrate marked each package it rewrote as simulated, with a comment
+in one of its files:
 
 <<< @/snippets/migrating/store/store.go#directive
 
+A package whose code imports `dst` is checked with or without it ([what
+dstlint checks](/guides/escapes#dstlint)). Run the linter:
+
 
 ```text
-$ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint ./...
+$ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 …/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 

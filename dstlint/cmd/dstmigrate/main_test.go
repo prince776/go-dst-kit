@@ -867,3 +867,60 @@ func TestMigrateProcess(t *testing.T) {
 		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }
+
+// Verifies: [marks-simulated], [counts-placeholders], [second-run-no-op]
+// Fails if: a rewritten package isn't marked //dst:simulated (as a
+// directive before its package clause, keeping its doc), the __w left
+// for a person isn't counted with its position, or a second run on the
+// wired result rewrites anything or marks the package again.
+func TestMigrateMarksCountsAndIsIdempotent(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/marks\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte(`// Package p naps.
+package p
+
+import "time"
+
+type S struct{ n int }
+
+func (s *S) Nap() { time.Sleep(time.Millisecond) }
+
+func Loose() {
+	time.Sleep(time.Millisecond)
+}
+`), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, "-world", "S=$.w", ".")
+	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if !strings.HasPrefix(string(got), "// Package p naps.\n//dst:simulated\npackage p\n") || !strings.Contains(report, "marked p simulated") {
+		t.Errorf("not marked simulated:\n%s\n%s", report, got)
+	}
+	if !strings.Contains(report, "1 place needs a World (__w): 22:2") || !strings.Contains(report, "1 place needs a World (__w), in 1 files") {
+		t.Errorf("the placeholder isn't counted with its position:\n%s\n%s", report, got)
+	}
+	wired := strings.Replace(string(got), "__w", "dst.Current()", 1) //dst:ok a test wires it by hand
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte(wired), 0o644)
+	run("go", "vet", ".")
+	again := run(bin, "-world", "S=$.w", ".")
+	after, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if string(after) != wired || strings.Contains(again, "rewrote") || strings.Contains(again, "marked") {
+		t.Errorf("a second run changed the wired package:\n%s\n%s", again, after)
+	}
+}

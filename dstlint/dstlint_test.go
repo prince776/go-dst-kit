@@ -11,12 +11,14 @@ import (
 )
 
 // Verifies: [flags-escapes], [respects-opt-in], [respects-ok], [flags-current]
-// Fails if: an escape in an opted-in package goes unreported, a package
-// without //dst:simulated is reported for anything but dst.Current, a use
+// Fails if: an escape in an opted-in package, or in one that imports dst
+// without a marker, goes unreported; a package out of scope (marked
+// //dst:real, or importing dst only in its tests) is reported for
+// anything but dst.Current; a use
 // of dst.Current goes unreported in either kind of package, or //dst:ok
 // doesn't suppress.
 func TestAnalyzer(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "sim", "plain")
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "sim", "plain", "implicit", "testonly")
 }
 
 // Verifies: [flags-unset-world], [respects-ok]

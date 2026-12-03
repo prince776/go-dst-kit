@@ -154,6 +154,15 @@
 //     dsthttp.DefaultClient(w).Get, ...), bound where the value is taken;
 //     one whose call takes another shape (os.ReadFile, context.WithTimeout,
 //     a -map function, ...) is reported, as it would stay the real one.
+//   - [marks-simulated] A package it rewrites gets //dst:simulated
+//     (the line before the package clause of its first rewritten non-test
+//     file, a directive godoc doesn't show) unless a file of it has one,
+//     and the summary says so.
+//   - [counts-placeholders] Each __w it writes (no World at hand) is
+//     listed by line and column under its file, and the summary counts
+//     them: the code won't compile until each is wired.
+//   - [second-run-no-op] A second run, with the same flags, on a package
+//     it migrated (its __w wired) rewrites nothing and marks nothing.
 //   - [process-calls] os's process identity, environment and exit
 //     (Getpid, Getppid, Hostname, Getenv, LookupEnv, Setenv, Unsetenv,
 //     Clearenv, Environ, ExpandEnv, Exit), called or used as values,
@@ -172,6 +181,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/printer"
+	"go/scanner"
 	"go/token"
 	"go/types"
 	"go/version"
@@ -179,6 +189,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -380,6 +391,7 @@ func main() {
 		tw, twPath := worldImport(*testWorld)
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading}
 		m.missing = missingWorldFields(pkg.Types, worlds)
+		marked := hasMarker(pkg.Syntax)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -414,14 +426,32 @@ func main() {
 			if err != nil {
 				out = buf.Bytes() // left for the compiler to explain
 			}
+			if !marked && !m.inTest {
+				// The package is simulated code now: say so where dstlint
+				// and a reader look ([marks-simulated]).
+				out = markSimulated(out)
+				marked = true
+				fmt.Fprintf(os.Stderr, "marked %s simulated (//dst:simulated in %s)\n", pkg.Types.Name(), filepath.Base(name))
+			}
+			holes := placeholders(out)
+			if len(holes) > 0 {
+				unwired.files++
+				unwired.places += len(holes)
+			}
 			if *dryRun {
 				fmt.Printf("// ---- %s\n%s", name, out)
+				if len(holes) > 0 {
+					fmt.Fprintf(os.Stderr, "%s: %s: %s\n", name, needWorld(len(holes)), strings.Join(holes, ", "))
+				}
 				continue
 			}
 			if err := os.WriteFile(name, out, 0o644); err != nil {
 				fatal(err)
 			}
 			fmt.Fprintf(os.Stderr, "rewrote %s (%d changes)\n", name, m.changes)
+			if len(holes) > 0 {
+				fmt.Fprintf(os.Stderr, "  %s: %s\n", needWorld(len(holes)), strings.Join(holes, ", "))
+			}
 		}
 		if m.needRecv && !*dryRun {
 			// The helper for receives used as a value, once per package:
@@ -432,6 +462,10 @@ func main() {
 				fatal(err)
 			}
 		}
+	}
+	if unwired.places > 0 {
+		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand)\n",
+			needWorld(unwired.places), unwired.files)
 	}
 	for _, name := range slices.Sorted(maps.Keys(gosched)) {
 		if !gosched[name] {
@@ -446,6 +480,62 @@ func main() {
 	for _, name := range slices.Sorted(maps.Keys(threading.fields)) {
 		if !threading.met[name] {
 			fmt.Fprintf(os.Stderr, "dstmigrate: -world-field names %s, which no migrated package declares\n", name)
+		}
+	}
+}
+
+// hasMarker reports whether any of files has a //dst:simulated comment.
+func hasMarker(files []*ast.File) bool {
+	for _, f := range files {
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				if strings.TrimSpace(c.Text) == "//dst:simulated" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+var packageClause = regexp.MustCompile(`(?m)^package \w+`)
+
+// markSimulated puts //dst:simulated on the line before src's package
+// clause: a directive, which godoc doesn't show.
+func markSimulated(src []byte) []byte {
+	loc := packageClause.FindIndex(src)
+	if loc == nil {
+		return src
+	}
+	return append(append(append([]byte{}, src[:loc[0]]...), "//dst:simulated\n"...), src[loc[0]:]...)
+}
+
+// unwired counts the __w placeholders the migration wrote.
+var unwired struct{ files, places int }
+
+// needWorld says how many places need a World.
+func needWorld(n int) string {
+	if n == 1 {
+		return "1 place needs a World (__w)"
+	}
+	return fmt.Sprintf("%d places need a World (__w)", n)
+}
+
+// placeholders lists the line:column of each __w in src.
+func placeholders(src []byte) []string {
+	var sc scanner.Scanner
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(src))
+	sc.Init(file, src, nil, 0)
+	var at []string
+	for {
+		pos, tok, lit := sc.Scan()
+		if tok == token.EOF {
+			return at
+		}
+		if tok == token.IDENT && lit == "__w" {
+			p := fset.Position(pos)
+			at = append(at, fmt.Sprintf("%d:%d", p.Line, p.Column))
 		}
 	}
 }

@@ -78,6 +78,15 @@ release:
   report per-run values with `Harness.Note` and read them from the
   `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
   `Sweep` and `Explore` call first, in a fixed order, then assert.
+- **dstlint checks every package that imports `dst`**, not only those
+  marked `//dst:simulated`: a package one of whose non-test files
+  imports `dst` is simulated code. `//dst:real` opts a package out, and
+  a `_test.go` file is checked only when it imports a go-dst-kit
+  package. A project linted clean before may get new reports in its
+  unmarked packages: excuse deliberate lines with `//dst:ok rule: why`,
+  or mark a wiring-only package `//dst:real`. `dstlint -scope` shows the
+  verdict for each package; dstmigrate now marks the packages it
+  rewrites.
 - The runner's output says **host** and **process**: coverage markers
   are `host crashed`, `process killed`, `host paused`, `host lost`,
   `process terminated`, `a host has a slow disk`; the event log's clock
