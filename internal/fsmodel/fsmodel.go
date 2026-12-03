@@ -20,6 +20,9 @@
 // Only tests import it.
 //
 // Verified:
+//   - [model-covers-the-surface] Every method of dst.FS and dst.File,
+//     and every function of package dst that takes one, is exercised by
+//     an operation of the model or listed with why it isn't.
 //   - [model-is-the-os] Every operation's result and error kind, and the
 //     tree left behind, are what the os package gives on a real
 //     directory, on Linux and on macOS.
@@ -60,6 +63,30 @@ const (
 	Rename   Kind = "rename"   // Path, Path2
 	Link     Kind = "link"     // Path, Path2
 	ReadDir  Kind = "readdir"  // Path
+
+	MkdirAll     Kind = "mkdirall"     // Path
+	RemoveAll    Kind = "removeall"    // Path
+	TruncateName Kind = "truncatename" // Path, Off (the size)
+	Chmod        Kind = "chmod"        // Path, N (the mode): files only (see step)
+	FileChmod    Kind = "fchmod"       // H, N
+	Fdatasync    Kind = "fdatasync"    // H
+	Preallocate  Kind = "preallocate"  // H, Off, N
+	MmapRead     Kind = "mmap"         // H
+	Lock         Kind = "lock"         // H (the lock's name), Path
+	Unlock       Kind = "unlock"       // H
+)
+
+// Kinds are every kind of operation.
+var Kinds = []Kind{Open, Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, Stat, Mkdir, Remove, Rename, Link, ReadDir,
+	MkdirAll, RemoveAll, TruncateName, Chmod, FileChmod, Fdatasync, Preallocate, MmapRead, Lock, Unlock}
+
+// Platform is whose answer the model gives where Linux and macOS differ.
+// Each difference is a field of quirks, below, with what differs.
+type Platform string
+
+const (
+	Linux  Platform = "linux"
+	Darwin Platform = "darwin"
 )
 
 // In is one operation. H names a handle: Open makes it (a name the caller
@@ -78,10 +105,10 @@ type In struct {
 // Out is what an operation returned: the error's kind ("" for none), and
 // what the kind of operation reports.
 type Out struct {
-	Err  string // "", ENOENT, EEXIST, ENOTEMPTY, EBADF, EINVAL, EIO, ENOSPC, EOF, closed, append-writeat, or "other: ..."
-	N    int    // Write, WriteAt: bytes written
-	Data string // Read, ReadAt: the bytes; ReadDir: the names, sorted, comma-separated
-	Off  int64  // Seek: the new offset; Stat, Fstat: the size (-1 for a directory)
+	Err  string // "", ENOENT, EEXIST, ENOTEMPTY, ENOTDIR, EISDIR, EBADF, EINVAL, EPERM, EACCES, EIO, ENOSPC, EOF, closed, locked, is-dir, append-writeat, or "other: ..."
+	N    int    // Write, WriteAt: bytes written; Stat, Fstat: a file's permission bits
+	Data string // Read, ReadAt, MmapRead: the bytes; ReadDir: the names, sorted, comma-separated
+	Off  int64  // Seek: the new offset; Stat, Fstat: the size (-1 for a directory); Open: -1 for a directory
 }
 
 func (in In) String() string {
@@ -102,8 +129,18 @@ func (in In) String() string {
 		return fmt.Sprintf("truncate %s to %d", in.H, in.Off)
 	case Rename, Link:
 		return fmt.Sprintf("%s %s %s", in.Kind, in.Path, in.Path2)
-	case Sync, Close, Fstat:
+	case Sync, Close, Fstat, Fdatasync, MmapRead, Unlock:
 		return fmt.Sprintf("%s %s", in.Kind, in.H)
+	case TruncateName:
+		return fmt.Sprintf("truncate the name %s to %d", in.Path, in.Off)
+	case Chmod:
+		return fmt.Sprintf("chmod %s %o", in.Path, in.N)
+	case FileChmod:
+		return fmt.Sprintf("fchmod %s %o", in.H, in.N)
+	case Preallocate:
+		return fmt.Sprintf("preallocate %d at %d of %s", in.N, in.Off, in.H)
+	case Lock:
+		return fmt.Sprintf("lock %s as %s", in.Path, in.H)
 	}
 	return fmt.Sprintf("%s %s", in.Kind, in.Path)
 }
@@ -147,6 +184,7 @@ func flagString(flag int) string {
 type inode struct {
 	dir  bool
 	data string
+	mode int // a file's permission bits
 }
 
 type handle struct {
@@ -159,10 +197,12 @@ type handle struct {
 type state struct {
 	names   map[string]*inode // "a", "d", "d/x": the root is implicit
 	handles map[string]*handle
+	locks   map[string]*inode // held locks, by the name Lock gave them
+	os      Platform
 }
 
-func newState() *state {
-	return &state{names: map[string]*inode{}, handles: map[string]*handle{}}
+func newState(os Platform) *state {
+	return &state{names: map[string]*inode{}, handles: map[string]*handle{}, locks: map[string]*inode{}, os: os}
 }
 
 func (s *state) encode() string {
@@ -174,7 +214,7 @@ func (s *state) encode() string {
 			if x.dir {
 				fmt.Fprintf(&b, "i%d dir\n", ids[x])
 			} else {
-				fmt.Fprintf(&b, "i%d %q\n", ids[x], x.data)
+				fmt.Fprintf(&b, "i%d %o %q\n", ids[x], x.mode, x.data)
 			}
 		}
 		return ids[x]
@@ -200,11 +240,19 @@ func (s *state) encode() string {
 			fmt.Fprintf(&b, "h %s i%d %d %d\n", h, id(x.ino), x.off, x.flag)
 		}
 	}
+	ls := make([]string, 0, len(s.locks))
+	for l := range s.locks {
+		ls = append(ls, l)
+	}
+	sort.Strings(ls)
+	for _, l := range ls {
+		fmt.Fprintf(&b, "l %s i%d\n", l, id(s.locks[l]))
+	}
 	return b.String()
 }
 
-func decode(text string) *state {
-	s := newState()
+func decode(text string, os Platform) *state {
+	s := newState(os)
 	inodes := map[string]*inode{}
 	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		if line == "" {
@@ -215,6 +263,9 @@ func decode(text string) *state {
 		case f[0] == "n":
 			name, ino, _ := strings.Cut(line[2:], " ")
 			s.names[name] = inodes[ino]
+		case f[0] == "l":
+			name, ino, _ := strings.Cut(line[2:], " ")
+			s.locks[name] = inodes[ino]
 		case f[0] == "h":
 			g := strings.Fields(line)
 			if g[2] == "closed" {
@@ -228,8 +279,9 @@ func decode(text string) *state {
 		case f[1] == "dir":
 			inodes[f[0]] = &inode{dir: true}
 		default:
-			data, _ := strconv.Unquote(line[len(f[0])+1:])
-			inodes[f[0]] = &inode{data: data}
+			mode, _ := strconv.ParseInt(f[1], 8, 32)
+			data, _ := strconv.Unquote(f[2])
+			inodes[f[0]] = &inode{data: data, mode: int(mode)}
 		}
 	}
 	return s
@@ -242,10 +294,34 @@ func parent(path string) string {
 	return ""
 }
 
-// hasParent reports whether path's directory exists.
-func (s *state) hasParent(path string) bool {
+// parentErr is why path's directory can't hold a name: "" (it can),
+// ENOENT (it, or one above it, doesn't exist) or ENOTDIR (one is a file).
+func (s *state) parentErr(path string) string {
 	p := parent(path)
-	return p == "" || s.names[p] != nil && s.names[p].dir
+	if p == "" {
+		return ""
+	}
+	if e := s.parentErr(p); e != "" {
+		return e
+	}
+	switch x := s.names[p]; {
+	case x == nil:
+		return "ENOENT"
+	case !x.dir:
+		return "ENOTDIR"
+	}
+	return ""
+}
+
+// lookup is the file or directory at path, or why there is none.
+func (s *state) lookup(path string) (*inode, string) {
+	if e := s.parentErr(path); e != "" {
+		return nil, e
+	}
+	if x := s.names[path]; x != nil {
+		return x, ""
+	}
+	return nil, "ENOENT"
 }
 
 func writeAt(data string, off int64, p string) string {
@@ -259,17 +335,30 @@ func writeAt(data string, off int64, p string) string {
 	return data[:off] + p + data[end:]
 }
 
-// step applies in to s and returns what a POSIX file system returns.
+func resize(data string, size int64) string {
+	if size < int64(len(data)) {
+		return data[:size]
+	}
+	return writeAt(data, size, "")
+}
+
+// step applies in to s and returns what the os package returns.
 func (s *state) step(in In) Out {
 	var h *handle
 	switch in.Kind {
-	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat:
+	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead:
 		h = s.handles[in.H]
 		if h == nil {
 			return Out{Err: "other: no such handle " + in.H}
 		}
 		if in.Kind == WriteAt && h.flag&os.O_APPEND != 0 {
 			return Out{Err: "append-writeat"} // the os package refuses it, before it looks at the file
+		}
+		if in.Kind == Preallocate && s.os == Darwin {
+			return Out{} // dst.Preallocate does nothing there, whatever the handle
+		}
+		if (in.Kind == Preallocate || in.Kind == Fdatasync) && h.closed && s.os == Linux {
+			return Out{Err: "EBADF"} // the system call on the closed descriptor, not the os package's check
 		}
 		if h.closed {
 			return Out{Err: "closed"}
@@ -279,17 +368,23 @@ func (s *state) step(in In) Out {
 	writable := func() bool { return h.flag&3 != os.O_RDONLY }
 	switch in.Kind {
 	case Open:
-		if !s.hasParent(in.Path) {
-			return Out{Err: "ENOENT"}
+		if e := s.parentErr(in.Path); e != "" {
+			return Out{Err: e}
 		}
 		x := s.names[in.Path]
 		switch {
 		case x != nil && in.Flag&os.O_CREATE != 0 && in.Flag&os.O_EXCL != 0:
 			return Out{Err: "EEXIST"}
+		case x != nil && x.dir:
+			if in.Flag&3 != os.O_RDONLY || in.Flag&(os.O_TRUNC|os.O_CREATE) != 0 {
+				return Out{Err: "EISDIR"}
+			}
+			s.handles[in.H] = &handle{ino: x, flag: in.Flag}
+			return Out{Off: -1}
 		case x == nil && in.Flag&os.O_CREATE == 0:
 			return Out{Err: "ENOENT"}
 		case x == nil:
-			x = &inode{}
+			x = &inode{mode: 0o644}
 			s.names[in.Path] = x
 		case in.Flag&os.O_TRUNC != 0:
 			x.data = ""
@@ -316,6 +411,9 @@ func (s *state) step(in In) Out {
 	case Read, ReadAt:
 		if !readable() {
 			return Out{Err: "EBADF"}
+		}
+		if h.ino.dir {
+			return Out{Err: "EISDIR"}
 		}
 		off := h.off
 		if in.Kind == ReadAt {
@@ -352,62 +450,125 @@ func (s *state) step(in In) Out {
 		if !writable() {
 			return Out{Err: "EINVAL"}
 		}
-		if in.Off < int64(len(h.ino.data)) {
-			h.ino.data = h.ino.data[:in.Off]
-		} else {
-			h.ino.data = writeAt(h.ino.data, in.Off, "")
-		}
+		h.ino.data = resize(h.ino.data, in.Off)
 		return Out{}
-	case Sync:
+	case Sync, Fdatasync:
 		return Out{}
 	case Close:
 		*h = handle{closed: true, flag: h.flag & os.O_APPEND}
 		return Out{}
 	case Fstat:
-		return Out{Off: int64(len(h.ino.data))}
-	case Stat:
-		x := s.names[in.Path]
-		if x == nil || !s.hasParent(in.Path) {
-			return Out{Err: "ENOENT"}
-		}
-		if x.dir {
+		if h.ino.dir {
 			return Out{Off: -1}
 		}
-		return Out{Off: int64(len(x.data))}
+		return Out{Off: int64(len(h.ino.data)), N: h.ino.mode}
+	case FileChmod:
+		if h.ino.dir {
+			return Out{Err: "is-dir"}
+		}
+		h.ino.mode = in.N
+		return Out{}
+	case Preallocate:
+		if !writable() {
+			return Out{Err: "EBADF"}
+		}
+		return Out{}
+	case MmapRead:
+		if !readable() && h.ino.data != "" { // an empty file maps to nothing, with no mmap call
+			return Out{Err: "EACCES"}
+		}
+		return Out{Data: h.ino.data}
+	case Stat:
+		x, e := s.lookup(in.Path)
+		switch {
+		case e != "":
+			return Out{Err: e}
+		case x.dir:
+			return Out{Off: -1}
+		}
+		return Out{Off: int64(len(x.data)), N: x.mode}
 	case Mkdir:
-		if !s.hasParent(in.Path) {
-			return Out{Err: "ENOENT"}
+		if e := s.parentErr(in.Path); e != "" {
+			return Out{Err: e}
 		}
 		if s.names[in.Path] != nil {
 			return Out{Err: "EEXIST"}
 		}
 		s.names[in.Path] = &inode{dir: true}
 		return Out{}
+	case MkdirAll:
+		parts := strings.Split(in.Path, "/")
+		for i := range parts {
+			p := strings.Join(parts[:i+1], "/")
+			switch x := s.names[p]; {
+			case x == nil:
+				s.names[p] = &inode{dir: true}
+			case !x.dir:
+				return Out{Err: "ENOTDIR"}
+			}
+		}
+		return Out{}
 	case Remove:
-		x := s.names[in.Path]
-		if x == nil {
-			return Out{Err: "ENOENT"}
+		x, e := s.lookup(in.Path)
+		if e != "" {
+			return Out{Err: e}
 		}
 		if x.dir && len(s.children(in.Path)) > 0 {
 			return Out{Err: "ENOTEMPTY"}
 		}
 		delete(s.names, in.Path)
 		return Out{}
+	case RemoveAll:
+		if e := s.parentErr(in.Path); e != "" {
+			if e == "ENOTDIR" {
+				return Out{Err: e}
+			}
+			return Out{}
+		}
+		for _, c := range s.children(in.Path) {
+			delete(s.names, c)
+		}
+		delete(s.names, in.Path)
+		return Out{}
 	case Rename:
-		x, y := s.names[in.Path], s.names[in.Path2]
-		if x != nil && y != nil && y.dir {
+		x, xerr := s.lookup(in.Path)
+		perr := s.parentErr(in.Path2)
+		var y *inode
+		if perr == "" {
+			y = s.names[in.Path2]
+		}
+		if y != nil && y.dir {
 			// The os package's rule, not POSIX's (which replaces an empty
 			// directory): os.Rename refuses an existing directory as the
-			// new name, even the old name itself.
+			// new name, even the old name itself; a bad old name's error
+			// comes first.
+			if xerr != "" {
+				return Out{Err: xerr}
+			}
 			return Out{Err: "EEXIST"}
 		}
-		if x == nil || !s.hasParent(in.Path2) {
-			return Out{Err: "ENOENT"}
+		if s.os == Linux && perr != "" && s.parentErr(in.Path) == "" {
+			return Out{Err: perr} // Linux finds both directories before it looks for the old name; macOS the old name first
+		}
+		if xerr != "" {
+			return Out{Err: xerr}
+		}
+		if perr != "" {
+			return Out{Err: perr}
 		}
 		if x == y {
 			return Out{} // two names of one file (or one name): POSIX does nothing
 		}
 		if x.dir {
+			if y != nil && s.os == Darwin {
+				return Out{Err: "ENOTDIR"} // macOS looks at the new name's kind first
+			}
+			if strings.HasPrefix(in.Path2, in.Path+"/") {
+				return Out{Err: "EINVAL"} // a directory into itself
+			}
+			if y != nil {
+				return Out{Err: "ENOTDIR"}
+			}
 			for _, c := range s.children(in.Path) {
 				s.names[in.Path2+c[len(in.Path):]] = s.names[c]
 				delete(s.names, c)
@@ -417,18 +578,33 @@ func (s *state) step(in In) Out {
 		delete(s.names, in.Path)
 		return Out{}
 	case Link:
-		x := s.names[in.Path]
-		if x == nil || !s.hasParent(in.Path2) {
-			return Out{Err: "ENOENT"}
+		x, e := s.lookup(in.Path)
+		if e != "" {
+			return Out{Err: e}
+		}
+		if x.dir && s.os == Darwin {
+			return Out{Err: "EPERM"} // macOS refuses a directory before it looks at the new name
+		}
+		if e := s.parentErr(in.Path2); e != "" {
+			return Out{Err: e}
 		}
 		if s.names[in.Path2] != nil {
 			return Out{Err: "EEXIST"}
 		}
+		if x.dir {
+			return Out{Err: "EPERM"}
+		}
 		s.names[in.Path2] = x
 		return Out{}
 	case ReadDir:
-		if in.Path != "" && (s.names[in.Path] == nil || !s.names[in.Path].dir) {
-			return Out{Err: "ENOENT"}
+		if in.Path != "" {
+			x, e := s.lookup(in.Path)
+			if e != "" {
+				return Out{Err: e}
+			}
+			if !x.dir {
+				return Out{Err: "ENOTDIR"}
+			}
 		}
 		var names []string
 		for n := range s.names {
@@ -438,6 +614,54 @@ func (s *state) step(in In) Out {
 		}
 		sort.Strings(names)
 		return Out{Data: strings.Join(names, ",")}
+	case TruncateName:
+		x, e := s.lookup(in.Path)
+		switch {
+		case e != "":
+			return Out{Err: e}
+		case x.dir:
+			return Out{Err: "EISDIR"}
+		}
+		x.data = resize(x.data, in.Off)
+		return Out{}
+	case Chmod:
+		// Files only: a directory without its search bit would fail
+		// everything under it, differently for root. On a directory this
+		// operation does nothing and says "is-dir" (Run does the same).
+		x, e := s.lookup(in.Path)
+		switch {
+		case e != "":
+			return Out{Err: e}
+		case x.dir:
+			return Out{Err: "is-dir"}
+		}
+		x.mode = in.N
+		return Out{}
+	case Lock:
+		if e := s.parentErr(in.Path); e != "" {
+			return Out{Err: e}
+		}
+		x := s.names[in.Path]
+		if x != nil && x.dir {
+			return Out{Err: "EISDIR"}
+		}
+		if x == nil {
+			x = &inode{mode: 0o644}
+			s.names[in.Path] = x
+		}
+		for _, held := range s.locks {
+			if held == x {
+				return Out{Err: "locked"}
+			}
+		}
+		s.locks[in.H] = x
+		return Out{}
+	case Unlock:
+		if s.locks[in.H] == nil {
+			return Out{Err: "other: no such lock " + in.H}
+		}
+		delete(s.locks, in.H)
+		return Out{}
 	}
 	return Out{Err: "other: no such operation " + string(in.Kind)}
 }
@@ -457,8 +681,8 @@ func (s *state) children(dir string) []string {
 // Sequential is the model run one operation at a time.
 type Sequential struct{ s *state }
 
-// NewSequential is an empty file system.
-func NewSequential() *Sequential { return &Sequential{newState()} }
+// NewSequential is an empty file system, as os shows it.
+func NewSequential(os Platform) *Sequential { return &Sequential{newState(os)} }
 
 // Step applies in and returns what a POSIX file system returns.
 func (m *Sequential) Step(in In) Out { return m.s.step(in) }
@@ -489,7 +713,7 @@ type Faults struct{ Errors []string }
 // operation whose output is one of faults' errors is legal and changes
 // nothing (an injected failure: [io-error-does-nothing],
 // [meta-error-does-nothing]); any other output must be the model's.
-func Model(faults Faults) check.Model[string, In, Out] {
+func Model(os Platform, faults Faults) check.Model[string, In, Out] {
 	return check.Model[string, In, Out]{
 		Init: func() string { return "" },
 		Step: func(st string, in In, out Out, known bool) (bool, string) {
@@ -500,7 +724,7 @@ func Model(faults Faults) check.Model[string, In, Out] {
 					}
 				}
 			}
-			s := decode(st)
+			s := decode(st, os)
 			want := s.step(in)
 			return !known || want == out, s.encode()
 		},
@@ -523,6 +747,8 @@ func ErrKind(err error) string {
 		return "EOF"
 	case errors.Is(err, os.ErrClosed):
 		return "closed"
+	case errors.Is(err, dst.ErrLocked):
+		return "locked"
 	case strings.Contains(err.Error(), "invalid use of WriteAt"):
 		return "append-writeat"
 	case errors.As(err, &errno):
@@ -533,6 +759,14 @@ func ErrKind(err error) string {
 			return "EEXIST"
 		case syscall.ENOTEMPTY:
 			return "ENOTEMPTY"
+		case syscall.ENOTDIR:
+			return "ENOTDIR"
+		case syscall.EISDIR:
+			return "EISDIR"
+		case syscall.EPERM:
+			return "EPERM"
+		case syscall.EACCES:
+			return "EACCES"
 		case syscall.EBADF:
 			return "EBADF"
 		case syscall.EINVAL:
@@ -550,25 +784,59 @@ func ErrKind(err error) string {
 	return "other: " + err.Error()
 }
 
-// Handles are the open files of a run, by the names Open gave them.
-type Handles map[string]dst.File
+// Handles are the open files and held locks of a run, by the names Open
+// and Lock gave them.
+type Handles struct {
+	files   map[string]dst.File
+	unlocks map[string]func() error
+}
+
+// NewHandles is no handles.
+func NewHandles() *Handles {
+	return &Handles{files: map[string]dst.File{}, unlocks: map[string]func() error{}}
+}
+
+// Close closes every file and releases every lock.
+func (hs *Handles) Close() {
+	for h, f := range hs.files {
+		f.Close()
+		delete(hs.files, h)
+	}
+	for h, unlock := range hs.unlocks {
+		unlock()
+		delete(hs.unlocks, h)
+	}
+}
 
 // Run performs in on fsys and returns what happened.
-func Run(fsys dst.FS, hs Handles, in In) Out {
+func Run(fsys dst.FS, hs *Handles, in In) Out {
 	var f dst.File
 	switch in.Kind {
-	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat:
-		if f = hs[in.H]; f == nil {
+	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead:
+		if f = hs.files[in.H]; f == nil {
 			return Out{Err: "other: no such handle " + in.H}
 		}
+	}
+	stat := func(fi fs.FileInfo, err error) Out {
+		switch {
+		case err != nil:
+			return Out{Err: ErrKind(err)}
+		case fi.IsDir():
+			return Out{Off: -1}
+		}
+		return Out{Off: fi.Size(), N: int(fi.Mode().Perm())}
 	}
 	switch in.Kind {
 	case Open:
 		f, err := fsys.OpenFile(in.Path, in.Flag, 0o644)
-		if err == nil {
-			hs[in.H] = f
+		if err != nil {
+			return Out{Err: ErrKind(err)}
 		}
-		return Out{Err: ErrKind(err)}
+		hs.files[in.H] = f
+		if fi, err := f.Stat(); err == nil && fi.IsDir() {
+			return Out{Off: -1}
+		}
+		return Out{}
 	case Write:
 		n, err := f.Write([]byte(in.Data))
 		return Out{N: n, Err: ErrKind(err)}
@@ -590,31 +858,66 @@ func Run(fsys dst.FS, hs Handles, in In) Out {
 		return Out{Err: ErrKind(f.Truncate(in.Off))}
 	case Sync:
 		return Out{Err: ErrKind(f.Sync())}
+	case Fdatasync:
+		return Out{Err: ErrKind(dst.Fdatasync(f))}
 	case Close:
 		return Out{Err: ErrKind(f.Close())}
 	case Fstat:
-		fi, err := f.Stat()
+		return stat(f.Stat())
+	case FileChmod:
+		if fi, err := f.Stat(); err != nil {
+			return Out{Err: ErrKind(err)}
+		} else if fi.IsDir() {
+			return Out{Err: "is-dir"}
+		}
+		return Out{Err: ErrKind(dst.FileChmod(f, fs.FileMode(in.N)))}
+	case Preallocate:
+		return Out{Err: ErrKind(dst.Preallocate(f, in.Off, int64(in.N)))}
+	case MmapRead:
+		data, unmap, err := dst.MmapRead(f)
 		if err != nil {
 			return Out{Err: ErrKind(err)}
 		}
-		return Out{Off: fi.Size()}
+		out := Out{Data: string(data)}
+		unmap()
+		return out
 	case Stat:
-		fi, err := fsys.Stat(in.Path)
-		switch {
-		case err != nil:
-			return Out{Err: ErrKind(err)}
-		case fi.IsDir():
-			return Out{Off: -1}
-		}
-		return Out{Off: fi.Size()}
+		return stat(fsys.Stat(in.Path))
 	case Mkdir:
 		return Out{Err: ErrKind(fsys.Mkdir(in.Path, 0o755))}
+	case MkdirAll:
+		return Out{Err: ErrKind(fsys.MkdirAll(in.Path, 0o755))}
 	case Remove:
 		return Out{Err: ErrKind(fsys.Remove(in.Path))}
+	case RemoveAll:
+		return Out{Err: ErrKind(fsys.RemoveAll(in.Path))}
 	case Rename:
 		return Out{Err: ErrKind(fsys.Rename(in.Path, in.Path2))}
 	case Link:
 		return Out{Err: ErrKind(dst.Link(fsys, in.Path, in.Path2))}
+	case TruncateName:
+		return Out{Err: ErrKind(dst.Truncate(fsys, in.Path, in.Off))}
+	case Chmod:
+		if fi, err := fsys.Stat(in.Path); err != nil {
+			return Out{Err: ErrKind(err)}
+		} else if fi.IsDir() {
+			return Out{Err: "is-dir"}
+		}
+		return Out{Err: ErrKind(dst.Chmod(fsys, in.Path, fs.FileMode(in.N)))}
+	case Lock:
+		unlock, err := dst.LockFile(fsys, in.Path)
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		hs.unlocks[in.H] = unlock
+		return Out{}
+	case Unlock:
+		unlock := hs.unlocks[in.H]
+		if unlock == nil {
+			return Out{Err: "other: no such lock " + in.H}
+		}
+		delete(hs.unlocks, in.H)
+		return Out{Err: ErrKind(unlock())}
 	case ReadDir:
 		path := in.Path
 		if path == "" {
