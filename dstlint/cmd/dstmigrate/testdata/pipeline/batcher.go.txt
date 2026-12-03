@@ -1,0 +1,157 @@
+// Package batcher is ordinary Go, written against the standard library:
+// a log that groups the lines given to it and writes each group with one
+// fsync. The pipeline test migrates it with dstmigrate, lints the result
+// with dstlint, and runs it under a simulation.
+//
+// The one thing done by hand before migrating, as the migration guide
+// says: the Batcher has a World field (w), set by Open.
+package batcher
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+)
+
+// SkipSync plants the classic mistake: acknowledge without the fsync.
+var SkipSync = false
+
+type request struct {
+	line string
+	done chan error
+}
+
+// Batcher appends lines to a file, a batch per fsync.
+type Batcher struct {
+	w    *dst.World
+	f    *os.File
+	in   chan request
+	quit chan struct{}
+	wg   sync.WaitGroup
+
+	mu      sync.Mutex
+	batches int
+}
+
+// Open opens (or creates) the log at path and returns it with the lines
+// already in it. A torn last line, left by a crash, is cut off.
+func Open(w *dst.World, path string) (*Batcher, []string, error) {
+	_, statErr := os.Stat(path)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, nil, err
+	}
+	if statErr != nil { // just created: make its name durable
+		d, err := os.Open(filepath.Dir(path))
+		if err != nil {
+			return nil, nil, err
+		}
+		err = d.Sync()
+		d.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if end := bytes.LastIndexByte(data, '\n') + 1; end < len(data) {
+		if err := os.Truncate(path, int64(end)); err != nil {
+			return nil, nil, err
+		}
+		if err := f.Sync(); err != nil {
+			return nil, nil, err
+		}
+		data = data[:end]
+	}
+	var lines []string
+	for _, l := range bytes.Split(data, []byte("\n")) {
+		if len(l) > 0 {
+			lines = append(lines, string(l))
+		}
+	}
+	b := &Batcher{w: w, f: f, in: make(chan request), quit: make(chan struct{})}
+	b.wg.Add(1)
+	go b.loop()
+	return b, lines, nil
+}
+
+// Add appends line and returns once it is on disk (or with the error).
+func (b *Batcher) Add(line string) error {
+	r := request{line: line, done: make(chan error, 1)}
+	select {
+	case b.in <- r:
+	case <-b.quit:
+		return errors.New("batcher: closed")
+	}
+	return <-r.done
+}
+
+// Batches is how many groups were written.
+func (b *Batcher) Batches() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.batches
+}
+
+// Close stops the loop, after it wrote what it had taken.
+func (b *Batcher) Close() {
+	close(b.quit)
+	b.wg.Wait()
+	b.f.Close()
+}
+
+// loop gathers requests for up to 5ms after the first, then writes them
+// together.
+func (b *Batcher) loop() {
+	defer b.wg.Done()
+	for {
+		var batch []request
+		select {
+		case r := <-b.in:
+			batch = append(batch, r)
+		case <-b.quit:
+			return
+		}
+		window := time.NewTimer(5 * time.Millisecond)
+	gather:
+		for len(batch) < 16 {
+			select {
+			case r := <-b.in:
+				batch = append(batch, r)
+			case <-window.C:
+				break gather
+			}
+		}
+		window.Stop()
+		err := b.write(batch)
+		for _, r := range batch {
+			r.done <- err
+		}
+	}
+}
+
+func (b *Batcher) write(batch []request) error {
+	var buf bytes.Buffer
+	for _, r := range batch {
+		buf.WriteString(r.line + "\n")
+	}
+	if _, err := b.f.Write(buf.Bytes()); err != nil {
+		return err
+	}
+	if !SkipSync {
+		if err := b.f.Sync(); err != nil {
+			return err
+		}
+	}
+	b.mu.Lock()
+	b.batches++
+	b.mu.Unlock()
+	return nil
+}

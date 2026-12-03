@@ -1,0 +1,264 @@
+package execution
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/internal/execution/wire"
+)
+
+// fakeEnv names how TestFakeWorker, run as a worker, behaves.
+const fakeEnv = "DST_EXECUTION_FAKE"
+
+// TestFakeWorker is the worker of this file's tests: a process that
+// speaks the protocol as fakeEnv says, well or badly. Run as a test it
+// does nothing.
+func TestFakeWorker(t *testing.T) {
+	mode := os.Getenv(fakeEnv)
+	if mode == "" || !IsWorker() {
+		return
+	}
+	echo := func(b []byte) []byte { return append([]byte("echo:"), b...) }
+	if mode == "serve" {
+		if err := Serve("tag", echo, nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	in, out := os.NewFile(3, "jobs"), os.NewFile(4, "results")
+	w, r := wire.NewWriter(out), wire.NewReader(in)
+	hello := wire.Msg{Type: wire.Hello, V: wire.Version, PID: os.Getpid(), Tag: "tag"}
+	switch mode {
+	case "no-hello":
+		fmt.Println("boom: this worker never got ready")
+		os.Exit(3)
+	case "hang-before-hello":
+		select {}
+	case "bad-version":
+		hello.V = "dsttest-wire/0"
+	case "bad-tag":
+		hello.Tag = "another call"
+	}
+	w.Send(hello)
+	for {
+		m, err := r.Next()
+		if err != nil || m.Type == wire.Bye {
+			os.Exit(0)
+		}
+		done := wire.Msg{Type: wire.Done, ID: m.ID, Body: echo(m.Body), Usage: &wire.Usage{}}
+		switch mode {
+		case "garble": // not a message, and the worker lives on, waiting for its next job
+			fmt.Fprintln(out, "this is not a message")
+		case "truncate": // dies in the middle of its answer
+			fmt.Fprint(out, `{"t":"done","id":`)
+			os.Exit(0)
+		case "out-of-turn": // answers a job it wasn't given, then its own
+			w.Send(wire.Msg{Type: wire.Done, ID: m.ID + 1000, Body: []byte("not mine")})
+			w.Send(done)
+		case "hang": // never answers, never ends
+			fmt.Println("this worker hangs on its job")
+			select {}
+		default: // bad-version, bad-tag: a worker that answers all the same
+			w.Send(done)
+		}
+	}
+}
+
+// result is what a Do of the fake workers gave.
+type result struct {
+	outcomes []Outcome
+	err      error
+	hung     bool // Do hadn't returned after the wait
+}
+
+// do runs jobs "1".."jobs" on n workers of the mode, waiting at most wait
+// for Do to return, then closes the executor (waiting as long).
+func do(t *testing.T, mode string, n, jobs int, wait time.Duration) result {
+	t.Helper()
+	ex := Workers(Spawn{Test: "TestFakeWorker", Env: []string{fakeEnv + "=" + mode}, Tag: "tag"}, n, Budget{})
+	var js []Job
+	for i := 1; i <= jobs; i++ {
+		js = append(js, Job{ID: uint64(i), Body: []byte(fmt.Sprint(i))})
+	}
+	var res result
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		res.err = ex.Do(js, func(o Outcome) ([]Job, bool) { res.outcomes = append(res.outcomes, o); return nil, false })
+		ex.Close()
+	}()
+	select {
+	case <-returned:
+	case <-time.After(wait):
+		// Leave Do where it is; end what it started, so the test's
+		// process has no children left.
+		for _, w := range ex.(*workers).live {
+			w.cmd.Process.Kill()
+		}
+		return result{hung: true}
+	}
+	sort.Slice(res.outcomes, func(i, j int) bool { return res.outcomes[i].ID < res.outcomes[j].ID })
+	return res
+}
+
+const patience = 10 * time.Second // for a Do that should return in well under one
+
+// Verifies: [breach-never-hangs] (its positive case)
+// Fails if: with workers that speak the protocol, a job's answer isn't
+// its handler's, or a job is lost.
+func TestWorkersAnswer(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	r := do(t, "serve", 2, 5, patience)
+	if r.hung || r.err != nil || len(r.outcomes) != 5 {
+		t.Fatalf("hung %v, err %v, %d outcomes (want 5)", r.hung, r.err, len(r.outcomes))
+	}
+	for i, o := range r.outcomes {
+		if o.Crash != nil || string(o.Body) != fmt.Sprintf("echo:%d", i+1) {
+			t.Errorf("job %d: %+v", i+1, o)
+		}
+	}
+}
+
+// Verifies: [breach-never-hangs], [refused-worker-is-silent], [unready-worker-fails-do]
+// Fails if, for a worker that
+//   - dies in the middle of its answer (truncate): the job isn't a
+//     crashed job, or the other jobs don't run;
+//   - sends what isn't a message and lives on (garble): Do waits for it
+//     for good, or the job isn't a crashed job saying so;
+//   - says hello in another version, or for another call (bad-version,
+//     bad-tag): Do doesn't fail saying so, waits for it, or gives its
+//     answers out;
+//   - answers a job it wasn't given (out-of-turn): Do doesn't fail
+//     saying so;
+//   - ends before its hello (no-hello): Do doesn't fail with what it
+//     printed, or gives an outcome for a job that never started.
+func TestWorkersBreakingTheProtocol(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	t.Run("truncate", func(t *testing.T) {
+		r := do(t, "truncate", 2, 3, patience)
+		if r.hung || r.err != nil || len(r.outcomes) != 3 {
+			t.Fatalf("hung %v, err %v, %d outcomes (want 3 crashed jobs)", r.hung, r.err, len(r.outcomes))
+		}
+		for _, o := range r.outcomes {
+			if o.Crash == nil || o.Body != nil {
+				t.Errorf("job %d: %+v, want a crash", o.ID, o)
+			}
+		}
+	})
+	t.Run("garble", func(t *testing.T) {
+		r := do(t, "garble", 1, 2, patience)
+		if r.hung {
+			t.Fatal("Do waits for good on a worker that sent what isn't a message")
+		}
+		if r.err != nil || len(r.outcomes) != 2 {
+			t.Fatalf("err %v, %d outcomes (want 2 crashed jobs)", r.err, len(r.outcomes))
+		}
+		for _, o := range r.outcomes {
+			if o.Crash == nil || !strings.Contains(o.Crash.How, "not a message of the protocol") {
+				t.Errorf("job %d: %+v, want a crash saying the worker sent what isn't a message", o.ID, o.Crash)
+			}
+		}
+	})
+	for mode, want := range map[string]string{
+		"bad-version": `the worker speaks "dsttest-wire/0"`,
+		"bad-tag":     "reached a different call",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			r := do(t, mode, 2, 4, patience)
+			if r.hung {
+				t.Fatal("Do waits on a worker it refused")
+			}
+			if r.err == nil || !strings.Contains(r.err.Error(), want) {
+				t.Fatalf("err %v, want one saying %q", r.err, want)
+			}
+			if len(r.outcomes) != 0 {
+				t.Errorf("a refused worker's answers were given out: %+v", r.outcomes)
+			}
+		})
+	}
+	t.Run("out-of-turn", func(t *testing.T) {
+		r := do(t, "out-of-turn", 1, 2, patience)
+		if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "out of turn") {
+			t.Fatalf("hung %v, err %v, want one saying out of turn", r.hung, r.err)
+		}
+		for _, o := range r.outcomes {
+			if string(o.Body) == "not mine" {
+				t.Errorf("the answer to a job not given was given out: %+v", o)
+			}
+		}
+	})
+	t.Run("no-hello", func(t *testing.T) {
+		r := do(t, "no-hello", 2, 3, patience)
+		if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "ended before it was ready") || !strings.Contains(r.err.Error(), "boom: this worker never got ready") {
+			t.Fatalf("hung %v, err %v, want the worker's end before it was ready, with what it printed", r.hung, r.err)
+		}
+		if len(r.outcomes) != 0 {
+			t.Errorf("jobs that never started have outcomes: %+v", r.outcomes)
+		}
+	})
+}
+
+// Verifies: [unready-worker-fails-do]
+// Fails if: a worker that can't be started (no such binary) doesn't fail
+// Do saying so, or Do or Close then waits.
+func TestWorkerSpawnFailure(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	self := os.Args[0]
+	os.Args[0] = self + "-no-such-binary"
+	defer func() { os.Args[0] = self }()
+	r := do(t, "serve", 2, 3, patience)
+	if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "starting a worker") || len(r.outcomes) != 0 {
+		t.Fatalf("hung %v, err %v, outcomes %+v; want Do failing to start a worker", r.hung, r.err, r.outcomes)
+	}
+}
+
+// Verifies: [hung-worker-is-one-job], [unready-worker-fails-do] (hung before its hello)
+// Fails if: with 3s of this process's -test.timeout left, a worker that
+// never answers and never ends isn't ended before that time is up (it
+// keeps Do waiting, or outlives this process's own deadline, as a worker
+// given the same timeout would); or its job isn't a crashed job saying
+// the test timed out, with what the worker printed.
+func TestHungWorkerIsOneJob(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	f := flag.Lookup("test.timeout")
+	prev := f.Value.String()
+	defer f.Value.Set(prev)
+	total := time.Since(started) + 3*time.Second
+	f.Value.Set(total.String())
+	deadline := started.Add(total) // when this process's own timeout would end it
+	r := do(t, "hang", 1, 1, patience)
+	back := time.Now()
+	if r.hung {
+		t.Fatal("Do waits for good on a worker that hangs on its job")
+	}
+	if r.err != nil || len(r.outcomes) != 1 {
+		t.Fatalf("err %v, %d outcomes (want 1 crashed job)", r.err, len(r.outcomes))
+	}
+	if o := r.outcomes[0]; o.Crash == nil || !strings.Contains(o.Crash.How, "test timed out") || !strings.Contains(o.Crash.Output, "this worker hangs on its job") {
+		t.Errorf("the job: %+v, want a crash saying the test timed out, with the worker's output", o.Crash)
+	}
+	if !back.Before(deadline) {
+		t.Errorf("the hung worker's job came back %v after this process's own deadline: nobody would be left to report it", back.Sub(deadline))
+	}
+	// One that hangs before it is ready fails Do, saying it hung.
+	total = time.Since(started) + 3*time.Second
+	f.Value.Set(total.String())
+	r = do(t, "hang-before-hello", 1, 1, patience)
+	if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "hung before it was ready") || !strings.Contains(r.err.Error(), "goroutine ") || len(r.outcomes) != 0 {
+		t.Errorf("a worker hung before its hello: hung %v, err %.300v, outcomes %+v; want Do failing, saying it hung, with its goroutines", r.hung, r.err, r.outcomes)
+	}
+}

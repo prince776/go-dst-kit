@@ -1,0 +1,74 @@
+package batcher_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"example.com/pipe/batcher"
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
+)
+
+var opts = dsttest.Options{Seeds: 60, FaultPhase: 2 * time.Second, RecoveryPhase: 500 * time.Millisecond,
+	Faults: fault.Enable("host.power-loss", "host.pause").Enable(faults.Disk()...)}
+
+// cluster is one host running the migrated batcher: three writers add
+// lines, and every line Add acknowledged must be in the log at the next
+// boot, whatever the host and its disk went through.
+func cluster(h *dsttest.Harness) {
+	var acked []string // the test's memory: it survives the host's crashes
+	boots := 0
+	h.Host("db", func(w *dst.World) {
+		boots++
+		boot := boots
+		b, lines, err := batcher.Open(w, "log")
+		if err != nil {
+			return // a disk fault: the next boot tries again
+		}
+		for _, line := range acked {
+			if !slices.Contains(lines, line) {
+				h.Failf("an acknowledged line is missing after a restart: %q (%d acknowledged, %d in the log)", line, len(acked), len(lines))
+				return
+			}
+		}
+		added := 0
+		for i := range 3 {
+			w.Go(func() {
+				for n := 0; ; n++ {
+					line := fmt.Sprintf("boot %d writer %d line %d", boot, i, n)
+					if b.Add(line) != nil {
+						return
+					}
+					acked = append(acked, line)
+					added++
+					if b.Batches() < added {
+						h.Sometimes("a batch held several lines")
+					}
+					w.Sleep(time.Duration(1+w.Rand().IntN(3)) * time.Millisecond)
+				}
+			})
+		}
+	})
+	h.Expect("a batch held several lines")
+}
+
+func TestBatcher(t *testing.T) { dsttest.Run(t, opts, cluster) }
+
+// The plant: acknowledging without the fsync loses lines at a power loss,
+// and the same check catches it.
+func TestSkipSyncIsCaught(t *testing.T) {
+	batcher.SkipSync = true
+	defer func() { batcher.SkipSync = false }()
+	rep := dsttest.Sweep(t, opts, cluster)
+	if len(rep.Failed) == 0 {
+		t.Fatalf("no seed of %d caught the missing fsync", rep.Runs)
+	}
+	if err := rep.Failed[0].Err.Error(); !strings.Contains(err, "an acknowledged line is missing after a restart") {
+		t.Fatalf("the missing fsync failed for another reason: %v", err)
+	}
+}

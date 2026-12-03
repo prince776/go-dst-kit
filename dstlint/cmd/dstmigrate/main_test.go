@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -985,5 +986,107 @@ func TestMigrateTable(t *testing.T) {
 	vet.Dir = dir
 	if out, err := vet.CombinedOutput(); err != nil {
 		t.Errorf("the migrated sample doesn't vet: %v\n%s", err, out)
+	}
+}
+
+// Verifies: [migrated-lints-and-simulates]
+// The whole road a user takes, on testdata/pipeline's batcher (ordinary
+// Go on the standard library: goroutines, channels, select, a timer, a
+// Mutex and WaitGroup, a file with fsync, a World field added by hand):
+// dstlint reports its escapes; dstmigrate -world rewrites it; the result
+// vets and dstlint has nothing left to report, in the package or in the
+// simulated test written for it; and that test passes: a sweep under
+// power losses, pauses and disk faults in which every acknowledged line
+// survives and batches form, and a second sweep in which the same check
+// catches the fsync left out.
+// Fails if dstlint misses the unmigrated code, the migration leaves
+// anything dstlint reports or the compiler refuses, or the migrated code
+// doesn't run, or doesn't behave, under a simulation.
+func TestPipelineMigrateLintSimulate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds two tools and runs a module's tests")
+	}
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "batcher")
+	if err := os.Mkdir(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyIn := func(from, to string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "pipeline", from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, to), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// run gives a command's output and exit status (-1: it didn't run).
+	run := func(in, name string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = in
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+			return string(out), 0
+		case errors.As(err, &ee):
+			return string(out), ee.ExitCode()
+		}
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		return "", -1
+	}
+	must := func(in, name string, args ...string) string {
+		t.Helper()
+		out, code := run(in, name, args...)
+		if code != 0 {
+			t.Fatalf("%s %v: exit %d\n%s", name, args, code, out)
+		}
+		return out
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/pipe\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	copyIn("batcher.go.txt", "batcher.go")
+	migrate, lint := filepath.Join(dir, "dstmigrate"), filepath.Join(dir, "dstlint")
+	must(filepath.Dir(here), "go", "build", "-o", migrate, ".")
+	must(filepath.Join(filepath.Dir(here), "..", "dstlint"), "go", "build", "-o", lint, ".")
+
+	// Before: it builds, and dstlint reports what escapes the World.
+	must(dir, "go", "vet", "./...")
+	before, code := run(dir, lint, "./...")
+	for _, want := range []string{"go statement escapes the World", "select statement escapes the World", "time.NewTimer escapes the World", "sync.Mutex escapes the World", "os.OpenFile escapes the World"} {
+		if !strings.Contains(before, want) {
+			t.Errorf("dstlint on the unmigrated package doesn't report %q", want)
+		}
+	}
+	if code != 3 {
+		t.Fatalf("dstlint on the unmigrated package: exit %d, want 3 (reports)\n%s", code, before)
+	}
+
+	// Migrate. Nothing is left for a person: no report from the tool
+	// but what it did.
+	out := must(dir, migrate, "-world", "Batcher=$.w", "./batcher")
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.HasPrefix(line, "rewrote ") && !strings.HasPrefix(line, "marked ") {
+			t.Errorf("dstmigrate left something to do: %s", line)
+		}
+	}
+	must(dir, "go", "vet", "./...")
+	migrated, _ := os.ReadFile(filepath.Join(pkg, "batcher.go"))
+	if after, code := run(dir, lint, "./..."); code != 0 || strings.TrimSpace(after) != "" {
+		t.Fatalf("dstlint on the migrated package: exit %d\n%s\nmigrated source:\n%s", code, after, migrated)
+	}
+
+	// The simulated test written for it: clean too, and it passes (the
+	// sweep, and the planted bug caught for its reason).
+	copyIn("batcher_test.go.txt", "batcher_test.go")
+	if after, code := run(dir, lint, "./..."); code != 0 || strings.TrimSpace(after) != "" {
+		t.Fatalf("dstlint on the migrated package and its test: exit %d\n%s", code, after)
+	}
+	res, code := run(dir, "go", "test", "-count=1", "-v", "./batcher")
+	if code != 0 || !strings.Contains(res, "--- PASS: TestBatcher") || !strings.Contains(res, "--- PASS: TestSkipSyncIsCaught") {
+		t.Fatalf("the migrated package's simulated tests: exit %d\n%s\nmigrated source:\n%s", code, res, migrated)
 	}
 }

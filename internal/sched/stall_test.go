@@ -98,11 +98,17 @@ func TestStallWarnsBlocked(t *testing.T) {
 // gets no "busy" warning naming its frame, or fails the run under
 // StrictEscapes; or a task computing for less than BusyAfter gets one.
 func TestBusyIsNotEscape(t *testing.T) {
+	// Real time on purpose (the watcher is a wall-clock one), with room
+	// for a loaded machine: computing is busy after 600ms; the long spin
+	// has 600ms more than that to be sampled in, the short one ends 300ms
+	// short of it.
+	opts := stallOpts(true)
+	opts.BusyAfter = 600 * time.Millisecond
 	for _, c := range []struct {
 		d    time.Duration
 		want int
-	}{{stallFor + 200*time.Millisecond, 1}, {200 * time.Millisecond, 0}} {
-		r := simworld.Run(stallOpts(true), func(w *dst.World) {
+	}{{1200 * time.Millisecond, 1}, {300 * time.Millisecond, 0}} {
+		r := simworld.Run(opts, func(w *dst.World) {
 			w.Sleep(time.Millisecond)
 			spin(c.d)
 			w.Sleep(time.Millisecond)

@@ -291,9 +291,17 @@ func (e *LimitError) Error() string { return e.Message }
 
 // EndedError fails a seed whose run ended the worker process it ran in:
 // os.Exit (os.Exit(0) too), log.Fatal, or a fatal runtime error (stack
-// overflow, out of memory, concurrent map writes, a signal). How is the
+// overflow, out of memory, concurrent map writes, a signal), or that hung
+// until its worker's timeout ended it (the error says "hung"). How is the
 // process's end, Output what it printed from the run's start (the last
 // 64 KiB).
+// hung reports whether the process was ended by its own testing package
+// at its -test.timeout (which a worker's is set to, a little short of
+// the test's: [hung-seed-says-so]): it never answered.
+func (e *EndedError) hung() bool {
+	return strings.Contains(e.How, "panic: test timed out after") || strings.Contains(e.Output, "panic: test timed out after")
+}
+
 // RaceError is a data race the race detector found in a seed run in a
 // worker process (a -race build): its report.
 type RaceError struct {
@@ -315,6 +323,9 @@ func (e *EndedError) Error() string {
 	out := strings.TrimRight(e.Output, "\n")
 	if out == "" {
 		out = "(it printed nothing)"
+	}
+	if e.hung() {
+		return fmt.Sprintf("seed %d hung: its worker gave no answer before the test's timeout (-test.timeout; a worker is ended a little before it), blocked outside any run; the worker's goroutines when it was ended:\n%s", e.Seed, out)
 	}
 	return fmt.Sprintf("seed %d ended the process (%s): os.Exit, log.Fatal or a fatal runtime error; what it printed:\n%s", e.Seed, e.How, out)
 }

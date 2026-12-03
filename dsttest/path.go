@@ -133,6 +133,9 @@ func ParsePath(s string) (Path, error) {
 				return bad("bad marker quoting")
 			}
 			f.Marker, _ = strconv.Unquote(q)
+			if f.Marker == "" {
+				return bad("a marker fork names a marker")
+			}
 			rest = rest[len(q):]
 			j := strings.IndexByte(rest, ':')
 			if !strings.HasPrefix(rest, "#") || j < 0 {

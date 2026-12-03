@@ -250,6 +250,10 @@
 //     (os.Exit, os.Exit(0) too, log.Fatal, a fatal runtime error, a
 //     signal) is one failed seed, "seed N ended the process", with what
 //     it printed and its replay line; the sweep goes on.
+//   - [hung-seed-says-so] A seed whose worker never answered and was
+//     ended at its timeout (a little before the test's -test.timeout) is
+//     one failed seed, "seed N hung: its worker gave no answer before the
+//     test's timeout", with the worker's goroutines.
 //   - [worker-recycle] A worker whose runs left its budget of goroutines
 //     parked for good, or of heap, or of runs, is replaced.
 //   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,

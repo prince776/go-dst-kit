@@ -42,7 +42,7 @@ func TestPathText(t *testing.T) {
 			t.Errorf("%s prints as %s", tc.in, p.String())
 		}
 	}
-	for _, bad := range []string{"17~0", "17~", "17~3,,4", "", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5"} {
+	for _, bad := range []string{"17~0", "17~", "17~3,,4", `17/""#1:3`, "", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5"} {
 		if _, err := ParsePath(bad); err == nil {
 			t.Errorf("%s parsed", bad)
 		}
