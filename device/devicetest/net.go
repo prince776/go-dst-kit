@@ -14,6 +14,7 @@ import (
 // netChecks run against w.Net() of a fresh World.
 var netChecks = []Check{
 	{"net/echo", netEcho},
+	{"net/half-close", netHalfClose},
 	{"net/stream-in-order", netStream},
 	{"net/concurrent-writes", netConcurrentWrites},
 	{"net/refused", netRefused},
@@ -104,6 +105,88 @@ func netEcho(w *dst.World) {
 		}
 	}
 	c.Close()
+}
+
+// netHalfClose: CloseWrite ends one direction only (the request/response
+// shape "write, shut, read to the end"), and CloseRead the other.
+func netHalfClose(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	served := dst.MakeChan[string](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			served.Send("accept: " + err.Error())
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(w.Now().Add(30 * time.Second)) // a failure, not a hang
+		req, err := io.ReadAll(c)                    // to the client's CloseWrite
+		if err != nil {
+			served.Send("read: " + err.Error())
+			return
+		}
+		// The client's writing side is shut; ours isn't.
+		if _, err := c.Write(append([]byte("re: "), req...)); err != nil {
+			served.Send("write after the peer's CloseWrite: " + err.Error())
+			return
+		}
+		served.Send("")
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	defer c.Close()
+	c.SetDeadline(w.Now().Add(30 * time.Second))
+	_, err = c.Write([]byte("request"))
+	must(err)
+	must(dst.CloseWrite(c))
+	if _, err := c.Write([]byte("more")); err == nil {
+		failf("a Write after CloseWrite succeeded")
+	}
+	resp, err := io.ReadAll(c)
+	must(err)
+	if string(resp) != "re: request" {
+		failf("after CloseWrite the client read %q, want %q", resp, "re: request")
+	}
+	if why, _ := served.Recv(); why != "" {
+		failf("the server: %s", why)
+	}
+
+	// CloseRead: Reads say EOF, Writes still go through.
+	got := dst.MakeChan[string](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got.Send("accept: " + err.Error())
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(w.Now().Add(30 * time.Second))
+		b, err := io.ReadAll(c)
+		if err != nil {
+			got.Send("read: " + err.Error())
+			return
+		}
+		got.Send(string(b))
+	})
+	c2, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	must(dst.CloseRead(c2))
+	if n, err := c2.Read(make([]byte, 8)); n != 0 || err != io.EOF {
+		failf("a Read after CloseRead: %d, %v; want 0, EOF", n, err)
+	}
+	_, err = c2.Write([]byte("still writing"))
+	must(err)
+	must(c2.Close())
+	if b, _ := got.Recv(); b != "still writing" {
+		failf("the peer of a CloseRead read %q, want %q", b, "still writing")
+	}
+	if err := dst.CloseWrite(c2); err == nil {
+		failf("CloseWrite on a closed connection succeeded")
+	}
+	if err := dst.CloseRead(c2); err == nil {
+		failf("CloseRead on a closed connection succeeded")
+	}
 }
 
 func netStream(w *dst.World) {

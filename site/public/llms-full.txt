@@ -5269,6 +5269,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
@@ -5799,6 +5800,103 @@ skipped.
   no faults happen. A system that can't recover then fails the seed.
 - A run is decided by its seed alone. The runner checks this by running
   seeds twice and comparing a fingerprint of every scheduling decision.
+
+---
+
+<!-- page: reference/fault-spec.md -->
+
+# Fault specification
+
+::: info
+[The fault model](reference/fault-model.md) says what the simulator does. This page says why each fault is one a real system produces, how far it may go, and which test holds it there. It is the reference the simulated disk and network are validated against.
+:::
+
+Two properties are checked for each device:
+
+- **Soundness**: everything the simulation does, a real system can do. A violation is a false finding: a test fails on a state no real machine reaches.
+- **Completeness**: what real systems do under the modelled faults, the simulation can do. A violation is a missed bug.
+
+Each row gives the fault, the real event it stands for, what it may do, what it must never do, and the test that would fail if it did. "S" and "C" mark which property a test checks.
+
+## How to read the evidence column
+
+- **Tested here** means a test in this repository compares the simulation with the operating system itself, on Linux and macOS.
+- **Recalled** means the source is named from memory and was not re-read while writing this table. Treat it as a pointer to verify, not as a citation.
+- **None** means the bound is the kit's own reading of what a correct device may do.
+
+No row below cites an external source as verified. That is deliberate: none was re-read for this page.
+
+## The disk without faults
+
+| Behaviour | Must hold | Checked by | Evidence |
+|---|---|---|---|
+| Every operation's result and error kind | Equal to the `os` package's on a real directory | `internal/fsmodel` `TestModelIsTheOS` (model = OS), `device/simdisk` `TestDiskIsTheModel` (disk = model), the contract suite (S, C) | Tested here |
+| Concurrent operations | Equivalent to some one-at-a-time order that respects real time | `TestLinearizable` (S) | Tested here, through the model |
+| Operations the model leaves out | Listed, each with a reason | `TestModelCoversTheSurface` | n/a |
+
+### Where Linux and macOS differ
+
+The simulated disk follows Linux, the platform the systems under test run on. The model takes the platform as a parameter and is checked against both.
+
+| Operation | Linux | macOS |
+|---|---|---|
+| `Link` of a directory onto an existing name | `EEXIST` | `EPERM` |
+| `Rename`, old name missing, new name under a file | `ENOTDIR` | `ENOENT` |
+| `Rename` of a directory into itself, onto a file | `EINVAL` | `ENOTDIR` |
+| `dst.Preallocate` | `fallocate`: `EBADF` on a closed or read-only handle | does nothing, returns nil |
+| `dst.Fdatasync` on a closed handle | `EBADF` | "file already closed" |
+| A second `CloseWrite` on a connection | nil (not tested on Linux here) | "socket is not connected" |
+
+Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` refuses an existing directory as the new name (`EEXIST`), and `WriteAt` on an `O_APPEND` handle is refused even after `Close`.
+
+## Disk faults
+
+| Fault | Real event | May | Must never | Checked by | Evidence |
+|---|---|---|---|---|---|
+| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Recalled: POSIX `fsync`; Pillai et al., OSDI 2014 |
+| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except holes, below) | `TestCrashIsLegal` (S) | Recalled: ext4 `data=ordered` documentation |
+| `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Recalled: Pillai et al. |
+| `disk.holes` | Writeback out of order: some pages of an unsynced range written, others not | Leave, page by page, the old or the new content of a file's unsynced pages | Touch a page before the file's last `fsync` point, another file's data, or a directory change | the `[holes-ordered]` tests, `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Recalled: Pillai et al.; delayed allocation |
+| `disk.dirs-unordered` | Directory changes journalled per directory, not as one log | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | None |
+| `disk.power-loss-in-io` | Power lost inside a system call | Lose power partway through an operation; the host restarts | Return a successful sync to the program as durable when power was lost inside it | `TestIOPowerLossRestarts`, `TestCrashWithinBounds` | None |
+| `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Recalled: Rebello et al., USENIX ATC 2020; PostgreSQL "fsyncgate" |
+| `disk.errors.write`, `.read` | Media error | Fail with `EIO` after a delay | Transfer a byte or move an offset | `TestIOErrorDoesNothing`, `TestLinearizable` with injected errors (S) | None |
+| `disk.errors.meta`, `.nospace`, `.dir-fsync`, `.close` | Directory block or inode-table errors | Fail the directory operation; `Close` still closes | Leave the operation half done | `TestMetaErrorDoesNothing`, `TestLinearizable` (S) | Recalled: `close(2)` releases the descriptor on error |
+| `disk.full` | No space left | Short write then `ENOSPC`; creates fail | Lose anything already written; grow | `TestFullStaysFull` | None |
+| `disk.stall`, `disk.slow` | A device that stops answering, or a slow `fsync` | Delay every operation | Change any result | `TestDiskStall`, `TestLinearizable` with stalls (S) | None |
+| `disk.corrupt` | Bit rot; a misdirected write | Flip a bit or replace a page with another page of the file, silently | Report an error; touch a second file | `TestCorrupt` | Recalled: Bairavasundaram et al., FAST 2008 |
+
+## Network faults
+
+| Fault | Real event | May | Must never | Checked by | Evidence |
+|---|---|---|---|---|---|
+| None | A healthy TCP connection and UDP socket | Deliver | Lose, repeat, reorder or invent a byte of a stream; split one `Write` around another; hand over a datagram twice or in part | `TestNetLinearizable` (S), `TestNetIsTheModel` (S, C), the contract suite | Tested here, on loopback |
+| `link.cut`, `link.cut-one-way` | A partition | Hold everything that crosses it until the heal | Deliver across it; lose a stream's bytes at the heal | `TestPartitionStalls`, contract `lifecycle/partition-holds` (S) | None |
+| `link.lossy`, `link.slow`, `link.latency-spike` | Packet loss and delay under TCP | Delay a stream by retransmission timeouts | Lose, repeat or reorder a byte | `TestNetFaultsWithinBounds` (S) | Recalled: TCP retransmission (RFC 6298) |
+| `link.udp-loss`, `link.udp-block` | Datagram loss | Drop a datagram | Duplicate or damage one | `TestNetFaultsWithinBounds` (S) | None |
+| `link.udp-dup` | A datagram delivered twice | Deliver a datagram twice | Be the result of any other fault | `TestNetFaultsWithinBounds` (duplication appears with it and never without) | None |
+| `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
+| Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
+| Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
+
+## What the simulation lacks
+
+These are completeness gaps: a program that uses one cannot do so in a simulation, or is not compared with the operating system when it does.
+
+**File system, not compared with the operating system on random sequences** (16; `internal/fsmodel/surface_test.go` lists each with its reason): `File.Name`, `File.ReadDir`, `Readdir`, `Readdirnames`, `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`, `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`. Most are covered by one fixed case in the contract suite.
+
+**Network, missing from the simulated types** (31; `device/simnet/surface_test.go`): on a connection `SetNoDelay`, `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`, `SetLinger`, `SetReadBuffer`, `SetWriteBuffer`, `File`, `SyscallConn`, `ReadFrom`, `WriteTo`, `MultipathTCP`; on a listener `AcceptTCP`, `SetDeadline`, `File`, `SyscallConn`; on a UDP socket the typed and message forms (`ReadFromUDP`, `ReadMsgUDP`, `WriteToUDP`, `WriteMsgUDP` and their `AddrPort` variants), `Read`, `Write`, `RemoteAddr`, the buffer sizes, `File`, `SyscallConn`.
+
+**Network, present but compared with nothing but the simulation's own tests** (6): `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
+
+**Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (the script leaves it out because real TCP's answer depends on timing).
+
+## How independent the references are
+
+- `internal/fsmodel` was written from POSIX and the `os` package and is held to the operating system by test. It is independent of the disk in fact.
+- The durability reference in `TestCrashWithinBounds` knows only what a program can observe of its own operations. It shares no code or vocabulary with the disk.
+- `TestCrashIsLegal`'s reference model was written beside the disk and uses its terms (pending operations, pages, modes). It checks that the disk does what its author meant, which is weaker than checking that the author was right. A second exact model written only from this page would close that; `TestCrashWithinBounds` is the first step and checks bounds, not the exact set of legal states.
+- Nothing yet compares a crash on the simulated disk with a crash on a real file system. See the proposals in the validation plan.
 
 ---
 
@@ -6601,6 +6699,19 @@ it.
   whose worker's race report reached the test's process after its
   answer passed with no `RaceError`; the test's process now waits for
   the report.
+- **Half-close.** A simulated connection has `CloseWrite` and
+  `CloseRead`, as `*net.TCPConn` does; `dst.CloseWrite(c)` and
+  `dst.CloseRead(c)` call them on any connection that has them (a
+  simulated connection is no `*net.TCPConn`, so a type assertion to it
+  fails in a simulation).
+- **The simulated disk's `Rename` refuses a directory as the new name**
+  (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
+  device that runs the contract suite fails `fs/rename` until it does
+  the same. Several error kinds on rare paths now match Linux (`Link`
+  and `Rename` check order, `Preallocate` and `Fdatasync` on a closed
+  or read-only handle, `MmapRead` through a write-only handle), and
+  `RemoveAll` no longer fails when another goroutine removes the name
+  first.
 - Seeds' histories are now pinned: `internal/determinism` records the
   history of each seed of one program that uses every facility, and
   fails when a change moves any. From here on a change that moves seeds
@@ -7303,6 +7414,21 @@ func Chmod(fsys FS, name string, mode fs.FileMode) error
 func Chtimes(fsys FS, name string, atime, mtime time.Time) error
     Chtimes is os.Chtimes on fsys. A filesystem that isn't a Chtimeser returns
     errors.ErrUnsupported.
+
+func CloseRead(c net.Conn) error
+    CloseRead shuts down the reading side of c, as (*net.TCPConn).CloseRead
+    does: c's Reads return EOF from then on, and it can still write.
+    It works on any connection with a CloseRead method; another returns
+    errors.ErrUnsupported.
+
+func CloseWrite(c net.Conn) error
+    CloseWrite shuts down the writing side of c, as (*net.TCPConn).CloseWrite
+    does: the peer reads what was written and then EOF, and c can still read.
+    It works on any connection with a CloseWrite method (a *net.TCPConn,
+    a *net.UnixConn, a *tls.Conn, a simulated World's connection); another
+    returns errors.ErrUnsupported. Code that has a net.Conn from a World's Net
+    calls this where it would call c.(*net.TCPConn).CloseWrite(): a simulated
+    connection is no *net.TCPConn.
 
 func CryptoReader(w *World) io.Reader
     CryptoReader is crypto/rand.Reader for a World, for libraries that take an
@@ -12452,7 +12578,11 @@ Verified:
   - [crash-lost-kinds] A crash marks exactly the kinds of unsynced operation it
     lost, "a crash lost an unsynced truncate" and so on (guidance features).
   - [behaves-like-os] Without crashes, every operation matches the os package
-    (the FS contract suite passes against both).
+    (the FS contract suite passes against both; and on random sequences of
+    operations every result and the final tree are internal/fsmodel's, which the
+    same sequences hold to the operating system). Where Linux and macOS differ
+    (the order errors are found in by Link and Rename, Preallocate and Fdatasync
+    on a closed handle) the disk is Linux.
   - [append-is-atomic] A write is one step: Writes through O_APPEND handles, or
     through one shared handle, never land at one offset, however many goroutines
     write at once and whether or not the disk stalls them, as on Linux (the
@@ -12467,6 +12597,14 @@ Verified:
     failed operation did nothing.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
+  - [crash-within-bounds] Whatever the mode and the crash faults on (torn
+    writes, holes, unordered directory changes, power lost inside I/O),
+    a crash stays inside POSIX's promises as a program can check them from its
+    own operations alone: a name created and its directory fsynced is there;
+    one never created, or removed and its directory fsynced, is not; no file
+    holds a byte that no write put at that offset (zero apart); and a byte the
+    file's last fsync covered, untouched since, is unchanged, the file's size
+    one it has had since that fsync.
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
@@ -12820,6 +12958,25 @@ Verified:
     ended: a connection is a byte stream in each direction (every Write's bytes,
     whole and in order, once; EOF after the last when the writer closed),
     a socket hands over each datagram sent to it whole, once.
+  - [net-behaves-like-os] On sequences of socket operations whose results
+    don't depend on timing (Write, Read, CloseWrite, CloseRead and Close at a
+    connection's two ends; a datagram sent and received, into a buffer that
+    may be too small), every result is the one the operating system's loopback
+    gives: the bytes, EOF, a timeout, "closed", EPIPE.
+  - [net-surface-accounted] Every method of *net.TCPConn, *net.TCPListener and
+    *net.UDPConn is either on the simulated connection, listener or socket,
+    with what checks it named, or listed as missing with why.
+  - [net-faults-within-bounds] Loss and delay stay loss and delay: with links
+    slow and lossy and datagrams lost, a connection is still a byte stream
+    (nothing lost, repeated, reordered or made up), and a datagram is received
+    at most once, whole; a datagram arrives twice only with link.udp-dup on.
+  - [half-close] CloseWrite ends this end's writing only: the peer reads
+    everything written before it and then EOF (behind a partition, once it
+    heals), and can go on writing, which this end reads; this end's later Writes
+    fail with EPIPE. CloseRead ends its reading only: its Reads return EOF,
+    what it hadn't read and what arrives later is dropped (the peer's Writes
+    succeed and hold no window), and it can still write. Both fail on a closed
+    connection, as (*net.TCPConn)'s do.
   - [writes-whole] Writes to one connection from goroutines at once arrive
     one after another, each whole: a Write parked on a full window keeps the
     connection until it returns, as Go's write lock on a net.Conn does.

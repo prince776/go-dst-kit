@@ -204,6 +204,19 @@ it.
   whose worker's race report reached the test's process after its
   answer passed with no `RaceError`; the test's process now waits for
   the report.
+- **Half-close.** A simulated connection has `CloseWrite` and
+  `CloseRead`, as `*net.TCPConn` does; `dst.CloseWrite(c)` and
+  `dst.CloseRead(c)` call them on any connection that has them (a
+  simulated connection is no `*net.TCPConn`, so a type assertion to it
+  fails in a simulation).
+- **The simulated disk's `Rename` refuses a directory as the new name**
+  (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
+  device that runs the contract suite fails `fs/rename` until it does
+  the same. Several error kinds on rare paths now match Linux (`Link`
+  and `Rename` check order, `Preallocate` and `Fdatasync` on a closed
+  or read-only handle, `MmapRead` through a write-only handle), and
+  `RemoveAll` no longer fails when another goroutine removes the name
+  first.
 - Seeds' histories are now pinned: `internal/determinism` records the
   history of each seed of one program that uses every facility, and
   fails when a change moves any. From here on a change that moves seeds
