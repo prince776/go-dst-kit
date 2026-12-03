@@ -78,6 +78,7 @@ func TestPlantedSessionsOutliveProxy(t *testing.T) {
 // Power losses end both processes together: the plant passes under them.
 func TestSessionsOutliveProxyNeedsKills(t *testing.T) {
 	o := opts(fault.Enable("host.power-loss", "points.latency"))
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(sidecar.Bugs{SessionsOutliveProxy: true})); len(rep.Failed) > 0 {
 		t.Fatalf("SessionsOutliveProxy failed under power losses alone: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)

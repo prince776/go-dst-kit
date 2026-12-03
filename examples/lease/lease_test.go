@@ -191,6 +191,7 @@ func TestLeaseClockSteps(t *testing.T) {
 // clock.step the plant passes.
 func TestWallClockLeaseNeedsSteps(t *testing.T) {
 	o := optsFor(realistic)
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(lease.Bugs{WallClockLease: true}, realistic)); len(rep.Failed) > 0 {
 		t.Fatalf("WallClockLease failed without clock steps: %v", rep.Failed[0].Err)
@@ -207,6 +208,7 @@ func TestClockBugsNeedSkew(t *testing.T) {
 	}{{"NoDriftMargin", lease.Bugs{NoDriftMargin: true}}, {"AbsoluteExpiry", lease.Bugs{AbsoluteExpiry: true}}} {
 		name, bugs := c.name, c.bugs
 		o := optsFor(exaggerated)
+		o.Seeds = 200 // a control: with skew, these 200 seeds catch both plants (NoDriftMargin first at seed 157)
 		o.DeterminismChecks = -1
 		o.Clock = dsttest.ClockOptions{Synchronized: true}
 		if rep := dsttest.Sweep(t, o, harness(bugs, exaggerated)); len(rep.Failed) > 0 {

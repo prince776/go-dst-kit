@@ -78,6 +78,7 @@ func TestPlantedCommitOnShutdown(t *testing.T) {
 // without process.terminate.
 func TestCommitOnShutdownNeedsTerminate(t *testing.T) {
 	o := opts(fault.Enable("host.crash", "link.cut", "host.pause", "points.latency"))
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(consumer.Bugs{CommitOnShutdown: true})); len(rep.Failed) > 0 {
 		t.Fatalf("CommitOnShutdown failed without process.terminate: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)

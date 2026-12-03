@@ -85,6 +85,7 @@ func TestPlantedNewKeyOnUnavailable(t *testing.T) {
 // attempt paid under the old key.)
 func TestNewKeyOnUnavailableNeedsStops(t *testing.T) {
 	o := opts(fault.Enable("service.outage"))
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(payments.Bugs{NewKeyOnUnavailable: true})); len(rep.Failed) > 0 {
 		t.Fatalf("NewKeyOnUnavailable failed without stops: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
@@ -95,6 +96,7 @@ func TestNewKeyOnUnavailableNeedsStops(t *testing.T) {
 // the plant passes.
 func TestRetryWithoutKeyNeedsCuts(t *testing.T) {
 	o := opts(fault.Enable("service.outage", "points.latency"))
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(payments.Bugs{RetryWithoutKey: true})); len(rep.Failed) > 0 {
 		t.Fatalf("RetryWithoutKey failed without cuts: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
