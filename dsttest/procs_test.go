@@ -55,5 +55,21 @@ func TestProcsDrawnPerSeed(t *testing.T) {
 	if len(seen) != 4 {
 		t.Errorf("GOMAXPROCS values across 40 seeds: %v, want all of 1, 2, 4, 8", seen)
 	}
-	_ = runtime.GOMAXPROCS // the process's own count (2 here) is one value; all four appear
+	// Whatever the process's own count is: the draws are the same with
+	// it at 1 and at 3 (a count no seed draws).
+	draws := func() string {
+		var all []string
+		for seed := uint64(1); seed <= 10; seed++ {
+			got := map[string][2]int{}
+			r := RunSeed(seed, opts, setup(got), nil)
+			all = append(all, fmt.Sprint(r.Settings.GOMAXPROCS, r.Settings.NumCPU, got))
+		}
+		return strings.Join(all, "; ")
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	at1 := draws()
+	runtime.GOMAXPROCS(3)
+	if at3 := draws(); at3 != at1 {
+		t.Errorf("the draws follow the process's own GOMAXPROCS:\n at 1: %s\n at 3: %s", at1, at3)
+	}
 }
