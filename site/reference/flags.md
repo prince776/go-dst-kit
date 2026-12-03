@@ -17,6 +17,11 @@ registered flags disagree.
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
 | `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
 
+These override the `Options` of every `Run` and `Sweep` in the package,
+planted-bug sweeps and tests that set their own seeds included, so a
+long sweep names its test (`-run '^TestStore$'`); see [Running in
+CI](/guides/ci#two-budgets-every-push-and-every-night).
+
 ## What a run reports
 
 | Flag | Default | Does |

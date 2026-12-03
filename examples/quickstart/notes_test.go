@@ -53,11 +53,13 @@ func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)}
 
 // Verifies: [acked-survive]
-// Fails if: the correct store loses an acknowledged note, or either
-// planted mistake goes unnoticed.
+// Fails if: the correct store loses an acknowledged note.
 func TestNotes(t *testing.T) {
 	dsttest.Run(t, opts, notesTest(notes.Bugs{}))
+}
 
+// Fails if: a planted mistake goes unnoticed.
+func TestPlantedBugs(t *testing.T) {
 	plants := []struct {
 		name string
 		bugs notes.Bugs

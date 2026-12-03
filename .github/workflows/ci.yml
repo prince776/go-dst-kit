@@ -162,6 +162,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: examples/go.mod
-      - working-directory: examples
-        # A fresh range of seeds every night; a failure prints its exact replay.
-        run: go test -timeout 2h ./... -dst.seeds=20000 -dst.first=random
+      # Each example's correctness test, from a fresh random first seed,
+      # every failure listed with its replay (the list and why: the script).
+      - run: scripts/nightly.sh

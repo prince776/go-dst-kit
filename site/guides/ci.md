@@ -8,8 +8,9 @@ budgets).
 ## Two budgets: every push, and every night
 
 ```sh
-go test ./...                                         # every push: the fixed seeds 1 to 100
-go test ./... -dst.seeds=20000 -dst.first=random      # nightly: a fresh range every night
+go test ./...                                        # every push: the fixed seeds 1 to 100
+go test ./store -run '^TestStore$' -dst.seeds=5000 \
+    -dst.first=random -dst.keepgoing                 # nightly: one line per sweep test
 ```
 
 **On every push**, a fixed seed range (`Options.Seeds`, default 100, or
@@ -19,6 +20,13 @@ code changed.
 **Nightly**, a long sweep from a random first seed explores new
 histories; most case-study bugs came from it. `-dst.first=random`
 prints the range it chose; each failure prints its replay command.
+
+Name each sweep test, with its own seed count, rather than `go test ./...
+-dst.seeds=N`. The flags override every `Run` and `Sweep` in the package:
+planted-bug sweeps run thousands of seeds that only fail again, and tests
+that wait in real time or set their own seeds run wrong. Size each count
+to a few minutes; the kit's own nightly is
+[`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
 
 ## Keeping what failed: the corpus
 
