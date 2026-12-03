@@ -13,6 +13,20 @@ In the tree, `dstgrpc` and `contrib` build against the root beside them
 (a `replace => ../`). A module's tag must not depend on the replace: its
 `require` names a root version that is already tagged.
 
+Every go.mod in the tree that requires the root, and what each require
+says today (a replace hides it, so nothing in the tree notices a stale
+one):
+
+| go.mod | Requires the root at | At a release |
+|---|---|---|
+| `dstgrpc/go.mod` | `v0.2.0` | set to the new root version (step 2) |
+| `contrib/go.mod` | `v0.3.0` | set to the new root version (step 4) |
+| `examples/go.mod` | `v0.2.0` | set to the new root version (not tagged: the examples aren't a published module) |
+| `site/snippets/go.mod` | `v1.0.0` | set to the new root version (not tagged); `v1.0.0` names a version that doesn't exist |
+| `dstlint/go.mod`, the root | (none) | |
+
+`git grep -n 'prince776/go-dst-kit v' -- '*go.mod'` lists them.
+
 ## Versions
 
 v0.3.0 is the first public release, and every module takes it:
@@ -94,6 +108,13 @@ tagged with them would retract itself.
 Push each tag as it's made (`git push origin <tag>`) and check
 `go list -m github.com/prince776/go-dst-kit/<module>@<version>` resolves
 before the next step, since each later step fetches the earlier ones.
+
+5. **Smoke.** After the last tag, run `scripts/release-smoke.sh v0.3.0`
+   with Go 1.26 or later. In an empty temporary module, with no replace
+   and no workspace, it requires the four modules at that version from
+   the proxy, installs `dst`, `dstlint` and `dstmigrate` with
+   `go install …@v0.3.0`, and builds, tests and lints the quickstart's
+   store. It must print `release smoke v0.3.0: ok`.
 
 ## Later releases
 
