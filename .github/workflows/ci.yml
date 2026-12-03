@@ -164,14 +164,18 @@ jobs:
 
   install:
     # A newcomer's path from a clean module, as the README gives it: go get
-    # the library at this commit, install dstlint and dstmigrate, then build,
-    # test and lint the quickstart's store and migrate a package.
+    # the library at this commit, install dstlint, dstmigrate and dst, then
+    # build, test and lint the quickstart's store and migrate a package;
+    # and a failing test's bundle, through dst explain and dst replay. The
+    # store and the failing step are the quickstart page's own snippets
+    # (site/snippets/quickstart: notes, and nosync, which fails on
+    # purpose), with their import path moved to the new module.
     runs-on: ubuntu-latest
     env:
       GOPRIVATE: github.com/prince776/go-dst-kit # this commit isn't on the proxy yet
       GOFLAGS: -mod=mod
     steps:
-      - uses: actions/checkout@v4 # .github/newcomer and the setup-go action
+      - uses: actions/checkout@v4 # the snippets, .github/newcomer and the setup-go action
       - uses: ./.github/actions/setup-go
         with:
           go-version: stable
@@ -180,17 +184,35 @@ jobs:
           set -eu
           dir="$RUNNER_TEMP/newcomer"
           mkdir "$dir"
-          cp -r .github/newcomer/notes .github/newcomer/legacy "$dir"
+          for p in notes nosync; do
+            mkdir "$dir/$p"
+            for f in site/snippets/quickstart/$p/*.go; do
+              sed 's#github.com/prince776/go-dst-kit/site/snippets/quickstart/#example.com/newcomer/#' "$f" > "$dir/$p/$(basename "$f")"
+            done
+          done
+          cp -r .github/newcomer/legacy "$dir"
           cd "$dir"
           go mod init example.com/newcomer
           go get github.com/prince776/go-dst-kit@"$GITHUB_SHA"
-          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@"$GITHUB_SHA"
-          go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@"$GITHUB_SHA"
+          for tool in dstlint/cmd/dstlint dstlint/cmd/dstmigrate cmd/dst; do
+            go install github.com/prince776/go-dst-kit/$tool@"$GITHUB_SHA"
+          done
+          bin="$(go env GOPATH)/bin"
           go mod tidy
           go vet ./...
           go test -count=1 ./notes
-          "$(go env GOPATH)/bin/dstlint" ./notes
-          "$(go env GOPATH)/bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
+          "$bin/dstlint" ./notes
+          "$bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
+          # The failing test: its first failing seed's bundle names the
+          # failure, and replays to the same run.
+          if go test -count=1 ./nosync -dst.bundle="$dir/bundles" > nosync.txt 2>&1; then
+            cat nosync.txt; echo "nosync passed: it must fail" >&2; exit 1
+          fi
+          bundle=$(find "$dir/bundles" -name manifest.json | sort | head -1 | xargs dirname)
+          "$bin/dst" explain "$bundle" | tee explain.txt
+          grep -q 'after a restart: .* notes acknowledged' explain.txt
+          "$bin/dst" replay "$bundle" 2>&1 | tee replay.txt || true
+          grep -q "replayed: fingerprint .*, as the bundle's" replay.txt
 
   docs:
     # The site builds, every Go sample on it compiles, and every recorded
