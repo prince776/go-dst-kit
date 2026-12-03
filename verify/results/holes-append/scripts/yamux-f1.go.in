@@ -1,0 +1,20 @@
+//go:build dstbugs
+
+package yamux
+
+import (
+	"os"
+	"testing"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/faults"
+)
+
+// TestVerifyYamuxF1: TestDSTFindingResetReadsAsEOF's sweep as a top-level
+// sweep (one record per seed), with DSTFIX from VERIFY_DSTFIX.
+func TestVerifyYamuxF1(t *testing.T) {
+	t.Setenv("DSTFIX", os.Getenv("VERIFY_DSTFIX"))
+	dsttest.Run(t, dsttest.Options{Seeds: 100, KeepGoing: true, Faults: fault.Enable(faults.Network()...)},
+		func(h *dsttest.Harness) { newEcho(h, 8, false).strict = true })
+}

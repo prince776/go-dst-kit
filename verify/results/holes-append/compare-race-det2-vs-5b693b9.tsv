@@ -1,0 +1,3 @@
+cell	det2 k/n (first)	5b693b9 k/n (first)	holes runs det2/5b693b9	same trace	fails lost	fails new	raced runs (all/failing) on det2
+yx.f1-off	5/100 (4)	5/100 (4)	0/0	99/100	0	0	0/0 []
+yx.f1-on	0/100 (-)	0/100 (-)	0/0	99/100	0	0	0/0 []
