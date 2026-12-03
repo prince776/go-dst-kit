@@ -35,6 +35,7 @@ dsttest/plants_tagged_test.go TestPlantsTaggedMisnamed
 dsttest/plants_tagged_test.go TestPlantsTaggedBrokenBaseline
 dsttest/plants_tagged_test.go TestPlantsTaggedExplore
 internal/execution/isolate_test.go TestIsolatedSkips
+internal/execution/workers_test.go TestFakeWorker
 
 # Real tests of behaviour no law states yet.
 check/check_test.go TestViolationExplains

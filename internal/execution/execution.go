@@ -33,6 +33,25 @@
 //     command line -test.cpu), each of n workers runs with GOMAXPROCS
 //     max(1, P/n), P this process's: a run is one goroutine at a time,
 //     and n workers of P each would contend for P cores.
+//
+// Verified:
+//   - [breach-never-hangs] A worker that breaks the protocol doesn't keep
+//     Do waiting, and nothing it sent is given out as a sound answer: one
+//     that dies in the middle of an answer is a crashed job; one that
+//     sends what isn't a message is killed, its job a crashed job saying
+//     so; one that answers a job it wasn't given fails Do, saying so.
+//   - [hung-worker-is-one-job] A worker that never answers its job and
+//     never ends (blocked outside any run) doesn't keep Do waiting past
+//     this process's own -test.timeout: the worker's is shorter, so its
+//     testing package ends it first, and the job is a crashed job with
+//     "test timed out" and what the worker printed. With no
+//     -test.timeout there is no limit, as for any test.
+//   - [refused-worker-is-silent] A worker whose hello is another
+//     version's, or for another call (Spawn.Tag), is killed: Do fails
+//     saying so, and gives out none of its answers.
+//   - [unready-worker-fails-do] A worker that can't be started, or ends
+//     before its hello, fails Do (with what it printed); a job it was
+//     given has no outcome.
 package execution
 
 import (
@@ -48,6 +67,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prince776/go-dst-kit/internal/execution/wire"
 )
@@ -253,6 +273,7 @@ type worker struct {
 	races   int  // the race detector's reports, at its last job's end
 	job     *Job // running
 	retired bool
+	refused bool // its hello was another version's or another call's: killed, its answers dropped
 	exited  chan struct{}
 	waitErr error
 }
@@ -311,6 +332,11 @@ func (e *workers) start() (*worker, error) {
 			m, err := r.Next()
 			if err != nil {
 				resR.Close()
+				if err != io.EOF {
+					// Not a message: the worker is alive and may wait for
+					// its next job for good. It is no worker of ours.
+					w.cmd.Process.Kill()
+				}
 				w.waitErr = w.cmd.Wait()
 				close(w.exited)
 				e.events <- event{w: w, err: err}
@@ -392,13 +418,22 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 		if ev.err == nil {
 			switch {
 			case ev.m.Type == wire.Hello:
-				if err := wire.CheckHello(ev.m); err != nil && failure == nil {
-					failure = err
-				}
-				if ev.m.Tag != e.spawn.Tag && failure == nil {
-					failure = fmt.Errorf("execution: a worker for %s reached a different call: it serves %q, this process %q", e.spawn.Test, ev.m.Tag, e.spawn.Tag)
+				err := wire.CheckHello(ev.m)
+				if err == nil && ev.m.Tag != e.spawn.Tag {
+					err = fmt.Errorf("execution: a worker for %s reached a different call: it serves %q, this process %q", e.spawn.Test, ev.m.Tag, e.spawn.Tag)
 				}
 				w.hello = true
+				if err != nil {
+					// Refused: nothing it says is an answer, and it may
+					// never say anything. It ends here; so does Do.
+					w.refused = true
+					w.cmd.Process.Kill()
+					if failure == nil {
+						failure = err
+					}
+				}
+				continue
+			case w.refused:
 				continue
 			case ev.m.Type != wire.Done || w.job == nil || ev.m.ID != w.job.ID:
 				if failure == nil {
@@ -436,8 +471,14 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			if j := w.job; j != nil {
 				w.job = nil
 				running--
-				if w.hello {
-					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: &Crash{How: how(w.waitErr, w.out.since()), Output: w.out.since()}})
+				if w.refused {
+					// Its job has no outcome: Do fails.
+				} else if w.hello {
+					h := how(w.waitErr, w.out.since())
+					if ev.err != io.EOF {
+						h = fmt.Sprintf("the worker sent what is not a message of the protocol (%v), and was killed", ev.err)
+					}
+					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: &Crash{How: h, Output: w.out.since()}})
 					q.add(more, stop)
 				} else {
 					q.add([]Job{*j}, false) // never started: put it back (Do fails below)
@@ -611,10 +652,36 @@ func RunPattern(name string) string {
 func command(sp Spawn, env ...string) *exec.Cmd {
 	args := inherited()
 	args = append(args, "-test.run="+RunPattern(sp.Test), "-test.count=1", "-test.paniconexit0=false")
+	if d := childTimeout(); d > 0 {
+		args = append(args, "-test.timeout="+d.String())
+	}
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
 	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
 	return cmd
+}
+
+// started is when this process began (near enough: the package's init).
+var started = time.Now()
+
+// childTimeout is the -test.timeout a child process gets: what is left
+// of this process's own, less a margin (a tenth of it, at least a second
+// and at most 30), so that a child that hangs is ended by its own
+// testing package, with its goroutines' stacks, while this process is
+// still there to say which job it was ([hung-worker-is-one-job]). 0, no
+// limit, if this process has none.
+func childTimeout() time.Duration {
+	f := flag.Lookup("test.timeout")
+	if f == nil {
+		return 0
+	}
+	total, err := time.ParseDuration(f.Value.String())
+	if err != nil || total <= 0 {
+		return 0
+	}
+	left := total - time.Since(started)
+	left -= min(max(left/10, time.Second), 30*time.Second)
+	return max(left, time.Second)
 }
 
 // workerProcs is the GOMAXPROCS a worker of n gets, as an environment
