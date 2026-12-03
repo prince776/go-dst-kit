@@ -35,6 +35,24 @@ import (
 //     OS hasn't run yet (a loaded machine) is neither warned of nor
 //     failed, and a goroutine waiting in the scheduler's own wait for the
 //     baton is never sampled as blocked outside the World.
+//   - [watchdog-counts-cpu] A holder computing (or not found by the
+//     sample) fails at Watchdog of wall time only if this process used
+//     at least half the Watchdog in CPU while it held the baton, or once
+//     it has held it watchdogBackstop (6) times the Watchdog: a goroutine
+//     starved on a loaded machine isn't failed as looping, and one that
+//     never yields still is. A holder blocked outside the World or in C
+//     fails at the Watchdog as before, as does every holder where the
+//     platform gives no CPU reading (js, wasip1, plan9). The CPU is the
+//     process's: other runs in it (-dst.inprocess) and the garbage
+//     collector count as the holder's, so it may fail as early as wall
+//     time alone would, never earlier, and never later than the backstop.
+//     Every watchdog failure says how much CPU the process used.
+//   - [watchdog-race-scaled] The default Watchdog is raceSlowdown (5)
+//     times longer in a -race build; one a caller sets is kept.
+//   - [watchdog-names-kit-code] A watchdog failure whose holder computes
+//     in go-dst-kit's own code (a device's crash, the injector) says so
+//     and asks for a report, rather than blaming the test's code; its
+//     time still counts (a loop in the kit must fail too).
 //   - [busy-is-not-escape] A task computing (running or runnable in two
 //     samples) is never called blocked; after BusyAfter it gets a "busy"
 //     warning, which StrictEscapes never fails on: busy depends on the
@@ -124,6 +142,7 @@ type sample struct {
 	found   bool
 	blocked bool
 	inC     bool // in a cgo call
+	kit     bool // site is go-dst-kit's own code, not the program's
 	what    string
 	site    string
 	stack   string
@@ -132,6 +151,24 @@ type sample struct {
 // sampleHook, set by tests only, runs as a sample begins (to make one
 // slow).
 var sampleHook func()
+
+// holderHook, set by tests only, replaces the holder's sample.
+var holderHook func() sample
+
+// cpuNow is the process's CPU time (processCPU; tests replace it).
+var cpuNow = processCPU
+
+// watchdogBackstop is how many times the Watchdog a computing holder may
+// hold the baton while the process hardly uses CPU (starved, not looping)
+// before it fails anyway ([watchdog-counts-cpu]). A variable for tests.
+var watchdogBackstop = 6
+
+// kitFrame reports whether fn is go-dst-kit's own code: its packages', but
+// not its examples' or a test package's, which are programs under test.
+func kitFrame(fn string) bool {
+	const kit = "github.com/prince776/go-dst-kit/"
+	return strings.HasPrefix(fn, kit) && !strings.HasPrefix(fn, kit+"examples/") && !strings.Contains(fn, "_test.")
+}
 
 // profBuf is the plain goroutine profile's buffer, kept between samples.
 var (
@@ -148,6 +185,9 @@ var (
 func (s *Scheduler) sampleHolder() sample {
 	if sampleHook != nil {
 		sampleHook()
+	}
+	if holderHook != nil {
+		return holderHook()
 	}
 	if loopsRunning.Load() == 1 {
 		if sm, ok := plainSample(); ok {
@@ -284,6 +324,7 @@ func classify(frames []frame) (sample, bool) {
 		}
 		if sm.site == "" && !stdFrame(name) {
 			sm.site = name + " (" + f.at + ")"
+			sm.kit = kitFrame(name)
 		}
 	}
 	if sm.blocked && sm.what == "" {

@@ -2163,8 +2163,8 @@ These fail the run, with the stack:
   restart, or by another process via Go memory). A killed process's own
   deferred `Close` at the run's end is fine.
 - **A World operation from a goroutine the World didn't start**, and a
-  goroutine blocked outside the World for 10s of wall time (the
-  watchdog).
+  goroutine blocked outside the World, or computing on the CPU, for 10s
+  of wall time (the watchdog; 50s under `-race`).
 
 ## Warnings: blocked or busy
 
@@ -2187,6 +2187,14 @@ Warnings don't fail the run (`Report.Escapes`, logged once per site).
 `-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
 busy depends on machine speed. On slow CI, raise `StallWarn` and
 `BusyAfter`.
+
+The **watchdog** fails the run when one goroutine holds the simulation
+for 10s of wall time (50s under `-race`): blocked outside the World, or
+computing while the process used at least half that in CPU (or for six
+times that, whatever the CPU). A goroutine merely starved on a loaded
+machine isn't failed as looping. The failure says how much CPU the
+process used, and, when the goroutine was in go-dst-kit's own code, says
+so and asks for a report.
 
 The example's other two escapes are blocked warnings: `x/time/rate`'s
 `Wait` and an AWS SDK-style retryer's `time.Sleep`. Fix them with
@@ -3761,8 +3769,11 @@ Seeing every goroutine, it names problems a real runtime can't:
 - **Leaks and lost liveness:** workload goroutines still running at the
   end.
 - **Blocking outside the World:** holding the baton for 10 seconds of
-  wall time means a raw channel or real I/O. The **watchdog** reports the
-  stack instead of hanging.
+  wall time (50 under `-race`) means a raw channel or real I/O, or a
+  loop: the **watchdog** reports the stack instead of hanging. A
+  goroutine computing fails only if the process used half that in CPU
+  (or held it six times as long), so one starved on a loaded machine
+  isn't blamed; a failure in go-dst-kit's own code says so.
 - **Misuse:** a World operation from a goroutine the World didn't start,
   like a leftover `go` statement (checked on every operation on amd64
   and arm64, where reading goroutine identity is cheap).
@@ -4634,7 +4645,8 @@ only Wall's readers see the steps.
 - workload goroutines, or ones they started, never finishing (deadlock,
   leak, or lost liveness);
 - a panic in any goroutine (with your stack);
-- a goroutine blocked outside the World for 10s of wall time (watchdog),
+- a goroutine blocked outside the World, or computing on the CPU, for
+  10s of wall time (the watchdog; 50s under `-race`),
   or for `StallWarn` (250ms) under `StrictEscapes`;
 - a goroutine started outside the World calling `Done`, `Err` or
   `Deadline` on a simulated context;
@@ -5648,6 +5660,13 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **The watchdog counts CPU for a computing goroutine.** It still fails
+  a run whose goroutine holds the simulation for 10s of wall time, but a
+  goroutine computing (not blocked) fails only if the process used half
+  that in CPU, or after 60s whatever the CPU: one starved on a loaded
+  machine is no longer failed as looping. Under `-race` the limit is
+  50s. Its message gives the CPU used, and names go-dst-kit's own code
+  when the goroutine was in it.
 - **`disk.holes` hits a never-synced file at its configured rate.** In
   an ordered disk's crash, a file that had never been synced drew
   `disk.holes` once per unsynced write, so it got holes in almost every

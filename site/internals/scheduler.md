@@ -81,8 +81,11 @@ Seeing every goroutine, it names problems a real runtime can't:
 - **Leaks and lost liveness:** workload goroutines still running at the
   end.
 - **Blocking outside the World:** holding the baton for 10 seconds of
-  wall time means a raw channel or real I/O. The **watchdog** reports the
-  stack instead of hanging.
+  wall time (50 under `-race`) means a raw channel or real I/O, or a
+  loop: the **watchdog** reports the stack instead of hanging. A
+  goroutine computing fails only if the process used half that in CPU
+  (or held it six times as long), so one starved on a loaded machine
+  isn't blamed; a failure in go-dst-kit's own code says so.
 - **Misuse:** a World operation from a goroutine the World didn't start,
   like a leftover `go` statement (checked on every operation on amd64
   and arm64, where reading goroutine identity is cheap).

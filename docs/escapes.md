@@ -37,8 +37,8 @@ These fail the run, with the stack:
   through Go memory) fails the run: the real program couldn't. A killed
   process's own deferred `Close`, at the end of the run, doesn't.
 - **A World operation from a goroutine the World didn't start**, and a
-  goroutine blocked outside the World for 10s of wall time (the
-  watchdog), as before.
+  goroutine blocked outside the World, or computing on the CPU, for 10s
+  of wall time (the watchdog; 50s under `-race`), as before.
 
 ## Warnings: blocked or busy
 

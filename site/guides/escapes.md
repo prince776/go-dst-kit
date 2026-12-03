@@ -23,8 +23,8 @@ These fail the run, with the stack:
   restart, or by another process via Go memory). A killed process's own
   deferred `Close` at the run's end is fine.
 - **A World operation from a goroutine the World didn't start**, and a
-  goroutine blocked outside the World for 10s of wall time (the
-  watchdog).
+  goroutine blocked outside the World, or computing on the CPU, for 10s
+  of wall time (the watchdog; 50s under `-race`).
 
 ## Warnings: blocked or busy
 
@@ -47,6 +47,14 @@ Warnings don't fail the run (`Report.Escapes`, logged once per site).
 `-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
 busy depends on machine speed. On slow CI, raise `StallWarn` and
 `BusyAfter`.
+
+The **watchdog** fails the run when one goroutine holds the simulation
+for 10s of wall time (50s under `-race`): blocked outside the World, or
+computing while the process used at least half that in CPU (or for six
+times that, whatever the CPU). A goroutine merely starved on a loaded
+machine isn't failed as looping. The failure says how much CPU the
+process used, and, when the goroutine was in go-dst-kit's own code, says
+so and asks for a report.
 
 The example's other two escapes are blocked warnings: `x/time/rate`'s
 `Wait` and an AWS SDK-style retryer's `time.Sleep`. Fix them with

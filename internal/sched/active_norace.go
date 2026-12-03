@@ -12,3 +12,6 @@ package sched
 // registration happened before it ran), whose operation is the plain
 // one anyway.
 func activeNow() bool { return active != 0 }
+
+// raceSlowdown is 1 without -race (see active_race.go).
+const raceSlowdown = 1

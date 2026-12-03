@@ -231,8 +231,10 @@ dst.Select2(w,
   rate.(*Limiter).wait"); with `StrictEscapes` (`-dst.strict`) that
   fails the run. A goroutine computing that long is told apart: after
   `BusyAfter` (2s) it gets a "busy" warning, a slow step and not an
-  escape, which never fails a run. After 10s (the watchdog) either fails
-  the run, saying which. A real wait shorter than `StallWarn` (a 10ms
+  escape, which never fails a run. After 10s (the watchdog; 50s under
+  `-race`) either fails the run, saying which and how much CPU the
+  process used; a computing goroutine fails only if it ran, not if a
+  loaded machine starved it. A real wait shorter than `StallWarn` (a 10ms
   `time.Sleep`) slips under the watcher: `dstlint` flags those in your
   code. Library code it doesn't see is what the watcher is for:
   `golang.org/x/time/rate`'s `Wait`, an SDK's retry backoff.

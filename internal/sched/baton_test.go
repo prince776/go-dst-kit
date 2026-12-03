@@ -27,6 +27,10 @@ func TestStallCountsFromTheBaton(t *testing.T) {
 	// The watchdog doesn't time a handoff not yet taken (odd), and does
 	// time one taken (even).
 	s.opts.Watchdog = 100 * time.Millisecond
+	// Wall time alone, as where there's no CPU reading: this test is of
+	// when the watchdog's clock starts ([watchdog-counts-cpu] has its own).
+	cpuNow = func() (time.Duration, bool) { return 0, false }
+	defer func() { cpuNow = processCPU }()
 	stop := make(chan struct{})
 	go s.watch(stop)
 	s.running.Store(waiting)

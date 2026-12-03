@@ -96,7 +96,8 @@ only Wall's readers see the steps.
 - workload goroutines, or ones they started, never finishing (deadlock,
   leak, or lost liveness);
 - a panic in any goroutine (with your stack);
-- a goroutine blocked outside the World for 10s of wall time (watchdog),
+- a goroutine blocked outside the World, or computing on the CPU, for
+  10s of wall time (the watchdog; 50s under `-race`),
   or for `StallWarn` (250ms) under `StrictEscapes`;
 - a goroutine started outside the World calling `Done`, `Err` or
   `Deadline` on a simulated context;

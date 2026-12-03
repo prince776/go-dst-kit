@@ -105,6 +105,13 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **The watchdog counts CPU for a computing goroutine.** It still fails
+  a run whose goroutine holds the simulation for 10s of wall time, but a
+  goroutine computing (not blocked) fails only if the process used half
+  that in CPU, or after 60s whatever the CPU: one starved on a loaded
+  machine is no longer failed as looping. Under `-race` the limit is
+  50s. Its message gives the CPU used, and names go-dst-kit's own code
+  when the goroutine was in it.
 - **`disk.holes` hits a never-synced file at its configured rate.** In
   an ordered disk's crash, a file that had never been synced drew
   `disk.holes` once per unsynced write, so it got holes in almost every

@@ -136,7 +136,9 @@ import (
 type Options struct {
 	Seed uint64
 	// Watchdog is how long a task may keep the baton (in wall time) before
-	// the run fails as blocked outside the World. Default 10s.
+	// the run fails as blocked outside the World or looping; a task
+	// computing must also have used CPU ([watchdog-counts-cpu]). Default
+	// 10s, times raceSlowdown under -race ([watchdog-race-scaled]).
 	Watchdog time.Duration
 	// StallWarn is how long a task may keep the baton (in wall time)
 	// before the stall watcher looks at it: blocked outside the World,
@@ -733,7 +735,7 @@ func (t *Task) end() {
 // New returns a scheduler for one run.
 func New(opts Options) *Scheduler {
 	if opts.Watchdog == 0 {
-		opts.Watchdog = 10 * time.Second
+		opts.Watchdog = 10 * time.Second * raceSlowdown
 	}
 	if opts.CheckpointEvery == 0 {
 		opts.CheckpointEvery = 1000
@@ -2038,7 +2040,9 @@ func (s *Scheduler) Run(done func() bool) error {
 // watch is the watchdog: it fails the run when one step has held the baton
 // for opts.Watchdog of real time (its goroutine is blocked outside the
 // World, or loops without a World operation). It samples every quarter of
-// the limit, so it notices within 1.25 times it.
+// the limit, so it notices within 1.25 times it. A holder computing must
+// also have used half the limit in CPU, or have held it watchdogBackstop
+// times the limit ([watchdog-counts-cpu]).
 func (s *Scheduler) watch(stop <-chan struct{}) {
 	every := s.opts.Watchdog / 4
 	if s.opts.StallWarn > 0 {
@@ -2048,8 +2052,11 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 	defer tick.Stop()
 	var gen uint64
 	var since time.Time
-	var first sample      // at StallWarn
-	var looked, busy bool // looked at StallWarn; looked at BusyAfter
+	var first sample       // at StallWarn
+	var looked, busy bool  // looked at StallWarn; looked at BusyAfter
+	var cpu0 time.Duration // the process's CPU when the step was first seen
+	var cpuOK bool
+	var lastWD time.Time // the watchdog's last sample of this step
 	for {
 		select {
 		case <-stop:
@@ -2058,6 +2065,8 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 			t, g := s.running.Load(), s.stepGen.Load()
 			if t == nil || g != gen || g%2 == 1 { // odd: handed over, not yet taken
 				gen, since, first, looked, busy = g, now, sample{}, false, false
+				cpu0, cpuOK = cpuNow()
+				lastWD = time.Time{}
 				continue
 			}
 			held := now.Sub(since)
@@ -2095,20 +2104,42 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 					s.warn(w)
 				}
 			}
-			if held >= s.opts.Watchdog {
+			if held >= s.opts.Watchdog && now.Sub(lastWD) >= s.opts.Watchdog/4 {
+				lastWD = now
+				sm := s.sampleHolder()
+				if s.running.Load() != t || s.stepGen.Load() != g {
+					continue // the step ended while sampling ([sample-is-the-step])
+				}
+				cpu, ok := cpuNow()
+				used := cpu - cpu0
+				ok = ok && cpuOK
+				computing := !(sm.found && (sm.inC || sm.blocked))
+				if computing && ok && used < s.opts.Watchdog/2 && held < time.Duration(watchdogBackstop)*s.opts.Watchdog {
+					// Held, but hardly run: starved on a loaded machine,
+					// not looping ([watchdog-counts-cpu]).
+					continue
+				}
 				how := "probably blocked outside the World (a raw channel, sync primitive, time.Sleep, or I/O) or looping forever"
-				if sm := s.sampleHolder(); sm.found && sm.inC {
+				switch {
+				case sm.found && sm.inC:
 					how = fmt.Sprintf("in a C call (cgo), at %s", sm.site)
-				} else if sm.found && sm.blocked {
+				case sm.found && sm.blocked:
 					how = fmt.Sprintf("blocked outside the World, in %s at %s", sm.what, sm.site)
 					if sm.what == "lock or WaitGroup" && (s.killedN.Load() > 0 || parkedGoroutines.Load() > 0) {
 						// [dead-lock-hinted]
 						how += "; possibly a lock a dead process holds (a raw sync.Mutex in a package-level variable, which every simulated process and seed in this process shares, held by a goroutine killed or left parked: make it per process, or a dst.Mutex, which reports this)"
 					}
-				} else if sm.found {
+				case sm.found && sm.kit:
+					// [watchdog-names-kit-code]
+					how = fmt.Sprintf("busy computing in go-dst-kit's own code, %s, not the test's: please report it", sm.site)
+				case sm.found:
 					how = fmt.Sprintf("busy computing, in %s (looping forever?)", sm.site)
 				}
-				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time without reaching a World operation: %s", t, s.opts.Watchdog, how))
+				cpuNote := "CPU not measured on this platform"
+				if ok {
+					cpuNote = fmt.Sprintf("%v of CPU in this process", used.Round(time.Millisecond))
+				}
+				s.Fail(fmt.Errorf("goroutine %s kept running for %v of real time (%s) without reaching a World operation: %s", t, held.Round(time.Millisecond), cpuNote, how))
 				s.abortRun()
 				return
 			}
