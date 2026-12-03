@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"os"
 	"reflect"
 	"slices"
@@ -444,6 +445,9 @@ func parseSize(s string) (uint64, error) {
 		mult, s = 1<<30, strings.TrimSuffix(s, "g")
 	}
 	n, err := strconv.ParseUint(s, 10, 64)
+	if err == nil && n > math.MaxUint64/mult {
+		return 0, fmt.Errorf("%s%s is more than fits (2^64-1)", s, map[uint64]string{1: "", 1 << 10: "k", 1 << 20: "m", 1 << 30: "g"}[mult])
+	}
 	return n * mult, err
 }
 

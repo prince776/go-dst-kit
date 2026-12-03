@@ -123,3 +123,10 @@ internal/worldtest/stress_test.go TestStressGoschedAndYield
 internal/worldtest/stress_test.go TestStressPipes
 internal/worldtest/worldtest_test.go TestContractSim
 internal/worldtest/worldtest_test.go TestSuiteCanFail
+
+# Fuzz targets whose property (in their comment) is no stated law: no
+# panic, no hang, and what was read writes and reads back the same.
+cmd/dst/fuzz_test.go FuzzExplain
+dsttest/fuzz_internal_test.go FuzzParseSize
+dsttest/fuzz_internal_test.go FuzzLoadCorpus
+internal/execution/wire/fuzz_test.go FuzzReader
