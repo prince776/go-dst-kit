@@ -101,6 +101,11 @@ lint_examples() {
 			$T/dstlint-$v \$(go list ./... | grep -v '/escapes\$') &&
 			{ $T/dstlint-$v ./escapes > $T/esc-$v.txt 2>&1; test \$? -eq 3; } &&
 			sed 's#^.*/escapes/#escapes/#' $T/esc-$v.txt | diff -u escapes/dstlint.golden -"
+		step "lint-examples $v: kit tests' shape" env GOTOOLCHAIN=$v bash -c "
+			for m in . dstgrpc contrib; do
+				out=\$(cd \$m && $T/dstlint-$v ./... 2>&1 || true)
+				if echo \"\$out\" | grep -E '\\[(setup-state|run-order)\\]'; then exit 1; fi
+			done"
 	done
 }
 
@@ -109,6 +114,7 @@ docs() {
 	step "docs: samples" python3 site/check-samples.py --recorded
 	step "docs: skills" python3 scripts/check-skills.py
 	step "docs: lanes match ci.yml" "$0" --check
+	step "docs: laws" python3 scripts/check-laws.py
 	step "docs: llms" python3 site/gen-llms.py --check
 	step "docs: snippets" bash -c 'cd site/snippets && test -z "$(gofmt -l .)" && go vet ./... && go vet -tags dstbugs ./...'
 	step "docs: build" bash -c 'cd site && npm ci --no-audit --no-fund >/dev/null && npx vitepress build >/dev/null'
