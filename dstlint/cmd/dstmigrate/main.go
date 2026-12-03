@@ -159,6 +159,11 @@
 //     dsthttp.DefaultClient(w).Get, ...), bound where the value is taken;
 //     one whose call takes another shape (os.ReadFile, context.WithTimeout,
 //     a -map function, ...) is reported, as it would stay the real one.
+//   - [migrated-lints-and-simulates] A package of ordinary Go
+//     (goroutines, channels, select, timers, sync's locks, os files)
+//     whose type has a World field, migrated with -world and nothing
+//     else changed, vets, has nothing dstlint reports, and runs under a
+//     simulation: its simulated test passes, and catches a planted bug.
 //   - [atomic-retype] A variable or field sync/atomic's integer functions
 //     use becomes dst's typed atomic, and those calls its methods, only
 //     when it is the package's own, unexported, declared without a value
