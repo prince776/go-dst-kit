@@ -64,10 +64,9 @@ func TestMathRandReplaysAndSeeds(t *testing.T) {
 	if !slices.Equal(b1, b2) || slices.Equal(b1, b3) {
 		t.Errorf("seed 1 drew %v then %v; seed 2 %v", b1, b2, b3)
 	}
-	if !slices.Equal(s1, a1) || !slices.Equal(s1, s3) || slices.Equal(s1, b1) {
-		t.Errorf("after Seed(42): %v, again %v, in another run %v (before it %v)", s1, a1, s3, b1)
+	if !slices.Equal(s1, a1) || !slices.Equal(s1, s2) || !slices.Equal(s1, s3) || slices.Equal(s1, b1) {
+		t.Errorf("after Seed(42): %v, again %v, in the seed's replay %v, in another seed's run %v (before it %v)", s1, a1, s2, s3, b1)
 	}
-	_ = s2
 }
 
 // onceSlow is made outside any simulation, as a package-level OnceFunc
