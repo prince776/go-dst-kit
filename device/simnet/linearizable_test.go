@@ -15,6 +15,8 @@ import (
 	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -109,9 +111,9 @@ func netErr(err error) string {
 // each host with two goroutines sending to the other and two receiving.
 // It returns every operation and what it returned, and the datagrams
 // sent and received.
-func netHistory(t *testing.T, seed uint64, wrap func(net.Conn) net.Conn) (ops []check.Op[netIn, netOut], sent, received int) {
+func netHistory(t *testing.T, seed uint64, mix fault.Mix, wrap func(net.Conn) net.Conn) (ops []check.Op[netIn, netOut], sent, received int) {
 	t.Helper()
-	sim := simworld.New(simworld.Options{Seed: seed, MaxTime: time.Minute, Net: simnet.Options{Window: 32}})
+	sim := simworld.New(simworld.Options{Seed: seed, MaxTime: 10 * time.Minute, Faults: mix, Net: simnet.Options{Window: 32}})
 	srv, cli := sim.Machine("srv"), sim.Machine("cli")
 	var hist *check.History[netIn, netOut]
 	done := 0
@@ -258,7 +260,7 @@ func TestNetLinearizable(t *testing.T) {
 		seeds = 50
 	}
 	for seed := uint64(1); seed <= seeds; seed++ {
-		ops, sent, received := netHistory(t, seed, nil)
+		ops, sent, received := netHistory(t, seed, fault.Mix{}, nil)
 		if res := check.Linearizable(netModel(), ops, check.Options{}); res.Verdict != check.Pass {
 			t.Fatalf("seed %d: %v (%s): the network's results are not those of any order of these operations on a byte stream and a datagram socket\n%s", seed, res.Verdict, res.Partition, res.Explanation)
 		}
@@ -268,7 +270,7 @@ func TestNetLinearizable(t *testing.T) {
 	}
 	found := false
 	for seed := uint64(1); seed <= 50 && !found; seed++ {
-		ops, _, _ := netHistory(t, seed, func(c net.Conn) net.Conn { return halves{c} })
+		ops, _, _ := netHistory(t, seed, fault.Mix{}, func(c net.Conn) net.Conn { return halves{c} })
 		found = check.Linearizable(netModel(), ops, check.Options{}).Verdict == check.Violation
 	}
 	if !found {
@@ -414,5 +416,46 @@ func TestHalfClose(t *testing.T) {
 		if failure != "" {
 			t.Fatalf("seed %d: %s", seed, failure)
 		}
+	}
+}
+
+// Verifies: [net-faults-within-bounds]
+// Fails if: with every link slow and lossy and datagrams lost at 0.3, for
+// any of 100 schedules of the connection and sockets of
+// TestNetLinearizable: the connection is no longer a byte stream (a lost
+// segment may only delay: no byte lost, repeated, out of order or made
+// up), or a datagram is received that wasn't sent, or twice, or not
+// whole (loss never duplicates and never damages). Against vacuity,
+// datagrams must be lost in 50 or more of the schedules. Or, with
+// duplication (link.udp-dup) on instead, no schedule of 50 receives a
+// datagram twice: duplication comes from its own fault, and only from
+// it.
+func TestNetFaultsWithinBounds(t *testing.T) {
+	lossy := injector.Exactly(fault.Mix{}, "link.udp-loss", 0.3)
+	lossy = injector.Exactly(lossy, "link.lossy", 1, fault.Level(0.3, 0.3))
+	lossy = injector.Exactly(lossy, "link.slow", 1, fault.Size(time.Millisecond, 5*time.Millisecond))
+	lost := 0
+	for seed := uint64(1); seed <= 100; seed++ {
+		ops, sent, received := netHistory(t, seed, lossy, nil)
+		if res := check.Linearizable(netModel(), ops, check.Options{}); res.Verdict != check.Pass {
+			t.Fatalf("seed %d, slow and lossy links: %v (%s): beyond what loss and delay may do\n%s", seed, res.Verdict, res.Partition, res.Explanation)
+		}
+		if received > sent {
+			t.Fatalf("seed %d: %d datagrams received, %d sent", seed, received, sent)
+		}
+		if received < sent {
+			lost++
+		}
+	}
+	if lost < 50 {
+		t.Fatalf("vacuous: datagrams were lost in %d of 100 schedules", lost)
+	}
+	dup, twice := injector.Exactly(fault.Mix{}, "link.udp-dup", 0.5), false
+	for seed := uint64(1); seed <= 50 && !twice; seed++ {
+		ops, sent, received := netHistory(t, seed, dup, nil)
+		twice = received > sent && check.Linearizable(netModel(), ops, check.Options{}).Verdict == check.Violation
+	}
+	if !twice {
+		t.Fatal("with link.udp-dup at 0.5, no schedule of 50 received a datagram twice (and failed the model for it)")
 	}
 }

@@ -107,6 +107,11 @@
 //     *net.TCPListener and *net.UDPConn is either on the simulated
 //     connection, listener or socket, with what checks it named, or
 //     listed as missing with why.
+//   - [net-faults-within-bounds] Loss and delay stay loss and delay:
+//     with links slow and lossy and datagrams lost, a connection is
+//     still a byte stream (nothing lost, repeated, reordered or made
+//     up), and a datagram is received at most once, whole; a datagram
+//     arrives twice only with link.udp-dup on.
 //   - [half-close] CloseWrite ends this end's writing only: the peer
 //     reads everything written before it and then EOF (behind a
 //     partition, once it heals), and can go on writing, which this end
