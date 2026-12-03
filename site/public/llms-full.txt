@@ -2039,12 +2039,14 @@ two hand edits. [How hard will it be?](guides/migrating.md#how-hard-will-it-be),
 
 They model what a disk and a network are allowed to do, not what ext4
 or your NIC does. The [fault model](reference/fault-model.md) lists each
-fault and what it may break. Each model rule is a law with a test that
-fails if it stops holding; `device/devicetest` runs the same contract
-checks against the simulated devices and the real `os` and `net`. Tests
-comparing the models with real filesystems are being added. A pass is
+fault and what it may break, and each model rule is a law with a test
+that fails if it stops holding. The checks: a reference file system held
+to the real OS on Linux and macOS; the simulated disk and network
+checked for linearizability against reference models under hundreds of
+schedules; and contract suites run against both the simulation and the
+real `os` and `net`. They found four model bugs, all fixed. A pass is
 evidence about the behaviours modelled, not about your hardware.
-[The simulated disk](internals/disk.md), [the network](internals/network.md)
+[How the models are checked](internals/models.md)
 
 ## Which platforms and Go versions?
 
@@ -2437,6 +2439,30 @@ Step 4 breaks a retry without an idempotency key, as in the payments
 example's planted bug for timed-out transfers. `link.cut-one-way`
 catches it in 82 of 300 seeds, `link.cut` in 43, `service.outage` alone
 in 0: an outage refuses calls before anything happens.
+
+## Half-done operations: `dst.Step`
+
+A real service can fail partway through a request: written to one table
+and not the other, paid and not replied. Mark those points inside the
+operation with `dst.Step`, and return as soon as one returns an error,
+as the bank's side of the transfer in [the call](#the-call) does after
+"received" and after "paid".
+
+A **step** is a place the operation may stop. In the fault phase some
+calls are chosen to stop (the point's `Stop` chance, drawn per seed once
+one of its calls took a step); each step of such a call stops it with
+chance 1/2, returning `dst.ErrStopped`, and the caller gets
+`errs.Before()` though the earlier steps took effect. If no step stops
+it, the call ends as a failure after the fact (`errs.After()`). A share
+of stops (`StopCrash`) also kills the service host's process there, and
+the caller sees no reply until its context ends.
+
+The stop is cooperative. An operation that ignores `Step`'s error runs
+on, and its later effects happen though the call reported a stop, so
+the test checks a history that didn't happen. `dstlint` reports a
+`dst.Step` whose result is thrown away (rule `step-result`). Outside a
+`Call`, or in a call not chosen to stop, `Step` returns nil and draws
+nothing; in the real World it is nil, always.
 
 ## Keeping the fake's state
 
@@ -3829,6 +3855,8 @@ network](guides/devices.md)).
   keeps.
 - [The simulated network](internals/network.md): streams, datagrams, gray
   failure.
+- [How the models are checked](internals/models.md): the disk and network
+  against the OS and a reference model, and what that found.
 - [Faults and the swarm](internals/faults.md): each seed's fault mix.
 - [Determinism and replay](internals/determinism.md): fingerprints, paths,
   catching nondeterminism.
@@ -3870,6 +3898,42 @@ memory accesses and `sync/atomic` are not: spinning on them needs
 `w.Yield()`, and data races need ordinary tests under `-race`
 ([Limits](limits.md#atomics-and-data-races)).
 
+## Atomics and spin-waits
+
+dst's typed atomics are `sync/atomic`'s, method for method. In the real
+World each is `sync/atomic`'s call, inlined, behind the one branch every
+dst primitive has, with no allocation. In a simulation:
+
+- **Each operation is a scheduling point**
+  ([atomic-is-a-scheduling-point]): another goroutine may run before it
+  takes effect, so a lost update across a `Load` and a `Store` is found.
+- **Alone, it takes no step** ([atomic-skip-when-alone]): with no other
+  goroutine runnable, nothing could run in between, and the seed's
+  schedule doesn't grow.
+- **A spin-wait parks** ([atomic-spin-progresses]): a goroutine that
+  reads one atomic 4 times with nothing else happening waits until
+  another goroutine takes a step or a timer fires, so spinning on a
+  sleeping goroutine lets time advance to its wake-up. If nothing else
+  can ever happen it keeps spinning rather than being called a deadlock,
+  and after 1,000 rounds of nothing but spinning the run fails as a
+  **livelock**.
+- **Off a simulated goroutine** (an `Always` check, a timer callback, a
+  crash hook, a finalizer) it is `sync/atomic`'s alone: no scheduling
+  point, no report ([atomic-plain-off-task]).
+- Code that uses no dst atomics schedules exactly as it did before they
+  existed ([atomic-unchanged-elsewhere]).
+
+For loops without an atomic, two calls:
+
+| Loop | Call | In a simulation |
+|---|---|---|
+| waits for another goroutine (a spin) | `w.Yield()` | returns once another goroutine has taken a step or time has advanced; a spin nothing can end is a deadlock ([yield-waits-for-progress]) |
+| makes its own progress and offers others a turn | `w.Gosched()` | a plain scheduling point; never waits for time ([gosched-stays-runnable]) |
+
+The wrong one shows: `Yield` in a self-progressing loop with nothing
+else runnable jumps time to the next timer each turn; `Gosched` in a
+spin never lets time pass.
+
 ## Choosing who runs next
 
 Half the seeds pick **uniformly** among runnable goroutines. The rest
@@ -3903,16 +3967,19 @@ checks use true time.
 A host has processes, disks, named devices, an address and a clock. A
 process is a group of goroutines with its own World.
 
-- **Power loss** freezes the host's goroutines for good; deferred
+- **Power off** (`Host.PowerOff`, the `host.power-loss` fault) halts the
+  host's goroutines for good at their next World operation; deferred
   functions don't run. Timers never fire, connections go silent, and the
-  disk keeps only what was durable.
+  disk keeps only what was durable. **Power on** (`Host.PowerOn`) boots
+  it again.
 - **Kill** stops one process. The disk keeps the page cache, and the
   kernel closes its sockets, so peers see EOF and resets.
   **Termination** sends SIGTERM, then kills after a grace period.
 - **Restart** reruns the start function on what the disk kept; memory
   is gone.
-- **Pause** freezes the goroutines, like a long GC pause or a frozen VM.
-  The clock runs on, so timers fire late, all at once.
+- **Pause** (`Pause`, `Resume`) freezes the goroutines, like a long GC
+  pause or a frozen VM. The clock runs on, so timers fire late, all at
+  once.
 - **Lose** removes a host for good, disk and all: a dead server, replaced
   through membership changes.
 
@@ -3931,10 +3998,65 @@ Seeing every goroutine, it names problems a real runtime can't:
   (or held it six times as long), so one starved on a loaded machine
   isn't blamed; a failure in go-dst-kit's own code says so.
 - **Misuse:** a World operation from a goroutine the World didn't start,
-  like a leftover `go` statement (checked on every operation on amd64
-  and arm64, where reading goroutine identity is cheap).
+  like a leftover `go` statement, checked on every operation (below).
 - **Step and time limits:** an overlong run fails, naming its busiest
   goroutines.
+
+## Knowing which goroutine
+
+Every check above needs to know which goroutine is calling. Go has no
+public goroutine identity, so this is the kit's one dependency on the
+runtime's internals, in one package (`internal/goid`):
+
+- **On amd64 and arm64**, the address of the runtime's `g` for the
+  goroutine, read with two instructions of assembly: a few nanoseconds.
+  The collector never moves a `g`, and one is reused only after its
+  goroutine exits, so two live goroutines never share one.
+- **Elsewhere** (386, the `purego` build tag), the number parsed from
+  `runtime.Stack`'s first line: about 2µs, under the runtime's
+  process-wide print lock, so simulations run slower there.
+
+Every World operation compares the caller with the goroutine holding the
+baton, on every platform. A Go release that changes either way breaks
+`internal/goid`'s tests in CI before the kit claims support for it
+([Compatibility](reference/compatibility.md)).
+
+## How escapes are found
+
+One registry maps goroutine identities to the run's goroutines. Three
+detectors read it:
+
+- **The misuse check** (above): a World operation from a goroutine that
+  isn't the baton holder fails the run. A goroutine of no run (a raw
+  `go`, a finalizer, a C thread's callback) has its operation made a
+  no-op and goes on; ending it could end the process.
+- **The stall watcher**: when a goroutine keeps the baton for
+  `StallWarn` (250ms of wall time) without a World operation, it finds
+  that goroutine in a goroutine profile (every goroutine of a run
+  carries the run's profiler label) and tells **blocked** (in
+  `time.Sleep`, a real channel or timer, a raw lock, I/O, a C call: an
+  escape, a warning naming where) from **busy** (computing: a "busy"
+  warning after `BusyAfter`, 2s, never a failure, since it depends on
+  the machine). `-dst.strict` fails blocked warnings. A shorter real wait
+  slips under it; `dstlint` is the net for those.
+- **Foreign goroutines**: one started outside the World that waits on a
+  simulated context fails the run.
+
+A goroutine that relabels itself with `pprof.Do` hides from the stall
+watcher ([Escapes](guides/escapes.md)).
+
+## A nil World
+
+Library code often takes a World from a config field that callers may
+leave unset. `dst.Or(w)` is `w`, or for nil the calling goroutine's
+World: its process's in a simulation, the real one elsewhere. Inside a
+simulation a nil World is almost always a mistake (a field never set, or
+wiped by a struct assignment), so the run records the first frame
+outside go-dst-kit, and the sweep warns once per site
+([or-falls-back]). The fallback gives the right World, so the run stays
+correct; the warning points at the field that was probably meant to be
+set. The fallback to avoid is `realworld.Default()`, which in a simulation
+runs the real World without a word.
 
 ## The fingerprint
 
@@ -4001,15 +4123,41 @@ dead one never synced.
 
 - **A full disk stays full** until the faults stop or space is freed. A
   write that doesn't fit writes what fits and fails with `ENOSPC`.
-- **A failed fsync loses the data for good.** It stays readable until a
-  crash, and the *next* fsync succeeds, as on Linux (PostgreSQL's
-  "fsyncgate", 2018), so retrying the fsync is a bug.
+- **A failed fsync loses the data for good.** The writes pending when
+  that `Sync` started stay readable until a crash, then are gone, and the
+  *next* fsync succeeds, as on Linux (PostgreSQL's "fsyncgate", 2018), so
+  retrying the fsync is a bug. Writes made while it was failing, and
+  other files' writes, are unaffected ([fsync-error-forgets]).
 - **Reads, writes and directory operations can fail with `EIO`**, doing
   nothing, after 1ms to 1s (drawn per seed), so retrying without backoff
   is slow, not free.
 
 With gray failure, some disks **stall**: operations block for up to the
 fault phase, then carry on.
+
+## Concurrent use
+
+Without a crash the disk is the `os` package's file system, one
+operation at a time:
+
+- **It behaves like `os`** ([behaves-like-os]): the file-system contract
+  suite passes against both, including the cases where `os` isn't POSIX.
+  `Rename` onto an existing directory fails with `EEXIST`, as
+  `os.Rename` does on every platform (`rename(2)` would replace an empty
+  one).
+- **A write is one step** ([append-is-atomic]): Writes through
+  `O_APPEND` handles, or through one shared handle, never land at one
+  offset, however many goroutines write at once and whether or not the
+  disk stalls them; each takes the file's end, or the handle's offset,
+  when it writes, as Linux's inode lock does.
+- **Every operation is one step** ([linearizable]): whatever goroutines
+  use the disk at once, what they see is what the same operations give
+  run one at a time, in an order that keeps each before those that
+  started after it ended. This holds on a disk that stalls, is slow or
+  fails operations too, where a failed operation did nothing.
+
+[How the models are checked](internals/models.md) says how these are
+tested, and what the checks found.
 
 ## Several disks, silent corruption
 
@@ -4045,24 +4193,66 @@ rules.
 Connections behave like TCP:
 
 - Bytes arrive **in order, exactly once**, after a latency: a floor plus
-  an exponential tail, drawn per seed, occasionally spiking twentyfold.
+  an exponential tail, drawn per seed; in a quarter of the seeds with
+  `link.latency-spike`, twenty times the mean.
+- Each direction holds a **window** of bytes written and not yet read
+  (64KiB to 4MiB, drawn per run): a `Write` blocks while it is
+  full, until the peer reads, the write deadline, or a reset.
 - A **partition**, symmetric or one-way, stalls traffic without losing
   it; the heal delivers what was held. Dials into it wait for the heal
-  or their context.
-- A **crashed host is silent**: dials and writes hang until their
-  deadline. A **killed** process's kernel closes its sockets, so peers
-  read what it sent, then EOF, and their next write is reset.
+  or their deadline.
+- A **powered-off host is silent**: its peers' reads wait until their
+  deadline, or until it boots and answers their next packet with a
+  reset. A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
+  connects or is refused once the host is back, or fails with
+  `ETIMEDOUT` after 127s.
+- A **killed** process's host stays up and its kernel closes the
+  process's sockets: peers read what it wrote, then EOF (a reset where
+  it left input unread), and their next write is reset; dials to its
+  ports are refused.
 - A **reset** arrives in order and discards unread data, like a TCP RST.
-  Closing with unread input sends one, as on Linux. Network faults also
-  reset connections at random.
+  Closing with unread input sends one, as on Linux. `link.reset` also
+  resets connections at random.
 - Deadlines follow the virtual clock.
+
+## What it promises
+
+Each is a law with a test that fails when it stops holding:
+
+- **Without faults it behaves like `net`** ([behaves-like-net]): the
+  network contract suite passes against both.
+- **A stream is exact** ([stream-is-exact]): in order, once, unless reset.
+  Loss on a lossy link only delays ([loss-delays]); a partition only
+  stalls ([partition-stalls]).
+- **Concurrent use is one operation at a time**
+  ([net-linearizable]): whatever goroutines use a connection or a UDP
+  socket at once see what the same operations give run one at a time, in
+  an order that keeps each before those that started after it ended.
+- **A Write is whole** ([writes-whole]): Writes to one connection from
+  goroutines at once arrive one after another, each whole, as Go's write
+  lock on a `net.Conn` makes them.
+- **One Dial, at most one connection** ([dial-arrives-once]), and a dial
+  whose host lost power before it connected never connects
+  ([dial-dies-with-boot]).
+- **Power off is silent; kill closes** ([crash-is-silent],
+  [kill-closes-sockets]); what a partition holds of a powered-off
+  host's writes dies with it ([power-loss-drops-held]).
+- **A window bounds what is in flight** ([write-window]).
+- **Link behaviour is per link and run** ([links-per-seed]): a slow or
+  lossy link stays so whatever the traffic.
+
+What it doesn't model: bandwidth (links have latency and loss, no
+throughput cap), `CloseWrite` (half-close), ICMP errors for UDP, and
+anything about real TCP's congestion control. Each fault's exact rules
+are in [the fault model](reference/fault-model.md#network-device-simnet).
 
 ## Datagrams
 
 UDP delivers whole datagrams or nothing, each with its own latency, so
-they reorder. Network faults lose up to 20% and duplicate up to 5%.
-Partitions, crashed hosts and unbound ports drop them; a paused host's
-socket keeps up to 256 for when it resumes.
+they reorder. `link.udp-loss` loses up to 20% and `link.udp-dup`
+duplicates up to 5%. Partitions, powered-off hosts and unbound ports
+drop them (with no ICMP error); a socket's receive buffer holds 256, so
+a paused host keeps up to 256 for when it resumes.
 
 ## Gray failure
 
@@ -4086,6 +4276,125 @@ recovery: timeouts must outlast the slowest path.
 
 `dsthttp` runs `net/http` servers and clients over the World's network,
 and `dstgrpc` does the same for gRPC; handlers and stubs don't change.
+
+---
+
+<!-- page: internals/models.md -->
+
+# How the models are checked
+
+A bug the simulation reports is only as real as the simulated disk and
+network. Each must do only what a real one may (**soundness**: no
+invented bugs) and, with faults, everything a real one may that matters
+(**coverage**: no missed ones). These are the layers that check it,
+what each covers, and what they found.
+
+## Layer 1: one operation at a time, against the real thing
+
+**A reference file system, checked against the OS.** `internal/fsmodel`
+is a sequential POSIX file system as the `os` package shows it: names,
+hard links, directories, handles with offsets and flags, and every
+operation's result and error kind, with no crash. It is written from
+POSIX and the `os` package, not from the simulated disk.
+`TestModelIsTheOS` holds it to the real thing: 300 random sequences of 60
+operations on a real directory, every result and the final tree equal
+([model-is-the-os]). Every kind of operation must both succeed and fail
+somewhere, so the check can't pass by avoiding cases. CI runs it on
+Linux and macOS. It found two places where `os` isn't POSIX, and the
+model follows `os`: `os.Rename` refuses an existing directory as the new
+name (`EEXIST`), and `WriteAt` on an `O_APPEND` handle is refused.
+
+**The simulated disk, linearizable against the reference.**
+`TestLinearizable` runs 4 goroutines making 8 random operations each on
+one disk at once (every kind, on their own handles and shared ones, with
+and without `O_APPEND`), under 400 schedules. The history must be
+linearizable against `internal/fsmodel`, checked with the kit's own
+`check.Linearizable`: the results must be those of the operations run
+one at a time, in an order that keeps each before those that started
+after it ended ([linearizable]). Again on a disk that stalls with a slow
+fsync (200 schedules), and on one that fails reads, writes, fsyncs and
+directory operations at random (200), where a failed operation must
+have done nothing. The negative case: a disk whose append is a seek then
+a write must be caught within 50 schedules.
+
+**The simulated network, the same way.** `TestNetLinearizable`: a
+connection with two goroutines writing and two reading at each end at
+once (writes of up to 60 bytes into a 32-byte window, so they park), and
+a UDP socket on each host with two senders and two receivers, under 200
+schedules. The model: a stream is its Writes' bytes, whole, in order,
+once, with EOF after the close; a socket hands over each datagram whole,
+once; and with no fault, every datagram arrives ([net-linearizable]).
+The negative case: a connection whose Write is two half Writes must be
+caught within 50 schedules.
+
+**Contract suites, run against both.** `device/devicetest` holds 22
+file-system checks and 7 network checks, each run against the simulated
+device and against the real `os` and `net` (`internal/worldtest`'s
+`TestFSContract` and `TestNetContract`), so the expected behaviour is
+the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
+writing at once), and `fs/rename`'s directory cases (onto an empty
+directory, onto itself, a file onto a directory, a missing name onto a
+directory, a directory onto a file). The suites are public, so a device
+of your own runs them too ([Your own devices](guides/custom-devices.md)).
+
+What layer 1 can't see: durability. It has no crash, so what survives
+one is the next layers'.
+
+## What they found
+
+Four bugs in the models, each a behaviour no real system has, so each
+could have reported a bug that wasn't there or hidden one that was:
+
+1. **Two appends at one offset** (disk). A write read the file's end, or
+   the handle's offset, before waiting its turn, so two goroutines
+   appending through `O_APPEND` handles, or writing through one shared
+   handle, could land at the same offset, the later overwriting the
+   earlier. A nightly run of the HSM example hit it. Fixed
+   ([append-is-atomic]); `fs/concurrent-writes` and `TestLinearizable`
+   fail on the old code.
+2. **A failing fsync forgot later writes** (disk). The writes a failed
+   `Sync` drops were chosen after the error's latency, so a write another
+   goroutine made meanwhile was dropped too, and lost at the next crash
+   though its own `Sync` succeeded. Found in an audit of the disk after
+   the first. Fixed: a failed `Sync` drops the writes pending when it
+   started ([fsync-error-forgets]). Layer 1 can't see this one; it shows
+   only after a crash.
+3. **Writes interleaved on one connection** (network). A `Write` parked
+   on a full window let another goroutine's `Write` in, mixing their
+   bytes; Go holds a `net.Conn`'s write lock for a whole `Write`. Fixed
+   ([writes-whole]); `net/concurrent-writes` and `TestNetLinearizable`
+   fail on the old code.
+4. **Rename onto a directory** (disk). The disk followed `rename(2)`,
+   replacing an empty directory and accepting a directory renamed onto
+   itself; `os.Rename` refuses both. A program doing that passed in
+   simulation and failed in production. Found by `TestLinearizable`
+   against the reference model; fixed, and `fs/rename` now has the cases.
+   The `blobfs` example had the same bug, and the new cases caught it.
+
+## Layer 2: random operations through the model, with faults
+
+::: warning To be written
+Random differential testing of the simulated disk through the reference
+model, with faults and a coverage guard. Being built; this section will
+say what it checks and what it found once it lands.
+:::
+
+## Layer 3: a specification per fault
+
+::: warning To be written
+A written specification and a property test for each fault: what it
+may do, what it may not, and checks that every allowed outcome happens.
+Being built; this section will follow layer 2.
+:::
+
+## What the checks don't promise
+
+They hold the models to `os` and `net` on Linux and macOS as Go shows
+them, and to the fault rules in [the fault model](reference/fault-model.md).
+They don't model a particular file system's or kernel's timing, ext4's
+or your SSD's quirks, or real TCP's congestion control: test those on
+real infrastructure ([Why simulate?](start/why.md#when-not-to-use-it)).
 
 ---
 
@@ -4259,10 +4568,74 @@ rounds once, where amd64 rounds twice; the spec allows both. A few random
 draws use such arithmetic, so a seed can run slightly differently on a
 Mac and on Linux CI.
 
-So a seed is entropy, not a test case. The corpus (`-dst.save`) stores
-each failing path with its trace and, after a change, tells you whether
-a replay is **exact** or **drifted**. A drifted failure is still a real
-failure of the current code; a drifted pass says nothing about the fix.
+So a seed is entropy, not a test case.
+
+## Bundles
+
+A sweep's first failing seed gets a **bundle**: the run reruns that
+seed's path once with a recorder and writes a directory
+([bundle-complete]):
+
+| File | Holds |
+|---|---|
+| `manifest.json` | the path, seed and fingerprint, the failure, its faults, settings and coverage, the kit's and Go's versions and the platform |
+| `events.jsonl` | every logged line and fault event, with its step, host and process; the failure last |
+| `timeline.json`, `index.html` | the run's timeline, and a page of it |
+| `stacks.txt` | the run's goroutines when it failed (at most 500) |
+
+A passing sweep records nothing; a failing one pays one rerun
+([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint,
+or no bundle is written and the test says why ([bundle-replays]). The
+format is experimental: a reader accepts any `dst-bundle/2.x` and
+refuses another major ([bundle-format]).
+
+**Replay** doesn't play the recording back. `dst replay BUNDLE` runs the
+bundle's replay command, the test with `-dst.seed` or `-dst.path`, which
+runs the same path again from the start, and compares the fingerprint it
+prints with the bundle's: equal is the same run, step for step
+(`replayed: fingerprint …, as the bundle's`); different means the code,
+the kit, Go or the platform changed, and it warns which of the last
+three differ before it runs.
+
+## The corpus
+
+`-dst.save` stores each failing path under `testdata/dst/<test>`, with
+its fingerprint, why it was kept, the date, and the Go release and kit
+version that saved it. `Run` replays the corpus before sweeping
+(`-dst.corpus`, on by default), each entry reported as:
+
+- **fails, an exact replay**: the same run fails again;
+- **fails, drifted**: the code changed (or Go or the kit, named) and
+  the path ran differently, but still fails: a real failure of the
+  current code;
+- **passes, drifted**: proves nothing about the bug it was kept for;
+  `-dst.save` refreshes it;
+- **passes, an exact replay**: the same run now passes, so only the
+  checks changed: was the bug fixed in the checks alone?
+
+An entry carries its format's version; one from a newer kit is refused,
+saying to update or delete it ([corpus-entry-versioned]).
+
+## The golden: seeds stay the same runs
+
+`internal/determinism` runs a program that uses every facility of the
+World at once (goroutines, channels, timers, files, sockets, random
+streams) under every built-in fault, and records each of 32 seeds'
+history: the trace's fingerprint (the schedule), its steps and simulated
+time, and a digest of every value the program read
+([one-history-per-seed]). CI compares them with the record in every
+lane: in one process at several GOMAXPROCS values, in workers, with and
+without `-race`, on each Go release and platform it tests. Its negative
+cases plant a decision from the real clock, from a map's order and from
+the process's global generator, and the comparison must tell.
+
+For users this is a promise about kit releases: a seed of your test is
+the same run on the next release unless the CHANGELOG says seeds moved.
+When the golden fails in one lane only, the kit lost determinism there,
+a bug. When it fails in every lane the same way, a kit change moved
+seeds: existing seeds in every user's tests are now other runs, and a
+seed that failed before may not replay. Such a change re-records the
+golden and says so in the CHANGELOG.
 
 ---
 
@@ -4419,7 +4792,10 @@ A seed's Result is the same in any worker, and in the parent with
 another worker, so an input that differs per process (a key generated at
 test start) shows as nondeterminism. A Result's `Err` keeps the kit's
 error types; an error of your own crosses as its text, so `errors.Is`
-against your sentinel doesn't match it.
+against your sentinel doesn't match it. A note (`h.Note`) crosses as
+`gob`: a basic value, or one of a type `gob.Register` registered (time
+values are); a value that can't cross fails its run, saying so
+([notes-cross-processes]).
 
 `-dst.inprocess` runs every seed in the test's own process, for a
 debugger; so does every sweep where workers can't run (Windows). No
@@ -4430,27 +4806,28 @@ correctness.
 
 Tutorial chapter 5's `TestStore` (a replicated store, every fault), on
 a GitHub-hosted Linux runner (4 cores, otherwise idle), Go 1.27.4, 4
-workers; the mean of two rounds, which agreed within 4%:
+workers; the mean of two rounds, which agreed within 4%. Memory is the
+peak of the summed resident memory of every process of the test (the
+parent and its workers), sampled every 0.2s:
 
-| Seeds | | Wall | CPU |
-|---|---|---|---|
-| 100 | workers | 5.5s | 20.1s |
-| 100 | one process | 5.5s | 20.3s |
-| 2,000 | workers | 91.7s | 350s |
-| 2,000 | one process | 97.1s | 366s |
+| Seeds | | Wall | CPU | Peak memory |
+|---|---|---|---|---|
+| 100 | workers | 5.5s | 20.1s | 242 MB |
+| 100 | one process | 5.5s | 20.3s | 184 MB |
+| 2,000 | workers | 91.7s | 350s | 1.0 GB |
+| 2,000 | one process | 97.1s | 366s | 3.6 GB |
 
 Workers cost nothing in time; on long sweeps they are slightly faster,
-since their heaps stay small. To rerun (Linux):
+since their heaps stay small. On short sweeps they cost more memory:
+each worker is a process with its own baseline. One process grows with
+every seed's halted goroutines and gives nothing back. Work under way to
+shrink what a finished seed retains will update this table. To rerun
+(Linux):
 
 ```sh
 scripts/measure-workers.sh 2000 workers
 scripts/measure-workers.sh 2000 inprocess
 ```
-
-Memory, from an earlier measurement on a loaded Mac (to be
-re-measured): 2,000 seeds took about 0.3 GB with workers against 3.75
-GB in one process, which keeps every seed's halted goroutines; 100
-seeds, 47 MB against 238 MB.
 
 ## What we chose not to do
 
@@ -4503,6 +4880,16 @@ anchor:
 
 A feature's **carriers** are the runs that reached it earliest, never
 replaced, so forks get the most run after the anchor.
+
+A `pairs` site is the first frame outside go-dst-kit, as function and
+line, so a pair names a handoff in your program, the same in every
+process and run ([pairs-name-program-lines]). The kit's own frames (its
+scheduler, `dsttest`'s harness, the fault injector, the built-in faults)
+are never sites ([kit-frames-arent-sites]), so a kit release that moves
+its own lines doesn't change a guided exploration. Your lines do: an
+edit that shifts a line where goroutines hand off changes the pairs,
+and so which runs the explorer forks. A guided exploration replays
+exactly only on the same code.
 
 ## Generations
 
@@ -4838,6 +5225,15 @@ Everything that waits or is nondeterministic, and its World form.
 [`dstmigrate`](guides/migrating.md) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
+One table (`dstlint/internal/subst`) is the single source: `dstlint`
+reports what it lists, `dstmigrate` rewrites from it, and the table
+below is generated from it. Its tests hold them together: every
+exported function, type and World method of `dst` replaces something
+the table names or is listed as replacing nothing ([table-covers-dst]);
+every rewrite the table claims appears in `dstmigrate`'s tests
+([table-rewrites-tested]); and this page is the table, rendered
+([page-generated]).
+
 <!-- generated: dstlint/internal/subst (go test -run TestPage -update) -->
 | Go | World | Notes |
 |---|---|---|
@@ -4873,6 +5269,7 @@ is for reading its output and for what it leaves to you.
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
@@ -5010,9 +5407,8 @@ only Wall's readers see the steps.
 - use of a dead process's file, socket or listener;
 - a run exceeding its step or time limit;
 - a World operation from a goroutine the World didn't start, or from an
-  `Always` invariant (checked on every operation on amd64 and arm64,
-  where reading the goroutine's identity costs a few nanoseconds; every
-  256th elsewhere).
+  `Always` invariant (checked on every operation: a few nanoseconds on
+  amd64 and arm64, about 2µs elsewhere).
 
 **Warnings** pass the run, logged once per site in `Report.Stalls`:
 
@@ -5268,7 +5664,8 @@ Connections are TCP-like streams (`net.Conn`) between hosts addressed by
 name. UDP is below.
 
 - Bytes arrive in order, exactly once, after a latency of a floor plus an
-  exponential tail (drawn per seed, occasionally spiking 20×).
+  exponential tail (drawn per seed; with `link.latency-spike`, in a
+  quarter of the seeds, twenty times the mean).
 - A **partition** (symmetric or one way) stalls traffic: nothing is lost,
   and healing delivers what was held. Dials into a partition wait until
   it heals or their context expires.
@@ -5403,6 +5800,103 @@ skipped.
   no faults happen. A system that can't recover then fails the seed.
 - A run is decided by its seed alone. The runner checks this by running
   seeds twice and comparing a fingerprint of every scheduling decision.
+
+---
+
+<!-- page: reference/fault-spec.md -->
+
+# Fault specification
+
+::: info
+[The fault model](reference/fault-model.md) says what the simulator does. This page says why each fault is one a real system produces, how far it may go, and which test holds it there. It is the reference the simulated disk and network are validated against.
+:::
+
+Two properties are checked for each device:
+
+- **Soundness**: everything the simulation does, a real system can do. A violation is a false finding: a test fails on a state no real machine reaches.
+- **Completeness**: what real systems do under the modelled faults, the simulation can do. A violation is a missed bug.
+
+Each row gives the fault, the real event it stands for, what it may do, what it must never do, and the test that would fail if it did. "S" and "C" mark which property a test checks.
+
+## How to read the evidence column
+
+- **Tested here** means a test in this repository compares the simulation with the operating system itself, on Linux and macOS.
+- **Recalled** means the source is named from memory and was not re-read while writing this table. Treat it as a pointer to verify, not as a citation.
+- **None** means the bound is the kit's own reading of what a correct device may do.
+
+No row below cites an external source as verified. That is deliberate: none was re-read for this page.
+
+## The disk without faults
+
+| Behaviour | Must hold | Checked by | Evidence |
+|---|---|---|---|
+| Every operation's result and error kind | Equal to the `os` package's on a real directory | `internal/fsmodel` `TestModelIsTheOS` (model = OS), `device/simdisk` `TestDiskIsTheModel` (disk = model), the contract suite (S, C) | Tested here |
+| Concurrent operations | Equivalent to some one-at-a-time order that respects real time | `TestLinearizable` (S) | Tested here, through the model |
+| Operations the model leaves out | Listed, each with a reason | `TestModelCoversTheSurface` | n/a |
+
+### Where Linux and macOS differ
+
+The simulated disk follows Linux, the platform the systems under test run on. The model takes the platform as a parameter and is checked against both.
+
+| Operation | Linux | macOS |
+|---|---|---|
+| `Link` of a directory onto an existing name | `EEXIST` | `EPERM` |
+| `Rename`, old name missing, new name under a file | `ENOTDIR` | `ENOENT` |
+| `Rename` of a directory into itself, onto a file | `EINVAL` | `ENOTDIR` |
+| `dst.Preallocate` | `fallocate`: `EBADF` on a closed or read-only handle | does nothing, returns nil |
+| `dst.Fdatasync` on a closed handle | `EBADF` | "file already closed" |
+| A second `CloseWrite` on a connection | nil (not tested on Linux here) | "socket is not connected" |
+
+Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` refuses an existing directory as the new name (`EEXIST`), and `WriteAt` on an `O_APPEND` handle is refused even after `Close`.
+
+## Disk faults
+
+| Fault | Real event | May | Must never | Checked by | Evidence |
+|---|---|---|---|---|---|
+| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Recalled: POSIX `fsync`; Pillai et al., OSDI 2014 |
+| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except holes, below) | `TestCrashIsLegal` (S) | Recalled: ext4 `data=ordered` documentation |
+| `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Recalled: Pillai et al. |
+| `disk.holes` | Writeback out of order: some pages of an unsynced range written, others not | Leave, page by page, the old or the new content of a file's unsynced pages | Touch a page before the file's last `fsync` point, another file's data, or a directory change | the `[holes-ordered]` tests, `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Recalled: Pillai et al.; delayed allocation |
+| `disk.dirs-unordered` | Directory changes journalled per directory, not as one log | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | None |
+| `disk.power-loss-in-io` | Power lost inside a system call | Lose power partway through an operation; the host restarts | Return a successful sync to the program as durable when power was lost inside it | `TestIOPowerLossRestarts`, `TestCrashWithinBounds` | None |
+| `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Recalled: Rebello et al., USENIX ATC 2020; PostgreSQL "fsyncgate" |
+| `disk.errors.write`, `.read` | Media error | Fail with `EIO` after a delay | Transfer a byte or move an offset | `TestIOErrorDoesNothing`, `TestLinearizable` with injected errors (S) | None |
+| `disk.errors.meta`, `.nospace`, `.dir-fsync`, `.close` | Directory block or inode-table errors | Fail the directory operation; `Close` still closes | Leave the operation half done | `TestMetaErrorDoesNothing`, `TestLinearizable` (S) | Recalled: `close(2)` releases the descriptor on error |
+| `disk.full` | No space left | Short write then `ENOSPC`; creates fail | Lose anything already written; grow | `TestFullStaysFull` | None |
+| `disk.stall`, `disk.slow` | A device that stops answering, or a slow `fsync` | Delay every operation | Change any result | `TestDiskStall`, `TestLinearizable` with stalls (S) | None |
+| `disk.corrupt` | Bit rot; a misdirected write | Flip a bit or replace a page with another page of the file, silently | Report an error; touch a second file | `TestCorrupt` | Recalled: Bairavasundaram et al., FAST 2008 |
+
+## Network faults
+
+| Fault | Real event | May | Must never | Checked by | Evidence |
+|---|---|---|---|---|---|
+| None | A healthy TCP connection and UDP socket | Deliver | Lose, repeat, reorder or invent a byte of a stream; split one `Write` around another; hand over a datagram twice or in part | `TestNetLinearizable` (S), `TestNetIsTheModel` (S, C), the contract suite | Tested here, on loopback |
+| `link.cut`, `link.cut-one-way` | A partition | Hold everything that crosses it until the heal | Deliver across it; lose a stream's bytes at the heal | `TestPartitionStalls`, contract `lifecycle/partition-holds` (S) | None |
+| `link.lossy`, `link.slow`, `link.latency-spike` | Packet loss and delay under TCP | Delay a stream by retransmission timeouts | Lose, repeat or reorder a byte | `TestNetFaultsWithinBounds` (S) | Recalled: TCP retransmission (RFC 6298) |
+| `link.udp-loss`, `link.udp-block` | Datagram loss | Drop a datagram | Duplicate or damage one | `TestNetFaultsWithinBounds` (S) | None |
+| `link.udp-dup` | A datagram delivered twice | Deliver a datagram twice | Be the result of any other fault | `TestNetFaultsWithinBounds` (duplication appears with it and never without) | None |
+| `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
+| Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
+| Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
+
+## What the simulation lacks
+
+These are completeness gaps: a program that uses one cannot do so in a simulation, or is not compared with the operating system when it does.
+
+**File system, not compared with the operating system on random sequences** (16; `internal/fsmodel/surface_test.go` lists each with its reason): `File.Name`, `File.ReadDir`, `Readdir`, `Readdirnames`, `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`, `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`. Most are covered by one fixed case in the contract suite.
+
+**Network, missing from the simulated types** (31; `device/simnet/surface_test.go`): on a connection `SetNoDelay`, `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`, `SetLinger`, `SetReadBuffer`, `SetWriteBuffer`, `File`, `SyscallConn`, `ReadFrom`, `WriteTo`, `MultipathTCP`; on a listener `AcceptTCP`, `SetDeadline`, `File`, `SyscallConn`; on a UDP socket the typed and message forms (`ReadFromUDP`, `ReadMsgUDP`, `WriteToUDP`, `WriteMsgUDP` and their `AddrPort` variants), `Read`, `Write`, `RemoteAddr`, the buffer sizes, `File`, `SyscallConn`.
+
+**Network, present but compared with nothing but the simulation's own tests** (6): `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
+
+**Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (the script leaves it out because real TCP's answer depends on timing).
+
+## How independent the references are
+
+- `internal/fsmodel` was written from POSIX and the `os` package and is held to the operating system by test. It is independent of the disk in fact.
+- The durability reference in `TestCrashWithinBounds` knows only what a program can observe of its own operations. It shares no code or vocabulary with the disk.
+- `TestCrashIsLegal`'s reference model was written beside the disk and uses its terms (pending operations, pages, modes). It checks that the disk does what its author meant, which is weaker than checking that the author was right. A second exact model written only from this page would close that; `TestCrashWithinBounds` is the first step and checks bounds, not the exact set of legal states.
+- Nothing yet compares a crash on the simulated disk with a crash on a real file system. See the proposals in the validation plan.
 
 ---
 
@@ -6205,6 +6699,19 @@ it.
   whose worker's race report reached the test's process after its
   answer passed with no `RaceError`; the test's process now waits for
   the report.
+- **Half-close.** A simulated connection has `CloseWrite` and
+  `CloseRead`, as `*net.TCPConn` does; `dst.CloseWrite(c)` and
+  `dst.CloseRead(c)` call them on any connection that has them (a
+  simulated connection is no `*net.TCPConn`, so a type assertion to it
+  fails in a simulation).
+- **The simulated disk's `Rename` refuses a directory as the new name**
+  (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
+  device that runs the contract suite fails `fs/rename` until it does
+  the same. Several error kinds on rare paths now match Linux (`Link`
+  and `Rename` check order, `Preallocate` and `Fdatasync` on a closed
+  or read-only handle, `MmapRead` through a write-only handle), and
+  `RemoveAll` no longer fails when another goroutine removes the name
+  first.
 - Seeds' histories are now pinned: `internal/determinism` records the
   history of each seed of one program that uses every facility, and
   fails when a change moves any. From here on a change that moves seeds
@@ -6907,6 +7414,21 @@ func Chmod(fsys FS, name string, mode fs.FileMode) error
 func Chtimes(fsys FS, name string, atime, mtime time.Time) error
     Chtimes is os.Chtimes on fsys. A filesystem that isn't a Chtimeser returns
     errors.ErrUnsupported.
+
+func CloseRead(c net.Conn) error
+    CloseRead shuts down the reading side of c, as (*net.TCPConn).CloseRead
+    does: c's Reads return EOF from then on, and it can still write.
+    It works on any connection with a CloseRead method; another returns
+    errors.ErrUnsupported.
+
+func CloseWrite(c net.Conn) error
+    CloseWrite shuts down the writing side of c, as (*net.TCPConn).CloseWrite
+    does: the peer reads what was written and then EOF, and c can still read.
+    It works on any connection with a CloseWrite method (a *net.TCPConn,
+    a *net.UnixConn, a *tls.Conn, a simulated World's connection); another
+    returns errors.ErrUnsupported. Code that has a net.Conn from a World's Net
+    calls this where it would call c.(*net.TCPConn).CloseWrite(): a simulated
+    connection is no *net.TCPConn.
 
 func CryptoReader(w *World) io.Reader
     CryptoReader is crypto/rand.Reader for a World, for libraries that take an
@@ -12063,7 +12585,11 @@ Verified:
   - [crash-lost-kinds] A crash marks exactly the kinds of unsynced operation it
     lost, "a crash lost an unsynced truncate" and so on (guidance features).
   - [behaves-like-os] Without crashes, every operation matches the os package
-    (the FS contract suite passes against both).
+    (the FS contract suite passes against both; and on random sequences of
+    operations every result and the final tree are internal/fsmodel's, which the
+    same sequences hold to the operating system). Where Linux and macOS differ
+    (the order errors are found in by Link and Rename, Preallocate and Fdatasync
+    on a closed handle) the disk is Linux.
   - [append-is-atomic] A write is one step: Writes through O_APPEND handles, or
     through one shared handle, never land at one offset, however many goroutines
     write at once and whether or not the disk stalls them, as on Linux (the
@@ -12078,6 +12604,14 @@ Verified:
     failed operation did nothing.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
+  - [crash-within-bounds] Whatever the mode and the crash faults on (torn
+    writes, holes, unordered directory changes, power lost inside I/O),
+    a crash stays inside POSIX's promises as a program can check them from its
+    own operations alone: a name created and its directory fsynced is there;
+    one never created, or removed and its directory fsynced, is not; no file
+    holds a byte that no write put at that offset (zero apart); and a byte the
+    file's last fsync covered, untouched since, is unchanged, the file's size
+    one it has had since that fsync.
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
@@ -12431,6 +12965,25 @@ Verified:
     ended: a connection is a byte stream in each direction (every Write's bytes,
     whole and in order, once; EOF after the last when the writer closed),
     a socket hands over each datagram sent to it whole, once.
+  - [net-behaves-like-os] On sequences of socket operations whose results
+    don't depend on timing (Write, Read, CloseWrite, CloseRead and Close at a
+    connection's two ends; a datagram sent and received, into a buffer that
+    may be too small), every result is the one the operating system's loopback
+    gives: the bytes, EOF, a timeout, "closed", EPIPE.
+  - [net-surface-accounted] Every method of *net.TCPConn, *net.TCPListener and
+    *net.UDPConn is either on the simulated connection, listener or socket,
+    with what checks it named, or listed as missing with why.
+  - [net-faults-within-bounds] Loss and delay stay loss and delay: with links
+    slow and lossy and datagrams lost, a connection is still a byte stream
+    (nothing lost, repeated, reordered or made up), and a datagram is received
+    at most once, whole; a datagram arrives twice only with link.udp-dup on.
+  - [half-close] CloseWrite ends this end's writing only: the peer reads
+    everything written before it and then EOF (behind a partition, once it
+    heals), and can go on writing, which this end reads; this end's later Writes
+    fail with EPIPE. CloseRead ends its reading only: its Reads return EOF,
+    what it hadn't read and what arrives later is dropped (the peer's Writes
+    succeed and hold no window), and it can still write. Both fail on a closed
+    connection, as (*net.TCPConn)'s do.
   - [writes-whole] Writes to one connection from goroutines at once arrive
     one after another, each whole: a Write parked on a full window keeps the
     connection until it returns, as Go's write lock on a net.Conn does.

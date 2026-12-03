@@ -33,6 +33,16 @@ anchor:
 A feature's **carriers** are the runs that reached it earliest, never
 replaced, so forks get the most run after the anchor.
 
+A `pairs` site is the first frame outside go-dst-kit, as function and
+line, so a pair names a handoff in your program, the same in every
+process and run ([pairs-name-program-lines]). The kit's own frames (its
+scheduler, `dsttest`'s harness, the fault injector, the built-in faults)
+are never sites ([kit-frames-arent-sites]), so a kit release that moves
+its own lines doesn't change a guided exploration. Your lines do: an
+edit that shifts a line where goroutines hand off changes the pairs,
+and so which runs the explorer forks. A guided exploration replays
+exactly only on the same code.
+
 ## Generations
 
 Runs go in **generations** of 32 (`Explore.Batch`), each chosen only from

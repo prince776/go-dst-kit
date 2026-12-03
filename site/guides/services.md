@@ -36,6 +36,30 @@ example's planted bug for timed-out transfers. `link.cut-one-way`
 catches it in 82 of 300 seeds, `link.cut` in 43, `service.outage` alone
 in 0: an outage refuses calls before anything happens.
 
+## Half-done operations: `dst.Step`
+
+A real service can fail partway through a request: written to one table
+and not the other, paid and not replied. Mark those points inside the
+operation with `dst.Step`, and return as soon as one returns an error,
+as the bank's side of the transfer in [the call](#the-call) does after
+"received" and after "paid".
+
+A **step** is a place the operation may stop. In the fault phase some
+calls are chosen to stop (the point's `Stop` chance, drawn per seed once
+one of its calls took a step); each step of such a call stops it with
+chance 1/2, returning `dst.ErrStopped`, and the caller gets
+`errs.Before()` though the earlier steps took effect. If no step stops
+it, the call ends as a failure after the fact (`errs.After()`). A share
+of stops (`StopCrash`) also kills the service host's process there, and
+the caller sees no reply until its context ends.
+
+The stop is cooperative. An operation that ignores `Step`'s error runs
+on, and its later effects happen though the call reported a stop, so
+the test checks a history that didn't happen. `dstlint` reports a
+`dst.Step` whose result is thrown away (rule `step-result`). Outside a
+`Call`, or in a call not chosen to stop, `Step` returns nil and draws
+nothing; in the real World it is nil, always.
+
 ## Keeping the fake's state
 
 Keep what must survive an outage outside the service host's start (like

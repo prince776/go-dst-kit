@@ -4,6 +4,15 @@ Everything that waits or is nondeterministic, and its World form.
 [`dstmigrate`](/guides/migrating) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
+One table (`dstlint/internal/subst`) is the single source: `dstlint`
+reports what it lists, `dstmigrate` rewrites from it, and the table
+below is generated from it. Its tests hold them together: every
+exported function, type and World method of `dst` replaces something
+the table names or is listed as replacing nothing ([table-covers-dst]);
+every rewrite the table claims appears in `dstmigrate`'s tests
+([table-rewrites-tested]); and this page is the table, rendered
+([page-generated]).
+
 <!-- generated: dstlint/internal/subst (go test -run TestPage -update) -->
 | Go | World | Notes |
 |---|---|---|
@@ -39,6 +48,7 @@ is for reading its output and for what it leaves to you.
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |

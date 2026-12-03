@@ -83,6 +83,8 @@ network](/guides/devices)).
   keeps.
 - [The simulated network](/internals/network): streams, datagrams, gray
   failure.
+- [How the models are checked](/internals/models): the disk and network
+  against the OS and a reference model, and what that found.
 - [Faults and the swarm](/internals/faults): each seed's fault mix.
 - [Determinism and replay](/internals/determinism): fingerprints, paths,
   catching nondeterminism.

@@ -97,6 +97,28 @@
 //     stream in each direction (every Write's bytes, whole and in order,
 //     once; EOF after the last when the writer closed), a socket hands
 //     over each datagram sent to it whole, once.
+//   - [net-behaves-like-os] On sequences of socket operations whose
+//     results don't depend on timing (Write, Read, CloseWrite, CloseRead
+//     and Close at a connection's two ends; a datagram sent and received,
+//     into a buffer that may be too small), every result is the one the
+//     operating system's loopback gives: the bytes, EOF, a timeout,
+//     "closed", EPIPE.
+//   - [net-surface-accounted] Every method of *net.TCPConn,
+//     *net.TCPListener and *net.UDPConn is either on the simulated
+//     connection, listener or socket, with what checks it named, or
+//     listed as missing with why.
+//   - [net-faults-within-bounds] Loss and delay stay loss and delay:
+//     with links slow and lossy and datagrams lost, a connection is
+//     still a byte stream (nothing lost, repeated, reordered or made
+//     up), and a datagram is received at most once, whole; a datagram
+//     arrives twice only with link.udp-dup on.
+//   - [half-close] CloseWrite ends this end's writing only: the peer
+//     reads everything written before it and then EOF (behind a
+//     partition, once it heals), and can go on writing, which this end
+//     reads; this end's later Writes fail with EPIPE. CloseRead ends its reading only: its Reads return
+//     EOF, what it hadn't read and what arrives later is dropped (the
+//     peer's Writes succeed and hold no window), and it can still write.
+//     Both fail on a closed connection, as (*net.TCPConn)'s do.
 //   - [writes-whole] Writes to one connection from goroutines at once
 //     arrive one after another, each whole: a Write parked on a full
 //     window keeps the connection until it returns, as Go's write lock
@@ -879,6 +901,8 @@ type endpoint struct {
 	eof         bool
 	err         error // reset
 	closed      bool
+	wshut       bool // CloseWrite: the FIN is sent, Writes fail ([half-close])
+	rshut       bool // CloseRead: Reads say EOF, what arrives is dropped
 	rdl, wdl    time.Time
 	deadlineGen int
 }
@@ -1018,9 +1042,16 @@ func (p *pipe) deliver() {
 			to.err = syscall.ECONNRESET
 			continue
 		}
-		if seg.fin {
+		switch {
+		case seg.fin:
 			to.eof = true
-		} else {
+		case to.rshut:
+			// Read's side is shut: the bytes are taken and dropped, so
+			// they hold no window ([half-close]).
+			if p.unread = max(p.unread-len(seg.data), 0); p.waiting > 0 {
+				p.from.w.Broadcast()
+			}
+		default:
 			to.buf = append(to.buf, seg.data...)
 		}
 		to.w.Broadcast()
@@ -1085,6 +1116,8 @@ func (e *endpoint) Read(p []byte) (int, error) {
 		switch {
 		case e.closed:
 			return 0, e.opErr("read", net.ErrClosed)
+		case e.rshut:
+			return 0, io.EOF
 		case len(e.buf) > 0:
 			k := copy(p, e.buf)
 			e.buf = e.buf[k:]
@@ -1136,6 +1169,8 @@ func (e *endpoint) Write(p []byte) (int, error) {
 			return written, e.opErr("write", net.ErrClosed)
 		case e.err != nil:
 			return written, e.opErr("write", e.err)
+		case e.wshut:
+			return written, e.opErr("write", syscall.EPIPE)
 		case !e.wdl.IsZero() && e.h.passed(e.wdl):
 			return written, e.opErr("write", os.ErrDeadlineExceeded)
 		}
@@ -1221,7 +1256,57 @@ func (e *endpoint) shut() {
 		e.out.push(segment{rst: true})
 		return
 	}
-	e.out.push(segment{fin: true})
+	if !e.wshut { // else CloseWrite sent it
+		e.out.push(segment{fin: true})
+	}
+}
+
+// CloseWrite is (*net.TCPConn).CloseWrite, shutdown(SHUT_WR): the peer
+// reads what was written and then EOF, and can still write; this end can
+// still read, and its Writes fail with EPIPE ([half-close]).
+func (e *endpoint) CloseWrite() error {
+	e.live("close")
+	e.n.w.Gosched()
+	switch {
+	case e.closed:
+		return e.opErr("close", net.ErrClosed)
+	case e.err != nil:
+		return e.opErr("close", syscall.ENOTCONN)
+	case !e.wshut:
+		e.wshut = true
+		e.out.push(segment{fin: true})
+		e.w.Broadcast() // a Write parked on the window fails now
+	}
+	return nil
+}
+
+// CloseRead is (*net.TCPConn).CloseRead, shutdown(SHUT_RD): this end's
+// Reads return EOF from now on, what it hadn't read is dropped, and so
+// is what arrives later (the peer's Writes still succeed); it can still
+// write ([half-close]).
+func (e *endpoint) CloseRead() error {
+	e.live("close")
+	e.n.w.Gosched()
+	switch {
+	case e.closed:
+		return e.opErr("close", net.ErrClosed)
+	case e.err != nil:
+		return e.opErr("close", syscall.ENOTCONN)
+	}
+	e.rshut = true
+	e.buf = nil
+	if o := e.peer.out; o.unread > 0 {
+		// Queued segments still count; what was delivered is dropped.
+		queued := 0
+		for _, seg := range o.segs {
+			queued += len(seg.data)
+		}
+		if o.unread = min(o.unread, queued); o.waiting > 0 {
+			e.peer.w.Broadcast()
+		}
+	}
+	e.w.Broadcast()
+	return nil
 }
 
 func (e *endpoint) LocalAddr() net.Addr  { return e.local.tcp() }

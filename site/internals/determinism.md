@@ -74,7 +74,71 @@ rounds once, where amd64 rounds twice; the spec allows both. A few random
 draws use such arithmetic, so a seed can run slightly differently on a
 Mac and on Linux CI.
 
-So a seed is entropy, not a test case. The corpus (`-dst.save`) stores
-each failing path with its trace and, after a change, tells you whether
-a replay is **exact** or **drifted**. A drifted failure is still a real
-failure of the current code; a drifted pass says nothing about the fix.
+So a seed is entropy, not a test case.
+
+## Bundles
+
+A sweep's first failing seed gets a **bundle**: the run reruns that
+seed's path once with a recorder and writes a directory
+([bundle-complete]):
+
+| File | Holds |
+|---|---|
+| `manifest.json` | the path, seed and fingerprint, the failure, its faults, settings and coverage, the kit's and Go's versions and the platform |
+| `events.jsonl` | every logged line and fault event, with its step, host and process; the failure last |
+| `timeline.json`, `index.html` | the run's timeline, and a page of it |
+| `stacks.txt` | the run's goroutines when it failed (at most 500) |
+
+A passing sweep records nothing; a failing one pays one rerun
+([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint,
+or no bundle is written and the test says why ([bundle-replays]). The
+format is experimental: a reader accepts any `dst-bundle/2.x` and
+refuses another major ([bundle-format]).
+
+**Replay** doesn't play the recording back. `dst replay BUNDLE` runs the
+bundle's replay command, the test with `-dst.seed` or `-dst.path`, which
+runs the same path again from the start, and compares the fingerprint it
+prints with the bundle's: equal is the same run, step for step
+(`replayed: fingerprint …, as the bundle's`); different means the code,
+the kit, Go or the platform changed, and it warns which of the last
+three differ before it runs.
+
+## The corpus
+
+`-dst.save` stores each failing path under `testdata/dst/<test>`, with
+its fingerprint, why it was kept, the date, and the Go release and kit
+version that saved it. `Run` replays the corpus before sweeping
+(`-dst.corpus`, on by default), each entry reported as:
+
+- **fails, an exact replay**: the same run fails again;
+- **fails, drifted**: the code changed (or Go or the kit, named) and
+  the path ran differently, but still fails: a real failure of the
+  current code;
+- **passes, drifted**: proves nothing about the bug it was kept for;
+  `-dst.save` refreshes it;
+- **passes, an exact replay**: the same run now passes, so only the
+  checks changed: was the bug fixed in the checks alone?
+
+An entry carries its format's version; one from a newer kit is refused,
+saying to update or delete it ([corpus-entry-versioned]).
+
+## The golden: seeds stay the same runs
+
+`internal/determinism` runs a program that uses every facility of the
+World at once (goroutines, channels, timers, files, sockets, random
+streams) under every built-in fault, and records each of 32 seeds'
+history: the trace's fingerprint (the schedule), its steps and simulated
+time, and a digest of every value the program read
+([one-history-per-seed]). CI compares them with the record in every
+lane: in one process at several GOMAXPROCS values, in workers, with and
+without `-race`, on each Go release and platform it tests. Its negative
+cases plant a decision from the real clock, from a map's order and from
+the process's global generator, and the comparison must tell.
+
+For users this is a promise about kit releases: a seed of your test is
+the same run on the next release unless the CHANGELOG says seeds moved.
+When the golden fails in one lane only, the kit lost determinism there,
+a bug. When it fails in every lane the same way, a kit change moved
+seeds: existing seeds in every user's tests are now other runs, and a
+seed that failed before may not replay. Such a change re-records the
+golden and says so in the CHANGELOG.

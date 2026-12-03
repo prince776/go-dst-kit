@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"testing"
 	"time"
@@ -26,7 +27,8 @@ func concurrentHistory(t *testing.T, seed uint64, opts testOpts, stalls bool, cl
 	disk := sw.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 	var hist *check.History[fsmodel.In, fsmodel.Out]
 	res := sw.Run(func(w *dst.World) {
-		fsys, hs := disk.World.FS(), fsmodel.Handles{}
+		fsys, hs := disk.World.FS(), fsmodel.NewHandles()
+		dirs := map[string]bool{}
 		if wrap != nil {
 			fsys = wrap(fsys)
 		}
@@ -52,7 +54,7 @@ func concurrentHistory(t *testing.T, seed uint64, opts testOpts, stalls bool, cl
 		for c := 1; c <= clients; c++ {
 			wg.Go(w, func() {
 				r := disk.World.Rand().Stream(fmt.Sprint("client", c))
-				g := &fsmodel.Gen{IntN: r.IntN, Client: string(rune('A' + c - 1)), Shared: shared}
+				g := &fsmodel.Gen{IntN: r.IntN, Client: string(rune('A' + c - 1)), Shared: shared, DirHandles: dirs, OneStep: true}
 				for range each {
 					in := g.Next()
 					g.Did(in, do(c, in))
@@ -119,7 +121,19 @@ func TestLinearizable(t *testing.T) {
 						}
 					}
 				}
-				res := check.Linearizable(fsmodel.Model(tc.faults), ops, check.Options{})
+				// An O_SYNC write that failed with EIO may have written
+				// (the write, then its fsync's failure: [o-sync]) or not
+				// (the write's own): its outcome is unknown.
+				syncH := map[string]bool{}
+				for i, a := range ops {
+					if a.Input.Kind == fsmodel.Open && a.Input.Flag&os.O_SYNC != 0 {
+						syncH[a.Input.H] = true
+					}
+					if (a.Input.Kind == fsmodel.Write || a.Input.Kind == fsmodel.WriteAt) && a.Output.Err == "EIO" && syncH[a.Input.H] {
+						ops[i].Unknown = true
+					}
+				}
+				res := check.Linearizable(fsmodel.Model(diskPlatform, tc.faults), ops, check.Options{})
 				if res.Verdict != check.Pass {
 					t.Fatalf("seed %d: %v: the disk's results are not those of any order of these operations on a POSIX file system\n%s", seed, res.Verdict, res.Explanation)
 				}
@@ -135,7 +149,7 @@ func TestLinearizable(t *testing.T) {
 	found := false
 	for seed := uint64(1); seed <= 50 && !found; seed++ {
 		ops := concurrentHistory(t, seed, testOpts{}, false, 4, 8, func(fsys dst.FS) dst.FS { return twoStepAppend{fsys} })
-		found = check.Linearizable(fsmodel.Model(fsmodel.Faults{}), ops, check.Options{}).Verdict == check.Violation
+		found = check.Linearizable(fsmodel.Model(diskPlatform, fsmodel.Faults{}), ops, check.Options{}).Verdict == check.Violation
 	}
 	if !found {
 		t.Fatal("an append made of a seek and a write passed 50 schedules: the test can't tell an operation that isn't one step")
@@ -168,4 +182,52 @@ func (f twoStepFile) WriteAt(p []byte, off int64) (int, error) {
 		return 0, err // closed
 	}
 	return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
+}
+
+// diskPlatform is whose answers the simulated disk gives where Linux and
+// macOS differ: Linux's, the platform the systems under test run on.
+const diskPlatform = fsmodel.Linux
+
+// Verifies: [behaves-like-os]
+// Fails if: for any of 300 random sequences of 80 operations (every kind
+// internal/fsmodel has, on files, directories and names under neither),
+// run one at a time on the simulated disk, a result isn't the model's
+// (which the same sequences hold to the operating system:
+// [model-is-the-os]), or the disk's tree at the end isn't the model's.
+// Against vacuity, every kind of operation must succeed 20 times.
+func TestDiskIsTheModel(t *testing.T) {
+	seen := map[string]int{}
+	for seed := uint64(1); seed <= 300; seed++ {
+		onDisk(t, seed, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+			r := disk.World.Rand()
+			err := fsmodel.Differential(fsys, diskPlatform, r.IntN, 80, seed%4 == 0, seen)
+			check(err == nil, "the simulated disk: %v", err)
+		})
+	}
+	for _, kind := range fsmodel.Kinds {
+		if seen[string(kind)+" ok"] < 20 {
+			t.Errorf("%s succeeded %d times; want 20 or more", kind, seen[string(kind)+" ok"])
+		}
+	}
+}
+
+// Verifies: [behaves-like-os]
+// FuzzDiskIsTheModel is TestDiskIsTheModel with the operations chosen by
+// the fuzzer's bytes: up to 200 of them on a simulated disk.
+func FuzzDiskIsTheModel(f *testing.F) {
+	for seed := uint64(1); seed <= 8; seed++ {
+		r := rand.New(rand.NewPCG(seed, 2))
+		data := make([]byte, 400)
+		for i := range data {
+			data[i] = byte(r.IntN(256))
+		}
+		f.Add(data)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		onDisk(t, 1, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+			b := &fsmodel.Bytes{Data: data}
+			err := fsmodel.Differential(fsys, diskPlatform, b.IntN, min(len(data)/2, 200), len(data)%4 == 0, nil)
+			check(err == nil, "the simulated disk: %v", err)
+		})
+	})
 }

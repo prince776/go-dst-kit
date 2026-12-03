@@ -149,7 +149,10 @@ A seed's Result is the same in any worker, and in the parent with
 another worker, so an input that differs per process (a key generated at
 test start) shows as nondeterminism. A Result's `Err` keeps the kit's
 error types; an error of your own crosses as its text, so `errors.Is`
-against your sentinel doesn't match it.
+against your sentinel doesn't match it. A note (`h.Note`) crosses as
+`gob`: a basic value, or one of a type `gob.Register` registered (time
+values are); a value that can't cross fails its run, saying so
+([notes-cross-processes]).
 
 `-dst.inprocess` runs every seed in the test's own process, for a
 debugger; so does every sweep where workers can't run (Windows). No
@@ -160,27 +163,28 @@ correctness.
 
 Tutorial chapter 5's `TestStore` (a replicated store, every fault), on
 a GitHub-hosted Linux runner (4 cores, otherwise idle), Go 1.27.4, 4
-workers; the mean of two rounds, which agreed within 4%:
+workers; the mean of two rounds, which agreed within 4%. Memory is the
+peak of the summed resident memory of every process of the test (the
+parent and its workers), sampled every 0.2s:
 
-| Seeds | | Wall | CPU |
-|---|---|---|---|
-| 100 | workers | 5.5s | 20.1s |
-| 100 | one process | 5.5s | 20.3s |
-| 2,000 | workers | 91.7s | 350s |
-| 2,000 | one process | 97.1s | 366s |
+| Seeds | | Wall | CPU | Peak memory |
+|---|---|---|---|---|
+| 100 | workers | 5.5s | 20.1s | 242 MB |
+| 100 | one process | 5.5s | 20.3s | 184 MB |
+| 2,000 | workers | 91.7s | 350s | 1.0 GB |
+| 2,000 | one process | 97.1s | 366s | 3.6 GB |
 
 Workers cost nothing in time; on long sweeps they are slightly faster,
-since their heaps stay small. To rerun (Linux):
+since their heaps stay small. On short sweeps they cost more memory:
+each worker is a process with its own baseline. One process grows with
+every seed's halted goroutines and gives nothing back. Work under way to
+shrink what a finished seed retains will update this table. To rerun
+(Linux):
 
 ```sh
 scripts/measure-workers.sh 2000 workers
 scripts/measure-workers.sh 2000 inprocess
 ```
-
-Memory, from an earlier measurement on a loaded Mac (to be
-re-measured): 2,000 seeds took about 0.3 GB with workers against 3.75
-GB in one process, which keeps every seed's halted goroutines; 100
-seeds, 47 MB against 238 MB.
 
 ## What we chose not to do
 
