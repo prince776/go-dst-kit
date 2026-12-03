@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -819,7 +820,10 @@ func TestRealNeverInjects(t *testing.T) {
 // happen, or what they hit; turning on mass restarts (which take hosts
 // down, so a power loss may find another one up) changes when they
 // happen; or (negative) a different seed's schedule is the same, or
-// (against vacuity) fewer than 3 of 10 seeds have power losses to compare.
+// (against vacuity) fewer than 3 of 10 seeds have power losses to compare;
+// or two faults with the same schedule wait in step, each wait of one a
+// fixed proportion of the other's (every fault given a stream of the
+// same values, where each has one of its own).
 func TestFaultsIndependent(t *testing.T) {
 	// run is a seed's power-loss and cut actions (what), and the times of
 	// their turns (when), from the event log.
@@ -879,6 +883,41 @@ func TestFaultsIndependent(t *testing.T) {
 	}
 	if compared < 3 {
 		t.Fatalf("only %d of %d seeds had power losses to compare", compared, seeds)
+	}
+	// A stream of its own, not one like every other's: two faults with
+	// the same schedule don't wait in step.
+	twin := func(name string) *fault.ScheduledFault {
+		return fault.Scheduled(name, fault.Every(100*time.Millisecond, 300*time.Millisecond), fault.AnyHost(),
+			func(fault.Host, *fault.Injection) fault.Undo { return fault.Undo{} }, fault.OffShare(0)) // it does nothing: no limit refuses a turn
+	}
+	for seed := uint64(1); seed <= 5; seed++ {
+		r := dsttest.RunSeed(seed, dsttest.Options{Faults: fault.Mix{}.With(twin("test.twin-a"), twin("test.twin-b")), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}, func(h *dsttest.Harness) {
+			for _, n := range []string{"a", "b", "c"} {
+				h.Host(n, func(w *dst.World) { w.Sleep(time.Hour) })
+			}
+		}, nil)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		times := map[string][]time.Duration{}
+		for _, e := range r.FaultLog {
+			times[e.Class] = append(times[e.Class], e.At)
+		}
+		a, b := times["test.twin-a"], times["test.twin-b"]
+		if len(a) < 5 || len(b) < 5 {
+			t.Fatalf("seed %d: the twin faults took %d and %d turns, want 5 or more each", seed, len(a), len(b))
+		}
+		// Each fault's own pace (drawn per seed) scales its waits, so the
+		// same stream shows as waits in one fixed proportion.
+		n := min(len(a), len(b))
+		first, same := float64(a[0])/float64(b[0]), true
+		for i := 1; i < n; i++ {
+			ratio := float64(a[i]-a[i-1]) / float64(b[i]-b[i-1])
+			same = same && math.Abs(ratio-first) < 1e-6*first
+		}
+		if same {
+			t.Fatalf("seed %d: two faults with the same schedule wait in step, each of a's waits %.4f of b's (a %v, b %v): they draw one stream's values, not each from its own", seed, first, a[:5], b[:5])
+		}
 	}
 }
 
