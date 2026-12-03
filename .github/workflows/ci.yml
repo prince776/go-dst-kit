@@ -45,10 +45,14 @@ jobs:
         module: [dstgrpc, dstlint, examples, contrib]
         go: ["1.25.x", "stable"]
         # dstlint's floor is Go 1.26 (its x/tools reads the go command's
-        # export data of the current releases): 1.26.x and stable.
+        # export data of the current releases): 1.26.x and stable. The
+        # examples run on the floor only: they use the root's public API,
+        # which the library job tests on both.
         exclude:
           - module: dstlint
             go: "1.25.x"
+          - module: examples
+            go: stable
         include:
           - module: dstlint
             go: "1.26.x"
@@ -58,8 +62,22 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           key: modules-${{ matrix.module }}
-      - working-directory: ${{ matrix.module }}
+      - if: matrix.module != 'examples'
+        working-directory: ${{ matrix.module }}
         run: go vet ./... && go test -race -count=1 ./...
+      # The examples without -race: the race detector can't see a race
+      # between simulated goroutines (they take turns on the scheduler's
+      # one thread at a time, a happens-before edge each turn), and the
+      # harness and worker code they run is raced by the library job. Two
+      # packages run real goroutines beside the scheduler, so -race can see
+      # them: escapes (raw goroutines, planted) and workerpool (TestReal,
+      # in the real World). Every example under -race: the nightly.
+      - if: matrix.module == 'examples'
+        working-directory: examples
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          go test -race -count=1 ./escapes ./workerpool
       # A module of its own builds against the root's public API only: the
       # root's internal packages carry no compatibility promise, and a
       # consumer's newer root would break it (tests may use them).
@@ -171,3 +189,8 @@ jobs:
       # Each example's correctness test, from a fresh random first seed,
       # every failure listed with its replay (the list and why: the script).
       - run: scripts/nightly.sh
+      # Every example under -race (push runs only escapes and workerpool
+      # with it: see the modules job).
+      - if: success() || failure()
+        working-directory: examples
+        run: go test -race -count=1 -timeout 30m ./...
