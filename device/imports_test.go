@@ -28,7 +28,7 @@ func outsideFace(t *testing.T, dir string) []string {
 	}
 	var bad []string
 	for _, imp := range pkg.Imports {
-		if dir == "device/simdisk" && imp == module+"internal/devicehook" && onlySetsDeviceHooks(t, dir) {
+		if (dir == "device/simdisk" || dir == "device/simnet") && imp == module+"internal/devicehook" && onlySetsDeviceHooks(t, dir) {
 			continue
 		}
 		if strings.HasPrefix(imp, module) && !slices.Contains(publicFace, imp) {
@@ -39,8 +39,8 @@ func outsideFace(t *testing.T, dir string) []string {
 }
 
 // onlySetsDeviceHooks reports whether the package in dir uses
-// internal/devicehook only to set its vars, NewMux and ReleaseDisk, each
-// once.
+// internal/devicehook only to set its vars, each once: simdisk NewMux
+// and ReleaseDisk, simnet ReleaseNet.
 func onlySetsDeviceHooks(t *testing.T, dir string) bool {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join("..", dir, "*.go"))
@@ -55,16 +55,18 @@ func onlySetsDeviceHooks(t *testing.T, dir string) bool {
 		}
 		s := string(b)
 		uses += strings.Count(s, "devicehook.")
-		sets += strings.Count(s, "devicehook.NewMux = ") + strings.Count(s, "devicehook.ReleaseDisk = ")
+		sets += strings.Count(s, "devicehook.NewMux = ") + strings.Count(s, "devicehook.ReleaseDisk = ") + strings.Count(s, "devicehook.ReleaseNet = ")
 	}
-	return uses == 2 && sets == 2
+	want := map[string]int{"device/simdisk": 2, "device/simnet": 1}[dir]
+	return uses == want && sets == want
 }
 
 // Verifies: [public-face]
 // Fails if: package device or a built-in device imports a go-dst-kit
 // package other than dst, device, fault and faults (the scheduler, simworld, any
 // internal package; internal/devicehook passes only while simdisk does nothing
-// with it but set NewMux and ReleaseDisk, once each), or (negative) the check misses
+// with it but set NewMux and ReleaseDisk, and simnet ReleaseNet, once each),
+// or (negative) the check misses
 // internal/devenv's import of the scheduler.
 func TestPublicFace(t *testing.T) {
 	for _, dir := range []string{"device", "device/simdisk", "device/simnet"} {

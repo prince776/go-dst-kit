@@ -150,10 +150,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"weak"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/internal/devicehook"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -254,6 +256,7 @@ type Network struct {
 	calmAt  time.Duration // when StopFaults made it calm
 	spike   bool          // link.latency-spike: the mean latency x20
 	pruneAt int           // newConn prunes once pipes reach this many
+	pruned  []weak.Pointer[pipe] // the pipes prune forgot, for release: a parked goroutine may still hold one
 }
 
 // New returns a network with no hosts. Its streams are env's: Rand("")
@@ -901,10 +904,63 @@ func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob str
 // skip exactly those before drawing, so forgetting them changes no draw;
 // nothing else of them is reachable ([conns-forgotten]).
 func (n *Network) prune() {
+	n.pruned = slices.DeleteFunc(n.pruned, func(w weak.Pointer[pipe]) bool { return w.Value() == nil })
 	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
 		a, b := p.from, p.to
-		return (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+		over := (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+		if over {
+			n.pruned = append(n.pruned, weak.Make(p))
+		}
+		return over
 	})
+}
+
+// release empties the network once the run's result is complete: every
+// connection it can reach (live, pruned but still held, queued at a
+// listener, being dialed) loses its unread and in-flight data, every UDP
+// socket its datagrams, and the network its tables. A goroutine the run
+// left parked may hold a connection in its frame; it keeps a shell.
+// Nothing uses the network again ([released-runs-hollow]).
+func (n *Network) release() {
+	hollow := func(e *endpoint) {
+		if e != nil {
+			e.buf, e.out.segs = nil, nil
+			e.peer.buf, e.peer.out.segs = nil, nil
+		}
+	}
+	for _, p := range n.pipes {
+		hollow(p.from)
+	}
+	for _, w := range n.pruned {
+		if p := w.Value(); p != nil {
+			hollow(p.from)
+		}
+	}
+	for _, d := range n.dials {
+		hollow(d.conn)
+		hollow(d.a)
+	}
+	for _, h := range n.hosts {
+		for _, l := range h.listeners {
+			for _, e := range l.queue {
+				hollow(e)
+			}
+			l.queue = nil
+		}
+		for _, pc := range h.packets {
+			pc.buf = nil
+		}
+		h.listeners, h.packets = nil, nil
+	}
+	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
+}
+
+func init() {
+	devicehook.ReleaseNet = func(d any) {
+		if n, ok := d.(*Network); ok {
+			n.release()
+		}
+	}
 }
 
 func (p *pipe) push(seg segment) {

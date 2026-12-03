@@ -39,9 +39,10 @@
 //     go-dst-kit but dst, device, sim, fault and faults (the faults they
 //     ask about): a test's own device can do whatever ours do. The one
 //     exception gives, never takes: simdisk sets internal/devicehook's
-//     NewMux and ReleaseDisk, so the simulation can build a host's tree
-//     over several disks and empty a disk at a run's end without either
-//     being public, and uses nothing else of it.
+//     NewMux and ReleaseDisk, and simnet its ReleaseNet, so the
+//     simulation can build a host's tree over several disks and empty a
+//     disk or the network at a run's end without any of them being
+//     public; neither uses anything else of it.
 //   - [streams-namespaced] Two devices drawing from the same label (two
 //     hosts' disks, a root disk and a mount, a disk and the network)
 //     get streams of their own, none the runner's; the built-ins' streams

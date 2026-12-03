@@ -578,9 +578,13 @@ func (m *Machine) SimDisk(i int) *simdisk.Disk {
 
 // Release lets go of what the run owns once its result is complete
 // (sched's Scheduler.Release): the goroutines it left parked hold only
-// shells.
+// shells. A run the watchdog aborted is left whole, devices too: its
+// last goroutine may still be running.
 func (s *Sim) Release() {
-	s.S.Release()
+	if !s.S.Release() {
+		return
+	}
+	devicehook.ReleaseNet(s.Net)
 	for _, m := range s.order {
 		for _, d := range m.Disks {
 			devicehook.ReleaseDisk(d)

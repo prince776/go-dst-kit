@@ -2241,10 +2241,11 @@ func (s *Scheduler) Shutdown() {
 // shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
 // A run the watchdog aborted is left as it is: the goroutine that held
 // the baton may still be running, and will halt at its next World
-// operation, through the Scheduler.
-func (s *Scheduler) Release() {
+// operation, through the Scheduler. Release reports whether it let go,
+// so the caller leaves the run's devices whole too when it didn't.
+func (s *Scheduler) Release() bool {
 	if !s.shuttingDown || s.over.Load() {
-		return
+		return false
 	}
 	for _, t := range s.tasks {
 		t.s, t.sleepTimer, t.wokenBy, t.call, t.Parent = nil, Timer{}, nil, nil, nil
@@ -2261,6 +2262,7 @@ func (s *Scheduler) Release() {
 	s.nilWorlds, s.drops, s.eligible, s.permBuf = nil, nil, nil, nil
 	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
 	s.running.Store(nil)
+	return true
 }
 
 // parkedGoroutines and parkedRuns are Parked's counts.
