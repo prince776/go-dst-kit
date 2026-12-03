@@ -141,6 +141,9 @@ func corrupt(r *testRand, ops []kvOp) []kvOp {
 	return ops
 }
 
+// Verifies: [accepts-real-executions]
+// Fails if: any of 5000 histories made by running operations one at a time, each
+// inside its interval, is judged other than Pass.
 func TestLaw_AcceptsRealExecutions(t *testing.T) {
 	r := newRand(1)
 	m := KVModel()
@@ -152,6 +155,10 @@ func TestLaw_AcceptsRealExecutions(t *testing.T) {
 	}
 }
 
+// Verifies: [matches-brute-force]
+// Fails if: for any of 20000 histories (half of them corrupted) the verdict
+// differs from trying every order, or is Inconclusive; or (vacuous) the
+// generator makes too few of either kind.
 func TestLaw_MatchesBruteForce(t *testing.T) {
 	r := newRand(2)
 	m := KVModel()
@@ -178,6 +185,10 @@ func TestLaw_MatchesBruteForce(t *testing.T) {
 	}
 }
 
+// Verifies: [partitions-independently]
+// Fails if: a partitioned check's verdict differs from the per-key checks'
+// (Pass exactly when each key alone passes); or (vacuous) too few
+// histories pass, fail or span keys.
 func TestLaw_PartitionsIndependently(t *testing.T) {
 	r := newRand(3)
 	m := KVModel()
@@ -231,6 +242,9 @@ func TestLaw_PartitionsIndependently(t *testing.T) {
 	}
 }
 
+// Verifies: [budget-is-deterministic]
+// Fails if: two checks of one history with one budget give different Results
+// (Steps included), or a budget of one step doesn't stop the search.
 func TestLaw_BudgetIsDeterministic(t *testing.T) {
 	r := newRand(4)
 	m := KVModel()
@@ -267,6 +281,10 @@ func TestViolationExplains(t *testing.T) {
 	}
 }
 
+// Verifies: [kv-semantics]
+// Fails if: a get is accepted with other than the latest put's value (or found
+// on an empty or deleted key), or the right one is refused; or a delete's
+// output matters.
 func TestLaw_KvSemantics(t *testing.T) {
 	m := KVModel()
 	s := m.Init()
@@ -290,6 +308,8 @@ func TestLaw_KvSemantics(t *testing.T) {
 	}
 }
 
+// Verifies: [kv-unknown-gets-are-free]
+// Fails if: a get of unknown outcome is refused or changes the state.
 func TestLaw_KvUnknownGetsAreFree(t *testing.T) {
 	m := KVModel()
 	for _, s := range []KVState{{}, {Value: "x", Found: true}} {
@@ -306,6 +326,9 @@ func newTestHistory() (*History[KVInput, KVOutput], *time.Duration) {
 	return h, &now
 }
 
+// Verifies: [first-ending-wins]
+// Fails if: a second Return, Fail or Abandon of an operation is accepted, or
+// changes what Ops gives for it.
 func TestLaw_FirstEndingWins(t *testing.T) {
 	h, now := newTestHistory()
 	*now = 1
@@ -330,6 +353,9 @@ func TestLaw_FirstEndingWins(t *testing.T) {
 	}
 }
 
+// Verifies: [unfinished-is-unknown]
+// Fails if: an operation invoked and never ended is missing from Ops, or isn't
+// Unknown.
 func TestLaw_UnfinishedIsUnknown(t *testing.T) {
 	h, _ := newTestHistory()
 	h.Invoke(0, KVInput{Op: KVPut, Value: "v"})
@@ -338,6 +364,8 @@ func TestLaw_UnfinishedIsUnknown(t *testing.T) {
 	}
 }
 
+// Verifies: [failed-is-absent]
+// Fails if: a failed operation appears in Ops.
 func TestLaw_FailedIsAbsent(t *testing.T) {
 	h, _ := newTestHistory()
 	h.Invoke(0, KVInput{Op: KVPut, Value: "v"}).Fail()
