@@ -52,8 +52,8 @@
 //     power loss ends a stall (the disk resets), and so does StopFaults;
 //     a kill doesn't.
 //   - Open files go stale after a crash.
-//   - A host may have several disks (mux): a root disk, and disks
-//     mounted at directories of it (Options.Dir), each with its own
+//   - A host may have several disks (the simulation's mux): a root disk,
+//     and disks mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
 //     removing or renaming a mount point (or a directory holding one)
@@ -181,19 +181,11 @@
 //     its live and durable content alike, keeping its size; it returns
 //     what it did; it draws from a stream of its own, so a disk that is
 //     never corrupted crashes as before.
-//   - [mounts] With a mux, every operation on a name at or under a
-//     mount's directory reaches that disk and no other, so its rules,
-//     fill and stalls are its own; a rename or link between disks fails
-//     with EXDEV, and removing or renaming a mount point with EBUSY; names
-//     in files, entries and errors are the host-tree names; each disk
-//     draws from streams of its own, so adding one changes no other's
-//     crashes.
-//   - [mount-dir-checked] New and newMux refuse (panic, naming it) a
-//     mount directory the processes couldn't name: absolute ("/wal"),
-//     empty, the tree itself, or escaping it; a relative one inside the
-//     tree mounts there.
-//   - [mount-ancestor-busy] Renaming a directory that holds a mount
-//     point, or renaming onto one, fails with EBUSY and changes nothing.
+//   - [mount-dir-checked] New, and the simulation's mux for a disk of
+//     any device, refuse (panic, naming it) a mount
+//     directory the processes couldn't name: absolute ("/wal"), empty,
+//     the tree itself, or escaping it; a relative one inside the tree
+//     mounts there.
 //   - [stop-faults-ends-stall] After StopFaults no operation waits for a
 //     stall: one blocked by it goes on then, and its "stalled" span ends
 //     then.
@@ -285,10 +277,10 @@ type Options struct {
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
 	// Dir, if set, is the directory of the host's tree this disk holds
-	// (a mount point, see mux): its names are that directory's, and its
-	// root is it. Empty: the disk holds the whole tree. It is relative,
-	// as the processes name files ("wal", not "/wal"): New and newMux
-	// panic on an absolute one, ".", or one escaping the tree.
+	// (a mount point): its names are that directory's, and its root is
+	// it. Empty: the disk holds the whole tree. It is relative, as the
+	// processes name files ("wal", not "/wal"): New and the simulation's
+	// mount panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
 

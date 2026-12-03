@@ -37,6 +37,20 @@
 //     stays. Links with zero shares change nothing.
 //   - [udp-blocked] A link that blocks UDP drops every datagram while TCP
 //     on it flows, until the network is calm.
+//   - [mounts] A host's tree over several disks (mux.go): every
+//     operation on a name at or under a mount's directory reaches that
+//     disk and no other, so its rules, fill and stalls are its own; a
+//     rename or link between disks fails with EXDEV, and removing or
+//     renaming a mount point with EBUSY, each after the names involved
+//     are resolved as Linux resolves them, by ordinary Stat calls on
+//     their disks (rename: both parents, EXDEV, the old name, EBUSY;
+//     link: the old name, the new one's parent, EEXIST, EXDEV), so a
+//     refusal waits out a stalled disk and a missing name is ENOENT on
+//     any disk; names in files, entries and errors are the host-tree
+//     names; each disk draws from streams of its own, so adding one
+//     changes no other's crashes.
+//   - [mount-ancestor-busy] Renaming a directory that holds a mount
+//     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
 // Depends on: dst, device, internal/devenv, internal/sched, device/simdisk,
 // device/simnet
@@ -57,7 +71,6 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
-	"github.com/prince776/go-dst-kit/internal/devicehook"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -332,8 +345,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			dirs = append(dirs, dir)
 		}
 		m.Dirs = append(m.Dirs, dirs...)
-		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
-		m.fs = devicehook.NewMux(muxEnv, m.Disks[0], dirs, m.Disks[1:])
+		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
 	}
 	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {

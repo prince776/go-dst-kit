@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
-
-	"github.com/prince776/go-dst-kit/dst"
 )
 
 // The storage capabilities (dst.Fdatasync, Preallocate, FreeSpace,
@@ -75,6 +73,3 @@ func (h *file) MmapRead() ([]byte, func() error, error) {
 	}
 	return bytes.Clone(h.ino.live), func() error { return nil }, nil
 }
-
-// FreeSpace is the root disk's.
-func (m *mux) FreeSpace() (uint64, bool) { return dst.FreeSpace(m.root) }

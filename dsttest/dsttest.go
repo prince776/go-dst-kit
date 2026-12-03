@@ -331,6 +331,13 @@
 //     parked for good keep only shells (their Task with no Scheduler),
 //     their stacks, and what their own frames hold; a run the watchdog
 //     aborted is left whole (its last goroutine may still be running).
+//   - [devices-released] Once a run's Result is complete, the runner
+//     calls Release, once, on every device that is a device.Releaser:
+//     each host's disks, mounts and named devices, the test's own
+//     included, then the network; a goroutine the run left parked
+//     holding one keeps what Release left of it.
+//   - [on-release-called] Each function Harness.OnRelease registered is
+//     called once, in order, at the same point, after the devices.
 //   - [corpus-entry-versioned] A corpus entry carries its format's
 //     version and its run's fingerprint as "fingerprint". An entry from
 //     before versions ("trace" for the fingerprint) reads as before; one

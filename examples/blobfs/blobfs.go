@@ -202,6 +202,19 @@ func (f *FS) Crash() {
 // StopFaults ends the injected faults; slow uploads stay slow.
 func (f *FS) StopFaults() { f.calm = true }
 
+// Release empties the bucket once the run is over (device.Releaser): a
+// goroutine the run left parked may still hold the FS, or a handle and
+// through it an inode, so the inodes lose their bytes, not only the
+// tables their names. Nothing calls the FS again.
+func (f *FS) Release() {
+	for _, m := range []map[string]*inode{f.live, f.bucket} {
+		for _, ino := range m {
+			ino.data, ino.durable = nil, nil
+		}
+	}
+	f.live, f.bucket, f.locks = nil, nil, nil
+}
+
 // #endregion lifecycle
 
 // upload makes ino's data its object, or fails.
@@ -873,9 +886,10 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 }
 
 var (
-	_ device.Disk    = (*FS)(nil)
-	_ sim.Describer  = (*FS)(nil)
-	_ dst.Linker     = (*FS)(nil)
-	_ dst.FileLocker = (*FS)(nil)
-	_ dst.TempMaker  = (*FS)(nil)
+	_ device.Disk     = (*FS)(nil)
+	_ sim.Describer   = (*FS)(nil)
+	_ dst.Linker      = (*FS)(nil)
+	_ dst.FileLocker  = (*FS)(nil)
+	_ device.Releaser = (*FS)(nil)
+	_ dst.TempMaker   = (*FS)(nil)
 )

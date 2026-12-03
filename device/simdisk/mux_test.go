@@ -286,3 +286,67 @@ func TestMountAncestorBusy(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 }
+
+// Verifies: [mounts]
+// Fails if: a refusal the mux answers itself doesn't first resolve the
+// names involved on their disks, in Linux's order: a rename across disks
+// from a missing parent isn't ENOENT, or one of a missing file isn't
+// EXDEV (Linux checks the parents' mounts before the old name); a link
+// across disks of a missing file isn't ENOENT, or onto an existing name
+// isn't EEXIST; removing a mount point isn't EBUSY; or a refusal doesn't
+// wait out a stall of the disk it resolves a name on.
+func TestMountRefusalsResolve(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Mounts: map[string]simdisk.Options{"wal": {}}})
+	res := sim.Run(func(w *dst.World) {
+		fsys := disk.World.FS()
+		f, err := fsys.OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if f, err = fsys.OpenFile("wal/g", os.O_CREATE|os.O_RDWR, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		for _, c := range []struct {
+			op       string
+			old, new string
+			want     error
+		}{
+			{"rename", "nodir/f", "wal/f", fs.ErrNotExist},
+			{"rename", "f", "wal/nodir/f", fs.ErrNotExist},
+			{"rename", "missing", "wal/f", syscall.EXDEV},
+			{"rename", "f", "wal/f", syscall.EXDEV},
+			{"link", "missing", "wal/f", fs.ErrNotExist},
+			{"link", "f", "wal/nodir/f", fs.ErrNotExist},
+			{"link", "f", "wal/g", syscall.EEXIST},
+			{"link", "f", "wal/f", syscall.EXDEV},
+		} {
+			var err error
+			if c.op == "rename" {
+				err = fsys.Rename(c.old, c.new)
+			} else {
+				err = dst.Link(fsys, c.old, c.new)
+			}
+			var le *os.LinkError
+			if !errors.As(err, &le) || !errors.Is(err, c.want) {
+				t.Errorf("%s %s -> %s: %v, want %v as an *os.LinkError", c.op, c.old, c.new, err, c.want)
+			}
+		}
+		if err := fsys.Remove("wal"); !errors.Is(err, syscall.EBUSY) {
+			t.Errorf("remove of the mount point: %v, want EBUSY", err)
+		}
+		for i := range 2 {
+			disk.SimDisk(i).Stall(time.Second)
+			t0 := w.Now()
+			fsys.Rename("f", "wal/f")
+			if waited := w.Since(t0); waited < time.Second {
+				t.Errorf("a rename across disks refused after %v with disk %d stalled for 1s: it resolved nothing on it", waited, i)
+			}
+		}
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+}
