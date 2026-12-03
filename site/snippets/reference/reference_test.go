@@ -27,12 +27,10 @@ func options() dsttest.Options {
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
 		Points:            map[string]dsttest.Point{}, // fault-point overrides by name prefix
 		Features:          map[string]bool{},          // pin workload features; "*" for all
-		Explore:           0,                          // guided runs instead of a sweep
+		Explore:           dsttest.ExploreOptions{},   // Runs: guided runs instead of a sweep; By, and tuning: see Finding rare bugs
 		Corpus:            "",                         // saved failing paths; default testdata/dst
 		Start:             time.Time{},                // pin the clocks' start; default drawn per seed
 		Network:           nil,                        // the run's network; default DefaultNetwork
-		// ExploreFresh, ExploreBudget, ExploreRootBudget, ExploreStrike,
-		// ExploreBatch, ExploreBy: see Finding rare bugs
 	}
 	// #endregion options
 }

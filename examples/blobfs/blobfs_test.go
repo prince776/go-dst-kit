@@ -181,9 +181,9 @@ func TestMarksSteer(t *testing.T) {
 	var rounds []round
 	for k := range uint64(4) {
 		o.FirstSeed = 1 + 1000*k
-		o.Seeds, o.Explore = 400, 0
+		o.Seeds, o.Explore.Runs = 400, 0
 		r := round{first: o.FirstSeed, sweep: dsttest.Sweep(t, o, bug)}
-		o.Explore, o.ExploreBy = 400, "markers"
+		o.Explore.Runs, o.Explore.By = 400, []string{"markers"}
 		r.guided = dsttest.Explore(t, o, bug)
 		k := o
 		k.KeepGoing = true

@@ -94,17 +94,21 @@ guided-only find were not.
 
 Each default was kept after measuring alternatives on several systems:
 
-| Option | Default | Meaning |
-|---|---|---|
-| `Explore` | `Seeds` | how many guided runs |
-| `ExploreBy` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
-| `ExploreFresh` | 0.5 | share of runs that are fresh seeds |
-| `ExploreStrike` | 0.5 | share of forks that inject a fault |
-| `ExploreRootBudget` | 8 | barren forks of one root seed before it's dropped |
-| `ExploreBudget` | max(8, Explore/10) | forks from one feature |
-| `ExploreBatch` | 32 | runs per generation |
+They are `Options.Explore`, an `ExploreOptions`. `Runs` and `By` are
+stable; the rest is the strategy's tuning, experimental: it may change
+in any release.
 
-`ExploreBy: "markers,states,progress"` skips interleaving pairs, which
-cost a stack walk per scheduling step.
+| Field | Default | Meaning |
+|---|---|---|
+| `Runs` | `Seeds` | how many guided runs |
+| `By` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
+| `Fresh` | 0.5 | share of runs that are fresh seeds |
+| `Strike` | 0.5 | share of forks that inject a fault |
+| `RootBudget` | 8 | barren forks of one root seed before it's dropped |
+| `Budget` | max(8, Runs/10) | forks from one feature |
+| `Batch` | 32 | runs per generation |
+
+`By: []string{"markers", "states", "progress"}` skips interleaving pairs,
+which cost a stack walk per scheduling step.
 
 Next: [Running in CI](/guides/ci).

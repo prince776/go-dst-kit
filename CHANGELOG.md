@@ -82,6 +82,7 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 
 ### Behaviour that changed under the same name

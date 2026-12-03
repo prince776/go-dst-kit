@@ -72,7 +72,8 @@
 //     Run's alone too: Run replays that path, a Sweep, Explore or Plants
 //     runs its own seeds and says so (dsttest.RunPath replays a path one
 //     of them reported). -dst.explore and -dst.explore.by still reach
-//     Run, Explore and Plants (a Sweep is never guided).
+//     Run, Explore and Plants; a Sweep is never guided, and says so in
+//     the test's log when Options.Explore.Runs or -dst.explore is set.
 //   - [host-and-process] A host's processes (Harness.Process) share its
 //     clock, disks and address and fail apart: a kill ends one process,
 //     whose disks release its locks and handles (keeping the page cache,
@@ -400,7 +401,7 @@
 //     re-finding a bug decided before their fork point.
 //   - [explore-spreads] Exploration mixes fresh seeds (half by default)
 //     with forks, and doesn't dig into one root seed for long: forks of a
-//     root that find nothing new are capped (ExploreRootBudget), and a
+//     root that find nothing new are capped (Explore.RootBudget), and a
 //     feature's carriers come from distinct roots.
 //   - [gray-explores] With the gray faults (faults.Gray()), across seeds:
 //     slow links, lossy links losing segments, connections reset at a

@@ -89,7 +89,7 @@ func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dstt
 			o.Seeds = 3000
 			rep = dsttest.Sweep(t, o, setup)
 		} else {
-			o.Explore, o.ExploreBy = 3000, by
+			o.Explore.Runs, o.Explore.By = 3000, strings.Split(by, ",")
 			rep = dsttest.Explore(t, o, setup)
 		}
 		if len(rep.Failed) == 0 {
@@ -151,11 +151,11 @@ func TestExploreFindsWhatASweepMisses(t *testing.T) {
 // if they don't, or if a failing path doesn't replay.
 func TestExploreByPairsNeedsNoMarkers(t *testing.T) {
 	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing = 1000, 1000, true
+	o.Seeds, o.Explore.Runs, o.KeepGoing = 1000, 1000, true
 	sw := dsttest.Sweep(t, o, twoRareUnmarked)
-	o.ExploreBy = "markers"
+	o.Explore.By = []string{"markers"}
 	byMarkers := dsttest.Explore(t, o, twoRareUnmarked)
-	o.ExploreBy = "pairs"
+	o.Explore.By = []string{"pairs"}
 	byPairs := dsttest.Explore(t, o, twoRareUnmarked)
 	t.Logf("failing runs: by pairs %d, by markers %d, sweep %d", len(byPairs.Failed), len(byMarkers.Failed), len(sw.Failed))
 	if n := len(byPairs.Failed); n < 3 || n < 3*len(sw.Failed) || n < 3*len(byMarkers.Failed) {
@@ -267,7 +267,7 @@ func decoys() func(h *dsttest.Harness) {
 
 // Verifies: [explore-spreads]
 // Exploration doesn't dig into one root seed for long: forks of a root
-// that find nothing new are capped (ExploreRootBudget), so dead-end roots
+// that find nothing new are capped (Explore.RootBudget), so dead-end roots
 // rich in rare states don't soak up the forks, and the bug behind the
 // rare state A is found several times more often than without the cap
 // (2000 runs: expected about 15 failing runs against 2). Fails if a dead-end root is
@@ -275,9 +275,9 @@ func decoys() func(h *dsttest.Harness) {
 // failing path doesn't replay.
 func TestExploreSpreadsOverRoots(t *testing.T) {
 	o := exploreOpts
-	o.Explore, o.KeepGoing, o.ExploreBy = 2000, true, "states"
+	o.Explore.Runs, o.KeepGoing, o.Explore.By = 2000, true, []string{"states"}
 	explore := func(rootBudget int) (rep dsttest.Report, most int, noted error) {
-		o.ExploreRootBudget = rootBudget
+		o.Explore.RootBudget = rootBudget
 		rep = dsttest.Explore(t, o, decoys())
 		perRoot, runs := map[uint64]int{}, 0
 		for _, r := range rep.Results {
@@ -365,7 +365,7 @@ func TestExploreByProgress(t *testing.T) {
 	}
 	for _, root := range roots {
 		o := exploreOpts
-		o.Seeds, o.Explore, o.KeepGoing, o.FirstSeed = 600, 600, true, root
+		o.Seeds, o.Explore.Runs, o.KeepGoing, o.FirstSeed = 600, 600, true, root
 		sw := dsttest.Sweep(t, o, gates)
 		if top := sw.Progress["level"]; top < 3 || top > 6 {
 			t.Errorf("root %d: the sweep's highest level is %d, want 3 to 6", root, top)
@@ -378,7 +378,7 @@ func TestExploreByProgress(t *testing.T) {
 		}
 		n["sweep"] += len(sw.Failed)
 		for _, by := range []string{"states", "progress", "states,progress"} {
-			o.ExploreBy = by
+			o.Explore.By = strings.Split(by, ",")
 			rep := dsttest.Explore(t, o, gates)
 			n[by] += len(rep.Failed)
 			if by == "progress" && first.Err == nil && len(rep.Failed) > 0 {
@@ -446,7 +446,7 @@ func shallowAndDeep(h *dsttest.Harness) {
 // found.
 func TestExploreClosesKnownFailures(t *testing.T) {
 	o := exploreOpts
-	o.Explore, o.KeepGoing, o.ExploreBy = 1000, true, "markers"
+	o.Explore.Runs, o.KeepGoing, o.Explore.By = 1000, true, []string{"markers"}
 	rep := dsttest.Explore(t, o, shallowAndDeep)
 	shallowForks, deep := 0, 0
 	for _, r := range rep.Failed {
@@ -498,14 +498,14 @@ func crashInA(h *dsttest.Harness) {
 // doesn't replay, or if a path's text loses the strike.
 func TestExploreForkStrike(t *testing.T) {
 	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
-	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 600, 600, true, "markers"
+	o.Seeds, o.Explore.Runs, o.KeepGoing, o.Explore.By = 600, 600, true, []string{"markers"}
 	if testing.Short() { // strikes 33 failing runs in 600, without 0, the sweep 0
-		o.Seeds, o.Explore = 200, 200
+		o.Seeds, o.Explore.Runs = 200, 200
 	}
 	sw := dsttest.Sweep(t, o, crashInA)
-	o.ExploreStrike = -1
+	o.Explore.Strike = -1
 	noStrike := dsttest.Explore(t, o, crashInA)
-	o.ExploreStrike = 0
+	o.Explore.Strike = 0
 	strikes := dsttest.Explore(t, o, crashInA)
 	t.Logf("failing runs: with strikes %d, without %d, sweep %d", len(strikes.Failed), len(noStrike.Failed), len(sw.Failed))
 	if n := len(strikes.Failed); n < 5 || n < 3*len(noStrike.Failed) || n < 3*len(sw.Failed) {
@@ -550,7 +550,7 @@ func lateDoomed(h *dsttest.Harness) {
 // alone, 2). Fails if it finds it fewer than 12 times.
 func TestExploreKeepsEarliestCarriers(t *testing.T) {
 	o := exploreOpts
-	o.Explore, o.KeepGoing, o.ExploreBy = 1500, true, "markers"
+	o.Explore.Runs, o.KeepGoing, o.Explore.By = 1500, true, []string{"markers"}
 	rep := dsttest.Explore(t, o, lateDoomed)
 	t.Logf("failing runs %d", len(rep.Failed))
 	if len(rep.Failed) < 12 {
@@ -565,7 +565,7 @@ func TestExploreKeepsEarliestCarriers(t *testing.T) {
 func TestExploreDeterministic(t *testing.T) {
 	all := func(par int) ([]string, int) {
 		o := exploreOpts
-		o.Explore, o.Parallel, o.KeepGoing = 200, par, true
+		o.Explore.Runs, o.Parallel, o.KeepGoing = 200, par, true
 		var out []string
 		stepForks := 0
 		for _, r := range dsttest.Explore(t, o, twoRareUnmarked).Results {
@@ -588,8 +588,8 @@ func TestExploreDeterministic(t *testing.T) {
 	}
 	run := func(par int) []string {
 		o := exploreOpts
-		o.Explore, o.Parallel, o.KeepGoing, o.ExploreBy = 200, par, true, "markers"
-		o.ExploreRootBudget = 1 << 30 // feature budgets alone (TestExploreSpreadsOverRoots has root budgets)
+		o.Explore.Runs, o.Parallel, o.KeepGoing, o.Explore.By = 200, par, true, []string{"markers"}
+		o.Explore.RootBudget = 1 << 30 // feature budgets alone (TestExploreSpreadsOverRoots has root budgets)
 		var out []string
 		for _, r := range dsttest.Explore(t, o, twoRare).Results {
 			out = append(out, r.Path.String())
@@ -606,7 +606,7 @@ func TestExploreDeterministic(t *testing.T) {
 			forked++
 		}
 	}
-	// Two markers, each forked at most ExploreBudget (20) times.
+	// Two markers, each forked at most Explore.Budget (20) times.
 	if forked != 40 {
 		t.Errorf("%d of %d runs were forks, want 40 (two markers' budgets)", forked, len(a))
 	}
@@ -892,7 +892,7 @@ func TestMachineWaiting(t *testing.T) {
 // and progress never forks for an order or a level.
 func TestViaReadable(t *testing.T) {
 	o := exploreOpts
-	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 200, 200, true, "order,progress"
+	o.Seeds, o.Explore.Runs, o.KeepGoing, o.Explore.By = 200, 200, true, []string{"order", "progress"}
 	rep := dsttest.Explore(t, o, func(h *dsttest.Harness) {
 		gates(h)
 		h.Go(func(w *dst.World) {

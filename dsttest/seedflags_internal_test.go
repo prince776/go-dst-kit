@@ -42,7 +42,7 @@ func TestSeedFlagsHelper(t *testing.T) {
 	}
 	fmt.Printf("SWEEP %s\n", seedsOf(Sweep(t, seedFlagsOpts, everySeedFails)))
 	o := seedFlagsOpts
-	o.Explore = 10
+	o.Explore.Runs = 10
 	fmt.Printf("EXPLORE %s\n", seedsOf(Explore(t, o, everySeedFails)))
 	tb := &fakeTB{TB: t} // Run fails for the failing seeds (a replay fails t itself)
 	fmt.Printf("RUN %s\n", seedsOf(Run(tb, seedFlagsOpts, everySeedFails)))
@@ -54,7 +54,8 @@ func TestSeedFlagsHelper(t *testing.T) {
 // own seeds from 5 (stopping at its first failures), or either doesn't
 // say once that it kept its own; or, with no flag, Run doesn't run its
 // own options or a Sweep says anything; or with -dst.seed=7, Sweep doesn't
-// run its own seeds, saying so, or Run doesn't replay seed 7.
+// run its own seeds, saying so, or Run doesn't replay seed 7; or with
+// -dst.explore=5, Sweep doesn't say it doesn't explore.
 func TestSeedFlagsShapeRun(t *testing.T) {
 	run := func(args ...string) string {
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestSeedFlagsHelper$", "-test.v", "-dst.bundle=off"}, args...)...)
@@ -90,6 +91,17 @@ func TestSeedFlagsShapeRun(t *testing.T) {
 	}
 	if strings.Contains(out, "kept its own") || strings.Contains(out, "ran its own") {
 		t.Errorf("with no flag set, a sweep said it kept its own seeds:\n%s", out)
+	}
+
+	if strings.Contains(out, "doesn't explore") {
+		t.Errorf("with no flag set, a Sweep said it doesn't explore:\n%s", out)
+	}
+	out = run("-dst.explore=5")
+	if !strings.Contains(out, "this Sweep sweeps its 10 seeds and doesn't explore") {
+		t.Errorf("with -dst.explore=5, Sweep didn't say it doesn't explore:\n%s", out)
+	}
+	if got := line(out, "SWEEP"); !strings.HasPrefix(got, "5-") {
+		t.Errorf("with -dst.explore=5, Sweep ran %s, want its own seeds from 5", got)
 	}
 
 	out = run("-dst.seed=7")

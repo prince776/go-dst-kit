@@ -64,12 +64,12 @@ guidance works.
   On raft it found nothing the generic signals didn't, so weigh it
   against its cost: it needs knowing the bug.
 
-Steer by `ExploreBy: "markers,states,progress"` (the default adds
+Steer by `Explore.By: []string{"markers", "states", "progress"}` (the default adds
 "order" and "pairs", which cost a stack walk per scheduling point).
 
 ## Strikes
 
-Half of all forks (`ExploreStrike`, default 0.5) *strike*: just after the
+Half of all forks (`Explore.Strike`, default 0.5) *strike*: just after the
 fork, the runner injects one fault of a class the seed has on (a crash, a
 partition, a pause, a server lost for good). For the hard bugs measured,
 the moment a run became doomed was a fault at the right time: a crash
@@ -113,9 +113,9 @@ that need no fault were starved.
 
 ## Defaults
 
-`ExploreFresh` 0.5 (the share of runs that are fresh seeds), `ExploreStrike`
-0.5, `ExploreRootBudget` 8 (forks of one root seed that find nothing new
-before it's dropped) and `ExploreBatch` 32 were each re-measured against
+`Explore.Fresh` 0.5 (the share of runs that are fresh seeds), `Explore.Strike`
+0.5, `Explore.RootBudget` 8 (forks of one root seed that find nothing new
+before it's dropped) and `Explore.Batch` 32 were each re-measured against
 alternatives on raft and rosedb and kept: 0.75 fresh helped the bugs fresh
 seeds find and cost the ones only forks found; root budgets 12 and 16 lost
 to 8 across five toys.

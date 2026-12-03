@@ -22,7 +22,7 @@ fault mix and workload features.
 A run's **features** are what it reached; forks resume at each one's
 anchor:
 
-| Feature (`ExploreBy`) | What it is | Forks resume |
+| Feature (`Explore.By`) | What it is | Forks resume |
 |---|---|---|
 | `markers` | a `Sometimes` marker reached | after its first hit (stable as code changes) |
 | `order` | two markers first reached in order, a then b | after b's first hit |
@@ -35,26 +35,26 @@ replaced, so forks get the most run after the anchor.
 
 ## Generations
 
-Runs go in **generations** of 32 (`ExploreBatch`), each chosen only from
+Runs go in **generations** of 32 (`Explore.Batch`), each chosen only from
 earlier generations' results, so the same first seed and budget give the
 same runs on any machine and parallelism.
 
 ## Choosing each run
 
-1. With probability `ExploreFresh` (0.5), a **fresh seed**, which finds
+1. With probability `Explore.Fresh` (0.5), a **fresh seed**, which finds
    bugs needing no rare state and supplies new roots.
 2. Otherwise a fork. Draw a feature **class** by weight, among classes
    with an open feature: progress 4, states 2, markers, order and pairs 1.
 3. Within it, draw a **feature** with weight 1/(runs that had it), so
    rarer is likelier (AFLFast's power schedule). A feature forked
-   `ExploreBudget` times is closed.
+   `Explore.Budget` times is closed.
 4. Fork one of its earliest carriers, from distinct root seeds, except
    for progress levels, where one lineage climbing level by level is the
    point.
 
 ## Strikes
 
-Half the forks (`ExploreStrike`, 0.5) **strike**: they inject one fault,
+Half the forks (`Explore.Strike`, 0.5) **strike**: they inject one fault,
 of a class the seed has on, within 10ms of the fork point. The nemesis
 wakes when the fork applies, so the parent's prefix stays exact.
 
@@ -66,7 +66,7 @@ root's schedule lands there by luck; a strike, on purpose.
 
 Budgets stop forks sinking into one promising root:
 
-- A root is forked at most `ExploreRootBudget` (8) times **without
+- A root is forked at most `Explore.RootBudget` (8) times **without
   result**. A fork that reaches something new refunds its use; climbing
   a progress level, which may take several barren forks, renews it all.
 - A run that **fails like an earlier one** (same normalized failure

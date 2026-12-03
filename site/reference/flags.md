@@ -14,8 +14,8 @@ registered flags disagree.
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
 | `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
-| `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
-| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
+| `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
+| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
 `-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
 the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they

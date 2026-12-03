@@ -25,7 +25,7 @@ var (
 // sometimes-assertions as checkpoints the same way; AFL keeps inputs that
 // reach new coverage).
 //
-// What counts as rare is a feature of a run, by ExploreBy:
+// What counts as rare is a feature of a run, by Explore.By:
 //   - "markers": a Sometimes marker reached. Forks go just after its first
 //     hit (a marker anchor: stable as code changes).
 //   - "order": two markers first reached one after the other, a then b.
@@ -41,30 +41,30 @@ var (
 //     ordering of the program's goroutines. Forks go just after the step
 //     it first ran (a step anchor).
 //
-// Runs go in generations of ExploreBatch: each generation's paths are
+// Runs go in generations of Explore.Batch: each generation's paths are
 // chosen from the results of the earlier ones only, so an exploration
 // replays from its options alone, whatever the parallelism, and every run
 // in it is a path that replays on its own. A run is a fresh seed with
-// probability ExploreFresh; otherwise a class of feature is drawn, progress
+// probability Explore.Fresh; otherwise a class of feature is drawn, progress
 // first (weight 4), then states (2), then markers, order and pairs (1),
 // among the classes with a feature open (moonpool's priority: progress over
 // state novelty over coverage), and within it a feature with weight
 // 1/(runs that had it), AFLFast's power schedule, among features forked
-// from fewer than ExploreBudget times, and the run forks one of the first
+// from fewer than Explore.Budget times, and the run forks one of the first
 // few runs that had it after their own last fork, from distinct root
 // seeds (except for progress levels, where a lineage climbing level by
 // level is the point). Fault-point firings are coverage only. Forks keep
-// the root seed's fault mix and features; a share of them (ExploreStrike)
+// the root seed's fault mix and features; a share of them (Explore.Strike)
 // strike, injecting a fault just after the fork (Fork.Strike: Legolas's
 // faults aimed at states), so exploration doesn't dig into
-// one root for long: a root is forked at most ExploreRootBudget times
+// one root for long: a root is forked at most Explore.RootBudget times
 // without result. A fork that reached something no earlier run had
 // refunds its use, and one that climbed a progress level renews the
 // root's budget (a climb may cost several barren forks per level). A run
 // that fails the way an earlier one did (dsttest.Signature) closes its
 // root: its forks would keep re-finding the same bug.
 //
-// It runs opts.Explore runs (default opts.Seeds) and reports as Sweep
+// It runs opts.Explore.Runs runs (default opts.Seeds) and reports as Sweep
 // does, Results in run order. Like Sweep it runs opts as written but for
 // -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
 func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
@@ -81,12 +81,12 @@ func (r *runner) explore() Report {
 	}
 	opts := r.opts
 	start := time.Now()
-	n := opts.Explore
+	n := opts.Explore.Runs
 	if n <= 0 {
 		n = opts.Seeds
 	}
 	by := map[string]bool{}
-	for _, k := range strings.Split(opts.ExploreBy, ",") {
+	for _, k := range opts.Explore.By {
 		by[strings.TrimSpace(k)] = true
 	}
 	opts.recordPairs = by["pairs"]
@@ -98,7 +98,7 @@ func (r *runner) explore() Report {
 	}
 	rootUses := map[uint64]int{}  // forks of each root seed that found nothing new
 	failSigs := map[string]bool{} // the failures (by Signature) runs have had
-	rootOpen := func(c carrier) bool { return rootUses[c.path.Seed] < opts.ExploreRootBudget }
+	rootOpen := func(c carrier) bool { return rootUses[c.path.Seed] < opts.Explore.RootBudget }
 	type feature struct {
 		reached int       // runs that had it
 		uses    int       // runs forked from it
@@ -108,17 +108,17 @@ func (r *runner) explore() Report {
 	nextSeed := opts.FirstSeed
 	fresh := func() Path { p := Path{Seed: nextSeed}; nextSeed++; return p }
 	open := func(f *feature) bool {
-		return f.uses < opts.ExploreBudget && slices.ContainsFunc(f.from, rootOpen)
+		return f.uses < opts.Explore.Budget && slices.ContainsFunc(f.from, rootOpen)
 	}
 
 	var results []Result
 	var divs []*Divergence
 	for gen := 0; len(results) < n; gen++ {
-		batch := make([]Path, min(opts.ExploreBatch, n-len(results)))
+		batch := make([]Path, min(opts.Explore.Batch, n-len(results)))
 		via := make([]string, len(batch)) // the feature each fork was drawn for
 		names := slices.Sorted(mapsKeys(feats))
 		for i := range batch {
-			if gen == 0 || rng.Float64() < opts.ExploreFresh {
+			if gen == 0 || rng.Float64() < opts.Explore.Fresh {
 				batch[i] = fresh()
 				continue
 			}
@@ -164,7 +164,7 @@ func (r *runner) explore() Report {
 					rootUses[c.path.Seed]++ // refunded if it finds something new
 					fk := c.fork
 					fk.Seed = rng.Uint64()>>1 + 1
-					fk.Strike = rng.Float64() < opts.ExploreStrike
+					fk.Strike = rng.Float64() < opts.Explore.Strike
 					batch[i] = c.path.Then(fk)
 					via[i] = name
 					break
@@ -240,7 +240,7 @@ func (r *runner) explore() Report {
 			if r.Err != nil {
 				sig := Signature(r.Err)
 				if failSigs[sig] {
-					rootUses[r.Path.Seed] = opts.ExploreRootBudget
+					rootUses[r.Path.Seed] = opts.Explore.RootBudget
 					continue
 				}
 				failSigs[sig] = true

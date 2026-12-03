@@ -3285,18 +3285,22 @@ guided-only find were not.
 
 Each default was kept after measuring alternatives on several systems:
 
-| Option | Default | Meaning |
-|---|---|---|
-| `Explore` | `Seeds` | how many guided runs |
-| `ExploreBy` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
-| `ExploreFresh` | 0.5 | share of runs that are fresh seeds |
-| `ExploreStrike` | 0.5 | share of forks that inject a fault |
-| `ExploreRootBudget` | 8 | barren forks of one root seed before it's dropped |
-| `ExploreBudget` | max(8, Explore/10) | forks from one feature |
-| `ExploreBatch` | 32 | runs per generation |
+They are `Options.Explore`, an `ExploreOptions`. `Runs` and `By` are
+stable; the rest is the strategy's tuning, experimental: it may change
+in any release.
 
-`ExploreBy: "markers,states,progress"` skips interleaving pairs, which
-cost a stack walk per scheduling step.
+| Field | Default | Meaning |
+|---|---|---|
+| `Runs` | `Seeds` | how many guided runs |
+| `By` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
+| `Fresh` | 0.5 | share of runs that are fresh seeds |
+| `Strike` | 0.5 | share of forks that inject a fault |
+| `RootBudget` | 8 | barren forks of one root seed before it's dropped |
+| `Budget` | max(8, Runs/10) | forks from one feature |
+| `Batch` | 32 | runs per generation |
+
+`By: []string{"markers", "states", "progress"}` skips interleaving pairs,
+which cost a stack walk per scheduling step.
 
 Next: [Running in CI](guides/ci.md).
 
@@ -4144,7 +4148,7 @@ fault mix and workload features.
 A run's **features** are what it reached; forks resume at each one's
 anchor:
 
-| Feature (`ExploreBy`) | What it is | Forks resume |
+| Feature (`Explore.By`) | What it is | Forks resume |
 |---|---|---|
 | `markers` | a `Sometimes` marker reached | after its first hit (stable as code changes) |
 | `order` | two markers first reached in order, a then b | after b's first hit |
@@ -4157,26 +4161,26 @@ replaced, so forks get the most run after the anchor.
 
 ## Generations
 
-Runs go in **generations** of 32 (`ExploreBatch`), each chosen only from
+Runs go in **generations** of 32 (`Explore.Batch`), each chosen only from
 earlier generations' results, so the same first seed and budget give the
 same runs on any machine and parallelism.
 
 ## Choosing each run
 
-1. With probability `ExploreFresh` (0.5), a **fresh seed**, which finds
+1. With probability `Explore.Fresh` (0.5), a **fresh seed**, which finds
    bugs needing no rare state and supplies new roots.
 2. Otherwise a fork. Draw a feature **class** by weight, among classes
    with an open feature: progress 4, states 2, markers, order and pairs 1.
 3. Within it, draw a **feature** with weight 1/(runs that had it), so
    rarer is likelier (AFLFast's power schedule). A feature forked
-   `ExploreBudget` times is closed.
+   `Explore.Budget` times is closed.
 4. Fork one of its earliest carriers, from distinct root seeds, except
    for progress levels, where one lineage climbing level by level is the
    point.
 
 ## Strikes
 
-Half the forks (`ExploreStrike`, 0.5) **strike**: they inject one fault,
+Half the forks (`Explore.Strike`, 0.5) **strike**: they inject one fault,
 of a class the seed has on, within 10ms of the fork point. The nemesis
 wakes when the fork applies, so the parent's prefix stays exact.
 
@@ -4188,7 +4192,7 @@ root's schedule lands there by luck; a strike, on purpose.
 
 Budgets stop forks sinking into one promising root:
 
-- A root is forked at most `ExploreRootBudget` (8) times **without
+- A root is forked at most `Explore.RootBudget` (8) times **without
   result**. A fork that reaches something new refunds its use; climbing
   a progress level, which may take several barren forks, renews it all.
 - A run that **fails like an earlier one** (same normalized failure
@@ -5075,8 +5079,8 @@ registered flags disagree.
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
 | `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
-| `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
-| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
+| `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
+| `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
 `-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
 the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they
@@ -5160,12 +5164,10 @@ Flags removed or renamed since v0.2.0 are in the [changelog](reference/changelog
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
 		Points:            map[string]dsttest.Point{}, // fault-point overrides by name prefix
 		Features:          map[string]bool{},          // pin workload features; "*" for all
-		Explore:           0,                          // guided runs instead of a sweep
+		Explore:           dsttest.ExploreOptions{},   // Runs: guided runs instead of a sweep; By, and tuning: see Finding rare bugs
 		Corpus:            "",                         // saved failing paths; default testdata/dst
 		Start:             time.Time{},                // pin the clocks' start; default drawn per seed
 		Network:           nil,                        // the run's network; default DefaultNetwork
-		// ExploreFresh, ExploreBudget, ExploreRootBudget, ExploreStrike,
-		// ExploreBatch, ExploreBy: see Finding rare bugs
 	}
 ```
 Guided exploration's [options](guides/guided-exploration.md#the-knobs)
@@ -5380,6 +5382,7 @@ From v1.0.0, each package promises this:
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
+| `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `experimental/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
@@ -5651,6 +5654,7 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 
 ### Behaviour that changed under the same name
@@ -7801,7 +7805,8 @@ Verified:
     -dst.v, -dst.breakat) are Run's alone too: Run replays that path, a Sweep,
     Explore or Plants runs its own seeds and says so (dsttest.RunPath replays
     a path one of them reported). -dst.explore and -dst.explore.by still reach
-    Run, Explore and Plants (a Sweep is never guided).
+    Run, Explore and Plants; a Sweep is never guided, and says so in the test's
+    log when Options.Explore.Runs or -dst.explore is set.
   - [host-and-process] A host's processes (Harness.Process) share its clock,
     disks and address and fail apart: a kill ends one process, whose disks
     release its locks and handles (keeping the page cache, what it wrote
@@ -8103,7 +8108,7 @@ Verified:
     before their fork point.
   - [explore-spreads] Exploration mixes fresh seeds (half by default) with
     forks, and doesn't dig into one root seed for long: forks of a root that
-    find nothing new are capped (ExploreRootBudget), and a feature's carriers
+    find nothing new are capped (Explore.RootBudget), and a feature's carriers
     come from distinct roots.
   - [gray-explores] With the gray faults (faults.Gray()), across seeds:
     slow links, lossy links losing segments, connections reset at a heal,
@@ -8271,8 +8276,8 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant)
     a panic) is reported, as is a plant whose switch the sweep never reached,
     and a plant naming a check the setup doesn't register.
 
-    With Options.Explore (or -dst.explore) each sweep is a guided exploration
-    instead, as in Run ([plants-explore]).
+    With Options.Explore.Runs (or -dst.explore) each sweep is a guided
+    exploration instead, as in Run ([plants-explore]).
 
     It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing shape
     Run alone ([seed-flags-shape-run]); a plant's sweep must fail, so more seeds
@@ -8407,6 +8412,35 @@ type EscapeError struct {
     session of a dead process. Stack is where.
 
 func (e *EscapeError) Error() string
+
+type ExploreOptions struct {
+	// Runs is how many guided runs to make: positive makes Run and Plants
+	// explore instead of sweeping Seeds (-dst.explore sets it); Explore
+	// runs Seeds when it is 0.
+	Runs int
+	// By is what guided runs steer by: "markers" (Sometimes), "order"
+	// (pairs of markers in the order runs first reached them), "pairs"
+	// (interleaving pairs: the code sites where one goroutine handed off
+	// and the next resumed), "states" (abstract states: Harness.State) and
+	// "progress" (high-water marks: Harness.Progress). Default all five
+	// (-dst.exploreby).
+	By []string
+	// Fresh is the share of guided runs that are fresh seeds (default
+	// 0.5). Experimental.
+	Fresh float64
+	// Strike is the share of forks that strike (Fork.Strike: a fault
+	// injected just after the fork); default 0.5, negative for none.
+	// Experimental.
+	Strike float64
+	// Budget caps the runs forked from one feature (default max(8,
+	// runs/10)); RootBudget caps the forks of one root seed that find
+	// nothing new (default 8); Batch is the generation size (default 32;
+	// fixed, so an exploration replays on any machine). Experimental.
+	Budget, RootBudget, Batch int
+}
+    ExploreOptions configure guided exploration (Explore; Run and Plants with
+    Runs positive). Runs and By are stable; the rest is the strategy's tuning,
+    experimental: it may change in any release.
 
 type FaultEvent struct {
 	N     int
@@ -8606,7 +8640,7 @@ func (h *Harness) Progress(name string, fn func() int64)
     which its high-water mark first reached each level (Result.firstProgress;
     levels are the value itself up to 8, then four per doubling), a sweep
     reports the highest value each quantity reached (Report.Progress), and
-    exploration ("progress" in ExploreBy) forks just after a run sets a level,
+    exploration ("progress" in Explore.By) forks just after a run sets a level,
     preferring progress to state novelty and both to markers and interleavings
     (see Explore). Choose quantities a bug is more likely after: a high-water
     mark that doesn't make failure likelier steers exploration away from it.
@@ -8657,7 +8691,7 @@ func (h *Harness) State(fn func() uint64)
     reached each state (Result.firstStates), a sweep reports how many distinct
     states its runs reached (Report.States: a measure of how much of the state
     space it covers), and exploration steers toward rarely reached states
-    ("states" in ExploreBy), forking just after the step a run first reached
+    ("states" in Explore.By), forking just after the step a run first reached
     one. Choose a state small enough to recur and fine enough to tell situations
     apart: a hash of every byte never recurs, a single bit tells nothing.
     A nil fn is none.
@@ -8961,29 +8995,10 @@ type Options struct {
 	// every seed; the others are drawn per seed. The key "*" pins every
 	// feature not named: a sweep of the fixed, original workload.
 	Features map[string]bool
-	// Explore, if positive, makes Run explore with this many guided runs
-	// instead of sweeping Seeds (see Explore; -dst.explore).
-	Explore int
-	// ExploreFresh is the share of guided runs that are fresh seeds
-	// (default 0.5); ExploreBudget caps the runs forked from one feature
-	// (default max(8, Explore/10)); ExploreRootBudget caps the forks of
-	// one root seed that find nothing new (default 8); ExploreBatch is the
-	// generation size
-	// (default 32; fixed, so an exploration replays on any machine).
-	ExploreFresh      float64
-	ExploreBudget     int
-	ExploreRootBudget int
-	// ExploreStrike is the share of forks that strike (Fork.Strike: a
-	// fault injected just after the fork); default 0.5, negative for none.
-	ExploreStrike float64
-	ExploreBatch  int
-	// ExploreBy is what guided runs steer by, a comma-separated set of
-	// "markers" (Sometimes), "order" (pairs of markers in the order runs
-	// first reached them), "pairs" (interleaving pairs: see
-	// Result.firstPairs), "states" (abstract states: Harness.State) and
-	// "progress" (high-water marks: Harness.Progress). Default all five
-	// (-dst.explore.by).
-	ExploreBy string
+	// Explore configures guided exploration: Run explores instead of
+	// sweeping when Explore.Runs is positive (or -dst.explore is set), as
+	// do Explore and Plants (see ExploreOptions).
+	Explore ExploreOptions
 
 	// Corpus is the directory of saved failing paths, replayed by Run
 	// before it sweeps (default testdata/dst, one directory per test).
@@ -9193,7 +9208,7 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
     many times tries that directly (Antithesis treats sometimes-assertions as
     checkpoints the same way; AFL keeps inputs that reach new coverage).
 
-    What counts as rare is a feature of a run, by ExploreBy:
+    What counts as rare is a feature of a run, by Explore.By:
       - "markers": a Sometimes marker reached. Forks go just after its first hit
         (a marker anchor: stable as code changes).
       - "order": two markers first reached one after the other, a then b.
@@ -9209,30 +9224,30 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
         the program's goroutines. Forks go just after the step it first ran (a
         step anchor).
 
-    Runs go in generations of ExploreBatch: each generation's paths are
+    Runs go in generations of Explore.Batch: each generation's paths are
     chosen from the results of the earlier ones only, so an exploration
     replays from its options alone, whatever the parallelism, and every
     run in it is a path that replays on its own. A run is a fresh seed with
-    probability ExploreFresh; otherwise a class of feature is drawn, progress
+    probability Explore.Fresh; otherwise a class of feature is drawn, progress
     first (weight 4), then states (2), then markers, order and pairs (1),
     among the classes with a feature open (moonpool's priority: progress over
     state novelty over coverage), and within it a feature with weight 1/(runs
     that had it), AFLFast's power schedule, among features forked from fewer
-    than ExploreBudget times, and the run forks one of the first few runs that
-    had it after their own last fork, from distinct root seeds (except for
+    than Explore.Budget times, and the run forks one of the first few runs
+    that had it after their own last fork, from distinct root seeds (except for
     progress levels, where a lineage climbing level by level is the point).
     Fault-point firings are coverage only. Forks keep the root seed's fault
-    mix and features; a share of them (ExploreStrike) strike, injecting a
+    mix and features; a share of them (Explore.Strike) strike, injecting a
     fault just after the fork (Fork.Strike: Legolas's faults aimed at states),
-    so exploration doesn't dig into one root for long: a root is forked at
-    most ExploreRootBudget times without result. A fork that reached something
+    so exploration doesn't dig into one root for long: a root is forked at most
+    Explore.RootBudget times without result. A fork that reached something
     no earlier run had refunds its use, and one that climbed a progress level
     renews the root's budget (a climb may cost several barren forks per level).
     A run that fails the way an earlier one did (dsttest.Signature) closes its
     root: its forks would keep re-finding the same bug.
 
-    It runs opts.Explore runs (default opts.Seeds) and reports as Sweep does,
-    Results in run order. Like Sweep it runs opts as written but for
+    It runs opts.Explore.Runs runs (default opts.Seeds) and reports as Sweep
+    does, Results in run order. Like Sweep it runs opts as written but for
     -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
 
 func Run(t testing.TB, opts Options, setup func(h *Harness)) Report

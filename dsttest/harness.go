@@ -269,7 +269,7 @@ func (h *Harness) Settings() Settings { return h.settings }
 // which it first reached each state (Result.firstStates), a sweep reports
 // how many distinct states its runs reached (Report.States: a measure of
 // how much of the state space it covers), and exploration steers toward
-// rarely reached states ("states" in ExploreBy), forking just after the
+// rarely reached states ("states" in Explore.By), forking just after the
 // step a run first reached one. Choose a state small enough to recur and
 // fine enough to tell situations apart: a hash of every byte never
 // recurs, a single bit tells nothing. A nil fn is none.
@@ -290,7 +290,7 @@ func (h *Harness) State(fn func() uint64) {
 // step at which its high-water mark first reached each level
 // (Result.firstProgress; levels are the value itself up to 8, then four
 // per doubling), a sweep reports the highest value each quantity reached
-// (Report.Progress), and exploration ("progress" in ExploreBy) forks just
+// (Report.Progress), and exploration ("progress" in Explore.By) forks just
 // after a run sets a level, preferring progress to state novelty and both
 // to markers and interleavings (see Explore). Choose quantities a bug is
 // more likely after: a high-water mark that doesn't make failure likelier

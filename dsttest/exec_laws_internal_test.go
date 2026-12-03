@@ -529,7 +529,7 @@ func TestNoSeedInCoordinator(t *testing.T) {
 	rep := Run(ft, opts, notHere) // sweep, reruns, the bundle's rerun
 	ft2 := &fakeTB{TB: t}
 	saveFailures(ft2, t.Name(), opts, rep)
-	opts.Explore = 20
+	opts.Explore.Runs = 20
 	ex := Run(ft, opts, notHere) // the corpus saved above, then exploring
 	r := newRunner(t, opts, notHere)
 	res := r.Run([]Path{{Seed: 1}, {Seed: 2}}, variant{Off: []string{"link.cut"}})

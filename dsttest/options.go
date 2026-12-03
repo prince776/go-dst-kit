@@ -3,6 +3,8 @@ package dsttest
 import (
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +28,35 @@ type Point struct {
 	// its context. Unless set here, a point's are drawn per seed once one
 	// of its calls took a Step.
 	Stop, StopCrash float64
+}
+
+// ExploreOptions configure guided exploration (Explore; Run and Plants
+// with Runs positive). Runs and By are stable; the rest is the
+// strategy's tuning, experimental: it may change in any release.
+type ExploreOptions struct {
+	// Runs is how many guided runs to make: positive makes Run and Plants
+	// explore instead of sweeping Seeds (-dst.explore sets it); Explore
+	// runs Seeds when it is 0.
+	Runs int
+	// By is what guided runs steer by: "markers" (Sometimes), "order"
+	// (pairs of markers in the order runs first reached them), "pairs"
+	// (interleaving pairs: the code sites where one goroutine handed off
+	// and the next resumed), "states" (abstract states: Harness.State) and
+	// "progress" (high-water marks: Harness.Progress). Default all five
+	// (-dst.exploreby).
+	By []string
+	// Fresh is the share of guided runs that are fresh seeds (default
+	// 0.5). Experimental.
+	Fresh float64
+	// Strike is the share of forks that strike (Fork.Strike: a fault
+	// injected just after the fork); default 0.5, negative for none.
+	// Experimental.
+	Strike float64
+	// Budget caps the runs forked from one feature (default max(8,
+	// runs/10)); RootBudget caps the forks of one root seed that find
+	// nothing new (default 8); Batch is the generation size (default 32;
+	// fixed, so an exploration replays on any machine). Experimental.
+	Budget, RootBudget, Batch int
 }
 
 // Options configure a sweep.
@@ -81,29 +112,10 @@ type Options struct {
 	// every seed; the others are drawn per seed. The key "*" pins every
 	// feature not named: a sweep of the fixed, original workload.
 	Features map[string]bool
-	// Explore, if positive, makes Run explore with this many guided runs
-	// instead of sweeping Seeds (see Explore; -dst.explore).
-	Explore int
-	// ExploreFresh is the share of guided runs that are fresh seeds
-	// (default 0.5); ExploreBudget caps the runs forked from one feature
-	// (default max(8, Explore/10)); ExploreRootBudget caps the forks of
-	// one root seed that find nothing new (default 8); ExploreBatch is the
-	// generation size
-	// (default 32; fixed, so an exploration replays on any machine).
-	ExploreFresh      float64
-	ExploreBudget     int
-	ExploreRootBudget int
-	// ExploreStrike is the share of forks that strike (Fork.Strike: a
-	// fault injected just after the fork); default 0.5, negative for none.
-	ExploreStrike float64
-	ExploreBatch  int
-	// ExploreBy is what guided runs steer by, a comma-separated set of
-	// "markers" (Sometimes), "order" (pairs of markers in the order runs
-	// first reached them), "pairs" (interleaving pairs: see
-	// Result.firstPairs), "states" (abstract states: Harness.State) and
-	// "progress" (high-water marks: Harness.Progress). Default all five
-	// (-dst.explore.by).
-	ExploreBy string
+	// Explore configures guided exploration: Run explores instead of
+	// sweeping when Explore.Runs is positive (or -dst.explore is set), as
+	// do Explore and Plants (see ExploreOptions).
+	Explore ExploreOptions
 	// recordPairs makes runs record interleaving pairs (set by Explore).
 	recordPairs bool
 	// recordSteps makes runs record every step (Result.stepLog), to locate
@@ -176,28 +188,30 @@ func (o *Options) defaults() {
 		o.DeterminismChecks = 5
 	}
 	if *flagExplore > 0 {
-		o.Explore = *flagExplore
+		o.Explore.Runs = *flagExplore
 	}
-	if o.ExploreStrike == 0 {
-		o.ExploreStrike = 0.5
+	e := &o.Explore
+	if e.Strike == 0 {
+		e.Strike = 0.5
 	}
-	if o.ExploreRootBudget == 0 {
-		o.ExploreRootBudget = 8
+	if e.RootBudget == 0 {
+		e.RootBudget = 8
 	}
-	if o.ExploreFresh == 0 {
-		o.ExploreFresh = 0.5
+	if e.Fresh == 0 {
+		e.Fresh = 0.5
 	}
-	if o.ExploreBudget == 0 {
-		o.ExploreBudget = max(8, max(o.Explore, o.Seeds)/10)
+	if e.Budget == 0 {
+		e.Budget = max(8, max(e.Runs, o.Seeds)/10)
 	}
-	if o.ExploreBatch == 0 {
-		o.ExploreBatch = 32
+	if e.Batch == 0 {
+		e.Batch = 32
 	}
 	if *flagExploreBy != "" {
-		o.ExploreBy = *flagExploreBy
+		e.By = strings.Split(*flagExploreBy, ",")
 	}
-	if o.ExploreBy == "" {
-		o.ExploreBy = "markers,order,pairs,states,progress"
+	e.By = slices.DeleteFunc(slices.Clone(e.By), func(k string) bool { return k == "" })
+	if len(e.By) == 0 {
+		e.By = []string{"markers", "order", "pairs", "states", "progress"}
 	}
 	if o.Parallel == 0 {
 		o.Parallel = runtime.GOMAXPROCS(0)

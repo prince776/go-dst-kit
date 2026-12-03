@@ -48,7 +48,7 @@ type Plant struct {
 // switch the sweep never reached, and a plant naming a check the setup
 // doesn't register.
 //
-// With Options.Explore (or -dst.explore) each sweep is a guided
+// With Options.Explore.Runs (or -dst.explore) each sweep is a guided
 // exploration instead, as in Run ([plants-explore]).
 //
 // It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing
@@ -235,10 +235,10 @@ func firstLine(err error) string {
 	return s
 }
 
-// sweepOrExplore is Explore with Options.Explore or -dst.explore, else
+// sweepOrExplore is Explore with Options.Explore.Runs or -dst.explore, else
 // Sweep, as Run decides.
 func (r *runner) sweepOrExplore() Report {
-	if r.opts.Explore > 0 || *flagExplore > 0 {
+	if r.opts.Explore.Runs > 0 || *flagExplore > 0 {
 		return r.explore()
 	}
 	return r.sweep()

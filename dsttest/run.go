@@ -476,6 +476,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	keptOwnSeeds(t, "Sweep", opts)
+	if opts.Explore.Runs > 0 || *flagExplore > 0 {
+		o := opts
+		o.defaults()
+		t.Logf("dsttest: this Sweep sweeps its %d seeds and doesn't explore: Options.Explore.Runs and -dst.explore guide Run, Explore and Plants", o.Seeds)
+	}
 	r := newRunner(t, opts, setup)
 	defer r.Close()
 	return r.sweep()

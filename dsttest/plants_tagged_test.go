@@ -124,9 +124,9 @@ func gatedPlant(h *dsttest.Harness) {
 }
 
 // Runs from TestPlantsTaggedBuild. Fails if Plants ignores
-// Options.Explore: a sweep never catches this plant, exploration does.
+// Options.Explore.Runs: a sweep never catches this plant, exploration does.
 func TestPlantsTaggedExplore(t *testing.T) {
-	o := dsttest.Options{Seeds: 600, Explore: 600, ExploreBy: "progress", KeepGoing: true,
+	o := dsttest.Options{Seeds: 600, Explore: dsttest.ExploreOptions{Runs: 600, By: []string{"progress"}}, KeepGoing: true,
 		FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
 	dsttest.Plants(t, o, gatedPlant, []dsttest.Plant{
 		{Bug: "past-gates", Checks: []string{"gates hold"}, Why: "a bug behind six gates"},
