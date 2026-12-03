@@ -2802,9 +2802,11 @@ Each of these passed a real sweep with bugs in:
   `runs++` on a test-function variable changes the worker's copy. Use
   `h.Note(key, value)` and read the report (`dsttest.NotesOf`,
   `dsttest.SumNotes`).
-- **Runs that depend on earlier runs.** A worker finds its sweep by test
-  name and the order of `Run`, `Sweep` and `Explore` calls. Make every
-  call first, unconditionally, in a fixed order; then assert.
+- **Runs in a map's order.** A worker finds its sweep by test name and
+  the order of `Run`, `Sweep`, `Explore` and `Plants` calls, and gets
+  the earlier calls' reports, so asserting between sweeps is fine.
+  Don't order or choose the calls by what differs per process: a map's
+  order, the time, randomness.
 - **Inputs that change per process.** Keys generated at test start, or
   crypto drawing a key-dependent number of random bytes, break replay.
   Load fixed keys from testdata.
@@ -3150,13 +3152,13 @@ branch:
 A raft fix hit this: its condition read state through a lock.
 :::
 
-A test that shows the fix, the bug off and on, sweeps both first and
-then asserts: `off := dsttest.Sweep(...)` with `$DSTFIX` unset, then
-`on := dsttest.Sweep(...)` with it set, then the checks on `off` and
-`on`. A sweep's workers run the test again up to the sweep they serve,
-and in them the earlier report is empty: a `t.Fatal` on `off` (or a
-`mustFail(t, off)` helper) before the second sweep stops the test there,
-and the sweep fails saying so. dstlint's `run-order` rule reports it.
+A test that shows the fix sweeps with the bug on, asserts the sweep
+failed, then sweeps with the fix on and asserts it passed: `off :=
+dsttest.Sweep(...)` with `$DSTFIX` unset, a `t.Fatal` if `off.OK()`,
+then `on := dsttest.Sweep(...)` with it set. A sweep's workers run the
+test again up to the sweep they serve, and there the earlier sweep
+returns the report it returned in the test's process, so the
+assertion between them holds.
 
 ## Validating a fix: hunt wide
 
@@ -5932,8 +5934,17 @@ it.
 - Seeds run in **worker processes**, so a setup function's writes to the
   test function's variables aren't seen by the test after the sweep:
   report per-run values with `Harness.Note` and read them from the
-  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
-  `Sweep` and `Explore` call first, in a fixed order, then assert.
+  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). In a worker, the
+  test's earlier `Run`, `Sweep`, `Explore` and `Plants` calls return the
+  reports they returned in the test's process, so a test can assert
+  between sweeps (a planted bug's sweep must fail, then the fix's must
+  pass). A worker whose test takes another path before its sweep (a run
+  more or less, or with other options) fails the sweep, saying which
+  run differed. Reports past 64 MiB in all aren't handed over: there
+  the earlier call returns an empty report.
+- **dstlint's run-order rule reports only a run inside a range over a
+  map.** Runs and stops decided by an earlier report are fine now; a
+  `//dst:ok run-order` excuse on one is no longer needed.
 - **dstlint's unset-world rule counts only a set that always runs**: a
   literal whose World is set later only in a branch, loop, closure or
   defer is reported, with how to fix or excuse it. Code linted clean
@@ -8059,17 +8070,19 @@ seed with an event log.
 
 # Worker processes
 
-A sweep's seeds run in worker processes of the test binary, each of which runs
-the test function again from the start up to the sweep it serves: code before
-that call runs once per worker, and the Run, Sweep and Explore calls before it
-do nothing and return empty reports. So make every call first, in a fixed order,
-then assert on the reports; keep expensive setup in the setup function, or
-behind a sync.Once; and don't fail the test on an earlier call's empty report.
-Where workers aren't possible (Windows, -dst.inprocess), seeds run in this
-process, with the same results ([exec-same]). A Result's Err keeps the kit's
-own error types (InvariantError, FinalError, ...); an error of the program's
-own comes back as its text, so errors.Is against the program's sentinel doesn't
-match it.
+A sweep's seeds run in worker processes of the test binary, each of which
+runs the test function again from the start up to the sweep it serves:
+code before that call runs once per worker, and the Run, Sweep, Explore and
+Plants calls before it run nothing and return the reports they returned in the
+test's process. So a test can assert on one sweep before the next (a planted
+bug's sweep must fail, then the fix's must pass), or decide a later sweep
+from an earlier report; what it must not decide them from is what differs
+between processes (the time, randomness, the environment, a map's order).
+Keep expensive setup in the setup function, or behind a sync.Once. Where
+workers aren't possible (Windows, -dst.inprocess), seeds run in this process,
+with the same results ([exec-same]). A Result's Err keeps the kit's own error
+types (InvariantError, FinalError, ...); an error of the program's own comes
+back as its text, so errors.Is against the program's sentinel doesn't match it.
 
 The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first, -dst.v,
 and the rest) are listed with go test -args -help, and in the site's flags
@@ -8284,11 +8297,21 @@ Verified:
   - [worker-same-call] A worker that reached a runner with other options than
     the test's (the test took another path in a new process) is refused:
     the sweep fails, saying so, rather than the worker answering for it.
-  - [worker-explains-early-end] A worker whose test ends before the Runner it
-    serves, after an earlier one (whose report is empty in a worker), says so in
-    the output the sweep's failure shows: which run it serves, which earlier run
-    (file:line) the test stopped after, and that the runs must all come first,
-    then the assertions.
+  - [worker-replays-earlier] In a worker, each Run, Sweep, Explore and Plants
+    call (and a shrinker's runner) the test makes before the one the worker
+    serves returns what it returned in the test's process: every exported field
+    of the Report, a Result's Err as errors.As finds the kit's error types in
+    it, and a call that failed the test fails it there too. Reports past 64 MiB
+    in all are not handed over: those calls return an empty report.
+  - [worker-same-path] A worker whose test, before the run it serves,
+    makes a run the test's process didn't make, skips one it made, or makes one
+    with other options is refused: the sweep fails, the worker saying which run
+    differed.
+  - [worker-explains-early-end] A worker whose test ends before the run it
+    serves says so in the output the sweep's failure shows: which run it serves,
+    the last run the test made before it ended (file:line), and whether that run
+    returned the test's own report (the path depends on something else) or an
+    empty one, too large to hand over.
   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu
     is given), each of a sweep's n workers runs with GOMAXPROCS max(1, P/n),
     P the test process's.
@@ -8565,6 +8588,10 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant)
 
     With Options.Explore.Runs (or -dst.explore) each sweep is a guided
     exploration instead, as in Run ([plants-explore]).
+
+    Sweeps after Plants in the same test run as usual: their workers meet
+    Plants' subtests, whose runs return what they did in the test's process
+    ([worker-replays-earlier]).
 
     It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing shape
     Run alone ([seed-flags-shape-run]); a plant's sweep must fail, so more seeds
@@ -9527,7 +9554,7 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
     does, Results in run order. Like Sweep it runs opts as written but for
     -dst.explore and -dst.exploreby ([seed-flags-shape-run]).
 
-func Run(t testing.TB, opts Options, setup func(h *Harness)) Report
+func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report)
     Run sweeps seeds as a test, failing t for failing seeds, nondeterminism and
     behaviours that never happened, and returns the report. It is the test's
     sweep: -dst.seeds, -dst.first and -dst.keepgoing override its Options (and
@@ -9541,6 +9568,10 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report
     -dst.keepgoing shape Run alone, and Sweep logs that it kept its own numbers
     when one is set ([seed-flags-shape-run]). A sweep that checks the system is
     correct is a Run.
+
+    A test may assert on one Sweep's report before its next: a planted bug's
+    sweep must fail, then the fix's must pass. In the later sweep's workers, the
+    earlier call returns the report it returned here ([worker-replays-earlier]).
 
 func (r Report) Notes(key string) []any
     Notes are the values the sweep's runs recorded under key (Harness.Note),

@@ -47,11 +47,14 @@
 //
 // A sweep's seeds run in worker processes of the test binary, each of
 // which runs the test function again from the start up to the sweep it
-// serves: code before that call runs once per worker, and the Run, Sweep
-// and Explore calls before it do nothing and return empty reports. So
-// make every call first, in a fixed order, then assert on the reports;
-// keep expensive setup in the setup function, or behind a sync.Once; and
-// don't fail the test on an earlier call's empty report. Where workers
+// serves: code before that call runs once per worker, and the Run,
+// Sweep, Explore and Plants calls before it run nothing and return the
+// reports they returned in the test's process. So a test can assert on
+// one sweep before the next (a planted bug's sweep must fail, then the
+// fix's must pass), or decide a later sweep from an earlier report;
+// what it must not decide them from is what differs between processes
+// (the time, randomness, the environment, a map's order). Keep expensive
+// setup in the setup function, or behind a sync.Once. Where workers
 // aren't possible (Windows, -dst.inprocess), seeds run in this process,
 // with the same results ([exec-same]). A Result's Err keeps the kit's
 // own error types (InvariantError, FinalError, ...); an error of the
@@ -290,11 +293,23 @@
 //     than the test's (the test took another path in a new process) is
 //     refused: the sweep fails, saying so, rather than the worker
 //     answering for it.
+//   - [worker-replays-earlier] In a worker, each Run, Sweep, Explore and
+//     Plants call (and a shrinker's runner) the test makes before the one
+//     the worker serves returns what it returned in the test's process:
+//     every exported field of the Report, a Result's Err as errors.As
+//     finds the kit's error types in it, and a call that failed the test
+//     fails it there too. Reports past 64 MiB in all are not handed
+//     over: those calls return an empty report.
+//   - [worker-same-path] A worker whose test, before the run it serves,
+//     makes a run the test's process didn't make, skips one it made, or
+//     makes one with other options is refused: the sweep fails, the
+//     worker saying which run differed.
 //   - [worker-explains-early-end] A worker whose test ends before the
-//     Runner it serves, after an earlier one (whose report is empty in a
-//     worker), says so in the output the sweep's failure shows: which run
-//     it serves, which earlier run (file:line) the test stopped after,
-//     and that the runs must all come first, then the assertions.
+//     run it serves says so in the output the sweep's failure shows:
+//     which run it serves, the last run the test made before it ended
+//     (file:line), and whether that run returned the test's own report
+//     (the path depends on something else) or an empty one, too large
+//     to hand over.
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
 //     -test.cpu is given), each of a sweep's n workers runs with
 //     GOMAXPROCS max(1, P/n), P the test process's.

@@ -2252,27 +2252,29 @@ func shortOr(short, full int) int {
 	return full
 }
 
-// TestEarlyEndHelper asserts on its first sweep's report before its
-// second sweep, when run as a subprocess: in the second sweep's workers
-// the first report is empty, and the assertion stops the test there.
+// TestEarlyEndHelper, run as a subprocess, takes another path in a
+// worker: it stops between its sweeps there (on the environment, which
+// differs between processes), so its second sweep's workers never reach
+// it.
 func TestEarlyEndHelper(t *testing.T) {
 	if os.Getenv("DSTTEST_HELPER") != "1" {
 		t.Skip("subprocess helper for TestWorkerExplainsEarlyEnd")
 	}
 	o := dsttest.Options{Seeds: 4, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
-	failing := func(h *dsttest.Harness) { h.Go(func(w *dst.World) { h.Failf("every seed fails") }) }
-	rep := dsttest.Sweep(t, o, failing)
-	if len(rep.Failed) == 0 {
-		t.Fatal("the first sweep must fail") //dst:ok run-order: the stop the law is about
+	dsttest.Sweep(t, o, func(h *dsttest.Harness) {})
+	if os.Getenv("DSTTEST_WORKER") != "" {
+		return
 	}
 	dsttest.Sweep(t, o, func(h *dsttest.Harness) {})
 }
 
 // Verifies: [worker-explains-early-end]
-// Fails if: a test that stops on its first sweep's report before its
-// second sweep fails without the worker saying it serves run 2 and the
-// test stopped after run 1 (with its file:line), or (the negative) a
-// test whose runs all come first says it.
+// Fails if: a test whose worker stops before the sweep it serves fails
+// without the worker saying it serves run 2 and the test ended after run
+// 1 (with its file:line), and why: run 1 returned the test's own report
+// (so the path depends on something else), or an empty one, too large
+// to hand over; or (the negative) a test whose runs all come first says
+// it.
 func TestWorkerExplainsEarlyEnd(t *testing.T) {
 	if !execution.Supported() {
 		t.Skip("no worker processes here: seeds run in this process")
@@ -2284,10 +2286,14 @@ func TestWorkerExplainsEarlyEnd(t *testing.T) {
 		return string(out)
 	}
 	out := run("TestEarlyEndHelper")
-	if !regexp.MustCompile(`serve its run 2 .*but the test failed .*run 1 \(dsttest_test\.go:\d+\) returns an empty report`).MatchString(out) {
+	if !regexp.MustCompile(`serve its run 2 of TestEarlyEndHelper .*but the test returned or skipped before reaching it\. Its last run before that, run 1 of TestEarlyEndHelper \(dsttest_test\.go:\d+\), returned the report the test's own did`).MatchString(out) {
 		t.Errorf("the worker didn't explain the early end:\n%s", out)
 	}
-	if out := run("TestKeepGoingHelper"); strings.Contains(out, "returns an empty report") {
+	out = run("TestEarlyEndBigHelper")
+	if !regexp.MustCompile(`serve its run 2 of TestEarlyEndBigHelper .*but the test failed before reaching it\. Its last run before that, run 1 of TestEarlyEndBigHelper \(.*\), returned an empty report: the test's was too large to hand over \(\d+ (?:B|KiB) of reports, over the 1 B the workers get\)`).MatchString(out) {
+		t.Errorf("the worker didn't explain the early end after a report too large to hand over:\n%s", out)
+	}
+	if out := run("TestKeepGoingHelper"); strings.Contains(out, "worker-explains-early-end") {
 		t.Errorf("a test with one run explained an early end:\n%s", out)
 	}
 }

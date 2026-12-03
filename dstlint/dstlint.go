@@ -44,8 +44,8 @@
 //     by address
 //   - setup-state: in a _test.go file, a setup that writes a variable
 //     declared outside it, a write a sweep's worker process keeps
-//   - run-order: in a _test.go file, a run made only on some paths, which
-//     a sweep's worker can't match to its Runner
+//   - run-order: in a _test.go file, a run inside a range over a map,
+//     whose order a sweep's worker can't match
 //
 // A line is excused with a comment giving the reason, at the end of the
 // line, or alone on the line above:
@@ -222,17 +222,11 @@
 //     that rebinds its parameter or only reads through it, RunSeed and
 //     RunPath (one seed, in this process), a non-test file.
 //   - [flags-run-order] In a _test.go file of any package, a call to
-//     dsttest.Run, Sweep, Explore or Plants, or a Runner's Run, inside a range
-//     over a map, or inside an if, switch or loop whose condition reads a
-//     dsttest Report or Result, is reported, up to the subtest (testing's
-//     Run) it is in; so is a t.Fatal*, FailNow, Skip*, runtime.Goexit or
-//     return under an if reading a Report or Result when the same
-//     function makes a run after it (a worker sees earlier reports
-//     empty), and so is a call, before a later run, that passes a Report
-//     or Result to a helper that can stop the test (a function of the
-//     package whose body calls t.Fatal*, FailNow or Skip*, or testify's
-//     require). Not reported: the call in an if's init, under a
-//     condition that reads no result, or in a subtest run per map entry.
+//     dsttest.Run, Sweep, Explore or Plants, or a Runner's Run, inside a
+//     range over a map is reported, up to the subtest (testing's Run) it
+//     is in. Not reported: a run in a range over a slice, one in a
+//     subtest run per map entry, and runs or stops decided by an earlier
+//     run's report (a worker's earlier calls return the test's reports).
 //   - [flags-hidden-order] In an opted-in package, maphash.MakeSeed,
 //     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of
 //     uintptr(unsafe.Pointer(...)) are reported; an equality of addresses

@@ -51,6 +51,10 @@ type Plant struct {
 // With Options.Explore.Runs (or -dst.explore) each sweep is a guided
 // exploration instead, as in Run ([plants-explore]).
 //
+// Sweeps after Plants in the same test run as usual: their workers meet
+// Plants' subtests, whose runs return what they did in the test's
+// process ([worker-replays-earlier]).
+//
 // It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing
 // shape Run alone ([seed-flags-shape-run]); a plant's sweep must fail, so
 // more seeds prove nothing more.
@@ -70,9 +74,10 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 		r := newRunner(t, opts, setup)
 		defer r.Close()
 		if r.skip {
-			return
+			return // its failure, if it failed, replayed (see runner)
 		}
 		rep := r.sweepOrExplore()
+		defer r.done(rep)
 		if !rep.OK() {
 			for _, f := range rep.Failed {
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
@@ -109,6 +114,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			}
 			before := r.reached(names)
 			rep := r.sweepOrExplore()
+			defer r.done(rep)
 			after := r.reached(names)
 			// The checks the setup registers, as its runs reported them.
 			registered := map[string]bool{WorkloadFinishes: true}

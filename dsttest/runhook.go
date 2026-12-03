@@ -22,8 +22,16 @@ func (h hooked) Run(paths []any, off []string, faultPhase time.Duration) []any {
 	for i, p := range paths {
 		ps[i] = p.(Path)
 	}
+	var results []Result
+	if h.r.skip { // a worker's earlier runner: what it returned in the test's process
+		results = make([]Result, len(ps))
+		copy(results, h.r.replayed().Results)
+	} else {
+		results = h.r.Run(ps, variant{Off: off, FaultPhase: faultPhase})
+		h.r.done(Report{Results: results})
+	}
 	var out []any
-	for _, res := range h.r.Run(ps, variant{Off: off, FaultPhase: faultPhase}) {
+	for _, res := range results {
 		out = append(out, res)
 	}
 	return out

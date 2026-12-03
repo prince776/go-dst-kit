@@ -54,13 +54,13 @@ branch:
 A raft fix hit this: its condition read state through a lock.
 :::
 
-A test that shows the fix, the bug off and on, sweeps both first and
-then asserts: `off := dsttest.Sweep(...)` with `$DSTFIX` unset, then
-`on := dsttest.Sweep(...)` with it set, then the checks on `off` and
-`on`. A sweep's workers run the test again up to the sweep they serve,
-and in them the earlier report is empty: a `t.Fatal` on `off` (or a
-`mustFail(t, off)` helper) before the second sweep stops the test there,
-and the sweep fails saying so. dstlint's `run-order` rule reports it.
+A test that shows the fix sweeps with the bug on, asserts the sweep
+failed, then sweeps with the fix on and asserts it passed: `off :=
+dsttest.Sweep(...)` with `$DSTFIX` unset, a `t.Fatal` if `off.OK()`,
+then `on := dsttest.Sweep(...)` with it set. A sweep's workers run the
+test again up to the sweep they serve, and there the earlier sweep
+returns the report it returned in the test's process, so the
+assertion between them holds.
 
 ## Validating a fix: hunt wide
 

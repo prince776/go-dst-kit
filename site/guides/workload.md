@@ -107,9 +107,11 @@ Each of these passed a real sweep with bugs in:
   `runs++` on a test-function variable changes the worker's copy. Use
   `h.Note(key, value)` and read the report (`dsttest.NotesOf`,
   `dsttest.SumNotes`).
-- **Runs that depend on earlier runs.** A worker finds its sweep by test
-  name and the order of `Run`, `Sweep` and `Explore` calls. Make every
-  call first, unconditionally, in a fixed order; then assert.
+- **Runs in a map's order.** A worker finds its sweep by test name and
+  the order of `Run`, `Sweep`, `Explore` and `Plants` calls, and gets
+  the earlier calls' reports, so asserting between sweeps is fine.
+  Don't order or choose the calls by what differs per process: a map's
+  order, the time, randomness.
 - **Inputs that change per process.** Keys generated at test start, or
   crypto drawing a key-dependent number of random bytes, break replay.
   Load fixed keys from testdata.

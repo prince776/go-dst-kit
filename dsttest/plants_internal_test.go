@@ -106,6 +106,10 @@ func TestPlantsTaggedBuild(t *testing.T) {
 	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTagged/lost-update") || !strings.Contains(out, "--- PASS: TestPlantsTagged/goes-negative") || !strings.Contains(out, "--- PASS: TestPlantsTagged/stall") || !strings.Contains(out, "--- PASS: TestPlantsTagged/none") {
 		t.Fatalf("a correct table: %v\n%s", err, out)
 	}
+	out, err = run("TestPlantsThenSweep")
+	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsThenSweep") {
+		t.Errorf("a sweep after Plants in the same test ([worker-replays-earlier]): %v\n%s", err, out)
+	}
 	out, err = run("TestPlantsTaggedExplore")
 	if err != nil || !strings.Contains(out, "--- PASS: TestPlantsTaggedExplore/past-gates") {
 		t.Errorf("Plants with Options.Explore didn't explore (a sweep can't catch this plant): %v\n%s", err, out)

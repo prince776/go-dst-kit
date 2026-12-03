@@ -549,11 +549,11 @@ func TestNoSeedInCoordinator(t *testing.T) {
 	}
 }
 
-// A test's earlier Run calls return empty reports in a worker serving a
-// later one, without failing the test, so the test reaches the later
-// one there (even with a check the empty report never reached:
-// Expect). Fails if the second call's seeds don't run, in workers, or
-// either call fails the test.
+// A test's earlier Run calls return their reports in a worker serving a
+// later one, without failing the test again or running a seed there, so
+// the test reaches the later one (even with a check: Expect). Fails if
+// the second call's seeds don't run, in workers, or either call fails
+// the test.
 func TestEarlierCallsSkipInWorkers(t *testing.T) {
 	needWorkers(t)
 	markCoordinator(t)

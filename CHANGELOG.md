@@ -136,8 +136,17 @@ it.
 - Seeds run in **worker processes**, so a setup function's writes to the
   test function's variables aren't seen by the test after the sweep:
   report per-run values with `Harness.Note` and read them from the
-  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
-  `Sweep` and `Explore` call first, in a fixed order, then assert.
+  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). In a worker, the
+  test's earlier `Run`, `Sweep`, `Explore` and `Plants` calls return the
+  reports they returned in the test's process, so a test can assert
+  between sweeps (a planted bug's sweep must fail, then the fix's must
+  pass). A worker whose test takes another path before its sweep (a run
+  more or less, or with other options) fails the sweep, saying which
+  run differed. Reports past 64 MiB in all aren't handed over: there
+  the earlier call returns an empty report.
+- **dstlint's run-order rule reports only a run inside a range over a
+  map.** Runs and stops decided by an earlier report are fine now; a
+  `//dst:ok run-order` excuse on one is no longer needed.
 - **dstlint's unset-world rule counts only a set that always runs**: a
   literal whose World is set later only in a branch, loop, closure or
   defer is reported, with how to fix or excuse it. Code linted clean
