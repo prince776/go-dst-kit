@@ -6908,6 +6908,21 @@ func Chtimes(fsys FS, name string, atime, mtime time.Time) error
     Chtimes is os.Chtimes on fsys. A filesystem that isn't a Chtimeser returns
     errors.ErrUnsupported.
 
+func CloseRead(c net.Conn) error
+    CloseRead shuts down the reading side of c, as (*net.TCPConn).CloseRead
+    does: c's Reads return EOF from then on, and it can still write.
+    It works on any connection with a CloseRead method; another returns
+    errors.ErrUnsupported.
+
+func CloseWrite(c net.Conn) error
+    CloseWrite shuts down the writing side of c, as (*net.TCPConn).CloseWrite
+    does: the peer reads what was written and then EOF, and c can still read.
+    It works on any connection with a CloseWrite method (a *net.TCPConn,
+    a *net.UnixConn, a *tls.Conn, a simulated World's connection); another
+    returns errors.ErrUnsupported. Code that has a net.Conn from a World's Net
+    calls this where it would call c.(*net.TCPConn).CloseWrite(): a simulated
+    connection is no *net.TCPConn.
+
 func CryptoReader(w *World) io.Reader
     CryptoReader is crypto/rand.Reader for a World, for libraries that take an
     io.Reader of random bytes. In the real World it is crypto/rand.Reader itself
@@ -12428,6 +12443,13 @@ Verified:
     ended: a connection is a byte stream in each direction (every Write's bytes,
     whole and in order, once; EOF after the last when the writer closed),
     a socket hands over each datagram sent to it whole, once.
+  - [half-close] CloseWrite ends this end's writing only: the peer reads
+    everything written before it and then EOF (behind a partition, once it
+    heals), and can go on writing, which this end reads; this end's later
+    Writes fail with EPIPE, and its Close sends nothing more. CloseRead ends
+    its reading only: its Reads return EOF, what it hadn't read and what arrives
+    later is dropped (the peer's Writes succeed and hold no window), and it can
+    still write. Both fail on a closed connection, as (*net.TCPConn)'s do.
   - [writes-whole] Writes to one connection from goroutines at once arrive
     one after another, each whole: a Write parked on a full window keeps the
     connection until it returns, as Go's write lock on a net.Conn does.

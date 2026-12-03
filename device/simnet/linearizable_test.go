@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,18 +104,18 @@ func netErr(err error) string {
 // netHistory runs, under seed's schedule: a TCP connection between two
 // hosts with two goroutines writing and two reading at each end at once
 // (writes of 1 to 60 bytes into a 32-byte window, so they park; the
-// client closing once all is read, and the server reading the end), and a UDP socket at
+// writing side shut (CloseWrite) once its writers are done, each reader
+// going on to the end), and a UDP socket at
 // each host with two goroutines sending to the other and two receiving.
 // It returns every operation and what it returned, and the datagrams
 // sent and received.
 func netHistory(t *testing.T, seed uint64, wrap func(net.Conn) net.Conn) (ops []check.Op[netIn, netOut], sent, received int) {
 	t.Helper()
-	sim := simworld.New(simworld.Options{Seed: seed, Net: simnet.Options{Window: 32}})
+	sim := simworld.New(simworld.Options{Seed: seed, MaxTime: time.Minute, Net: simnet.Options{Window: 32}})
 	srv, cli := sim.Machine("srv"), sim.Machine("cli")
 	var hist *check.History[netIn, netOut]
 	done := 0
 	client := 0
-	ended := map[string]int{} // the writers' last bytes each side has read
 	side := func(w *dst.World, me, peer string, c net.Conn, pc net.PacketConn) {
 		if wrap != nil {
 			c = wrap(c)
@@ -130,11 +131,8 @@ func netHistory(t *testing.T, seed uint64, wrap func(net.Conn) net.Conn) (ops []
 			client++
 			id, r := client, w.Rand().Stream(fmt.Sprint("writer", g))
 			writers.Go(w, func() {
-				for i := range 5 {
+				for i := range 4 {
 					data := fmt.Sprintf("<%s%d.%d%s>", me, g, i, strings.Repeat("x", r.IntN(55)))
-					if i == 4 {
-						data = "$" // the writer's last
-					}
 					do(id, netIn{Kind: "write", Chan: me + ">" + peer, Data: data}, func() netOut {
 						n, err := c.Write([]byte(data))
 						return netOut{N: n, Err: netErr(err)}
@@ -151,12 +149,8 @@ func netHistory(t *testing.T, seed uint64, wrap func(net.Conn) net.Conn) (ops []
 						got, err := c.Read(p)
 						return netOut{Data: string(p[:got]), Err: netErr(err)}
 					})
-					// Both writers' last bytes read: wake the other reader.
-					if ended[me] += strings.Count(out.Data, "$"); ended[me] == 2 {
-						c.SetReadDeadline(w.Now())
-					}
-					if out.Err != "" || ended[me] == 2 {
-						return
+					if out.Err != "" {
+						return // EOF: the peer's CloseWrite
 					}
 				}
 			})
@@ -191,20 +185,13 @@ func netHistory(t *testing.T, seed uint64, wrap func(net.Conn) net.Conn) (ops []
 				}
 			})
 		}
+		// Half-close: this side's writing ends, its reading goes on to
+		// the peer's.
 		writers.Wait()
-		all.Wait()
-		// Then the client closes, and the server reads the end.
 		client++
-		if me == "cli" {
-			do(client, netIn{Kind: "close", Chan: "cli>srv"}, func() netOut { return netOut{Err: netErr(c.Close())} })
-		} else {
-			c.SetReadDeadline(time.Time{})
-			do(client, netIn{Kind: "read", Chan: "cli>srv", N: 8}, func() netOut {
-				p := make([]byte, 8)
-				got, err := c.Read(p)
-				return netOut{Data: string(p[:got]), Err: netErr(err)}
-			})
-		}
+		do(client, netIn{Kind: "close", Chan: me + ">" + peer}, func() netOut { return netOut{Err: netErr(dst.CloseWrite(c))} })
+		all.Wait()
+		c.Close()
 		done++
 	}
 	srv.Start = func(w *dst.World) {
@@ -292,6 +279,8 @@ func TestNetLinearizable(t *testing.T) {
 // halves is a connection whose Write is two.
 type halves struct{ net.Conn }
 
+func (c halves) CloseWrite() error { return dst.CloseWrite(c.Conn) }
+
 func (c halves) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p[:len(p)/2])
 	if err != nil {
@@ -299,4 +288,131 @@ func (c halves) Write(p []byte) (int, error) {
 	}
 	m, err := c.Conn.Write(p[len(p)/2:])
 	return n + m, err
+}
+
+// Verifies: [half-close]
+// Fails if: after CloseWrite the peer doesn't read every byte written
+// before it and then EOF, or can't write back, or this end can't read
+// that, or its own Write succeeds; behind a partition, the peer sees the
+// end before the heal, or not after it; after CloseRead a Read returns
+// anything but EOF, or the peer's Writes (more than a window's worth)
+// block or fail, or this end can't write; a kill of the process after
+// its CloseWrite fails the run or leaves the peer without its EOF.
+func TestHalfClose(t *testing.T) {
+	for seed := uint64(1); seed <= 20; seed++ {
+		sim := simworld.New(simworld.Options{Seed: seed, MaxTime: time.Minute, Net: simnet.Options{Window: 32}})
+		srv, cli := sim.Machine("srv"), sim.Machine("cli")
+		var failure string
+		failf := func(format string, args ...any) {
+			if failure == "" {
+				failure = fmt.Sprintf(format, args...)
+			}
+		}
+		stage := 0
+		srv.Start = func(w *dst.World) {
+			ln, err := w.Net().Listen("tcp", "srv:7")
+			if err != nil {
+				panic(err)
+			}
+			// 1: read to the client's CloseWrite (sent behind a partition), answer.
+			c, _ := ln.Accept()
+			c.SetReadDeadline(w.Now().Add(20 * time.Millisecond))
+			req, err := io.ReadAll(c)
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				failf("behind the partition the server's read ended with %q, %v; want a timeout", req, err)
+			}
+			stage = 1 // the main task heals now
+			c.SetReadDeadline(time.Time{})
+			rest, err := io.ReadAll(c)
+			if req = append(req, rest...); err != nil || string(req) != "request" {
+				failf("after the heal the server read %q, %v; want the request and EOF", req, err)
+			}
+			if _, err := c.Write([]byte("response")); err != nil {
+				failf("the server's Write after the client's CloseWrite: %v", err)
+			}
+			c.Close()
+			// 2: write more than a window to a peer that shut its reading.
+			c, _ = ln.Accept()
+			for stage < 2 {
+				w.Sleep(time.Millisecond)
+			}
+			if n, err := c.Write(make([]byte, 200)); n != 200 || err != nil {
+				failf("a Write of 200 bytes to a peer after its CloseRead: %d, %v", n, err)
+			}
+			got, err := io.ReadAll(c)
+			if err != nil || string(got) != "still writing" {
+				failf("the peer of a CloseRead read %q, %v", got, err)
+			}
+			c.Close()
+			// 3: the client is killed after its CloseWrite.
+			c, _ = ln.Accept()
+			got, _ = io.ReadAll(c)
+			if string(got) != "last words" {
+				failf("from a client killed after CloseWrite the server read %q", got)
+			}
+			stage = 4
+		}
+		cli.Start = func(w *dst.World) {
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				panic(err)
+			}
+			sim.SimNet().Block("cli", "srv")
+			c.Write([]byte("request"))
+			if err := dst.CloseWrite(c); err != nil {
+				failf("CloseWrite: %v", err)
+			}
+			if _, err := c.Write([]byte("x")); !errors.Is(err, syscall.EPIPE) {
+				failf("a Write after CloseWrite: %v; want EPIPE", err)
+			}
+			resp, err := io.ReadAll(c)
+			if err != nil || string(resp) != "response" {
+				failf("after its CloseWrite the client read %q, %v", resp, err)
+			}
+			c.Close()
+
+			c, _ = w.Net().Dial("tcp", "srv:7")
+			if err := dst.CloseRead(c); err != nil {
+				failf("CloseRead: %v", err)
+			}
+			stage = 2
+			if n, err := c.Read(make([]byte, 8)); n != 0 || err != io.EOF {
+				failf("a Read after CloseRead: %d, %v", n, err)
+			}
+			w.Sleep(50 * time.Millisecond) // the server's 200 bytes arrive and are dropped
+			if n, err := c.Read(make([]byte, 8)); n != 0 || err != io.EOF {
+				failf("a Read after CloseRead, with bytes arrived: %d, %v", n, err)
+			}
+			c.Write([]byte("still writing"))
+			c.Close()
+
+			c, _ = w.Net().Dial("tcp", "srv:7")
+			c.Write([]byte("last words"))
+			dst.CloseWrite(c)
+			stage = 3
+			w.Sleep(time.Hour) // killed here
+		}
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			w.Sleep(time.Millisecond)
+			cli.Boot()
+			for stage < 1 {
+				w.Sleep(time.Millisecond)
+			}
+			sim.SimNet().Unblock("cli", "srv")
+			for stage < 3 {
+				w.Sleep(time.Millisecond)
+			}
+			cli.Kill()
+			for stage < 4 {
+				w.Sleep(time.Millisecond)
+			}
+		})
+		if res.Err != nil {
+			t.Fatalf("seed %d: %v", seed, res.Err)
+		}
+		if failure != "" {
+			t.Fatalf("seed %d: %s", seed, failure)
+		}
+	}
 }
