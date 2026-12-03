@@ -129,6 +129,13 @@
 //     fault's draws are what the seed draws without it.
 //   - [failures-replay] A failing seed fails again, identically, when
 //     replayed.
+//   - [one-history-per-seed] A seed's history (its trace, steps,
+//     simulated time, and every value the program reads from the World)
+//     is the same in this process and in a worker, at any GOMAXPROCS,
+//     with or without the race detector, and from one build of this
+//     module to the next unless the CHANGELOG says seeds' histories
+//     changed: internal/determinism keeps the recorded histories of a
+//     program that uses every facility at once, and fails when one moves.
 //   - [nondeterminism-reported] Code whose behaviour isn't decided by the
 //     seed (or that depends on something made per process: the check's
 //     rerun runs in another process) is reported as nondeterministic,

@@ -9,7 +9,12 @@
 //
 // Verified:
 //   - [never-over-rate] Over any stretch of World time T, a Limiter grants
-//     at most b + T·r events (Allow, Reserve and Wait together).
+//     at most b + T·r events (Allow, Reserve and Wait together): exactly
+//     in a simulation. In the real World the bound is x/time's own,
+//     which concurrent callers can pass by a little: a caller that
+//     reaches the limiter with an earlier clock reading than the last
+//     one moves its clock back, and the time between the two readings
+//     is credited twice.
 //   - [wait-honours-ctx] Wait returns the context's error when it ends
 //     first, at once (without waiting) when the wait would pass the
 //     context's deadline, and in both cases gives back its tokens.

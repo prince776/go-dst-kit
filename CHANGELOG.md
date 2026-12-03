@@ -130,3 +130,11 @@ release:
   (it reached a different call) is killed and none of its answers are
   used. `dstlint`'s setup-state and run-order rules now also follow a
   test's helper closures and cover `dsttest.Plants`.
+- **A data race in a worker is never dropped.** Under `-race`, a seed
+  whose worker's race report reached the test's process after its
+  answer passed with no `RaceError`; the test's process now waits for
+  the report.
+- Seeds' histories are now pinned: `internal/determinism` records the
+  history of each seed of one program that uses every facility, and
+  fails when a change moves any. From here on a change that moves seeds
+  says so in this file.

@@ -459,7 +459,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			o := Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id}
 			if ev.m.Usage != nil && ev.m.Usage.Races > w.races { // [worker-races-reported]
 				w.races = ev.m.Usage.Races
-				o.Race = w.out.since()
+				o.Race = raceReport(w.out)
 			}
 			more, stop := out(o)
 			q.add(more, stop)
@@ -759,6 +759,26 @@ func passed(out []byte, test string) bool {
 const isolateEnv = "DST_EXECUTION_ISOLATED"
 
 // ---- output ----
+
+// raceReport is what the worker printed during its job, once the race
+// detector's report is in it. The worker counted the race before it
+// answered, but its output comes down another pipe, copied by another
+// goroutine: the answer can get here first. So wait for the report (it
+// was written before the answer was), and if it doesn't come, say so: a
+// race the worker counted is never dropped for want of its text.
+func raceReport(out *ring) string {
+	const marker = "WARNING: DATA RACE"
+	for wait := time.Duration(0); wait < raceReportWait; wait += time.Millisecond {
+		if s := out.since(); strings.Contains(s, marker) {
+			return s
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return "(the race detector reported a " + marker[len("WARNING: "):] + " in this job; its report hadn't reached the test's process " + raceReportWait.String() + " later)\n" + out.since()
+}
+
+// raceReportWait is how long raceReport waits for the report's text.
+var raceReportWait = 10 * time.Second
 
 // ring keeps the last n bytes written, and where the current job began.
 type ring struct {

@@ -58,6 +58,19 @@ func neverOverRate(w *dst.World, u time.Duration) error {
 		// may stall a goroutine anywhere. What holds whatever it does: a
 		// grant was made between its asked and its at, so the grants
 		// wholly inside a stretch are at most burst + stretch/interval.
+		//
+		// Plus what x/time/rate itself gives away under concurrency,
+		// which is the real World's limiter ([real-is-x-time]): each
+		// caller reads the clock, then takes the limiter's lock, and one
+		// that gets the lock with an earlier reading than the last moves
+		// the limiter's "last" back to it (advance, reserveN), so the
+		// time between the two readings is credited twice. Four callers
+		// on a loaded machine lose microseconds to milliseconds that way
+		// (CI: 7 grants in 79.988ms, 12µs short of the 80ms a strict
+		// bucket needs). slack is that, as tokens: two intervals' worth
+		// in any stretch, far below what a limiter at the wrong rate
+		// gives (at 1.5x, two tokens extra every four intervals).
+		const slack = 2
 		for i := range at {
 			for j := range at {
 				from, to := asked[i], at[j]
@@ -70,8 +83,8 @@ func neverOverRate(w *dst.World, u time.Duration) error {
 						n++
 					}
 				}
-				if most := burst + float64(to.Sub(from))/float64(u); float64(n) > most+1e-9 {
-					return fmt.Errorf("%d events asked for and granted within %v: more than %v", n, to.Sub(from), most)
+				if most := burst + float64(to.Sub(from))/float64(u); float64(n) > most+slack {
+					return fmt.Errorf("%d events asked for and granted within %v: more than %v, even with %d for x/time/rate's clock readings out of order", n, to.Sub(from), most, slack)
 				}
 			}
 		}
