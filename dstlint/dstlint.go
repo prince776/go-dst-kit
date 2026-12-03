@@ -21,15 +21,15 @@
 //
 //   - escape: a construct or library entry point that escapes the World
 //   - current: a use of dst.Current
-//   - ctx-watcher: a goroutine started outside the World that waits on a context
+//   - context-watcher: a goroutine started outside the World that waits on a context
 //   - real-clock: a library method that reads the real clock
-//   - shared-primitive: a package-level waiting primitive
+//   - global-primitive: a package-level waiting primitive
 //   - pooled-world-value: a pooled value holding a World's channel or timer
 //   - now-sub: a comparison of a World's Now with a monotonic time
 //   - unset-world: a struct literal leaving its World unset
 //   - atomic: sync/atomic, where dst's typed atomics would be explored
 //   - step-result: dst.Step's error thrown away
-//   - mutable-global: a package-level variable written outside init
+//   - global-mutable: a package-level variable written outside init
 //   - exit: os.Exit, log.Fatal and loggers' Fatal (and log.Panic), which
 //     end every seed of the test process
 //   - iter-pull: iter.Pull, whose coroutine the World didn't start
@@ -56,7 +56,9 @@
 //	age := start.Sub(parsed)
 //
 // A plain reason excuses every rule on that line; "rule[,rule]: reason"
-// excuses only the rules named. The -disable flag
+// excuses only the rules named. A reason that starts with any word and a
+// colon reads as rules (an unknown one is reported): write
+// //dst:ok: Note: ... to excuse every rule with such a reason. The -disable flag
 // (-disable=now-sub,unset-world) turns rules off for the whole run.
 //
 // Run it with `go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...`
@@ -90,19 +92,23 @@
 //     reported (rule step-result): a stopped call must return at once.
 //     Both come from the substitution table (internal/subst), as every
 //     reported object does.
-//   - [flags-current] Every use of dst.Current is reported, in every
+//   - [flags-dst-current] Every use of dst.Current is reported, in every
 //     package: it is the last resort for code no World reaches; so is a
 //     dot import of dst, which would hide one.
 //   - [respects-ok] A //dst:ok comment with a reason suppresses the
 //     reports on its own line, and, alone on its line, on the next line;
 //     a trailing one never reaches the next line. "rule[,rule]: reason"
-//     suppresses only those rules. A //dst:ok with no reason, or naming
-//     an unknown rule, suppresses nothing and is itself reported;
-//     //dst:okay and the like aren't excuses.
+//     suppresses only those rules, and any leading word (or words) and a
+//     colon reads as rules, whatever its case: "note: x" or "Note: x"
+//     names an unknown rule. A //dst:ok with no reason, or naming an
+//     unknown rule, suppresses nothing and is itself reported, saying
+//     that //dst:ok: why excuses every rule (a renamed rule's report
+//     names its new name). //dst:ok: reads its reason as is, never as
+//     rules; //dst:okay and the like aren't excuses.
 //   - [names-rules] Every report ends with its rule's name in brackets,
 //     and -disable=rule[,rule] turns exactly those rules off (an unknown
 //     name is an error).
-//   - [flags-ctx-watcher] In an opted-in package, a go statement whose
+//   - [flags-context-watcher] In an opted-in package, a go statement whose
 //     function captures a context.Context or a receive-only struct{}
 //     channel (a Done channel), or is passed a context, is reported with
 //     dst.AfterDone as the fix, even where //dst:ok excuses the line: a
@@ -117,7 +123,7 @@
 //     Limiter Wait, WaitN, Allow, Reserve, Tokens, SetLimit and SetBurst,
 //     and Reservation's Delay and Cancel; not the forms taking a time,
 //     given w.Now()) is reported, with its World replacement.
-//   - [flags-shared-primitive] In an opted-in package, a package-level
+//   - [flags-global-primitive] In an opted-in package, a package-level
 //     variable that is, or holds (in a struct or array, at any depth), a
 //     dst.Mutex, RWMutex, WaitGroup, Once or Cond is reported: every
 //     simulation running at once (a sweep's parallel seeds) shares it,
@@ -158,7 +164,7 @@
 //     panics on use, or, behind an adopter's dst.Current() fallback, is
 //     the caller's World: right inside a simulated task, the real World
 //     outside one, and the missing wiring never shows.
-//   - [flags-mutable-global] In an opted-in package's non-test files, a
+//   - [flags-global-mutable] In an opted-in package's non-test files, a
 //     package-level variable that a function other than init writes
 //     (assigns, increments, sets an element or field of, deletes from or
 //     clears; or changes through a sync/atomic value's Store, Add, Swap,
@@ -249,22 +255,25 @@ import (
 // The rules, by the name reports and excuses use.
 const (
 	ruleEscape     = "escape"
-	ruleCurrent    = "current"
-	ruleCtxWatcher = "ctx-watcher"
+	ruleCurrent    = "dst-current"
+	ruleCtxWatcher = "context-watcher"
 	ruleRealClock  = "real-clock"
-	ruleShared     = "shared-primitive"
+	ruleShared     = "global-primitive"
 	rulePooled     = "pooled-world-value"
 	ruleNowSub     = "now-sub"
 	ruleUnsetWorld = "unset-world"
-	ruleMutable    = "mutable-global"
+	ruleMutable    = "global-mutable"
 	ruleAtomic     = "atomic"
 	ruleStepResult = "step-result"
 )
 
-// Rules lists every rule's name.
-var Rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
+// rules lists every rule's name.
+var rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
 	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder,
 	ruleAtomic, ruleStepResult}
+
+// Rules is every rule's name, as reports, //dst:ok and -disable write it.
+func Rules() []string { return slices.Clone(rules) }
 
 // Analyzer reports World escapes in simulated packages (InScope).
 var Analyzer = &analysis.Analyzer{
@@ -281,7 +290,7 @@ var disable string
 var showScope bool
 
 func init() {
-	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(Rules, ", "))
+	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(rules, ", "))
 	Analyzer.Flags.BoolVar(&showScope, "scope", false, "print, for each package, whether it is simulated code (checked) and why")
 }
 
@@ -295,8 +304,8 @@ func run(pass *analysis.Pass) (any, error) {
 	if disable != "" {
 		for _, r := range strings.Split(disable, ",") {
 			r = strings.TrimSpace(r)
-			if !slices.Contains(Rules, r) {
-				return nil, fmt.Errorf("dstlint: -disable: unknown rule %q (rules: %s)", r, strings.Join(Rules, ", "))
+			if !slices.Contains(rules, r) {
+				return nil, fmt.Errorf("dstlint: -disable: unknown rule %q (rules: %s)", r, strings.Join(rules, ", "))
 			}
 			off[r] = true
 		}
@@ -317,7 +326,7 @@ func run(pass *analysis.Pass) (any, error) {
 		simulated := simulated && fileInScope(pass, f)
 		ex := excuses(pass, f)
 		// report makes rule's reporter: excusable unless the rule is
-		// ctx-watcher, which //dst:ok can't make deterministic.
+		// context-watcher, which //dst:ok can't make deterministic.
 		report := func(rule string) reporter {
 			return func(pos token.Pos, format string, args ...any) {
 				if off[rule] {
@@ -673,7 +682,15 @@ func (e fileExcuses) excused(line int, rule string) bool {
 }
 
 // scoped matches a //dst:ok reason that names its rules: "now-sub: ...".
-var scoped = regexp.MustCompile(`^([a-z]+(?:-[a-z]+)*(?:,[a-z]+(?:-[a-z]+)*)*):(?:\s|$)`)
+// Any word (or words, with commas) and a colon reads as rules, whatever
+// its case, so "Note: ..." is an unknown rule reported, never a reason
+// that silently excuses every rule; //dst:ok: is the bare form for a
+// reason that starts that way.
+var scoped = regexp.MustCompile(`^([A-Za-z]+(?:-[A-Za-z]+)*(?:,[A-Za-z]+(?:-[A-Za-z]+)*)*):(?:\s|$)`)
+
+// renamedRules are rule names v0.3.0 renamed, for the report of an
+// excuse that names an old one.
+var renamedRules = map[string]string{"current": ruleCurrent, "ctx-watcher": ruleCtxWatcher, "shared-primitive": ruleShared, "mutable-global": ruleMutable}
 
 // excuses reads f's //dst:ok comments ([respects-ok]). A comment excuses
 // its own line; one alone on its line also excuses the next.
@@ -687,6 +704,10 @@ func excuses(pass *analysis.Pass, f *ast.File) fileExcuses {
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
 			rest, found := strings.CutPrefix(c.Text, "//dst:ok")
+			bare := found && strings.HasPrefix(rest, ":") // //dst:ok: why: every rule, the reason read as is
+			if bare {
+				rest = rest[1:]
+			}
 			if !found || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
 				continue // not an excuse (//dst:okay)
 			}
@@ -697,11 +718,16 @@ func excuses(pass *analysis.Pass, f *ast.File) fileExcuses {
 				continue
 			}
 			x := &lineExcuse{all: true}
-			if m := scoped.FindStringSubmatch(reason); m != nil {
+			if m := scoped.FindStringSubmatch(reason); m != nil && !bare {
 				x = &lineExcuse{rules: map[string]bool{}}
 				for _, r := range strings.Split(m[1], ",") {
-					if !slices.Contains(Rules, r) {
-						e.bad = append(e.bad, badExcuse{c.Pos(), fmt.Sprintf("//dst:ok names an unknown rule %q (rules: %s); it excuses nothing", r, strings.Join(Rules, ", "))})
+					if !slices.Contains(rules, r) {
+						msg := fmt.Sprintf("//dst:ok names an unknown rule %q (rules: %s); it excuses nothing", r, strings.Join(rules, ", "))
+						if to, ok := renamedRules[r]; ok {
+							msg = fmt.Sprintf("//dst:ok names rule %q, renamed %q; it excuses nothing", r, to)
+						}
+						msg += `. A reason that starts with a word and a colon reads as rules: write //dst:ok: why to excuse every rule`
+						e.bad = append(e.bad, badExcuse{c.Pos(), msg})
 						x = nil
 						break
 					}
@@ -773,7 +799,7 @@ func lastElem(path string) string {
 var waitingPrimitives = map[string]bool{"Mutex": true, "RWMutex": true, "WaitGroup": true, "Once": true, "Cond": true}
 
 // sharedPrimitives reports f's package-level variables that are, or
-// hold, a primitive goroutines wait on ([flags-shared-primitive]).
+// hold, a primitive goroutines wait on ([flags-global-primitive]).
 func sharedPrimitives(pass *analysis.Pass, f *ast.File, report func(token.Pos, string, ...any)) {
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)

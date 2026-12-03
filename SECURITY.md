@@ -12,7 +12,7 @@ standard library (`realworld`).
   that code runs in production.
 - `dsthttp` or `dstgrpc` weakening what `net/http` or gRPC would do in
   production.
-- The `dst` CLI or a bundle (`dst open`'s page, `dst replay`) running
+- The `dst` CLI or a bundle (`dst timeline`'s page, `dst replay`) running
   code or reading files a user wouldn't expect from a bundle they were
   sent.
 

@@ -51,7 +51,7 @@ func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
 
 // Verifies: [acked-survive]
 // Fails if: the correct store loses an acknowledged note.

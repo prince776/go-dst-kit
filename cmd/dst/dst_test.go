@@ -261,17 +261,55 @@ func TestDiffFirstDivergence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := run([]string{"diff", a, b}, &out, &out); code != 0 {
-		t.Fatalf("diff: exit %d\n%s", code, out.String())
+	if code := run([]string{"diff", a, b}, &out, &out); code != 1 {
+		t.Fatalf("diff of different runs: exit %d, want 1\n%s", code, out.String())
 	}
 	want := fmt.Sprintf("first divergence at event %d (step %d in A, %d in B)", k, ba.Events[k].Step, ba.Events[k].Step)
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("diff says:\n%s\nwant %q", out.String(), want)
 	}
 	out.Reset()
-	run([]string{"diff", a, a}, &out, &out)
-	if !strings.Contains(out.String(), "the bundles are the same run") {
-		t.Fatalf("a bundle against itself:\n%s", out.String())
+	if code := run([]string{"diff", a, a}, &out, &out); code != 0 || !strings.Contains(out.String(), "the bundles are the same run") {
+		t.Fatalf("a bundle against itself: exit %d\n%s", code, out.String())
+	}
+}
+
+// Verifies: [dst-exit-codes]
+// Fails if: dst alone doesn't exit 2 with the usage; dst help, dst -h,
+// dst help diff or diff -h don't exit 0 with the usage (diff's naming its
+// -around flag); an unknown command or flag, or a missing bundle, doesn't
+// exit 2 naming the command's usage; diff of a bundle it can't read
+// doesn't exit 2; or timeline doesn't write the page and print its URL.
+func TestDstExitCodes(t *testing.T) {
+	code := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		return run(args, &out, &out), out.String()
+	}
+	for _, c := range []struct {
+		args []string
+		want int
+		says string
+	}{
+		{nil, 2, "usage:"},
+		{[]string{"help"}, 0, "dst timeline BUNDLE"},
+		{[]string{"-h"}, 0, "dst diff A B [-around N]"},
+		{[]string{"help", "diff"}, 0, "-around"},
+		{[]string{"diff", "-h"}, 0, "events shown before and after"},
+		{[]string{"nosuch"}, 2, `unknown command "nosuch"`},
+		{[]string{"trace", "-nosuch", "x"}, 2, "usage: dst trace"},
+		{[]string{"explain"}, 2, "usage: dst explain"},
+		{[]string{"diff", "/nonexistent/a", "/nonexistent/b"}, 2, "dst diff:"},
+		{[]string{"open", "x"}, 2, `unknown command "open"`},
+	} {
+		if got, out := code(c.args...); got != c.want || !strings.Contains(out, c.says) {
+			t.Errorf("dst %q: exit %d, want %d, saying %q:\n%s", c.args, got, c.want, c.says, out)
+		}
+	}
+	a := bundleFor(t, "TestFixtureCounter", counter)
+	os.Remove(filepath.Join(a, "index.html"))
+	got, out := code("timeline", a)
+	if _, err := os.Stat(filepath.Join(a, "index.html")); got != 0 || err != nil || !strings.Contains(out, "file://") {
+		t.Errorf("dst timeline: exit %d, page %v:\n%s", got, err, out)
 	}
 }
 

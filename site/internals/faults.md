@@ -67,7 +67,7 @@ timeouts must outlast them.
 | Enable | When |
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
-| `host.power-loss`, `faults.Disk()` | anything that persists |
+| `host.power-loss`, `faults.PowerLossEffects()` | anything that persists |
 | `disk.errors`, `disk.full` | persistence that must survive a full or failing disk |
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |

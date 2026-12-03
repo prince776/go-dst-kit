@@ -281,8 +281,8 @@ type Options struct {
 // ErrStale is returned by a file handle opened before a crash.
 var ErrStale = syscall.ESTALE
 
-// FS is one host's disk.
-type FS struct {
+// Disk is one host's disk.
+type Disk struct {
 	opts  Options
 	env   sim.Env
 	name  string // the host's
@@ -328,20 +328,21 @@ type Corruption = device.Corruption
 
 // The faults the runner drives on a simdisk.
 var (
-	_ device.Disk             = (*FS)(nil)
-	_ device.Filler           = (*FS)(nil)
-	_ device.Staller          = (*FS)(nil)
-	_ device.TimelineReporter = (*FS)(nil)
-	_ device.Corrupter        = (*FS)(nil)
-	_ device.OpenFileLister   = (*FS)(nil)
-	_ device.Mounter          = (*FS)(nil)
+	_ device.Disk             = (*Disk)(nil)
+	_ device.Filler           = (*Disk)(nil)
+	_ device.FullReporter     = (*Disk)(nil)
+	_ device.Staller          = (*Disk)(nil)
+	_ device.TimelineReporter = (*Disk)(nil)
+	_ device.Corrupter        = (*Disk)(nil)
+	_ device.OpenFileLister   = (*Disk)(nil)
+	_ device.Mounter          = (*Disk)(nil)
 )
 
 // Corrupt corrupts one regular file holding data, chosen from the disk's
 // corrupt stream: a byte flips, or one page takes another page's content
 // (a misdirected write), in reads and across crashes alike ([corrupt]).
 // ok is false if no file has two bytes of data.
-func (f *FS) Corrupt() (c Corruption, ok bool) {
+func (f *Disk) Corrupt() (c Corruption, ok bool) {
 	type cand struct {
 		name string
 		ino  *inode
@@ -405,7 +406,7 @@ func (f *FS) Corrupt() (c Corruption, ok bool) {
 // disk (once per handle, sorted): every handle opened and not yet closed
 // since the last crash or kill, which ends the process holding them
 // ([open-files]).
-func (f *FS) OpenFiles() []string {
+func (f *Disk) OpenFiles() []string {
 	var names []string
 	for h := range f.open {
 		names = append(names, h.name)
@@ -481,11 +482,11 @@ func (o *op) touches(x *inode) bool {
 // durable. Its streams are env's: Rand("") for its own draws, "holes",
 // "dirs" and "corrupt" for those that must not move them (injected
 // errors are decided by each fault's own stream: env.Happens).
-func New(env sim.Env, opts Options) *FS {
+func New(env sim.Env, opts Options) *Disk {
 	if opts.Dir != "" {
 		checkMountDir(opts.Dir)
 	}
-	f := &FS{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
+	f := &Disk{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
 		dirs: env.Rand("dirs"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
@@ -499,7 +500,7 @@ func New(env sim.Env, opts Options) *FS {
 	return f
 }
 
-func (f *FS) newInode(dir bool, mode fs.FileMode) *inode {
+func (f *Disk) newInode(dir bool, mode fs.FileMode) *inode {
 	f.nextIno++
 	ino := &inode{id: f.nextIno, dir: dir, mode: mode, modTime: f.now()}
 	if dir {
@@ -509,13 +510,13 @@ func (f *FS) newInode(dir bool, mode fs.FileMode) *inode {
 }
 
 // now is the host's wall clock (file times come from it).
-func (f *FS) now() time.Time { return f.env.World().Now() }
+func (f *Disk) now() time.Time { return f.env.World().Now() }
 
 // ---- live operations ----
 
 // issue records an operation as pending (or durable at once with
 // NoDurability). Its live effect is applied by the caller.
-func (f *FS) issue(o *op) {
+func (f *Disk) issue(o *op) {
 	f.seq++
 	o.seq = f.seq
 	if f.opts.NoDurability {
@@ -526,7 +527,7 @@ func (f *FS) issue(o *op) {
 }
 
 // powerLoss may crash the host (never returning) inside an I/O call.
-func (f *FS) powerLoss() {
+func (f *Disk) powerLoss() {
 	if f.env.Happens(faults.DiskPowerLossInIO()) {
 		f.env.Logf("power loss at disk %s inside an I/O call", f.name)
 		f.env.CrashSelf()
@@ -535,7 +536,7 @@ func (f *FS) powerLoss() {
 
 // ioError decides an injected EIO, the per-call fault fa
 // (env.Happens).
-func (f *FS) ioError(fa *fault.CallFault, kind string) bool {
+func (f *Disk) ioError(fa *fault.CallFault, kind string) bool {
 	if !f.env.Happens(fa) {
 		return false
 	}
@@ -548,7 +549,7 @@ func (f *FS) ioError(fa *fault.CallFault, kind string) bool {
 // metaError decides an injected error in a directory operation, a
 // directory Sync or a Close: the per-call fault fa (env.Happens). kind is
 // "meta", "dirsync", "close" or "nospace", for the log and its marker.
-func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
+func (f *Disk) metaError(fa *fault.CallFault, kind, opName string) bool {
 	if !f.env.Happens(fa) {
 		return false
 	}
@@ -563,7 +564,7 @@ func (f *FS) metaError(fa *fault.CallFault, kind, opName string) bool {
 }
 
 // createErr is the injected error, if any, of a create or Link.
-func (f *FS) createErr(opName string) error {
+func (f *Disk) createErr(opName string) error {
 	if f.metaError(faults.DiskErrorsMeta(), "meta", opName) {
 		return syscall.EIO
 	}
@@ -576,21 +577,21 @@ func (f *FS) createErr(opName string) error {
 // Fill makes the disk full from now on: it holds no more bytes than it
 // does now, until StopFaults (see the package doc). It reports false,
 // changing nothing, if the disk is full already.
-func (f *FS) Fill() bool {
+func (f *Disk) Fill() bool {
 	if f.full {
 		return false
 	}
-	f.fulls = append(f.fulls, sim.Span{From: f.env.Now(), Open: true})
+	f.fulls = append(f.fulls, sim.Span{From: f.env.Elapsed(), Open: true})
 	f.full, f.capacity = true, f.used()
 	f.env.Logf("disk %s is full (%d bytes)", f.name, f.capacity)
 	return true
 }
 
 // Full reports whether the disk is full (Fill, until StopFaults).
-func (f *FS) Full() bool { return f.full }
+func (f *Disk) Full() bool { return f.full }
 
 // room is how many more bytes the disk takes (-1: unlimited).
-func (f *FS) room() int64 {
+func (f *Disk) room() int64 {
 	if !f.full {
 		return -1
 	}
@@ -598,7 +599,7 @@ func (f *FS) room() int64 {
 }
 
 // noSpace reports an ENOSPC for coverage, after its latency.
-func (f *FS) noSpace() {
+func (f *Disk) noSpace() {
 	f.errLatency(f.opts.NoSpaceLatency)
 	f.onError("full")
 }
@@ -612,17 +613,17 @@ var errorMarks = map[string]string{"full": "a write found the disk full", "sync"
 	"nospace": "a create found no space (ENOSPC)", "dirsync": "a directory fsync failed (EIO)", "close": "a close failed (EIO)"}
 
 // onError marks an injected error.
-func (f *FS) onError(kind string) { f.env.Mark(errorMarks[kind]) }
+func (f *Disk) onError(kind string) { f.env.Mark(errorMarks[kind]) }
 
 // errLatency is the time a failing operation takes ([error-latency]).
-func (f *FS) errLatency(d time.Duration) {
+func (f *Disk) errLatency(d time.Duration) {
 	if d > 0 {
 		f.env.World().Sleep(d)
 	}
 }
 
 // used is the bytes the live tree's files hold.
-func (f *FS) used() int64 {
+func (f *Disk) used() int64 {
 	var n int64
 	seen := map[*inode]bool{}
 	var walk func(d *inode)
@@ -645,15 +646,15 @@ func (f *FS) used() int64 {
 
 // enter is the start of every operation: a scheduling point, and where a
 // stalled disk blocks ([disk-stall]).
-func (f *FS) enter() {
+func (f *Disk) enter() {
 	f.env.World().Gosched()
-	for f.env.Now() < f.stallUntil {
+	for f.env.Elapsed() < f.stallUntil {
 		if f.stallWake == nil {
 			f.stallWake = dst.NewCond(sim.NoLock{})
 		}
 		// A timed wait, not a Sleep: a stall ended early (a power loss,
 		// StopFaults) lets the operation go on then.
-		f.stallWake.WaitAsFor("disk "+f.name+" stalled", f.stallUntil-f.env.Now())
+		f.stallWake.WaitAsFor("disk "+f.name+" stalled", f.stallUntil-f.env.Elapsed())
 	}
 }
 
@@ -661,8 +662,8 @@ func (f *FS) enter() {
 // stall's end): every operation that reaches it blocks until then. A
 // power loss ends it. It reports false, changing nothing, if the disk is
 // stalled until now+d or later already.
-func (f *FS) Stall(d time.Duration) bool {
-	now := f.env.Now()
+func (f *Disk) Stall(d time.Duration) bool {
+	now := f.env.Elapsed()
 	if now+d <= f.stallUntil {
 		return false
 	}
@@ -680,13 +681,13 @@ func (f *FS) Stall(d time.Duration) bool {
 // stall ("stalled", overlapping stalls merged, Open while it lasts), each
 // time it was full ("full": Fill to StopFaults), and, for a slow disk
 // (faults.DiskSlow()), the whole run ("slow").
-func (f *FS) Timeline() []device.Period {
+func (f *Disk) Timeline() []device.Period {
 	var out []device.Period
 	if f.slow {
 		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow().Name(), Span: sim.Span{Open: true}})
 	}
 	for _, sp := range f.stalls {
-		if sp.To > f.env.Now() {
+		if sp.To > f.env.Elapsed() {
 			sp.To, sp.Open = 0, true
 		}
 		out = append(out, device.Period{What: "stalled", Span: sp})
@@ -715,7 +716,7 @@ func clean(name string) (string, error) {
 
 // clean is clean for this disk: a name under Options.Dir becomes a path
 // from the disk's root.
-func (f *FS) clean(name string) (string, error) {
+func (f *Disk) clean(name string) (string, error) {
 	p, err := clean(name)
 	if err != nil || f.opts.Dir == "" {
 		return p, err
@@ -731,7 +732,7 @@ func (f *FS) clean(name string) (string, error) {
 }
 
 // outer is the host-tree name of a path from the disk's root.
-func (f *FS) outer(p string) string {
+func (f *Disk) outer(p string) string {
 	if f.opts.Dir == "" {
 		if p == "/" {
 			return "."
@@ -745,7 +746,7 @@ func (f *FS) outer(p string) string {
 }
 
 // lookup resolves a cleaned path to its inode in the live tree.
-func (f *FS) lookup(p string) (*inode, error) {
+func (f *Disk) lookup(p string) (*inode, error) {
 	ino := f.root
 	if p == "/" {
 		return ino, nil
@@ -764,7 +765,7 @@ func (f *FS) lookup(p string) (*inode, error) {
 }
 
 // parent resolves the directory containing p and p's last element.
-func (f *FS) parent(p string) (*inode, string, error) {
+func (f *Disk) parent(p string) (*inode, string, error) {
 	if p == "/" {
 		return nil, "", syscall.EINVAL
 	}
@@ -782,7 +783,7 @@ func (f *FS) parent(p string) (*inode, string, error) {
 func pathErr(op, name string, err error) error { return &fs.PathError{Op: op, Path: name, Err: err} }
 
 // OpenFile is os.OpenFile.
-func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	f.enter()
 	if err := flagErr(flag); err != nil {
 		return nil, pathErr("open", name, err)
@@ -831,7 +832,7 @@ func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
 }
 
 // Mkdir is os.Mkdir.
-func (f *FS) Mkdir(name string, perm fs.FileMode) error {
+func (f *Disk) Mkdir(name string, perm fs.FileMode) error {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -859,7 +860,7 @@ func (f *FS) Mkdir(name string, perm fs.FileMode) error {
 }
 
 // MkdirAll is os.MkdirAll.
-func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
+func (f *Disk) MkdirAll(name string, perm fs.FileMode) error {
 	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("mkdir", name, err)
@@ -885,7 +886,7 @@ func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
 }
 
 // Remove is os.Remove.
-func (f *FS) Remove(name string) error {
+func (f *Disk) Remove(name string) error {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -912,7 +913,7 @@ func (f *FS) Remove(name string) error {
 }
 
 // RemoveAll is os.RemoveAll.
-func (f *FS) RemoveAll(name string) error {
+func (f *Disk) RemoveAll(name string) error {
 	p, err := f.clean(name)
 	if err != nil {
 		return pathErr("removeall", name, err)
@@ -936,7 +937,7 @@ func (f *FS) RemoveAll(name string) error {
 
 // Rename is os.Rename: atomic, replacing a file at newpath, and refusing
 // a directory there (EEXIST), as os.Rename does on every platform.
-func (f *FS) Rename(oldpath, newpath string) error {
+func (f *Disk) Rename(oldpath, newpath string) error {
 	f.enter()
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
 	op1, err := f.clean(oldpath)
@@ -990,7 +991,7 @@ func (f *FS) Rename(oldpath, newpath string) error {
 // hard link). Like a create, the new name is a directory change: durable
 // once its directory is synced. The file's data is the same through
 // either name, and lasts while any name does.
-func (f *FS) Link(oldname, newname string) error {
+func (f *Disk) Link(oldname, newname string) error {
 	f.enter()
 	linkErr := func(err error) error { return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: err} }
 	p1, err := f.clean(oldname)
@@ -1032,7 +1033,7 @@ func (f *FS) Link(oldname, newname string) error {
 // Chmod is os.Chmod (dst.Chmoder): the permission bits and the setuid,
 // setgid and sticky bits. Modes and times aren't crash-modelled: a change
 // is durable at once.
-func (f *FS) Chmod(name string, mode fs.FileMode) error {
+func (f *Disk) Chmod(name string, mode fs.FileMode) error {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -1053,7 +1054,7 @@ func chmod(ino *inode, mode fs.FileMode) { ino.mode = ino.mode&^chmodBits | mode
 
 // Chtimes is os.Chtimes (dst.Chtimeser): a zero time leaves the
 // modification time as it was; access times aren't kept.
-func (f *FS) Chtimes(name string, atime, mtime time.Time) error {
+func (f *Disk) Chtimes(name string, atime, mtime time.Time) error {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -1071,7 +1072,7 @@ func (f *FS) Chtimes(name string, atime, mtime time.Time) error {
 
 // Truncate is os.Truncate (dst.Truncater): a truncate of the file's data,
 // durable like one made through an open file.
-func (f *FS) Truncate(name string, size int64) error {
+func (f *Disk) Truncate(name string, size int64) error {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -1101,7 +1102,7 @@ func (f *FS) Truncate(name string, size int64) error {
 // tempPrefix is os's prefixAndSuffix and joinPath: the parts of a
 // temporary name around its unique part, under dir ("" is "tmp", made if
 // missing).
-func (f *FS) tempPrefix(op, dir, pattern string) (prefix, suffix string, err error) {
+func (f *Disk) tempPrefix(op, dir, pattern string) (prefix, suffix string, err error) {
 	if strings.ContainsRune(pattern, '/') {
 		return "", "", pathErr(op, pattern, errors.New("pattern contains path separator"))
 	}
@@ -1123,13 +1124,13 @@ func (f *FS) tempPrefix(op, dir, pattern string) (prefix, suffix string, err err
 
 // nextTemp is the next unique part of a temporary name: a counter, so the
 // same seed makes the same names.
-func (f *FS) nextTemp() string {
+func (f *Disk) nextTemp() string {
 	f.temps++
 	return fmt.Sprint(f.temps)
 }
 
 // MkdirTemp is os.MkdirTemp (dst.TempMaker).
-func (f *FS) MkdirTemp(dir, pattern string) (string, error) {
+func (f *Disk) MkdirTemp(dir, pattern string) (string, error) {
 	prefix, suffix, err := f.tempPrefix("mkdirtemp", dir, pattern)
 	if err != nil {
 		return "", err
@@ -1153,7 +1154,7 @@ func (f *FS) MkdirTemp(dir, pattern string) (string, error) {
 }
 
 // CreateTemp is os.CreateTemp (dst.TempMaker).
-func (f *FS) CreateTemp(dir, pattern string) (dst.File, error) {
+func (f *Disk) CreateTemp(dir, pattern string) (dst.File, error) {
 	prefix, suffix, err := f.tempPrefix("createtemp", dir, pattern)
 	if err != nil {
 		return nil, err
@@ -1171,7 +1172,7 @@ func (f *FS) CreateTemp(dir, pattern string) (dst.File, error) {
 }
 
 // Stat is os.Stat.
-func (f *FS) Stat(name string) (fs.FileInfo, error) {
+func (f *Disk) Stat(name string) (fs.FileInfo, error) {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -1188,7 +1189,7 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 }
 
 // ReadDir is os.ReadDir: entries sorted by name.
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+func (f *Disk) ReadDir(name string) ([]fs.DirEntry, error) {
 	f.enter()
 	p, err := f.clean(name)
 	if err != nil {
@@ -1235,7 +1236,7 @@ func (i info) Sys() any           { return nil }
 // ---- durability ----
 
 // sync makes durable every pending operation that a Sync of x covers.
-func (f *FS) sync(x *inode) error {
+func (f *Disk) sync(x *inode) error {
 	f.powerLoss()
 	if f.opts.SyncLatency > 0 {
 		mean := float64(f.opts.SyncLatency)
@@ -1298,7 +1299,7 @@ func (f *FS) sync(x *inode) error {
 // disk.dirs-unordered, by index in f.pending: its changes up to its last one,
 // and every earlier change to a name any covered change touches (so each
 // name's durable changes stay a prefix of its changes).
-func (f *FS) dirSyncCovers(x *inode, last int) map[int]bool {
+func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 	covered := map[int]bool{}
 	names := map[dent]bool{}
 	for i := last; i >= 0; i-- {
@@ -1317,7 +1318,7 @@ func (f *FS) dirSyncCovers(x *inode, last int) map[int]bool {
 	return covered
 }
 
-func (f *FS) makeDurable(o *op) {
+func (f *Disk) makeDurable(o *op) {
 	switch o.kind {
 	case opWrite:
 		o.ino.durable = writeAt(o.ino.durable, o.off, o.data)
@@ -1339,7 +1340,7 @@ func (f *FS) makeDurable(o *op) {
 // file, its lost writes and truncates and whether one tore; then the lost
 // directory operations. Names are paths in the live tree (a file no longer
 // linked anywhere shows as its inode). It draws nothing from the seed.
-func (f *FS) describeLoss(lostOps []*op, tornOp *op) string {
+func (f *Disk) describeLoss(lostOps []*op, tornOp *op) string {
 	paths := map[*inode]string{f.root: f.outer("/")}
 	var walk func(d *inode, prefix string)
 	walk = func(d *inode, prefix string) {
@@ -1435,7 +1436,7 @@ func plural(n int, what string) string {
 // locks free. The page cache survives: everything written stays visible
 // and stays pending, unsynced writes included, so a later power loss
 // (Crash) may still lose it.
-func (f *FS) ProcessGone(p string) {
+func (f *Disk) ProcessGone(p string) {
 	for h := range f.open {
 		if h.owner == p {
 			h.gone = true
@@ -1453,7 +1454,7 @@ func (f *FS) ProcessGone(p string) {
 // Crash is a power loss: it empties the page cache, keeping a seeded,
 // legal subset of the pending operations; every handle is stale, every
 // lock free, and what wasn't durable may be lost.
-func (f *FS) Crash() {
+func (f *Disk) Crash() {
 	f.gen++
 	f.open = nil
 	f.locks = nil
@@ -1668,7 +1669,7 @@ func (f *FS) Crash() {
 // one or the written one, and each page holds the written content or the
 // durable content (zeros past either's end), drawn independently from
 // the holes stream.
-func (f *FS) punch(durable, written []byte) []byte {
+func (f *Disk) punch(durable, written []byte) []byte {
 	ps := f.opts.PageSize
 	if ps <= 0 {
 		ps = 4096
@@ -1691,7 +1692,7 @@ func (f *FS) punch(durable, written []byte) []byte {
 }
 
 // resetLive makes the live tree the durable one.
-func (f *FS) resetLive(d *inode, seen map[*inode]bool) {
+func (f *Disk) resetLive(d *inode, seen map[*inode]bool) {
 	if seen[d] {
 		return
 	}
@@ -1724,7 +1725,7 @@ func truncate(b []byte, size int64) []byte {
 // ---- file handles ----
 
 type file struct {
-	fs       *FS
+	fs       *Disk
 	ino      *inode
 	name     string
 	flag     int
@@ -2015,9 +2016,9 @@ func (h *file) Close() error {
 // itself stops the per-call faults, power loss inside I/O calls and
 // injected errors, as the fault phase ends). Crashes the runner still
 // causes keep their usual effect.
-func (f *FS) StopFaults() {
+func (f *Disk) StopFaults() {
 	if n := len(f.fulls); n > 0 && f.fulls[n-1].Open {
-		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Now(), false
+		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Elapsed(), false
 	}
 	f.full = false
 	f.endStall()
@@ -2025,13 +2026,13 @@ func (f *FS) StopFaults() {
 
 // endStall ends a stall now (a power loss, StopFaults): operations
 // blocked by it go on, and its span on the timeline ends here.
-func (f *FS) endStall() {
-	if f.stallUntil > f.env.Now() && f.stallWake != nil {
+func (f *Disk) endStall() {
+	if f.stallUntil > f.env.Elapsed() && f.stallWake != nil {
 		f.stallWake.Broadcast()
 	}
 	f.stallUntil = 0
-	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Now() {
-		f.stalls[n-1].To = f.env.Now()
+	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Elapsed() {
+		f.stalls[n-1].To = f.env.Elapsed()
 	}
 }
 
@@ -2043,7 +2044,7 @@ type lockRec struct {
 
 // LockFile is dst.LockFile on the simulated disk: an exclusive lock per
 // file (inode), held until unlock, a power loss, or its process's death.
-func (f *FS) LockFile(name string) (func() error, error) {
+func (f *Disk) LockFile(name string) (func() error, error) {
 	h, err := f.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err

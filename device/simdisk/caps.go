@@ -37,7 +37,7 @@ func (h *file) Preallocate(off, n int64) error {
 
 // FreeSpace is what the disk still takes: on a full disk (disk.full)
 // nothing more than it holds, else a terabyte less what it holds.
-func (f *FS) FreeSpace() (uint64, bool) {
+func (f *Disk) FreeSpace() (uint64, bool) {
 	f.enter()
 	if r := f.room(); r >= 0 {
 		return uint64(r), true

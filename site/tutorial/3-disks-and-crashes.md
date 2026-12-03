@@ -38,7 +38,7 @@ only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.Disk()` (torn
+It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (torn
 writes, holes, power loss inside I/O, directory changes out of order).
 Power loss never hits the test's own host, so the workload's record
 survives.

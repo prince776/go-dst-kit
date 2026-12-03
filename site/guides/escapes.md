@@ -85,7 +85,10 @@ decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;
-- `//dst:ok rule: why` excuses one line.
+- `//dst:ok rule: why` excuses one line of that rule, `//dst:ok why` of
+  every rule. A reason that starts with a word and a colon (`Note: ...`)
+  reads as rules, and dstlint reports the unknown one; write
+  `//dst:ok: Note: ...` to excuse every rule with it.
 
 `-scope` prints each package's verdict and why. When none of the
 packages it was given is in scope, dstlint says it checked nothing.

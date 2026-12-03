@@ -22,7 +22,7 @@ acknowledged note after each restart:
 <!-- sample: snippets/readme/readme_test.go#test (check-samples.py keeps this copy in sync) -->
 ```go
 func TestNotes(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // the test's record: it survives the host's crashes
 

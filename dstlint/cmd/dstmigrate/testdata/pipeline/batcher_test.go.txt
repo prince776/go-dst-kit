@@ -15,7 +15,7 @@ import (
 )
 
 var opts = dsttest.Options{Seeds: 60, FaultPhase: 2 * time.Second, RecoveryPhase: 500 * time.Millisecond,
-	Faults: fault.Enable("host.power-loss", "host.pause").Enable(faults.Disk()...)}
+	Faults: fault.Enable("host.power-loss", "host.pause").Enable(faults.PowerLossEffects()...)}
 
 // cluster is one host running the migrated batcher: three writers add
 // lines, and every line Add acknowledged must be in the log at the next

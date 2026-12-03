@@ -149,7 +149,7 @@ func (f fakeIndex) Add(docKey, key, val string) error {
 // #region opts
 // Seeds is left at its default: 100, and 10 with -short.
 var opts = dsttest.Options{Faults: fault.Enable("link.cut", "link.reset", "host.power-loss",
-	"service.outage", fault.Points).Enable(faults.Disk()...)}
+	"service.outage", fault.Points).Enable(faults.PowerLossEffects()...)}
 
 // #endregion opts
 

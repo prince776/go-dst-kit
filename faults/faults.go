@@ -314,7 +314,7 @@ func DiskFull() *fault.ScheduledFault { return diskFull }
 
 var diskFull *fault.ScheduledFault = fault.Scheduled("disk.full", fault.Every(time.Second, 6*time.Second),
 	fault.Devices[device.Filler]("").Where(func(d fault.Device) bool {
-		f, ok := fault.As[interface{ Full() bool }](d.Value())
+		f, ok := fault.As[device.FullReporter](d.Value())
 		return !d.Host().Spared() && !(ok && f.Full())
 	}),
 	func(d fault.Device, inj *fault.Injection) fault.Undo {
@@ -487,10 +487,10 @@ func Gray() []string {
 	return []string{"link.slow", "link.lossy", "link.heal-reset", "link.udp-block", "host.slow", "disk.slow", "disk.stall"}
 }
 
-// Disk is what a power loss does to a disk: torn writes, power lost
+// PowerLossEffects is what a power loss does to a disk: torn writes, power lost
 // inside an I/O call, pages and directory changes written back out of
 // order.
-func Disk() []string {
+func PowerLossEffects() []string {
 	return []string{"disk.torn", "disk.power-loss-in-io", "disk.holes", "disk.dirs-unordered"}
 }
 

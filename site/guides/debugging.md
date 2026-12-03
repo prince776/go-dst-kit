@@ -43,7 +43,7 @@ and fault timeline. `dst` reads it
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug), and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR -at STEP` | the `dlv` command that stops at that step (`-dst.breakat`) |
-| `dst open DIR` | the bundle's timeline as a page that opens from disk |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
 
 The bundle format and `dst` output are experimental in v1.
 

@@ -8,7 +8,7 @@ when a seed fails.
 
 A fault breaks something the program depends on, at a moment and rate
 the seed picks. Enable faults by name in `Options.Faults`.
-`dsttest.DefaultFaults()` is a broad start, and `faults.Disk()`,
+`dsttest.DefaultFaults()` is a broad start, and `faults.PowerLossEffects()`,
 `faults.Network()` and `faults.Gray()` enable a group. Each fault is
 still off in some seeds and at a random rate in others, so a sweep
 covers quiet runs and stormy ones ([Faults and the swarm](/internals/faults)).
@@ -30,7 +30,7 @@ covers quiet runs and stormy ones ([Faults and the swarm](/internals/faults)).
 
 | Fault | What happens | What it catches |
 |---|---|---|
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.Disk()`) | a power loss tears the last write, leaves zero-filled holes, lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, leaves zero-filled holes, lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
 | `disk.errors.*` (`read`, `write`, `fsync`, `dir-fsync`, `meta`, `close`, `no-space`) | an I/O call fails with EIO or ENOSPC | untested error paths; retrying an fsync whose data is gone |
 | `disk.full` | the disk accepts nothing more until faults stop | full-disk handling and recovery |
 | `disk.slow`, `disk.stall` | fsyncs slow down; the disk stops answering for a spell | timeouts and health checks around storage |

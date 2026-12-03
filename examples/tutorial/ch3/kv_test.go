@@ -62,7 +62,7 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset", "host.power-loss").Enable(faults.Disk()...)}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset", "host.power-loss").Enable(faults.PowerLossEffects()...)}
 
 func TestStore(t *testing.T) {
 	dsttest.Run(t, opts, setup(kv.Bugs{}))

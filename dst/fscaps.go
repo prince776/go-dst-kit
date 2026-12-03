@@ -11,6 +11,26 @@ import (
 // where the platform has none); a simulated disk models it; a wrapper
 // keeps what it wraps has (As).
 //
+// The methods each helper looks for (through As), for a filesystem or
+// file of a test's own that wants the capability:
+//
+//	helper        on    method
+//	Fdatasync     File  Fdatasync() error
+//	Preallocate   File  Preallocate(off, n int64) error
+//	MmapRead      File  MmapRead() ([]byte, func() error, error)
+//	FreeSpace     FS    FreeSpace() (uint64, bool)
+//	LockFile      FS    LockFile(name string) (unlock func() error, err error) (FileLocker)
+//	Link          FS    Link(oldname, newname string) error (Linker)
+//	Chmod         FS    Chmod(name string, mode fs.FileMode) error (Chmoder)
+//	Chtimes       FS    Chtimeser; Truncate: Truncater; MkdirTemp, CreateTemp: TempMaker
+//	FileChmod     File  Chmod(fs.FileMode) error
+//	Readdirnames  File  Readdirnames(n int) ([]string, error)
+//	Readdir       File  Readdir(n int) ([]fs.FileInfo, error)
+//	WalkDir       FS    WalkDir(root string, fn fs.WalkDirFunc) error
+//	Walk          FS    Walk(root string, fn filepath.WalkFunc) error
+//	Glob          FS    Glob(pattern string) ([]string, error)
+//	DirFS         FS    DirFS(dir string) fs.FS
+//
 // Verified:
 //   - [capabilities-fall-back] Each helper uses the capability when the
 //     filesystem or file (or what it wraps) has it, and otherwise its

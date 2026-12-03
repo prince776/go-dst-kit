@@ -127,7 +127,7 @@ var NotReplacements = map[string]string{
 	"TempMaker":    "an optional capability of an FS",
 	"Truncater":    "an optional capability of an FS",
 	"Unwrapper":    "an optional capability of an FS",
-	"Locker":       "sync.Locker's equivalent, implemented by Mutex",
+	"FileLocker":   "an optional capability of an FS",
 	"FS":           "the World's filesystem: World.FS",
 	"Net":          "the World's network: World.Net",
 	"Rand":         "the World's randomness: World.Rand",

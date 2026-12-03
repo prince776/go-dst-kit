@@ -76,6 +76,10 @@ type (
 	// until StopFaults. Fill reports whether it did anything: false if
 	// the disk was full already (disk.full then skips: no injection).
 	Filler interface{ Fill() bool }
+	// FullReporter says whether a Filler is full now: disk.full skips a
+	// disk that is (so a fill isn't counted twice). A Filler without it
+	// is always a candidate.
+	FullReporter interface{ Full() bool }
 	// Staller can stop answering: every call reaching it blocks for d
 	// from now (or until a later stall's end); a power loss ends it. It
 	// reports its stalls on its Timeline ("stalled"), for the timeline.
@@ -128,6 +132,14 @@ type Network interface {
 	// StopFaults is called when the fault phase ends: no more injected
 	// resets or losses. Properties of links (a slow one stays slow) stay.
 	StopFaults()
+}
+
+// LatencyReporter is a network that reports its per-seed latency, the
+// minimum and the mean (a latency spike's included), for the run's
+// Settings (MinLatency, MeanLatency) and the checks that model it. The
+// runner finds it through dst.As, so a wrapper that Unwraps keeps it.
+type LatencyReporter interface {
+	Latency() (min, mean time.Duration)
 }
 
 // Unblocker is a network that can lift one block (Block's) alone: a cut

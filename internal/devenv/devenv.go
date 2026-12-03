@@ -81,10 +81,10 @@ func NewEnv(s *sched.Scheduler, m *sched.Machine, w *dst.World, name, host, pref
 	return e
 }
 
-func (e *Env) World() *dst.World  { return e.w }
-func (e *Env) Name() string       { return e.name }
-func (e *Env) Now() time.Duration { return e.s.Now() }
-func (e *Env) Verbose() bool      { return e.s.Verbose() }
+func (e *Env) World() *dst.World      { return e.w }
+func (e *Env) Name() string           { return e.name }
+func (e *Env) Elapsed() time.Duration { return e.s.Now() }
+func (e *Env) Verbose() bool          { return e.s.Verbose() }
 
 // After is a scheduler timer on the component's machine's clock, dropped
 // if that machine crashed meanwhile.

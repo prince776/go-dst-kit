@@ -10,7 +10,7 @@ import (
 // The families name groups of built-in faults, to enable together.
 func ExampleGray() {
 	fmt.Println("gray:", faults.Gray())
-	fmt.Println("disk:", faults.Disk())
+	fmt.Println("disk:", faults.PowerLossEffects())
 	fmt.Println("network:", faults.Network())
 	m := fault.Enable("host.power-loss").Enable(faults.Gray()...)
 	fmt.Println(m.Enables("disk.stall"), m.Enables("disk.torn"))

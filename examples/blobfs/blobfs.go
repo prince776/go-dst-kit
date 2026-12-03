@@ -515,7 +515,7 @@ func (f *FS) Link(oldname, newname string) error {
 	return nil
 }
 
-// LockFile is dst.LockFile (dst.Locker): a lock the machine's crash
+// LockFile is dst.LockFile (dst.FileLocker): a lock the machine's crash
 // releases.
 func (f *FS) LockFile(name string) (func() error, error) {
 	h, err := f.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
@@ -873,9 +873,9 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 }
 
 var (
-	_ device.Disk   = (*FS)(nil)
-	_ sim.Describer = (*FS)(nil)
-	_ dst.Linker    = (*FS)(nil)
-	_ dst.Locker    = (*FS)(nil)
-	_ dst.TempMaker = (*FS)(nil)
+	_ device.Disk    = (*FS)(nil)
+	_ sim.Describer  = (*FS)(nil)
+	_ dst.Linker     = (*FS)(nil)
+	_ dst.FileLocker = (*FS)(nil)
+	_ dst.TempMaker  = (*FS)(nil)
 )

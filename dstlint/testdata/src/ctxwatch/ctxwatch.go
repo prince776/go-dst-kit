@@ -24,7 +24,7 @@ func watchers(ctx context.Context, n int) {
 	}()
 	go watch(ctx)                // want `it waits on a context`
 	f := func() { <-ctx.Done() } //dst:ok escape: the watcher is what's reported
-	go f()                       //dst:ok not a watcher, it says; but it is // want `it waits on a context.*\[ctx-watcher\]$`
+	go f()                       //dst:ok not a watcher, it says; but it is // want `it waits on a context.*\[context-watcher\]$`
 	g := func() { _ = n }
 	go g()      //dst:ok a goroutine that waits on no context
 	go func() { //dst:ok an excused goroutine that waits on no context

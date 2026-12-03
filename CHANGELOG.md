@@ -50,7 +50,7 @@ kit's own helpers are `dst` functions.
 |---|---|
 | `dsttest.Machine`, `MachineOption` | `dsttest.Host`, `HostOption` |
 | `Harness.Machine(name, start, ...)`, `Harness.Machines()` | `Harness.Host(name, start, ...)`, `Harness.Hosts()` |
-| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.Disk()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
+| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.PowerLossEffects()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
 | `dsttest.AllFaults` | `dsttest.DefaultFaults()`, a new Mix each call |
 | `dsttest.Swarm`, `Harness.Swarm()`, `Result.Swarm` | `Settings` (`Harness.Settings()`, `Result.Settings`) for the scheduler, clocks and constant device behaviour; each fault's own draws in `Result.Faults` and `Harness.FaultSettings(name)` |
 | `dsttest.Sweep(opts, setup)` | `dsttest.Sweep(t, opts, setup)`: seeds run in worker processes, which rerun the test |
@@ -82,6 +82,18 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| dstlint rules `current`, `ctx-watcher`, `shared-primitive`, `mutable-global` | `dst-current`, `context-watcher`, `global-primitive`, `global-mutable` (a `//dst:ok` naming an old one excuses nothing and is reported with the new name) |
+| `dstlint.Rules` (a mutable slice) | `dstlint.Rules()` |
+| `//dst:ok Note: why` (any capitalised word and a colon) excused every rule | it reads as rules, as `note: why` always did: the unknown one is reported. `//dst:ok: why` excuses every rule with a reason read as is |
+| `-dst.explore.by` | `-dst.exploreby` |
+| `dst open BUNDLE` | `dst timeline BUNDLE` (writes the page, prints its URL; it never opened a browser) |
+| `dst diff -context N` | `dst diff -around N`, as `trace` spells it |
+| `dst` exit codes: every error 1 | usage errors 2; `diff` exits 1 when the bundles differ (it exited 0), 2 when it can't read one; `dst help`, `-h` |
+| `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
+| `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
+| `faults.Disk()` | `faults.PowerLossEffects()` |
+| `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
+| a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
@@ -107,8 +119,20 @@ are mechanical; sed them in a fork.
 | `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 
+The compatibility page gains "What you type and what gets written": the
+promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
+`cmd/dst`, markers and dstlint's comments and rules. Its fidelity table
+no longer calls `dstgrpc` API-equivalent: `dsthttp` is, for handlers and
+clients; `dstgrpc` is behavioural for the documented cases. The site's
+page is now generated from `docs/compatibility.md` and checked against
+it.
+
 ### Behaviour that changed under the same name
 
+- **Guided exploration** no longer counts go-dst-kit's own frames
+  (dsttest's harness, the fault injector) as interleaving-pair sites, so
+  an exploration's runs change once, and then move only when your code
+  moves, not with a kit release ([kit-frames-arent-sites]).
 - Seeds run in **worker processes**, so a setup function's writes to the
   test function's variables aren't seen by the test after the sweep:
   report per-run values with `Harness.Note` and read them from the

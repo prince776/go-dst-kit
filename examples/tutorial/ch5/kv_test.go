@@ -143,7 +143,7 @@ func (f fakeIndex) Add(docKey, key, val string) error {
 
 // #region opts
 var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset", "host.power-loss",
-	"service.outage", fault.Points).Enable(faults.Disk()...)}
+	"service.outage", fault.Points).Enable(faults.PowerLossEffects()...)}
 
 // #endregion opts
 

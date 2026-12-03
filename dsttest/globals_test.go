@@ -8,7 +8,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 )
 
-// requests is a package-level counter, the shape [flags-mutable-global]
+// requests is a package-level counter, the shape [flags-global-mutable]
 // reports: written by the simulated process, outside init.
 var requests int
 

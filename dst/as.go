@@ -3,7 +3,7 @@ package dst
 // Unwrapper is a wrapper (a filesystem that encrypts or counts, a device
 // that adds metrics) that gives what it wraps, so As, the dst helpers
 // and the runner find capabilities the wrapper doesn't have itself
-// (Locker, Linker, a disk's Staller, ...).
+// (FileLocker, Linker, a disk's Staller, ...).
 type Unwrapper interface{ Unwrap() any }
 
 // As reports whether v, or what it wraps, is a T, and returns the first
@@ -16,7 +16,7 @@ type Unwrapper interface{ Unwrap() any }
 //   - [as-unwraps] As finds a T in v itself first, else along v's Unwrap
 //     chain through each kind of Unwrap, and stops at the first (the
 //     outermost) T, as errors.As does: a wrapper that implements an
-//     optional interface (a Crasher, a Staller, a Locker) is responsible
+//     optional interface (a Crasher, a Staller, a FileLocker) is responsible
 //     for delegating inward. The dst helpers using an optional interface,
 //     and the runner's calls to a component's, find it this way.
 func As[T any](v any) (T, bool) {

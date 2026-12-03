@@ -201,7 +201,7 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 		data := append([]byte(nil), p...) // the receiver gets its own copy
 		from := pc.a
-		n.at(n.env.Now()+d, func() { n.deliverUDP(from, dst, data) })
+		n.at(n.env.Elapsed()+d, func() { n.deliverUDP(from, dst, data) })
 	}
 	return len(p), nil
 }

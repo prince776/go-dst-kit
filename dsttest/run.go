@@ -368,9 +368,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		strikes[i] = f.Strike
 	}
 	h.inject = injector.NewLoop(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
-	if l, ok := h.sim.Net.(interface {
-		Latency() (time.Duration, time.Duration)
-	}); ok {
+	if l, ok := dst.As[device.LatencyReporter](h.sim.Net); ok {
 		h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
 	}
 	h.faults.Fire = func(c *injector.Call) { h.cover[c.Marker]++ }

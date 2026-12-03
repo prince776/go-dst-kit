@@ -14,7 +14,7 @@ import (
 
 var (
 	flagExplore   = flag.Int("dst.explore", 0, "explore with this many guided runs instead of sweeping seeds (see Explore)")
-	flagExploreBy = flag.String("dst.explore.by", "", `what exploration steers by: a comma-separated set of "markers", "order", "pairs", "states" and "progress" (default all)`)
+	flagExploreBy = flag.String("dst.exploreby", "", `what exploration steers by: a comma-separated set of "markers", "order", "pairs", "states" and "progress" (default all)`)
 )
 
 // Explore is guided exploration: instead of only fresh seeds, a share of
@@ -66,7 +66,7 @@ var (
 //
 // It runs opts.Explore.Runs runs (default opts.Seeds) and reports as Sweep
 // does, Results in run order. Like Sweep it runs opts as written but for
-// -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
+// -dst.explore and -dst.exploreby ([seed-flags-shape-run]).
 func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	keptOwnSeeds(t, "Explore", opts)

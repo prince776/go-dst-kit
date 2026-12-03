@@ -16,11 +16,17 @@ $ dst
 usage:
   dst explain BUNDLE [-json] [-window D] [-last N]
   dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]
-  dst diff A B
+  dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
-  dst debug BUNDLE -at STEP
-  dst open BUNDLE
+  dst debug BUNDLE [-at STEP]
+  dst timeline BUNDLE
+  dst help [COMMAND]
 ```
+
+`dst help COMMAND` (or `dst COMMAND -h`) lists a command's flags. `dst`
+exits 0 when it did what was asked, 1 when the command failed (for
+`diff`: the bundles differ), and 2 for a usage error (an unknown command
+or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
@@ -31,10 +37,10 @@ usage:
 | `-goroutine G` | trace | only goroutines whose name contains G |
 | `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
 | `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace | only the N events before and after the failure |
+| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence (default 3) |
 | `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
 | `-n` | replay | print the command instead of running it |
-| `-at STEP` | debug | the step the printed `dlv` command stops at |
+| `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
 
 In v1 the bundle's format and the command's output are experimental;
 that a bundle is written, and its replay command, are stable.

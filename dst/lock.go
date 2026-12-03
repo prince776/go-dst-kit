@@ -11,9 +11,9 @@ import (
 // wraps syscall.EWOULDBLOCK, as flock(2)'s error does.
 var ErrLocked = fmt.Errorf("file is locked: %w", syscall.EWOULDBLOCK)
 
-// Locker is a filesystem with advisory file locks. The real World's (on
-// unix) and the simulated disk are Lockers.
-type Locker interface {
+// FileLocker is a filesystem with advisory file locks. The real World's (on
+// unix) and the simulated disk are FileLockers.
+type FileLocker interface {
 	LockFile(name string) (unlock func() error, err error)
 }
 
@@ -23,7 +23,7 @@ type Locker interface {
 // databases keep in their directory (LevelDB's LOCK, rosedb's FLOCK): a
 // second LockFile of the same file fails even from the same process, and
 // the lock lasts until unlock is called or the process dies (a crash or a
-// kill releases it; the file stays). A filesystem that isn't a Locker
+// kill releases it; the file stays). A filesystem that isn't a FileLocker
 // returns errors.ErrUnsupported.
 //
 // Verified:
@@ -33,7 +33,7 @@ type Locker interface {
 //   - [lock-dies-with-process] A crash or a kill of the holder's process
 //     releases its locks; nothing else does (simulated disk).
 func LockFile(fsys FS, name string) (unlock func() error, err error) {
-	l, ok := As[Locker](fsys)
+	l, ok := As[FileLocker](fsys)
 	if !ok {
 		return nil, fmt.Errorf("lock %s: %w", name, errors.ErrUnsupported)
 	}

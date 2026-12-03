@@ -53,7 +53,7 @@ func Example() {
 // a replay command.
 func ExampleRun() {
 	testStore := func(t *testing.T) {
-		opts := dsttest.Options{Faults: fault.Enable("host.power-loss").Enable(faults.Disk()...)}
+		opts := dsttest.Options{Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)}
 		dsttest.Run(t, opts, func(h *dsttest.Harness) {
 			h.Host("db", func(w *dst.World) { /* the store's main */ })
 			h.Go(func(w *dst.World) { /* clients, recording what they were told */ })
@@ -220,9 +220,9 @@ func ExampleMount() {
 // disk.errors.*).
 func ExampleDefaultFaults() {
 	all := dsttest.DefaultFaults()
-	narrow := fault.Enable("host.power-loss", "link.cut").Enable(faults.Disk()...)
+	narrow := fault.Enable("host.power-loss", "link.cut").Enable(faults.PowerLossEffects()...)
 	_, _ = all, narrow
-	fmt.Println(faults.Disk())
+	fmt.Println(faults.PowerLossEffects())
 	// Output:
 	// [disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered]
 }

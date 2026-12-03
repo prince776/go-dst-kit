@@ -40,7 +40,7 @@ func DefaultFaults() fault.Mix {
 	return fault.Enable(
 		"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",
 		"disk.full", "disk.errors").
-		Enable(faults.Disk()...).Enable(faults.Network()...).Enable(faults.Gray()...)
+		Enable(faults.PowerLossEffects()...).Enable(faults.Network()...).Enable(faults.Gray()...)
 }
 
 // Settings are a run's settings that aren't faults: the scheduler, the

@@ -109,7 +109,10 @@ decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;
-- `//dst:ok rule: why` excuses one line.
+- `//dst:ok rule: why` excuses one line of that rule, `//dst:ok why` of
+  every rule. A reason that starts with a word and a colon (`Note: ...`)
+  reads as rules, and dstlint reports the unknown one; write
+  `//dst:ok: Note: ...` to excuse every rule with it.
 
 `-scope` prints each package's verdict and why. When none of the
 packages it was given is in scope, dstlint says it checked nothing.
@@ -118,9 +121,9 @@ It reports raw goroutines, channels, selects, the clock, sync
 primitives, context timers, global randomness and the os, os/exec, net
 (including name resolution), net/http (servers, clients, transports,
 httptest) and gRPC entry points, each with its World replacement and its
-rule's name in brackets (`[escape]`, `[current]`, `[ctx-watcher]`,
-`[real-clock]`, `[shared-primitive]`, `[pooled-world-value]`,
-`[now-sub]`, `[unset-world]`, `[mutable-global]`, `[atomic]`: sync/atomic,
+rule's name in brackets (`[escape]`, `[dst-current]`, `[context-watcher]`,
+`[real-clock]`, `[global-primitive]`, `[pooled-world-value]`,
+`[now-sub]`, `[unset-world]`, `[global-mutable]`, `[atomic]`: sync/atomic,
 where dst's typed atomics would be explored, and `[step-result]`:
 `dst.Step`'s error thrown away). It also reports what
 the Go runtime gives each real process and a simulation's one test
