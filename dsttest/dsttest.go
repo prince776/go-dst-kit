@@ -274,6 +274,11 @@
 //     than the test's (the test took another path in a new process) is
 //     refused: the sweep fails, saying so, rather than the worker
 //     answering for it.
+//   - [worker-explains-early-end] A worker whose test ends before the
+//     Runner it serves, after an earlier one (whose report is empty in a
+//     worker), says so in the output the sweep's failure shows: which run
+//     it serves, which earlier run (file:line) the test stopped after,
+//     and that the runs must all come first, then the assertions.
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
 //     -test.cpu is given), each of a sweep's n workers runs with
 //     GOMAXPROCS max(1, P/n), P the test process's.

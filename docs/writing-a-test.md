@@ -545,8 +545,11 @@ it never runs in a worker. So:
   behind a `sync.Once`.
 - **Earlier `Run` calls in the same test return empty reports** in a
   worker serving a later one, without failing the test. Don't fail the
-  test on an earlier call's report (one `Run` per test or subtest keeps
-  it simple). A test that can't reach the call the same way in a new
+  test on an earlier call's report, directly or through a helper
+  (`mustFail(t, rep)`), before a later call (one `Run` per test or
+  subtest keeps it simple). A worker whose test stops that way says
+  which run it serves and where the test stopped, in the sweep's
+  failure. A test that can't reach the call the same way in a new
   process fails, saying so.
 - **The setup function runs in the worker**: state it writes outside the
   simulation (a variable of the test's, counting seeds) stays there.
