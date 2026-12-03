@@ -141,6 +141,16 @@ func TestPCTReplays(t *testing.T) {
 	}
 }
 
+// spinner's spin is a goroutine with a name of its own (a method's, not
+// the number the compiler gives a closure).
+type spinner struct{ w *dst.World }
+
+func (s spinner) spin() {
+	for {
+		s.w.Yield()
+	}
+}
+
 // A run past its step limit names the busiest tasks: a spinning
 // goroutine among sleepy ones is named first with most of the steps.
 // Fails if it isn't, or if the error has no busiest list.
@@ -153,11 +163,7 @@ func TestLimitNamesBusiest(t *testing.T) {
 				}
 			})
 		}
-		w.Go(func() { // the spinner
-			for {
-				w.Yield()
-			}
-		})
+		w.Go(spinner{w}.spin)
 		for {
 			w.Sleep(time.Hour)
 		}
@@ -171,7 +177,7 @@ func TestLimitNamesBusiest(t *testing.T) {
 		t.Fatalf("no busiest list: %v", msg)
 	}
 	first := strings.SplitN(msg[i+len("busiest: "):], ",", 2)[0]
-	if !strings.Contains(first, "TestLimitNamesBusiest.func1.2") {
+	if !strings.Contains(first, "spinner.spin") {
 		t.Errorf("the spinner isn't named first: %v", msg)
 	}
 	t.Log(msg)
