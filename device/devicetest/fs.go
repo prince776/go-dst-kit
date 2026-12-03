@@ -299,6 +299,26 @@ func fsRename(w *dst.World) {
 	if err := fsys.Rename("missing", "x"); !errors.Is(err, fs.ErrNotExist) {
 		failf("rename missing: %v", err)
 	}
+	// os.Rename refuses an existing directory as the new name (rename(2)
+	// would replace an empty one): a directory onto an empty directory,
+	// onto itself, a file onto a directory; a missing old name comes first.
+	must(fsys.Mkdir("e", 0o755))
+	must(fsys.Mkdir("empty", 0o755))
+	for _, old := range []string{"e", "empty", "d/moved"} {
+		if err := fsys.Rename(old, "empty"); !errors.Is(err, syscall.EEXIST) {
+			failf("rename %s onto the directory empty: %v; want EEXIST", old, err)
+		}
+	}
+	if err := fsys.Rename("missing", "empty"); !errors.Is(err, fs.ErrNotExist) {
+		failf("rename a missing name onto a directory: %v; want not-exist", err)
+	}
+	if es, err := fsys.ReadDir("."); err != nil || fmt.Sprint(names(es)) != "[d/ e/ empty/]" {
+		failf("after the refused renames the root holds %v, %v", names(es), err)
+	}
+	// A directory onto a file is rename(2)'s ENOTDIR.
+	if err := fsys.Rename("e", "d/moved"); !errors.Is(err, syscall.ENOTDIR) {
+		failf("rename a directory onto a file: %v; want ENOTDIR", err)
+	}
 }
 
 func fsRemove(w *dst.World) {

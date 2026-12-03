@@ -944,7 +944,8 @@ func (f *FS) RemoveAll(name string) error {
 	return f.Remove(name)
 }
 
-// Rename is os.Rename: atomic, replacing a file at newpath.
+// Rename is os.Rename: atomic, replacing a file at newpath, and refusing
+// a directory there (EEXIST), as os.Rename does on every platform.
 func (f *FS) Rename(oldpath, newpath string) error {
 	f.enter()
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
@@ -969,17 +970,17 @@ func (f *FS) Rename(oldpath, newpath string) error {
 		return linkErr(err)
 	}
 	if target, ok := d2.liveDents[b2]; ok {
+		if target.dir {
+			// os.Rename's rule, not rename(2)'s (which replaces an empty
+			// directory): an existing directory as the new name is
+			// refused, even the old name itself.
+			return linkErr(syscall.EEXIST)
+		}
 		if target == ino {
 			return nil
 		}
-		if target.dir != ino.dir {
-			if target.dir {
-				return linkErr(syscall.EISDIR)
-			}
+		if ino.dir {
 			return linkErr(syscall.ENOTDIR)
-		}
-		if target.dir && len(target.liveDents) > 0 {
-			return linkErr(syscall.ENOTEMPTY)
 		}
 	}
 	if ino.dir && strings.HasPrefix(op2+"/", op1+"/") {

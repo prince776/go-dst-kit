@@ -11784,7 +11784,8 @@ func (f *FS) RemoveAll(name string) error
     RemoveAll is os.RemoveAll.
 
 func (f *FS) Rename(oldpath, newpath string) error
-    Rename is os.Rename: atomic, replacing a file at newpath.
+    Rename is os.Rename: atomic, replacing a file at newpath, and refusing a
+    directory there (EEXIST), as os.Rename does on every platform.
 
 func (f *FS) Stall(d time.Duration) bool
     Stall makes the disk stop answering for d from now (or until a later stall's
