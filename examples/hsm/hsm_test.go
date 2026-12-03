@@ -130,6 +130,7 @@ func TestPlantedReuseSession(t *testing.T) {
 // Without crashes the session lives: the plant passes everything else.
 func TestReuseSessionNeedsCrashes(t *testing.T) {
 	o := opts(fault.Enable("link.cut", "clock.step", "disk.stall", "hsm.fail", "points.latency"))
+	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(hsm.Bugs{ReuseSession: true})); len(rep.Failed) > 0 {
 		t.Fatalf("ReuseSession failed without crashes: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
