@@ -67,6 +67,7 @@ def expand(md, text):
         return f"```{lang}\n{region(f.read_text(), name)}\n```"
     text = re.sub(r"^<<< @/(\S+?)(?:#(\S+?))?(?:\{.*\})?\s*$", snippet, text, flags=re.M)
     text = re.sub(r"<!--@include: (\S+?)-->", lambda m: (md.parent / m.group(1)).read_text().rstrip("\n"), text)
+    text = re.sub(r"^<!-- recorded: \S+ -->\n", "", text, flags=re.M)  # check-samples.py's markers
     return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
 
 
