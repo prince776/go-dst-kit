@@ -20,13 +20,23 @@ jobs:
           key: library
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
-      # dsttest's sweeps take 6 to 9 minutes under -race on CI's runners,
+      # -race on the newest release only: the race detector costs about 7x
+      # (dsttest: 330s against 45s), its findings don't depend on the
+      # release, and the newest runtime is where a race-detector or
+      # runtime-internals regression shows first. What does depend on the
+      # release (internal/goid, std's behaviour) runs on both.
+      # dsttest's sweeps take 4 to 7 minutes under -race on CI's runners,
       # near go test's 10m default.
-      - run: go test -race -count=1 -timeout 20m ./...
+      - if: matrix.go == 'stable'
+        run: go test -race -count=1 -timeout 20m ./...
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
-      - run: go test -count=1 $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
+      - if: matrix.go == 'stable'
+        run: go test -count=1 $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
+      # Without -race: every test, the !race ones among them.
+      - if: matrix.go != 'stable'
+        run: go test -count=1 -timeout 20m ./...
       # The other build-tag sets: the dstbugs build, and the platforms
       # CI doesn't run on (vet type-checks their files, tests included).
       - run: go vet -tags dstbugs ./...
