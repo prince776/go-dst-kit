@@ -17,7 +17,8 @@
 // The coordinator (the process calling Do) holds all state across jobs;
 // a worker holds nothing but what its budget measures.
 //
-// Laws (tests in dsttest, which drives it):
+// What it guarantees is stated, and tested, in dsttest, which drives it
+// (each id below is a law of dsttest's):
 //   - [exec-same] A job's result is the same in-process and in a worker.
 //   - [worker-races-reported] In a -race build, a data race the race
 //     detector finds in a worker during a job is that job's
