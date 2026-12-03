@@ -83,7 +83,8 @@ func TestSuiteCanFail(t *testing.T) {
 	}
 }
 
-// Verifies: [behaves-like-os]
+// Verifies: [behaves-like-os], [link-shares-data], [lock-exclusive]
+// (the suite's fs/link and fs/lock cases are the last two's)
 // Fails if: the simulated disk differs from the operating system's
 // filesystem in any checked way (or the real World's FS isn't os). The
 // suite can fail: devicetest's TestSuiteCatches.

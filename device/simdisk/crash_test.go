@@ -785,9 +785,11 @@ func modeName(ordered bool) string {
 	return "harsh"
 }
 
-// Verifies: [crash-is-legal], [sync-is-durable], [behaves-like-os]
+// Verifies: [crash-is-legal], [sync-is-durable], [behaves-like-os], [link-is-a-dir-change]
 // Fails if: a crash leaves a state the rules don't allow (including losing
-// synced data or names), in either mode.
+// synced data or names, or keeping a link whose directory wasn't synced
+// where the model doesn't, or a link's data the file's own rules lost), in
+// either mode.
 func TestCrashIsLegal(t *testing.T) {
 	for _, ordered := range []bool{false, true} {
 		r := rand.New(rand.NewPCG(42, 1))
@@ -803,9 +805,10 @@ func TestCrashIsLegal(t *testing.T) {
 	}
 }
 
-// Verifies: [crash-explores]
-// Fails if: some legal crash state never happens: a fake kinder than a
-// real disk passes the test above and fails this one.
+// Verifies: [crash-explores], [link-is-a-dir-change]
+// Fails if: some legal crash state never happens (an unsynced link lost
+// among them: at least 10 explored sequences make one): a fake kinder
+// than a real disk passes the test above and fails this one.
 func TestCrashExplores(t *testing.T) {
 	for _, ordered := range []bool{false, true} {
 		r := rand.New(rand.NewPCG(7, 1))

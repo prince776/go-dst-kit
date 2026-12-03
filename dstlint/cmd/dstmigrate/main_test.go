@@ -550,6 +550,7 @@ func TestMigrateTestWorldImports(t *testing.T) {
 	}
 }
 
+// Verifies: [gosched-advice]
 // -gosched keeps a named function's runtime.Gosched as w.Gosched (a
 // turn for others in a loop that makes its own progress); every other
 // Gosched still becomes w.Yield; a name that matches no function is
