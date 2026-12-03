@@ -52,6 +52,26 @@ builds against v1.y for y > x, except where it relied on a bug, on
 something documented as unspecified, or on unkeyed struct literals of
 the kit's types.
 
+## What you type and what gets written
+
+Names that end up in your code, your scripts and your files are part of
+the API. From v1.0.0:
+
+| What | Promise |
+|---|---|
+| `-dst.*` flags (`go test -args -help` lists them) | stable: no flag is renamed or removed, and none changes meaning, before v2; new flags may be added |
+| `-dst.json` records | stable within a schema (`"schema"` in every record): fields are only added, so a reader ignores the ones it doesn't know; a change of a field's meaning, or its removal, is a new schema, named in the release notes |
+| Corpus entries (`testdata/dst`) | each carries `"version"`; a release reads every earlier version, and an entry from a newer one fails the test saying to update go-dst-kit or delete it. An entry may stop replaying exactly (see Determinism and replay), never stop loading |
+| Failure bundles | experimental: the format (`"format": "dst-bundle/2.x"`) adds fields within a major; a new major is a new `dst`, which refuses the old bundles saying so. That a failing seed writes a bundle, and the bundle's replay command, are stable |
+| `cmd/dst` | stable: its command names, flags and exit codes (0 done, 1 failed or different, 2 a usage error); its output's text is experimental, `explain -json`'s fields follow the `-dst.json` rule |
+| Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Expect` can name; a renamed one is in the release notes |
+| `//dst:ok` comments, rule names, `-disable` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
+| `//dst:simulated`, `//dst:real` | stable with `dstlint` v1.0.0 |
+| `dstmigrate`'s flags | experimental (see Packages) |
+
+Before v1, these follow the 0.x policy: a minor release may change them,
+and the CHANGELOG lists each change.
+
 ## Behaviour: the laws
 
 The package docs list each package's laws: the `Verified:` statements,
@@ -130,7 +150,8 @@ library.
 | `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
 | Host names and addresses | abstracted | a host is reached by its name (or an IP literal it is named by); no DNS |
-| `dsthttp`, `dstgrpc` | API-equivalent | the real `net/http` and gRPC, over the World's network |
+| `dsthttp` | API-equivalent, for handlers and clients | `net/http`'s handlers, clients and types over the World's network; the server loop and transport are the kit's (one connection per request, a response buffered until the handler returns or flushes) |
+| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
 | Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
 
 ## Platforms
