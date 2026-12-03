@@ -15,6 +15,7 @@ import (
 var NetChecks = []Check{
 	{"net/echo", netEcho},
 	{"net/stream-in-order", netStream},
+	{"net/concurrent-writes", netConcurrentWrites},
 	{"net/refused", netRefused},
 	{"net/dial-timeout", netDialTimeout},
 	{"net/read-deadline", netDeadline},
@@ -24,6 +25,53 @@ var NetChecks = []Check{
 	{"udp/connected", udpConnected},
 	{"udp/read-deadline", udpDeadline},
 	{"udp/close-unblocks", udpClose},
+}
+
+// netConcurrentWrites: goroutines writing to one connection at once, each
+// one Write larger than any window (6MiB of one byte), deliver each
+// Write's bytes whole, one after another: Go holds a net.Conn's write
+// lock for the whole Write.
+func netConcurrentWrites(w *dst.World) {
+	const writers, size = 3, 6 << 20
+	ln := listen(w)
+	defer ln.Close()
+	got := dst.MakeChan[[]byte](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got.Send(nil)
+			return
+		}
+		defer c.Close()
+		b, _ := io.ReadAll(c)
+		got.Send(b)
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	errs := make([]error, writers)
+	var wg dst.WaitGroup
+	for g := range writers {
+		wg.Go(w, func() {
+			_, errs[g] = c.Write(bytes.Repeat([]byte{byte('a' + g)}, size))
+		})
+	}
+	wg.Wait()
+	c.Close()
+	for _, err := range errs {
+		must(err)
+	}
+	b, _ := got.Recv()
+	if len(b) != writers*size {
+		failf("read %d bytes, want %d", len(b), writers*size)
+	}
+	seen := map[byte]bool{}
+	for i := 0; i < len(b); i += size {
+		run := b[i : i+size]
+		if seen[run[0]] || bytes.Count(run, run[:1]) != size {
+			failf("the Writes' bytes interleave: the run at %d starts %q and isn't one Write's", i, run[0])
+		}
+		seen[run[0]] = true
+	}
 }
 
 func listen(w *dst.World) net.Listener {
