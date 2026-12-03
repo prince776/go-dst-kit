@@ -266,6 +266,9 @@ jobs:
           go-version: stable
           key: nightly-race
       - run: set -o pipefail; go test -race -count=1 -timeout 40m ./... 2>&1 | tee "$RUNNER_TEMP/race.txt"
+      # The real World's stress tests, 50 times the push run's rounds.
+      - if: success() || failure()
+        run: set -o pipefail; DST_STRESS=50 go test -race -count=1 -timeout 40m -run Stress ./internal/worldtest 2>&1 | tee -a "$RUNNER_TEMP/race.txt"
       - if: failure()
         run: |
           { echo "## nightly-race: failed"; echo '```'

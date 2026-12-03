@@ -130,7 +130,10 @@ macos() {
 	unset GOTOOLCHAIN
 }
 
-nightly_race() { step "nightly-race" env GOTOOLCHAIN=$GS go test -race -count=1 -timeout 40m ./...; }
+nightly_race() {
+	step "nightly-race" env GOTOOLCHAIN=$GS go test -race -count=1 -timeout 40m ./...
+	step "nightly-race: stress" env GOTOOLCHAIN=$GS DST_STRESS=50 go test -race -count=1 -timeout 40m -run Stress ./internal/worldtest
+}
 nightly_sweep() {
 	step "nightly-sweep" env GOTOOLCHAIN=$G scripts/nightly.sh
 	step "nightly-sweep: examples -race" env GOTOOLCHAIN=$G bash -c 'cd examples && go test -race -count=1 -timeout 30m ./...'
