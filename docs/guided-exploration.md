@@ -67,6 +67,12 @@ guidance works.
 Steer by `Explore.By: []string{"markers", "states", "progress"}` (the default adds
 "order" and "pairs", which cost a stack walk per scheduling point).
 
+An interleaving pair names two of your program's lines (function and
+line; go-dst-kit's own frames never count), so a guided exploration
+replays exactly on the same code, but its results move when your code
+moves: an edit that shifts a line where goroutines hand off changes which
+runs it forks.
+
 ## Strikes
 
 Half of all forks (`Explore.Strike`, default 0.5) *strike*: just after the

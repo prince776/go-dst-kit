@@ -111,4 +111,10 @@ in any release.
 `By: []string{"markers", "states", "progress"}` skips interleaving pairs,
 which cost a stack walk per scheduling step.
 
+An interleaving pair names two of your program's lines (function and
+line; go-dst-kit's own frames never count), so a guided exploration
+replays exactly on the same code, but its results move when your code
+moves: an edit that shifts a line where goroutines hand off changes which
+runs it forks.
+
 Next: [Running in CI](/guides/ci).

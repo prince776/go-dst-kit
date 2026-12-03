@@ -949,6 +949,12 @@ func (s *Scheduler) FirstMarks() map[string]uint64 { return s.firstAt }
 //     step), never a go-dst-kit frame; its seed run again records the
 //     same pairs at the same steps; recording pairs doesn't change the
 //     run, and nothing is recorded when Pairs is off.
+//   - [kit-frames-arent-sites] Through dsttest too (its harness, the
+//     fault injector, the faults), no site is a frame of go-dst-kit's
+//     own code: a pair names only the program's lines, so a guided
+//     exploration doesn't change with a kit release that moves a line of
+//     its own. (A program's own sites are function and line: guided
+//     results move when its code moves.)
 //   - [pairs-same-in-every-process] A seed records the same pairs, at the
 //     same steps, in a new process.
 func (s *Scheduler) FirstPairs() map[uint64]uint64 { return s.pairs }

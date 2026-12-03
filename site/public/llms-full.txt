@@ -1652,8 +1652,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 13.735s (437x), 22239311 steps
-          a fork struck                                       72 seeds ( 24.0%)       90 times
+    300 seeds from 1: 1h40m0s simulated in 1m16.536s (78x), 21215602 steps
+          a fork struck                                       68 seeds ( 22.7%)       76 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -3301,6 +3301,12 @@ in any release.
 
 `By: []string{"markers", "states", "progress"}` skips interleaving pairs,
 which cost a stack walk per scheduling step.
+
+An interleaving pair names two of your program's lines (function and
+line; go-dst-kit's own frames never count), so a guided exploration
+replays exactly on the same code, but its results move when your code
+moves: an edit that shifts a line where goroutines hand off changes which
+runs it forks.
 
 Next: [Running in CI](guides/ci.md).
 

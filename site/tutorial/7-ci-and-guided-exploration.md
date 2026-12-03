@@ -66,8 +66,8 @@ exports that gauge:
 <!-- recorded: examples/tutorial/ch7 -->
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 13.735s (437x), 22239311 steps
-          a fork struck                                       72 seeds ( 24.0%)       90 times
+    300 seeds from 1: 1h40m0s simulated in 1m16.536s (78x), 21215602 steps
+          a fork struck                                       68 seeds ( 22.7%)       76 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```

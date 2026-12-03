@@ -36,27 +36,30 @@ func (s *Scheduler) noteSite(t *Task) {
 // of function and line, so the cache is shared by every run.
 var siteCache sync.Map
 
-// libraryPrefixes are go-dst-kit's packages whose frames aren't sites: the
-// World and what implements it, each named exactly, so that go-dst-kit's
-// test packages (internal/sched_test, dsttest_test, ...), the contract
-// suite's programs (internal/worldtest) and the examples count as
-// programs under test.
-var libraryPrefixes = []string{
-	"runtime.",
-	"github.com/prince776/go-dst-kit/dst.",
-	"github.com/prince776/go-dst-kit/internal/sched.",
-	"github.com/prince776/go-dst-kit/internal/simworld.",
-	"github.com/prince776/go-dst-kit/internal/devenv.",
-	"github.com/prince776/go-dst-kit/device.",
-	"github.com/prince776/go-dst-kit/device/simdisk.",
-	"github.com/prince776/go-dst-kit/device/simnet.",
-	"github.com/prince776/go-dst-kit/sim.",
-	"github.com/prince776/go-dst-kit/internal/points.",
-	"github.com/prince776/go-dst-kit/internal/worldhook.",
-	"github.com/prince776/go-dst-kit/realworld.",
-	"github.com/prince776/go-dst-kit/check.",
-	"github.com/prince776/go-dst-kit/dsthttp.",
-	"github.com/prince776/go-dst-kit/dstgrpc.",
+// kitModule is go-dst-kit's module path: every package under it (its
+// other modules' included: dstgrpc, contrib) is library, but programs.
+const kitModule = "github.com/prince776/go-dst-kit/"
+
+// programs are go-dst-kit's packages that are programs under test, not
+// library: the contract suites' programs (internal/worldtest,
+// device/devicetest) and the examples; and every test package (a
+// package path ending in _test). A frame in a _test.go file is a
+// program's too (isLibraryFrameAt).
+var programs = []string{
+	kitModule + "internal/worldtest",
+	kitModule + "device/devicetest",
+	kitModule + "examples/",
+	kitModule + "site/",
+}
+
+// funcPackage is the package path of a function's name as runtime frames
+// give it ("example.com/a/b.(*T).M" -> "example.com/a/b").
+func funcPackage(fn string) string {
+	slash := strings.LastIndexByte(fn, '/') + 1
+	if dot := strings.IndexByte(fn[slash:], '.'); dot >= 0 {
+		return fn[:slash+dot]
+	}
+	return fn
 }
 
 // isLibrary reports whether fn's frames are skipped: go-dst-kit's own, and
@@ -66,12 +69,22 @@ func isLibrary(fn string) bool {
 	if strings.HasSuffix(fn, ".dstRecv") || strings.Contains(fn, ".dstRecv[") {
 		return true
 	}
-	for _, p := range libraryPrefixes {
-		if strings.HasPrefix(fn, p) {
-			return true
+	if strings.HasPrefix(fn, "runtime.") {
+		return true
+	}
+	if !strings.HasPrefix(fn, kitModule) {
+		return false
+	}
+	pkg := funcPackage(fn)
+	if strings.HasSuffix(pkg, "_test") {
+		return false
+	}
+	for _, p := range programs {
+		if pkg == strings.TrimSuffix(p, "/") || strings.HasPrefix(pkg, p) || strings.HasPrefix(pkg, p+"/") {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // callerSite is the first frame of the current goroutine's stack outside
@@ -101,7 +114,7 @@ func siteAt(pc uintptr) uint64 {
 	frames := runtime.CallersFrames([]uintptr{pc})
 	for {
 		f, more := frames.Next()
-		if f.Function != "" && !isLibrary(f.Function) {
+		if f.Function != "" && !isLibraryFrameAt(f) {
 			name := f.Function + ":" + strconv.Itoa(f.Line)
 			h := hashSite(name)
 			siteNames.Store(h, name)
@@ -209,7 +222,7 @@ func nilWorldSite() string {
 		frames := runtime.CallersFrames([]uintptr{pc})
 		for {
 			f, more := frames.Next()
-			if f.Function != "" && !isLibrary(f.Function) {
+			if f.Function != "" && !isLibraryFrameAt(f) {
 				fn := f.Function
 				if i := strings.LastIndexByte(fn, '/'); i >= 0 {
 					fn = fn[i+1:]
@@ -227,4 +240,23 @@ func nilWorldSite() string {
 		}
 	}
 	return "go-dst-kit"
+}
+
+// KnownSites is every site this process has hashed so far: its name
+// (function and line) and its file and line ("" for a start).
+func KnownSites() (names, files []string) {
+	siteNames.Range(func(k, v any) bool {
+		f, _ := siteFiles.Load(k)
+		file, _ := f.(string)
+		names, files = append(names, v.(string)), append(files, file)
+		return true
+	})
+	return names, files
+}
+
+// isLibraryFrameAt is isLibrary for a frame: one in a _test.go file is a
+// program's even in a kit package's internal test (a dsttest or cmd/dst
+// test's workload).
+func isLibraryFrameAt(f runtime.Frame) bool {
+	return !strings.HasSuffix(f.File, "_test.go") && isLibrary(f.Function)
 }
