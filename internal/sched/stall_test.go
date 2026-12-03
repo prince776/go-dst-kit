@@ -166,13 +166,23 @@ func TestStallFindsItsOwnRun(t *testing.T) {
 	}
 	o := stallOpts(false)
 	o.Watchdog = 600 * time.Millisecond
+	ch := make(chan int)
 	r := simworld.Run(o, func(w *dst.World) {
 		w.Sleep(time.Millisecond)
-		ch := make(chan int)
 		<-ch // the watchdog ends it
 	})
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "blocked outside the World, in chan receive at") {
 		t.Errorf("the watchdog: %v", r.Err)
+	}
+	// Let the goroutine the watchdog gave up on go: left blocked it stays
+	// a simulation's for the life of the process (Active), which a later
+	// test of what runs leave behind would see.
+	close(ch)
+	for deadline := time.Now().Add(5 * time.Second); sched.Active() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if sched.Active() {
+		t.Error("the goroutine the watchdog gave up on is still a simulation's 5s after its wait ended")
 	}
 }
 
