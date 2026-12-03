@@ -63,6 +63,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [API at a glance](reference/api.md): The packages, each with one job, and the names you'll use.
 - [Substitutions](reference/substitutions.md): Everything that waits or is nondeterministic, and its World form.
 - [The fault model](reference/fault-model.md): Every fault the model allows is one real systems produce, so a failure under it is a real bug, not a simulator artifact.
+- [Fault specification](reference/fault-spec.md): Two properties are checked for each device:
 - [Flags and options](reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
 - [CLI tools](reference/tools.md): Reads a failing seed's bundle: events, stacks, fault timeline.
 - [Compatibility](reference/compatibility.md): What go-dst-kit promises before v1, what it will promise from v1.0.0, and what it doesn't.

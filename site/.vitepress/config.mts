@@ -103,6 +103,7 @@ export default defineConfig({
           { text: 'API at a glance', link: '/reference/api' },
           { text: 'Substitutions', link: '/reference/substitutions' },
           { text: 'The fault model', link: '/reference/fault-model' },
+          { text: 'Fault specification', link: '/reference/fault-spec' },
           { text: 'Flags and options', link: '/reference/flags' },
           { text: 'CLI tools', link: '/reference/tools' },
           { text: 'Compatibility', link: '/reference/compatibility' },
