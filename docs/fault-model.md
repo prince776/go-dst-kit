@@ -107,9 +107,8 @@ a law in the package that implements it, with a test.
   outside the World calling `Done`, `Err` or `Deadline` on a simulated
   context; a dead process's file, socket or listener used; a
   run exceeding its step or time limit; a World operation from a goroutine
-  the World didn't start, or from an `Always` invariant (checked on every
-  World operation on amd64 and arm64, where reading the goroutine's
-  identity costs a few nanoseconds; on every 256th elsewhere).
+  the World didn't start, or from an `Always` invariant (checked on every World operation: a few nanoseconds on amd64 and
+  arm64, about 2µs elsewhere).
 - Reported as warnings (the run passes; `Report.Stalls`, logged once per
   site): a goroutine blocked outside the World for `StallWarn`, with what
   it waits in and where (an escape: `-dst.strict` fails it); one busy
@@ -364,7 +363,8 @@ Connections are TCP-like streams (`net.Conn`), between hosts addressed
 by their names. UDP is below.
 
 - Bytes arrive in order, exactly once, after a latency of a floor plus an
-  exponential tail (drawn per seed, occasionally spiking 20×).
+  exponential tail (drawn per seed; with `link.latency-spike`, in a
+  quarter of the seeds, twenty times the mean).
 - A **partition** (symmetric, or one way) stalls traffic: nothing is lost,
   and healing delivers what was held. Dials into a partition wait until
   healed or until their context expires.

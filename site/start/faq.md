@@ -103,12 +103,14 @@ two hand edits. [How hard will it be?](/guides/migrating#how-hard-will-it-be),
 
 They model what a disk and a network are allowed to do, not what ext4
 or your NIC does. The [fault model](/reference/fault-model) lists each
-fault and what it may break. Each model rule is a law with a test that
-fails if it stops holding; `device/devicetest` runs the same contract
-checks against the simulated devices and the real `os` and `net`. Tests
-comparing the models with real filesystems are being added. A pass is
+fault and what it may break, and each model rule is a law with a test
+that fails if it stops holding. The checks: a reference file system held
+to the real OS on Linux and macOS; the simulated disk and network
+checked for linearizability against reference models under hundreds of
+schedules; and contract suites run against both the simulation and the
+real `os` and `net`. They found four model bugs, all fixed. A pass is
 evidence about the behaviours modelled, not about your hardware.
-[The simulated disk](/internals/disk), [the network](/internals/network)
+[How the models are checked](/internals/models)
 
 ## Which platforms and Go versions?
 
