@@ -12,7 +12,9 @@ included).
   scripts/test-fast.py -- ARGS      pass ARGS to go test (-short, -run X, ...)
 
 A change to a module's go.mod or to a file outside any package tests the
-whole module. See CONTRIBUTING.md for the tiers.
+whole module. A change to dst/ also tests dstlint's substitution table
+(it checks dst's exported API, loaded at run time), and the dstlint
+module runs on Go 1.26, which it needs, whatever GOTOOLCHAIN pins. See CONTRIBUTING.md for the tiers.
 """
 import json
 import os
@@ -22,6 +24,13 @@ import sys
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 # Each module and the path prefixes that belong to it (the root's excludes the others).
 MODULES = ["dstgrpc", "dstlint", "examples", "contrib", "site/snippets"]
+# dstlint's substitution table is checked against dst's exported API,
+# which its test loads from the root at run time (no import shows it):
+# a change to dst/ tests it too.
+API_WATCHERS = {"dst/": ("dstlint", "github.com/prince776/go-dst-kit/dstlint/internal/subst")}
+# dstlint's module needs Go 1.26 (its go.mod says so): run it with that
+# toolchain whatever GOTOOLCHAIN pins for the rest.
+TOOLCHAIN = {"dstlint": "go1.26.0"}
 
 
 def git(*args):
@@ -42,10 +51,17 @@ def module_of(path):
     return "."
 
 
+def modenv(mod):
+    env = dict(os.environ)
+    if mod in TOOLCHAIN:
+        env["GOTOOLCHAIN"] = TOOLCHAIN[mod]
+    return env
+
+
 def packages(mod):
     """Each package of mod: its import path, dir, and what it and its tests depend on."""
     out = subprocess.run(["go", "list", "-e", "-json=ImportPath,Dir,Deps,TestImports,XTestImports", "./..."],
-                         cwd=os.path.join(ROOT, mod), capture_output=True, text=True, check=True).stdout
+                         cwd=os.path.join(ROOT, mod), env=modenv(mod), capture_output=True, text=True, check=True).stdout
     dec, pkgs, i = json.JSONDecoder(), [], 0
     while i < len(out):
         if out[i].isspace():
@@ -106,13 +122,20 @@ def main():
     if not by_mod:
         print("no changes since", base)
         return 0
+    extra = {}
+    for f in by_mod.get(".", []):
+        for prefix, (mod, pkg) in API_WATCHERS.items():
+            if f.startswith(prefix) and f.endswith(".go"):
+                extra.setdefault(mod, set()).add(pkg)
+                by_mod.setdefault(mod, [])
     code = 0
     for mod, fs in sorted(by_mod.items()):
         if mod == "site/snippets":
             continue  # compiled by the docs job, not tested
-        if not any(f.endswith((".go", "go.mod", "go.sum")) or "/testdata/" in f for f in fs):
-            continue
-        pkgs = affected(mod, fs)
+        pkgs = []
+        if any(f.endswith((".go", "go.mod", "go.sum")) or "/testdata/" in f for f in fs):
+            pkgs = affected(mod, fs)
+        pkgs = sorted(set(pkgs) | extra.get(mod, set()))
         if not pkgs:
             continue
         if "--list" in args:
@@ -121,7 +144,7 @@ def main():
         flags = (["-race"] if "--race" in args else []) + ([] if "--full" in args else ["-short"])
         cmd = ["go", "test", "-count=1"] + flags + goargs + pkgs
         print(f"[{mod}] go test {' '.join(flags)} {len(pkgs)} package(s)", flush=True)
-        code |= subprocess.run(cmd, cwd=os.path.join(ROOT, mod)).returncode
+        code |= subprocess.run(cmd, cwd=os.path.join(ROOT, mod), env=modenv(mod)).returncode
     return code
 
 
