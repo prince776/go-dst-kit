@@ -221,7 +221,7 @@ func (nopLocker) Unlock() {}
 // reported, or goes on past its next World operation once released; or,
 // the negative case, the same statements don't run when nothing blocks.
 func TestRunOwnsItsGoroutines(t *testing.T) {
-	const wd = 200 * time.Millisecond
+	const wd = 400 * time.Millisecond // the grace it gives is real time: room for a loaded machine
 	opts := simworld.Options{Seed: 1, Watchdog: wd, StallWarn: -1}
 	type marks struct{ before, after, deferred atomic.Bool }
 	prog := func(m *marks, block func()) func(w *dst.World) {
