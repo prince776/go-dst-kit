@@ -199,14 +199,15 @@
 //     reflect.Value's MapRange and MapKeys. A map range whose body only
 //     computes, logs or reads the clock is not.
 //   - [flags-setup-state] In a _test.go file of any package, a setup
-//     given to dsttest.Run, Sweep or Explore, or a Runner's Run (a
+//     given to dsttest.Run, Sweep, Explore or Plants, or a Runner's Run (a
 //     function literal, a function of the package, a local variable
 //     holding a literal, or what a factory returns), that writes a
 //     variable declared outside it (the test function's, or a package's:
 //     assigns, increments, appends to, sets an element or field of,
 //     deletes from or clears, changes through sync/atomic or a sync.Map,
 //     or hands its address, or itself if a pointer or map, to a function
-//     of the package that writes through it, at any depth) is reported,
+//     of the package that writes through it, at any depth; itself or in
+//     a closure of the test's that it calls) is reported,
 //     also from a goroutine it starts, when the test function reads the
 //     variable after the run (later, in a defer, or in a loop around the
 //     run) or, for a package's variable, another test reads it. Not
@@ -215,7 +216,7 @@
 //     that rebinds its parameter or only reads through it, RunSeed and
 //     RunPath (one seed, in this process), a non-test file.
 //   - [flags-run-order] In a _test.go file of any package, a call to
-//     dsttest.Run, Sweep or Explore, or a Runner's Run, inside a range
+//     dsttest.Run, Sweep, Explore or Plants, or a Runner's Run, inside a range
 //     over a map, or inside an if, switch or loop whose condition reads a
 //     dsttest Report or Result, is reported, up to the subtest (testing's
 //     Run) it is in; so is a t.Fatal*, FailNow, Skip*, runtime.Goexit or

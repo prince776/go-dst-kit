@@ -184,7 +184,8 @@ func TestMassRestartSidecars(t *testing.T) {
 // Verifies: [recovery-phase]
 // The test's own kill of one sidecar and pause of another, in the fault
 // phase, never undone: both run in the final check. Fails if recovery
-// leaves a sidecar dead or paused.
+// leaves a sidecar dead or paused; or (against vacuity) the kill and the
+// pause didn't take, so there was nothing to recover.
 func TestRecoveryEveryProcess(t *testing.T) {
 	var s1, s2 *Process
 	runOK(t, quiet, func(h *Harness) {
@@ -194,6 +195,9 @@ func TestRecoveryEveryProcess(t *testing.T) {
 			w.Sleep(10 * time.Millisecond)
 			s1.Kill()
 			s2.Pause()
+			if !s1.Dead() || !s2.Paused() {
+				h.Failf("in the fault phase: s1 dead %v, s2 paused %v, want both", s1.Dead(), s2.Paused())
+			}
 		})
 		h.Final("back", func(w *dst.World) error {
 			if s1.Dead() || s2.Paused() {
@@ -453,7 +457,7 @@ func TestAtBootIsPowerOn(t *testing.T) {
 			b.Restart()
 		})
 	})
-	if len(on) != 1 {
+	if len(on) != 1 || on[0] != "b" {
 		t.Fatalf("AtBoot fired on %v, want b's power-on alone", on)
 	}
 }

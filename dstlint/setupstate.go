@@ -15,7 +15,7 @@ const (
 )
 
 // setupState reports, in f (a _test.go file), a setup function given to
-// dsttest's Run, Sweep or Explore (or a Runner's Run) that writes a
+// dsttest's Run, Sweep, Explore or Plants (or a Runner's Run) that writes a
 // variable declared outside it which the calling function reads after the
 // run ([flags-setup-state]): a sweep runs its seeds in worker processes,
 // so the write stays in the worker and the test reads the value it
@@ -45,15 +45,26 @@ func setupState(pass *analysis.Pass, f *ast.File, writers map[*types.Func]writeS
 				continue
 			}
 			for _, st := range resolveSetups(pass, encl, a, 0) {
-				setupWrites(pass, st.body, writers, func(id *ast.Ident, at token.Pos, _ bool) {
-					v, ok := pass.TypesInfo.Uses[id].(*types.Var)
-					if !ok || v.IsField() || !st.outside(v) || !readAfter(pass, encl, call, v) && !readElsewhere(pass, encl, v) {
-						return
-					}
-					report(at, "the setup writes %s, declared outside it, and the test reads it after the run: a sweep runs seeds in worker processes, "+
-						"where the write stays, so what the test reads is the value it started with; report per-run observations with "+
-						"h.Note(key, value) and read them from the report (rep.Notes(key), dsttest.NotesOf, dsttest.SumNotes), or use h.Count, or check inside the run", v.Name())
-				})
+				check := func(body ast.Node, outside func(v *types.Var) bool) {
+					setupWrites(pass, body, writers, func(id *ast.Ident, at token.Pos, _ bool) {
+						v, ok := pass.TypesInfo.Uses[id].(*types.Var)
+						if !ok || v.IsField() || !outside(v) || !readAfter(pass, encl, call, v) && !readElsewhere(pass, encl, v) {
+							return
+						}
+						report(at, "the setup writes %s, declared outside it, and the test reads it after the run: a sweep runs seeds in worker processes, "+
+							"where the write stays, so what the test reads is the value it started with; report per-run observations with "+
+							"h.Note(key, value) and read them from the report (rep.Notes(key), dsttest.NotesOf, dsttest.SumNotes), or use h.Count, or check inside the run", v.Name())
+					})
+				}
+				check(st.body, st.outside)
+				// And the writes of the test's own helpers the setup calls
+				// (note := func(...) { bad = append(bad, ...) }): they run
+				// in the worker with it.
+				for _, lit := range calledLits(pass, encl, st.body) {
+					check(lit.Body, func(v *types.Var) bool {
+						return st.outside(v) && (v.Pos() < lit.Pos() || v.Pos() >= lit.End())
+					})
+				}
 			}
 		}
 		return true
@@ -129,6 +140,42 @@ func resolveSetups(pass *analysis.Pass, encl *ast.BlockStmt, e ast.Expr, depth i
 		return out
 	}
 	return nil
+}
+
+// calledLits are the function literals of encl, outside body, that body
+// calls through the local variables holding them, directly or through
+// one another: the test's helper closures a setup uses.
+func calledLits(pass *analysis.Pass, encl *ast.BlockStmt, body ast.Node) []*ast.FuncLit {
+	var out []*ast.FuncLit
+	seen := map[*ast.FuncLit]bool{}
+	var visit func(n ast.Node)
+	visit = func(n ast.Node) {
+		ast.Inspect(n, func(c ast.Node) bool {
+			call, ok := c.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+			if !ok {
+				return true
+			}
+			v, ok := pass.TypesInfo.Uses[id].(*types.Var)
+			if !ok {
+				return true
+			}
+			for _, lit := range assignedLits(pass, encl, v) {
+				if seen[lit] || lit.Pos() >= body.Pos() && lit.End() <= body.End() {
+					continue // inside the setup: its writes are the setup's
+				}
+				seen[lit] = true
+				out = append(out, lit)
+				visit(lit.Body)
+			}
+			return true
+		})
+	}
+	visit(body)
+	return out
 }
 
 // assignedLits are the function literals assigned to v in encl.
@@ -268,7 +315,7 @@ func readAfter(pass *analysis.Pass, encl *ast.BlockStmt, call *ast.CallExpr, v *
 	return found
 }
 
-// runsSeeds reports whether call is dsttest's Run, Sweep or Explore, or
+// runsSeeds reports whether call is dsttest's Run, Sweep, Explore or Plants, or
 // the Run method of a dsttest Runner.
 func runsSeeds(pass *analysis.Pass, call *ast.CallExpr) bool {
 	fn := callee(pass, call)
@@ -283,7 +330,7 @@ func runsSeeds(pass *analysis.Pass, call *ast.CallExpr) bool {
 		return fn.Name() == "Run" && recvName(sig.Recv().Type()) == "Runner"
 	}
 	switch fn.Name() {
-	case "Run", "Sweep", "Explore":
+	case "Run", "Sweep", "Explore", "Plants":
 		return true
 	}
 	return false

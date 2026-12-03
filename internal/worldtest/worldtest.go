@@ -249,18 +249,30 @@ func sleepAdvances(w *dst.World) {
 	}
 }
 
+// timersInOrder: three timers each fire once, none before its time. That
+// is what orders them: a timer received ahead of an earlier one was
+// received when both were due, which a receiver the machine kept from
+// running for a while (a loaded real one) may see, and Select then picks
+// either. So the order itself isn't asserted here: a receiver woken on
+// time, as a simulated one always is ([timers-follow-world-clock], which
+// has its own test), can only get 1, 2, 3 without one being early.
 func timersInOrder(w *dst.World) {
+	start := w.Now()
 	t3, t1, t2 := w.NewTimer(6*tick), w.NewTimer(2*tick), w.NewTimer(4*tick)
 	var order []int
-	for len(order) < 3 {
-		dst.Select(w,
-			dst.OnRecv(t1.C, func(time.Time, bool) { order = append(order, 1) }),
-			dst.OnRecv(t2.C, func(time.Time, bool) { order = append(order, 2) }),
-			dst.OnRecv(t3.C, func(time.Time, bool) { order = append(order, 3) }),
-		)
+	got := func(n int) func(time.Time, bool) {
+		return func(time.Time, bool) {
+			if e, d := w.Since(start), time.Duration(2*n)*tick; e < d {
+				failf("timer %d (of %v) was received after %v, with %v received before it", n, d, e, order)
+			}
+			if slices.Contains(order, n) {
+				failf("timer %d fired twice (received so far: %v)", n, order)
+			}
+			order = append(order, n)
+		}
 	}
-	if !slices.Equal(order, []int{1, 2, 3}) {
-		failf("fired in order %v", order)
+	for len(order) < 3 {
+		dst.Select(w, dst.OnRecv(t1.C, got(1)), dst.OnRecv(t2.C, got(2)), dst.OnRecv(t3.C, got(3)))
 	}
 }
 
@@ -924,6 +936,14 @@ func condSignalBroadcast(w *dst.World) {
 		failf("%d woken before any Signal", n)
 	}
 	c.Signal()
+	// The woken waiter runs when the machine gets to it: wait for it, not
+	// for a fixed time. Then give a second one, wrongly woken, time to show.
+	for i := 0; woken.Load() == 0; i++ {
+		if i == 2000 {
+			failf("Signal woke none of 3 waiters in %v", 2000*tick)
+		}
+		w.Sleep(tick)
+	}
 	w.Sleep(4 * tick)
 	if n := woken.Load(); n != 1 {
 		failf("Signal woke %d of 3 waiters, want 1", n)

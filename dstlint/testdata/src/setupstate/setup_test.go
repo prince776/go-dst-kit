@@ -163,3 +163,37 @@ func outer(p *int)                             { bump(p) }
 func bumpAll(ps ...*int)                       { *ps[0]++ }
 func rebind(p *int)                            { x := 0; p = &x; _ = p }
 func readOnly(p *int) int                      { return *p }
+
+// Writes made by the test's own helper closures the setup calls.
+func TestClosures(t *testing.T) {
+	var bad []string
+	seen, quiet := 0, 0
+	note := func(msg string) {
+		local := msg + "!"       // the helper's own variable: fine
+		bad = append(bad, local) // want `the setup writes bad`
+	}
+	count := func() { seen++ } // want `the setup writes seen`
+	twice := func() { count(); count() }
+	unused := func() { quiet++ } // the setup doesn't call it: fine
+	dsttest.Sweep(dsttest.Options{}, func(h *dsttest.Harness) {
+		inner := func() { note("in") } // a helper of the setup's, calling the test's
+		inner()
+		twice()
+	})
+	unused()
+	_, _, _ = bad, seen, quiet
+}
+
+// Plants runs its sweeps in worker processes too.
+func TestPlantsSetup(t *testing.T) {
+	reached := 0
+	dsttest.Plants(t, dsttest.Options{}, func(h *dsttest.Harness) {
+		reached++ // want `the setup writes reached`
+	}, nil)
+	if reached == 0 {
+		dsttest.Plants(t, dsttest.Options{}, setup, nil) // a condition reading no run's result: fine
+	}
+	if rep := dsttest.Sweep(dsttest.Options{}, setup); rep.Failed() {
+		dsttest.Plants(t, dsttest.Options{}, setup, nil) // want `a run inside an if whose condition reads an earlier run's result`
+	}
+}

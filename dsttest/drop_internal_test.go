@@ -10,7 +10,13 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-func TestPathDropText(t *testing.T) {
+// Verifies: [path-roundtrip] (the text form itself: TestPathRoundTrip
+// has the random paths)
+// Fails if: a path's text (forks by marker, quoted, or by step; strikes;
+// dropped events after "~") doesn't parse to the path it names or print
+// back as written, a malformed one parses, or the replay flag doesn't
+// carry the text.
+func TestPathText(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
 		want Path
@@ -20,6 +26,9 @@ func TestPathDropText(t *testing.T) {
 		{"17/@4821:99!~3", Path{Seed: 17, Forks: []Fork{{Step: 4821, Seed: 99, Strike: true}}, Drop: []int{3}}},
 		{`17/"a~1"#2:5`, Path{Seed: 17, Forks: []Fork{{Marker: "a~1", N: 2, Seed: 5}}}},
 		{`17/"a~1"#2:5~4`, Path{Seed: 17, Forks: []Fork{{Marker: "a~1", N: 2, Seed: 5}}, Drop: []int{4}}},
+		{`17/"leader elected"#2:99`, Path{Seed: 17, Forks: []Fork{{Marker: "leader elected", N: 2, Seed: 99}}}},
+		{"17/@4821:99", Path{Seed: 17, Forks: []Fork{{Step: 4821, Seed: 99}}}},
+		{`5/"a \"quoted\" / one"#1:2/@10:3`, Path{Seed: 5, Forks: []Fork{{Marker: `a "quoted" / one`, N: 1, Seed: 2}, {Step: 10, Seed: 3}}}},
 	} {
 		p, err := ParsePath(tc.in)
 		if err != nil {
@@ -33,7 +42,7 @@ func TestPathDropText(t *testing.T) {
 			t.Errorf("%s prints as %s", tc.in, p.String())
 		}
 	}
-	for _, bad := range []string{"17~0", "17~", "17~3,,4"} {
+	for _, bad := range []string{"17~0", "17~", "17~3,,4", "", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5"} {
 		if _, err := ParsePath(bad); err == nil {
 			t.Errorf("%s parsed", bad)
 		}

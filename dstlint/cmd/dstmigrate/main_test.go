@@ -310,12 +310,25 @@ func beforeAndAfter(t *testing.T, name string) (want, got, migrated, warnings st
 		if !strings.Contains(gomod, "dstgrpc") {
 			return
 		}
-		cmd := exec.Command("go", "mod", "tidy")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Skipf("go mod tidy (from the module cache only): %v\n%s", err, out)
+		// From the module cache when it has grpc's modules (no network
+		// in the common case), from the proxy when it doesn't: this
+		// module doesn't require grpc, so a fresh cache (CI's) has none.
+		// Only a machine with neither skips, and CI is never one: there
+		// the test fails, so it can't go unrun unnoticed.
+		var out []byte
+		var err error
+		for _, env := range [][]string{{"GOPROXY=off", "GOFLAGS=-mod=mod"}, {"GOFLAGS=-mod=mod"}} {
+			cmd := exec.Command("go", "mod", "tidy")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), env...)
+			if out, err = cmd.CombinedOutput(); err == nil {
+				return
+			}
 		}
+		if os.Getenv("CI") != "" {
+			t.Fatalf("go mod tidy, from the module cache and then the proxy: %v\n%s", err, out)
+		}
+		t.Skipf("go mod tidy, from the module cache and then the proxy (no network?): %v\n%s", err, out)
 	}
 	tidy()
 	want = run("go", "run", ".")
@@ -537,6 +550,7 @@ func TestMigrateTestWorldImports(t *testing.T) {
 	}
 }
 
+// Verifies: [gosched-advice]
 // -gosched keeps a named function's runtime.Gosched as w.Gosched (a
 // turn for others in a loop that makes its own progress); every other
 // Gosched still becomes w.Yield; a name that matches no function is

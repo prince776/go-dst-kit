@@ -1023,8 +1023,20 @@ func TestRandStream(t *testing.T) {
 		})
 	}, nil)
 
-	if r := realworld.New(realworld.Options{}).Rand().Stream("x"); r.IntN(10) < 0 {
-		t.Error("the real World's stream is unusable")
+	// The real World's streams draw from the system's randomness: usable,
+	// in range, and not a fixed sequence (16 draws of 64 bits from two
+	// streams differing is certain; all equal would be a constant source).
+	rw := realworld.New(realworld.Options{}).Rand()
+	x, y := rw.Stream("x"), rw.Stream("x")
+	same := true
+	for range 16 {
+		if n := x.IntN(10); n < 0 || n >= 10 {
+			t.Errorf("the real World's stream drew IntN(10) = %d", n)
+		}
+		same = same && x.Uint64() == y.Uint64()
+	}
+	if same {
+		t.Error("two streams of the real World drew the same 16 values: not the system's randomness")
 	}
 }
 
@@ -1297,22 +1309,54 @@ func TestLosses(t *testing.T) {
 
 // Verifies: [boots-are-no-ones-work]
 // Fails if: a machine crashed and restarted by a workload goroutine is
-// reported as that goroutine's unfinished work.
+// reported as that goroutine's unfinished work; or (against vacuity) the
+// crash and the restart didn't happen: the server isn't down after
+// Crash, or doesn't boot a second time and keep running to the end; or
+// (negative) a goroutine the workload itself starts, running for good,
+// isn't reported as its work.
 func TestRestartFromWorkload(t *testing.T) {
 	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 5, FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		boots, ticks := 0, 0
 		m := h.Host("server", func(w *dst.World) {
+			boots++
 			for {
+				ticks++
 				w.Sleep(10 * time.Millisecond)
 			}
 		})
 		h.Go(func(w *dst.World) {
 			w.Sleep(100 * time.Millisecond)
 			m.Crash()
+			if !m.Dead() {
+				h.Failf("the server is up after Crash")
+			}
 			m.Restart()
+		})
+		h.Final("the server booted twice and runs", func(w *dst.World) error {
+			at := ticks
+			w.Sleep(50 * time.Millisecond)
+			if boots != 2 || ticks == at {
+				return fmt.Errorf("%d boots (want 2), %d ticks in the last 50ms (want some)", boots, ticks-at)
+			}
+			return nil
 		})
 	})
 	if !rep.OK() {
 		t.Fatalf("%v", rep.Failed[0].Err)
+	}
+	// Negative: what the workload starts itself is its work.
+	r := dsttest.RunSeed(1, dsttest.Options{FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		h.Host("server", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Go(func(w *dst.World) {
+			w.Go(func() {
+				for {
+					w.Sleep(10 * time.Millisecond)
+				}
+			})
+		})
+	}, nil)
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "(started by workload1)") {
+		t.Fatalf("a goroutine the workload started, running for good: %v, want it reported as workload1's", r.Err)
 	}
 }
 

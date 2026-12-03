@@ -23,7 +23,7 @@ import (
 // goroutine at a time.
 //
 // Verified:
-//   - [recovery-is-a-prefix] Recover returns the longest prefix at or
+//   - [recover-finds-the-prefix] Recover returns the longest prefix at or
 //     above the floor whose state equals the recovered one; a state that
 //     is no prefix (a write without an earlier one, part of a batch) is a
 //     *NotPrefixError naming the closest prefix and how it differs.

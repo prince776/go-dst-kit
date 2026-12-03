@@ -57,12 +57,18 @@ func TestForeignCallerSurvives(t *testing.T) {
 				after.Add(1)
 			})
 		}()
-		for i := 0; i < 50 && before.Load() == 0; i++ {
+		// A real wait: the finalizer runs mid-run, when the collector gets
+		// to it (seen, with 5s for a loaded machine).
+		for i := 0; i < 1000 && before.Load() == 0; i++ {
 			runtime.GC()
-			time.Sleep(5 * time.Millisecond) // a real wait: the finalizer runs mid-run
+			time.Sleep(5 * time.Millisecond)
 		}
 		w.Sleep(time.Millisecond)
 	})
+	// The finalizer goroutine goes on in its own time, after the run.
+	for i := 0; i < 1000 && before.Load() == 1 && after.Load() == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
 	var me *sched.MisuseError
 	if !errors.As(r.Err, &me) || !strings.Contains(r.Err.Error(), "finalizer") || before.Load() != 1 {
 		t.Fatalf("finalizer: got %v (ran %d), want a MisuseError naming finalizers", r.Err, before.Load())

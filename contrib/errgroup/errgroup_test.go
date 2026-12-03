@@ -65,13 +65,20 @@ func limit(w *dst.World, u time.Duration) error {
 	g.SetLimit(2)
 	var mu dst.Mutex
 	running, most, ran := 0, 0, 0
-	for range 6 {
+	// The last two hold their slots until the checks at the limit are
+	// made (not for a time the checks would have to beat).
+	hold := dst.MakeChan[struct{}](w, 0)
+	for i := range 6 {
 		g.Go(func() error {
 			mu.Lock()
 			running++
 			most = max(most, running)
 			mu.Unlock()
-			w.Sleep(u)
+			if i < 4 {
+				w.Sleep(u)
+			} else {
+				hold.Recv()
+			}
 			mu.Lock()
 			running--
 			ran++
@@ -85,6 +92,7 @@ func limit(w *dst.World, u time.Duration) error {
 		g.SetLimit(3)
 		return nil
 	}()
+	hold.Close()
 	g.Wait()
 	if most > 2 || ran != 6 || !refused || panicked == nil || !strings.Contains(fmt.Sprint(panicked), "modify limit") {
 		return fmt.Errorf("at most %d at once (want 2), %d ran (want 6), TryGo refused at the limit: %v, SetLimit while running panicked: %v", most, ran, refused, panicked)
@@ -143,8 +151,10 @@ func zero(w *dst.World, u time.Duration) error {
 	}
 	var lim errgroup.Group
 	lim.SetLimit(1)
-	first := lim.TryGo(func() error { w.Sleep(u); return nil })
+	hold := dst.MakeChan[struct{}](w, 0) // the first holds its slot until the second was tried
+	first := lim.TryGo(func() error { hold.Recv(); return nil })
 	second := lim.TryGo(func() error { return nil })
+	hold.Close()
 	lim.Wait()
 	if !first || second {
 		return fmt.Errorf("zero Group with limit 1: TryGo %v then %v, want true then false", first, second)

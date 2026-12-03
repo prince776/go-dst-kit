@@ -101,7 +101,7 @@ func TestFaultsInPhase(t *testing.T) {
 	}
 }
 
-// Verifies: [faults-numbered]
+// Verifies: [faults-numbered], [user-fault-facilities] (numbering, markers, the FaultLog)
 // Every injection of a test's own fault is numbered, marked and logged:
 // Result.FaultLog has one entry per act, its class the fault's name, its
 // number rising, each with an event line in the log; the marker "fault:
@@ -321,7 +321,7 @@ func TestHappensGated(t *testing.T) {
 	}
 }
 
-// Verifies: [fork-strike]
+// Verifies: [fork-strike], [user-fault-facilities] (strikes)
 // A strike can fire any scheduled fault that is on, a test's own too: one
 // whose schedule never comes in the run (every hour) acts within
 // strikePoll of a strike fork, and never without the strike. Fails if
@@ -402,14 +402,14 @@ func TestBuiltinCopyRunsTheSame(t *testing.T) {
 // the default OffShare), checked for each facility a built-in gets:
 //   - swarm: over 40 seeds it is on in some and off in others, and when
 //     off it injects nothing;
-//   - numbering and markers: in the seeds it is on, each injection is a
-//     FaultLog entry of its class, numbered in order, and the marker
-//     "fault: test.freeze" counts them;
 //   - timeline: each injection is a Paused entry on its host, under the
 //     fault's name and the entry's number;
 //   - limits: under fault.MaxDown(1) no two hosts are frozen at once, and
-//     some turn was refused ("skipped (MaxDown)") so the limit was tested;
-//   - strikes: with its schedule an hour away, a strike fork fires it.
+//     some turn was refused ("skipped (MaxDown)") so the limit was tested.
+//
+// Its numbering, marker and FaultLog are TestFaultsNumbered's, and a
+// strike firing it TestStrikeFiresAnyScheduledFault's: both run a test's
+// own fault.
 //
 // Fails if any facility is missing for a fault the test declared, or
 // (against vacuity) it never injects, is never off, or is never refused.
@@ -447,17 +447,8 @@ func TestUserFaultFacilities(t *testing.T) {
 			continue
 		}
 		on++
-		// Numbering and markers.
 		if len(r.FaultLog) == 0 {
 			t.Fatalf("seed %d: test.freeze is on and injected nothing", seed)
-		}
-		for j, e := range r.FaultLog {
-			if e.Class != "test.freeze" || j > 0 && e.N <= r.FaultLog[j-1].N {
-				t.Fatalf("seed %d: FaultLog %+v", seed, r.FaultLog)
-			}
-		}
-		if n := r.Coverage["fault: test.freeze"]; n != len(r.FaultLog) {
-			t.Fatalf("seed %d: the marker counts %d of %d injections", seed, n, len(r.FaultLog))
 		}
 		// The timeline: one Paused entry per injection, under its name and number.
 		paused := tl.Of(dsttest.Paused).By("test.freeze")
@@ -487,22 +478,6 @@ func TestUserFaultFacilities(t *testing.T) {
 	}
 	if on == 0 || off == 0 || refused == 0 {
 		t.Fatalf("vacuous: on in %d seeds, off in %d, refused by the limit in %d", on, off, refused)
-	}
-	// Strikes: an hourly schedule never comes; a strike fork fires it.
-	so := dsttest.Options{FaultPhase: 500 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1,
-		Faults: fault.Mix{}.With(freeze(time.Hour, fault.OffShare(0)))}
-	for _, strike := range []bool{false, true} {
-		p := dsttest.Path{Seed: 1, Forks: []dsttest.Fork{{Marker: "half way", N: 1, Seed: 9, Strike: strike}}}
-		r := dsttest.RunPath(p, so, func(h *dsttest.Harness) {
-			idle(h, "a", "b")
-			h.Go(func(w *dst.World) { w.Sleep(200 * time.Millisecond); h.Sometimes("half way") })
-		}, nil)
-		if r.Err != nil {
-			t.Fatal(r.Err)
-		}
-		if got := len(r.FaultLog); strike && got != 1 || !strike && got != 0 {
-			t.Fatalf("strike %v: %d injections, want %d", strike, got, map[bool]int{true: 1}[strike])
-		}
 	}
 }
 

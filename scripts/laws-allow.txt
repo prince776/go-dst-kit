@@ -1,0 +1,124 @@
+# laws-allow.txt: what scripts/check-laws.py excuses.
+#
+# A directory (ending in /): no test under it needs a Verifies line.
+# "FILE TEST": that test doesn't. "duplicate ID": that law id may be
+# declared twice. A # starts a comment.
+#
+# The tests listed one by one are of two kinds: fixtures (a test another
+# test runs in a process of its own: it proves nothing by itself), and
+# real tests of behaviour no Verified law states yet. The second kind is
+# a debt: when a law is written for one, give the test its Verifies line
+# and remove it here. Don't add to it without a reason on the line.
+
+# The examples' tests check each example's own laws where it states
+# them; their planted-bug and negative-control tests state none.
+examples/
+# The site's samples: compiled, and run where a page records their output.
+site/snippets/
+# The install job's copy of the quickstart.
+.github/
+
+# simdisk's and examples/blobfs's are two guarantees of two devices; the
+# example's is the one to rename ([blobfs-behaves-like-os]).
+duplicate behaves-like-os
+
+# Fixtures: run by another test, in a process of their own.
+cmd/dst/dst_test.go TestFixtureLedger
+cmd/dst/dst_test.go TestFixtureCounter
+cmd/dst/dst_test.go TestFixtureStuck
+dsttest/dsttest_test.go TestFirstSeedHelper
+dsttest/dsttest_test.go TestKeepGoingHelper
+dsttest/dsttest_test.go TestJSONHelper
+dsttest/seedflags_internal_test.go TestSeedFlagsHelper
+dsttest/plants_tagged_test.go TestPlantsTagged
+dsttest/plants_tagged_test.go TestPlantsTaggedMisnamed
+dsttest/plants_tagged_test.go TestPlantsTaggedBrokenBaseline
+dsttest/plants_tagged_test.go TestPlantsTaggedExplore
+internal/execution/isolate_test.go TestIsolatedSkips
+
+# Real tests of behaviour no law states yet.
+check/check_test.go TestViolationExplains
+check/check_test.go TestResultErr
+cmd/dst/dst_test.go TestDebugCommand
+cmd/dstbench/main_test.go TestSignificant
+cmd/dstbench/main_test.go TestParseRecords
+device/simdisk/crash_test.go TestModesDiffer
+device/simdisk/errors_test.go TestPowerLossNamesFiles
+dst/std_test.go TestCryptoReaderIsStd
+dst/std_test.go TestMathRandReplaysAndSeeds
+dst/std_test.go TestOnceFuncMadeOutsideASimulation
+dst/std_test.go TestAfterDoneStopIsStd
+dstbugs/off_test.go TestTaggedBuild
+dstgrpc/dstgrpc_test.go TestPartitionedCall
+dstgrpc/exact_test.go TestStressExactConcurrentCalls
+dstlint/cmd/dstmigrate/main_test.go TestMigrateSample
+dstlint/cmd/dstmigrate/main_test.go TestMigrateGoArgsEvaluatedNow
+dstlint/cmd/dstmigrate/main_test.go TestMigrateFiles
+dstlint/cmd/dstmigrate/main_test.go TestMigrateFilesWorldCall
+dstlint/cmd/dstmigrate/main_test.go TestMigrateFilesRealFS
+dstlint/cmd/dstmigrate/main_test.go TestMigrateMap
+dstlint/cmd/dstmigrate/main_test.go TestMigrateTestWorldImports
+dstlint/cmd/dstmigrate/main_test.go TestMigrateWorldThreading
+dstlint/cmd/dstmigrate/main_test.go TestMigrateProcs
+dstlint/cmd/dstmigrate/main_test.go TestMigrateTrySelect
+dstlint/cmd/dstmigrate/main_test.go TestMigrateWorldPositionalReported
+dsttest/breakat_internal_test.go TestBreakAtFlag
+dsttest/corpus_internal_test.go TestCorpus
+dsttest/dsttest_test.go TestRunReportsReplay
+dsttest/dsttest_test.go TestRandStream
+dsttest/dsttest_test.go TestStartTimes
+dsttest/dsttest_test.go TestCrashLatency
+dsttest/dsttest_test.go TestRunCrossProcessReplay
+dsttest/dsttest_test.go TestFeature
+dsttest/dsttest_test.go TestCoverageSeeds
+dsttest/exec_laws_internal_test.go TestEarlierCallsSkipInWorkers
+dsttest/exec_laws_internal_test.go TestWorkersFindSubtests
+dsttest/explore_test.go TestExploreFindsWhatASweepMisses
+dsttest/explore_test.go TestExploreByPairsNeedsNoMarkers
+dsttest/explore_test.go TestExploreDeterministic
+dsttest/explore_test.go TestMachineWaiting
+dsttest/flagspage_test.go TestFlagsPage
+dsttest/json_internal_test.go TestSweepResultsAndJSON
+dsttest/plants_internal_test.go TestPlantsSkipsUntagged
+dsttest/progress_internal_test.go TestProgressLevels
+internal/execution/isolate_test.go TestIsolateNeedsThePass
+internal/sched/greuse_test.go TestFinishedTaskForgetsItsG
+internal/sched/model_test.go TestModelSeesSelectChoice
+internal/sched/pct_test.go TestLimitNamesBusiest
+internal/simworld/misuse_test.go TestSweepCatchesRawGoroutine
+internal/simworld/mixing_test.go TestPrimitivesAfterASimulation
+internal/simworld/mixing_test.go TestRealUnlockOfASimulatedWaiterIsADeadlock
+internal/simworld/mixing_test.go TestSharedBetweenSimulationsIsMisuse
+internal/simworld/mixing_test.go TestParallelSimulationsShareAGlobalLock
+internal/simworld/mixing_test.go TestSequentialSimulationsShareAGlobalLock
+internal/simworld/mixing_test.go TestRecycledGsAreNeverTheHolder
+internal/worldtest/stress_test.go TestStressWaitGroupReuse
+internal/worldtest/stress_test.go TestStressWaitGroupManyWaiters
+internal/worldtest/stress_test.go TestStressWaitGroupNestedGo
+internal/worldtest/stress_test.go TestStressWaitGroupNegativePanics
+internal/worldtest/stress_test.go TestStressMutexExcludes
+internal/worldtest/stress_test.go TestStressMutexUnlockInPanic
+internal/worldtest/stress_test.go TestStressOnce
+internal/worldtest/stress_test.go TestStressOncePanics
+internal/worldtest/stress_test.go TestStressRWMutexExcludes
+internal/worldtest/stress_test.go TestStressRWMutexWriterFirst
+internal/worldtest/stress_test.go TestStressCondSignal
+internal/worldtest/stress_test.go TestStressCondBroadcast
+internal/worldtest/stress_test.go TestStressChanCloseRaces
+internal/worldtest/stress_test.go TestStressChanAllBreak
+internal/worldtest/stress_test.go TestStressChanTry
+internal/worldtest/stress_test.go TestStressSelectCases
+internal/worldtest/stress_test.go TestStressSelectClosed
+internal/worldtest/stress_test.go TestStressTimerStopReset
+internal/worldtest/stress_test.go TestStressAfterFuncStop
+internal/worldtest/stress_test.go TestStressTicker
+internal/worldtest/stress_test.go TestStressSleepAndNow
+internal/worldtest/stress_test.go TestStressContext
+internal/worldtest/stress_test.go TestStressRealFaultPoints
+internal/worldtest/stress_test.go TestStressRealFS
+internal/worldtest/stress_test.go TestStressOnceFuncs
+internal/worldtest/stress_test.go TestStressPool
+internal/worldtest/stress_test.go TestStressGoschedAndYield
+internal/worldtest/stress_test.go TestStressPipes
+internal/worldtest/worldtest_test.go TestContractSim
+internal/worldtest/worldtest_test.go TestSuiteCanFail

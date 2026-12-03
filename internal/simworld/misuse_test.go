@@ -55,7 +55,8 @@ func TestRawGoroutineMisuse(t *testing.T) {
 // WaitGroup.Wait goes unreported (the waiter stays parked: the run ends
 // in a deadlock instead).
 func TestRawGoroutineWaitGroupMisuse(t *testing.T) {
-	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+	s := simworld.New(simworld.Options{Seed: 1})
+	r := s.Run(func(w *dst.World) {
 		var wg dst.WaitGroup
 		var parked atomic.Bool
 		wg.Add(1)
@@ -63,15 +64,16 @@ func TestRawGoroutineWaitGroupMisuse(t *testing.T) {
 			for !parked.Load() {
 				runtime.Gosched()
 			}
-			time.Sleep(5 * time.Millisecond) // let the waiter park
 			wg.Done()
 		}()
-		w.Go(func() { // keeps the run going meanwhile
+		w.Go(func() { // keeps the run going meanwhile, and sees the waiter park
 			for range 200000 {
+				if !parked.Load() && parkedNotSleeping(s) {
+					parked.Store(true)
+				}
 				w.Sleep(time.Microsecond)
 			}
 		})
-		parked.Store(true)
 		wg.Wait()
 	})
 	var m *sched.MisuseError

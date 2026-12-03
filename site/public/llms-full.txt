@@ -6625,6 +6625,12 @@ func WithCancel(w *World, parent context.Context) (context.Context, context.Canc
       - [real-done-is-ctx-done] In the real World, Done, OnDone and AfterDone
         ask a context for its Done (and register context.AfterFunc) and nothing
         more: no Value lookup down its chain, while no simulation runs.
+      - [foreign-ctx-fails] In a simulation, a goroutine started with a raw
+        go statement that calls Done or Err on a simulated context (or on a
+        context.WithValue of one) fails the run with an EscapeError naming
+        the method. Standard children (context.WithCancel, WithValue),
+        dst.AfterDone, the World's own goroutines waiting on Done, and a read of
+        the context after the run don't (tested in dsttest).
 
 func WithCancelCause(w *World, parent context.Context) (context.Context, context.CancelCauseFunc)
     WithCancelCause is context.WithCancelCause for a World: cancel records its
@@ -7889,6 +7895,9 @@ Verified:
   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu
     is given), each of a sweep's n workers runs with GOMAXPROCS max(1, P/n),
     P the test process's.
+  - [worker-races-reported] In a -race build, a data race the race detector
+    reports in a worker process during a seed's run fails that seed, and no
+    other seed of that worker, with a RaceError carrying the detector's report.
   - [path-roundtrip] A path parses back from its string as itself.
   - [breakat-stops-there] With -dst.breakat=N (one seed), the task taking step N
     calls runtime.Breakpoint on its own goroutine as it takes the baton, before
@@ -8027,6 +8036,11 @@ Verified:
     may be lost (host.lose), with no OnLoss, fails the seed.
   - [boots-are-no-ones-work] A host restarted from a workload goroutine doesn't
     count as that goroutine's work.
+  - [after-kill-fails] A file, a connection, a listener or a UDP socket of a
+    process that died (killed, or its host powered off), used afterwards through
+    Go memory the real process couldn't have shared, fails the run with an
+    EscapeError naming it. A killed process's own deferred Close at the run's
+    end, and a handle the program closed itself, don't.
   - [kill-keeps-writes] process.kill kills a process and never powers its host
     off: Host.Killed says so at the next boot, and the process finds everything
     it wrote (synced or not), where a power loss may lose what wasn't synced.
@@ -9658,7 +9672,7 @@ type Prefix[S, Op any] struct {
     not safe for concurrent use: a simulation runs one goroutine at a time.
 
     Verified:
-      - [recovery-is-a-prefix] Recover returns the longest prefix at or
+      - [recover-finds-the-prefix] Recover returns the longest prefix at or
         above the floor whose state equals the recovered one; a state that
         is no prefix (a write without an earlier one, part of a batch) is a
         *NotPrefixError naming the closest prefix and how it differs.

@@ -266,6 +266,10 @@
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
 //     -test.cpu is given), each of a sweep's n workers runs with
 //     GOMAXPROCS max(1, P/n), P the test process's.
+//   - [worker-races-reported] In a -race build, a data race the race
+//     detector reports in a worker process during a seed's run fails
+//     that seed, and no other seed of that worker, with a RaceError
+//     carrying the detector's report.
 //   - [path-roundtrip] A path parses back from its string as itself.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
@@ -416,6 +420,12 @@
 //     no OnLoss, fails the seed.
 //   - [boots-are-no-ones-work] A host restarted from a workload
 //     goroutine doesn't count as that goroutine's work.
+//   - [after-kill-fails] A file, a connection, a listener or a UDP socket
+//     of a process that died (killed, or its host powered off), used
+//     afterwards through Go memory the real process couldn't have shared,
+//     fails the run with an EscapeError naming it. A killed process's own
+//     deferred Close at the run's end, and a handle the program closed
+//     itself, don't.
 //   - [kill-keeps-writes] process.kill kills a process and never powers
 //     its host off: Host.Killed says so at the next boot, and the
 //     process finds everything it wrote (synced or not), where a power

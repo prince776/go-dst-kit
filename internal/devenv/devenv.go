@@ -2,9 +2,11 @@
 // the simulation gives a component (a disk, the network fabric). simworld
 // makes one per component.
 //
+// It is what makes device's [streams-namespaced] true (two components
+// drawing from the same label get streams of their own, none the
+// runner's): that law is stated in package device and tested here.
+//
 // Verified:
-//   - [streams-namespaced] (see device) Two components drawing from the
-//     same label get streams of their own, none the runner's.
 //   - [env-after] After runs fn d from now by the clock of the
 //     component's machine (its host's), within the step, and never once
 //     that machine has crashed (a power loss), even after it boots again.

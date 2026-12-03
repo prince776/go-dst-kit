@@ -46,8 +46,6 @@
 //     and ProcessGone in name order, each once per event; a power loss
 //     sends no ProcessGone, a kill no Crash; the processes boot after
 //     every Restart.
-//   - [public-face] simdisk and simnet import nothing of go-dst-kit but
-//     dst, device, sim, fault and faults (tested in device).
 //
 // Depends on: dst, fault
 package sim

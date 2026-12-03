@@ -25,6 +25,12 @@ import (
 //     AfterDone ask a context for its Done (and register context.AfterFunc)
 //     and nothing more: no Value lookup down its chain, while no
 //     simulation runs.
+//   - [foreign-ctx-fails] In a simulation, a goroutine started with a raw
+//     go statement that calls Done or Err on a simulated context (or on a
+//     context.WithValue of one) fails the run with an EscapeError naming
+//     the method. Standard children (context.WithCancel, WithValue),
+//     dst.AfterDone, the World's own goroutines waiting on Done, and a
+//     read of the context after the run don't (tested in dsttest).
 func WithCancel(w *World, parent context.Context) (context.Context, context.CancelFunc) {
 	if w.s == nil {
 		return context.WithCancel(parent)

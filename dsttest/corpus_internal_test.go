@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -90,4 +91,22 @@ func TestCorpus(t *testing.T) {
 		os.WriteFile(file, []byte(strings.Replace(string(data), `"go": "`+runtime.Version()+`"`, `"go": "go1.0"`, 1)), 0o644)
 	}
 	check("upgraded", true, false, false, "drifted: Go go1.0 -> "+runtime.Version()+" since it was saved", "")
+	// An entry with no Go release (saved before entries recorded one): its
+	// drift is the code's, with no release named.
+	for _, f := range files {
+		file := filepath.Join(corpusDir(opts, "TestX/sub"), f.Name())
+		data, _ := os.ReadFile(file)
+		without := regexp.MustCompile(`(?m)^\s*"go": "go1\.0",?\n`).ReplaceAll(data, nil)
+		if len(without) == len(data) {
+			t.Fatalf("%s: no \"go\" line to remove:\n%s", f.Name(), data)
+		}
+		os.WriteFile(file, without, 0o644)
+	}
+	ft = &fakeT{}
+	r := NewRunner(t, opts, setup(true, false))
+	defer r.Close()
+	replayCorpus(ft, "TestX/sub", r, false)
+	if got := strings.Join(ft.errs, "\n"); len(ft.errs) != len(files) || !strings.Contains(got, "drifted: the code changed since it was saved") || strings.Contains(got, "Go ") {
+		t.Errorf("entries with no Go release: errors %q, want %d drifts that name no release", got, len(files))
+	}
 }

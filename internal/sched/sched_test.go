@@ -172,7 +172,18 @@ func TestNothingLeaks(t *testing.T) {
 		return runtime.NumGoroutine()
 	}
 	runtime.GC()
+	// The baseline waits for goroutines earlier tests left exiting (their
+	// loops' watchdogs), as TestLeakChecksExemptHalted's does: it's the
+	// count once it has held for 100ms.
 	before := runtime.NumGoroutine()
+	for deadline, still := time.Now().Add(2*time.Second), time.Now(); time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		if n := runtime.NumGoroutine(); n != before {
+			before, still = n, time.Now()
+		} else if time.Since(still) >= 100*time.Millisecond {
+			break
+		}
+	}
 	g0, r0 := sched.Parked()
 	var ran atomic.Int32
 	const seeds, each = 20, 11
