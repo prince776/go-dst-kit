@@ -1,0 +1,37 @@
+name: Adoption report
+description: You put a project under simulation; tell us how it went, good or bad.
+labels: [adoption]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from real projects decide what changes before v1. Short is fine; skip what you can't share.
+  - type: input
+    id: project
+    attributes:
+      label: Project
+      description: A link, or a description if it's private.
+    validations:
+      required: true
+  - type: textarea
+    id: migration
+    attributes:
+      label: Migration
+      description: What dstmigrate did and what you changed by hand; roughly how long it took.
+    validations:
+      required: true
+  - type: textarea
+    id: found
+    attributes:
+      label: What it found
+      description: Bugs found (or none), with the faults and how many seeds it took.
+  - type: textarea
+    id: friction
+    attributes:
+      label: Friction
+      description: "What was confusing, missing, slow or wrong: docs, API, tools, error messages."
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: v0.3.0, go1.27.4, linux/amd64

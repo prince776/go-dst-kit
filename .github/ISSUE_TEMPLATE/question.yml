@@ -1,0 +1,21 @@
+name: Question
+description: How do I test this, why does that happen, is this the right approach?
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What you're trying to do, and what you tried. Check the FAQ and the guides first.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Relevant code or output
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: v0.3.0, go1.27.4, linux/amd64

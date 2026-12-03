@@ -94,6 +94,7 @@ go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 - [The tutorial](site/tutorial/1-a-store-on-a-host.md): a replicated store in seven chapters
 - [Migrating your code](site/guides/migrating.md)
 - [Using with coding agents](site/start/agents.md): skills, llms.txt, JSON output
+- [FAQ](site/start/faq.md): code changes, cost, limits, how it compares
 - [Case studies](site/case-studies/index.md): 15 bugs in hashicorp/raft,
   11 in rosedb, 38 findings in cockroachdb/pebble, 11 in
   hashicorp/memberlist, 5 bugs in go-diskqueue

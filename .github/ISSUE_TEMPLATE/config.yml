@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security issue
+    url: https://github.com/prince776/go-dst-kit/security/advisories/new
+    about: Report privately; see SECURITY.md.
+  - name: Documentation
+    url: https://github.com/prince776/go-dst-kit/blob/main/site/start/faq.md
+    about: The FAQ answers the common first questions.
