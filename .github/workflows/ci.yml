@@ -193,7 +193,15 @@ jobs:
           cp -r .github/newcomer/legacy "$dir"
           cd "$dir"
           go mod init example.com/newcomer
-          go get github.com/prince776/go-dst-kit@"$GITHUB_SHA"
+          # The go command fetches this commit straight from git (GOPRIVATE),
+          # and now and then git fails inside it ("fatal: shallow file has
+          # changed since we read it"): resolve the commit once first, and
+          # retry.
+          for try in 1 2 3; do
+            go mod download github.com/prince776/go-dst-kit@"$GITHUB_SHA" && go get github.com/prince776/go-dst-kit@"$GITHUB_SHA" && break
+            [ "$try" = 3 ] && exit 1
+            sleep 5
+          done
           for tool in dstlint/cmd/dstlint dstlint/cmd/dstmigrate cmd/dst; do
             go install github.com/prince776/go-dst-kit/$tool@"$GITHUB_SHA"
           done
