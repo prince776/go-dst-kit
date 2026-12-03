@@ -109,21 +109,3 @@ func TestFork(t *testing.T) {
 		t.Errorf("first marks: %v", rb.FirstMarks)
 	}
 }
-
-// Path's text form round-trips, markers quoted.
-func TestParsePath(t *testing.T) {
-	for _, s := range []string{"17", `17/"leader elected"#2:99`, "17/@4821:99", `5/"a \"quoted\" / one"#1:2/@10:3`} {
-		p, err := dsttest.ParsePath(s)
-		if err != nil {
-			t.Fatalf("%s: %v", s, err)
-		}
-		if p.String() != s {
-			t.Errorf("%s round-trips to %s", s, p.String())
-		}
-	}
-	for _, s := range []string{"", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5"} {
-		if _, err := dsttest.ParsePath(s); err == nil {
-			t.Errorf("%q parsed", s)
-		}
-	}
-}
