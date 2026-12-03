@@ -112,6 +112,11 @@
 //     unsynced truncate" and so on, as guidance features).
 //   - [behaves-like-os] Without crashes, every operation matches the os
 //     package (the FS contract suite passes against both).
+//   - [append-is-atomic] A write is one step: Writes through O_APPEND
+//     handles, or through one shared handle, never land at one offset,
+//     however many goroutines write at once and whether or not the disk
+//     stalls them, as on Linux (the inode lock, the file's offset): each
+//     takes the file's end or the handle's offset when it writes.
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
 //     above allow, in either mode.
 //   - [crash-explores] Every state the rules allow happens for some seed.
@@ -1810,14 +1815,13 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (h *file) Write(p []byte) (int, error) {
-	off := h.off
-	if h.flag&os.O_APPEND != 0 {
-		off = int64(len(h.ino.live))
-	}
-	n, wrote, err := h.writeAt(p, off, "write")
-	h.off = off + int64(wrote) // a short write moves the offset by what it wrote, as os does
+	n, _, err := h.writeAt(p, atHandle, "write")
 	return n, err
 }
+
+// atHandle, as writeAt's offset, is a Write's: the handle's offset, or
+// with O_APPEND the end of the file, both taken when the write happens.
+const atHandle = -1
 
 func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	if h.flag&os.O_APPEND != 0 {
@@ -1834,11 +1838,19 @@ func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-// writeAt writes p at off. It returns what the call returns, and how many
-// bytes it wrote (which move a Write's offset): they differ only when an
-// O_SYNC or O_DSYNC write's Sync fails, which fails the call (0 and EIO)
-// though the bytes were written and the offset moved, as on Linux (the
-// write, then generic_write_sync).
+// writeAt writes p at off (atHandle: a Write's offset, moved by what it
+// wrote). It returns what the call returns, and how many bytes it wrote:
+// they differ only when an O_SYNC or O_DSYNC write's Sync fails, which
+// fails the call (0 and EIO) though the bytes were written and the
+// offset moved, as on Linux (the write, then generic_write_sync).
+//
+// A write is one step: nothing that can yield (the disk's stall, an
+// error's latency, an O_SYNC write's fsync) comes between reading the
+// file's state (its end, the handle's offset) and writing it, and the
+// handle's offset moves before anything after it yields. Two Writes
+// through O_APPEND handles never land at one offset, nor two Writes on
+// one handle, as on Linux, where the inode lock and the file's offset
+// serialise them ([append-is-atomic]).
 func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	h.fs.enter()
 	if err := h.check(opName); err != nil {
@@ -1853,6 +1865,13 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	if h.fs.ioError(faults.DiskErrorsWrite(), "write") {
 		return 0, 0, pathErr(opName, h.name, syscall.EIO)
 	}
+	isWrite := off == atHandle
+	if isWrite {
+		off = h.off
+		if h.flag&os.O_APPEND != 0 {
+			off = int64(len(h.ino.live))
+		}
+	}
 	n := len(p)
 	if room := h.fs.room(); room >= 0 {
 		// Bytes past the end (and any hole before them) need space.
@@ -1864,6 +1883,9 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 		data := slices.Clone(p[:n])
 		h.ino.live = writeAt(h.ino.live, off, data)
 		h.ino.modTime = h.fs.now()
+		if isWrite {
+			h.off = off + int64(n) // a short write moves the offset by what it wrote, as os does
+		}
 		h.fs.issue(&op{kind: opWrite, ino: h.ino, off: off, data: data})
 		h.fs.powerLoss()
 		if h.flag&syncFlags != 0 {
