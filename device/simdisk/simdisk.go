@@ -188,9 +188,10 @@
 //     truncating frees space that can be written again, nothing written before is lost, and
 //     StopFaults lifts the cap.
 //   - [fsync-error-forgets] A Sync that fails with EIO makes exactly that
-//     file's unsynced writes non-durable for good (still readable until a
-//     crash, gone after it, though a later Sync succeeds); other files'
-//     writes are unaffected.
+//     file's writes unsynced as it starts non-durable for good (still
+//     readable until a crash, gone after it, though a later Sync
+//     succeeds); other files' writes, and the file's writes that come
+//     while it fails, are unaffected.
 //   - [io-error-does-nothing] A Write or Read that fails with an injected
 //     EIO transfers no bytes and moves no offset (an O_SYNC write whose
 //     Sync fails is [o-sync]'s).
@@ -1250,11 +1251,18 @@ func (f *FS) sync(x *inode) error {
 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
 		f.env.World().Sleep(d)
 	}
-	if !x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
-		f.ioError(faults.DiskErrorsFsync(), "sync") {
+	failing := map[*op]bool{} // the file's unsynced writes as the Sync starts
+	for _, o := range f.pending {
+		if !x.dir && o.isData() && o.ino == x {
+			failing[o] = true
+		}
+	}
+	if len(failing) > 0 && f.ioError(faults.DiskErrorsFsync(), "sync") {
 		// A writeback error: the file's unsynced writes are dropped from
-		// the page cache's dirty set, never to be durable.
-		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x })
+		// the page cache's dirty set, never to be durable; not a write
+		// that came while it failed (its EIOLatency), which the error's
+		// writeback never saw ([fsync-error-forgets]).
+		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return failing[o] })
 		return syscall.EIO
 	}
 	if x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
