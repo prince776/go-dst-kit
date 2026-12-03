@@ -24,7 +24,7 @@ long form, with real output.
    `why`). For a stuck or deadlocked run, the goroutines say what each
    waits on.
 4. **Narrow the trace.** `dst trace -json BUNDLE` prints one event per
-   line (`step`, `t_ns`, `host`, `process`, `goroutine`, `kind`, `msg`).
+   line (`step`, `sim_ns`, `host`, `process`, `goroutine`, `kind`, `msg`).
    Filter it with `-host H`, `-goroutine G`, `-kind K`, `-from D` and
    `-to D`, or take `-around N` events around the failure. Work backwards
    from the failure to the first wrong event.

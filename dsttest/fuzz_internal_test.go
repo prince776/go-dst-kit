@@ -130,6 +130,7 @@ func trimZeros(s string) string {
 // replayed all the same (replayCorpus must refuse it, not run seed 0).
 func FuzzLoadCorpus(f *testing.F) {
 	f.Add([]byte(`{"path":"17/@4:9","kept":"failed: x","saved":"2026-12-03","trace":"00aa","go":"go1.25.0","kit":"(devel)"}`))
+	f.Add([]byte(`{"version":2,"path":"17","fingerprint":"00aa"}`))
 	f.Add([]byte(`{"path":"","checkpoints":["x",""]}`))
 	f.Add([]byte(`{"path":17}`))
 	f.Add([]byte(`null`))

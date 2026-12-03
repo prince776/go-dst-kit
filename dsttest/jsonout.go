@@ -11,7 +11,7 @@ import (
 // JSONSchema is the version of the records -dst.json writes. It changes
 // when a field changes meaning or goes away; a new field leaves it as it
 // is, so a reader ignores the fields it doesn't know.
-const JSONSchema = 1
+const JSONSchema = 2
 
 // SeedRecord is one line of -dst.json: one seed run of a Run call. A Run
 // call writes one per run, in the order of Report.Results, then one
@@ -33,11 +33,11 @@ type SeedRecord struct {
 	Replay string `json:"replay"`
 	// Bundle is the directory of the run's bundle (dst explain DIR), for
 	// the seed the report printed one for.
-	Bundle string `json:"bundle,omitempty"`
-	Trace  string `json:"trace"` // the run's fingerprint, in hex
-	Steps  uint64 `json:"steps"`
-	SimNS  int64  `json:"sim_ns"`  // simulated time
-	WallNS int64  `json:"wall_ns"` // real time
+	Bundle      string `json:"bundle,omitempty"`
+	Fingerprint string `json:"fingerprint"` // the run's, in hex (Result.Fingerprint)
+	Steps       uint64 `json:"steps"`
+	SimNS       int64  `json:"sim_ns"`  // simulated time
+	WallNS      int64  `json:"wall_ns"` // real time
 	// Coverage counts the run's Sometimes markers; Features is its
 	// feature settings.
 	Coverage  map[string]int  `json:"coverage,omitempty"`
@@ -103,7 +103,7 @@ func writeJSON(path, test string, call int, rep Report, bundles map[string]strin
 	for i, r := range rep.Results {
 		p := r.Path.String()
 		rec := SeedRecord{Kind: "seed", Schema: JSONSchema, Test: test, Call: call, Index: i, Seed: r.Seed, Path: p,
-			Outcome: "pass", Replay: replayCommand(test, r.Path), Bundle: bundles[p], Trace: fmt.Sprintf("%016x", r.Fingerprint),
+			Outcome: "pass", Replay: replayCommand(test, r.Path), Bundle: bundles[p], Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
 			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
 		if r.Err != nil {
 			f := failureOf(r.Err)

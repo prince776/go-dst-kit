@@ -69,7 +69,7 @@ bug, pretty-printed:
 ```json
 {
     "kind": "seed",
-    "schema": 1,
+    "schema": 2,
     "test": "TestPlanted",
     "call": 0,
     "index": 0,
@@ -82,7 +82,7 @@ bug, pretty-printed:
     },
     "replay": "go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=1 -dst.v",
     "bundle": "/var/folders/…/T/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/1",
-    "trace": "14abd3e7a7a444fb",
+    "fingerprint": "14abd3e7a7a444fb",
     "steps": 13295,
     "sim_ns": 30000000000,
     "wall_ns": 24832209,
@@ -99,7 +99,7 @@ bug, pretty-printed:
 The summary ends the call:
 
 ```json
-{"kind":"summary","schema":1,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
+{"kind":"summary","schema":2,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
 ```
 
 `schema` changes only when a field changes meaning or goes away

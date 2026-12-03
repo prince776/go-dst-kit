@@ -33,10 +33,14 @@ type logger interface {
 // once the code changes the same path may play differently (it drifts),
 // and a drifted entry that passes proves nothing about the bug it found.
 type corpusEntry struct {
+	// Version is the entry's format (corpusVersion); an entry from before
+	// formats were numbered has none, and spells Fingerprint "trace".
+	Version     int      `json:"version"`
 	Path        string   `json:"path"`
-	Kept        string   `json:"kept"`  // why: the failure, its first line
-	Saved       string   `json:"saved"` // the date it was saved or refreshed
-	Trace       string   `json:"trace"` // the run's trace then: the same trace now is an exact replay
+	Kept        string   `json:"kept"`            // why: the failure, its first line
+	Saved       string   `json:"saved"`           // the date it was saved or refreshed
+	Fingerprint string   `json:"fingerprint"`     // the run's then: the same one now is an exact replay
+	Trace       string   `json:"trace,omitempty"` // an unnumbered entry's Fingerprint
 	Checkpoints []string `json:"checkpoints,omitempty"`
 	// Go and Kit are the Go release and go-dst-kit version that saved it:
 	// replay is exact only on the same ones (docs/compatibility.md), so a
@@ -82,6 +86,29 @@ func entryFile(dir, path string) string {
 	return filepath.Join(dir, fmt.Sprintf("%016x.json", h.Sum64()))
 }
 
+// corpusVersion is the format of the entries this version writes, and the
+// newest it reads.
+const corpusVersion = 2
+
+// readEntry parses a corpus entry, or says what's wrong with it and what
+// to do ([corpus-entry-versioned]).
+func readEntry(data []byte) (corpusEntry, error) {
+	var e corpusEntry
+	if err := json.Unmarshal(data, &e); err != nil {
+		return e, fmt.Errorf("not a corpus entry go-dst-kit can read (%v): delete the file (-dst.save saves a failing seed again)", err)
+	}
+	switch {
+	case e.Version > corpusVersion:
+		return e, fmt.Errorf("saved by a newer go-dst-kit (entry format %d; this one reads up to %d): update go-dst-kit, or delete the file", e.Version, corpusVersion)
+	case e.Version == 0: // the unnumbered format: the fingerprint is "trace"
+		e.Fingerprint, e.Trace, e.Version = e.Trace, "", corpusVersion
+	}
+	if e.Path == "" {
+		return e, fmt.Errorf("an entry with no path: delete the file (-dst.save saves a failing seed again)")
+	}
+	return e, nil
+}
+
 func loadCorpus(dir string) (map[string]corpusEntry, error) {
 	out := map[string]corpusEntry{}
 	files, err := os.ReadDir(dir)
@@ -99,9 +126,9 @@ func loadCorpus(dir string) (map[string]corpusEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		var e corpusEntry
-		if err := json.Unmarshal(data, &e); err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Name(), err)
+		e, err := readEntry(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, f.Name()), err)
 		}
 		out[filepath.Join(dir, f.Name())] = e
 	}
@@ -109,7 +136,7 @@ func loadCorpus(dir string) (map[string]corpusEntry, error) {
 }
 
 func newEntry(r Result) corpusEntry {
-	e := corpusEntry{Path: r.Path.String(), Saved: time.Now().Format("2006-01-02"), Trace: fmt.Sprintf("%016x", r.Fingerprint), Go: runtime.Version(), Kit: kitVersion()}
+	e := corpusEntry{Version: corpusVersion, Path: r.Path.String(), Saved: time.Now().Format("2006-01-02"), Fingerprint: fmt.Sprintf("%016x", r.Fingerprint), Go: runtime.Version(), Kit: kitVersion()}
 	if r.Err != nil {
 		e.Kept = "failed: " + strings.SplitN(r.Err.Error(), "\n", 2)[0]
 	}
@@ -171,7 +198,7 @@ func replayCorpus(t logger, test string, run *runner, save bool) {
 	for _, file := range slices.Sorted(mapsKeys(entries)) {
 		p, err := ParsePath(entries[file].Path)
 		if err != nil {
-			t.Errorf("dsttest: corpus %s: %v", file, err)
+			t.Errorf("dsttest: corpus %s: its path %q doesn't parse (%v): delete the file (-dst.save saves a failing seed again)", file, entries[file].Path, err)
 			continue
 		}
 		files, paths = append(files, file), append(paths, p)
@@ -179,7 +206,7 @@ func replayCorpus(t logger, test string, run *runner, save bool) {
 	results := run.Run(paths, variant{})
 	for k, file := range files {
 		e, p, r := entries[file], paths[k], results[k]
-		exact := fmt.Sprintf("%016x", r.Fingerprint) == e.Trace
+		exact := fmt.Sprintf("%016x", r.Fingerprint) == e.Fingerprint
 		how := "an exact replay"
 		if !exact {
 			how = "drifted: the code changed since it was saved " + e.Saved

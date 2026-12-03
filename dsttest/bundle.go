@@ -164,7 +164,7 @@ func (r *recorder) done(h *Harness) {
 
 // failureOf classifies a run's error.
 func failureOf(err error) bundle.Failure {
-	f := bundle.Failure{Error: err.Error(), Kind: "other"}
+	f := bundle.Failure{Message: err.Error(), Kind: "other"}
 	var inv *InvariantError
 	var fin *FinalError
 	var stuck *StuckError

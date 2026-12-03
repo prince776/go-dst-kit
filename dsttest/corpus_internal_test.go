@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -108,5 +109,35 @@ func TestCorpus(t *testing.T) {
 	replayCorpus(ft, "TestX/sub", r, false)
 	if got := strings.Join(ft.errs, "\n"); len(ft.errs) != len(files) || !strings.Contains(got, "drifted: the code changed since it was saved") || strings.Contains(got, "Go ") {
 		t.Errorf("entries with no Go release: errors %q, want %d drifts that name no release", got, len(files))
+	}
+}
+
+// Verifies: [corpus-entry-versioned]
+// Fails if: a new entry lacks its version or "fingerprint"; an unnumbered
+// entry's "trace" isn't read as its fingerprint; or a newer entry, a
+// non-entry or one with no path is read, or fails without naming the file
+// and what to do.
+func TestCorpusEntryVersioned(t *testing.T) {
+	data, _ := json.Marshal(newEntry(Result{Path: Path{Seed: 7}, Fingerprint: 0xab}))
+	var raw map[string]any
+	json.Unmarshal(data, &raw)
+	if raw["version"] != float64(corpusVersion) || raw["fingerprint"] != "00000000000000ab" || raw["trace"] != nil {
+		t.Errorf("a new entry is %s: want version %d and fingerprint, no trace", data, corpusVersion)
+	}
+	old, err := readEntry([]byte(`{"path":"7","kept":"failed: x","saved":"2026-12-01","trace":"00000000000000ab"}`))
+	if err != nil || old.Fingerprint != "00000000000000ab" || old.Version != corpusVersion {
+		t.Errorf("an unnumbered entry reads as %+v, %v: want its trace as the fingerprint", old, err)
+	}
+	for _, c := range []struct{ body, want string }{
+		{fmt.Sprintf(`{"version":%d,"path":"7","fingerprint":"ab"}`, corpusVersion+1), "update go-dst-kit, or delete the file"},
+		{`not json`, "delete the file"},
+		{`{"version":2}`, "delete the file"},
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "e.json"), []byte(c.body), 0o644)
+		_, err := loadCorpus(dir)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), filepath.Join(dir, "e.json")) {
+			t.Errorf("an entry %s: error %v, want the file named and %q", c.body, err, c.want)
+		}
 	}
 }

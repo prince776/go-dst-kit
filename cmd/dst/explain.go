@@ -20,7 +20,7 @@ type Explanation struct {
 	Replay  string        `json:"replay"`
 	Kind    string        `json:"kind"`
 	Check   string        `json:"check,omitempty"`
-	Error   string        `json:"error"`
+	Message string        `json:"message"`
 	Step    uint64        `json:"step"`
 	Time    string        `json:"time"`
 	Site    string        `json:"check_site,omitempty"`
@@ -85,7 +85,7 @@ func explainCmd(args []string, out io.Writer) error {
 func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	m := b.Manifest
 	f := m.Failure
-	x := Explanation{Test: m.Test, Path: m.Path, Replay: m.Replay, Kind: f.Kind, Check: f.Check, Error: f.Error,
+	x := Explanation{Test: m.Test, Path: m.Path, Replay: m.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: f.Step, Time: time.Duration(f.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{}}
 	ft := f.Time
 	for _, e := range b.Timeline {
@@ -390,7 +390,7 @@ func writeExplanation(out io.Writer, x Explanation) {
 	if x.Check != "" {
 		check += " " + fmt.Sprintf("%q", x.Check)
 	}
-	fmt.Fprintf(out, "%s %s failed: %s\n  %s\n  at step %d, %s simulated\n", x.Test, x.Path, check, x.Error, x.Step, x.Time)
+	fmt.Fprintf(out, "%s %s failed: %s\n  %s\n  at step %d, %s simulated\n", x.Test, x.Path, check, x.Message, x.Step, x.Time)
 	if x.Site != "" {
 		fmt.Fprintf(out, "  the check: %s\n", x.Site)
 	}

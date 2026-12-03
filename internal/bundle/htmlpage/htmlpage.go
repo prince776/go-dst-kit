@@ -119,10 +119,10 @@ label{user-select:none}
 <script>
 const D={{.Data}};
 const M=D.manifest, ns=1e9;
-const end=Math.max(M.sim_time_ns||1,1);
+const end=Math.max(M.sim_ns||1,1);
 document.getElementById('title').textContent=M.test+'  '+M.path;
 document.getElementById('sub').textContent='seed '+M.seed+' · '+M.steps+' steps · '+(end/ns).toFixed(3)+'s simulated · fingerprint '+M.fingerprint+' · '+(M.failure.kind||'');
-document.getElementById('err').textContent=M.failure.error||'';
+document.getElementById('err').textContent=M.failure.message||'';
 if(D.sampled)document.getElementById('note').textContent=D.sampled+' scheduler events sampled out';
 const kinds=[...new Set(D.events.map(e=>e.kind))].sort(), on={};
 const kc=document.getElementById('kinds');
@@ -140,8 +140,8 @@ function draw(){
  const x=t=>LW+(t/end)*W;
  lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)'}));const t=el('text',{x:4,y:i*LH+15});t.textContent=l.name;g.append(t);svg.append(g)});
  for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+' #'+e.n+')':'');r.append(tt);svg.append(r)}
- D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.t_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>show(j);svg.append(c)});
- if(M.failure.error){const fx=x(M.failure.time_ns);svg.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2}))}
+ D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>show(j);svg.append(c)});
+ if(M.failure.message){const fx=x(M.failure.sim_ns);svg.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2}))}
  for(let k=0;k<=10;k++){const t=el('text',{x:x(end*k/10)+2,y:H-4,'font-size':10,fill:'var(--mut)'});t.textContent=(end*k/10/ns).toFixed(3)+'s';svg.append(t)}
 }
 function show(j){const lo=Math.max(0,j-5),hi=Math.min(D.events.length,j+6);let s='';for(let k=lo;k<hi;k++){s+=(k===j?'> ':'  ')+JSON.stringify(D.events[k])+'\n'}const d=document.getElementById('detail');d.textContent=s;d.classList.remove('mut')}

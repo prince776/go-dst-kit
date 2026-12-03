@@ -8,12 +8,14 @@
 //   - stacks.txt: the goroutines when the run failed.
 //   - index.html: the timeline as a page (internal/bundle's HTML).
 //
-// The format is experimental in v1. A reader accepts any "dst-bundle/1.x"
-// (fields are only added within a major) and refuses another major.
+// The format is experimental. A reader accepts any "dst-bundle/2.x"
+// (fields are only added within a major) and refuses another major. A
+// value has one name across the bundle and -dst.json: "fingerprint",
+// "sim_ns" (simulated time since the run's start), a failure's "message".
 //
 // Verified:
 //   - [bundle-format] Read refuses another format major (ErrFormat) and
-//     reads a later 1.x with fields it doesn't know.
+//     reads a later 2.x with fields it doesn't know.
 //
 // Depends on: std only
 package bundle
@@ -29,10 +31,10 @@ import (
 )
 
 // Format is the format this package writes.
-const Format = "dst-bundle/1.0"
+const Format = "dst-bundle/2.0"
 
 // major is the format family a reader accepts.
-const major = "dst-bundle/1."
+const major = "dst-bundle/2."
 
 // Manifest describes the run.
 type Manifest struct {
@@ -53,7 +55,7 @@ type Manifest struct {
 	Failure Failure `json:"failure"`
 
 	Steps    uint64            `json:"steps"`
-	SimTime  int64             `json:"sim_time_ns"`
+	SimTime  int64             `json:"sim_ns"`
 	Settings string            `json:"settings"`
 	Faults   []Fault           `json:"faults"`
 	Features map[string]bool   `json:"features,omitempty"`
@@ -65,7 +67,7 @@ type Manifest struct {
 
 // Failure is what failed.
 type Failure struct {
-	Error string `json:"error"`
+	Message string `json:"message"` // the error, as the report prints it
 	// Kind is the failure's kind: "always", "final" (a check: Check names
 	// it), "stuck", "unfinished", "deadlock", "escape", "panic", "race",
 	// "ended" (the process ended), "misuse", "limit", or "fail" (Fail,
@@ -80,8 +82,8 @@ type Failure struct {
 	Resumed string `json:"resumed,omitempty"`
 	// ResumedAt is Resumed's file and line ("/path/x.go:12"), when known.
 	ResumedAt string `json:"resumed_at,omitempty"`
-	Step      uint64 `json:"step"`    // the step it failed at
-	Time      int64  `json:"time_ns"` // and when, in simulated time since the run's start
+	Step      uint64 `json:"step"`   // the step it failed at
+	Time      int64  `json:"sim_ns"` // and when, in simulated time since the run's start
 	// Stuck are the goroutines a "stuck" failure names, as it names them.
 	Stuck []Waiting `json:"stuck,omitempty"`
 }
@@ -113,7 +115,7 @@ func SplitTask(task string) (host, name string) {
 
 type Event struct {
 	Step      uint64 `json:"step"`
-	Time      int64  `json:"t_ns"`
+	Time      int64  `json:"sim_ns"`
 	Host      string `json:"host,omitempty"`
 	Process   string `json:"process,omitempty"`
 	Goroutine string `json:"goroutine,omitempty"`
@@ -182,7 +184,7 @@ func Write(dir string, b *Bundle, html []byte) error {
 }
 
 // ErrFormat is a bundle of another format major.
-var ErrFormat = errors.New("bundle: not a dst-bundle/1 bundle")
+var ErrFormat = errors.New("bundle: not a dst-bundle/2 bundle")
 
 // Read reads the bundle in dir.
 func Read(dir string) (*Bundle, error) {

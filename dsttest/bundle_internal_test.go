@@ -150,7 +150,7 @@ func TestBundleComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := b.Manifest
-	if m.Failure.Kind != "always" || m.Failure.Check != "count under 40" || m.Failure.Step == 0 || !strings.Contains(m.Failure.Error, "count is 40") {
+	if m.Failure.Kind != "always" || m.Failure.Check != "count under 40" || m.Failure.Step == 0 || !strings.Contains(m.Failure.Message, "count is 40") {
 		t.Fatalf("failure %+v", m.Failure)
 	}
 	last := b.Events[len(b.Events)-1]
@@ -259,17 +259,19 @@ func TestBundleFormat(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["format"], m["new_field"] = "dst-bundle/1.7", "x"
+	m["format"], m["new_field"] = "dst-bundle/2.7", "x"
 	raw, _ = json.Marshal(m)
 	os.WriteFile(mpath, raw, 0o644)
 	if _, err := bundle.Read(dir); err != nil {
-		t.Fatalf("a 1.7 bundle with a new field: %v", err)
+		t.Fatalf("a 2.7 bundle with a new field: %v", err)
 	}
-	m["format"] = "dst-bundle/2.0"
-	raw, _ = json.Marshal(m)
-	os.WriteFile(mpath, raw, 0o644)
-	if _, err := bundle.Read(dir); !errors.Is(err, bundle.ErrFormat) {
-		t.Fatalf("a 2.0 bundle: %v", err)
+	for _, f := range []string{"dst-bundle/1.0", "dst-bundle/3.0"} {
+		m["format"] = f
+		raw, _ = json.Marshal(m)
+		os.WriteFile(mpath, raw, 0o644)
+		if _, err := bundle.Read(dir); !errors.Is(err, bundle.ErrFormat) || !strings.Contains(err.Error(), "use the dst of the kit that wrote it") {
+			t.Fatalf("a %s bundle: %v", f, err)
+		}
 	}
 }
 

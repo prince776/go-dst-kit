@@ -142,7 +142,7 @@ func diffCmd(args []string, out io.Writer) error {
 	field("path", ma.Path, mb.Path)
 	field("fingerprint", ma.Fingerprint, mb.Fingerprint)
 	field("settings", ma.Settings, mb.Settings)
-	field("failure", ma.Failure.Kind+" "+ma.Failure.Check+": "+ma.Failure.Error, mb.Failure.Kind+" "+mb.Failure.Check+": "+mb.Failure.Error)
+	field("failure", ma.Failure.Kind+" "+ma.Failure.Check+": "+ma.Failure.Message, mb.Failure.Kind+" "+mb.Failure.Check+": "+mb.Failure.Message)
 	fa, fb := map[string]bundle.Fault{}, map[string]bundle.Fault{}
 	var names []string
 	for _, f := range ma.Faults {

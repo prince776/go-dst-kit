@@ -310,11 +310,17 @@
 //     a sweep refuses the flag.
 //   - [html-self-contained] A bundle's page loads nothing from outside
 //     and has a lane for every host.
+//   - [corpus-entry-versioned] A corpus entry carries its format's
+//     version and its run's fingerprint as "fingerprint". An entry from
+//     before versions ("trace" for the fingerprint) reads as before; one
+//     from a newer go-dst-kit, or one that isn't an entry, fails the test
+//     with a message naming the file and what to do (update go-dst-kit,
+//     or delete the file), never an obscure parse error.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path, and
 //     -dst.v.
-//   - [plants-explore] With Options.Explore (or -dst.explore), Plants
+//   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
 //     explores each sweep, as Run does, so a plant only guided
 //     exploration reaches is caught.
 //   - [run-prints-progress] Run's summary says how many distinct states

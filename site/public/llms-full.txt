@@ -1860,7 +1860,7 @@ bug, pretty-printed:
 ```json
 {
     "kind": "seed",
-    "schema": 1,
+    "schema": 2,
     "test": "TestPlanted",
     "call": 0,
     "index": 0,
@@ -1873,7 +1873,7 @@ bug, pretty-printed:
     },
     "replay": "go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=1 -dst.v",
     "bundle": "/var/folders/…/T/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/1",
-    "trace": "14abd3e7a7a444fb",
+    "fingerprint": "14abd3e7a7a444fb",
     "steps": 13295,
     "sim_ns": 30000000000,
     "wall_ns": 24832209,
@@ -1890,7 +1890,7 @@ bug, pretty-printed:
 The summary ends the call:
 
 ```json
-{"kind":"summary","schema":1,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
+{"kind":"summary","schema":2,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
 ```
 
 `schema` changes only when a field changes meaning or goes away
@@ -5133,7 +5133,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
-| `trace`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
+| `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
 | `coverage`, `features`, `nil_worlds` | its `Sometimes` counts, feature settings and `dst.Or` sites |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
@@ -5654,6 +5654,11 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `-dst.json` field `trace`; `"schema": 1` | `fingerprint`; `"schema": 2` (a reader of schema 1 must be updated) |
+| bundle format `dst-bundle/1.0`: manifest `sim_time_ns`, `failure.error`, `failure.time_ns`; events' `t_ns` | `dst-bundle/2.0`: `sim_ns` for each, `failure.message`. `dst` reads 2.x only; a 1.x bundle fails saying to use the dst that wrote it (rerun the seed to write a new one) |
+| `dst explain -json` field `error` | `message` |
+| `internal/bundle.Failure.Error` (Go) | `Message` |
+| corpus entries (`testdata/dst/...`): `trace`, no version | `fingerprint` and `"version": 2`. Unnumbered entries still read (their `trace` is the fingerprint); `-dst.save` rewrites a drifted one in the new form. An entry from a newer kit, or that doesn't parse, fails the test naming the file and what to do |
 | `simdisk.FS` fields `OnCrashLoss`, `OnCrashLost`, `OnHoles`, `OnDirsUnordered` | unexported (the package's tests'); a crash's markers report the same |
 | `simdisk.FS` fields `OnCorrupt`, `OnError` | removed (nothing set them; `Harness.OnCorrupt` and the error markers report the same) |
 | `simdisk.Mux`, `simdisk.NewMux` | unexported: `dsttest.Mount` (a `Host` option) mounts a disk |
@@ -8030,12 +8035,17 @@ Verified:
     a pause there is no stall, and a sweep refuses the flag.
   - [html-self-contained] A bundle's page loads nothing from outside and has a
     lane for every host.
+  - [corpus-entry-versioned] A corpus entry carries its format's version and its
+    run's fingerprint as "fingerprint". An entry from before versions ("trace"
+    for the fingerprint) reads as before; one from a newer go-dst-kit, or one
+    that isn't an entry, fails the test with a message naming the file and what
+    to do (update go-dst-kit, or delete the file), never an obscure parse error.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: the test binary's build tags, -run for the
     top-level test, -v, the package, the seed or path, and -dst.v.
-  - [plants-explore] With Options.Explore (or -dst.explore), Plants explores
-    each sweep, as Run does, so a plant only guided exploration reaches is
-    caught.
+  - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
+    explores each sweep, as Run does, so a plant only guided exploration reaches
+    is caught.
   - [run-prints-progress] Run's summary says how many distinct states the
     sweep reached (Harness.State) and each progress quantity's highest value
     (Harness.Progress), when the setup registers them.
@@ -8218,7 +8228,7 @@ const (
     Stalled, Full and Slow, simnet's Slow, Lossy and UDPBlocked, or a test's own
     device's words.
 
-const JSONSchema = 1
+const JSONSchema = 2
     JSONSchema is the version of the records -dst.json writes. It changes when
     a field changes meaning or goes away; a new field leaves it as it is,
     so a reader ignores the fields it doesn't know.
@@ -9360,11 +9370,11 @@ type SeedRecord struct {
 	Replay string `json:"replay"`
 	// Bundle is the directory of the run's bundle (dst explain DIR), for
 	// the seed the report printed one for.
-	Bundle string `json:"bundle,omitempty"`
-	Trace  string `json:"trace"` // the run's fingerprint, in hex
-	Steps  uint64 `json:"steps"`
-	SimNS  int64  `json:"sim_ns"`  // simulated time
-	WallNS int64  `json:"wall_ns"` // real time
+	Bundle      string `json:"bundle,omitempty"`
+	Fingerprint string `json:"fingerprint"` // the run's, in hex (Result.Fingerprint)
+	Steps       uint64 `json:"steps"`
+	SimNS       int64  `json:"sim_ns"`  // simulated time
+	WallNS      int64  `json:"wall_ns"` // real time
 	// Coverage counts the run's Sometimes markers; Features is its
 	// feature settings.
 	Coverage  map[string]int  `json:"coverage,omitempty"`

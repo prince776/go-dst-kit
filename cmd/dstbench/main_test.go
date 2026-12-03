@@ -84,15 +84,15 @@ func TestExploreCountsRoots(t *testing.T) {
 // and refuses another schema. Fails if a record's failure is lost, the
 // summary is read as a seed, or a schema mismatch passes.
 func TestParseRecords(t *testing.T) {
-	in := `{"kind":"seed","schema":1,"seed":7,"index":0,"path":"7","outcome":"fail","failure":{"kind":"final","check":"c","message":"boom"},"wall_ns":5}
-{"kind":"seed","schema":1,"seed":8,"index":1,"path":"8","outcome":"pass","wall_ns":6}
-{"kind":"summary","schema":1,"runs":2,"failures":1}
+	in := `{"kind":"seed","schema":2,"seed":7,"index":0,"path":"7","outcome":"fail","failure":{"kind":"final","check":"c","message":"boom"},"wall_ns":5}
+{"kind":"seed","schema":2,"seed":8,"index":1,"path":"8","outcome":"pass","wall_ns":6}
+{"kind":"summary","schema":2,"runs":2,"failures":1}
 `
 	recs, err := parseRecords(strings.NewReader(in))
 	if err != nil || len(recs) != 2 || !recs[0].Failed || recs[0].Error != "boom" || recs[1].Failed || recs[1].WallNS != 6 {
 		t.Fatalf("got %+v, %v", recs, err)
 	}
-	if _, err := parseRecords(strings.NewReader(`{"kind":"seed","schema":2,"seed":7}`)); err == nil {
-		t.Fatal("schema 2 was read")
+	if _, err := parseRecords(strings.NewReader(`{"kind":"seed","schema":3,"seed":7}`)); err == nil {
+		t.Fatal("schema 3 was read")
 	}
 }

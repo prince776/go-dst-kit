@@ -82,6 +82,11 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `-dst.json` field `trace`; `"schema": 1` | `fingerprint`; `"schema": 2` (a reader of schema 1 must be updated) |
+| bundle format `dst-bundle/1.0`: manifest `sim_time_ns`, `failure.error`, `failure.time_ns`; events' `t_ns` | `dst-bundle/2.0`: `sim_ns` for each, `failure.message`. `dst` reads 2.x only; a 1.x bundle fails saying to use the dst that wrote it (rerun the seed to write a new one) |
+| `dst explain -json` field `error` | `message` |
+| `internal/bundle.Failure.Error` (Go) | `Message` |
+| corpus entries (`testdata/dst/...`): `trace`, no version | `fingerprint` and `"version": 2`. Unnumbered entries still read (their `trace` is the fingerprint); `-dst.save` rewrites a drifted one in the new form. An entry from a newer kit, or that doesn't parse, fails the test naming the file and what to do |
 | `simdisk.FS` fields `OnCrashLoss`, `OnCrashLost`, `OnHoles`, `OnDirsUnordered` | unexported (the package's tests'); a crash's markers report the same |
 | `simdisk.FS` fields `OnCorrupt`, `OnError` | removed (nothing set them; `Harness.OnCorrupt` and the error markers report the same) |
 | `simdisk.Mux`, `simdisk.NewMux` | unexported: `dsttest.Mount` (a `Host` option) mounts a disk |
