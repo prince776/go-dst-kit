@@ -5594,6 +5594,10 @@ release:
   report per-run values with `Harness.Note` and read them from the
   `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). Make every `Run`,
   `Sweep` and `Explore` call first, in a fixed order, then assert.
+- **dstlint's unset-world rule counts only a set that always runs**: a
+  literal whose World is set later only in a branch, loop, closure or
+  defer is reported, with how to fix or excuse it. Code linted clean
+  before may get new `[unset-world]` reports.
 - **dstlint has two new rules**: `atomic` reports `sync/atomic` in
   simulated code (dst's typed atomics take a scheduling point at each
   operation), and `step-result` reports a `dst.Step` whose error is

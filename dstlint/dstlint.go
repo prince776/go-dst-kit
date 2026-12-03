@@ -150,8 +150,11 @@
 //     literal nested at s's child), by assignment or through a setter
 //     method of the package called on that path (a set before it, wiped
 //     by the literal's assignment, doesn't count; a set of another
-//     literal's field doesn't either). The rule is flow-insensitive: a
-//     set in a branch that may not run counts. Such a literal's nil World
+//     literal's field doesn't either). Only a set that always runs after
+//     the literal counts: a statement of the literal's own block, or of a
+//     block enclosing it, after it; one in an if, for, switch, select,
+//     closure or defer doesn't (set in every branch, excuse it with
+//     //dst:ok), and the report says so. Such a literal's nil World
 //     panics on use, or, behind an adopter's dst.Current() fallback, is
 //     the caller's World: right inside a simulated task, the real World
 //     outside one, and the missing wiring never shows.

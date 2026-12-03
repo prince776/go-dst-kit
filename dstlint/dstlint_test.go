@@ -29,7 +29,10 @@ func TestAnalyzer(t *testing.T) {
 // or through another setter), has no World at hand but its own variable,
 // is excused with //dst:ok, or is in a _test.go file; or a nested
 // literal's field set later (p.child.w = w) excuses the outer literal's
-// own World, or a set of the outer's excuses the nested one's.
+// own World, or a set of the outer's excuses the nested one's; or a set
+// that may not run (in an if, in both branches, in a defer or closure,
+// a deferred setter) excuses the literal, or one that always runs (after
+// an early return, after the branch that made the literal) doesn't.
 func TestUnsetWorld(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "unsetworld")
 }

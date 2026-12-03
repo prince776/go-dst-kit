@@ -146,3 +146,83 @@ func setterOnChild(w *dst.World) *Parent {
 	p.child.setWorld(w)
 	return p
 }
+
+// D3: a set counts only when it always runs after the literal.
+
+// Set only in a branch that may not run.
+func setInBranch(w *dst.World, never bool) *Store {
+	s := &Store{name: "br"} // want `Store literal leaves w unset while w is at hand.*set later only on some paths`
+	if never {
+		s.w = w
+	}
+	return s
+}
+
+// Set in both branches: still reported (each set is in a branch); the
+// message says how to excuse it.
+func setInBothBranches(w *dst.World, fast bool) *Store {
+	s := &Store{name: "both"} // want `set it in the literal or right after it, or excuse a set made on every path with //dst:ok unset-world: why`
+	if fast {
+		s.w = w
+	} else {
+		s.setWorld(w)
+	}
+	return s
+}
+
+// The same, excused.
+func setInBothBranchesExcused(w *dst.World, fast bool) *Store {
+	s := &Store{name: "both"} //dst:ok unset-world: both branches set it
+	if fast {
+		s.w = w
+	} else {
+		s.w = w
+	}
+	return s
+}
+
+// An early return before the set: the set still runs before the later
+// return, so it counts.
+func setAfterEarlyReturn(w *dst.World, err error) (*Store, error) {
+	s := &Store{name: "early"}
+	if err != nil {
+		return nil, err
+	}
+	s.w = w
+	return s, nil
+}
+
+// A literal inside a branch, set after the branch in the enclosing
+// block: counts.
+func setAfterTheBranch(w *dst.World, big bool) *Store {
+	var s *Store
+	if big {
+		s = &Store{name: "big"}
+	} else {
+		s = &Store{name: "small"}
+	}
+	s.w = w
+	return s
+}
+
+// Set in a deferred closure: doesn't count.
+func setInDefer(w *dst.World) (s *Store) {
+	s = &Store{name: "defer"} // want `Store literal leaves w unset while w is at hand.*set later only on some paths`
+	defer func() { s.w = w }()
+	return s
+}
+
+// A deferred setter: doesn't count either.
+func setterDeferred(w *dst.World) (s *Store) {
+	s = &Store{name: "defer2"} // want `Store literal leaves w unset while w is at hand.*set later only on some paths`
+	defer s.setWorld(w)
+	return s
+}
+
+// Set in a closure: doesn't count.
+func setInClosure(w *dst.World) *Store {
+	s := &Store{name: "closure"} // want `Store literal leaves w unset while w is at hand.*set later only on some paths`
+	set := func() { s.w = w }
+	_ = set
+	return s
+}

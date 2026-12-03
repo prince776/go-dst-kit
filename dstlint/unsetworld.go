@@ -191,8 +191,22 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 		type setAt struct {
 			pos  token.Pos
 			path string
+			at   ast.Node // the assignment, or the setter's call
 		}
 		sets := map[types.Object][]setAt{}
+		parent := map[ast.Node]ast.Node{}
+		var stack []ast.Node
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			if len(stack) > 0 {
+				parent[n] = stack[len(stack)-1]
+			}
+			stack = append(stack, n)
+			return true
+		})
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.Ident:
@@ -201,7 +215,7 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && setters[pass.TypesInfo.Uses[sel.Sel]] {
 					if id, path := selPath(sel.X); id != nil {
 						o := pass.TypesInfo.ObjectOf(id)
-						sets[o] = append(sets[o], setAt{n.Pos(), joinPath(path, "*")})
+						sets[o] = append(sets[o], setAt{n.Pos(), joinPath(path, "*"), n})
 					}
 				}
 			case *ast.AssignStmt:
@@ -210,7 +224,7 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 						if t := pass.TypesInfo.TypeOf(sel); t != nil && isWorldPtr(t) {
 							if id, path := selPath(sel); id != nil {
 								o := pass.TypesInfo.ObjectOf(id)
-								sets[o] = append(sets[o], setAt{n.Pos(), path})
+								sets[o] = append(sets[o], setAt{n.Pos(), path, n})
 							}
 						}
 					}
@@ -311,14 +325,25 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 					}
 				}
 			}
-			// Set after the literal: that very field, on that path.
+			// Set after the literal: that very field, on that path, by a
+			// statement that always runs after it (dominates the return).
+			// A set that doesn't (in a branch, a loop, a closure, a defer)
+			// is noted for the message.
+			partial := false
 			setLater := func(name string) bool {
 				obj := bound[cl]
 				if obj == nil {
 					return false
 				}
 				return slices.ContainsFunc(sets[obj], func(s setAt) bool {
-					return s.pos > cl.End() && (s.path == joinPath(boundPath[cl], name) || s.path == joinPath(boundPath[cl], "*"))
+					if s.pos <= cl.End() || (s.path != joinPath(boundPath[cl], name) && s.path != joinPath(boundPath[cl], "*")) {
+						return false
+					}
+					if !alwaysAfter(parent, s.at, cl) {
+						partial = true
+						return false
+					}
+					return true
 				})
 			}
 			// A World at hand through any root but the literal's own
@@ -336,13 +361,46 @@ func unsetWorld(pass *analysis.Pass, f *ast.File, setters map[types.Object]bool,
 			}
 			for _, name := range fields {
 				if !set[name] && !setLater(name) {
-					report(cl.Pos(), "%s literal leaves %s unset while %s is at hand: a nil World panics, or behind a dst.Current() fallback is the caller's World (the real World outside a simulation)", typeName(t), name, at)
+					why := ""
+					if partial {
+						why = "; it is set later only on some paths (in a branch, loop, closure or defer): set it in the literal or right after it, " +
+							"or excuse a set made on every path with //dst:ok unset-world: why"
+					}
+					report(cl.Pos(), "%s literal leaves %s unset while %s is at hand: a nil World panics, or behind a dst.Current() fallback is the caller's World (the real World outside a simulation)%s", typeName(t), name, at, why)
 					break
 				}
 			}
 			return true
 		})
 	}
+}
+
+// alwaysAfter reports whether set (an assignment, or a setter's call as
+// a statement) is a statement of the block holding lit's statement or of
+// a block enclosing it, in the same function: so it runs whenever lit
+// was made and the function goes on past it. One in an if, for, switch,
+// select, closure or defer doesn't.
+func alwaysAfter(parent map[ast.Node]ast.Node, set ast.Node, lit ast.Node) bool {
+	if _, isCall := set.(*ast.CallExpr); isCall {
+		es, ok := parent[set].(*ast.ExprStmt)
+		if !ok {
+			return false // deferred, started with go, or inside an expression
+		}
+		set = es
+	}
+	block, ok := parent[set].(*ast.BlockStmt)
+	if !ok {
+		return false
+	}
+	for n := lit; n != nil; n = parent[n] {
+		if n == block {
+			return true
+		}
+		if _, isFunc := n.(*ast.FuncLit); isFunc {
+			return false
+		}
+	}
+	return false
 }
 
 // selPath returns e's root variable and the field path from it to e
