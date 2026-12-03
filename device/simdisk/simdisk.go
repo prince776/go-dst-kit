@@ -2072,7 +2072,40 @@ func (f *Disk) LockFile(name string) (func() error, error) {
 // trees, pending operations, locks and open handles' table go, and with
 // them the file contents a parked goroutine's World kept alive. Nothing
 // uses the disk again ([released-runs-hollow]).
+//
+// It hollows what it can reach in place, not only the roots: a parked
+// goroutine's frame may hold a handle, and through it an inode and its
+// bytes, so every inode (in the live and durable trees, in a pending
+// operation, or open, unlinked or not) loses its contents, every pending
+// operation its data, and every handle its directory listing.
 func (f *Disk) release() {
+	seen := map[*inode]bool{}
+	var hollow func(n *inode)
+	hollow = func(n *inode) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		live, durable := n.liveDents, n.durableDents
+		n.live, n.durable, n.liveDents, n.durableDents = nil, nil, nil, nil
+		for _, c := range live {
+			hollow(c)
+		}
+		for _, c := range durable {
+			hollow(c)
+		}
+	}
+	hollow(f.root)
+	for _, o := range f.pending {
+		hollow(o.ino)
+		hollow(o.dir)
+		hollow(o.dir2)
+		o.data = nil
+	}
+	for h := range f.open {
+		hollow(h.ino)
+		h.dirOrder = nil
+	}
 	f.root, f.pending, f.locks, f.open = nil, nil, nil, nil
 	f.stalls, f.fulls, f.stallWake, f.env = nil, nil, nil, nil
 	f.onCrashLoss, f.onCrashLost, f.onHoles, f.onDirsUnordered = nil, nil, nil, nil
