@@ -93,7 +93,11 @@ func TestDropLeavesOtherEvents(t *testing.T) {
 		return r, log
 	}
 	tried := map[string]int{}
-	for seed := uint64(1); seed <= 10; seed++ {
+	seeds := uint64(10)
+	if testing.Short() {
+		seeds = 3
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		r0, l0 := run(Path{Seed: seed})
 		e0 := faultLines(l0)
 		// FaultLog: each event that injected a fault, as its log line has it.

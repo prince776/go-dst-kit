@@ -754,7 +754,11 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 		return prefix, rest
 	}
 	changed := 0
-	for seed := uint64(1); seed <= 20; seed++ {
+	seeds := uint64(20)
+	if testing.Short() {
+		seeds = 5
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		p0, r0 := run(seed, false)
 		p1, r1 := run(seed, true)
 		if !slices.Equal(p0, p1) {
@@ -772,7 +776,7 @@ func TestForkStrikeKeepsPrefix(t *testing.T) {
 	if changed == 0 {
 		t.Errorf("no strike changed the run after its fork: vacuous")
 	}
-	t.Logf("strikes changed the rest of the run in %d of 20 seeds", changed)
+	t.Logf("strikes changed the rest of the run in %d of %d seeds", changed, seeds)
 }
 
 // Verifies: [timeline-periods]

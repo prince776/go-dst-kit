@@ -43,8 +43,11 @@ func TestTimelineIsFaithful(t *testing.T) {
 	named := map[string]int{}
 	// 16 seeds, 10 with the gray faults and 6 without: every kind named
 	// below is recorded by seed 3, and each hand-break of the law fails
-	// here.
+	// here. -short: seeds 1 to 3, and 11 and 12 without the gray faults.
 	for seed := uint64(1); seed <= 16; seed++ {
+		if testing.Short() && (seed > 3 && seed < 11 || seed > 12) {
+			continue
+		}
 		if seed == 11 { // and without the gray faults, whose frequent turns hide less
 			opts.Faults = plain
 		}

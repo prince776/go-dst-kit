@@ -857,7 +857,11 @@ func TestFaultsIndependent(t *testing.T) {
 	more := base.Enable("host.pause", "service.outage", fault.Points, "host.lose").Enable(faults.Gray()...)
 	mass := base.Enable("host.mass-restart")
 	compared := 0
-	for seed := uint64(1); seed <= 10; seed++ {
+	seeds := uint64(10)
+	if testing.Short() {
+		seeds = 4
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		a, at := run(seed, base)
 		if !strings.Contains(a, "inject: power off") {
 			continue
@@ -874,7 +878,7 @@ func TestFaultsIndependent(t *testing.T) {
 		compared++
 	}
 	if compared < 3 {
-		t.Fatalf("only %d of 10 seeds had power losses to compare", compared)
+		t.Fatalf("only %d of %d seeds had power losses to compare", compared, seeds)
 	}
 }
 
@@ -1623,8 +1627,12 @@ func TestKillKeepsWrites(t *testing.T) {
 	mixed, compared, powerShrank := 0, 0, 0
 	// 10 seeds: kills and power losses mix from seed 1 and power loss
 	// shrinks the file from seed 3; each hand-break of the law fails here
-	// by seed 3.
-	for seed := uint64(1); seed <= 10; seed++ {
+	// by seed 3 (-short: those 3).
+	seeds := uint64(10)
+	if testing.Short() {
+		seeds = 3
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		crash := run(seed, alwaysOn("host.power-loss"))
 		compared++
 		if crash.shrank {
