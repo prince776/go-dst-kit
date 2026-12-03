@@ -72,13 +72,13 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	keptOwnSeeds(t, "Explore", opts)
 	r := newRunner(t, opts, setup)
 	defer r.Close()
-	return r.explore()
+	if r.skip {
+		return r.replayed()
+	}
+	return r.done(r.explore())
 }
 
 func (r *runner) explore() Report {
-	if r.skip {
-		return Report{}
-	}
 	opts := r.opts
 	start := time.Now()
 	n := opts.Explore.Runs

@@ -84,8 +84,8 @@ type errRecord struct {
 	Value string // PanicError: the value, printed
 	Warn  Warning
 	How   string // EndedError
-	Out   string
-	Seed  uint64
+	Out   string // EndedError's Output, RaceError's Report
+	Seed  uint64 // EndedError, RaceError
 }
 
 func encodeErr(err error) *errRecord {
@@ -104,6 +104,7 @@ func encodeErr(err error) *errRecord {
 		end   *EndedError
 		mis   *MisuseError
 		lim   *LimitError
+		race  *RaceError
 	)
 	switch {
 	case errors.As(err, &inv):
@@ -126,6 +127,8 @@ func encodeErr(err error) *errRecord {
 		r.Type, r.Msg, r.Stack = "misuse", mis.Message, mis.Stack
 	case errors.As(err, &lim):
 		r.Type, r.Msg = "limit", lim.Message
+	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
+		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
 	}
 	return r
 }
@@ -156,6 +159,8 @@ func (r *errRecord) decode() error {
 		kit = &MisuseError{Message: r.Msg, Stack: r.Stack}
 	case "limit":
 		kit = &LimitError{Message: r.Msg}
+	case "race":
+		kit = &RaceError{Seed: r.Seed, Report: r.Out}
 	default:
 		return textError(r.Text)
 	}

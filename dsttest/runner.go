@@ -29,24 +29,30 @@ import (
 // that runs many paths of a test (a shrinker) uses one directly.
 //
 // In a worker, the test function runs again from the start: its code
-// before the call that made the runner runs once per worker, and Runners
-// made earlier in it (and Run, Sweep and Explore calls) do nothing and
-// return empty reports. Keep expensive setup in the setup function, or
-// behind a sync.Once, and don't fail the test on an earlier call's empty
-// report.
+// before the call that made the runner runs once per worker, and runners
+// made earlier in it (Run, Sweep, Explore and Plants calls) run nothing
+// and return the reports they returned in the test's process (see
+// prior.go). Keep expensive setup in the setup function, or behind a
+// sync.Once.
 //
 // Results from either are the same ([exec-same]); a Result's Err keeps
 // the kit's own error types (InvariantError, FinalError, ...) but an
 // error of the program's own comes back as its text: errors.Is against
 // the program's sentinel doesn't match it.
 type runner struct {
-	t      testing.TB
-	opts   Options
-	setup  func(h *Harness)
-	ex     execution.Executor
-	skip   bool // a runner in a worker that isn't the worker's: does nothing
-	nextID uint64
-	hits0  map[string]int64 // in this process: the plant counters at the start
+	t     testing.TB
+	opts  Options
+	setup func(h *Harness)
+	ex    execution.Executor
+	skip  bool // a runner in a worker that isn't the worker's: does nothing
+	// replay is what a skipped runner returns: the reports its call
+	// returned in the test's process, in order.
+	replay    []Report
+	prior     *priorRun // in the test's process: this runner's record
+	priorFile string    // the file of earlier reports its workers read
+	failed0   bool      // the test had failed before this runner
+	nextID    uint64
+	hits0     map[string]int64 // in this process: the plant counters at the start
 }
 
 // The worker's target: the test (by name) and which of its Runners.
@@ -67,7 +73,8 @@ type runnerKey struct {
 
 // realTB is the *testing.T (or B, F) behind tb: tb itself, or found
 // through the testing.TB a wrapper holds (in a field, or in a struct it
-// embeds, exported or not); tb when there is none.
+// embeds, exported or not; the wrapper by pointer or by value); tb when
+// there is none.
 func realTB(tb testing.TB) any {
 	for depth := 0; depth < 8; depth++ {
 		switch tb.(type) {
@@ -75,7 +82,12 @@ func realTB(tb testing.TB) any {
 			return tb
 		}
 		v := reflect.ValueOf(tb)
-		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		switch {
+		case v.Kind() == reflect.Struct: // a wrapper held by value: a copy to look into
+			c := reflect.New(v.Type()).Elem()
+			c.Set(v)
+			v = c.Addr()
+		case v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct:
 			return tb
 		}
 		inner := heldTB(v.Elem(), 0)
@@ -122,7 +134,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	runnersMu.Unlock()
 	if target, ok := os.LookupEnv(workerEnv); ok {
 		idx, name, _ := strings.Cut(target, ":")
-		if name == t.Name() && idx == strconv.Itoa(n) {
+		want, _ := strconv.Atoi(idx)
+		if name == t.Name() && want == n {
+			checkPriorMet(name, want)
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)
@@ -130,13 +144,14 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			os.Exit(0)
 		}
 		r.skip = true
-		if name == t.Name() {
-			if want, err := strconv.Atoi(idx); err == nil && want > n {
-				noteEarlierRun(t, key, n, want)
-			}
+		var why string
+		r.replay, why = meetPrior(t, n, optionsTag(opts), name, want)
+		if name == t.Name() || strings.HasPrefix(name, t.Name()+"/") {
+			noteEarlierRun(t, key, n, name, want, why)
 		}
 		return r
 	}
+	recordPrior(r, n)
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
 		r.ex = execution.InProcess(opts.Parallel, r.handle)
 		r.hits0 = plantcount.All()
@@ -145,41 +160,75 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		if opts.budget != nil {
 			b = *opts.budget
 		}
-		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}, Tag: optionsTag(opts)}, opts.Parallel, b)
+		env := []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}
+		file, err := writePrior(r)
+		if err != nil {
+			t.Fatalf("dsttest: handing the earlier runs' reports to the workers: %v", err)
+		}
+		if file != "" {
+			env = append(env, priorEnv+"="+file)
+			r.priorFile = file
+		}
+		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts)}, opts.Parallel, b)
 	}
 	return r
 }
 
+// replayed is what a skipped runner's next call returns: the report the
+// call returned in the test's process, or an empty one (a run off the
+// worker's path, or a report too large to hand over).
+func (r *runner) replayed() Report {
+	if len(r.replay) == 0 {
+		return Report{}
+	}
+	rep := r.replay[0]
+	r.replay = r.replay[1:]
+	return rep
+}
+
 var (
 	earlierMu sync.Mutex
-	earlier   = map[runnerKey]bool{}
+	earlier   = map[runnerKey]*earlierRun{}
 )
 
-// noteEarlierRun is called in a worker serving run want of test t (its
-// Run, Sweep, Explore and Plants calls counted from 0) as the test makes
-// an earlier one, n, which returns an empty report there. If the test
-// then ends before it reaches run want (it stopped on the empty report),
-// the worker says so where the parent shows its output, instead of the
-// parent's bare "ended before it was ready".
-func noteEarlierRun(t testing.TB, key runnerKey, n, want int) {
+// noteEarlierRun is called in a worker serving run want of test target
+// (its runners counted from 0) as test t, target or one target is a
+// subtest of, makes an earlier runner, n. It returned the report the
+// test's own call did, or none (why). If the test then ends before it
+// reaches run want, it took another path in this process, and the worker
+// says so where the parent shows its output, instead of the parent's bare
+// "ended before it was ready" ([worker-explains-early-end]).
+func noteEarlierRun(t testing.TB, key runnerKey, n int, target string, want int, why string) {
 	earlierMu.Lock()
 	defer earlierMu.Unlock()
-	if earlier[key] {
-		return
+	last := earlier[key]
+	earlier[key] = &earlierRun{n: n, at: callerOutside(), why: why}
+	if last != nil {
+		return // its Cleanup is registered: it reads the latest
 	}
-	earlier[key] = true
-	at := callerOutside()
 	t.Cleanup(func() {
+		earlierMu.Lock()
+		e := earlier[key]
+		earlierMu.Unlock()
 		how := "returned or skipped"
 		if t.Failed() {
-			how = "failed (an assertion on that report?)"
+			how = "failed"
 		}
-		fmt.Fprintf(os.Stderr, "dsttest: this worker ran %s again to serve its run %d (its Run, Sweep, Explore and Plants calls, counted from 1), "+
-			"but the test %s before reaching it. In a worker, run %d (%s) returns an empty report. Make every run first, "+
-			"unconditionally and in a fixed order, then assert on their reports (see Runner; dstlint's run-order rule reports "+
-			"most of these) ([worker-explains-early-end]).\n",
-			t.Name(), want+1, how, n+1, at)
+		got := "returned the report the test's own did"
+		hint := "Make the runs, and what decides them, independent of what differs between processes (the time, randomness, the environment, a map's order)"
+		if e.why != "" {
+			got = e.why
+			hint = "Make every run first, unconditionally and in a fixed order, then assert on their reports"
+		}
+		fmt.Fprintf(os.Stderr, "dsttest: this worker ran %s again to serve its run %d of %s (runs counted from 1), "+
+			"but the test %s before reaching it. Its last run before that, run %d of %s (%s), %s. %s ([worker-explains-early-end]).\n",
+			strings.SplitN(target, "/", 2)[0], want+1, target, how, e.n+1, t.Name(), e.at, got, hint)
 	})
+}
+
+type earlierRun struct {
+	n       int
+	at, why string
 }
 
 // callerOutside is the file:line of the first caller outside this
@@ -209,6 +258,9 @@ func usage() wire.Usage {
 func (r *runner) Close() {
 	if r.ex != nil {
 		r.ex.Close()
+	}
+	if r.priorFile != "" {
+		os.Remove(r.priorFile)
 	}
 }
 

@@ -70,9 +70,10 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 		r := newRunner(t, opts, setup)
 		defer r.Close()
 		if r.skip {
-			return
+			return // its failure, if it failed, replayed (see runner)
 		}
 		rep := r.sweepOrExplore()
+		defer r.done(rep)
 		if !rep.OK() {
 			for _, f := range rep.Failed {
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
@@ -109,6 +110,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			}
 			before := r.reached(names)
 			rep := r.sweepOrExplore()
+			defer r.done(rep)
 			after := r.reached(names)
 			// The checks the setup registers, as its runs reported them.
 			registered := map[string]bool{WorkloadFinishes: true}

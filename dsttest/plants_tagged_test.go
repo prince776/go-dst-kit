@@ -61,6 +61,22 @@ func counter(h *dsttest.Harness) {
 	})
 }
 
+// Runs from TestPlantsTaggedBuild. Fails if a sweep after Plants, in
+// the same test, can't run: its workers meet Plants' subtests and their
+// runs, which must return what they did in the test's process.
+func TestPlantsThenSweep(t *testing.T) {
+	o := dsttest.Options{Seeds: 5, KeepGoing: true}
+	dsttest.Plants(t, o, counter, []dsttest.Plant{
+		{Bug: "lost-update", Checks: []string{"every add counted"}, Why: "a read-modify-write across an unlock"},
+	})
+	if t.Failed() {
+		t.Fatal("the table failed")
+	}
+	if rep := dsttest.Sweep(t, o, counter); !rep.OK() {
+		t.Fatalf("the sweep after the table: %d of %d seeds failed", len(rep.Failed), rep.Runs)
+	}
+}
+
 // Runs from TestPlantsTaggedBuild. Fails if Plants doesn't pass a
 // correct table: the baseline passing, each plant caught by its check.
 func TestPlantsTagged(t *testing.T) {

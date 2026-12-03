@@ -483,13 +483,13 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	}
 	r := newRunner(t, opts, setup)
 	defer r.Close()
-	return r.sweep()
+	if r.skip {
+		return r.replayed()
+	}
+	return r.done(r.sweep())
 }
 
 func (r *runner) sweep() Report {
-	if r.skip {
-		return Report{}
-	}
 	opts := r.opts
 	start := time.Now()
 	paths := make([]Path, opts.Seeds)
@@ -523,7 +523,7 @@ func runCall(test testing.TB) int {
 // Options (and no other sweep's: [seed-flags-shape-run]). With -dst.seed
 // or -dst.path it runs that one path instead (with -dst.v, printing its
 // event log).
-func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
+func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	t.Helper()
 	if *flagSeed != 0 || *flagPath != "" {
 		var logf func(string, ...any)
@@ -566,14 +566,15 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	opts.runFlags()
 	run := newRunner(t, opts, setup)
 	if run.skip {
-		return Report{} // a worker's earlier call: see runner
+		return run.replayed() // a worker's earlier call: see runner
 	}
 	defer run.Close()
+	defer func() { run.done(rep) }()
 	call := runCall(t)
 	if *flagCorpus {
 		replayCorpus(t, t.Name(), run, *flagSave)
 	}
-	rep := run.sweepOrExplore()
+	rep = run.sweepOrExplore()
 	if *flagSave {
 		saveFailures(t, t.Name(), run.opts, rep)
 	}
