@@ -11334,6 +11334,7 @@ var FSChecks = []Check{
 	{"fs/create-write-read", fsCreateWriteRead},
 	{"fs/open-flags", fsOpenFlags},
 	{"fs/append", fsAppend},
+	{"fs/concurrent-writes", fsConcurrentWrites},
 	{"fs/seek-readat-writeat", fsSeekAt},
 	{"fs/truncate", fsTruncate},
 	{"fs/handle-refusals", fsHandleRefusals},
@@ -11358,6 +11359,7 @@ var FSChecks = []Check{
 var NetChecks = []Check{
 	{"net/echo", netEcho},
 	{"net/stream-in-order", netStream},
+	{"net/concurrent-writes", netConcurrentWrites},
 	{"net/refused", netRefused},
 	{"net/dial-timeout", netDialTimeout},
 	{"net/read-deadline", netDeadline},
@@ -11534,6 +11536,11 @@ Verified:
     on, as guidance features).
   - [behaves-like-os] Without crashes, every operation matches the os package
     (the FS contract suite passes against both).
+  - [append-is-atomic] A write is one step: Writes through O_APPEND handles, or
+    through one shared handle, never land at one offset, however many goroutines
+    write at once and whether or not the disk stalls them, as on Linux (the
+    inode lock, the file's offset): each takes the file's end or the handle's
+    offset when it writes.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
   - [crash-explores] Every state the rules allow happens for some seed.
@@ -11598,8 +11605,9 @@ Verified:
     that can be written again, nothing written before is lost, and StopFaults
     lifts the cap.
   - [fsync-error-forgets] A Sync that fails with EIO makes exactly that file's
-    unsynced writes non-durable for good (still readable until a crash, gone
-    after it, though a later Sync succeeds); other files' writes are unaffected.
+    writes unsynced as it starts non-durable for good (still readable until a
+    crash, gone after it, though a later Sync succeeds); other files' writes,
+    and the file's writes that come while it fails, are unaffected.
   - [io-error-does-nothing] A Write or Read that fails with an injected EIO
     transfers no bytes and moves no offset (an O_SYNC write whose Sync fails is
     [o-sync]'s).
@@ -11963,6 +11971,9 @@ Verified:
     reads (then it completes), its write deadline (it returns what it wrote,
     and a timeout), or a reset (a peer that rebooted answers the window probe);
     a Write the window holds never blocks.
+  - [writes-whole] Writes to one connection from goroutines at once arrive
+    one after another, each whole: a Write parked on a full window keeps the
+    connection until it returns, as Go's write lock on a net.Conn does.
   - [conns-forgotten] A connection that is over (reset, or closed at both ends,
     with nothing in flight) is forgotten by the next Heal, Unblock, power loss
     or kill (and as connections double), and a dial when it is done: the network

@@ -692,9 +692,15 @@ func (h *file) check(op string) error {
 	return nil
 }
 
+// atHandle, as readAt's or writeAt's offset, is a Read's or a Write's:
+// the handle's offset (with O_APPEND, a Write's is the file's end), taken
+// after check yields and moved by what the call did, so goroutines sharing
+// a handle, or appending through handles of their own, never use one
+// offset twice (as os does: the fs/concurrent-writes contract check).
+const atHandle = -1
+
 func (h *file) Read(p []byte) (int, error) {
-	n, err := h.ReadAt(p, h.off)
-	h.off += int64(n)
+	n, err := h.readAt(p, atHandle)
 	if err == io.EOF && n > 0 {
 		err = nil
 	}
@@ -702,8 +708,19 @@ func (h *file) Read(p []byte) (int, error) {
 }
 
 func (h *file) ReadAt(p []byte, off int64) (int, error) {
+	if off == atHandle {
+		off = -2 // still negative: EINVAL, not the handle's offset
+	}
+	return h.readAt(p, off)
+}
+
+func (h *file) readAt(p []byte, off int64) (n int, err error) {
 	if err := h.check("read"); err != nil {
 		return 0, err
+	}
+	if off == atHandle {
+		off = h.off
+		defer func() { h.off += int64(n) }()
 	}
 	switch {
 	case h.ino.dir:
@@ -716,7 +733,7 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 	if off >= int64(len(h.ino.data)) {
 		return 0, io.EOF
 	}
-	n := copy(p, h.ino.data[off:])
+	n = copy(p, h.ino.data[off:])
 	if n < len(p) {
 		return n, io.EOF
 	}
@@ -724,17 +741,15 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (h *file) Write(p []byte) (int, error) {
-	if h.append {
-		h.off = int64(len(h.ino.data))
-	}
-	n, err := h.writeAt(p, h.off)
-	h.off += int64(n)
-	return n, err
+	return h.writeAt(p, atHandle)
 }
 
 func (h *file) WriteAt(p []byte, off int64) (int, error) {
 	if h.append {
 		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
+	}
+	if off == atHandle {
+		off = -2 // still negative: EINVAL, not the handle's offset
 	}
 	return h.writeAt(p, off)
 }
@@ -745,6 +760,13 @@ func (h *file) writeAt(p []byte, off int64) (int, error) {
 	}
 	if !h.write {
 		return 0, pathErr("write", h.name, syscall.EBADF)
+	}
+	if off == atHandle {
+		off = h.off
+		if h.append {
+			off = int64(len(h.ino.data))
+		}
+		h.off = off + int64(len(p))
 	}
 	if off < 0 {
 		return 0, pathErr("writeat", h.name, syscall.EINVAL)
