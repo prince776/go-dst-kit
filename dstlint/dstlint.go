@@ -222,7 +222,10 @@
 //     Run) it is in; so is a t.Fatal*, FailNow, Skip*, runtime.Goexit or
 //     return under an if reading a Report or Result when the same
 //     function makes a run after it (a worker sees earlier reports
-//     empty). Not reported: the call in an if's init, under a
+//     empty), and so is a call, before a later run, that passes a Report
+//     or Result to a helper that can stop the test (a function of the
+//     package whose body calls t.Fatal*, FailNow or Skip*, or testify's
+//     require). Not reported: the call in an if's init, under a
 //     condition that reads no result, or in a subtest run per map entry.
 //   - [flags-hidden-order] In an opted-in package, maphash.MakeSeed,
 //     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of

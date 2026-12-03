@@ -202,8 +202,10 @@ func TestCgoImport(t *testing.T) {
 // a for loop or a switch whose condition or cases read a Report, goes
 // unreported, also inside a subtest's function; or a t.Fatalf, SkipNow
 // or return under an if (either branch) reading a Report, with a run
-// after it in the same function, goes unreported; or one is reported
-// that is fine: a run in a slice range, under a condition reading no
+// after it in the same function, goes unreported; or a Report passed
+// to a helper of the package that calls t.Fatalf, before a later run,
+// goes unreported; or one is reported that is fine (a helper that
+// doesn't stop, a stopping helper with no run after it): a run in a slice range, under a condition reading no
 // result, in an if's init, or in a subtest (t.Run) per map entry; a
 // t.Error, a stop under a condition reading no result, a subtest's stop,
 // a stop with no run after it.
