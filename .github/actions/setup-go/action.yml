@@ -34,10 +34,14 @@ runs:
         echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v4
       with:
+        # Not the go command's VCS clones: the install job fetches this
+        # repository at a commit not on the proxy, and a restored shallow
+        # clone fails git's unshallow fetch ("shallow file has changed").
         path: |
           ${{ steps.week.outputs.gocache }}
           ${{ steps.week.outputs.gomodcache }}
-        key: go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-${{ steps.week.outputs.week }}
+          !${{ steps.week.outputs.gomodcache }}/cache/vcs
+        key: go2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-${{ steps.week.outputs.week }}
         restore-keys: |
-          go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-
-          go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-
+          go2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}-
+          go2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}-${{ steps.go.outputs.go-version }}-
