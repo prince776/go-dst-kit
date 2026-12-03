@@ -33,6 +33,7 @@ One goroutine runs at a time, and wherever one waits the seed picks who
 runs next. Each of the 100 seeds is one interleaving, the same every
 time.
 
+<!-- recorded: examples/tutorial/ch1 -->
 ```text
 $ go test -run TestStore -v
     100 seeds from 1: 33m20s simulated in 17ms (115538x), 5267 steps
@@ -47,6 +48,7 @@ seconds (the default phases) take 17 milliseconds.
 Take the lock away (the planted bug `UnlockedPut`) and seed 1 fails.
 Each chapter's `TestPlanted` runs the bug `KV_PLANT` names:
 
+<!-- recorded: examples/tutorial/ch1 -->
 ```text
 $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times

@@ -17,6 +17,7 @@ It looks harmless: cuts heal, and resets make the client retry.
 
 Seed 1 fails anyway:
 
+<!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
     seed 1 failed: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
@@ -36,6 +37,7 @@ stuck goroutine waits on.
 Every failing seed writes a **bundle** of events, stacks and the fault
 timeline. `dst explain` says where to look:
 
+<!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
 $ dst explain /var/folders/…/TestPlanted/1
@@ -51,17 +53,18 @@ goroutines involved:
   ...
 
 look first:
-  1. examples/tutorial/ch6/kv.go:360  ch6.(*Client).try  (where workload1 waits)
-  2. examples/tutorial/ch6/kv.go:258  ch6.ServeReplica  (where kv2.main waits)
+  1. examples/tutorial/ch6/kv.go:363  ch6.(*Client).try  (where workload1 waits)
+  2. examples/tutorial/ch6/kv.go:261  ch6.ServeReplica  (where kv2.main waits)
 ```
 
-Line 360 is the `ReadString`: the client sent its `PUT` and waits for a
+Line 363 is the `ReadString`: the client sent its `PUT` and waits for a
 reply. What happened to the other end?
 
 ## `dst trace`
 
 `dst trace` filters events by host, goroutine, kind or time:
 
+<!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ dst trace /var/folders/…/TestPlanted/1 -kind fault | grep 'power o'
     4370   4.081711318s  test       main                 fault  inject: power off kv
@@ -84,6 +87,7 @@ that silence into a retry.
 When the bundle isn't enough, replay with `-dst.v` to print every event,
 or stop a debugger at any step:
 
+<!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ dst debug /var/folders/…/TestPlanted/1 -at 13295
 dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=1 -dst.breakat=13295

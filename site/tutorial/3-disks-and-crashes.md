@@ -43,6 +43,7 @@ writes, holes, power loss inside I/O, directory changes out of order).
 Power loss never hits the test's own host, so the workload's record
 survives.
 
+<!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ go test -run TestStore -v
     100 seeds from 1: 33m20s simulated in 1.282s (1560x), 1763810 steps
@@ -68,6 +69,7 @@ runner's markers: they show which situations the sweep reached.
 Log each value but not its request id (`IDsNotLogged`). Writes survive,
 but a restart forgets which requests it has seen.
 
+<!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ KV_PLANT=IDsNotLogged go test -run TestPlanted -v
 seed 2 failed: final check "every write applied once" failed: 438 writes acknowledged, the store applied 439
@@ -75,6 +77,7 @@ seed 2 failed: final check "every write applied once" failed: 438 writes acknowl
 
 The replay shows the crashes:
 
+<!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 546.754333ms inject: power off kv

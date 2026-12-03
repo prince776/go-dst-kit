@@ -126,7 +126,8 @@ jobs:
           "$(go env GOPATH)/bin/dstmigrate" -n -world 'Server=$.w' ./legacy | grep -q 's.w.Sleep'
 
   docs:
-    # The site builds and every Go sample on it compiles. No deploy.
+    # The site builds, every Go sample on it compiles, and every recorded
+    # output on the tutorial pages is what the code prints now. No deploy.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,7 +137,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: python3 site/check-samples.py
+      # --record rewrites the recorded blocks that changed.
+      - run: python3 site/check-samples.py --recorded
       # Every name a skill gives an agent exists; its complete blocks compile.
       - run: python3 scripts/check-skills.py
       # llms.txt and llms-full.txt are the site and godoc as they are now.

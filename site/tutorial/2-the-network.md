@@ -48,6 +48,7 @@ recovery phase, before the `Final` checks run, or the seed fails
 each off in some seeds and at a drawn rate in others. The run reports
 how often each fired:
 
+<!-- recorded: examples/tutorial/ch2 -->
 ```text
 $ go test -run TestStore -v
     100 seeds from 1: 33m20s simulated in 3.018s (663x), 2790833 steps
@@ -62,6 +63,7 @@ $ go test -run TestStore -v
 Give each attempt its own request id (`NewIDPerAttempt`) and seed 2
 fails:
 
+<!-- recorded: examples/tutorial/ch2 -->
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
 seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
