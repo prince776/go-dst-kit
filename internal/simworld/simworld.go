@@ -57,8 +57,8 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devicehook"
 	"github.com/prince776/go-dst-kit/internal/injector"
-	"github.com/prince776/go-dst-kit/internal/muxhook"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -333,7 +333,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		}
 		m.Dirs = append(m.Dirs, dirs...)
 		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
-		m.fs = muxhook.New(muxEnv, m.Disks[0], dirs, m.Disks[1:])
+		m.fs = devicehook.NewMux(muxEnv, m.Disks[0], dirs, m.Disks[1:])
 	}
 	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {
@@ -574,4 +574,18 @@ func (s *Sim) SimNet() *simnet.Network {
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// Release lets go of what the run owns once its result is complete
+// (sched's Scheduler.Release): the goroutines it left parked hold only
+// shells.
+func (s *Sim) Release() {
+	s.S.Release()
+	for _, m := range s.order {
+		for _, d := range m.Disks {
+			devicehook.ReleaseDisk(d)
+		}
+		m.sim, m.Start, m.Procs, m.Comps, m.parts, m.devices = nil, nil, nil, nil, nil, nil
+	}
+	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
 }

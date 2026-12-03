@@ -114,6 +114,7 @@ package sched
 import (
 	"cmp"
 	"container/heap"
+	"context"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -1109,7 +1110,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	t.wake = make(chan struct{})
 	s.runnable = append(s.runnable, t)
 	s.Logf("spawn %s", t)
-	go t.main(fn)
+	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
 }
 
@@ -1124,8 +1125,8 @@ func (t *Task) String() string {
 	return fmt.Sprintf("%s#%d", t.Name, t.ID)
 }
 
-func (t *Task) main(fn func()) {
-	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
+func (t *Task) main(fn func(), labels context.Context) {
+	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
 	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
@@ -2230,6 +2231,36 @@ func (s *Scheduler) Shutdown() {
 		parkedGoroutines.Add(int64(s.parkedN))
 		parkedRuns.Add(1)
 	}
+}
+
+// Release lets go of what the run owns, once its Result is complete:
+// the goroutines Shutdown left parked never run again, but each still
+// holds its Task, so a Task that pointed at the Scheduler (and through
+// it every task, timer, log and machine of the run) kept all of it alive
+// until the process ended. After Release a parked goroutine's Task is a
+// shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
+// A run the watchdog aborted is left as it is: the goroutine that held
+// the baton may still be running, and will halt at its next World
+// operation, through the Scheduler.
+func (s *Scheduler) Release() {
+	if !s.shuttingDown || s.over.Load() {
+		return
+	}
+	for _, t := range s.tasks {
+		t.s, t.sleepTimer, t.wokenBy, t.call, t.Parent = nil, Timer{}, nil, nil, nil
+		if t.state == finished {
+			t.Machine = nil
+		}
+	}
+	for _, m := range s.machines {
+		m.s, m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, nil, nil
+	}
+	s.tasks, s.runnable, s.cur, s.spinners, s.lastStepper, s.lastPick = nil, nil, nil, nil, nil, nil
+	s.events, s.machines, s.queues, s.locals, s.streams = nil, nil, nil, nil, nil
+	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
+	s.nilWorlds, s.drops, s.eligible, s.permBuf = nil, nil, nil, nil
+	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
+	s.running.Store(nil)
 }
 
 // parkedGoroutines and parkedRuns are Parked's counts.

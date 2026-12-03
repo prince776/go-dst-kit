@@ -12,7 +12,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/muxhook"
+	"github.com/prince776/go-dst-kit/internal/devicehook"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -256,7 +256,12 @@ func (m *mux) CreateTemp(dir, pattern string) (dst.File, error) {
 func (m *mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }
 
 func init() {
-	muxhook.New = func(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) dst.FS {
+	devicehook.ReleaseDisk = func(d any) {
+		if f, ok := d.(*Disk); ok {
+			f.release()
+		}
+	}
+	devicehook.NewMux = func(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) dst.FS {
 		return newMux(env, root, dirs, mounts)
 	}
 }

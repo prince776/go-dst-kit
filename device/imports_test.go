@@ -28,7 +28,7 @@ func outsideFace(t *testing.T, dir string) []string {
 	}
 	var bad []string
 	for _, imp := range pkg.Imports {
-		if dir == "device/simdisk" && imp == module+"internal/muxhook" && onlySetsMuxHook(t, dir) {
+		if dir == "device/simdisk" && imp == module+"internal/devicehook" && onlySetsDeviceHooks(t, dir) {
 			continue
 		}
 		if strings.HasPrefix(imp, module) && !slices.Contains(publicFace, imp) {
@@ -38,9 +38,10 @@ func outsideFace(t *testing.T, dir string) []string {
 	return bad
 }
 
-// onlySetsMuxHook reports whether the package in dir uses
-// internal/muxhook only to set New, once.
-func onlySetsMuxHook(t *testing.T, dir string) bool {
+// onlySetsDeviceHooks reports whether the package in dir uses
+// internal/devicehook only to set its vars, NewMux and ReleaseDisk, each
+// once.
+func onlySetsDeviceHooks(t *testing.T, dir string) bool {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join("..", dir, "*.go"))
 	uses, sets := 0, 0
@@ -53,17 +54,17 @@ func onlySetsMuxHook(t *testing.T, dir string) bool {
 			t.Fatal(err)
 		}
 		s := string(b)
-		uses += strings.Count(s, "muxhook.")
-		sets += strings.Count(s, "muxhook.New = ")
+		uses += strings.Count(s, "devicehook.")
+		sets += strings.Count(s, "devicehook.NewMux = ") + strings.Count(s, "devicehook.ReleaseDisk = ")
 	}
-	return uses == 1 && sets == 1
+	return uses == 2 && sets == 2
 }
 
 // Verifies: [public-face]
 // Fails if: package device or a built-in device imports a go-dst-kit
 // package other than dst, device, fault and faults (the scheduler, simworld, any
-// internal package; internal/muxhook passes only while simdisk does nothing
-// with it but set New, once), or (negative) the check misses
+// internal package; internal/devicehook passes only while simdisk does nothing
+// with it but set NewMux and ReleaseDisk, once each), or (negative) the check misses
 // internal/devenv's import of the scheduler.
 func TestPublicFace(t *testing.T) {
 	for _, dir := range []string{"device", "device/simdisk", "device/simnet"} {

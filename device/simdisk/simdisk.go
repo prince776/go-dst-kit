@@ -2067,3 +2067,13 @@ func (f *Disk) LockFile(name string) (func() error, error) {
 		return nil
 	}, nil
 }
+
+// release empties the disk once the run's result is complete: its
+// trees, pending operations, locks and open handles' table go, and with
+// them the file contents a parked goroutine's World kept alive. Nothing
+// uses the disk again ([released-runs-hollow]).
+func (f *Disk) release() {
+	f.root, f.pending, f.locks, f.open = nil, nil, nil, nil
+	f.stalls, f.fulls, f.stallWake, f.env = nil, nil, nil, nil
+	f.onCrashLoss, f.onCrashLost, f.onHoles, f.onDirsUnordered = nil, nil, nil, nil
+}
