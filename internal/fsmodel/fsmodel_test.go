@@ -38,7 +38,8 @@ func TestModelIsTheOS(t *testing.T) {
 }
 
 // neverFails are the operations with no failure to generate.
-var neverFails = map[fsmodel.Kind]bool{fsmodel.RemoveAll: true, fsmodel.Unlock: true, fsmodel.Preallocate: runtime.GOOS == "darwin"}
+var neverFails = map[fsmodel.Kind]bool{fsmodel.RemoveAll: true, fsmodel.Unlock: true, fsmodel.Preallocate: runtime.GOOS == "darwin",
+	fsmodel.Name: true, fsmodel.FreeSpace: true, fsmodel.Glob: true, fsmodel.HReadDir: true}
 
 // Verifies: [model-is-the-os]
 // FuzzModelIsTheOS is TestModelIsTheOS with the operations chosen by the

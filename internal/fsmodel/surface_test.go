@@ -29,30 +29,17 @@ var modelled = map[string][]fsmodel.Kind{
 	"Fdatasync": {fsmodel.Fdatasync}, "Preallocate": {fsmodel.Preallocate}, "MmapRead": {fsmodel.MmapRead},
 	"LockFile": {fsmodel.Lock, fsmodel.Unlock},
 	"ReadFile": {fsmodel.Open, fsmodel.Read}, // and it reads every file of every final tree (Tree)
+	"Create":   {fsmodel.Create}, "Open": {fsmodel.OpenRead}, "WriteFile": {fsmodel.WriteFile}, "SyncDir": {fsmodel.SyncDir},
+	"File.Name": {fsmodel.Name}, "File.ReadDir": {fsmodel.HReadDir}, "Readdir": {fsmodel.HReadDir}, "Readdirnames": {fsmodel.HReadDir},
+	"Chtimes": {fsmodel.Chtimes}, "FreeSpace": {fsmodel.FreeSpace}, "MkdirTemp": {fsmodel.MkdirTemp}, "CreateTemp": {fsmodel.CreateTemp},
+	"DirFS": {fsmodel.DirFSRead}, "Glob": {fsmodel.Glob}, "Walk": {fsmodel.Walk}, "WalkDir": {fsmodel.Walk},
 }
 
 // notModelled is the rest of the surface, each with why the model leaves
 // it out and what checks it instead. Every entry is a gap in the
 // model's cover: nothing here is compared with the operating system on
-// random sequences.
-var notModelled = map[string]string{
-	"File.Name":    "returns the name it was opened with; the contract suite's fs/name",
-	"File.ReadDir": "a directory handle's position after the directory changes is the platform's own; the contract suite's fs/dirs reads one whole",
-	"Readdir":      "as File.ReadDir",
-	"Readdirnames": "as File.ReadDir",
-	"Chtimes":      "times after other operations are the platform's and the clock's; the contract suite's fs/chmod-chtimes sets and reads them back",
-	"SyncDir":      "durability only: nothing to see without a crash (the crash model's tests)",
-	"FreeSpace":    "a number the operating system owns; simdisk's TestCapabilities",
-	"MkdirTemp":    "random names; the contract suite's fs/temp",
-	"CreateTemp":   "random names; the contract suite's fs/temp",
-	"Create":       "OpenFile with O_RDWR|O_CREATE|O_TRUNC, which the model has",
-	"Open":         "OpenFile with O_RDONLY, which the model has",
-	"WriteFile":    "OpenFile, Write and Close, which the model has",
-	"DirFS":        "a read-only view made of Open, Stat and ReadDir; the contract suite's fs/walk-glob",
-	"Glob":         "made of ReadDir and Stat; the contract suite's fs/walk-glob",
-	"Walk":         "made of ReadDir and Stat; the contract suite's fs/walk-glob",
-	"WalkDir":      "made of ReadDir and Stat; the contract suite's fs/walk-glob",
-}
+// random sequences. It is empty today.
+var notModelled = map[string]string{}
 
 // surface is the file-system surface a World exposes: the methods of
 // dst.FS and dst.File, and package dst's exported functions whose first

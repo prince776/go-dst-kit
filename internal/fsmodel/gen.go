@@ -37,13 +37,16 @@ type Gen struct {
 	// one (no Seek: a directory's offset is the platform's own business).
 	DirHandles map[string]bool
 
-	// OneStep leaves out MkdirAll and RemoveAll, which are several
+	// OneStep leaves out MkdirAll, RemoveAll and the helpers made of
+	// several calls (WriteFile, SyncDir, the temporary names, DirFS,
+	// Glob, the walks, Chtimes with its Stat), which are several
 	// operations on a real system too (for concurrent clients, where
 	// only single steps have one order).
 	OneStep bool
 
 	own    []string
 	locks  []string
+	listed map[string]bool // directory handles this client listed
 	opened int
 	wrote  int
 }
@@ -74,6 +77,9 @@ func (g *Gen) Next() In {
 	data := func() string {
 		g.wrote++
 		return fmt.Sprintf("%s%d.", g.Client, g.wrote)[:1+g.IntN(3)]
+	}
+	if extra := g.IntN(100); extra < 18 {
+		return g.more(extra, handles)
 	}
 	k := g.IntN(120)
 	if len(handles) == 0 && k < 70 {
@@ -161,6 +167,60 @@ func (g *Gen) Next() In {
 	return In{Kind: ReadDir, Path: pick(g, []string{"", "d", "e", "a", "f"})}
 }
 
+// more are the helper operations: Create, Open, WriteFile, SyncDir,
+// Name, a directory handle's listing, Chtimes, FreeSpace, the temporary
+// names, DirFS, Glob and the walks.
+func (g *Gen) more(k int, handles []string) In {
+	switch {
+	case k < 2:
+		g.opened++
+		return In{Kind: Create, H: fmt.Sprintf("%s.h%d", g.Client, g.opened), Path: g.file()}
+	case k < 4:
+		g.opened++
+		path := g.file()
+		if g.IntN(3) == 0 {
+			path = pick(g, Dirs)
+		}
+		return In{Kind: OpenRead, H: fmt.Sprintf("%s.h%d", g.Client, g.opened), Path: path}
+	case k < 6 && !g.OneStep:
+		g.wrote++
+		return In{Kind: WriteFile, Path: g.file(), Data: fmt.Sprintf("%s%d!", g.Client, g.wrote)}
+	case k < 7 && !g.OneStep:
+		return In{Kind: SyncDir, Path: pick(g, []string{"", "d", "e", "a", "f"})}
+	case k < 8 && len(handles) > 0:
+		return In{Kind: Name, H: pick(g, handles)}
+	case k < 10:
+		// Each directory handle is listed once, whole: where a second
+		// listing starts after the directory changed is the platform's.
+		for _, h := range g.own {
+			if g.DirHandles[h] && !g.listed[h] {
+				if g.listed == nil {
+					g.listed = map[string]bool{}
+				}
+				g.listed[h] = true
+				return In{Kind: HReadDir, H: h, N: g.IntN(3)}
+			}
+		}
+		g.opened++
+		return In{Kind: OpenRead, H: fmt.Sprintf("%s.h%d", g.Client, g.opened), Path: pick(g, Dirs)}
+	case k < 11 && !g.OneStep:
+		return In{Kind: Chtimes, Path: g.any(), Off: int64(1_000_000_000 + g.IntN(1000)*3600)}
+	case k < 12:
+		return In{Kind: FreeSpace}
+	case k < 13 && !g.OneStep:
+		return In{Kind: MkdirTemp, Path: pick(g, []string{"", "", "d", "e", "a"}), Path2: pick(g, []string{"d", "e", "t1", "t2", "d/t"})}
+	case k < 14 && !g.OneStep:
+		return In{Kind: CreateTemp, Path: pick(g, []string{"", "d", "e", "a"}), Path2: g.file()}
+	case k < 15 && !g.OneStep:
+		return In{Kind: DirFSRead, Path: pick(g, []string{"", "d", "e"}), Path2: pick(g, []string{"a", "b", "x", "y", "d/x", "d"})}
+	case k < 16 && !g.OneStep:
+		return In{Kind: Glob, Path: pick(g, []string{"*", "?", "d/*", "*/x", "e/?", "[ab]", "z*"})}
+	case k < 18 && !g.OneStep:
+		return In{Kind: Walk, Path: pick(g, []string{"", "d", "e", "a", "f"}), N: g.IntN(2)}
+	}
+	return In{Kind: Stat, Path: g.any()}
+}
+
 // modes are the permission bits Gen sets: all leave the owner able to
 // read and write, so what follows doesn't depend on who runs the test.
 var modes = []int{0o600, 0o644, 0o640, 0o660}
@@ -169,7 +229,7 @@ var modes = []int{0o600, 0o644, 0o640, 0o660}
 // worked gives it a handle).
 func (g *Gen) Did(in In, out Out) {
 	switch {
-	case in.Kind == Open && out.Err == "":
+	case (in.Kind == Open || in.Kind == Create || in.Kind == OpenRead) && out.Err == "":
 		g.own = append(g.own, in.H)
 		if out.Off == -1 && g.DirHandles != nil {
 			g.DirHandles[in.H] = true

@@ -6263,7 +6263,7 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 These are completeness gaps: a program that uses one cannot do so in a simulation, or is not compared with the operating system when it does.
 
-**File system, not compared with the operating system on random sequences** (16; `internal/fsmodel/surface_test.go` lists each with its reason): `File.Name`, `File.ReadDir`, `Readdir`, `Readdirnames`, `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`, `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`. Most are covered by one fixed case in the contract suite.
+**File system**: every method of `dst.FS` and `dst.File` and every `dst` function that takes one is compared with the operating system on random sequences (`internal/fsmodel/surface_test.go` fails if one is added and not covered). A directory handle is listed once, whole: where a second listing starts after the directory changed is the platform's own. Times are compared only as `Chtimes` sets them.
 
 **Network, missing from the simulated types** (31; `device/simnet/surface_test.go`): on a connection `SetNoDelay`, `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`, `SetLinger`, `SetReadBuffer`, `SetWriteBuffer`, `File`, `SyscallConn`, `ReadFrom`, `WriteTo`, `MultipathTCP`; on a listener `AcceptTCP`, `SetDeadline`, `File`, `SyscallConn`; on a UDP socket the typed and message forms (`ReadFromUDP`, `ReadMsgUDP`, `WriteToUDP`, `WriteMsgUDP` and their `AddrPort` variants), `Read`, `Write`, `RemoteAddr`, the buffer sizes, `File`, `SyscallConn`.
 

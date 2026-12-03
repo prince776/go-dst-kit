@@ -34,10 +34,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/dst"
@@ -74,11 +77,26 @@ const (
 	MmapRead     Kind = "mmap"         // H
 	Lock         Kind = "lock"         // H (the lock's name), Path
 	Unlock       Kind = "unlock"       // H
+
+	Create     Kind = "create"     // H, Path: dst.Create
+	OpenRead   Kind = "openread"   // H, Path: dst.Open
+	WriteFile  Kind = "writefile"  // Path, Data: dst.WriteFile
+	SyncDir    Kind = "syncdir"    // Path: dst.SyncDir
+	Name       Kind = "name"       // H: File.Name
+	HReadDir   Kind = "hreaddir"   // H, N (0: File.ReadDir, 1: dst.Readdir, 2: dst.Readdirnames): the whole directory, once per handle
+	Chtimes    Kind = "chtimes"    // Path, Off (the time, in seconds): dst.Chtimes, then the time Stat shows
+	FreeSpace  Kind = "freespace"  // dst.FreeSpace: whether it can tell
+	MkdirTemp  Kind = "mkdirtemp"  // Path (the directory), Path2: dst.MkdirTemp, then the new directory renamed to Path2 (removed if that fails)
+	CreateTemp Kind = "createtemp" // Path, Path2: dst.CreateTemp, likewise
+	DirFSRead  Kind = "dirfsread"  // Path (the root), Path2: fs.ReadFile of dst.DirFS
+	Glob       Kind = "glob"       // Path (the pattern): dst.Glob
+	Walk       Kind = "walk"       // Path (the root), N (0: dst.Walk, 1: dst.WalkDir): the names visited, in order
 )
 
 // Kinds are every kind of operation.
 var Kinds = []Kind{Open, Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, Stat, Mkdir, Remove, Rename, Link, ReadDir,
-	MkdirAll, RemoveAll, TruncateName, Chmod, FileChmod, Fdatasync, Preallocate, MmapRead, Lock, Unlock}
+	MkdirAll, RemoveAll, TruncateName, Chmod, FileChmod, Fdatasync, Preallocate, MmapRead, Lock, Unlock,
+	Create, OpenRead, WriteFile, SyncDir, Name, HReadDir, Chtimes, FreeSpace, MkdirTemp, CreateTemp, DirFSRead, Glob, Walk}
 
 // Platform is whose answer the model gives where Linux and macOS differ.
 // Each difference is a field of quirks, below, with what differs.
@@ -129,7 +147,21 @@ func (in In) String() string {
 		return fmt.Sprintf("truncate %s to %d", in.H, in.Off)
 	case Rename, Link:
 		return fmt.Sprintf("%s %s %s", in.Kind, in.Path, in.Path2)
-	case Sync, Close, Fstat, Fdatasync, MmapRead, Unlock:
+	case Create, OpenRead:
+		return fmt.Sprintf("%s %s as %s", in.Kind, in.Path, in.H)
+	case WriteFile:
+		return fmt.Sprintf("writefile %s %q", in.Path, in.Data)
+	case HReadDir:
+		return fmt.Sprintf("list %s (%s)", in.H, []string{"File.ReadDir", "Readdir", "Readdirnames"}[in.N])
+	case Chtimes:
+		return fmt.Sprintf("chtimes %s %d", in.Path, in.Off)
+	case MkdirTemp, CreateTemp, DirFSRead:
+		return fmt.Sprintf("%s %s %s", in.Kind, in.Path, in.Path2)
+	case Walk:
+		return fmt.Sprintf("%s %s", []string{"walk", "walkdir"}[in.N], in.Path)
+	case FreeSpace:
+		return "freespace"
+	case Sync, Close, Fstat, Fdatasync, MmapRead, Unlock, Name:
 		return fmt.Sprintf("%s %s", in.Kind, in.H)
 	case TruncateName:
 		return fmt.Sprintf("truncate the name %s to %d", in.Path, in.Off)
@@ -192,6 +224,7 @@ type handle struct {
 	off    int64
 	flag   int
 	closed bool
+	path   string // as opened: File.Name
 }
 
 type state struct {
@@ -235,9 +268,9 @@ func (s *state) encode() string {
 	for _, h := range hs {
 		x := s.handles[h]
 		if x.closed {
-			fmt.Fprintf(&b, "h %s closed %d\n", h, x.flag)
+			fmt.Fprintf(&b, "h %s closed %d %s\n", h, x.flag, x.path)
 		} else {
-			fmt.Fprintf(&b, "h %s i%d %d %d\n", h, id(x.ino), x.off, x.flag)
+			fmt.Fprintf(&b, "h %s i%d %d %d %s\n", h, id(x.ino), x.off, x.flag, x.path)
 		}
 	}
 	ls := make([]string, 0, len(s.locks))
@@ -270,12 +303,12 @@ func decode(text string, os Platform) *state {
 			g := strings.Fields(line)
 			if g[2] == "closed" {
 				flag, _ := strconv.Atoi(g[3])
-				s.handles[g[1]] = &handle{closed: true, flag: flag}
+				s.handles[g[1]] = &handle{closed: true, flag: flag, path: g[4]}
 				continue
 			}
 			off, _ := strconv.ParseInt(g[3], 10, 64)
 			flag, _ := strconv.Atoi(g[4])
-			s.handles[g[1]] = &handle{ino: inodes[g[2]], off: off, flag: flag}
+			s.handles[g[1]] = &handle{ino: inodes[g[2]], off: off, flag: flag, path: g[5]}
 		case f[1] == "dir":
 			inodes[f[0]] = &inode{dir: true}
 		default:
@@ -346,7 +379,24 @@ func resize(data string, size int64) string {
 func (s *state) step(in In) Out {
 	var h *handle
 	switch in.Kind {
-	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead:
+	case Create:
+		return s.step(In{Kind: Open, H: in.H, Path: in.Path, Flag: os.O_RDWR | os.O_CREATE | os.O_TRUNC})
+	case OpenRead:
+		return s.step(In{Kind: Open, H: in.H, Path: in.Path, Flag: os.O_RDONLY})
+	case WriteFile:
+		const tmp = "\x00writefile"
+		if out := s.step(In{Kind: Open, H: tmp, Path: in.Path, Flag: os.O_WRONLY | os.O_CREATE | os.O_TRUNC}); out.Err != "" {
+			return out
+		}
+		s.step(In{Kind: Write, H: tmp, Data: in.Data})
+		delete(s.handles, tmp)
+		return Out{}
+	case Name:
+		if h := s.handles[in.H]; h != nil {
+			return Out{Data: h.path} // also once closed
+		}
+		return Out{Err: "other: no such handle " + in.H}
+	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead, HReadDir:
 		h = s.handles[in.H]
 		if h == nil {
 			return Out{Err: "other: no such handle " + in.H}
@@ -379,7 +429,7 @@ func (s *state) step(in In) Out {
 			if in.Flag&3 != os.O_RDONLY || in.Flag&(os.O_TRUNC|os.O_CREATE) != 0 {
 				return Out{Err: "EISDIR"}
 			}
-			s.handles[in.H] = &handle{ino: x, flag: in.Flag}
+			s.handles[in.H] = &handle{ino: x, flag: in.Flag, path: in.Path}
 			return Out{Off: -1}
 		case x == nil && in.Flag&os.O_CREATE == 0:
 			return Out{Err: "ENOENT"}
@@ -389,7 +439,7 @@ func (s *state) step(in In) Out {
 		case in.Flag&os.O_TRUNC != 0:
 			x.data = ""
 		}
-		s.handles[in.H] = &handle{ino: x, flag: in.Flag}
+		s.handles[in.H] = &handle{ino: x, flag: in.Flag, path: in.Path}
 		return Out{}
 	case Write:
 		if !writable() {
@@ -455,7 +505,7 @@ func (s *state) step(in In) Out {
 	case Sync, Fdatasync:
 		return Out{}
 	case Close:
-		*h = handle{closed: true, flag: h.flag & os.O_APPEND}
+		*h = handle{closed: true, flag: h.flag & os.O_APPEND, path: h.path}
 		return Out{}
 	case Fstat:
 		if h.ino.dir {
@@ -656,6 +706,110 @@ func (s *state) step(in In) Out {
 		}
 		s.locks[in.H] = x
 		return Out{}
+	case HReadDir:
+		if !h.ino.dir {
+			return Out{Err: "ENOTDIR"}
+		}
+		// The directory this handle is of, wherever its name is now.
+		at, found := "", false
+		for n, x := range s.names {
+			if x == h.ino {
+				at, found = n, true
+			}
+		}
+		var names []string
+		for n := range s.names {
+			if found && parent(n) == at && n != at {
+				names = append(names, n[strings.LastIndexByte(n, '/')+1:])
+			}
+		}
+		sort.Strings(names)
+		return Out{Data: strings.Join(names, ",")}
+	case SyncDir:
+		if in.Path == "" {
+			return Out{}
+		}
+		_, e := s.lookup(in.Path)
+		return Out{Err: e} // a file's name works too: it is opened and synced
+	case Chtimes:
+		if in.Path == "" {
+			return Out{Off: in.Off}
+		}
+		if _, e := s.lookup(in.Path); e != "" {
+			return Out{Err: e}
+		}
+		return Out{Off: in.Off}
+	case FreeSpace:
+		return Out{}
+	case MkdirTemp, CreateTemp:
+		if in.Path != "" {
+			x, e := s.lookup(in.Path)
+			if e != "" {
+				return Out{Err: e}
+			}
+			if !x.dir {
+				return Out{Err: "ENOTDIR"}
+			}
+		}
+		tmp := "\x00temp"
+		if in.Path != "" {
+			tmp = in.Path + "/" + tmp
+		}
+		s.names[tmp] = &inode{dir: in.Kind == MkdirTemp, mode: 0o600}
+		out := s.step(In{Kind: Rename, Path: tmp, Path2: in.Path2})
+		delete(s.names, tmp) // gone either way: renamed, or removed after the failure
+		return out
+	case DirFSRead:
+		name := in.Path2
+		if in.Path != "" {
+			name = in.Path + "/" + in.Path2
+		}
+		x, e := s.lookup(name)
+		switch {
+		case e != "":
+			return Out{Err: e}
+		case x.dir:
+			return Out{Err: "EISDIR"}
+		}
+		return Out{Data: x.data}
+	case Glob:
+		var names []string
+		for n := range s.names {
+			if ok, _ := path.Match(in.Path, n); ok {
+				names = append(names, n)
+			}
+		}
+		sort.Strings(names)
+		return Out{Data: strings.Join(names, ",")}
+	case Walk:
+		if in.Path != "" {
+			if _, e := s.lookup(in.Path); e != "" {
+				return Out{Err: e}
+			}
+		}
+		var visit func(at string) []string
+		visit = func(at string) []string {
+			out := []string{at}
+			if at == "" {
+				out = []string{"."}
+			}
+			var kids []string
+			for n := range s.names {
+				if parent(n) == at && n != at {
+					kids = append(kids, n)
+				}
+			}
+			sort.Strings(kids)
+			for _, k := range kids {
+				if s.names[k].dir {
+					out = append(out, visit(k)...)
+				} else {
+					out = append(out, k)
+				}
+			}
+			return out
+		}
+		return Out{Data: strings.Join(visit(in.Path), ",")}
 	case Unlock:
 		if s.locks[in.H] == nil {
 			return Out{Err: "other: no such lock " + in.H}
@@ -745,8 +899,8 @@ func ErrKind(err error) string {
 		return ""
 	case err == io.EOF:
 		return "EOF"
-	case errors.Is(err, os.ErrClosed):
-		return "closed"
+	case errors.Is(err, os.ErrClosed), strings.Contains(err.Error(), "use of closed file"):
+		return "closed" // a closed directory's listing says it in words only
 	case errors.Is(err, dst.ErrLocked):
 		return "locked"
 	case strings.Contains(err.Error(), "invalid use of WriteAt"):
@@ -812,7 +966,7 @@ func (hs *Handles) Close() {
 func Run(fsys dst.FS, hs *Handles, in In) Out {
 	var f dst.File
 	switch in.Kind {
-	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead:
+	case Write, WriteAt, Read, ReadAt, Seek, Truncate, Sync, Close, Fstat, FileChmod, Fdatasync, Preallocate, MmapRead, HReadDir, Name:
 		if f = hs.files[in.H]; f == nil {
 			return Out{Err: "other: no such handle " + in.H}
 		}
@@ -826,9 +980,24 @@ func Run(fsys dst.FS, hs *Handles, in In) Out {
 		}
 		return Out{Off: fi.Size(), N: int(fi.Mode().Perm())}
 	}
+	dot := func(p string) string {
+		if p == "" {
+			return "."
+		}
+		return p
+	}
 	switch in.Kind {
-	case Open:
-		f, err := fsys.OpenFile(in.Path, in.Flag, 0o644)
+	case Open, Create, OpenRead:
+		var f dst.File
+		var err error
+		switch in.Kind {
+		case Create:
+			f, err = dst.Create(fsys, in.Path)
+		case OpenRead:
+			f, err = dst.Open(fsys, in.Path)
+		default:
+			f, err = fsys.OpenFile(in.Path, in.Flag, 0o644)
+		}
 		if err != nil {
 			return Out{Err: ErrKind(err)}
 		}
@@ -904,6 +1073,106 @@ func Run(fsys dst.FS, hs *Handles, in In) Out {
 			return Out{Err: "is-dir"}
 		}
 		return Out{Err: ErrKind(dst.Chmod(fsys, in.Path, fs.FileMode(in.N)))}
+	case WriteFile:
+		return Out{Err: ErrKind(dst.WriteFile(fsys, in.Path, []byte(in.Data), 0o644))}
+	case Name:
+		return Out{Data: f.Name()}
+	case HReadDir:
+		var names []string
+		var err error
+		switch in.N {
+		case 0:
+			var es []fs.DirEntry
+			es, err = f.ReadDir(-1)
+			for _, e := range es {
+				names = append(names, e.Name())
+			}
+		case 1:
+			var fis []fs.FileInfo
+			fis, err = dst.Readdir(f, -1)
+			for _, fi := range fis {
+				names = append(names, fi.Name())
+			}
+		default:
+			names, err = dst.Readdirnames(f, -1)
+		}
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		sort.Strings(names)
+		return Out{Data: strings.Join(names, ",")}
+	case SyncDir:
+		return Out{Err: ErrKind(dst.SyncDir(fsys, dot(in.Path)))}
+	case Chtimes:
+		t := time.Unix(in.Off, 0)
+		if err := dst.Chtimes(fsys, dot(in.Path), t, t); err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		fi, err := fsys.Stat(dot(in.Path))
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		return Out{Off: fi.ModTime().Unix()}
+	case FreeSpace:
+		if _, ok := dst.FreeSpace(fsys); !ok {
+			return Out{Err: "other: FreeSpace can't tell"}
+		}
+		return Out{}
+	case MkdirTemp, CreateTemp:
+		var name string
+		var err error
+		if in.Kind == MkdirTemp {
+			name, err = dst.MkdirTemp(fsys, dot(in.Path), "t-*-x")
+		} else {
+			var f dst.File
+			if f, err = dst.CreateTemp(fsys, dot(in.Path), "t-*-x"); err == nil {
+				name = f.Name()
+				f.Close()
+			}
+		}
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		name = filepath.ToSlash(filepath.Clean(name))
+		if base := path.Base(name); !strings.HasPrefix(base, "t-") || !strings.HasSuffix(base, "-x") || len(base) < 5 || path.Dir(name) != dot(in.Path) {
+			return Out{Err: "other: the temporary name " + name + " isn't t-*-x in " + dot(in.Path)}
+		}
+		if err := fsys.Rename(name, in.Path2); err != nil {
+			fsys.RemoveAll(name)
+			return Out{Err: ErrKind(err)}
+		}
+		return Out{}
+	case DirFSRead:
+		data, err := fs.ReadFile(dst.DirFS(fsys, dot(in.Path)), in.Path2)
+		return Out{Data: string(data), Err: ErrKind(err)}
+	case Glob:
+		names, err := dst.Glob(fsys, in.Path)
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		for i := range names {
+			names[i] = filepath.ToSlash(names[i])
+		}
+		sort.Strings(names)
+		return Out{Data: strings.Join(names, ",")}
+	case Walk:
+		var seen []string
+		var err error
+		if in.N == 0 {
+			err = dst.Walk(fsys, dot(in.Path), func(p string, _ fs.FileInfo, err error) error {
+				seen = append(seen, filepath.ToSlash(p))
+				return err
+			})
+		} else {
+			err = dst.WalkDir(fsys, dot(in.Path), func(p string, _ fs.DirEntry, err error) error {
+				seen = append(seen, filepath.ToSlash(p))
+				return err
+			})
+		}
+		if err != nil {
+			return Out{Err: ErrKind(err)}
+		}
+		return Out{Data: strings.Join(seen, ",")}
 	case Lock:
 		unlock, err := dst.LockFile(fsys, in.Path)
 		if err != nil {
