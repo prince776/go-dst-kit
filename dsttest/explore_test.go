@@ -70,6 +70,10 @@ var exploreOpts = dsttest.Options{FaultPhase: 200 * time.Millisecond, RecoveryPh
 // by "sweep") of up to 3000 runs took to its first failure, from first
 // seeds 1, 5001, ...; 3000 when it found none. With the failures, for
 // their checks.
+// firsts8 is how many explorations toFirstFailure runs: 8, or 4 under
+// -short.
+func firsts8() int { return shortOr(4, 8) }
+
 func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dsttest.Harness)) (total int, firsts []dsttest.Result) {
 	o.KeepGoing = false
 	// In-process: these are statistics of the search (8 explorations or
@@ -78,7 +82,7 @@ func toFirstFailure(t testing.TB, o dsttest.Options, by string, setup func(*dstt
 	// spend more starting (under -race, about a second an exploration)
 	// than running. [exec-same] covers the workers.
 	o = dsttest.InProcessForTest(o)
-	for k := range uint64(8) {
+	for k := range uint64(firsts8()) {
 		o.FirstSeed = 1 + 4000*k
 		var rep dsttest.Report
 		if by == "sweep" {
@@ -116,9 +120,9 @@ func TestExploreFindsWhatASweepMisses(t *testing.T) {
 	}
 	for i, by := range bys {
 		runs, firsts := runsBy[i], firstsBy[i]
-		t.Logf("exploration by %q: %d runs to 8 first failures; sweeps: %d", by, runs, sweep)
+		t.Logf("exploration by %q: %d runs to %d first failures; sweeps: %d", by, runs, firsts8(), sweep)
 		if 2*runs > sweep {
-			t.Fatalf("exploration by %q took %d runs to 8 first failures, the sweeps %d: want under half", by, runs, sweep)
+			t.Fatalf("exploration by %q took %d runs to %d first failures, the sweeps %d: want under half", by, runs, firsts8(), sweep)
 		}
 		forks := 0
 		for _, f := range firsts {
@@ -212,9 +216,9 @@ func TestExploreByStates(t *testing.T) {
 	sweep, _ := toFirstFailure(t, o, "sweep", twoRareHidden)
 	blind, _ := toFirstFailure(t, o, "markers,order,pairs", twoRareHidden)
 	byStates, firsts := toFirstFailure(t, o, "states", twoRareHidden)
-	t.Logf("runs to 8 first failures: by states %d, by markers/order/pairs %d, sweeps %d", byStates, blind, sweep)
+	t.Logf("runs to %d first failures: by states %d, by markers/order/pairs %d, sweeps %d", firsts8(), byStates, blind, sweep)
 	if 2*byStates > sweep || 2*byStates > blind {
-		t.Fatalf("by states %d runs to 8 first failures, by the other signals %d, sweeps %d: want under half", byStates, blind, sweep)
+		t.Fatalf("by states %d runs to %d first failures, by the other signals %d, sweeps %d: want under half", byStates, firsts8(), blind, sweep)
 	}
 	forks := 0
 	for _, f := range firsts {
@@ -354,7 +358,12 @@ func TestExploreByProgress(t *testing.T) {
 	n := map[string]int{}
 	var first dsttest.Result
 	var fo dsttest.Options
-	for _, root := range []uint64{1, 1001, 2001, 3001, 4001} {
+	roots := []uint64{1, 1001, 2001, 3001, 4001}
+	least := 20 // failing runs by progress, over the roots
+	if testing.Short() {
+		roots, least = roots[:2], 8
+	}
+	for _, root := range roots {
 		o := exploreOpts
 		o.Seeds, o.Explore, o.KeepGoing, o.FirstSeed = 600, 600, true, root
 		sw := dsttest.Sweep(t, o, gates)
@@ -377,10 +386,10 @@ func TestExploreByProgress(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("failing runs over 5 roots: by progress %d, by states and progress %d, by states %d, sweep %d",
-		n["progress"], n["states,progress"], n["states"], n["sweep"])
+	t.Logf("failing runs over %d roots: by progress %d, by states and progress %d, by states %d, sweep %d",
+		len(roots), n["progress"], n["states,progress"], n["states"], n["sweep"])
 	for _, by := range []string{"progress", "states,progress"} {
-		if n[by] < 20 || n[by] < 4*n["states"] || n[by] < 4*n["sweep"] {
+		if n[by] < least || n[by] < 4*n["states"] || n[by] < 4*n["sweep"] {
 			t.Fatalf("by %s %d failing runs, by states %d, sweep %d: want at least 20, and four times the others'", by, n[by], n["states"], n["sweep"])
 		}
 	}
@@ -490,6 +499,9 @@ func crashInA(h *dsttest.Harness) {
 func TestExploreForkStrike(t *testing.T) {
 	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	o.Seeds, o.Explore, o.KeepGoing, o.ExploreBy = 600, 600, true, "markers"
+	if testing.Short() { // strikes 33 failing runs in 600, without 0, the sweep 0
+		o.Seeds, o.Explore = 200, 200
+	}
 	sw := dsttest.Sweep(t, o, crashInA)
 	o.ExploreStrike = -1
 	noStrike := dsttest.Explore(t, o, crashInA)
