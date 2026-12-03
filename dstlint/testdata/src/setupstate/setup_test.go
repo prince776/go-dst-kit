@@ -194,6 +194,6 @@ func TestPlantsSetup(t *testing.T) {
 		dsttest.Plants(t, dsttest.Options{}, setup, nil) // a condition reading no run's result: fine
 	}
 	if rep := dsttest.Sweep(dsttest.Options{}, setup); rep.Failed() {
-		dsttest.Plants(t, dsttest.Options{}, setup, nil) // want `a run inside an if whose condition reads an earlier run's result`
+		dsttest.Plants(t, dsttest.Options{}, setup, nil) // decided by an earlier report: fine
 	}
 }

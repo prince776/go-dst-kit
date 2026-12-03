@@ -26,6 +26,7 @@ dsttest/dsttest_test.go TestFirstSeedHelper
 dsttest/dsttest_test.go TestKeepGoingHelper
 dsttest/dsttest_test.go TestJSONHelper
 dsttest/dsttest_test.go TestEarlyEndHelper
+dsttest/workerreplay_internal_test.go TestEarlyEndBigHelper
 dsttest/seedflags_internal_test.go TestSeedFlagsHelper
 dsttest/plants_tagged_test.go TestPlantsTagged
 dsttest/plants_tagged_test.go TestPlantsTaggedMisnamed

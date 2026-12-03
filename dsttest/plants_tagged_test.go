@@ -61,9 +61,12 @@ func counter(h *dsttest.Harness) {
 	})
 }
 
-// Runs from TestPlantsTaggedBuild. Fails if a sweep after Plants, in
-// the same test, can't run: its workers meet Plants' subtests and their
-// runs, which must return what they did in the test's process.
+// Runs from TestPlantsTaggedBuild.
+//
+// Verifies: [worker-replays-earlier] (Plants)
+// Fails if: a sweep after Plants, in the same test, fails: its workers
+// meet Plants' subtests and their runs, which must be the ones the
+// test's process made and return what they did there.
 func TestPlantsThenSweep(t *testing.T) {
 	o := dsttest.Options{Seeds: 5, KeepGoing: true}
 	dsttest.Plants(t, o, counter, []dsttest.Plant{

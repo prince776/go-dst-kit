@@ -49,6 +49,7 @@ type priorRun struct {
 	owner   any              // the top-level test's common (else realTB of the runner's test)
 	chain   []unsafe.Pointer // its test's testing.common, then its parents'
 	reports []Report
+	enc     []json.RawMessage // reports, encoded
 }
 
 var (
@@ -113,31 +114,30 @@ func writePrior(r *runner) (string, error) {
 	self := r.prior
 	priorMu.Lock()
 	var runs []priorRun
+	size := 0
 	for _, p := range priorRuns {
-		if p != self && onPath(p, self) {
-			runs = append(runs, *p)
+		if p == self || !onPath(p, self) {
+			continue
 		}
+		for len(p.enc) < len(p.reports) { // each report encoded once, for every later runner
+			p.enc = append(p.enc, encodeReport(p.reports[len(p.enc)]))
+		}
+		q := *p
+		n := 0
+		for _, b := range p.enc {
+			n += len(b)
+		}
+		if size+n > priorLimit {
+			q.Big = n
+		} else {
+			size += n
+			q.Reports = p.enc
+		}
+		runs = append(runs, q)
 	}
 	priorMu.Unlock()
 	if len(runs) == 0 {
 		return "", nil
-	}
-	size := 0
-	for i := range runs {
-		p := &runs[i]
-		var enc []json.RawMessage
-		n := 0
-		for _, rep := range p.reports {
-			b := encodeReport(rep)
-			enc = append(enc, b)
-			n += len(b)
-		}
-		if size+n > priorLimit {
-			p.Big = n
-			continue
-		}
-		size += n
-		p.Reports = enc
 	}
 	f, err := os.CreateTemp("", "dsttest-prior-*.json")
 	if err != nil {

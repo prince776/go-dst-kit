@@ -473,6 +473,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 // -dst.keepgoing shape Run alone, and Sweep logs that it kept its own
 // numbers when one is set ([seed-flags-shape-run]). A sweep that checks
 // the system is correct is a Run.
+//
+// A test may assert on one Sweep's report before its next: a planted
+// bug's sweep must fail, then the fix's must pass. In the later sweep's
+// workers, the earlier call returns the report it returned here
+// ([worker-replays-earlier]).
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	keptOwnSeeds(t, "Sweep", opts)

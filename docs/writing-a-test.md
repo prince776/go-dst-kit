@@ -543,14 +543,16 @@ it never runs in a worker. So:
 - **Code before the call runs once per worker.** Keep expensive setup
   in the setup function (it runs per seed, where the seed runs) or
   behind a `sync.Once`.
-- **Earlier `Run` calls in the same test return empty reports** in a
-  worker serving a later one, without failing the test. Don't fail the
-  test on an earlier call's report, directly or through a helper
-  (`mustFail(t, rep)`), before a later call (one `Run` per test or
-  subtest keeps it simple). A worker whose test stops that way says
-  which run it serves and where the test stopped, in the sweep's
-  failure. A test that can't reach the call the same way in a new
-  process fails, saying so.
+- **Earlier calls in the same test return their reports.** In a worker
+  serving a later call, each earlier `Run`, `Sweep`, `Explore` and
+  `Plants` call runs nothing and returns the report it returned in the
+  test's process, so asserting between sweeps works: a planted bug's
+  sweep must fail, then the fix's must pass. A test that takes another
+  path in the worker (a run the test's process didn't make, or one it
+  made skipped) fails, the worker saying which run differed; one that
+  stops before the call says where. Reports past 64 MiB in all aren't
+  handed over: those calls return an empty report there, and the
+  worker says so if the test then stops.
 - **The setup function runs in the worker**: state it writes outside the
   simulation (a variable of the test's, counting seeds) stays there.
   Report through the harness (`h.Sometimes`, `h.Count`, checks), whose
@@ -584,10 +586,12 @@ if dsttest.SumNotes[int](rep, "restarts") == 0 {
 }
 ```
 
-**Make every `Run`, `Sweep` and `Explore` call first, then check the
-reports**, in a fixed order: not inside a range over a map, and not only
-when an earlier report says so. A worker numbers the calls as the test
-did; one that reaches a call with other options fails the sweep, saying
+**Make the `Run`, `Sweep`, `Explore` and `Plants` calls in an order
+that doesn't change between processes**: not inside a range over a
+map. Asserting on one report before the next call is fine: a worker
+numbers the calls as the test did, and each earlier call returns there
+the report it returned in the test's process. One that takes another
+path, or reaches a call with other options, fails the sweep, saying
 so. A worker runs with its share of the cores (GOMAXPROCS max(1, P/n),
 unless you set GOMAXPROCS or -test.cpu): don't derive a call's options,
 or whether the test runs, from `runtime.GOMAXPROCS` or `runtime.NumCPU`.
@@ -805,18 +809,15 @@ that matters. Each of these made a real sweep pass while bugs were there.
   when the test reads the variable after the run, including writes a
   helper makes through a pointer the setup hands it, and setups a
   factory returns (`[setup-state]`).
-- **Runs that depend on earlier runs.** A worker finds its Runner by
-  the test's full name (subtest included) and the order of its `Run`,
-  `Sweep` and `Explore` calls, so make every call unconditionally and in
-  a fixed order first, then assert: not inside an `if rep.Failed()` or a
-  range over a map, and no `t.Fatal` on an earlier report before a later
-  call (in a worker the earlier reports are empty, so the test would
-  stop before the call the worker is for). A subtest per map entry is
-  fine: each subtest counts its calls on its own. dstlint reports the
-  rest (`[run-order]`). What dstlint can't see fails loudly: a parent
-  that decides its subtests from something that differs per process,
-  and any mismatch the worker's options digest catches
-  (`[worker-same-call]`).
+- **Runs decided by what differs per process.** A worker finds its run
+  by the test's full name (subtest included) and the order of its
+  `Run`, `Sweep`, `Explore` and `Plants` calls. Deciding a run from an
+  earlier report is fine (the worker gets the same report), but not
+  from a map's order, the time, randomness or the environment. A
+  subtest per map entry is fine: each subtest counts its calls on its
+  own. dstlint reports a run inside a range over a map
+  (`[run-order]`); the rest fails loudly, the worker saying which run
+  differed (`[worker-same-path]`, `[worker-same-call]`).
 - **Coverage you didn't check.** `h.Sometimes` the things that must happen
   (a payment credited, a token redeemed, a crash mid-request) and
   `h.Expect` them, so a workload that quietly stops doing them fails.

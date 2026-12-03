@@ -2293,7 +2293,7 @@ func TestWorkerExplainsEarlyEnd(t *testing.T) {
 	if !regexp.MustCompile(`serve its run 2 of TestEarlyEndBigHelper .*but the test failed before reaching it\. Its last run before that, run 1 of TestEarlyEndBigHelper \(.*\), returned an empty report: the test's was too large to hand over \(\d+ (?:B|KiB) of reports, over the 1 B the workers get\)`).MatchString(out) {
 		t.Errorf("the worker didn't explain the early end after a report too large to hand over:\n%s", out)
 	}
-	if out := run("TestKeepGoingHelper"); strings.Contains(out, "returns an empty report") {
+	if out := run("TestKeepGoingHelper"); strings.Contains(out, "worker-explains-early-end") {
 		t.Errorf("a test with one run explained an early end:\n%s", out)
 	}
 }

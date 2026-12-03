@@ -138,12 +138,9 @@ pointer it hands a helper of the package that writes through it):
 seeds run in worker processes, so the write stays there and an
 assertion on it after the sweep passes on the value it started with.
 Report per-run observations with `h.Note`, or use `h.Count` or a check
-inside the run. `[run-order]` reports a run made only on some paths
-(inside a range over a map, or an if, switch or loop whose condition
-reads an earlier run's result), and a `t.Fatal`, `Skip` or `return` on
-an earlier run's result before a later run: a worker finds its Runner
-by the test's full name and the order of its runs, and sees the earlier
-runs' reports empty. Excuse a line with
+inside the run. `[run-order]` reports a run inside a range over a map: a
+worker runs the test again and must meet its runs in the same order,
+and a map's order changes per process. Excuse a line with
 `//dst:ok why` (every rule on it) or `//dst:ok now-sub: why` (only the
 rules named), at the end of the line or alone on the line above;
 `-disable=now-sub,unset-world` turns rules off. Two rules concern the
