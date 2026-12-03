@@ -256,11 +256,6 @@ func (m *mux) CreateTemp(dir, pattern string) (dst.File, error) {
 func (m *mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }
 
 func init() {
-	devicehook.ReleaseDisk = func(d any) {
-		if f, ok := d.(*Disk); ok {
-			f.release()
-		}
-	}
 	devicehook.NewMux = func(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) dst.FS {
 		return newMux(env, root, dirs, mounts)
 	}

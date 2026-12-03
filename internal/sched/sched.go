@@ -10,6 +10,10 @@
 //
 // Verified:
 //   - [one-at-a-time] At most one task runs at any moment.
+//   - [run-outlives-watcher] Run returns only once its watcher (the
+//     stall and watchdog goroutine) has stopped: after Run, nothing but
+//     the run's own parked goroutines holds its Tasks, so Release can
+//     clear them.
 //   - [seed-replays] The same seed and program give the same sequence of
 //     scheduling decisions and the same fingerprint.
 //   - [deadlock-reported] A run where nothing can run or wake fails, listing
@@ -1901,10 +1905,16 @@ func (s *Scheduler) Resume(m *Machine) {
 // Run runs tasks until done reports true, a task fails, or the run
 // deadlocks. done is checked between steps.
 func (s *Scheduler) Run(done func() bool) error {
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
+	stopWatch, watched := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(stopWatch)
+		<-watched // nothing of the run is read once Run returns ([run-outlives-watcher])
+	}()
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
-	go s.watch(stopWatch)
+	go func() {
+		defer close(watched)
+		s.watch(stopWatch)
+	}()
 	g := goid.Cheap()
 	s.loopGoid.Store(g)
 	s.looping.Store(true)

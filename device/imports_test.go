@@ -28,7 +28,7 @@ func outsideFace(t *testing.T, dir string) []string {
 	}
 	var bad []string
 	for _, imp := range pkg.Imports {
-		if (dir == "device/simdisk" || dir == "device/simnet") && imp == module+"internal/devicehook" && onlySetsDeviceHooks(t, dir) {
+		if dir == "device/simdisk" && imp == module+"internal/devicehook" && onlySetsDeviceHooks(t, dir) {
 			continue
 		}
 		if strings.HasPrefix(imp, module) && !slices.Contains(publicFace, imp) {
@@ -55,10 +55,9 @@ func onlySetsDeviceHooks(t *testing.T, dir string) bool {
 		}
 		s := string(b)
 		uses += strings.Count(s, "devicehook.")
-		sets += strings.Count(s, "devicehook.NewMux = ") + strings.Count(s, "devicehook.ReleaseDisk = ") + strings.Count(s, "devicehook.ReleaseNet = ")
+		sets += strings.Count(s, "devicehook.NewMux = ")
 	}
-	want := map[string]int{"device/simdisk": 2, "device/simnet": 1}[dir]
-	return uses == want && sets == want
+	return uses == 1 && sets == 1
 }
 
 // Verifies: [public-face]

@@ -336,6 +336,7 @@ var (
 	_ device.Corrupter        = (*Disk)(nil)
 	_ device.OpenFileLister   = (*Disk)(nil)
 	_ device.Mounter          = (*Disk)(nil)
+	_ device.Releaser         = (*Disk)(nil)
 )
 
 // Corrupt corrupts one regular file holding data, chosen from the disk's
@@ -2068,17 +2069,18 @@ func (f *Disk) LockFile(name string) (func() error, error) {
 	}, nil
 }
 
-// release empties the disk once the run's result is complete: its
-// trees, pending operations, locks and open handles' table go, and with
-// them the file contents a parked goroutine's World kept alive. Nothing
-// uses the disk again ([released-runs-hollow]).
+// Release empties the disk once the run's Result is complete
+// (device.Releaser): its trees, pending operations, locks and open
+// handles' table go, and with them the file contents a parked
+// goroutine's World kept alive. Nothing uses the disk again
+// ([released-runs-hollow]).
 //
 // It hollows what it can reach in place, not only the roots: a parked
 // goroutine's frame may hold a handle, and through it an inode and its
 // bytes, so every inode (in the live and durable trees, in a pending
 // operation, or open, unlinked or not) loses its contents, every pending
 // operation its data, and every handle its directory listing.
-func (f *Disk) release() {
+func (f *Disk) Release() {
 	seen := map[*inode]bool{}
 	var hollow func(n *inode)
 	hollow = func(n *inode) {

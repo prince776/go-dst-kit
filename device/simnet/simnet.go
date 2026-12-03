@@ -155,7 +155,6 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/faults"
-	"github.com/prince776/go-dst-kit/internal/devicehook"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -250,12 +249,12 @@ type Network struct {
 	pipes   []*pipe
 	dials   []*dial
 	links   map[[2]string]*link
-	calm    bool          // StopFaults: links no longer lose segments or datagrams, nor block UDP
-	linky   bool          // a link property is on: links may differ (else every link is plain)
-	udpRng  *rand.Rand    // lossy links' datagram losses (its own stream: other draws stay put)
-	calmAt  time.Duration // when StopFaults made it calm
-	spike   bool          // link.latency-spike: the mean latency x20
-	pruneAt int           // newConn prunes once pipes reach this many
+	calm    bool                 // StopFaults: links no longer lose segments or datagrams, nor block UDP
+	linky   bool                 // a link property is on: links may differ (else every link is plain)
+	udpRng  *rand.Rand           // lossy links' datagram losses (its own stream: other draws stay put)
+	calmAt  time.Duration        // when StopFaults made it calm
+	spike   bool                 // link.latency-spike: the mean latency x20
+	pruneAt int                  // newConn prunes once pipes reach this many
 	pruned  []weak.Pointer[pipe] // the pipes prune forgot, for release: a parked goroutine may still hold one
 }
 
@@ -915,13 +914,14 @@ func (n *Network) prune() {
 	})
 }
 
-// release empties the network once the run's result is complete: every
+// Release empties the network once the run's Result is complete
+// (device.Releaser): every
 // connection it can reach (live, pruned but still held, queued at a
 // listener, being dialed) loses its unread and in-flight data, every UDP
 // socket its datagrams, and the network its tables. A goroutine the run
 // left parked may hold a connection in its frame; it keeps a shell.
 // Nothing uses the network again ([released-runs-hollow]).
-func (n *Network) release() {
+func (n *Network) Release() {
 	hollow := func(e *endpoint) {
 		if e != nil {
 			e.buf, e.out.segs = nil, nil
@@ -953,14 +953,6 @@ func (n *Network) release() {
 		h.listeners, h.packets = nil, nil
 	}
 	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
-}
-
-func init() {
-	devicehook.ReleaseNet = func(d any) {
-		if n, ok := d.(*Network); ok {
-			n.release()
-		}
-	}
 }
 
 func (p *pipe) push(seg segment) {
@@ -1260,6 +1252,7 @@ var (
 	_ device.LinkReporter     = (*Network)(nil)
 	_ device.TimelineReporter = (*Network)(nil)
 	_ device.LatencyReporter  = (*Network)(nil)
+	_ device.Releaser         = (*Network)(nil)
 )
 
 // StopFaults turns off random connection resets (the runner's recovery

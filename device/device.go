@@ -71,6 +71,20 @@ type Disk interface {
 	StopFaults()
 }
 
+// Releaser is a device (a disk, a network, any device a host mounts)
+// that lets go of what it holds once its run is over. The runner calls
+// Release on each, once, when the run's Result is complete, after the
+// simulation's own state is released. A run's goroutines that are still
+// blocked then stay parked for good (Go can't stop them), and any of
+// them may hold the device in its frame, keeping all it reaches alive
+// until the process ends: Release empties the device in place, so such
+// a frame keeps a shell ([released-runs-hollow]). None of the
+// simulation's goroutines runs again, so Release needs no locking
+// against them; the device must stay safe to hold afterwards (nothing
+// calls it), and nil maps or slices are fine. A run the watchdog
+// aborted is not released: its last goroutine may still be running.
+type Releaser interface{ Release() }
+
 // The injector drives these on disks that have them (Faults.Disk,
 // Faults.Gray, Faults.Corrupt); a disk without one never gets that fault.
 type (
