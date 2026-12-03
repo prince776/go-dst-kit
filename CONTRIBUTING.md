@@ -5,11 +5,13 @@
 Three tiers, each a step up from the last:
 
 1. **After every edit**, run `scripts/test-fast.py`. It tests the packages
-   your change touches, without `-race`: those with a changed file (since
-   the merge base with `origin/main`, uncommitted changes included) and
-   every package of the same module that depends on one, tests included.
-   Pass `-- -short` for the reduced forms (below), `-- -run X` for one
-   test, and `--list` to see the packages.
+   your change touches, without `-race` and with `-short` (the reduced
+   forms, below): those with a changed file (since the merge base with
+   `origin/main`, uncommitted changes included) and every package of the
+   same module that depends on one, tests included. A change in `dst/`,
+   `dsttest/` or `internal/sched/` takes 41 to 49 seconds on a loaded
+   8-core Mac (73 to 80 with `--full`). Pass `-- -run X` for one test,
+   and `--list` to see the packages.
 2. **Before pushing**, run `scripts/test-fast.py --race`: the same packages
    under the race detector.
 3. **The hand-in check is the branch's CI run.** Push the branch; CI runs

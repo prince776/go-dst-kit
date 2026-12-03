@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""test-fast.py: the edit-test loop's tier. Tests, without -race, the
-packages a change touches: those with a changed file and every package
-of the same module that depends on one (its tests included).
+"""test-fast.py: the edit-test loop's tier. Tests, without -race and with
+-short, the packages a change touches: those with a changed file and
+every package of the same module that depends on one (its tests
+included).
 
   scripts/test-fast.py              changes since the merge base with origin/main, and uncommitted ones
   scripts/test-fast.py --base REF   since REF instead
   scripts/test-fast.py --race       the same packages under -race (before pushing)
+  scripts/test-fast.py --full       without -short: the slow tests' full forms
   scripts/test-fast.py --list       print the packages, run nothing
   scripts/test-fast.py -- ARGS      pass ARGS to go test (-short, -run X, ...)
 
@@ -116,8 +118,9 @@ def main():
         if "--list" in args:
             print(f"[{mod}]", *pkgs, sep="\n  ")
             continue
-        cmd = ["go", "test", "-count=1"] + (["-race"] if "--race" in args else []) + goargs + pkgs
-        print(f"[{mod}] go test {'-race ' if '--race' in args else ''}{len(pkgs)} package(s)", flush=True)
+        flags = (["-race"] if "--race" in args else []) + ([] if "--full" in args else ["-short"])
+        cmd = ["go", "test", "-count=1"] + flags + goargs + pkgs
+        print(f"[{mod}] go test {' '.join(flags)} {len(pkgs)} package(s)", flush=True)
         code |= subprocess.run(cmd, cwd=os.path.join(ROOT, mod)).returncode
     return code
 
