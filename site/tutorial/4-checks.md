@@ -33,6 +33,7 @@ between its call and return, gives every read the latest write before
 it, against `check.KVModel()`, a map. The store passes with chapter 3's
 faults:
 
+<!-- recorded: examples/tutorial/ch4 -->
 ```text
 $ go test -run TestStore -v
     100 seeds from 1: 33m20s simulated in 3.17s (631x), 2705529 steps
@@ -44,6 +45,7 @@ $ go test -run TestStore -v
 Send reads to the replica (`ReadFromReplica`) and seed 1 fails right
 away:
 
+<!-- recorded: examples/tutorial/ch4 -->
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):

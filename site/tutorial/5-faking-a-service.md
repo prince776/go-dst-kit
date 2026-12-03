@@ -63,6 +63,7 @@ and checks the index:
 
 It passes with every kind of point failure:
 
+<!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
     100 seeds from 1: 33m20s simulated in 4.594s (435x), 4927315 steps
@@ -80,6 +81,7 @@ $ go test -run TestStore -v
 `NewKeyOnRefused` treats a refusal as "nothing happened" and retries
 under a fresh key. Seed 1 fails:
 
+<!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ KV_PLANT=NewKeyOnRefused go test -run TestPlanted -v
 seed 1 failed: final check "every acknowledged write indexed once" failed: "c0-w66" is in the index 2 times
@@ -88,6 +90,7 @@ seed 1 failed: final check "every acknowledged write indexed once" failed: "c0-w
 `mirror` logs attempts with `dst.Logf` (a no-op in production). The
 replay shows the write arriving twice:
 
+<!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=1 -dst.v
 2.495978224s mirror c0-35: attempt 1 as c0-35: index: request refused

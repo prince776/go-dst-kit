@@ -13,6 +13,7 @@ Leave `Seeds` unset:
 
 The default is 100 seeds, or 10 under `go test -short`:
 
+<!-- recorded: examples/tutorial/ch7 -->
 ```text
 $ go test -short -run TestStore -v
     10 seeds from 1: 3m20s simulated in 877ms (228x), 550799 steps

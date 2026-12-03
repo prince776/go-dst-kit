@@ -1509,11 +1509,11 @@ goroutines involved:
   ...
 
 look first:
-  1. examples/tutorial/ch6/kv.go:360  ch6.(*Client).try  (where workload1 waits)
-  2. examples/tutorial/ch6/kv.go:258  ch6.ServeReplica  (where kv2.main waits)
+  1. examples/tutorial/ch6/kv.go:363  ch6.(*Client).try  (where workload1 waits)
+  2. examples/tutorial/ch6/kv.go:261  ch6.ServeReplica  (where kv2.main waits)
 ```
 
-Line 360 is the `ReadString`: the client sent its `PUT` and waits for a
+Line 363 is the `ReadString`: the client sent its `PUT` and waits for a
 reply. What happened to the other end?
 
 ## `dst trace`
