@@ -27,6 +27,15 @@ the log's end may be torn or zeroed. Replay cuts the log at the first
 record that doesn't parse or whose version isn't the key's next. Nothing
 after it was synced, so no client was told of it.
 
+A nightly sweep found a gap in those checks. A record spanning two pages
+was cut by a power loss after only its second page landed, so it read
+back as `\0\0\0\036 x c0-w263 420`: four fields and the right next
+version, with a garbage id. Replay applied it, the client retried under
+its real id, and the write was applied twice. So replay also stops at a
+record with a zero byte in it: a hole reads as zeros. A real log uses a
+checksum per record instead, because a real disk can return garbage, not
+only zeros.
+
 ## The test
 
 It's chapter 2's test plus `host.power-loss` and `faults.Disk()` (torn

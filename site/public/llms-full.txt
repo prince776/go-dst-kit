@@ -980,6 +980,9 @@ func Open(w *dst.World, bugs Bugs) (*Store, error) {
 // replay applies one log record, "id key value version", reporting
 // whether it was one.
 func (s *Store) replay(rec string) bool {
+	if strings.IndexByte(rec, 0) >= 0 {
+		return false // a hole: part of the record never reached the disk
+	}
 	f := strings.Split(rec, " ")
 	if len(f) != 4 {
 		return false
@@ -999,6 +1002,15 @@ As in the [Quickstart](start/quickstart.md), the directory is synced and
 the log's end may be torn or zeroed. Replay cuts the log at the first
 record that doesn't parse or whose version isn't the key's next. Nothing
 after it was synced, so no client was told of it.
+
+A nightly sweep found a gap in those checks. A record spanning two pages
+was cut by a power loss after only its second page landed, so it read
+back as `\0\0\0\036 x c0-w263 420`: four fields and the right next
+version, with a garbage id. Replay applied it, the client retried under
+its real id, and the write was applied twice. So replay also stops at a
+record with a zero byte in it: a hole reads as zeros. A real log uses a
+checksum per record instead, because a real disk can return garbage, not
+only zeros.
 
 ## The test
 
@@ -1627,15 +1639,15 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 55.188s (109x), 21004571 steps
-          a fork struck                                       74 seeds ( 24.7%)       92 times
+    300 seeds from 1: 1h40m0s simulated in 13.735s (437x), 22239311 steps
+          a fork struck                                       72 seeds ( 24.0%)       90 times
     progress (highest reached): writes waiting on the index 249
---- PASS: TestStore (55.19s)
+--- PASS: TestStore (13.74s)
 ```
 
 A fork that **struck** injected a fault right after forking. Still, a
-plain 300-seed sweep reached the same 249 in 22 seconds, not 55: these
-bugs show up within a few seeds, and sweeps find those faster. Guidance
+plain 300-seed sweep reached the same 249, in fewer steps: these bugs
+show up within a few seeds, and sweeps find those faster. Guidance
 pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
 rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
 ([the measurements](guides/guided-exploration.md#when-it-pays)). Sweep
@@ -3238,8 +3250,9 @@ budgets).
 ## Two budgets: every push, and every night
 
 ```sh
-go test ./...                                         # every push: the fixed seeds 1 to 100
-go test ./... -dst.seeds=20000 -dst.first=random      # nightly: a fresh range every night
+go test ./...                                        # every push: the fixed seeds 1 to 100
+go test ./store -run '^TestStore$' -dst.seeds=5000 \
+    -dst.first=random -dst.keepgoing                 # nightly: one line per sweep test
 ```
 
 **On every push**, a fixed seed range (`Options.Seeds`, default 100, or
@@ -3249,6 +3262,13 @@ code changed.
 **Nightly**, a long sweep from a random first seed explores new
 histories; most case-study bugs came from it. `-dst.first=random`
 prints the range it chose; each failure prints its replay command.
+
+Name each sweep test, with its own seed count, rather than `go test ./...
+-dst.seeds=N`. The flags override every `Run` and `Sweep` in the package:
+planted-bug sweeps run thousands of seeds that only fail again, and tests
+that wait in real time or set their own seeds run wrong. Size each count
+to a few minutes; the kit's own nightly is
+[`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
 
 ## Keeping what failed: the corpus
 
@@ -4980,6 +5000,11 @@ registered flags disagree.
 | `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
 | `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
+
+These override the `Options` of every `Run` and `Sweep` in the package,
+planted-bug sweeps and tests that set their own seeds included, so a
+long sweep names its test (`-run '^TestStore$'`); see [Running in
+CI](guides/ci.md#two-budgets-every-push-and-every-night).
 
 ## What a run reports
 

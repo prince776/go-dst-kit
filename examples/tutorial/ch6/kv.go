@@ -82,6 +82,9 @@ func Open(w *dst.World, index Index, bugs Bugs) (*Store, error) {
 // replay applies one log record, "id key value version", reporting
 // whether it was one.
 func (s *Store) replay(rec string) bool {
+	if strings.IndexByte(rec, 0) >= 0 {
+		return false // a hole: part of the record never reached the disk
+	}
 	f := strings.Split(rec, " ")
 	if len(f) != 4 {
 		return false

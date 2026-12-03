@@ -62,15 +62,15 @@ exports that gauge:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 55.188s (109x), 21004571 steps
-          a fork struck                                       74 seeds ( 24.7%)       92 times
+    300 seeds from 1: 1h40m0s simulated in 13.735s (437x), 22239311 steps
+          a fork struck                                       72 seeds ( 24.0%)       90 times
     progress (highest reached): writes waiting on the index 249
---- PASS: TestStore (55.19s)
+--- PASS: TestStore (13.74s)
 ```
 
 A fork that **struck** injected a fault right after forking. Still, a
-plain 300-seed sweep reached the same 249 in 22 seconds, not 55: these
-bugs show up within a few seeds, and sweeps find those faster. Guidance
+plain 300-seed sweep reached the same 249, in fewer steps: these bugs
+show up within a few seeds, and sweeps find those faster. Guidance
 pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
 rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
 ([the measurements](/guides/guided-exploration#when-it-pays)). Sweep
