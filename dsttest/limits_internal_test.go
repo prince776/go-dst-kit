@@ -219,7 +219,11 @@ func TestLimitsHold(t *testing.T) {
 		}
 		return
 	}
-	d, c, logged := run(mix.Limit(fault.MaxDown(1), fault.MaxCut(2)), 60)
+	limited, unlimited := uint64(60), uint64(20)
+	if testing.Short() {
+		limited, unlimited = 15, 5
+	}
+	d, c, logged := run(mix.Limit(fault.MaxDown(1), fault.MaxCut(2)), limited)
 	if d > 1 || c > 2 {
 		t.Fatalf("with MaxDown(1), MaxCut(2): %d machines down and %d links cut at once", d, c)
 	}
@@ -231,7 +235,7 @@ func TestLimitsHold(t *testing.T) {
 			t.Errorf("vacuous: no seed logged %q (%v)", k, logged)
 		}
 	}
-	if d, c, _ := run(mix, 20); d < 2 || c < 3 {
+	if d, c, _ := run(mix, unlimited); d < 2 || c < 3 {
 		t.Fatalf("vacuous: without the limits at most %d down and %d cut: the check can't fail", d, c)
 	}
 	t.Logf("refusals logged: %v", logged)

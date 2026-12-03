@@ -70,7 +70,11 @@ func TestMassRestart(t *testing.T) {
 		}
 		return down, kind
 	}
-	for seed := uint64(1); seed <= 60; seed++ {
+	seeds := uint64(60)
+	if testing.Short() {
+		seeds = 12
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		killShare := float64(seed % 2)
 		down, kind := run(seed, fault.Enable("host.mass-restart").Set("host.mass-restart", fault.Level(killShare, killShare)))
 		if len(down["z"]) > 0 {
@@ -131,10 +135,10 @@ func TestMassRestart(t *testing.T) {
 			}
 		}
 	}
-	if seedsWith < 20 || allDown == 0 || kills == 0 || losses == 0 {
+	if seedsWith < int(seeds)/3 || allDown == 0 || kills == 0 || losses == 0 {
 		t.Fatalf("vacuous: %d seeds with mass restarts, %d instants with every machine down, %d kills, %d power losses", seedsWith, allDown, kills, losses)
 	}
-	t.Logf("%d of 60 seeds had mass restarts: %d instants with every machine down, %d kills, %d power losses", seedsWith, allDown, kills, losses)
+	t.Logf("%d of %d seeds had mass restarts: %d instants with every machine down, %d kills, %d power losses", seedsWith, seeds, allDown, kills, losses)
 	// Without the fault, none.
 	for seed := uint64(1); seed <= 10; seed++ {
 		down, _ := run(seed, fault.Enable("host.pause"))
