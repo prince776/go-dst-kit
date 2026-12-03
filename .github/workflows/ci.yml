@@ -5,6 +5,8 @@ on:
   pull_request:
   schedule:
     - cron: "17 3 * * *" # nightly: the long sweep
+  # By hand (Actions, ci, Run workflow): every job, the nightly ones too.
+  workflow_dispatch:
 
 jobs:
   library:
@@ -25,10 +27,17 @@ jobs:
       # release, and the newest runtime is where a race-detector or
       # runtime-internals regression shows first. What does depend on the
       # release (internal/goid, std's behaviour) runs on both.
-      # dsttest's sweeps take 4 to 7 minutes under -race on CI's runners,
-      # near go test's 10m default.
+      # With -short: the long simulations (dsttest's exploration
+      # statistics, simdisk's crash sweeps, sched's model checks) run a
+      # reduced form here and in full on 1.25.x without -race. The kit's
+      # own real concurrency (the scheduler's baton handoff, parking, the
+      # stall watcher and watchdog goroutines, foreign goroutines; the
+      # runner and its workers) is exercised many times over by long
+      # simulations under -race: the nightly-race job runs every test in
+      # full under -race. (User code runs one goroutine at a time; the
+      # scheduler's implementation doesn't.)
       - if: matrix.go == 'stable'
-        run: go test -race -count=1 -timeout 20m ./...
+        run: go test -race -short -count=1 -timeout 20m ./...
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
@@ -187,8 +196,29 @@ jobs:
           npm ci
           npx vitepress build
 
+  # The nightly jobs: on the schedule, or by hand. A failed scheduled run
+  # emails whoever last changed the cron line, with GitHub's default
+  # notification settings (Actions: failed workflows only).
+  nightly-race:
+    # The core, every test in full under -race (push runs it with -short:
+    # see the library job).
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: stable
+          key: nightly-race
+      - run: set -o pipefail; go test -race -count=1 -timeout 40m ./... 2>&1 | tee "$RUNNER_TEMP/race.txt"
+      - if: failure()
+        run: |
+          { echo "## nightly-race: failed"; echo '```'
+            grep -E '^(--- FAIL|FAIL|panic|WARNING: DATA RACE)|replay: ' "$RUNNER_TEMP/race.txt" | head -100
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   nightly-sweep:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +228,14 @@ jobs:
           key: nightly
       # Each example's correctness test, from a fresh random first seed,
       # every failure listed with its replay (the list and why: the script).
-      - run: scripts/nightly.sh
+      # A failure's lines, with each failing seed's replay, go to the job
+      # summary.
+      - run: set -o pipefail; scripts/nightly.sh 2>&1 | tee "$RUNNER_TEMP/sweep.txt"
+      - if: failure()
+        run: |
+          { echo "## nightly-sweep: failed"; echo '```'
+            grep -E '^(== |--- FAIL|FAIL|panic)|seed [0-9]+ failed|replay: ' "$RUNNER_TEMP/sweep.txt" | head -200
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # Every example under -race (push runs only escapes and workerpool
       # with it: see the modules job).
       - if: success() || failure()
