@@ -2,6 +2,7 @@ package devicetest
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -21,6 +22,7 @@ var FSChecks = []Check{
 	{"fs/create-write-read", fsCreateWriteRead},
 	{"fs/open-flags", fsOpenFlags},
 	{"fs/append", fsAppend},
+	{"fs/concurrent-writes", fsConcurrentWrites},
 	{"fs/seek-readat-writeat", fsSeekAt},
 	{"fs/truncate", fsTruncate},
 	{"fs/handle-refusals", fsHandleRefusals},
@@ -96,6 +98,61 @@ func fsAppend(w *dst.World) {
 	f.Close()
 	if got := read(fsys, "f"); got != "abcd" {
 		failf("after append: %q", got)
+	}
+}
+
+// fsConcurrentWrites: goroutines writing distinct records of one length
+// at once, through O_APPEND handles of their own, through one shared
+// O_APPEND handle, and through one shared handle without it, leave every
+// record in the file exactly once: a write takes the file's end, or the
+// handle's offset, as it writes (the inode lock and the file's offset on
+// Linux; the os.File's write lock in Go).
+func fsConcurrentWrites(w *dst.World) {
+	fsys := w.FS()
+	const writers, each = 4, 25
+	for _, how := range []string{"own O_APPEND handles", "one O_APPEND handle", "one handle"} {
+		name := strings.ReplaceAll(how, " ", "-")
+		flag := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+		if how == "one handle" {
+			flag = os.O_CREATE | os.O_WRONLY
+		}
+		shared, err := fsys.OpenFile(name, flag, 0o644)
+		must(err)
+		errs := make([]error, writers)
+		var wg dst.WaitGroup
+		for g := range writers {
+			wg.Go(w, func() {
+				f := shared
+				if how == "own O_APPEND handles" {
+					if f, errs[g] = fsys.OpenFile(name, flag, 0o644); errs[g] != nil {
+						return
+					}
+					defer f.Close()
+				}
+				for i := range each {
+					if _, err := fmt.Fprintf(f, "w%d-%02d\n", g, i); err != nil {
+						errs[g] = err
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		shared.Close()
+		for _, err := range errs {
+			must(err)
+		}
+		got := strings.Split(strings.TrimSuffix(read(fsys, name), "\n"), "\n")
+		slices.Sort(got)
+		var want []string
+		for g := range writers {
+			for i := range each {
+				want = append(want, fmt.Sprintf("w%d-%02d", g, i))
+			}
+		}
+		if !slices.Equal(got, want) {
+			failf("%s: %d records, want each of %d once: %q", how, len(got), len(want), got)
+		}
 	}
 }
 
