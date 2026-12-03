@@ -5691,6 +5691,14 @@ release:
   (it reached a different call) is killed and none of its answers are
   used. `dstlint`'s setup-state and run-order rules now also follow a
   test's helper closures and cover `dsttest.Plants`.
+- **A data race in a worker is never dropped.** Under `-race`, a seed
+  whose worker's race report reached the test's process after its
+  answer passed with no `RaceError`; the test's process now waits for
+  the report.
+- Seeds' histories are now pinned: `internal/determinism` records the
+  history of each seed of one program that uses every facility, and
+  fails when a change moves any. From here on a change that moves seeds
+  says so in this file.
 
 ---
 
@@ -7812,6 +7820,13 @@ Verified:
     is drawn on its own, and every other fault's draws are what the seed draws
     without it.
   - [failures-replay] A failing seed fails again, identically, when replayed.
+  - [one-history-per-seed] A seed's history (its trace, steps, simulated time,
+    and every value the program reads from the World) is the same in this
+    process and in a worker, at any GOMAXPROCS, with or without the race
+    detector, and from one build of this module to the next unless the CHANGELOG
+    says seeds' histories changed: internal/determinism keeps the recorded
+    histories of a program that uses every facility at once, and fails when one
+    moves.
   - [nondeterminism-reported] Code whose behaviour isn't decided by the seed
     (or that depends on something made per process: the check's rerun runs in
     another process) is reported as nondeterministic, with the step where runs
