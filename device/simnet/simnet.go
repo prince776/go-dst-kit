@@ -90,6 +90,13 @@
 //     deadline (it returns what it wrote, and a timeout), or a reset (a
 //     peer that rebooted answers the window probe); a Write the window
 //     holds never blocks.
+//   - [net-linearizable] With no fault on, whatever goroutines use a
+//     connection or a UDP socket at once, what they see is what the same
+//     operations give run one at a time, in some order that keeps each
+//     before those that started after it ended: a connection is a byte
+//     stream in each direction (every Write's bytes, whole and in order,
+//     once; EOF after the last when the writer closed), a socket hands
+//     over each datagram sent to it whole, once.
 //   - [writes-whole] Writes to one connection from goroutines at once
 //     arrive one after another, each whole: a Write parked on a full
 //     window keeps the connection until it returns, as Go's write lock
