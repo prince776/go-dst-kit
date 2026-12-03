@@ -2,6 +2,7 @@ package notes_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,15 +69,22 @@ func TestPlantedBugs(t *testing.T) {
 	// processes, which rerun this test up to the sweep they're for.
 	reps := make([]dsttest.Report, len(plants))
 	for i, c := range plants {
-		o := opts
-		o.KeepGoing = true
-		reps[i] = dsttest.Sweep(t, o, notesTest(c.bugs))
+		// Stopping at the first failures: with KeepGoing, NoSync's later
+		// seeds crash with thousands of unsynced writes, whose simulated
+		// crash can outlast the scheduler's 10s watchdog under -race.
+		reps[i] = dsttest.Sweep(t, opts, notesTest(c.bugs))
 	}
 	for i, c := range plants {
 		if rep := reps[i]; len(rep.Failed) == 0 {
 			t.Errorf("%s: no seed failed in %d", c.name, rep.Runs)
 		} else {
-			t.Logf("%s: %d of %d seeds fail; first: %v", c.name, len(rep.Failed), rep.Runs, rep.Failed[0])
+			t.Logf("%s: caught at seed %d: %v", c.name, rep.Failed[0].Seed, rep.Failed[0].Err)
+		}
+		for _, f := range reps[i].Failed {
+			// Every check of the test reports what it found "after a restart".
+			if !strings.Contains(f.Err.Error(), "after a restart: ") {
+				t.Errorf("%s: seed %d failed, but not by the test's check: %v", c.name, f.Seed, f.Err)
+			}
 		}
 	}
 }

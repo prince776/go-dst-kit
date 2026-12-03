@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -160,6 +161,12 @@ func TestNoWriteDeadlineIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, o, setup(kv.Bugs{NoWriteDeadline: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught a write with no deadline", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var stuck *dsttest.StuckError
+		if !errors.As(f.Err, &stuck) {
+			t.Errorf("seed %d failed, but not stuck: %v", f.Seed, f.Err)
+		}
 	}
 }
 

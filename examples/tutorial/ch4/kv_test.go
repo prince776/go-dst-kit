@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -93,6 +94,12 @@ func TestReadFromReplicaIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, o, setup(kv.Bugs{ReadFromReplica: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught a stale read from the replica", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var fe *dsttest.FinalError
+		if !errors.As(f.Err, &fe) || fe.Name != "the clients' history is linearizable" {
+			t.Errorf("seed %d failed, but not by its check: %v", f.Seed, f.Err)
+		}
 	}
 }
 

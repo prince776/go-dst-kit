@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -75,6 +76,12 @@ func TestIDsNotLoggedIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, o, setup(kv.Bugs{IDsNotLogged: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught request ids lost in a crash", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var fe *dsttest.FinalError
+		if !errors.As(f.Err, &fe) || fe.Name != "every write applied once" {
+			t.Errorf("seed %d failed, but not by its check: %v", f.Seed, f.Err)
+		}
 	}
 }
 

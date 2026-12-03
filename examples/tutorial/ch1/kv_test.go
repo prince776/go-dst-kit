@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -57,6 +58,12 @@ func TestUnlockedPutIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 100}, setup(kv.Bugs{UnlockedPut: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught the unlocked Put", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var fe *dsttest.FinalError
+		if !errors.As(f.Err, &fe) || fe.Name != "every write got a version of its own" {
+			t.Errorf("seed %d failed, but not by its check: %v", f.Seed, f.Err)
+		}
 	}
 }
 

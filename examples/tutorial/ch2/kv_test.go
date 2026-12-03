@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -69,6 +70,12 @@ func TestNewIDPerAttemptIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, o, setup(kv.Bugs{NewIDPerAttempt: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught a retry with a new request id", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var fe *dsttest.FinalError
+		if !errors.As(f.Err, &fe) || fe.Name != "every write applied once" {
+			t.Errorf("seed %d failed, but not by its check: %v", f.Seed, f.Err)
+		}
 	}
 }
 

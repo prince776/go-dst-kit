@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -156,6 +157,12 @@ func TestNewKeyOnRefusedIsCaught(t *testing.T) {
 	rep := dsttest.Sweep(t, o, setup(kv.Bugs{NewKeyOnRefused: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never caught a new document key after a refusal", rep.Runs)
+	}
+	for _, f := range rep.Failed {
+		var fe *dsttest.FinalError
+		if !errors.As(f.Err, &fe) || fe.Name != "every acknowledged write indexed once" {
+			t.Errorf("seed %d failed, but not by its check: %v", f.Seed, f.Err)
+		}
 	}
 }
 
