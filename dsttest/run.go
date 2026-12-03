@@ -467,6 +467,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		for _, fn := range h.onRelease {
 			fn()
 		}
+		h.release()
 	}
 	return res
 }

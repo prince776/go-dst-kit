@@ -251,6 +251,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"weak"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
@@ -289,11 +290,16 @@ var ErrStale = syscall.ESTALE
 
 // Disk is one host's disk.
 type Disk struct {
-	opts  Options
-	env   sim.Env
-	name  string // the host's
-	rng   *rand.Rand
-	holes *rand.Rand // hole page choices only ([holes-own-stream])
+	// gone are the handles that left open (closed, stale after a crash,
+	// their process dead), for Release: a parked goroutine may hold one,
+	// and through it an inode no tree has any more.
+	gone   []weak.Pointer[file]
+	goneAt int // forget's compaction point
+	opts   Options
+	env    sim.Env
+	name   string // the host's
+	rng    *rand.Rand
+	holes  *rand.Rand // hole page choices only ([holes-own-stream])
 	// unordered: directory changes survive a crash per name
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
@@ -1460,6 +1466,7 @@ func (f *Disk) ProcessGone(p string) {
 		if h.owner == p {
 			h.gone = true
 			delete(f.open, h)
+			f.forget(h)
 		}
 	}
 	for ino, l := range f.locks {
@@ -1475,6 +1482,9 @@ func (f *Disk) ProcessGone(p string) {
 // lock free, and what wasn't durable may be lost.
 func (f *Disk) Crash() {
 	f.gen++
+	for h := range f.open {
+		f.forget(h)
+	}
 	f.open = nil
 	f.locks = nil
 	f.endStall() // a power loss resets the disk
@@ -2024,6 +2034,7 @@ func (h *file) Close() error {
 	}
 	h.closed = true
 	delete(h.fs.open, h)
+	h.fs.forget(h)
 	if h.fs.metaError(faults.DiskErrorsClose(), "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}
@@ -2087,6 +2098,15 @@ func (f *Disk) LockFile(name string) (func() error, error) {
 	}, nil
 }
 
+// forget notes, weakly, a handle that left open, for Release.
+func (f *Disk) forget(h *file) {
+	if len(f.gone) >= f.goneAt {
+		f.gone = slices.DeleteFunc(f.gone, func(w weak.Pointer[file]) bool { return w.Value() == nil })
+		f.goneAt = max(64, 2*len(f.gone))
+	}
+	f.gone = append(f.gone, weak.Make(h))
+}
+
 // Release empties the disk once the run's Result is complete
 // (device.Releaser): its trees, pending operations, locks and open
 // handles' table go, and with them the file contents a parked
@@ -2126,6 +2146,13 @@ func (f *Disk) Release() {
 		hollow(h.ino)
 		h.dirOrder = nil
 	}
+	for _, w := range f.gone {
+		if h := w.Value(); h != nil {
+			hollow(h.ino)
+			h.dirOrder = nil
+		}
+	}
+	f.gone = nil
 	f.root, f.pending, f.locks, f.open = nil, nil, nil, nil
 	f.stalls, f.fulls, f.stallWake, f.env = nil, nil, nil, nil
 	f.onCrashLoss, f.onCrashLost, f.onHoles, f.onDirsUnordered = nil, nil, nil, nil

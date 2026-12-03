@@ -947,10 +947,14 @@ func (n *Network) prune() {
 // Nothing uses the network again ([released-runs-hollow]).
 func (n *Network) Release() {
 	hollow := func(e *endpoint) {
-		if e != nil {
-			e.buf, e.out.segs = nil, nil
-			e.peer.buf, e.peer.out.segs = nil, nil
+		if e == nil || e.peer == nil {
+			return // nil, or hollowed already
 		}
+		for _, x := range []*endpoint{e, e.peer} {
+			x.out.segs, x.out.n, x.out.from, x.out.to = nil, nil, nil, nil
+			x.buf, x.err, x.n, x.h, x.out = nil, nil, nil, nil, nil
+		}
+		e.peer.peer, e.peer = nil, nil
 	}
 	for _, p := range n.pipes {
 		hollow(p.from)

@@ -14,16 +14,32 @@ import (
 
 // strander leaves goroutines parked for good at the run's end, the way
 // real tests do: one blocked on a channel nobody sends on, a client
-// blocked on that channel holding a connection with 60 KB unread, and a
-// server that wrote a file; and it spawns many short goroutines, whose
+// blocked on that channel holding a connection with 60 KB unread and the
+// harness (whose Final check closes over 64 KB), and a server that wrote
+// a file and holds a closed handle of another, unlinked, of 64 KB; and it spawns many short goroutines, whose
 // Tasks the run used to keep. stranded counts the runs whose client got
 // that far, so the measure can't pass by never building what it measures.
 func strander(h *dsttest.Harness) {
+	held := make([]byte, 64<<10) // a test's state its check closes over
+	h.Final("holds", func(*dst.World) error { runtime.KeepAlive(held); return nil })
 	h.Host("db", func(w *dst.World) {
 		f, err := w.FS().OpenFile("data", os.O_CREATE|os.O_RDWR, 0o644)
 		if err == nil {
 			f.Write(make([]byte, 64<<10))
 			f.Sync()
+		}
+		// Closed and unlinked, but still held: only the handle reaches
+		// its bytes.
+		g, err := w.FS().OpenFile("gone", os.O_CREATE|os.O_RDWR, 0o644)
+		if err == nil {
+			g.Write(make([]byte, 64<<10))
+			g.Sync()
+			g.Close()
+			w.FS().Remove("gone")
+			if d, err := w.FS().OpenFile(".", os.O_RDONLY, 0); err == nil {
+				d.Sync() // the unlink is durable: no pending operation reaches the file
+				d.Close()
+			}
 		}
 		ln, err := w.Net().Listen("tcp", ":9")
 		if err != nil {
@@ -32,10 +48,11 @@ func strander(h *dsttest.Harness) {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
-				return
+				break
 			}
 			c.Write(make([]byte, 60<<10)) // sits in the client's buffer (the window is at least 64 KB): it never reads
 		}
+		runtime.KeepAlive(g)
 	})
 	h.Go(func(w *dst.World) {
 		never := dst.MakeChan[int](w, 0)
@@ -50,8 +67,9 @@ func strander(h *dsttest.Harness) {
 		}
 		w.Sleep(10 * time.Millisecond) // the server's 60 KB arrive, unread; the short goroutines finish
 		stranded.Add(1)
-		never.Recv() // parked for good, holding c
+		never.Recv() // parked for good, holding c and h
 		runtime.KeepAlive(c)
+		runtime.KeepAlive(h)
 	})
 }
 
@@ -59,10 +77,11 @@ var stranded atomic.Int64
 
 // Verifies: [released-runs-hollow]
 // Fails if: the heap a finished run leaves behind (its goroutines parked
-// for good, holding its Tasks, a disk, a connection with 60 KB unread and
-// a channel) grows by more than 48 KB a seed: what the task table (2000
-// Tasks), the disk's images or the connection's buffers would cost if a
-// run kept them; or (negative) fewer than 40 of 50 runs strand that
+// for good, holding its Tasks, a disk, a connection with 60 KB unread, a
+// channel, the harness with a check holding 64 KB, and a closed handle
+// of an unlinked 64 KB file) grows by more than 48 KB a seed: what the task table (2000
+// Tasks), the disk's images, the connection's buffers or the check's
+// state would cost if a run kept them; or (negative) fewer than 40 of 50 runs strand that
 // client.
 func TestReleasedRunsHollow(t *testing.T) {
 	if testing.Short() {

@@ -105,4 +105,18 @@ quarter of calls; in the real World it's always false.
 
 <<< @/snippets/fakes/faulty.go#buggify
 
+## When a run ends
+
+Goroutines still blocked when a run ends stay parked for good: Go can't
+stop a goroutine. One that holds your fake keeps everything the fake
+holds, for every seed the worker runs. Empty the fake with
+`h.OnRelease`:
+
+<<< @/snippets/fakes/release.go#release
+
+The runner calls each function once, in order, when the run's result is
+complete, after the devices are released. No simulated goroutine runs
+again, so it needs no lock. Leave the fake safe to hold: nothing calls
+it afterwards. A run the watchdog aborted isn't released.
+
 Next: [Proving your checks work](/guides/proving-checks).

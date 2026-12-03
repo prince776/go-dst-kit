@@ -168,6 +168,18 @@ func (h *Harness) OnRelease(fn func()) {
 	}
 }
 
+// release drops the test's callbacks once the run's Result is complete
+// and released: a goroutine the run left parked may hold h (a setup
+// closure does), and through the callbacks (checks, State and Progress
+// functions, hooks) all the test state they close over, a history
+// included. None is called again. The rest of h, and its hosts, stay
+// readable ([released-runs-hollow]).
+func (h *Harness) release() {
+	h.hooks = hooks{}
+	h.always, h.final, h.workload = nil, nil, nil
+	h.states, h.progress = nil, nil
+}
+
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
 // system that panics when its disk fails, say, as hashicorp/raft does when
 // it can't save its term. A panic in a host's goroutine for which
