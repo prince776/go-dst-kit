@@ -244,6 +244,8 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
           go vet -tags dstbugs ./...
+          # Every snippet's tests but those that fail on purpose.
+          go test -count=1 $(go list ./... | grep -vxF "$(sed -n 's#^\([a-z][^ ]*\).*#github.com/prince776/go-dst-kit/site/snippets/\1#p' fails-by-design.txt)")
       - working-directory: site
         run: |
           npm ci

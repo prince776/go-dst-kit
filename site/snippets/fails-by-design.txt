@@ -1,0 +1,8 @@
+# Snippet packages whose tests fail on purpose: a page shows the failure.
+# CI's docs job runs every other package's tests (and these never); one
+# per line, the package's directory, then why.
+quickstart/nosync     the quickstart's first step: no fsync, caught
+quickstart/sync       the second step: no directory fsync, caught
+quickstart/syncdir    the third step: no truncate of a torn tail, caught
+writing               guides/workload: the workload finds the store's bug
+proving               with -tags dstbugs, guides/proving-checks: each plant caught (without the tag its tests skip)

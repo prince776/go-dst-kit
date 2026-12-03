@@ -1,3 +1,6 @@
+// This test fails on purpose (guides/workload shows the bug it finds):
+// see ../fails-by-design.txt.
+
 package writing
 
 import (
