@@ -110,22 +110,25 @@ func TestRealUnlockOfASimulatedWaiterIsADeadlock(t *testing.T) {
 	var mu dst.Mutex
 	var unlocked atomic.Bool
 	mu.Lock() // held by the test's goroutine, a real one
-	locking := make(chan struct{})
+	parked := make(chan struct{})
 	go func() {
-		<-locking
-		time.Sleep(20 * time.Millisecond) // the simulated goroutine is parked by then
+		<-parked // the simulated goroutine waits for the lock: seen, not timed
 		mu.Unlock()
 		unlocked.Store(true)
 	}()
 	done := make(chan error, 1)
 	go func() {
-		r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+		s := simworld.New(simworld.Options{Seed: 1})
+		r := s.Run(func(w *dst.World) {
 			w.Go(func() { // keeps the run going past the real Unlock
-				for !unlocked.Load() {
+				for seen := false; !unlocked.Load(); {
+					if !seen && parkedNotSleeping(s) {
+						seen = true
+						close(parked) // (a raw close: it doesn't block)
+					}
 					w.Sleep(time.Microsecond)
 				}
 			})
-			close(locking) // (a raw close: it doesn't block)
 			mu.Lock()
 			mu.Unlock()
 		})
@@ -140,6 +143,18 @@ func TestRealUnlockOfASimulatedWaiterIsADeadlock(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the run hung")
 	}
+}
+
+// parkedNotSleeping reports whether a goroutine of s is parked in a wait
+// other than a Sleep: called by a simulated goroutine of s (the only one
+// running), it is how a test sees that another one has reached its wait.
+func parkedNotSleeping(s *simworld.Sim) bool {
+	for _, t := range s.S.Tasks() {
+		if b := t.Blocked(); b != "" && !strings.HasPrefix(b, "sleep") {
+			return true
+		}
+	}
+	return false
 }
 
 // sharedMu is a package-level lock, as dstmigrate makes of a global
