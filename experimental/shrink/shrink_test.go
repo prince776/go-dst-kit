@@ -194,7 +194,12 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 	setup := aNeverCrashes // fails at the end, so every fault event fires
 	var p dsttest.Path
 	var from dsttest.Result
-	for seed := uint64(1); seed < 300 && p.Seed == 0; seed++ {
+	// Such paths are rare: the search starts at the first one today
+	// (seed 166, measured 2026-12-03; from seed 1 the search took 100s
+	// under -race). A change to the fault model moves it: the search then
+	// goes on to the next, or the test says to move the start.
+	const start = 166
+	for seed := uint64(start); seed < start+300 && p.Seed == 0; seed++ {
 		q := dsttest.Path{Seed: seed, Forks: []dsttest.Fork{{Step: 50, Seed: 3}, {Step: 120, Seed: 4}}}
 		r := dsttest.RunPath(q, o, setup, nil)
 		if r.Err == nil {
@@ -206,7 +211,7 @@ func TestNoChangeGrowsTheRun(t *testing.T) {
 		}
 	}
 	if p.Seed == 0 {
-		t.Fatal("no path in 300 seeds whose last fork, dropped, fails with more fault events")
+		t.Fatalf("no path in seeds %d to %d whose last fork, dropped, fails with more fault events: search from another start", start, start+299)
 	}
 	// A Drop list survives a fork drop that is kept: the always-failing
 	// path below drops nothing it needs.
