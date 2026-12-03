@@ -278,7 +278,6 @@ type FS struct {
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
 	dirs      *rand.Rand // unordered directory changes' decisions only
-	meta      *rand.Rand // directory operation, directory Sync and Close errors only
 	corrupt   *rand.Rand // Corrupt's choices only
 	root      *inode
 	gen       int // incremented by each crash; older handles are stale
@@ -482,13 +481,14 @@ func (o *op) touches(x *inode) bool {
 // New returns an empty disk, holding the directory Options.Dir of its
 // host's tree ("" for the root disk). Its root directory exists and is
 // durable. Its streams are env's: Rand("") for its own draws, "holes",
-// "dirs", "meta" and "corrupt" for those that must not move them.
+// "dirs" and "corrupt" for those that must not move them (injected
+// errors are decided by each fault's own stream: env.Happens).
 func New(env sim.Env, opts Options) *FS {
 	if opts.Dir != "" {
 		checkMountDir(opts.Dir)
 	}
 	f := &FS{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
-		dirs: env.Rand("dirs"), meta: env.Rand("meta"), corrupt: env.Rand("corrupt")}
+		dirs: env.Rand("dirs"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
 		f.unordered = true

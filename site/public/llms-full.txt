@@ -11673,8 +11673,9 @@ type FS struct {
 func New(env sim.Env, opts Options) *FS
     New returns an empty disk, holding the directory Options.Dir of its host's
     tree ("" for the root disk). Its root directory exists and is durable.
-    Its streams are env's: Rand("") for its own draws, "holes", "dirs", "meta"
-    and "corrupt" for those that must not move them.
+    Its streams are env's: Rand("") for its own draws, "holes", "dirs" and
+    "corrupt" for those that must not move them (injected errors are decided by
+    each fault's own stream: env.Happens).
 
 func (f *FS) Chmod(name string, mode fs.FileMode) error
     Chmod is os.Chmod (dst.Chmoder): the permission bits and the setuid, setgid
