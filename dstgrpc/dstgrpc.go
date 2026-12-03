@@ -3,7 +3,7 @@
 //
 //	s := dstgrpc.NewServer(w)              // instead of grpc.NewServer()
 //	pb.RegisterFooServer(s, impl)          // unchanged
-//	go s.Serve(ln)                         // ln from w.Net().Listen
+//	w.Go(func() { s.Serve(ln) })           // ln from w.Net().Listen; not a go statement
 //
 //	conn, _ := dstgrpc.NewClient(w, "db-1:50051") // instead of grpc.NewClient
 //	client := pb.NewFooClient(conn)               // unchanged

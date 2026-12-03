@@ -15,15 +15,27 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 )
 
-// DefaultFaults is a new Mix of every built-in fault but host.lose (only a system
-// that replaces lost hosts can take it: see Harness.OnLoss),
-// host.mass-restart and disk.corrupt (opt-in, for systems that expect
-// them), process.kill (opt-in), link.cut-one-way (link.cut's own cuts
-// are one way in half the runs) and points.latency (for a Mix without
-// fault points). Gray failure
-// is in: a correct system's timeouts must outlast its slowest path, and
-// slow links and disks stay slow in the recovery phase. It is a Mix, so a
-// test extends it: DefaultFaults().Enable("host.lose").Off("link.slow").
+// DefaultFaults is a new Mix of the built-in faults most systems should
+// survive, and fault points:
+//
+//	host.power-loss host.pause host.slow
+//	link.cut link.reset link.udp-loss link.udp-dup link.latency-spike
+//	link.slow link.lossy link.heal-reset link.udp-block
+//	disk.full disk.errors.* disk.stall disk.slow
+//	disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered
+//	service.outage
+//
+// Left out, to enable by name: host.lose (only a system that replaces
+// lost hosts can take it: see Harness.OnLoss), host.mass-restart and
+// disk.corrupt (for systems that expect them), process.kill,
+// process.terminate, process.pause and host.crash (process lifecycles a
+// test opts into), link.cut-one-way (link.cut's own cuts are one way in
+// half the runs), clock.step and clock.boot-step (clocks stepped, for
+// systems that read the wall clock), and points.latency (for a Mix
+// without fault points). Gray failure is in: a correct system's timeouts
+// must outlast its slowest path, and slow links and disks stay slow in
+// the recovery phase. It is a Mix, so a test extends it:
+// DefaultFaults().Enable("host.lose").Off("link.slow").
 func DefaultFaults() fault.Mix {
 	return fault.Enable(
 		"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",

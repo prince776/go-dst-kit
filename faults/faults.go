@@ -4,7 +4,7 @@
 // Their names are the dotted families a test enables (fault.Enable):
 //
 //	host.power-loss host.pause host.lose host.mass-restart host.slow
-//	process.kill process.terminate                            (process.terminate: not in dsttest.DefaultFaults())
+//	process.kill process.terminate process.pause
 //	host.crash (process.kill or host.power-loss, mixed per run: one schedule)
 //	link.cut (a share of them one way) link.cut-one-way
 //	link.reset link.udp-loss link.udp-dup link.heal-reset     (per call)
@@ -14,8 +14,11 @@
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
-//	clock.step clock.boot-step                                (not in dsttest.DefaultFaults())
+//	clock.step clock.boot-step
 //	points.latency                                            (fault points' latency alone)
+//
+// dsttest.DefaultFaults() enables most of them; its doc lists those it
+// leaves out.
 //
 // A device honours the per-call and property faults it asks about
 // (env.Happens, env.Has): simdisk the disk ones, simnet the link ones. A
@@ -257,17 +260,19 @@ var linkCutOneWay *fault.ScheduledFault = fault.Scheduled("link.cut-one-way", fa
 		return inj.For(l.Heal)
 	}, fault.Lasting(10*time.Millisecond, 3010*time.Millisecond).Uniform())
 
-// Per-call faults a network asks about.
-// a connection reset, per segment written
+// Per-call faults a network asks about (simnet: env.Happens).
+
+// LinkReset resets a connection, per segment written (an RST mid-stream).
 func LinkReset() *fault.CallFault { return linkReset }
 
-// a datagram lost
+// LinkUDPLoss loses a datagram.
 func LinkUDPLoss() *fault.CallFault { return linkUDPLoss }
 
-// a datagram delivered twice
+// LinkUDPDup delivers a datagram twice.
 func LinkUDPDup() *fault.CallFault { return linkUDPDup }
 
-// a connection across a partition reset at its heal
+// LinkHealReset resets, when a partition heals, a connection that was
+// across it.
 func LinkHealReset() *fault.CallFault { return linkHealReset }
 
 var (
@@ -278,16 +283,20 @@ var (
 )
 
 // Properties a network asks about, per link ("a>b") or once ("").
-// added latency
+
+// LinkSlow adds latency to a link.
 func LinkSlow() *fault.PropertyFault { return linkSlow }
 
-// segment loss
+// LinkLossy loses a share of a link's segments and datagrams: TCP
+// retransmits, so a loss delays the stream; a datagram is gone.
 func LinkLossy() *fault.PropertyFault { return linkLossy }
 
-// every datagram dropped, TCP flows
+// LinkUDPBlock drops every datagram on a link while TCP still flows (a
+// firewall rule).
 func LinkUDPBlock() *fault.PropertyFault { return linkUDPBlock }
 
-// the network's mean latency x20
+// LinkLatencySpike multiplies the network's mean latency by 20, for the
+// whole run.
 func LinkLatencySpike() *fault.PropertyFault { return linkLatencySpike }
 
 var (
@@ -355,30 +364,45 @@ var diskStall fault.Fault = &rhythm[fault.Device]{
 	stall: true,
 }
 
-// Per-call faults a disk asks about.
-// the runner restarts the host (Settings.SelfCrashRestart)
+// Per-call faults a disk asks about (simdisk: env.Happens).
+
+// DiskPowerLossInIO loses power inside a disk I/O call; the runner
+// restarts the host (Settings.SelfCrashRestart).
 func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 
-// the first lost write survives in part, per crash and file
+// DiskTorn makes the first write a crash loses survive in part (a torn
+// write), per crash and file.
 func DiskTorn() *fault.CallFault { return diskTorn }
 
-// a file written back out of order, per crash and file
+// DiskHoles writes a file's unsynced pages back out of order at a crash,
+// leaving holes, once per crash and file.
 func DiskHoles() *fault.CallFault { return diskHoles }
 
+// DiskErrorsFsync fails a file Sync with unsynced writes with EIO; those
+// writes never become durable, and the next Sync succeeds (Linux's
+// writeback-error semantics).
 func DiskErrorsFsync() *fault.CallFault { return diskErrorsFsync }
 
+// DiskErrorsWrite fails a write with EIO, writing nothing.
 func DiskErrorsWrite() *fault.CallFault { return diskErrorsWrite }
 
+// DiskErrorsRead fails a read with EIO, reading nothing.
 func DiskErrorsRead() *fault.CallFault { return diskErrorsRead }
 
-// create, mkdir, link, rename, remove, stat, readdir: EIO
+// DiskErrorsMeta fails a create, mkdir, link, rename, remove, stat or
+// readdir with EIO, doing nothing.
 func DiskErrorsMeta() *fault.CallFault { return diskErrorsMeta }
 
-// create, mkdir, link: ENOSPC with bytes free
+// DiskErrorsNoSpace fails a create, mkdir or link with ENOSPC while bytes
+// are free (a full inode table).
 func DiskErrorsNoSpace() *fault.CallFault { return diskErrorsNoSpace }
 
+// DiskErrorsDirFsync fails a directory Sync with pending changes with
+// EIO, making none of them durable (they stay pending).
 func DiskErrorsDirFsync() *fault.CallFault { return diskErrorsDirFsync }
 
+// DiskErrorsClose fails a Close with EIO; the file is closed anyway, as
+// close(2) releases the descriptor whatever it returns.
 func DiskErrorsClose() *fault.CallFault { return diskErrorsClose }
 
 var (
@@ -395,10 +419,12 @@ var (
 )
 
 // Properties a disk asks about, once per disk.
-// directory changes survive per name, not as one journal
+
+// DiskDirsUnordered makes a disk's directory changes survive a crash per
+// name, not as one journal.
 func DiskDirsUnordered() *fault.PropertyFault { return diskDirsUnordered }
 
-// fsync this many times slower
+// DiskSlow makes a disk's fsyncs 10 to 100 times slower.
 func DiskSlow() *fault.PropertyFault { return diskSlow }
 
 var (

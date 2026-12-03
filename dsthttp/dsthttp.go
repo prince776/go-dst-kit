@@ -2,7 +2,7 @@
 // http.Client calls stay unchanged; only how the server is started and
 // which transport the client uses come from here.
 //
-//	go dsthttp.Serve(w, ln, mux)                          // instead of http.Serve(ln, mux)
+//	w.Go(func() { dsthttp.Serve(w, ln, mux) })              // instead of go http.Serve(ln, mux)
 //	client := &http.Client{Transport: dsthttp.Transport(w)} // instead of http.DefaultClient
 //
 // In the real World these are http.Serve and http.DefaultTransport (with
@@ -62,6 +62,8 @@ import (
 )
 
 // Serve accepts connections on ln and serves each with h, until ln fails.
+// It blocks: start it with w.Go, not a go statement, so the simulation
+// runs it.
 func Serve(w *dst.World, ln net.Listener, h http.Handler) error {
 	if !dst.Simulated(w) {
 		return http.Serve(ln, h)
