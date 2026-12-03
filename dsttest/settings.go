@@ -127,8 +127,8 @@ func drawSettings(seed uint64, runLen time.Duration) Settings {
 // FaultState is one enabled fault's state in a run: on or off (the
 // swarm), and its settings.
 type FaultState struct {
-	Name     string
-	On       bool
+	Name    string
+	On      bool
 	Summary string // its Summary, when on
 }
 
