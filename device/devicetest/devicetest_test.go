@@ -58,10 +58,10 @@ func renameNoReplace(fsys dst.FS, oldpath, newpath string) error {
 }
 
 // wrongDisk is simdisk with renameNoReplace.
-type wrongDisk struct{ *simdisk.FS }
+type wrongDisk struct{ *simdisk.Disk }
 
 func (d wrongDisk) Rename(oldpath, newpath string) error {
-	return renameNoReplace(d.FS, oldpath, newpath)
+	return renameNoReplace(d.Disk, oldpath, newpath)
 }
 
 // wrongFS is a real filesystem with renameNoReplace; it forwards the
@@ -134,7 +134,7 @@ func TestSuiteCatches(t *testing.T) {
 	expect("os filesystem, rename won't replace", func(r *recorder) { devicetest.RealFS(r, wrongReal) }, []string{"fs/rename"})
 	expect("simdisk, rename won't replace", func(r *recorder) {
 		devicetest.FS(r, func(env sim.Env) device.Disk {
-			return wrongDisk{dsttest.DefaultDisk(env).(*simdisk.FS)}
+			return wrongDisk{dsttest.DefaultDisk(env).(*simdisk.Disk)}
 		})
 	}, []string{"fs/rename"})
 	osNet := realworld.New(realworld.Options{}).Net()

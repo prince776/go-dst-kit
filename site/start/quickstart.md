@@ -33,7 +33,7 @@ checks that every acknowledged note is there.
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
   what was synced, maybe tearing the last write or leaving a hole
-  (`faults.Disk()`).
+  (`faults.PowerLossEffects()`).
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 

@@ -142,7 +142,7 @@ checks that every acknowledged note is there.
 
 ```go
 func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // lives in the test, so it survives the host's crashes
 
@@ -182,7 +182,7 @@ func TestStore(t *testing.T) {
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
   what was synced, maybe tearing the last write or leaving a hole
-  (`faults.Disk()`).
+  (`faults.PowerLossEffects()`).
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 
@@ -418,7 +418,7 @@ A test enables faults by name; `disk.errors` enables every
 ```go
 	opts := dsttest.Options{
 		Seeds:  500,
-		Faults: fault.Enable("host.crash", "link.cut", "service.outage").Enable(faults.Disk()...),
+		Faults: fault.Enable("host.crash", "link.cut", "service.outage").Enable(faults.PowerLossEffects()...),
 	}
 ```
 Each run has two phases of simulated time:
@@ -1025,7 +1025,7 @@ only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.Disk()` (torn
+It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (torn
 writes, holes, power loss inside I/O, directory changes out of order).
 Power loss never hits the test's own host, so the workload's record
 survives.
@@ -1394,7 +1394,7 @@ refuses. The test enables `service.outage` and `fault.Points`:
 
 ```go
 var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset", "host.power-loss",
-	"service.outage", fault.Points).Enable(faults.Disk()...)}
+	"service.outage", fault.Points).Enable(faults.PowerLossEffects()...)}
 ```
 and checks the index:
 
@@ -1588,7 +1588,7 @@ Leave `Seeds` unset:
 ```go
 // Seeds is left at its default: 100, and 10 with -short.
 var opts = dsttest.Options{Faults: fault.Enable("link.cut", "link.reset", "host.power-loss",
-	"service.outage", fault.Points).Enable(faults.Disk()...)}
+	"service.outage", fault.Points).Enable(faults.PowerLossEffects()...)}
 ```
 The default is 100 seeds, or 10 under `go test -short`:
 
@@ -1693,7 +1693,7 @@ when a seed fails.
 
 A fault breaks something the program depends on, at a moment and rate
 the seed picks. Enable faults by name in `Options.Faults`.
-`dsttest.DefaultFaults()` is a broad start, and `faults.Disk()`,
+`dsttest.DefaultFaults()` is a broad start, and `faults.PowerLossEffects()`,
 `faults.Network()` and `faults.Gray()` enable a group. Each fault is
 still off in some seeds and at a random rate in others, so a sweep
 covers quiet runs and stormy ones ([Faults and the swarm](internals/faults.md)).
@@ -1715,7 +1715,7 @@ covers quiet runs and stormy ones ([Faults and the swarm](internals/faults.md)).
 
 | Fault | What happens | What it catches |
 |---|---|---|
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.Disk()`) | a power loss tears the last write, leaves zero-filled holes, lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, leaves zero-filled holes, lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
 | `disk.errors.*` (`read`, `write`, `fsync`, `dir-fsync`, `meta`, `close`, `no-space`) | an I/O call fails with EIO or ENOSPC | untested error paths; retrying an fsync whose data is gone |
 | `disk.full` | the disk accepts nothing more until faults stop | full-disk handling and recovery |
 | `disk.slow`, `disk.stall` | fsyncs slow down; the disk stops answering for a spell | timeouts and health checks around storage |
@@ -2634,7 +2634,7 @@ deleting its source, add a `dst.Buggify` or fault point.
 
 `Options.Faults` defaults to none: find concurrency bugs first, with
 exact checks. Then add power loss and disk crash behaviour
-(`fault.Enable("host.power-loss").Enable(faults.Disk()...)`), then the
+(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`), then the
 rest, relaxing checks only where the contract does.
 `dsttest.DefaultFaults()` is a broad mix a typical system should
 survive; [the fault model](reference/fault-model.md) lists what it leaves
@@ -2814,7 +2814,7 @@ Most faults need nothing from you:
 | Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: recover on restart |
 | Your process dies, the host stays up | `process.kill`: the disk keeps unsynced writes | nothing |
 | A graceful stop (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if needed |
-| Your disk loses or tears unsynced writes | `faults.Disk()` | nothing |
+| Your disk loses or tears unsynced writes | `faults.PowerLossEffects()` | nothing |
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: handle the errors |
 | The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()` | nothing |
 | Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |
@@ -4022,7 +4022,7 @@ timeouts must outlast them.
 | Enable | When |
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
-| `host.power-loss`, `faults.Disk()` | anything that persists |
+| `host.power-loss`, `faults.PowerLossEffects()` | anything that persists |
 | `disk.errors`, `disk.full` | persistence that must survive a full or failing disk |
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
@@ -4446,7 +4446,7 @@ classified by `IsDeadlock` and `Signature`.
 `Property` [declare a fault](guides/custom-faults.md); `Together`, `Then`
 and `Either` compose them; choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick targets. `faults` holds [the built-in
-faults](reference/fault-model.md) and the families `faults.Disk()`,
+faults](reference/fault-model.md) and the families `faults.PowerLossEffects()`,
 `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
@@ -5628,7 +5628,7 @@ kit's own helpers are `dst` functions.
 |---|---|
 | `dsttest.Machine`, `MachineOption` | `dsttest.Host`, `HostOption` |
 | `Harness.Machine(name, start, ...)`, `Harness.Machines()` | `Harness.Host(name, start, ...)`, `Harness.Hosts()` |
-| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.Disk()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
+| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.PowerLossEffects()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
 | `dsttest.AllFaults` | `dsttest.DefaultFaults()`, a new Mix each call |
 | `dsttest.Swarm`, `Harness.Swarm()`, `Result.Swarm` | `Settings` (`Harness.Settings()`, `Result.Settings`) for the scheduler, clocks and constant device behaviour; each fault's own draws in `Result.Faults` and `Harness.FaultSettings(name)` |
 | `dsttest.Sweep(opts, setup)` | `dsttest.Sweep(t, opts, setup)`: seeds run in worker processes, which rerun the test |
@@ -5660,6 +5660,11 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
+| `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
+| `faults.Disk()` | `faults.PowerLossEffects()` |
+| `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
+| a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
@@ -6394,7 +6399,7 @@ func As[T any](v any) (T, bool)
       - [as-unwraps] As finds a T in v itself first, else along v's Unwrap chain
         through each kind of Unwrap, and stops at the first (the outermost) T,
         as errors.As does: a wrapper that implements an optional interface (a
-        Crasher, a Staller, a Locker) is responsible for delegating inward.
+        Crasher, a Staller, a FileLocker) is responsible for delegating inward.
         The dst helpers using an optional interface, and the runner's calls to a
         component's, find it this way.
 
@@ -6525,13 +6530,14 @@ func Link(fsys FS, oldname, newname string) error
         the crash model).
 
 func LockFile(fsys FS, name string) (unlock func() error, err error)
-    LockFile takes an exclusive advisory lock on name in fsys, creating the file
-    if it doesn't exist, without waiting: if anyone holds it, LockFile returns
-    ErrLocked. It is flock(2) with LOCK_EX|LOCK_NB, the lock file databases keep
-    in their directory (LevelDB's LOCK, rosedb's FLOCK): a second LockFile of
-    the same file fails even from the same process, and the lock lasts until
-    unlock is called or the process dies (a crash or a kill releases it; the
-    file stays). A filesystem that isn't a Locker returns errors.ErrUnsupported.
+    LockFile takes an exclusive advisory lock on name in fsys, creating
+    the file if it doesn't exist, without waiting: if anyone holds it,
+    LockFile returns ErrLocked. It is flock(2) with LOCK_EX|LOCK_NB, the lock
+    file databases keep in their directory (LevelDB's LOCK, rosedb's FLOCK):
+    a second LockFile of the same file fails even from the same process,
+    and the lock lasts until unlock is called or the process dies (a crash or
+    a kill releases it; the file stays). A filesystem that isn't a FileLocker
+    returns errors.ErrUnsupported.
 
     Verified:
       - [lock-exclusive] While a lock is held, LockFile of the same file fails
@@ -6996,6 +7002,12 @@ func CreateTemp(fsys FS, dir, pattern string) (File, error)
 func Open(fsys FS, name string) (File, error)
     Open is os.Open on fsys.
 
+type FileLocker interface {
+	LockFile(name string) (unlock func() error, err error)
+}
+    FileLocker is a filesystem with advisory file locks. The real World's (on
+    unix) and the simulated disk are FileLockers.
+
 type Int32 struct {
 	// Has unexported fields.
 }
@@ -7055,12 +7067,6 @@ type Linker interface {
 }
     Linker is a filesystem with hard links. The real World's and the simulated
     disk are Linkers.
-
-type Locker interface {
-	LockFile(name string) (unlock func() error, err error)
-}
-    Locker is a filesystem with advisory file locks. The real World's (on unix)
-    and the simulated disk are Lockers.
 
 type MathRand interface {
 	Int() int
@@ -7488,9 +7494,9 @@ func (x *Uintptr) Swap(new uintptr) (old uintptr)
 
 type Unwrapper interface{ Unwrap() any }
     Unwrapper is a wrapper (a filesystem that encrypts or counts, a device
-    that adds metrics) that gives what it wraps, so As, the dst helpers and the
-    runner find capabilities the wrapper doesn't have itself (Locker, Linker,
-    a disk's Staller, ...).
+    that adds metrics) that gives what it wraps, so As, the dst helpers and
+    the runner find capabilities the wrapper doesn't have itself (FileLocker,
+    Linker, a disk's Staller, ...).
 
 type Value struct {
 	// Has unexported fields.
@@ -8154,6 +8160,9 @@ Verified:
     its own target, "b/side"); no process runs inside one of its Down or Paused
     entries; each entry a fault began names it and its event (Result.FaultLog's
     N), and one the test began names none.
+  - [latency-through-wrappers] The run's Settings carry its network's latency
+    (device.LatencyReporter) found through dst.As, so a test's network that
+    wraps another and Unwraps keeps it.
   - [rate-is-the-runs] Harness.FaultSettings(name).Rate is the rate a device's
     Happens fires at in the run (a per-call fault's, set by the Mix or drawn),
     and a property's share; 0 for a fault off this run or scheduled.
@@ -10775,10 +10784,6 @@ func ClockStep() *fault.ScheduledFault
     but not one made through an interface: give an app-level clock an adapter
     whose monotonic half comes from w.Since (docs/fault-model.md).
 
-func Disk() []string
-    Disk is what a power loss does to a disk: torn writes, power lost inside an
-    I/O call, pages and directory changes written back out of order.
-
 func DiskCorrupt() fault.Fault
     DiskCorrupt corrupts a file at rest, silently (a flipped bit, a misdirected
     write), telling the test (Harness.OnCorrupt): every 1/4 to 1x of the fault
@@ -10929,6 +10934,11 @@ func Network() []string
 func PointsLatency() *fault.CallFault
     PointsLatency slows fault points without ever failing them, for points the
     test doesn't enable: so crashes land between a request's steps.
+
+func PowerLossEffects() []string
+    PowerLossEffects is what a power loss does to a disk: torn writes, power
+    lost inside an I/O call, pages and directory changes written back out of
+    order.
 
 func ProcessKill() *fault.ScheduledFault
     ProcessKill kills a process (kill -9, a panic, the OOM killer): the host
@@ -11275,6 +11285,19 @@ type Filler interface{ Fill() bool }
     Filler can fill up: from Fill on it holds no more than it does now, until
     StopFaults. Fill reports whether it did anything: false if the disk was full
     already (disk.full then skips: no injection).
+
+type FullReporter interface{ Full() bool }
+    FullReporter says whether a Filler is full now: disk.full skips a disk
+    that is (so a fill isn't counted twice). A Filler without it is always a
+    candidate.
+
+type LatencyReporter interface {
+	Latency() (min, mean time.Duration)
+}
+    LatencyReporter is a network that reports its per-seed latency, the
+    minimum and the mean (a latency spike's included), for the run's Settings
+    (MinLatency, MeanLatency) and the checks that model it. The runner finds it
+    through dst.As, so a wrapper that Unwraps keeps it.
 
 type LinkInfo struct {
 	Extra      time.Duration // added latency: a slow link (stays slow in recovery)
@@ -11676,128 +11699,128 @@ TYPES
 type Corruption = device.Corruption
     Corruption is what Corrupt did (device.Corruption).
 
-type FS struct {
+type Disk struct {
 	// Has unexported fields.
 }
-    FS is one host's disk.
+    Disk is one host's disk.
 
-func New(env sim.Env, opts Options) *FS
+func New(env sim.Env, opts Options) *Disk
     New returns an empty disk, holding the directory Options.Dir of its host's
     tree ("" for the root disk). Its root directory exists and is durable.
     Its streams are env's: Rand("") for its own draws, "holes", "dirs" and
     "corrupt" for those that must not move them (injected errors are decided by
     each fault's own stream: env.Happens).
 
-func (f *FS) Chmod(name string, mode fs.FileMode) error
+func (f *Disk) Chmod(name string, mode fs.FileMode) error
     Chmod is os.Chmod (dst.Chmoder): the permission bits and the setuid, setgid
     and sticky bits. Modes and times aren't crash-modelled: a change is durable
     at once.
 
-func (f *FS) Chtimes(name string, atime, mtime time.Time) error
+func (f *Disk) Chtimes(name string, atime, mtime time.Time) error
     Chtimes is os.Chtimes (dst.Chtimeser): a zero time leaves the modification
     time as it was; access times aren't kept.
 
-func (f *FS) Corrupt() (c Corruption, ok bool)
+func (f *Disk) Corrupt() (c Corruption, ok bool)
     Corrupt corrupts one regular file holding data, chosen from the disk's
     corrupt stream: a byte flips, or one page takes another page's content
     (a misdirected write), in reads and across crashes alike ([corrupt]).
     ok is false if no file has two bytes of data.
 
-func (f *FS) Crash()
+func (f *Disk) Crash()
     Crash is a power loss: it empties the page cache, keeping a seeded, legal
     subset of the pending operations; every handle is stale, every lock free,
     and what wasn't durable may be lost.
 
-func (f *FS) CreateTemp(dir, pattern string) (dst.File, error)
+func (f *Disk) CreateTemp(dir, pattern string) (dst.File, error)
     CreateTemp is os.CreateTemp (dst.TempMaker).
 
-func (f *FS) Dir() string
+func (f *Disk) Dir() string
     Dir is the directory the disk is mounted at ("" for a root disk).
 
-func (f *FS) Fill() bool
+func (f *Disk) Fill() bool
     Fill makes the disk full from now on: it holds no more bytes than it does
     now, until StopFaults (see the package doc). It reports false, changing
     nothing, if the disk is full already.
 
-func (f *FS) FreeSpace() (uint64, bool)
+func (f *Disk) FreeSpace() (uint64, bool)
     FreeSpace is what the disk still takes: on a full disk (disk.full) nothing
     more than it holds, else a terabyte less what it holds.
 
-func (f *FS) Full() bool
+func (f *Disk) Full() bool
     Full reports whether the disk is full (Fill, until StopFaults).
 
-func (f *FS) Link(oldname, newname string) error
+func (f *Disk) Link(oldname, newname string) error
     Link is os.Link: newname becomes a second name for oldname's file (a hard
     link). Like a create, the new name is a directory change: durable once
     its directory is synced. The file's data is the same through either name,
     and lasts while any name does.
 
-func (f *FS) LockFile(name string) (func() error, error)
+func (f *Disk) LockFile(name string) (func() error, error)
     LockFile is dst.LockFile on the simulated disk: an exclusive lock per file
     (inode), held until unlock, a power loss, or its process's death.
 
-func (f *FS) Mkdir(name string, perm fs.FileMode) error
+func (f *Disk) Mkdir(name string, perm fs.FileMode) error
     Mkdir is os.Mkdir.
 
-func (f *FS) MkdirAll(name string, perm fs.FileMode) error
+func (f *Disk) MkdirAll(name string, perm fs.FileMode) error
     MkdirAll is os.MkdirAll.
 
-func (f *FS) MkdirTemp(dir, pattern string) (string, error)
+func (f *Disk) MkdirTemp(dir, pattern string) (string, error)
     MkdirTemp is os.MkdirTemp (dst.TempMaker).
 
-func (f *FS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
+func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error)
     OpenFile is os.OpenFile.
 
-func (f *FS) OpenFiles() []string
+func (f *Disk) OpenFiles() []string
     OpenFiles lists the names of the files and directories open on the disk
     (once per handle, sorted): every handle opened and not yet closed since the
     last crash or kill, which ends the process holding them ([open-files]).
 
-func (f *FS) PrepareMount(dir string)
+func (f *Disk) PrepareMount(dir string)
     PrepareMount creates dir and its parents, durably (device.Mounter).
 
-func (f *FS) ProcessGone(p string)
+func (f *Disk) ProcessGone(p string)
     ProcessGone releases what process p held, as the kernel does when a process
     dies (a kill: the host stays up): its handles are stale, its locks free.
     The page cache survives: everything written stays visible and stays pending,
     unsynced writes included, so a later power loss (Crash) may still lose it.
 
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error)
+func (f *Disk) ReadDir(name string) ([]fs.DirEntry, error)
     ReadDir is os.ReadDir: entries sorted by name.
 
-func (f *FS) Remove(name string) error
+func (f *Disk) Remove(name string) error
     Remove is os.Remove.
 
-func (f *FS) RemoveAll(name string) error
+func (f *Disk) RemoveAll(name string) error
     RemoveAll is os.RemoveAll.
 
-func (f *FS) Rename(oldpath, newpath string) error
+func (f *Disk) Rename(oldpath, newpath string) error
     Rename is os.Rename: atomic, replacing a file at newpath, and refusing a
     directory there (EEXIST), as os.Rename does on every platform.
 
-func (f *FS) Stall(d time.Duration) bool
+func (f *Disk) Stall(d time.Duration) bool
     Stall makes the disk stop answering for d from now (or until a later stall's
     end): every operation that reaches it blocks until then. A power loss ends
     it. It reports false, changing nothing, if the disk is stalled until now+d
     or later already.
 
-func (f *FS) Stat(name string) (fs.FileInfo, error)
+func (f *Disk) Stat(name string) (fs.FileInfo, error)
     Stat is os.Stat.
 
-func (f *FS) StopFaults()
+func (f *Disk) StopFaults()
     StopFaults lifts a full disk's cap and ends a stall at once
     ([stop-faults-ends-stall]; the runner's recovery phase; the runner itself
     stops the per-call faults, power loss inside I/O calls and injected errors,
     as the fault phase ends). Crashes the runner still causes keep their usual
     effect.
 
-func (f *FS) Timeline() []device.Period
+func (f *Disk) Timeline() []device.Period
     Timeline is when the disk misbehaved, for the runner's timeline:
     each stall ("stalled", overlapping stalls merged, Open while it lasts),
     each time it was full ("full": Fill to StopFaults), and, for a slow disk
     (faults.DiskSlow()), the whole run ("slow").
 
-func (f *FS) Truncate(name string, size int64) error
+func (f *Disk) Truncate(name string, size int64) error
     Truncate is os.Truncate (dst.Truncater): a truncate of the file's data,
     durable like one made through an open file.
 

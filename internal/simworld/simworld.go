@@ -559,7 +559,7 @@ func (s *Sim) RunOn(m *Machine, main func(w *dst.World)) Result {
 func Run(opts Options, main func(w *dst.World)) Result { return New(opts).Run(main) }
 
 var (
-	_ device.Disk    = (*simdisk.FS)(nil)
+	_ device.Disk    = (*simdisk.Disk)(nil)
 	_ device.Network = (*simnet.Network)(nil)
 )
 
@@ -571,7 +571,7 @@ func (s *Sim) SimNet() *simnet.Network {
 
 // SimDisk is the machine's i'th disk as a simdisk (nil if it is another
 // device).
-func (m *Machine) SimDisk(i int) *simdisk.FS {
-	d, _ := m.Disks[i].(*simdisk.FS)
+func (m *Machine) SimDisk(i int) *simdisk.Disk {
+	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
 }

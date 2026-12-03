@@ -56,7 +56,7 @@ func newMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) 
 	return m
 }
 
-func (f *FS) mountDir() string { return path.Clean(f.opts.Dir) }
+func (f *Disk) mountDir() string { return path.Clean(f.opts.Dir) }
 
 // checkMountDir panics unless dir names a directory inside the host's
 // tree as its processes name files: relative, not the tree itself, not
@@ -71,11 +71,11 @@ func checkMountDir(dir string) {
 }
 
 // PrepareMount creates dir and its parents, durably (device.Mounter).
-func (f *FS) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
+func (f *Disk) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
 
 // enter is an operation reaching d that the mux answers itself.
 func (m *mux) enter(d device.Disk) {
-	if f, ok := d.(*FS); ok {
+	if f, ok := d.(*Disk); ok {
 		f.enter()
 		return
 	}
@@ -83,7 +83,7 @@ func (m *mux) enter(d device.Disk) {
 }
 
 // Dir is the directory the disk is mounted at ("" for a root disk).
-func (f *FS) Dir() string {
+func (f *Disk) Dir() string {
 	if f.opts.Dir == "" {
 		return ""
 	}
@@ -92,7 +92,7 @@ func (f *FS) Dir() string {
 
 // mkdirDurable creates dir and its parents in the live and durable trees
 // at once, outside the crash model (a mount point made before the run).
-func (f *FS) mkdirDurable(dir string) {
+func (f *Disk) mkdirDurable(dir string) {
 	ino := f.root
 	for _, part := range strings.Split(dir, "/") {
 		next, ok := ino.liveDents[part]

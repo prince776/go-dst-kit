@@ -131,7 +131,7 @@ func TestDiskStallsReported(t *testing.T) {
 }
 
 // stalls is the disk's "stalled" periods' spans.
-func stalls(f *simdisk.FS) []sim.Span {
+func stalls(f *simdisk.Disk) []sim.Span {
 	var out []sim.Span
 	for _, sp := range f.Timeline() {
 		if sp.What == "stalled" {

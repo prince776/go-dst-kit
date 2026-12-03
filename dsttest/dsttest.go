@@ -421,6 +421,9 @@
 //     process runs inside one of its Down or Paused entries; each
 //     entry a fault began names it and its event (Result.FaultLog's N),
 //     and one the test began names none.
+//   - [latency-through-wrappers] The run's Settings carry its network's
+//     latency (device.LatencyReporter) found through dst.As, so a test's
+//     network that wraps another and Unwraps keeps it.
 //   - [rate-is-the-runs] Harness.FaultSettings(name).Rate is the rate a
 //     device's Happens fires at in the run (a per-call fault's, set by
 //     the Mix or drawn), and a property's share; 0 for a fault off this

@@ -100,7 +100,7 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 
 var opts = dsttest.Options{
 	Seeds:         300,
-	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...),
+	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...),
 	FaultPhase:    5 * time.Second,
 	RecoveryPhase: time.Second,
 }

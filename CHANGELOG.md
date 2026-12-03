@@ -50,7 +50,7 @@ kit's own helpers are `dst` functions.
 |---|---|
 | `dsttest.Machine`, `MachineOption` | `dsttest.Host`, `HostOption` |
 | `Harness.Machine(name, start, ...)`, `Harness.Machines()` | `Harness.Host(name, start, ...)`, `Harness.Hosts()` |
-| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.Disk()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
+| `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.PowerLossEffects()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
 | `dsttest.AllFaults` | `dsttest.DefaultFaults()`, a new Mix each call |
 | `dsttest.Swarm`, `Harness.Swarm()`, `Result.Swarm` | `Settings` (`Harness.Settings()`, `Result.Settings`) for the scheduler, clocks and constant device behaviour; each fault's own draws in `Result.Faults` and `Harness.FaultSettings(name)` |
 | `dsttest.Sweep(opts, setup)` | `dsttest.Sweep(t, opts, setup)`: seeds run in worker processes, which rerun the test |
@@ -82,6 +82,11 @@ are mechanical; sed them in a fork.
 | Was | Now |
 |---|---|
 | `dsttest.Result` fields `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`, `FirstPairs`, `FirstStates`, `FirstProgress`, `Via`; type `dsttest.ProgressLevel` | unexported: exploration's and the determinism check's own |
+| `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
+| `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
+| `faults.Disk()` | `faults.PowerLossEffects()` |
+| `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
+| a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |

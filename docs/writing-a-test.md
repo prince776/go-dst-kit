@@ -384,7 +384,7 @@ Model the service's documented failure modes, not only its happy path:
 | Your process dies (SIGKILL, a panic, OOM), the host stays up | `process.kill`: the disk keeps unsynced writes | nothing: the code must recover on restart |
 | It's stopped gracefully (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if it needs one |
 | Most of your hosts restart at once (a power event, a fast rolling deploy) | `host.mass-restart` (not in `DefaultFaults()`) | nothing: the code must recover when few or none of its peers kept their state |
-| Your disk loses or tears unsynced writes | `faults.Disk()...` | nothing |
+| Your disk loses or tears unsynced writes | `faults.PowerLossEffects()...` | nothing |
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`): ENOSPC and EIO, a failed fsync losing the data | nothing: the code must handle the errors |
 | The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()...` | nothing |
 | Your process or host stalls (GC pause, VM freeze) | `process.pause`, `host.pause` | nothing |

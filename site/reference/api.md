@@ -143,7 +143,7 @@ classified by `IsDeadlock` and `Signature`.
 `Property` [declare a fault](/guides/custom-faults); `Together`, `Then`
 and `Either` compose them; choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick targets. `faults` holds [the built-in
-faults](/reference/fault-model) and the families `faults.Disk()`,
+faults](/reference/fault-model) and the families `faults.PowerLossEffects()`,
 `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components

@@ -74,9 +74,9 @@ type Env interface {
 	// component's own, a test's check) counts as its main process, named
 	// as the host ("db1"); for the fabric, such a goroutine is "".
 	Caller() string
-	// Now is true time since the run's start, for a component's reports
+	// Elapsed is true time since the run's start, for a component's reports
 	// (TimelineReporter's Periods) only: it waits with World.
-	Now() time.Duration
+	Elapsed() time.Duration
 	// After runs fn d from now by the component's World's clock, within
 	// the simulation's step, in no goroutine: fn must not block, only
 	// change the component's state and wake its waiters (Cond.Broadcast).

@@ -420,7 +420,7 @@ func TestSlowIsNotStuck(t *testing.T) {
 // Fails if: the runner crashes a NeverCrash machine, or stops crashing the
 // others.
 func TestNeverCrash(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 50, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 50, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		boots := map[string]int{}
 		for _, n := range []string{"safe", "a", "b"} {
 			var opts []dsttest.HostOption
@@ -2036,7 +2036,7 @@ func TestCorruptClass(t *testing.T) {
 		})
 	}
 	// Both sweeps first, then the checks (see dsttest's "Worker processes").
-	with, without := sweep(fault.Enable("disk.corrupt")), sweep(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...))
+	with, without := sweep(fault.Enable("disk.corrupt")), sweep(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.PowerLossEffects()...))
 	kindsOf := func(rep dsttest.Report) map[string]int {
 		if len(rep.Failed) > 0 {
 			t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
@@ -2104,7 +2104,7 @@ func TestCorruptStrikesDownHosts(t *testing.T) {
 // test's World's stream, where they have one of their own), in any of 10
 // seeds; against vacuity, 3 or more of them must have such a loss.
 func TestIOPowerLossRestarts(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.Disk()...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.PowerLossEffects()...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		boots := 0
 		h.Host("a", func(w *dst.World) {
 			boots++

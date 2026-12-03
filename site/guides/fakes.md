@@ -14,7 +14,7 @@ Most faults need nothing from you:
 | Your host loses power | `host.power-loss` (or `host.crash`: kills and power loss on one schedule) | nothing: recover on restart |
 | Your process dies, the host stays up | `process.kill`: the disk keeps unsynced writes | nothing |
 | A graceful stop (a deploy) | `process.terminate`: SIGTERM, then a grace period | a SIGTERM handler, if needed |
-| Your disk loses or tears unsynced writes | `faults.Disk()` | nothing |
+| Your disk loses or tears unsynced writes | `faults.PowerLossEffects()` | nothing |
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: handle the errors |
 | The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()` | nothing |
 | Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |

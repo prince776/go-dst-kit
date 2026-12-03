@@ -749,7 +749,7 @@ func (d *dial) send() {
 	d.lost = false
 	d.gen++
 	gen := d.gen
-	n.at(n.env.Now()+n.latency(), func() {
+	n.at(n.env.Elapsed()+n.latency(), func() {
 		if d.done {
 			return
 		}
@@ -759,7 +759,7 @@ func (d *dial) send() {
 		}
 		dst := n.hosts[d.to.host]
 		reply := func(fn func()) {
-			n.at(n.env.Now()+n.latency(), func() {
+			n.at(n.env.Elapsed()+n.latency(), func() {
 				if d.done {
 					return
 				}
@@ -801,7 +801,7 @@ func (d *dial) retransmit(gen int) {
 	n := d.h.n
 	rto := time.Second << d.tries
 	d.tries++
-	n.at(n.env.Now()+rto, func() {
+	n.at(n.env.Elapsed()+rto, func() {
 		if d.done || d.gen != gen {
 			return
 		}
@@ -925,7 +925,7 @@ func (p *pipe) push(seg segment) {
 			p.rto = 0
 		}
 	}
-	seg.due = max(n.env.Now()+d, p.lastDue)
+	seg.due = max(n.env.Elapsed()+d, p.lastDue)
 	p.lastDue = seg.due
 	p.segs = append(p.segs, seg)
 	p.pump()
@@ -944,7 +944,7 @@ func (p *pipe) pump() {
 
 func (p *pipe) deliver() {
 	n := p.n
-	for len(p.segs) > 0 && p.segs[0].due <= n.env.Now() {
+	for len(p.segs) > 0 && p.segs[0].due <= n.env.Elapsed() {
 		if n.cut(p.from.h.name, p.to.h.name) {
 			return // stalled; Heal pumps again
 		}
@@ -1123,7 +1123,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 // connection was reset.
 func (e *endpoint) windowWait(rto, probe *time.Duration) bool {
 	n := e.n
-	now := n.env.Now()
+	now := n.env.Elapsed()
 	switch {
 	case *probe == 0:
 		*rto = 200 * time.Millisecond
@@ -1203,13 +1203,14 @@ var (
 	_ device.Network          = (*Network)(nil)
 	_ device.LinkReporter     = (*Network)(nil)
 	_ device.TimelineReporter = (*Network)(nil)
+	_ device.LatencyReporter  = (*Network)(nil)
 )
 
 // StopFaults turns off random connection resets (the runner's recovery
 // phase).
 func (n *Network) StopFaults() {
 	if !n.calm {
-		n.calmAt = n.env.Now()
+		n.calmAt = n.env.Elapsed()
 	}
 	n.calm = true // lossy links stop losing, UDP blocks lift; slow links stay slow (a property, not a fault)
 }

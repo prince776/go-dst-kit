@@ -40,7 +40,7 @@ func DefaultFaults() fault.Mix {
 	return fault.Enable(
 		"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",
 		"disk.full", "disk.errors").
-		Enable(faults.Disk()...).Enable(faults.Network()...).Enable(faults.Gray()...)
+		Enable(faults.PowerLossEffects()...).Enable(faults.Network()...).Enable(faults.Gray()...)
 }
 
 // Settings are a run's settings that aren't faults: the scheduler, the
@@ -127,8 +127,8 @@ func drawSettings(seed uint64, runLen time.Duration) Settings {
 // FaultState is one enabled fault's state in a run: on or off (the
 // swarm), and its settings.
 type FaultState struct {
-	Name     string
-	On       bool
+	Name    string
+	On      bool
 	Summary string // its Summary, when on
 }
 

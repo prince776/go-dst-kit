@@ -73,7 +73,7 @@ deleting its source, add a `dst.Buggify` or fault point.
 
 `Options.Faults` defaults to none: find concurrency bugs first, with
 exact checks. Then add power loss and disk crash behaviour
-(`fault.Enable("host.power-loss").Enable(faults.Disk()...)`), then the
+(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`), then the
 rest, relaxing checks only where the contract does.
 `dsttest.DefaultFaults()` is a broad mix a typical system should
 survive; [the fault model](/reference/fault-model) lists what it leaves
