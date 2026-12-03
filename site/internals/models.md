@@ -45,23 +45,111 @@ The negative case: a connection whose Write is two half Writes must be
 caught within 50 schedules.
 
 **Contract suites, run against both.** `device/devicetest` holds 22
-file-system checks and 7 network checks, each run against the simulated
+file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
 the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
-writing at once), and `fs/rename`'s directory cases (onto an empty
-directory, onto itself, a file onto a directory, a missing name onto a
-directory, a directory onto a file). The suites are public, so a device
+writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
+`fs/rename`'s directory cases (onto an empty directory, onto itself, a
+file onto a directory, a missing name onto a directory, a directory
+onto a file). Five more network checks (`lifecycle/...`: partitions,
+power loss, kills) hold the simulated network to what the runner's
+faults promise; a real network can't be partitioned on demand, so they
+run against the simulation alone. The suites are public, so a device
 of your own runs them too ([Your own devices](/guides/custom-devices)).
 
 What layer 1 can't see: durability. It has no crash, so what survives
 one is the next layers'.
 
+## Layer 2: random sequences, three ways
+
+Layer 1 checks the models on operations a test chose. Layer 2 draws them
+at random and compares three parties: the operating system, the
+reference model, and the simulation.
+
+**The disk.** `internal/fsmodel` now covers the whole file-system
+surface: directory handles, names of the wrong kind (a file where a
+directory belongs, names under a file), `MkdirAll`, `RemoveAll`,
+`Truncate`, `Chmod`, `Fdatasync`, `Preallocate`, `MmapRead`,
+`LockFile` and `O_SYNC`. It takes the platform as a parameter, since
+Linux and macOS differ in a few error kinds
+([the differences](/reference/fault-spec#where-linux-and-macos-differ)).
+
+- **The OS is the model** ([model-is-the-os]): `TestModelIsTheOS` on a
+  real directory, run in CI on Linux and macOS.
+- **The disk is the model** ([behaves-like-os]): `TestDiskIsTheModel`
+  runs 300 random sequences of 80 operations, one at a time, on the
+  simulated disk with Linux's answers, and requires every result and the
+  final tree to be the model's. Every kind of operation must succeed at
+  least 20 times.
+- `FuzzModelIsTheOS` and `FuzzDiskIsTheModel` let `go test -fuzz` choose
+  the operations.
+- **A surface guard** ([model-covers-the-surface]):
+  `TestModelCoversTheSurface` reads `dst.FS`, `dst.File` and every
+  function of package `dst` that takes one, and fails if any isn't
+  exercised by the model or listed with the reason it isn't. A new
+  method fails it until someone decides.
+
+**The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs
+random scripts of 60 socket operations (`Write`, `Read`, `CloseWrite`,
+`CloseRead` and `Close` at a TCP connection's two ends; datagrams
+between two UDP sockets, into buffers that may be too small), each
+operation with the result a network must give: on the OS's loopback (15
+scripts) and on the simulated network (300). The scripts keep to what
+doesn't depend on timing or platform, which leaves out a `Write` to a
+peer that closed or shut its reading, a `Close` with unread input, a
+`Read` after `CloseRead` once the peer wrote, and shutdown after the
+peer closed. `TestNetSurfaceAccountedFor` ([net-surface-accounted])
+does for `*net.TCPConn`, `*net.TCPListener` and `*net.UDPConn` what the
+disk's guard does: every method is on the simulated type with what
+checks it named, or listed as missing with why.
+
+**Half-close.** Simulated connections now have `CloseWrite` and
+`CloseRead` ([half-close]): after `CloseWrite` the peer reads everything
+written, then EOF, and can still write back; after `CloseRead`, Reads
+return EOF and what arrives is dropped. `dst.CloseWrite(c)` and
+`dst.CloseRead(c)` call them on any connection that has them, since a
+simulated connection is no `*net.TCPConn`.
+
+## Layer 3: faults within bounds
+
+Layers 1 and 2 have no faults. Layer 3 checks what a fault may do
+against a [specification per fault](/reference/fault-spec): the real
+event it stands for, what it may do, what it must never do, and which
+test holds it there.
+
+- **Crashes** ([crash-within-bounds]): `TestCrashWithinBounds` keeps a
+  durability reference that knows only what a program can know of its
+  own operations: per name, the bytes any write put at each offset, what
+  the last successful fsync covered and what touched it since, and
+  whether a directory fsync came after the name's last create or remove.
+  It shares no code or vocabulary with the disk. Over 300 seeds per mode,
+  with torn writes, holes, unordered directory changes and power loss
+  inside I/O all on, after each of three crashes per run: durable names
+  are there and never-made or durably removed ones aren't; no file holds
+  a byte no write put at that offset; and fsynced, untouched bytes are
+  unchanged. Breaking the disk's file fsync, its directory fsync, a
+  hole's page or a torn write's range each fails it.
+- **Network faults** ([net-faults-within-bounds]):
+  `TestNetFaultsWithinBounds` reruns layer 1's histories with every link
+  slow and lossy and datagrams lost at 0.3 (100 schedules). The
+  connection must still be a byte stream (a lost segment only delays),
+  and a datagram is received at most once, and whole. With
+  `link.udp-dup` on instead, some schedule must receive one twice:
+  duplication comes from its own fault, and only from it.
+
+The older `TestCrashIsLegal` ([crash-is-legal]) checks the exact set of
+states a crash may leave, but its reference was written beside the disk,
+so it checks that the disk does what its author meant;
+`TestCrashWithinBounds` is the independent check, of bounds rather than
+the exact set.
+
 ## What they found
 
-Four bugs in the models, each a behaviour no real system has, so each
-could have reported a bug that wasn't there or hidden one that was:
+Eleven bugs in the models, each a behaviour no real system has, so each
+could have reported a bug that wasn't there or hidden one that was. Four
+changed what a program sees in ordinary use:
 
 1. **Two appends at one offset** (disk). A write read the file's end, or
    the handle's offset, before waiting its turn, so two goroutines
@@ -75,8 +163,7 @@ could have reported a bug that wasn't there or hidden one that was:
    goroutine made meanwhile was dropped too, and lost at the next crash
    though its own `Sync` succeeded. Found in an audit of the disk after
    the first. Fixed: a failed `Sync` drops the writes pending when it
-   started ([fsync-error-forgets]). Layer 1 can't see this one; it shows
-   only after a crash.
+   started ([fsync-error-forgets]).
 3. **Writes interleaved on one connection** (network). A `Write` parked
    on a full window let another goroutine's `Write` in, mixing their
    bytes; Go holds a `net.Conn`'s write lock for a whole `Write`. Fixed
@@ -89,21 +176,49 @@ could have reported a bug that wasn't there or hidden one that was:
    against the reference model; fixed, and `fs/rename` now has the cases.
    The `blobfs` example had the same bug, and the new cases caught it.
 
-## Layer 2: random operations through the model, with faults
+Layer 2 found seven more, all error kinds on paths a program rarely
+takes; none changed what a successful operation does, and the
+determinism golden didn't move:
 
-::: warning To be written
-Random differential testing of the simulated disk through the reference
-model, with faults and a coverage guard. Being built; this section will
-say what it checks and what it found once it lands.
-:::
+5. `Link` of a directory onto an existing name gave `EPERM`; Linux says
+   `EEXIST`.
+6. `Rename` with the old name missing and the new one under a file gave
+   `ENOENT`; Linux says `ENOTDIR`.
+7. `Rename` of a directory into itself onto a file gave `ENOTDIR`; Linux
+   says `EINVAL`.
+8. `Preallocate` through a read-only or closed handle returned nil;
+   `fallocate` says `EBADF`.
+9. `Fdatasync` on a closed handle said "file already closed"; the system
+   call says `EBADF`.
+10. `MmapRead` of a non-empty file through a write-only handle returned
+    the contents; `mmap` says `EACCES`.
+11. `RemoveAll` returned `ENOENT` when another goroutine removed the
+    name while it waited its turn; `os.RemoveAll` calls that done (found
+    by `TestLinearizable` with the wider operations).
 
-## Layer 3: a specification per fault
+## Not yet compared
 
-::: warning To be written
-A written specification and a property test for each fault: what it
-may do, what it may not, and checks that every allowed outcome happens.
-Being built; this section will follow layer 2.
-:::
+- **File system**: 16 helpers aren't compared with the OS on random
+  sequences (`File.Name`, `ReadDir` and `Readdir` on a handle,
+  `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
+  `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
+  `Readdirnames`); most have one fixed case in the contract suite.
+  `TestModelCoversTheSurface` lists each with its reason.
+- **Network**: 31 methods of `net`'s types are missing from the
+  simulated ones (keep-alive, `SetNoDelay`, `SetLinger`, buffer sizes,
+  `File`, `SyscallConn`, the typed UDP forms, `AcceptTCP`, a listener's
+  `SetDeadline`), and 6 the simulation has are compared with nothing but
+  its own tests (`SetDeadline`, `SetWriteDeadline`, `LocalAddr`,
+  `RemoteAddr`). `TestNetSurfaceAccountedFor` lists each.
+
+Work under way closes these gaps. The
+[fault specification](/reference/fault-spec#what-the-simulation-lacks)
+lists them in full.
+
+**Layer 4, a proposal.** Nothing yet compares a crash of the simulated
+disk with a crash of a real file system, or the simulated network's
+faults with a real network's. Real-crash and real-network oracles are
+proposed, not built.
 
 ## What the checks don't promise
 

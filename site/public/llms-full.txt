@@ -2042,10 +2042,12 @@ or your NIC does. The [fault model](reference/fault-model.md) lists each
 fault and what it may break, and each model rule is a law with a test
 that fails if it stops holding. The checks: a reference file system held
 to the real OS on Linux and macOS; the simulated disk and network
-checked for linearizability against reference models under hundreds of
-schedules; and contract suites run against both the simulation and the
-real `os` and `net`. They found four model bugs, all fixed. A pass is
-evidence about the behaviours modelled, not about your hardware.
+compared with it, and with real loopback sockets, on random sequences
+and under concurrency; contract suites run against both the simulation
+and the real `os` and `net`; and each fault held to a written
+[specification](reference/fault-spec.md). They found eleven model bugs,
+all fixed; what isn't compared yet is listed. A pass is evidence about
+the behaviours modelled, not about your hardware.
 [How the models are checked](internals/models.md)
 
 ## Which platforms and Go versions?
@@ -4328,23 +4330,111 @@ The negative case: a connection whose Write is two half Writes must be
 caught within 50 schedules.
 
 **Contract suites, run against both.** `device/devicetest` holds 22
-file-system checks and 7 network checks, each run against the simulated
+file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
 the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
-writing at once), and `fs/rename`'s directory cases (onto an empty
-directory, onto itself, a file onto a directory, a missing name onto a
-directory, a directory onto a file). The suites are public, so a device
+writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
+`fs/rename`'s directory cases (onto an empty directory, onto itself, a
+file onto a directory, a missing name onto a directory, a directory
+onto a file). Five more network checks (`lifecycle/...`: partitions,
+power loss, kills) hold the simulated network to what the runner's
+faults promise; a real network can't be partitioned on demand, so they
+run against the simulation alone. The suites are public, so a device
 of your own runs them too ([Your own devices](guides/custom-devices.md)).
 
 What layer 1 can't see: durability. It has no crash, so what survives
 one is the next layers'.
 
+## Layer 2: random sequences, three ways
+
+Layer 1 checks the models on operations a test chose. Layer 2 draws them
+at random and compares three parties: the operating system, the
+reference model, and the simulation.
+
+**The disk.** `internal/fsmodel` now covers the whole file-system
+surface: directory handles, names of the wrong kind (a file where a
+directory belongs, names under a file), `MkdirAll`, `RemoveAll`,
+`Truncate`, `Chmod`, `Fdatasync`, `Preallocate`, `MmapRead`,
+`LockFile` and `O_SYNC`. It takes the platform as a parameter, since
+Linux and macOS differ in a few error kinds
+([the differences](reference/fault-spec.md#where-linux-and-macos-differ)).
+
+- **The OS is the model** ([model-is-the-os]): `TestModelIsTheOS` on a
+  real directory, run in CI on Linux and macOS.
+- **The disk is the model** ([behaves-like-os]): `TestDiskIsTheModel`
+  runs 300 random sequences of 80 operations, one at a time, on the
+  simulated disk with Linux's answers, and requires every result and the
+  final tree to be the model's. Every kind of operation must succeed at
+  least 20 times.
+- `FuzzModelIsTheOS` and `FuzzDiskIsTheModel` let `go test -fuzz` choose
+  the operations.
+- **A surface guard** ([model-covers-the-surface]):
+  `TestModelCoversTheSurface` reads `dst.FS`, `dst.File` and every
+  function of package `dst` that takes one, and fails if any isn't
+  exercised by the model or listed with the reason it isn't. A new
+  method fails it until someone decides.
+
+**The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs
+random scripts of 60 socket operations (`Write`, `Read`, `CloseWrite`,
+`CloseRead` and `Close` at a TCP connection's two ends; datagrams
+between two UDP sockets, into buffers that may be too small), each
+operation with the result a network must give: on the OS's loopback (15
+scripts) and on the simulated network (300). The scripts keep to what
+doesn't depend on timing or platform, which leaves out a `Write` to a
+peer that closed or shut its reading, a `Close` with unread input, a
+`Read` after `CloseRead` once the peer wrote, and shutdown after the
+peer closed. `TestNetSurfaceAccountedFor` ([net-surface-accounted])
+does for `*net.TCPConn`, `*net.TCPListener` and `*net.UDPConn` what the
+disk's guard does: every method is on the simulated type with what
+checks it named, or listed as missing with why.
+
+**Half-close.** Simulated connections now have `CloseWrite` and
+`CloseRead` ([half-close]): after `CloseWrite` the peer reads everything
+written, then EOF, and can still write back; after `CloseRead`, Reads
+return EOF and what arrives is dropped. `dst.CloseWrite(c)` and
+`dst.CloseRead(c)` call them on any connection that has them, since a
+simulated connection is no `*net.TCPConn`.
+
+## Layer 3: faults within bounds
+
+Layers 1 and 2 have no faults. Layer 3 checks what a fault may do
+against a [specification per fault](reference/fault-spec.md): the real
+event it stands for, what it may do, what it must never do, and which
+test holds it there.
+
+- **Crashes** ([crash-within-bounds]): `TestCrashWithinBounds` keeps a
+  durability reference that knows only what a program can know of its
+  own operations: per name, the bytes any write put at each offset, what
+  the last successful fsync covered and what touched it since, and
+  whether a directory fsync came after the name's last create or remove.
+  It shares no code or vocabulary with the disk. Over 300 seeds per mode,
+  with torn writes, holes, unordered directory changes and power loss
+  inside I/O all on, after each of three crashes per run: durable names
+  are there and never-made or durably removed ones aren't; no file holds
+  a byte no write put at that offset; and fsynced, untouched bytes are
+  unchanged. Breaking the disk's file fsync, its directory fsync, a
+  hole's page or a torn write's range each fails it.
+- **Network faults** ([net-faults-within-bounds]):
+  `TestNetFaultsWithinBounds` reruns layer 1's histories with every link
+  slow and lossy and datagrams lost at 0.3 (100 schedules). The
+  connection must still be a byte stream (a lost segment only delays),
+  and a datagram is received at most once, and whole. With
+  `link.udp-dup` on instead, some schedule must receive one twice:
+  duplication comes from its own fault, and only from it.
+
+The older `TestCrashIsLegal` ([crash-is-legal]) checks the exact set of
+states a crash may leave, but its reference was written beside the disk,
+so it checks that the disk does what its author meant;
+`TestCrashWithinBounds` is the independent check, of bounds rather than
+the exact set.
+
 ## What they found
 
-Four bugs in the models, each a behaviour no real system has, so each
-could have reported a bug that wasn't there or hidden one that was:
+Eleven bugs in the models, each a behaviour no real system has, so each
+could have reported a bug that wasn't there or hidden one that was. Four
+changed what a program sees in ordinary use:
 
 1. **Two appends at one offset** (disk). A write read the file's end, or
    the handle's offset, before waiting its turn, so two goroutines
@@ -4358,8 +4448,7 @@ could have reported a bug that wasn't there or hidden one that was:
    goroutine made meanwhile was dropped too, and lost at the next crash
    though its own `Sync` succeeded. Found in an audit of the disk after
    the first. Fixed: a failed `Sync` drops the writes pending when it
-   started ([fsync-error-forgets]). Layer 1 can't see this one; it shows
-   only after a crash.
+   started ([fsync-error-forgets]).
 3. **Writes interleaved on one connection** (network). A `Write` parked
    on a full window let another goroutine's `Write` in, mixing their
    bytes; Go holds a `net.Conn`'s write lock for a whole `Write`. Fixed
@@ -4372,21 +4461,49 @@ could have reported a bug that wasn't there or hidden one that was:
    against the reference model; fixed, and `fs/rename` now has the cases.
    The `blobfs` example had the same bug, and the new cases caught it.
 
-## Layer 2: random operations through the model, with faults
+Layer 2 found seven more, all error kinds on paths a program rarely
+takes; none changed what a successful operation does, and the
+determinism golden didn't move:
 
-::: warning To be written
-Random differential testing of the simulated disk through the reference
-model, with faults and a coverage guard. Being built; this section will
-say what it checks and what it found once it lands.
-:::
+5. `Link` of a directory onto an existing name gave `EPERM`; Linux says
+   `EEXIST`.
+6. `Rename` with the old name missing and the new one under a file gave
+   `ENOENT`; Linux says `ENOTDIR`.
+7. `Rename` of a directory into itself onto a file gave `ENOTDIR`; Linux
+   says `EINVAL`.
+8. `Preallocate` through a read-only or closed handle returned nil;
+   `fallocate` says `EBADF`.
+9. `Fdatasync` on a closed handle said "file already closed"; the system
+   call says `EBADF`.
+10. `MmapRead` of a non-empty file through a write-only handle returned
+    the contents; `mmap` says `EACCES`.
+11. `RemoveAll` returned `ENOENT` when another goroutine removed the
+    name while it waited its turn; `os.RemoveAll` calls that done (found
+    by `TestLinearizable` with the wider operations).
 
-## Layer 3: a specification per fault
+## Not yet compared
 
-::: warning To be written
-A written specification and a property test for each fault: what it
-may do, what it may not, and checks that every allowed outcome happens.
-Being built; this section will follow layer 2.
-:::
+- **File system**: 16 helpers aren't compared with the OS on random
+  sequences (`File.Name`, `ReadDir` and `Readdir` on a handle,
+  `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
+  `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
+  `Readdirnames`); most have one fixed case in the contract suite.
+  `TestModelCoversTheSurface` lists each with its reason.
+- **Network**: 31 methods of `net`'s types are missing from the
+  simulated ones (keep-alive, `SetNoDelay`, `SetLinger`, buffer sizes,
+  `File`, `SyscallConn`, the typed UDP forms, `AcceptTCP`, a listener's
+  `SetDeadline`), and 6 the simulation has are compared with nothing but
+  its own tests (`SetDeadline`, `SetWriteDeadline`, `LocalAddr`,
+  `RemoteAddr`). `TestNetSurfaceAccountedFor` lists each.
+
+Work under way closes these gaps. The
+[fault specification](reference/fault-spec.md#what-the-simulation-lacks)
+lists them in full.
+
+**Layer 4, a proposal.** Nothing yet compares a crash of the simulated
+disk with a crash of a real file system, or the simulated network's
+faults with a real network's. Real-crash and real-network oracles are
+proposed, not built.
 
 ## What the checks don't promise
 
@@ -5821,10 +5938,9 @@ Each row gives the fault, the real event it stands for, what it may do, what it 
 ## How to read the evidence column
 
 - **Tested here** means a test in this repository compares the simulation with the operating system itself, on Linux and macOS.
-- **Recalled** means the source is named from memory and was not re-read while writing this table. Treat it as a pointer to verify, not as a citation.
+- **Verified** means the source was read (2026-12-04) and says what the row relies on; a note says where it says less.
+- **Recalled** means the source is named from memory and was not re-read. Treat it as a pointer, not a citation.
 - **None** means the bound is the kit's own reading of what a correct device may do.
-
-No row below cites an external source as verified. That is deliberate: none was re-read for this page.
 
 ## The disk without faults
 
@@ -5853,18 +5969,18 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 | Fault | Real event | May | Must never | Checked by | Evidence |
 |---|---|---|---|---|---|
-| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Recalled: POSIX `fsync`; Pillai et al., OSDI 2014 |
-| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except holes, below) | `TestCrashIsLegal` (S) | Recalled: ext4 `data=ordered` documentation |
-| `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Recalled: Pillai et al. |
-| `disk.holes` | Writeback out of order: some pages of an unsynced range written, others not | Leave, page by page, the old or the new content of a file's unsynced pages | Touch a page before the file's last `fsync` point, another file's data, or a directory change | the `[holes-ordered]` tests, `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Recalled: Pillai et al.; delayed allocation |
+| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Verified: [POSIX `fsync`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) (a completed `fsync` is durable only where `_POSIX_SYNCHRONIZED_IO` is defined, and the promise that data is "recorded on the disk" is in its rationale, not its normative text); [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (writes to different files persist out of order on most file systems) |
+| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except holes, below) | `TestCrashIsLegal` (S) | Verified: [ext4 `data=ordered`](https://docs.kernel.org/admin-guide/ext4.html) (data is written out before its metadata is committed) |
+| `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (no file system they tested makes a multi-block append atomic; a prefix may persist) |
+| `disk.holes` | Writeback out of order: some pages of an unsynced range written, others not | Leave, page by page, the old or the new content of a file's unsynced pages | Touch a page before the file's last `fsync` point, another file's data, or a directory change | the `[holes-ordered]` tests, `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Partly: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) report an append leaving garbage when the size persists before the data; they found successive appends to one file persisted in order, so the page-by-page reordering within a file is the kit's own reading |
 | `disk.dirs-unordered` | Directory changes journalled per directory, not as one log | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | None |
 | `disk.power-loss-in-io` | Power lost inside a system call | Lose power partway through an operation; the host restarts | Return a successful sync to the program as durable when power was lost inside it | `TestIOPowerLossRestarts`, `TestCrashWithinBounds` | None |
-| `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Recalled: Rebello et al., USENIX ATC 2020; PostgreSQL "fsyncgate" |
+| `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Verified: [Rebello et al., USENIX ATC 2020](https://www.usenix.org/conference/atc20/presentation/rebello) (ext4, XFS and Btrfs mark the pages clean after a failed `fsync`, and PostgreSQL's retried `fsync` succeeded without writing the data). Recalled: the name "fsyncgate" |
 | `disk.errors.write`, `.read` | Media error | Fail with `EIO` after a delay | Transfer a byte or move an offset | `TestIOErrorDoesNothing`, `TestLinearizable` with injected errors (S) | None |
-| `disk.errors.meta`, `.nospace`, `.dir-fsync`, `.close` | Directory block or inode-table errors | Fail the directory operation; `Close` still closes | Leave the operation half done | `TestMetaErrorDoesNothing`, `TestLinearizable` (S) | Recalled: `close(2)` releases the descriptor on error |
+| `disk.errors.meta`, `.nospace`, `.dir-fsync`, `.close` | Directory block or inode-table errors | Fail the directory operation; `Close` still closes | Leave the operation half done | `TestMetaErrorDoesNothing`, `TestLinearizable` (S) | Verified: [`close(2)`](https://man7.org/linux/man-pages/man2/close.2.html) (Linux releases the descriptor even when `close` fails) |
 | `disk.full` | No space left | Short write then `ENOSPC`; creates fail | Lose anything already written; grow | `TestFullStaysFull` | None |
 | `disk.stall`, `disk.slow` | A device that stops answering, or a slow `fsync` | Delay every operation | Change any result | `TestDiskStall`, `TestLinearizable` with stalls (S) | None |
-| `disk.corrupt` | Bit rot; a misdirected write | Flip a bit or replace a page with another page of the file, silently | Report an error; touch a second file | `TestCorrupt` | Recalled: Bairavasundaram et al., FAST 2008 |
+| `disk.corrupt` | Bit rot; a misdirected write | Flip a bit or replace a page with another page of the file, silently | Report an error; touch a second file | `TestCorrupt` | Verified: [Bairavasundaram et al., FAST 2008](https://www.usenix.org/conference/fast-08/analysis-data-corruption-storage-stack) (silent corruption in production, including lost and misdirected writes) |
 
 ## Network faults
 
@@ -5872,7 +5988,7 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 |---|---|---|---|---|---|
 | None | A healthy TCP connection and UDP socket | Deliver | Lose, repeat, reorder or invent a byte of a stream; split one `Write` around another; hand over a datagram twice or in part | `TestNetLinearizable` (S), `TestNetIsTheModel` (S, C), the contract suite | Tested here, on loopback |
 | `link.cut`, `link.cut-one-way` | A partition | Hold everything that crosses it until the heal | Deliver across it; lose a stream's bytes at the heal | `TestPartitionStalls`, contract `lifecycle/partition-holds` (S) | None |
-| `link.lossy`, `link.slow`, `link.latency-spike` | Packet loss and delay under TCP | Delay a stream by retransmission timeouts | Lose, repeat or reorder a byte | `TestNetFaultsWithinBounds` (S) | Recalled: TCP retransmission (RFC 6298) |
+| `link.lossy`, `link.slow`, `link.latency-spike` | Packet loss and delay under TCP | Delay a stream by retransmission timeouts | Lose, repeat or reorder a byte | `TestNetFaultsWithinBounds` (S) | Verified: [RFC 6298](https://www.rfc-editor.org/rfc/rfc6298) (the timeout doubles on each retransmission; its recommended 1s minimum is 200ms in Linux, as here) |
 | `link.udp-loss`, `link.udp-block` | Datagram loss | Drop a datagram | Duplicate or damage one | `TestNetFaultsWithinBounds` (S) | None |
 | `link.udp-dup` | A datagram delivered twice | Deliver a datagram twice | Be the result of any other fault | `TestNetFaultsWithinBounds` (duplication appears with it and never without) | None |
 | `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
