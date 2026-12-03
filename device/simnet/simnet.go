@@ -90,6 +90,10 @@
 //     deadline (it returns what it wrote, and a timeout), or a reset (a
 //     peer that rebooted answers the window probe); a Write the window
 //     holds never blocks.
+//   - [writes-whole] Writes to one connection from goroutines at once
+//     arrive one after another, each whole: a Write parked on a full
+//     window keeps the connection until it returns, as Go's write lock
+//     on a net.Conn does.
 //   - [conns-forgotten] A connection that is over (reset, or closed at
 //     both ends, with nothing in flight) is forgotten by the next Heal,
 //     Unblock, power loss or kill (and as connections double), and a
@@ -853,6 +857,8 @@ type endpoint struct {
 	n           *Network
 	h           *Host
 	w           *dst.Cond // Read's and Write's
+	writing     bool      // a Write holds the connection ([writes-whole])
+	writers     *dst.Cond // Writes waiting for it
 	inc         int       // the host's boot that owns this end
 	owner       string    // the process that owns it
 	born        int       // its owner's deaths when it was made
@@ -1050,6 +1056,22 @@ func (e *endpoint) Write(p []byte) (int, error) {
 	e.live("write")
 	n := e.n
 	n.w.Gosched()
+	// One Write at a time, whole: a Write parked on a full window keeps
+	// the connection, so another goroutine's bytes never land inside its
+	// own, as Go's write lock on a net.Conn ([writes-whole]).
+	for e.writing {
+		if e.writers == nil {
+			e.writers = newCond()
+		}
+		e.writers.WaitAs("write to " + e.rem.String() + " (another Write)")
+	}
+	e.writing = true
+	defer func() {
+		e.writing = false
+		if e.writers != nil {
+			e.writers.Signal()
+		}
+	}()
 	written := 0
 	var rto, probe time.Duration // a full window's probe timer
 	for {
