@@ -659,10 +659,28 @@ func Isolate(t interface {
 		return false
 	}
 	cmd := command(Spawn{Test: t.Name()}, isolateEnv+"="+t.Name())
-	if out, err := cmd.CombinedOutput(); err != nil {
+	cmd.Args = append(cmd.Args, "-test.v=true") // for the test's own PASS line
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("%s in a process of its own: %v\n%s", t.Name(), err, out)
 	}
+	// Exit status 0 isn't enough: a process that matched no test, or
+	// whose test skipped, exits 0 too.
+	if !passed(out, t.Name()) {
+		t.Fatalf("%s in a process of its own exited 0 without passing (no \"--- PASS: %s\" line: no test matched, or it skipped):\n%s", t.Name(), t.Name(), out)
+	}
 	return true
+}
+
+// passed reports whether out, a test binary's -test.v output, has test's
+// own PASS line.
+func passed(out []byte, test string) bool {
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "--- PASS: "+test+" (") {
+			return true
+		}
+	}
+	return false
 }
 
 const isolateEnv = "DST_EXECUTION_ISOLATED"
