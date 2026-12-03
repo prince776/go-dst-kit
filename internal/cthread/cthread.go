@@ -6,10 +6,17 @@
 package cthread
 
 /*
+#include <errno.h>
 #include <pthread.h>
-#include <unistd.h>
+#include <time.h>
 
-static void cthreadSleep(int us) { usleep(us); }
+// A signal ends a sleep early (EINTR), and the Go runtime signals its own
+// threads to preempt them: one sent as the goroutine enters C lands here.
+// So sleep again for what is left, until none is.
+static void cthreadSleep(int us) {
+	struct timespec left = { us / 1000000, (long)(us % 1000000) * 1000 };
+	while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+}
 
 extern void cthreadCall(void);
 static void* cthreadMain(void* arg) { cthreadCall(); return NULL; }
@@ -30,7 +37,8 @@ var (
 //export cthreadCall
 func cthreadCall() { fn() }
 
-// Usleep sleeps in C for us microseconds: a goroutine in a cgo call.
+// Usleep sleeps in C for us microseconds, and no less whatever signals
+// arrive: a goroutine in a cgo call for that long.
 func Usleep(us int) { C.cthreadSleep(C.int(us)) }
 
 // Run runs f on a new thread C creates, and waits for it.

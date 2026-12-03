@@ -126,3 +126,6 @@ cmd/dst/fuzz_test.go FuzzExplain
 dsttest/fuzz_internal_test.go FuzzParseSize
 dsttest/fuzz_internal_test.go FuzzLoadCorpus
 internal/execution/wire/fuzz_test.go FuzzReader
+
+# A test helper's own contract (a C sleep that signals can't cut short); no law of the kit.
+internal/cthread/cthread_test.go TestUsleepLastsItsTime
