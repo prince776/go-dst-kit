@@ -105,6 +105,10 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **`dst.Mutex.TryLock` is a scheduling point in a simulation**, as
+  `Lock` and `RWMutex.TryLock` already were: another goroutine may run
+  before it tries. Seeds of code that calls it run a different schedule,
+  so a failing seed found before this may replay differently.
 - **The watchdog counts CPU for a computing goroutine.** It still fails
   a run whose goroutine holds the simulation for 10s of wall time, but a
   goroutine computing (not blocked) fails only if the process used half

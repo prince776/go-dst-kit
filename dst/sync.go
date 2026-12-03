@@ -25,7 +25,8 @@ import (
 //
 // Verified:
 //   - [lock-is-a-scheduling-point] Another goroutine may run before Lock
-//     acquires. So a lost update across two locked sections is found.
+//     or TryLock (of a Mutex or an RWMutex) acquires. So a lost update
+//     across two locked sections is found.
 //   - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock
 //     (of a Mutex or RWMutex) and a WaitGroup's Done don't touch their
 //     primitive once they have released it, as sync's don't: whoever goes
@@ -163,11 +164,15 @@ func simSchedSlow(cache *atomic.Pointer[sched.Scheduler], what string) *sched.Sc
 	return nil
 }
 
-// TryLock is (*sync.Mutex).TryLock. In a simulation it records the run
-// it was taken under, as Lock does (checkShared).
+// TryLock is (*sync.Mutex).TryLock. In a simulated World it is a
+// scheduling point, as Lock is ([lock-is-a-scheduling-point]), and it
+// records the run it was taken under, as Lock does.
 func (m *Mutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
+			if !s.OnLoop() { // a callback between steps takes no scheduling point
+				s.Yield()
+			}
 			if !m.mu.TryLock() {
 				return false
 			}

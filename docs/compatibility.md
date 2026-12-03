@@ -106,7 +106,7 @@ library.
 |---|---|---|
 | Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations (dst's typed atomics' operations among them), so plain memory and `sync/atomic` accesses are never interleaved. `-race` can't find a race between simulated goroutines: the hand-off orders every step before the next, so it sees none (nor does a map ever report concurrent writes). Run the code's ordinary tests, in the real World, under `-race` for those; under a simulation it still finds races between parallel seeds and with raw goroutines. `t.Fatal` or `runtime.Goexit` in a simulated goroutine ends only that goroutine, with no seed to replay: fail the run with `h.Fail` |
 | Channels, `Select` | behavioural | checked against a brute-force enumeration of Go's channel and select semantics, both ways |
-| `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond` | behavioural | Go's semantics; every `Lock` is a scheduling point |
+| `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond` | behavioural | Go's semantics; every `Lock` and `TryLock` is a scheduling point |
 | `Pool` | behavioural | per process; `Get` returns a kept item three times in four and otherwise calls `New`, as `sync.Pool` may after a collection |
 | Contexts | behavioural | Go's semantics on the World's clock |
 | Time: `Now`, `Sleep`, timers, tickers, deadlines | behavioural | virtual time, advancing only when nothing can run; monotonic and wall readings as Go keeps them; wall-clock steps only from `clock.step`/`clock.boot-step`. The wall clock is UTC (production's is `time.Local`): code that computes day boundaries or compares `t.Location()` behaves as on a UTC host |
