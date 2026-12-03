@@ -8,7 +8,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1138,5 +1140,49 @@ func TestDirsUnorderedKeepsLater(t *testing.T) {
 		if got, _ := playDisk(t, creates, s, testOpts{Ordered: true, UnorderedDirs: true}); exists(got, "b") && !exists(got, "a") {
 			t.Fatalf("ordered with UnorderedDirs, seed %d: kept b without a (%q)", s, got)
 		}
+	}
+}
+
+// Verifies: [holes-once-per-file]
+// Fails if: in Ordered mode with disk.holes at 0.5, a crash of a file
+// never synced, holding 200 unsynced writes, reports more than one file
+// with holes, or holes in fewer than a fifth or more than four fifths of
+// 100 seeds (a decision drawn per write: 1-0.5^200, every seed).
+func TestHolesOncePerFile(t *testing.T) {
+	re := regexp.MustCompile(`files with holes=(\d+)`)
+	holed := 0
+	for seed := range uint64(100) {
+		var lines []string
+		o := testOpts{Ordered: true, HoleProb: 0.5}
+		sim := simworld.New(simworld.Options{Seed: seed, Faults: mix(o), Logf: func(format string, args ...any) {
+			lines = append(lines, fmt.Sprintf(format, args...))
+		}})
+		disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: o.disk()})
+		res := sim.Run(func(*dst.World) {
+			fsys := disk.World.FS()
+			f, _ := fsys.OpenFile("a", os.O_CREATE|os.O_RDWR, 0o644)
+			dst.SyncDir(fsys, ".")
+			for i := range 200 {
+				f.Write([]byte(fmt.Sprintf("%07d\n", i)))
+			}
+			disk.Crash()
+			disk.PowerOn()
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		n := -1
+		for _, l := range lines {
+			if m := re.FindStringSubmatch(l); m != nil {
+				n, _ = strconv.Atoi(m[1])
+			}
+		}
+		if n < 0 || n > 1 {
+			t.Fatalf("seed %d: the crash reported %d files with holes, want 0 or 1 (one file); log:\n%s", seed, n, strings.Join(lines, "\n"))
+		}
+		holed += n
+	}
+	if holed < 20 || holed > 80 {
+		t.Errorf("holes in %d of 100 seeds at disk.holes 0.5: want about half", holed)
 	}
 }

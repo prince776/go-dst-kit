@@ -127,6 +127,11 @@
 //     directory Sync is a barrier for its own directory only. Without
 //     it, in either mode, the survivors are a prefix of all
 //     the changes.
+//   - [holes-once-per-file] A crash decides holes once per file with
+//     unsynced writes, whatever their number and whether the file was
+//     ever synced: one disk.holes draw and one "files with holes" count
+//     per file, and the crash's work grows with the writes, not their
+//     square.
 //   - [holes-own-stream] Hole decisions (disk.holes) draw only from
 //     streams of their own: a disk whose hole draws all come out "no" crashes exactly as a
 //     disk without holes, so turning holes on leaves every other draw as
@@ -1487,7 +1492,10 @@ func (f *FS) Crash() {
 		base := map[*inode][]byte{}
 		{ // whether a file gets holes is decided below (faults.DiskHoles())
 			for _, o := range f.pending {
-				if o.isData() && base[o.ino] == nil {
+				// By membership, not base[o.ino] == nil: a file never
+				// synced has nil content, and was listed once per
+				// write ([holes-once-per-file]).
+				if _, ok := base[o.ino]; o.isData() && !ok {
 					base[o.ino] = slices.Clone(o.ino.durable)
 					holeFiles = append(holeFiles, o.ino)
 				}
