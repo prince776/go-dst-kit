@@ -51,7 +51,8 @@
 //     saying so, and gives out none of its answers.
 //   - [unready-worker-fails-do] A worker that can't be started, or ends
 //     before its hello, fails Do (with what it printed); a job it was
-//     given has no outcome.
+//     given has no outcome. One that hung before its hello, until its
+//     timeout, fails Do saying it hung, with its goroutines.
 package execution
 
 import (
@@ -466,7 +467,11 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			// The worker ended.
 			e.remove(w)
 			if !w.hello && failure == nil {
-				failure = fmt.Errorf("execution: a worker (%s) ended before it was ready (%v):\n%s", e.spawn.Test, w.waitErr, tail(w.out.all(), 4000))
+				if out := w.out.all(); strings.Contains(out, "panic: test timed out after") {
+					failure = fmt.Errorf("execution: a worker (%s) hung before it was ready: it reached no sweep before the test's timeout (-test.timeout; a worker is ended a little before it); its goroutines when it was ended:\n%s", e.spawn.Test, tail(out, 16000))
+				} else {
+					failure = fmt.Errorf("execution: a worker (%s) ended before it was ready (%v):\n%s", e.spawn.Test, w.waitErr, tail(out, 4000))
+				}
 			}
 			if j := w.job; j != nil {
 				w.job = nil

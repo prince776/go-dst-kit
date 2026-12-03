@@ -105,3 +105,13 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **A worker process can't hang a sweep.** A seed whose worker never
+  answers (blocked outside any run) is ended a little before the test's
+  `-test.timeout` and fails as `seed N hung: its worker gave no answer
+  before the test's timeout`, with the worker's goroutines; before, the
+  test timed out naming no seed. A worker that sends what isn't a
+  message of the protocol is killed and its seed fails saying so (the
+  sweep used to wait for it for good), and a worker refused at its hello
+  (it reached a different call) is killed and none of its answers are
+  used. `dstlint`'s setup-state and run-order rules now also follow a
+  test's helper closures and cover `dsttest.Plants`.

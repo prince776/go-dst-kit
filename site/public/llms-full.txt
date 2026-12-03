@@ -5648,6 +5648,16 @@ release:
   `process terminated`, `a host has a slow disk`; the event log's clock
   line is `host NAME clock`. A test that keyed on a `machine ...` marker
   needs the new name.
+- **A worker process can't hang a sweep.** A seed whose worker never
+  answers (blocked outside any run) is ended a little before the test's
+  `-test.timeout` and fails as `seed N hung: its worker gave no answer
+  before the test's timeout`, with the worker's goroutines; before, the
+  test timed out naming no seed. A worker that sends what isn't a
+  message of the protocol is killed and its seed fails saying so (the
+  sweep used to wait for it for good), and a worker refused at its hello
+  (it reached a different call) is killed and none of its answers are
+  used. `dstlint`'s setup-state and run-order rules now also follow a
+  test's helper closures and cover `dsttest.Plants`.
 
 ---
 
@@ -7881,6 +7891,10 @@ Verified:
     os.Exit(0) too, log.Fatal, a fatal runtime error, a signal) is one failed
     seed, "seed N ended the process", with what it printed and its replay line;
     the sweep goes on.
+  - [hung-seed-says-so] A seed whose worker never answered and was ended at
+    its timeout (a little before the test's -test.timeout) is one failed seed,
+    "seed N hung: its worker gave no answer before the test's timeout", with the
+    worker's goroutines.
   - [worker-recycle] A worker whose runs left its budget of goroutines parked
     for good, or of heap, or of runs, is replaced.
   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,
@@ -9036,12 +9050,8 @@ type RaceError struct {
 	Seed   uint64
 	Report string
 }
-    EndedError fails a seed whose run ended the worker process it ran in:
-    os.Exit (os.Exit(0) too), log.Fatal, or a fatal runtime error (stack
-    overflow, out of memory, concurrent map writes, a signal). How is the
-    process's end, Output what it printed from the run's start (the last 64
-    KiB). RaceError is a data race the race detector found in a seed run in a
-    worker process (a -race build): its report.
+    RaceError is a data race the race detector found in a seed run in a worker
+    process (a -race build): its report.
 
 func (e *RaceError) Error() string
 

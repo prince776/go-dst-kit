@@ -665,3 +665,45 @@ func TestWorkerGOMAXPROCS(t *testing.T) {
 		}
 	}
 }
+
+// processBegan is about when this process began (the package's init).
+var processBegan = time.Now()
+
+// Verifies: [hung-seed-says-so]
+// Fails if: with 3s of -test.timeout left, a seed whose run blocks for
+// good outside the World (a raw receive, sooner than the scheduler's
+// watchdog would fail it) isn't one failed seed saying "seed N hung: its
+// worker gave no answer before the test's timeout" with the worker's
+// goroutines (the blocked one among them); or it is reported as having
+// ended the process; or the seed beside it fails.
+func TestHungSeedSaysSo(t *testing.T) {
+	needWorkers(t)
+	f := flag.Lookup("test.timeout")
+	prev := f.Value.String()
+	defer f.Value.Set(prev)
+	f.Value.Set((time.Since(processBegan) + 3*time.Second).String())
+	ft := &fakeTB{TB: t}
+	rep := Run(ft, Options{Seeds: 2, Parallel: 2, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond}, func(h *Harness) {
+		h.Host("a", func(w *dst.World) {
+			if h.Seed() == 1 {
+				hangsForGood()
+			}
+			w.Sleep(time.Millisecond)
+		})
+	})
+	if len(rep.Failed) != 1 || rep.Failed[0].Seed != 1 {
+		t.Fatalf("failed seeds %+v, want seed 1 alone", rep.Failed)
+	}
+	var end *EndedError
+	msg := rep.Failed[0].Err.Error()
+	if !errors.As(rep.Failed[0].Err, &end) || !strings.Contains(msg, "seed 1 hung: its worker gave no answer before the test's timeout") ||
+		!strings.Contains(msg, "hangsForGood") || strings.Contains(msg, "ended the process") {
+		t.Fatalf("seed 1: %T: %.600s", rep.Failed[0].Err, msg)
+	}
+	if reported := strings.Join(ft.errs, "\n"); !strings.Contains(reported, "seed 1 failed: seed 1 hung") {
+		t.Fatalf("the hang isn't reported:\n%.600s", reported)
+	}
+}
+
+// hangsForGood blocks outside the World (a name to find in the stacks).
+func hangsForGood() { <-make(chan struct{}) }

@@ -224,7 +224,7 @@ func TestWorkerSpawnFailure(t *testing.T) {
 	}
 }
 
-// Verifies: [hung-worker-is-one-job]
+// Verifies: [hung-worker-is-one-job], [unready-worker-fails-do] (hung before its hello)
 // Fails if: with 3s of this process's -test.timeout left, a worker that
 // never answers and never ends isn't ended before that time is up (it
 // keeps Do waiting, or outlives this process's own deadline, as a worker
@@ -253,5 +253,12 @@ func TestHungWorkerIsOneJob(t *testing.T) {
 	}
 	if !back.Before(deadline) {
 		t.Errorf("the hung worker's job came back %v after this process's own deadline: nobody would be left to report it", back.Sub(deadline))
+	}
+	// One that hangs before it is ready fails Do, saying it hung.
+	total = time.Since(started) + 3*time.Second
+	f.Value.Set(total.String())
+	r = do(t, "hang-before-hello", 1, 1, patience)
+	if r.hung || r.err == nil || !strings.Contains(r.err.Error(), "hung before it was ready") || !strings.Contains(r.err.Error(), "goroutine ") || len(r.outcomes) != 0 {
+		t.Errorf("a worker hung before its hello: hung %v, err %.300v, outcomes %+v; want Do failing, saying it hung, with its goroutines", r.hung, r.err, r.outcomes)
 	}
 }
