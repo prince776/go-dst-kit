@@ -2,14 +2,13 @@
 # nightly.sh: the nightly sweep. Each example's correctness test, from a
 # fresh random first seed, with every failing seed listed.
 #
-# Only these tests, each with its own seed count: -dst.seeds, -dst.first
-# and -dst.keepgoing override every Run and Sweep in a package, so
-# `go test ./... -dst.seeds=N` would also stretch the planted-bug sweeps
-# (which must fail, so they prove nothing more with more seeds), the
-# escape tests that wait in real time on purpose, and tests that set
-# their own seeds (blobfs's TestMarksSteer). Counts are sized to about
-# three and a half minutes each on a GitHub runner, about an hour in all
-# (measured 2026-12-03); raise one when its test gets cheaper.
+# Each test with its own seed count. The flags reach dsttest.Run alone
+# (planted bugs and measurements keep their numbers), but seeds cost from
+# milliseconds to seconds, so one -dst.seeds for ./... would leave cheap
+# tests short and dear ones hours long. Every test named here calls
+# dsttest.Run. Counts are sized to about three and a half minutes each on
+# a GitHub runner, about an hour in all (measured 2026-12-03); raise one
+# when its test gets cheaper.
 #
 #   scripts/nightly.sh            run them all
 #   scripts/nightly.sh ch4 wal    run the entries whose package matches

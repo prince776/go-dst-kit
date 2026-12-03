@@ -34,7 +34,8 @@ page `guides/proving-checks`.
    })
    ```
 
-4. **Run** `go test -tags dstbugs -run TestPlants`. The plant must be
+4. **Run** `go test -tags dstbugs -run TestPlants`. `Plants` runs the
+   seeds its options and `Seeds` give; `-dst.seeds` doesn't reach it. The plant must be
    reached, fail, and fail only through its `Checks`. If another check
    catches it, or `dsttest.WorkloadFinishes` does when you expected a data
    check, then the intended check is weaker than it looks. Fix the check

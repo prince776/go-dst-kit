@@ -24,6 +24,8 @@ A push always runs seeds 1 to 100, so a failure means the change broke
 something, and its replay line reproduces it anywhere.
 
 The planted-bug tests run too, so a change that blinds a check fails CI.
+They keep their own seeds: `-dst.seeds` and `-dst.first` reach `Run`
+alone.
 [Proving your checks work](/guides/proving-checks) keeps plants out of
 production with a build tag.
 

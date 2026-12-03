@@ -51,6 +51,10 @@ type Plant struct {
 // With Options.Explore (or -dst.explore) each sweep is a guided
 // exploration instead, as in Run ([plants-explore]).
 //
+// It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing
+// shape Run alone ([seed-flags-shape-run]); a plant's sweep must fail, so
+// more seeds prove nothing more.
+//
 // It needs a build with the dstbugs tag and skips without one. Set
 // $DSTFIX (t.Setenv) first if candidate fixes should be on. A sweep stops
 // at its first failure unless opts.KeepGoing: with it, every failing
@@ -60,6 +64,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	if !dstbugs.Tagged {
 		t.Skip("planted bugs need a build with the dstbugs tag: go test -tags dstbugs")
 	}
+	keptOwnSeeds(t, "Plants", opts)
 	t.Run("none", func(t *testing.T) {
 		t.Setenv("DSTBUG", "")
 		r := NewRunner(t, opts, setup)

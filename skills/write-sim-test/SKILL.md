@@ -65,6 +65,7 @@ func readBack(w *dst.World, acked map[string]string) error { return nil }
    sweep that never reached it fails.
 4. **Faults.** Start with none and get a clean pass. Then enable one
    family at a time, up to `dsttest.DefaultFaults()`.
-5. **Prove it.** Run `go test -run TestStore -dst.seeds=500`. Read the
+5. **Prove it.** Run `go test -run TestStore -dst.seeds=500` (the flag
+   reaches `dsttest.Run`, not `Sweep`). Read the
    coverage table: a marker few seeds reach is barely tested. Then plant
    a bug per check (skill `write-plant`).

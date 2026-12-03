@@ -31,7 +31,8 @@ green. Page names below are the site's (`llms-full.txt` holds them all);
 5. **Prove the checks.** Plant one bug per check behind `dstbugs` (skill
    `write-plant`) and run them with `dsttest.Plants`. A check that no plant
    fails proves nothing.
-6. **Sweep.** Run `go test -run TestX -dst.seeds=2000`. Before believing a
+6. **Sweep.** Run `go test -run TestX -dst.seeds=2000`, TestX being the
+   test that calls `dsttest.Run` (the flag doesn't reach `Sweep`). Before believing a
    pass, read "Sweeps that pass for the wrong reason" in site page
    `guides/workload`.
 

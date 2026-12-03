@@ -31,8 +31,11 @@ type Point struct {
 // Options configure a sweep.
 type Options struct {
 	// Seeds is the number of seeds to run (default 100; 10 with -short).
+	// -dst.seeds overrides it for Run, the test's sweep, and for nothing
+	// else ([seed-flags-shape-run]).
 	Seeds int
-	// FirstSeed is the first seed (default 1).
+	// FirstSeed is the first seed (default 1); -dst.first overrides it for
+	// Run alone, as -dst.seeds does Seeds.
 	FirstSeed uint64
 	// Faults are the faults the runner injects (default none): built-in
 	// ones (package faults) a Mix enables by name, and the test's own
@@ -63,7 +66,7 @@ type Options struct {
 	// Parallel is how many seeds run at once (default GOMAXPROCS).
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
-	// first few.
+	// first few; -dst.keepgoing sets it for Run alone.
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
@@ -151,12 +154,6 @@ func (o *Options) defaults() {
 			o.Seeds = 10
 		}
 	}
-	if *flagSeeds > 0 {
-		o.Seeds = *flagSeeds
-	}
-	if *flagFirst != "" {
-		o.FirstSeed = firstSeedFlag()
-	}
 	if o.FirstSeed == 0 {
 		o.FirstSeed = 1
 	}
@@ -208,7 +205,39 @@ func (o *Options) defaults() {
 	if *flagParallel > 0 {
 		o.Parallel = *flagParallel
 	}
+}
+
+// runFlags applies the sweep flags, -dst.seeds, -dst.first and
+// -dst.keepgoing, to the options of Run, the test's sweep. Sweep, Explore
+// and Plants run their options as written: a test that judges a report
+// itself (a planted bug, a measurement, a wait in real time) means the
+// numbers it set ([seed-flags-shape-run]).
+func (o *Options) runFlags() {
+	if *flagSeeds > 0 {
+		o.Seeds = *flagSeeds
+	}
+	if *flagFirst != "" {
+		o.FirstSeed = firstSeedFlag()
+	}
 	if *flagKeep {
 		o.KeepGoing = true
 	}
+}
+
+// keptOwnSeeds tells t, once, that a sweep flag is set but this sweep (a
+// Sweep, Explore or Plants: what) runs its own numbers, so a test whose
+// sweep that is can see why the flag didn't reach it; and the same for
+// -dst.seed and -dst.path, which replay through Run alone.
+func keptOwnSeeds(t testing.TB, what string, o Options) {
+	sweepFlags := *flagSeeds > 0 || *flagFirst != "" || *flagKeep
+	if !sweepFlags && *flagSeed == 0 && *flagPath == "" {
+		return
+	}
+	o.defaults()
+	t.Helper()
+	if sweepFlags {
+		t.Logf("dsttest: this %s kept its own %d seeds from %d (keep going: %v): -dst.seeds, -dst.first and -dst.keepgoing shape Run, the test's sweep, only", what, o.Seeds, o.FirstSeed, o.KeepGoing)
+		return
+	}
+	t.Logf("dsttest: this %s ran its own %d seeds from %d: -dst.seed and -dst.path replay a path through Run only (dsttest.RunPath replays one in code)", what, o.Seeds, o.FirstSeed)
 }

@@ -90,8 +90,8 @@ callers pass none.
 
 | Function | Does |
 |---|---|
-| `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags |
-| `Sweep(t, opts, setup)` | the same, returning a `Report` to assert on instead of failing the test |
+| `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags, and returns the `Report` |
+| `Sweep(t, opts, setup)` | the same sweep, returning a `Report` to assert on instead of failing the test, for a planted bug or a measurement: it runs `opts` as written, whatever `-dst.seeds`, `-dst.first` or `-dst.keepgoing` say |
 | `Explore(t, opts, setup)` | [guided exploration](/guides/guided-exploration) |
 | `RunSeed`, `RunPath` | one seed or one path, returning its `Result` |
 | `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](/guides/proving-checks) |

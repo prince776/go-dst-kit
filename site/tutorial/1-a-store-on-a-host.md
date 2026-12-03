@@ -63,7 +63,9 @@ timing, so seed 1 fails the same way everywhere, and the replay line
 logs every step.
 
 A second test asserts the check catches the plant, so a change that
-blinds it fails CI:
+blinds it fails CI. It calls `dsttest.Sweep`, which returns the report
+instead of failing the test, and runs the 100 seeds it names whatever
+`-dst.seeds` says: the flags shape `Run`, the test's sweep.
 
 <<< @/../examples/tutorial/ch1/kv_test.go#planted
 

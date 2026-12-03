@@ -17,17 +17,20 @@ registered flags disagree.
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
 | `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
 
-These override the `Options` of every `Run` and `Sweep` in the package,
-planted-bug sweeps and tests that set their own seeds included, so a
-long sweep names its test (`-run '^TestStore$'`); see [Running in
-CI](/guides/ci#two-budgets-every-push-and-every-night).
+`-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
+the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they
+were given: a planted bug or a measurement means the numbers it set.
+When a flag is set, each of those says once in `-v` output that it kept
+its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
+`dsttest.RunPath` replays a path a `Sweep` reported. `-dst.explore` and
+`-dst.explore.by` reach `Run`, `Explore` and `Plants`.
 
 ## What a run reports
 
 | Flag | Default | Does |
 |---|---|---|
 | `-dst.v` | off | print the event log, with `-dst.seed` or `-dst.path` |
-| `-dst.keepgoing` | off | sweep every seed and list every failure, not the first three (`Options.KeepGoing`) |
+| `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.bundle=DIR` | the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |

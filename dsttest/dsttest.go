@@ -45,9 +45,19 @@
 //
 // The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first,
 // -dst.v, and the rest) are listed with go test -args -help, and in the
-// site's flags reference.
+// site's flags reference. The sweep flags (-dst.seeds, -dst.first,
+// -dst.keepgoing) shape Run, the test's sweep, alone.
 //
 // Verified:
+//   - [seed-flags-shape-run] -dst.seeds, -dst.first and -dst.keepgoing
+//     override the Options of Run and of no other sweep: Sweep, Explore
+//     and Plants run the seeds, first seed and KeepGoing they were given,
+//     and say so in the test's log when one of the flags is set. The
+//     one-path flags (-dst.seed, -dst.path, -dst.v, -dst.breakat) are
+//     Run's alone too: Run replays that path, a Sweep, Explore or Plants
+//     runs its own seeds and says so (dsttest.RunPath replays a path one
+//     of them reported). -dst.explore and -dst.explore.by still reach
+//     Run, Explore and Plants (a Sweep is never guided).
 //   - [host-and-process] A host's processes (Harness.Process) share its
 //     clock, disks and address and fail apart: a kill ends one process,
 //     whose disks release its locks and handles (keeping the page cache,
@@ -451,12 +461,12 @@ import (
 var (
 	flagSeed      = flag.Uint64("dst.seed", 0, "run only this seed")
 	flagPath      = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
-	flagSeeds     = flag.Int("dst.seeds", 0, "number of seeds to sweep (overrides Options.Seeds)")
-	flagFirst     = flag.String("dst.first", "", `first seed of the sweep: a number, or "random" for a fresh one (printed)`)
+	flagSeeds     = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
+	flagFirst     = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
 	flagVerbose   = flag.Bool("dst.v", false, "print the event log (with -dst.seed)")
 	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS)")
 	flagStrict    = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
-	flagKeep      = flag.Bool("dst.keepgoing", false, "sweep every seed, not stopping at the first failures (Options.KeepGoing)")
+	flagKeep      = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON      = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")

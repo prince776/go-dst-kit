@@ -65,9 +65,11 @@ var (
 // root: its forks would keep re-finding the same bug.
 //
 // It runs opts.Explore runs (default opts.Seeds) and reports as Sweep
-// does, Results in run order.
+// does, Results in run order. Like Sweep it runs opts as written but for
+// -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
 func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
+	keptOwnSeeds(t, "Explore", opts)
 	r := NewRunner(t, opts, setup)
 	defer r.Close()
 	return r.explore()

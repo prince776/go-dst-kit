@@ -461,9 +461,14 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 }
 
 // Sweep runs the seeds of test t and returns the report (see Runner for
-// where they run).
+// where they run), for a test that judges the report itself: a planted
+// bug, a measurement. It runs opts as written: -dst.seeds, -dst.first and
+// -dst.keepgoing shape Run alone, and Sweep logs that it kept its own
+// numbers when one is set ([seed-flags-shape-run]). A sweep that checks
+// the system is correct is a Run.
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
+	keptOwnSeeds(t, "Sweep", opts)
 	r := NewRunner(t, opts, setup)
 	defer r.Close()
 	return r.sweep()
@@ -501,8 +506,11 @@ func runCall(test testing.TB) int {
 }
 
 // Run sweeps seeds as a test, failing t for failing seeds, nondeterminism
-// and behaviours that never happened. With -dst.seed it runs one seed
-// (with -dst.v, printing its event log).
+// and behaviours that never happened, and returns the report. It is the
+// test's sweep: -dst.seeds, -dst.first and -dst.keepgoing override its
+// Options (and no other sweep's: [seed-flags-shape-run]). With -dst.seed
+// or -dst.path it runs that one path instead (with -dst.v, printing its
+// event log).
 func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
 	if *flagSeed != 0 || *flagPath != "" {
@@ -538,11 +546,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
-		return Report{Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds}
+		return Report{FirstSeed: r.Seed, Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds, SimTime: r.SimTime, Steps: r.Steps, Results: []Result{r}}
 	}
 	if *flagBreakAt != 0 {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
+	opts.runFlags()
 	run := NewRunner(t, opts, setup)
 	if run.skip {
 		return Report{} // a worker's earlier call: see Runner

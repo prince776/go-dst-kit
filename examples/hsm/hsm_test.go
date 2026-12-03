@@ -142,11 +142,8 @@ func TestReuseSessionNeedsCrashes(t *testing.T) {
 func TestWrappedWalStalls(t *testing.T) {
 	o := opts(fault.Enable("disk.stall"))
 	o.Seeds, o.DeterminismChecks = 20, -1
-	rep := dsttest.Sweep(t, o, harnessSaw(hsm.Bugs{}, true))
-	if len(rep.Failed) > 0 {
-		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
-	}
-	if dsttest.SumNotes[int](rep, "wal stalls") == 0 {
-		t.Fatal("20 seeds of disk.stall never stalled the wrapped wal disk")
+	rep := dsttest.Run(t, o, harnessSaw(hsm.Bugs{}, true))
+	if dsttest.SumNotes[int](rep, "wal stalls") == 0 && rep.Runs > 1 { // not a one-seed replay (-dst.seed)
+		t.Fatalf("%d seeds of disk.stall never stalled the wrapped wal disk", rep.Runs)
 	}
 }

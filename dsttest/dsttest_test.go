@@ -459,7 +459,7 @@ func TestFirstSeedHelper(t *testing.T) {
 	if os.Getenv("DSTTEST_HELPER") != "1" {
 		t.Skip("subprocess helper for TestFirstSeedFlag")
 	}
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 1}, func(h *dsttest.Harness) {})
+	rep := dsttest.Run(t, dsttest.Options{Seeds: 1}, func(h *dsttest.Harness) {}) // the flag shapes Run
 	fmt.Printf("first=%d\n", rep.FirstSeed)
 }
 

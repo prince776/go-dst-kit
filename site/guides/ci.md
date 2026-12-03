@@ -21,11 +21,12 @@ code changed.
 histories; most case-study bugs came from it. `-dst.first=random`
 prints the range it chose; each failure prints its replay command.
 
-Name each sweep test, with its own seed count, rather than `go test ./...
--dst.seeds=N`. The flags override every `Run` and `Sweep` in the package:
-planted-bug sweeps run thousands of seeds that only fail again, and tests
-that wait in real time or set their own seeds run wrong. Size each count
-to a few minutes; the kit's own nightly is
+The flags reach `dsttest.Run` alone, so `go test ./... -dst.seeds=N`
+stretches every correctness sweep and leaves planted bugs and
+measurements as written. Still, name each test with its own seed count:
+seeds cost from milliseconds to seconds, so one N leaves a cheap test
+short or a dear one far past its budget. Size each count to a few
+minutes; the kit's own nightly is
 [`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
 
 ## Keeping what failed: the corpus
@@ -57,7 +58,7 @@ go test -tags dstbugs -run TestChecksCatchTheirBugs ./...
 
 ## The flags CI uses
 
-`-dst.seeds` and `-dst.first` size and place the sweep, `-dst.keepgoing`
+`-dst.seeds` and `-dst.first` size and place `Run`'s sweep, `-dst.keepgoing`
 lists every failing seed, `-dst.json=FILE` writes a JSON line per run
 and a summary. All flags: [Flags and options](/reference/flags).
 

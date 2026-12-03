@@ -25,8 +25,11 @@ v0.53).
 | `-dst.parallel=N` | now the number of **worker processes** running seeds (was: seeds run at once in the test's process) |
 | `-dst.xprocess` | removed (it was added after v0.2.0): the determinism check's second run is always in another process. A script that passes it dies with `flag provided but not defined: -dst.xprocess` |
 
-`-dst.seeds`, `-dst.first`, `-dst.seed` and `-dst.v` are unchanged. The
-new flags are in the site's flags reference.
+| `-dst.seeds`, `-dst.first`, `-dst.keepgoing` | now shape `dsttest.Run` alone. `Sweep`, `Explore` and `Plants` run the `Options` they were given, and say so once in `-v` output when one of these is set (was: every `Run` and `Sweep` in the package, so `go test ./... -dst.seeds=N` stretched planted-bug sweeps and measurements). A correctness sweep written with `Sweep` should be a `Run`, which returns the same `Report` |
+
+`-dst.seed` and `-dst.v` are unchanged (they replay through `Run`; a
+`Sweep` ignores them, as before). The new flags are in the site's flags
+reference.
 
 ### Package `dst`
 

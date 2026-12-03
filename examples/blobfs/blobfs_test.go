@@ -120,24 +120,19 @@ func TestFSContract(t *testing.T) {
 func TestSyncedSurvives(t *testing.T) {
 	o := crashes
 	o.Seeds = 100
-	rep := dsttest.Sweep(t, o, logOn(blobfs.Bugs{}, false))
-	for _, f := range rep.Failed {
-		t.Errorf("seed %d: %v", f.Seed, f.Err)
-	}
-	for _, m := range []string{blobfs.MarkUploadFailed, blobfs.MarkLostUpload, blobfs.MarkLostOnCrash, blobfs.MarkSlow} {
-		if rep.Coverage[m] == 0 {
-			t.Errorf("no seed reached %q", m)
-		}
-	}
+	dsttest.Run(t, o, func(h *dsttest.Harness) {
+		logOn(blobfs.Bugs{}, false)(h)
+		h.Expect(blobfs.MarkUploadFailed, blobfs.MarkLostUpload, blobfs.MarkLostOnCrash, blobfs.MarkSlow)
+	})
 }
 
 // Verifies: [honours-faults]
-// Fails if: with none of its faults enabled, blobfs injects a fault or marks
-// one in any of 30 seeds, or describes faults; or (negative) IgnoreFaults,
+// Fails if: with none of its faults enabled, blobfs fails, injects a fault
+// or marks one in any of 30 seeds, or describes faults; or (negative) IgnoreFaults,
 // which fails uploads anyway, isn't caught.
 func TestHonoursFaults(t *testing.T) {
-	injected := func(bugs blobfs.Bugs) (n int, marks []string, desc string) {
-		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 30, DeterminismChecks: -1}, logOn(bugs, true))
+	o := dsttest.Options{Seeds: 30, DeterminismChecks: -1}
+	injected := func(rep dsttest.Report) (n int, marks []string, desc string) {
 		n = dsttest.SumNotes[int](rep, "injected")
 		for _, d := range dsttest.NotesOf[string](rep, "described") {
 			if d != "no faults" {
@@ -151,10 +146,14 @@ func TestHonoursFaults(t *testing.T) {
 		}
 		return n, marks, desc
 	}
-	if n, marks, desc := injected(blobfs.Bugs{}); n > 0 || len(marks) > 0 || desc != "" {
+	// The correct blobfs is the test's sweep (Run); the plant's sweep
+	// keeps its own seeds.
+	correct := dsttest.Run(t, o, logOn(blobfs.Bugs{}, true))
+	ignoring := dsttest.Sweep(t, o, logOn(blobfs.Bugs{IgnoreFaults: true}, true))
+	if n, marks, desc := injected(correct); n > 0 || len(marks) > 0 || desc != "" {
 		t.Errorf("no faults: %d faults injected, marks %v, described as %q", n, marks, desc)
 	}
-	if n, _, _ := injected(blobfs.Bugs{IgnoreFaults: true}); n == 0 {
+	if n, _, _ := injected(ignoring); n == 0 {
 		t.Errorf("IgnoreFaults: no fault injected with no faults enabled; the check can't fail")
 	}
 }

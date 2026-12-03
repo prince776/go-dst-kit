@@ -646,7 +646,9 @@ timing, so seed 1 fails the same way everywhere, and the replay line
 logs every step.
 
 A second test asserts the check catches the plant, so a change that
-blinds it fails CI:
+blinds it fails CI. It calls `dsttest.Sweep`, which returns the report
+instead of failing the test, and runs the 100 seeds it names whatever
+`-dst.seeds` says: the flags shape `Run`, the test's sweep.
 
 ```go
 // The test catches the unlocked Put: some seed interleaves two writes.
@@ -1594,6 +1596,8 @@ A push always runs seeds 1 to 100, so a failure means the change broke
 something, and its replay line reproduces it anywhere.
 
 The planted-bug tests run too, so a change that blinds a check fails CI.
+They keep their own seeds: `-dst.seeds` and `-dst.first` reach `Run`
+alone.
 [Proving your checks work](guides/proving-checks.md) keeps plants out of
 production with a build tag.
 
@@ -1822,7 +1826,7 @@ reads `AGENTS.md`, add this to yours:
 
 ```md
 ## Simulation tests (go-dst-kit)
-- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-`; each failing seed's record has `replay` and `bundle`.
+- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (the flags reach `dsttest.Run`, not `Sweep` or `Plants`); each failing seed's record has `replay` and `bundle`.
 - Debug: `dst explain -json BUNDLE`, then `dst trace -json -around 20 BUNDLE`, then the replay command.
 - Never make a failure pass by weakening a check, narrowing faults or lowering seeds.
 - API: `go doc github.com/prince776/go-dst-kit/dsttest`; docs: the site's llms-full.txt.
@@ -2966,6 +2970,10 @@ also flags:
 
 For a bug that stalls, name `dsttest.WorkloadFinishes`.
 
+Each sweep runs the seeds its options and `Plant.Seeds` give, whatever
+`-dst.seeds` says: a plant must fail, so more seeds prove nothing more.
+The flags shape `dsttest.Run`, the test's sweep.
+
 ## Trying a fix before it replaces the code
 
 The same switch, inverted, is a candidate fix, turned on by `$DSTFIX`:
@@ -3297,11 +3305,12 @@ code changed.
 histories; most case-study bugs came from it. `-dst.first=random`
 prints the range it chose; each failure prints its replay command.
 
-Name each sweep test, with its own seed count, rather than `go test ./...
--dst.seeds=N`. The flags override every `Run` and `Sweep` in the package:
-planted-bug sweeps run thousands of seeds that only fail again, and tests
-that wait in real time or set their own seeds run wrong. Size each count
-to a few minutes; the kit's own nightly is
+The flags reach `dsttest.Run` alone, so `go test ./... -dst.seeds=N`
+stretches every correctness sweep and leaves planted bugs and
+measurements as written. Still, name each test with its own seed count:
+seeds cost from milliseconds to seconds, so one N leaves a cheap test
+short or a dear one far past its budget. Size each count to a few
+minutes; the kit's own nightly is
 [`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
 
 ## Keeping what failed: the corpus
@@ -3333,7 +3342,7 @@ go test -tags dstbugs -run TestChecksCatchTheirBugs ./...
 
 ## The flags CI uses
 
-`-dst.seeds` and `-dst.first` size and place the sweep, `-dst.keepgoing`
+`-dst.seeds` and `-dst.first` size and place `Run`'s sweep, `-dst.keepgoing`
 lists every failing seed, `-dst.json=FILE` writes a JSON line per run
 and a summary. All flags: [Flags and options](reference/flags.md).
 
@@ -4349,8 +4358,8 @@ callers pass none.
 
 | Function | Does |
 |---|---|
-| `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags |
-| `Sweep(t, opts, setup)` | the same, returning a `Report` to assert on instead of failing the test |
+| `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags, and returns the `Report` |
+| `Sweep(t, opts, setup)` | the same sweep, returning a `Report` to assert on instead of failing the test, for a planted bug or a measurement: it runs `opts` as written, whatever `-dst.seeds`, `-dst.first` or `-dst.keepgoing` say |
 | `Explore(t, opts, setup)` | [guided exploration](guides/guided-exploration.md) |
 | `RunSeed`, `RunPath` | one seed or one path, returning its `Result` |
 | `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](guides/proving-checks.md) |
@@ -5043,17 +5052,20 @@ registered flags disagree.
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore`) |
 | `-dst.explore.by=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.ExploreBy`) |
 
-These override the `Options` of every `Run` and `Sweep` in the package,
-planted-bug sweeps and tests that set their own seeds included, so a
-long sweep names its test (`-run '^TestStore$'`); see [Running in
-CI](guides/ci.md#two-budgets-every-push-and-every-night).
+`-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
+the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they
+were given: a planted bug or a measurement means the numbers it set.
+When a flag is set, each of those says once in `-v` output that it kept
+its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
+`dsttest.RunPath` replays a path a `Sweep` reported. `-dst.explore` and
+`-dst.explore.by` reach `Run`, `Explore` and `Plants`.
 
 ## What a run reports
 
 | Flag | Default | Does |
 |---|---|---|
 | `-dst.v` | off | print the event log, with `-dst.seed` or `-dst.path` |
-| `-dst.keepgoing` | off | sweep every seed and list every failure, not the first three (`Options.KeepGoing`) |
+| `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.bundle=DIR` | the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
@@ -5550,8 +5562,11 @@ v0.53).
 | `-dst.parallel=N` | now the number of **worker processes** running seeds (was: seeds run at once in the test's process) |
 | `-dst.xprocess` | removed (it was added after v0.2.0): the determinism check's second run is always in another process. A script that passes it dies with `flag provided but not defined: -dst.xprocess` |
 
-`-dst.seeds`, `-dst.first`, `-dst.seed` and `-dst.v` are unchanged. The
-new flags are in the site's flags reference.
+| `-dst.seeds`, `-dst.first`, `-dst.keepgoing` | now shape `dsttest.Run` alone. `Sweep`, `Explore` and `Plants` run the `Options` they were given, and say so once in `-v` output when one of these is set (was: every `Run` and `Sweep` in the package, so `go test ./... -dst.seeds=N` stretched planted-bug sweeps and measurements). A correctness sweep written with `Sweep` should be a `Run`, which returns the same `Report` |
+
+`-dst.seed` and `-dst.v` are unchanged (they replay through `Run`; a
+`Sweep` ignores them, as before). The new flags are in the site's flags
+reference.
 
 ### Package `dst`
 
@@ -7666,9 +7681,18 @@ seed with an event log.
 
 The -dst flags (-dst.seed=N for one seed, -dst.seeds=N, -dst.first, -dst.v,
 and the rest) are listed with go test -args -help, and in the site's flags
-reference.
+reference. The sweep flags (-dst.seeds, -dst.first, -dst.keepgoing) shape Run,
+the test's sweep, alone.
 
 Verified:
+  - [seed-flags-shape-run] -dst.seeds, -dst.first and -dst.keepgoing override
+    the Options of Run and of no other sweep: Sweep, Explore and Plants run the
+    seeds, first seed and KeepGoing they were given, and say so in the test's
+    log when one of the flags is set. The one-path flags (-dst.seed, -dst.path,
+    -dst.v, -dst.breakat) are Run's alone too: Run replays that path, a Sweep,
+    Explore or Plants runs its own seeds and says so (dsttest.RunPath replays
+    a path one of them reported). -dst.explore and -dst.explore.by still reach
+    Run, Explore and Plants (a Sweep is never guided).
   - [host-and-process] A host's processes (Harness.Process) share its clock,
     disks and address and fail apart: a kill ends one process, whose disks
     release its locks and handles (keeping the page cache, what it wrote
@@ -8103,6 +8127,10 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant)
 
     With Options.Explore (or -dst.explore) each sweep is a guided exploration
     instead, as in Run ([plants-explore]).
+
+    It runs opts as written: -dst.seeds, -dst.first and -dst.keepgoing shape
+    Run alone ([seed-flags-shape-run]); a plant's sweep must fail, so more seeds
+    prove nothing more.
 
     It needs a build with the dstbugs tag and skips without one. Set $DSTFIX
     (t.Setenv) first if candidate fixes should be on. A sweep stops at its first
@@ -8737,8 +8765,11 @@ type Note struct {
 
 type Options struct {
 	// Seeds is the number of seeds to run (default 100; 10 with -short).
+	// -dst.seeds overrides it for Run, the test's sweep, and for nothing
+	// else ([seed-flags-shape-run]).
 	Seeds int
-	// FirstSeed is the first seed (default 1).
+	// FirstSeed is the first seed (default 1); -dst.first overrides it for
+	// Run alone, as -dst.seeds does Seeds.
 	FirstSeed uint64
 	// Faults are the faults the runner injects (default none): built-in
 	// ones (package faults) a Mix enables by name, and the test's own
@@ -8769,7 +8800,7 @@ type Options struct {
 	// Parallel is how many seeds run at once (default GOMAXPROCS).
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
-	// first few.
+	// first few; -dst.keepgoing sets it for Run alone.
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
@@ -9063,16 +9094,23 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
     root: its forks would keep re-finding the same bug.
 
     It runs opts.Explore runs (default opts.Seeds) and reports as Sweep does,
-    Results in run order.
+    Results in run order. Like Sweep it runs opts as written but for
+    -dst.explore and -dst.explore.by ([seed-flags-shape-run]).
 
 func Run(t testing.TB, opts Options, setup func(h *Harness)) Report
-    Run sweeps seeds as a test, failing t for failing seeds, nondeterminism
-    and behaviours that never happened. With -dst.seed it runs one seed (with
-    -dst.v, printing its event log).
+    Run sweeps seeds as a test, failing t for failing seeds, nondeterminism and
+    behaviours that never happened, and returns the report. It is the test's
+    sweep: -dst.seeds, -dst.first and -dst.keepgoing override its Options (and
+    no other sweep's: [seed-flags-shape-run]). With -dst.seed or -dst.path it
+    runs that one path instead (with -dst.v, printing its event log).
 
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report
-    Sweep runs the seeds of test t and returns the report (see Runner for where
-    they run).
+    Sweep runs the seeds of test t and returns the report (see Runner for
+    where they run), for a test that judges the report itself: a planted bug,
+    a measurement. It runs opts as written: -dst.seeds, -dst.first and
+    -dst.keepgoing shape Run alone, and Sweep logs that it kept its own numbers
+    when one is set ([seed-flags-shape-run]). A sweep that checks the system is
+    correct is a Run.
 
 func (r Report) Notes(key string) []any
     Notes are the values the sweep's runs recorded under key (Harness.Note),

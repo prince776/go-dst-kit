@@ -508,6 +508,10 @@ go test -run TestKV -dst.seeds=20000 -dst.first=random   # a long sweep from fre
 go test -run TestKV -dst.seed=2891 -dst.v    # replay one seed with its event log
 ```
 
+The flags shape `dsttest.Run`, the test's sweep, alone: a `Sweep`,
+`Explore` or `Plants` call runs the options it was given, a planted bug
+or a measurement meaning the numbers it set.
+
 The first 5 seeds, and every failing seed, run twice, the second time in
 another process, to check that the system is deterministic
 (`Options.DeterminismChecks`).

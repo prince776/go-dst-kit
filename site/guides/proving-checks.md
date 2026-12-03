@@ -32,6 +32,10 @@ also flags:
 
 For a bug that stalls, name `dsttest.WorkloadFinishes`.
 
+Each sweep runs the seeds its options and `Plant.Seeds` give, whatever
+`-dst.seeds` says: a plant must fail, so more seeds prove nothing more.
+The flags shape `dsttest.Run`, the test's sweep.
+
 ## Trying a fix before it replaces the code
 
 The same switch, inverted, is a candidate fix, turned on by `$DSTFIX`:

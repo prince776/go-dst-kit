@@ -41,7 +41,7 @@ reads `AGENTS.md`, add this to yours:
 
 ```md
 ## Simulation tests (go-dst-kit)
-- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-`; each failing seed's record has `replay` and `bundle`.
+- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (the flags reach `dsttest.Run`, not `Sweep` or `Plants`); each failing seed's record has `replay` and `bundle`.
 - Debug: `dst explain -json BUNDLE`, then `dst trace -json -around 20 BUNDLE`, then the replay command.
 - Never make a failure pass by weakening a check, narrowing faults or lowering seeds.
 - API: `go doc github.com/prince776/go-dst-kit/dsttest`; docs: the site's llms-full.txt.
