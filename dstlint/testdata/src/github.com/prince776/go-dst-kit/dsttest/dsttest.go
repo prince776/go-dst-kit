@@ -19,6 +19,10 @@ func (h *Harness) Fail(err error)                                   {}
 func Run(t testing.TB, opts Options, setup func(h *Harness)) Report { return Report{} }
 func Sweep(opts Options, setup func(h *Harness)) Report             { return Report{} }
 func Explore(opts Options, setup func(h *Harness)) Report           { return Report{} }
+
+type Plant struct{ Bug string }
+
+func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) {}
 func RunSeed(seed uint64, opts Options, setup func(h *Harness)) Report {
 	return Report{}
 }

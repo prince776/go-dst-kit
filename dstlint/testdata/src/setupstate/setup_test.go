@@ -183,3 +183,17 @@ func TestClosures(t *testing.T) {
 	unused()
 	_, _, _ = bad, seen, quiet
 }
+
+// Plants runs its sweeps in worker processes too.
+func TestPlantsSetup(t *testing.T) {
+	reached := 0
+	dsttest.Plants(t, dsttest.Options{}, func(h *dsttest.Harness) {
+		reached++ // want `the setup writes reached`
+	}, nil)
+	if reached == 0 {
+		dsttest.Plants(t, dsttest.Options{}, setup, nil) // a condition reading no run's result: fine
+	}
+	if rep := dsttest.Sweep(dsttest.Options{}, setup); rep.Failed() {
+		dsttest.Plants(t, dsttest.Options{}, setup, nil) // want `a run inside an if whose condition reads an earlier run's result`
+	}
+}

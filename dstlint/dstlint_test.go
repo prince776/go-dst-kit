@@ -180,7 +180,7 @@ func TestCgoImport(t *testing.T) {
 }
 
 // Verifies: [flags-setup-state]
-// Fails if: a setup given to dsttest.Run, Sweep, Explore or a Runner's
+// Fails if: a setup given to dsttest.Run, Sweep, Explore, Plants or a Runner's
 // Run (a function literal, a function of the package, a local variable
 // holding a literal, or what a local or package factory returns) that
 // assigns, increments, appends to, sets an element or field of, deletes

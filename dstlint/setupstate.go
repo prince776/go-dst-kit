@@ -15,7 +15,7 @@ const (
 )
 
 // setupState reports, in f (a _test.go file), a setup function given to
-// dsttest's Run, Sweep or Explore (or a Runner's Run) that writes a
+// dsttest's Run, Sweep, Explore or Plants (or a Runner's Run) that writes a
 // variable declared outside it which the calling function reads after the
 // run ([flags-setup-state]): a sweep runs its seeds in worker processes,
 // so the write stays in the worker and the test reads the value it
@@ -315,7 +315,7 @@ func readAfter(pass *analysis.Pass, encl *ast.BlockStmt, call *ast.CallExpr, v *
 	return found
 }
 
-// runsSeeds reports whether call is dsttest's Run, Sweep or Explore, or
+// runsSeeds reports whether call is dsttest's Run, Sweep, Explore or Plants, or
 // the Run method of a dsttest Runner.
 func runsSeeds(pass *analysis.Pass, call *ast.CallExpr) bool {
 	fn := callee(pass, call)
@@ -330,7 +330,7 @@ func runsSeeds(pass *analysis.Pass, call *ast.CallExpr) bool {
 		return fn.Name() == "Run" && recvName(sig.Recv().Type()) == "Runner"
 	}
 	switch fn.Name() {
-	case "Run", "Sweep", "Explore":
+	case "Run", "Sweep", "Explore", "Plants":
 		return true
 	}
 	return false
