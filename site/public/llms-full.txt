@@ -3016,6 +3016,14 @@ branch:
 A raft fix hit this: its condition read state through a lock.
 :::
 
+A test that shows the fix, the bug off and on, sweeps both first and
+then asserts: `off := dsttest.Sweep(...)` with `$DSTFIX` unset, then
+`on := dsttest.Sweep(...)` with it set, then the checks on `off` and
+`on`. A sweep's workers run the test again up to the sweep they serve,
+and in them the earlier report is empty: a `t.Fatal` on `off` (or a
+`mustFail(t, off)` helper) before the second sweep stops the test there,
+and the sweep fails saying so. dstlint's `run-order` rule reports it.
+
 ## Validating a fix: hunt wide
 
 A fix that makes its seed pass has fixed *that* history. Hunt a
@@ -7954,6 +7962,11 @@ Verified:
   - [worker-same-call] A worker that reached a Runner with other options than
     the test's (the test took another path in a new process) is refused:
     the sweep fails, saying so, rather than the worker answering for it.
+  - [worker-explains-early-end] A worker whose test ends before the Runner it
+    serves, after an earlier one (whose report is empty in a worker), says so in
+    the output the sweep's failure shows: which run it serves, which earlier run
+    (file:line) the test stopped after, and that the runs must all come first,
+    then the assertions.
   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu
     is given), each of a sweep's n workers runs with GOMAXPROCS max(1, P/n),
     P the test process's.

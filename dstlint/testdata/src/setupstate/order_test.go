@@ -76,3 +76,20 @@ func TestStops(t *testing.T) {
 		t.Fatal("failed") // no run after it: fine
 	}
 }
+
+func mustFail(t *testing.T, rep dsttest.Report) {
+	if !rep.Failed() {
+		t.Fatalf("the bug must be caught")
+	}
+}
+
+func logIt(t *testing.T, rep dsttest.Report) { t.Log(rep.Seeds()) }
+
+func TestHelperStops(t *testing.T) {
+	mustFail(t, dsttest.Sweep(dsttest.Options{}, setup)) // want `mustFail \(it stops the test at order_test.go:\d+\) gets an earlier run's result and can stop the test before a later run.*\[run-order\]`
+	rep := dsttest.Sweep(dsttest.Options{}, setup)
+	logIt(t, rep)    // a helper that doesn't stop: fine
+	mustFail(t, rep) // want `mustFail \(it stops the test at`
+	rep2 := dsttest.Sweep(dsttest.Options{}, setup)
+	mustFail(t, rep2) // no run after it: fine
+}

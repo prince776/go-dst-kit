@@ -1,9 +1,11 @@
 package dstlint
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -33,6 +35,17 @@ func runOrder(pass *analysis.Pass, f *ast.File, report reporter) {
 							"reports are empty, so the test stops before it reaches the run the worker is for; make every call unconditionally "+
 							"and in a fixed order first, then assert")
 					}
+				}
+			}
+		}
+		if call, ok := n.(*ast.CallExpr); ok && !runsSeeds(pass, call) && argsReadResult(pass, call) {
+			// A helper given an earlier run's result that can stop the
+			// test (mustFail(t, rep), testify's require), before a later
+			// run.
+			if encl := enclosingBody(stack); encl != nil && runAfter(pass, encl, call.End()) {
+				if why := helperStops(pass, call); why != "" {
+					report(call.Pos(), "%s gets an earlier run's result and can stop the test before a later run: in a sweep's worker the earlier "+
+						"reports are empty, so it stops before the run the worker is for; make every call unconditionally and in a fixed order first, then assert", why)
 				}
 			}
 		}
@@ -163,4 +176,57 @@ func stops(pass *analysis.Pass, s ast.Stmt) ast.Node {
 		return stop == nil
 	})
 	return stop
+}
+
+// argsReadResult reports whether one of call's arguments reads a dsttest
+// Report or Result.
+func argsReadResult(pass *analysis.Pass, call *ast.CallExpr) bool {
+	for _, a := range call.Args {
+		if readsResult(pass, a) {
+			return true
+		}
+	}
+	return false
+}
+
+// helperStops says how call can stop the test ("mustFail (t.Fatalf at
+// x_test.go:12)", "require.Len"), or "": a function of testify's require,
+// or one declared in the package whose body stops the test ([stops]) not
+// inside a function literal.
+func helperStops(pass *analysis.Pass, call *ast.CallExpr) string {
+	fn := callee(pass, call)
+	if fn == nil || fn.Pkg() == nil {
+		return ""
+	}
+	if fn.Pkg().Path() == "github.com/stretchr/testify/require" {
+		return "require." + fn.Name()
+	}
+	if fn.Pkg() != pass.Pkg {
+		return ""
+	}
+	for _, f := range pass.Files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || pass.TypesInfo.Defs[fd.Name] != fn {
+				continue
+			}
+			var stop ast.Node // a testing stop; the helper's own return isn't one
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if _, lit := n.(*ast.FuncLit); lit || stop != nil {
+					return false
+				}
+				if c, ok := n.(*ast.CallExpr); ok {
+					if s := stops(pass, &ast.ExprStmt{X: c}); s != nil {
+						stop = s
+					}
+				}
+				return stop == nil
+			})
+			if stop != nil {
+				at := pass.Fset.Position(stop.Pos())
+				return fmt.Sprintf("%s (it stops the test at %s:%d)", fn.Name(), filepath.Base(at.Filename), at.Line)
+			}
+		}
+	}
+	return ""
 }

@@ -25,6 +25,7 @@ cmd/dst/dst_test.go TestFixtureStuck
 dsttest/dsttest_test.go TestFirstSeedHelper
 dsttest/dsttest_test.go TestKeepGoingHelper
 dsttest/dsttest_test.go TestJSONHelper
+dsttest/dsttest_test.go TestEarlyEndHelper
 dsttest/seedflags_internal_test.go TestSeedFlagsHelper
 dsttest/plants_tagged_test.go TestPlantsTagged
 dsttest/plants_tagged_test.go TestPlantsTaggedMisnamed

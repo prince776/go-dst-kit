@@ -6,7 +6,9 @@ import (
 	"hash/fnv"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,6 +130,11 @@ func NewRunner(t testing.TB, opts Options, setup func(h *Harness)) *Runner {
 			os.Exit(0)
 		}
 		r.skip = true
+		if name == t.Name() {
+			if want, err := strconv.Atoi(idx); err == nil && want > n {
+				noteEarlierRun(t, key, n, want)
+			}
+		}
 		return r
 	}
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
@@ -141,6 +148,54 @@ func NewRunner(t testing.TB, opts Options, setup func(h *Harness)) *Runner {
 		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}, Tag: optionsTag(opts)}, opts.Parallel, b)
 	}
 	return r
+}
+
+var (
+	earlierMu sync.Mutex
+	earlier   = map[runnerKey]bool{}
+)
+
+// noteEarlierRun is called in a worker serving run want of test t (its
+// Run, Sweep, Explore and Plants calls counted from 0) as the test makes
+// an earlier one, n, which returns an empty report there. If the test
+// then ends before it reaches run want (it stopped on the empty report),
+// the worker says so where the parent shows its output, instead of the
+// parent's bare "ended before it was ready".
+func noteEarlierRun(t testing.TB, key runnerKey, n, want int) {
+	earlierMu.Lock()
+	defer earlierMu.Unlock()
+	if earlier[key] {
+		return
+	}
+	earlier[key] = true
+	at := callerOutside()
+	t.Cleanup(func() {
+		how := "returned or skipped"
+		if t.Failed() {
+			how = "failed (an assertion on that report?)"
+		}
+		fmt.Fprintf(os.Stderr, "dsttest: this worker ran %s again to serve its run %d (its Run, Sweep, Explore and Plants calls, counted from 1), "+
+			"but the test %s before reaching it. In a worker, run %d (%s) returns an empty report. Make every run first, "+
+			"unconditionally and in a fixed order, then assert on their reports (see Runner; dstlint's run-order rule reports "+
+			"most of these) ([worker-explains-early-end]).\n",
+			t.Name(), want+1, how, n+1, at)
+	})
+}
+
+// callerOutside is the file:line of the first caller outside this
+// package: the test's own call.
+func callerOutside() string {
+	pcs := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		if !strings.Contains(f.Function, "go-dst-kit/dsttest.") {
+			return filepath.Base(f.File) + ":" + strconv.Itoa(f.Line)
+		}
+		if !more {
+			return "?"
+		}
+	}
 }
 
 // usage is a worker's report after each run: what the runs left parked

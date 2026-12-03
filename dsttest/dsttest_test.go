@@ -22,6 +22,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 
@@ -2249,4 +2250,44 @@ func shortOr(short, full int) int {
 		return short
 	}
 	return full
+}
+
+// TestEarlyEndHelper asserts on its first sweep's report before its
+// second sweep, when run as a subprocess: in the second sweep's workers
+// the first report is empty, and the assertion stops the test there.
+func TestEarlyEndHelper(t *testing.T) {
+	if os.Getenv("DSTTEST_HELPER") != "1" {
+		t.Skip("subprocess helper for TestWorkerExplainsEarlyEnd")
+	}
+	o := dsttest.Options{Seeds: 4, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+	failing := func(h *dsttest.Harness) { h.Go(func(w *dst.World) { h.Failf("every seed fails") }) }
+	rep := dsttest.Sweep(t, o, failing)
+	if len(rep.Failed) == 0 {
+		t.Fatal("the first sweep must fail") //dst:ok run-order: the stop the law is about
+	}
+	dsttest.Sweep(t, o, func(h *dsttest.Harness) {})
+}
+
+// Verifies: [worker-explains-early-end]
+// Fails if: a test that stops on its first sweep's report before its
+// second sweep fails without the worker saying it serves run 2 and the
+// test stopped after run 1 (with its file:line), or (the negative) a
+// test whose runs all come first says it.
+func TestWorkerExplainsEarlyEnd(t *testing.T) {
+	if !execution.Supported() {
+		t.Skip("no worker processes here: seeds run in this process")
+	}
+	run := func(test string) string {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-dst.bundle=off")
+		cmd.Env = append(os.Environ(), "DSTTEST_HELPER=1")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	out := run("TestEarlyEndHelper")
+	if !regexp.MustCompile(`serve its run 2 .*but the test failed .*run 1 \(dsttest_test\.go:\d+\) returns an empty report`).MatchString(out) {
+		t.Errorf("the worker didn't explain the early end:\n%s", out)
+	}
+	if out := run("TestKeepGoingHelper"); strings.Contains(out, "returns an empty report") {
+		t.Errorf("a test with one run explained an early end:\n%s", out)
+	}
 }
