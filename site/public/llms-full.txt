@@ -12090,6 +12090,14 @@ Verified:
     failed operation did nothing.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
+  - [crash-within-bounds] Whatever the mode and the crash faults on (torn
+    writes, holes, unordered directory changes, power lost inside I/O),
+    a crash stays inside POSIX's promises as a program can check them from its
+    own operations alone: a name created and its directory fsynced is there;
+    one never created, or removed and its directory fsynced, is not; no file
+    holds a byte that no write put at that offset (zero apart); and a byte the
+    file's last fsync covered, untouched since, is unchanged, the file's size
+    one it has had since that fsync.
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
