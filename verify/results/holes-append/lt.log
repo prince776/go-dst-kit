@@ -1,0 +1,15 @@
+lt.webhook-not-idempotent@TestDSTRedelivery@det2 exit=1 seeds=300 fails=241 162s
+lt.webhook-not-idempotent@TestDSTEverything@det2 exit=1 seeds=300 fails=203 42s
+lt.lost-update@TestDSTCrashesMidRequest@det2 exit=1 seeds=300 fails=243 41s
+lt.lost-update@TestDSTEverything@det2 exit=1 seeds=300 fails=22 26s
+lt.issuance-retry-charged@TestDSTServiceFaults@det2 exit=1 seeds=300 fails=146 98s
+lt.issuance-retry-charged@TestDSTEverything@det2 exit=1 seeds=300 fails=95 38s
+lt.token-spent-after-answer@TestDSTServiceFaults@det2 exit=1 seeds=300 fails=6 74s
+lt.prompt-not-hashed@TestDSTNoFaults@det2 exit=1 seeds=300 fails=142 70s
+lt.prompt-not-hashed@TestDSTEverything@det2 exit=1 seeds=300 fails=92 43s
+lt.hash-covers-abuse-tokens@TestDSTServiceFaults@det2 exit=1 seeds=300 fails=43 122s
+lt.provider-error-saved@TestDSTServiceFaults@det2 exit=1 seeds=300 fails=135 95s
+lt.provider-error-saved@TestDSTEverything@det2 exit=1 seeds=300 fails=57 37s
+lt.rotation-blind-write@TestDSTCrashesMidRequest@det2 exit=1 seeds=300 fails=48 27s
+lt.moderation-chunks-cut@TestDSTNoFaults@det2 exit=0 seeds=300 fails=0 77s
+LT-DONE

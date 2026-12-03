@@ -1,0 +1,13 @@
+ml.none@det2 marks=0 none	200	1	26	C19=1	0	2m27s	machine crashed; machine killed 
+ml.fix-random-seq@det2 marks=0 fix-off:fix-random-seq	200	0	0		0	1m47s	machine crashed; machine killed; push-pull handlers at one node reached 16 
+ml.fix-node-state@det2 marks=0 fix-off:fix-node-state	200	178	1	C19=1; C21=177	0	8s	 
+ml.fix-merge-refusal@det2 marks=0 fix-off:fix-merge-refusal	200	20	14	C16=20	0	2m3s	machine crashed; machine killed; push-pull handlers at one node reached 16 
+ml.fix-fallback-deadline@det2 marks=0 fix-off:fix-fallback-deadline	200	150	1	C17=150	0	57s	 
+ml.fix-join-after-leave@det2 marks=0 fix-off:fix-join-after-leave	200	77	1	C19=1; C20=76	0	1m4s	 
+ml.fix-retry-self-inc@det2 marks=0 fix-off:fix-retry-self-inc	200	1	26	C19=1	0	2m50s	machine crashed; machine killed; push-pull handlers at one node reached 16 
+ml.fix-user-msg-target@det2 marks=0 fix-off:fix-user-msg-target	200	2	26	C14=1; C19=1	0	1m59s	machine crashed; machine killed; push-pull handlers at one node reached 16 
+ml.fix-meta-fits-packet@det2 marks=0 fix-off:fix-meta-fits-packet	200	0	0		0	1m46s	machine crashed; machine killed; push-pull handlers at one node reached 16 
+ml.fix-join-in-flight@det2 marks=0 fix-off:fix-join-in-flight	200	49	1	C19=1; C27=48	0	1m6s	 
+ml.S7@det2 marks=0 reliable-drops-tail: 2 of 20 seeds failed; first: seed 13
+ml.regress@det2 marks=0 3 pass --- FAIL: TestFallbackAfterLongProbeTimeout (0.14s) --- FAIL: TestFallbackDialWithoutTimeout (0.03s) --- FAIL: TestC19DetectionAtLostIncarnation (2.44s) --- FAIL: TestC8LinksOfMovedNode (0.79s) --- FAIL: TestC19ChainedRevivalOneCycle (1.06s) --- FAIL: TestC19EndMutualSplit (2.13s) --- FAIL: TestUserMessageToReusedAddress (0.03s) --- FAIL: TestPushPullRefusedOnlyWhenFull (0.17s) --- FAIL: TestEventAfterShutdownWedgesNodeLock (2.79s) --- FAIL: TestNodeStateInEvents (0.07s) --- FAIL: TestRefutationRacesUpdateAndLeave (0.03s) --- FAIL: TestStaleAckAfterRestart (0.04s) --- FAIL: TestReliableLostAfterStall (0.03s) --- FAIL: TestN2MetaMasks (7.92s) --- FAIL: TestN6CreatePath (4.38s) 
+ML-DONE

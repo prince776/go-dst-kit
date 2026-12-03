@@ -1,0 +1,15 @@
+pb.none@det2 exit=0 seeds=300 fails=0 25s
+pb.none@1173c5a exit=0 seeds=300 fails=0 26s
+pb.F1@det2 exit=1 seeds=300 fails=28 24s
+pb.F1@1173c5a exit=1 seeds=300 fails=27 23s
+pb.F2@det2 exit=1 seeds=300 fails=3 25s
+pb.F2@1173c5a exit=1 seeds=300 fails=3 25s
+pb.F3@det2 exit=1 seeds=300 fails=1 24s
+pb.F3@1173c5a exit=1 seeds=300 fails=1 26s
+pb.F7@det2 exit=1 seeds=300 fails=5 22s
+pb.F7@1173c5a exit=1 seeds=300 fails=5 24s
+pb.F9@det2 exit=1 seeds=300 fails=2 25s
+pb.F9@1173c5a exit=1 seeds=300 fails=2 23s
+pb.F13@det2 exit=1 seeds=300 fails=3 27s
+pb.F13@1173c5a exit=1 seeds=300 fails=3 25s
+PB-DONE

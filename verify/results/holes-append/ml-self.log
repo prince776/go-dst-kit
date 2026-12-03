@@ -1,0 +1,12 @@
+seed=1 step=11 VERIFY-RACE stale O_APPEND offset
+seed=1 step=16 VERIFY-RACE stale shared-handle offset
+seed=2 step=12 VERIFY-RACE stale O_APPEND offset
+seed=2 step=17 VERIFY-RACE stale shared-handle offset
+seed=2 step=12 VERIFY-RACE stale O_APPEND offset
+seed=2 step=17 VERIFY-RACE stale shared-handle offset
+seed=5 step=11 VERIFY-RACE stale O_APPEND offset
+seed=5 step=16 VERIFY-RACE stale shared-handle offset
+seed=5 step=11 VERIFY-RACE stale O_APPEND offset
+seed=5 step=16 VERIFY-RACE stale shared-handle offset
+seed=1 step=11 VERIFY-RACE stale O_APPEND offset
+seed=1 step=16 VERIFY-RACE stale shared-handle offset

@@ -1,0 +1,10 @@
+rd.regress@det2 exit=1 marks=       0
+rg.regress@det2 exit=0 marks=       0
+rd.plant-torn@det2 marks=       0     dst_checks_test.go:119: without-truncate-torn-tail: caught on 139 of 300 seeds, 90 by "^R1: Open failed"; first: D/A
+rg.G12@det2 marks=       0     dst_guided_test.go:130: unfix:merge-syncs-newer-writes: 2 of 1000 failed (first seed 763) in 1m7s: D/A after a crash
+rd.diskerrors@det2 exit=1 seeds=300 fails=250 59s
+rd.fixoff-install@crashes@det2 exit=1 seeds=1000 fails=136 480s
+rd.fixoff-install@crashes@1173c5a exit=1 seeds=1000 fails=136 460s
+rd.fixoff-install@kills@det2 exit=1 seeds=1000 fails=134 299s
+rd.fixoff-install@kills@1173c5a exit=1 seeds=1000 fails=134 309s
+RD-DONE
