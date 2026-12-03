@@ -127,10 +127,12 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 }
 
 var opts = dsttest.Options{
-	Seeds:         300,
-	Faults:        dsttest.DefaultFaults(),
-	FaultPhase:    5 * time.Second,
-	RecoveryPhase: 3 * time.Second,
+	Seeds:      300,
+	Faults:     dsttest.DefaultFaults(),
+	FaultPhase: 5 * time.Second,
+	// Long enough for resolve to finish a call at its longest timeout (5s)
+	// to a coordinator that lost power during it, then ask again.
+	RecoveryPhase: 12 * time.Second,
 }
 
 // Verifies: [atomic], [conserves], [resolves]
