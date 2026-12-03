@@ -11554,6 +11554,13 @@ Verified:
     write at once and whether or not the disk stalls them, as on Linux (the
     inode lock, the file's offset): each takes the file's end or the handle's
     offset when it writes.
+  - [linearizable] Without a crash, every operation is one step: whatever
+    goroutines use the disk at once, through whatever handles, what they see is
+    what the same operations give run one at a time, in some order that keeps
+    each before those that started after it ended, on a POSIX file system as
+    the os package shows it (internal/fsmodel, checked against the operating
+    system). On a disk that stalls, is slow or injects errors too, where a
+    failed operation did nothing.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
   - [crash-explores] Every state the rules allow happens for some seed.

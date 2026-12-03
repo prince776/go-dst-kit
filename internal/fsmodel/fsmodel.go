@@ -18,6 +18,11 @@
 // operations).
 //
 // Only tests import it.
+//
+// Verified:
+//   - [model-is-the-os] Every operation's result and error kind, and the
+//     tree left behind, are what the os package gives on a real
+//     directory, on Linux and on macOS.
 package fsmodel
 
 import (

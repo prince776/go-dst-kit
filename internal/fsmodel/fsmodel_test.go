@@ -38,6 +38,7 @@ func osTree(t *testing.T, dir string) string {
 	return strings.Join(lines, "")
 }
 
+// Verifies: [model-is-the-os]
 // Fails if: for any of 300 random sequences of 60 operations (two
 // clients' worth of handles, every kind of operation), the model's result
 // for an operation isn't the operating system's on a real directory, or
