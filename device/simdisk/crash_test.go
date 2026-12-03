@@ -689,13 +689,116 @@ func testCrashHoles(t *testing.T, ordered bool) {
 	}
 }
 
+// bystanders plays two rounds of unsynced work and a crash on a disk with
+// holes at holeProb, and returns after each crash the file h (three
+// unsynced pages appended each round: the one file holes can change),
+// and everything holes can't: the files a and b (each round truncates
+// them before writing, and a file with a truncate pending is never
+// written back page by page) and which of the round's names exist. h's
+// writes come first, so in harsh mode its hole draws come before the
+// others' prefixes and tears; in ordered mode, before the next crash's.
+func bystanders(t *testing.T, seed uint64, ordered bool, holeProb float64) (h, rest [2]string) {
+	t.Helper()
+	opts := testOpts{Ordered: ordered, HoleProb: holeProb, TornWriteProb: 0.5, PageSize: testPage}
+	sim := newSim(seed, opts)
+	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
+	res := sim.Run(func(*dst.World) {
+		fsys := disk.World.FS()
+		must := func(err error) {
+			if err != nil {
+				panic(err)
+			}
+		}
+		file := func(name string, flag int, do func(f dst.File) error) {
+			f, err := fsys.OpenFile(name, flag, 0o644)
+			must(err)
+			must(do(f))
+			must(f.Close())
+		}
+		write := func(name, data string) {
+			file(name, os.O_WRONLY|os.O_APPEND, func(f dst.File) error { _, err := f.Write([]byte(data)); return err })
+		}
+		for _, name := range []string{"h", "a", "b"} {
+			file(name, os.O_CREATE|os.O_WRONLY, func(f dst.File) error {
+				if _, err := f.Write([]byte(strings.Repeat(strings.ToUpper(name), 4))); err != nil {
+					return err
+				}
+				return f.Sync()
+			})
+		}
+		must(dst.SyncDir(fsys, "."))
+		for round := range 2 {
+			write("h", "xyzwuv")
+			file("a", os.O_WRONLY, func(f dst.File) error { return f.Truncate(1) })
+			write("a", "pqrs")
+			write("a", "tu")
+			file("b", os.O_WRONLY, func(f dst.File) error { return f.Truncate(2) })
+			write("b", "klmn")
+			for _, name := range []string{"c", "e"} {
+				file(fmt.Sprint(name, round), os.O_CREATE|os.O_WRONLY, func(f dst.File) error { return nil })
+			}
+			disk.Crash()
+			disk.PowerOn()
+			for _, name := range []string{"h", "a", "b", fmt.Sprint("c", round), fmt.Sprint("e", round)} {
+				b, err := dst.ReadFile(fsys, name)
+				switch {
+				case name == "h":
+					must(err)
+					h[round] = string(b)
+				case errors.Is(err, fs.ErrNotExist):
+					rest[round] += name + " is gone;"
+				default:
+					must(err)
+					rest[round] += name + "=" + string(b) + ";"
+				}
+			}
+		}
+	})
+	if res.Err != nil {
+		t.Fatalf("seed %d: %v", seed, res.Err)
+	}
+	return h, rest
+}
+
 // Verifies: [holes-own-stream]
 // Fails if: a disk whose hole draws all say "no" (a tiny HoleProb) ends a
 // crash differently from a disk without holes, for any sequence and seed:
-// a hole draw taken from the disk's main stream shifts every later
+// a hole decision taken from the disk's main stream shifts every later
 // prefix and tear; or, against vacuity, holes at 0.5 never change an
 // outcome.
+// And for holes that do happen (bystanders, 0.5, two crashes): fails if
+// anything holes can't touch (two files never written back page by page,
+// and which new names survive) differs, after either crash, from the same
+// seed's run without holes: a hole's page choices, or its decision, drawn
+// from the main stream shift the other files' prefixes and tears (harsh
+// mode) or the next crash's (ordered mode). Against vacuity: the holed
+// file must differ in some seeds, in each mode and after each crash, and
+// what is compared must vary with the seed (it is drawn, not fixed).
 func TestHolesOwnStream(t *testing.T) {
+	for _, ordered := range []bool{false, true} {
+		var holed [2]int
+		var kinds [2]map[string]bool
+		kinds[0], kinds[1] = map[string]bool{}, map[string]bool{}
+		for seed := uint64(1); seed <= 400; seed++ {
+			hOff, off := bystanders(t, seed, ordered, 0)
+			hOn, on := bystanders(t, seed, ordered, 0.5)
+			for round := range 2 {
+				if on[round] != off[round] {
+					t.Fatalf("%s, seed %d, crash %d: with holes at 0.5 what holes can't touch is\n  %q\nwithout holes\n  %q", modeName(ordered), seed, round+1, on[round], off[round])
+				}
+				if hOn[round] != hOff[round] {
+					holed[round]++
+				}
+				kinds[round][off[round]] = true
+			}
+		}
+		for round := range 2 {
+			if holed[round] < 20 || len(kinds[round]) < 10 {
+				t.Fatalf("%s, crash %d: holes changed the holed file in %d of 400 seeds (want 20 or more), and the rest took %d forms (want 10 or more)", modeName(ordered), round+1, holed[round], len(kinds[round]))
+			}
+		}
+	}
+
 	for _, ordered := range []bool{false, true} {
 		r := rand.New(rand.NewPCG(9, 3))
 		changed := 0
