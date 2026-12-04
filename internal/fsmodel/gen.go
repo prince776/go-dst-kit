@@ -91,6 +91,13 @@ func (g *Gen) Next() In {
 		if g.DirHandles[h] && (k >= 46 && k < 52 || k >= 64 && k < 68) {
 			k = 30 // a Read, where a file's handle would Seek, Preallocate or MmapRead
 		}
+		if g.DirHandles[h+listedMark] && k >= 28 && k < 40 {
+			// A Read of a directory handle that has been listed: where
+			// the listing left the handle's offset is the file system's
+			// own (ext4's end-of-directory offset makes read(2) say
+			// EINVAL where it says EISDIR before), so ReadAt instead.
+			k = 40
+		}
 	}
 	switch {
 	case k < 22:
@@ -167,6 +174,10 @@ func (g *Gen) Next() In {
 	return In{Kind: ReadDir, Path: pick(g, []string{"", "d", "e", "a", "f"})}
 }
 
+// listedMark, after a handle's name in DirHandles, says the handle has
+// been listed (shared by the clients of a run, as the handles are).
+const listedMark = " listed"
+
 // more are the helper operations: Create, Open, WriteFile, SyncDir,
 // Name, a directory handle's listing, Chtimes, FreeSpace, the temporary
 // names, DirFS, Glob and the walks.
@@ -198,6 +209,7 @@ func (g *Gen) more(k int, handles []string) In {
 					g.listed = map[string]bool{}
 				}
 				g.listed[h] = true
+				g.DirHandles[h+listedMark] = true
 				return In{Kind: HReadDir, H: h, N: g.IntN(3)}
 			}
 		}
