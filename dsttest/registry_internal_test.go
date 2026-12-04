@@ -49,14 +49,14 @@ func TestRootAndNetByName(t *testing.T) {
 			})
 	}
 	mix := fault.Mix{}.With(pick("net", fault.Devices[*tagNet]("net")), pick("disk", fault.Devices[*tagDisk]("disk")))
-	var got []string
+	// check notes what is wrong, for the test to read from the report (a
+	// sweep's runs are in worker processes).
 	check := func(ok bool, what string) {
 		if !ok {
-			got = append(got, what)
+			run.Note("wrong", what)
 		}
 	}
-	reached := false
-	o := Options{Seeds: 1, Faults: mix, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, inProcess: true,
+	o := Options{Seeds: 1, Faults: mix, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1,
 		Network: func(env sim.Env) device.Network { return &tagNet{DefaultNetwork(env)} }}
 	rep := Sweep(t, o, func(h *Harness) {
 		run = h
@@ -82,15 +82,15 @@ func TestRootAndNetByName(t *testing.T) {
 			_, inner = dst.LookupDevice[*simnet.Network](w, "net")
 			check(inner, "the network the run's wraps isn't found")
 			check(dst.OnlyDevice[*tagNet](w) == nh, "OnlyDevice doesn't find the network")
-			reached = true
+			h.Note("reached", true)
 			return nil
 		})
 	})
 	if len(rep.Failed) > 0 {
 		t.Fatalf("seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
-	if len(got) > 0 || !reached {
-		t.Fatalf("reached the end: %v\n%s", reached, strings.Join(got, "\n"))
+	if got, reached := NotesOf[string](rep, "wrong"), NotesOf[bool](rep, "reached"); len(got) > 0 || len(reached) != 1 {
+		t.Fatalf("reached the end: %v\n%s", len(reached) == 1, strings.Join(got, "\n"))
 	}
 	var picked []string
 	for _, k := range NotesOf[string](rep, "picked") {
