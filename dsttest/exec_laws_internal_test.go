@@ -622,15 +622,15 @@ func TestWorkerSameCall(t *testing.T) {
 
 // Verifies: [worker-gomaxprocs]
 // Fails if a worker of 2, the environment not setting GOMAXPROCS, runs
-// with other than max(1, P/2) (P this process's); or one of the default
-// P workers with other than 1; or one whose environment sets GOMAXPROCS=3
+// with other than 1 (on a machine of more than 2 Ps, P/2 would be more);
+// or one of the default P workers with other than 1; or one whose environment sets GOMAXPROCS=3
 // with other than 3; or a worker refuses its sweep because its Parallel's
 // default (its GOMAXPROCS) differs from this process's.
 func TestWorkerGOMAXPROCS(t *testing.T) {
 	needWorkers(t)
 	p := runtime.GOMAXPROCS(0)
-	if p < 2 && !execution.IsWorker() { // a worker's own is its share: it goes on to the sweeps
-		t.Skip("with GOMAXPROCS 1 a worker's share is the same as this process's")
+	if p < 4 && !execution.IsWorker() { // a worker's own is 1: it goes on to the sweeps
+		t.Skip("with GOMAXPROCS under 4 two workers of P/2 would get 1 too")
 	}
 	if f := flag.Lookup("test.cpu"); f != nil && f.Value.String() != "" {
 		t.Skip("-test.cpu chooses the workers' GOMAXPROCS")
@@ -653,7 +653,7 @@ func TestWorkerGOMAXPROCS(t *testing.T) {
 		name string
 		rep  Report
 		want int
-	}{{"unset", shared, max(1, p/2)}, {"unset, default Parallel", one, 1}, {"GOMAXPROCS=3", chosen, 3}} {
+	}{{"unset", shared, 1}, {"unset, default Parallel", one, 1}, {"GOMAXPROCS=3", chosen, 3}} {
 		got := NotesOf[int](c.rep, "procs")
 		if len(got) != o.Seeds {
 			t.Fatalf("%s: %d notes, want %d: %+v", c.name, len(got), o.Seeds, c.rep.Failed)

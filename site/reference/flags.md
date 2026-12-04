@@ -47,7 +47,7 @@ its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
 | Flag | Default | Does |
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
-| `-dst.budget=B` | `runs:1000,parked:4000,heap:1g` | when a worker process is replaced: after so many runs, parked goroutines or heap |
+| `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 

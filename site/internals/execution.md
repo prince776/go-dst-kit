@@ -24,9 +24,11 @@ reruns, a bundle's rerun) and builds the Report.
 ```
 
 `-dst.parallel=N` (`Options.Parallel`, default GOMAXPROCS) is the number
-of workers. A run executes one goroutine at a time, so each of N workers
-gets GOMAXPROCS max(1, P/N), P the parent's, unless you set GOMAXPROCS or
-`-test.cpu` ([worker-gomaxprocs]).
+of workers. A run executes one goroutine at a time, so each worker gets
+GOMAXPROCS 1, however many there are, unless you set GOMAXPROCS or
+`-test.cpu` ([worker-gomaxprocs]). More Ps only add thread wake-ups to
+each handoff: one worker of tutorial chapter 5 ran 14-20% slower with 2
+or 8 Ps than with 1.
 
 ## Why processes
 
@@ -121,7 +123,7 @@ the environment, a map's order) ([worker-explains-early-end]).
 ## Budgets and recycling
 
 A worker is replaced when it has spent any part of its budget
-(`-dst.budget`, default `runs:1000,parked:4000,heap:1g`)
+(`-dst.budget`, default `runs:1000,parked:4000` and a heap share)
 ([worker-recycle]):
 
 | Part | Measures |
@@ -130,15 +132,26 @@ A worker is replaced when it has spent any part of its budget
 | `parked` | goroutines its runs left halted for good |
 | `heap` | memory the Go runtime holds from the OS (heap and goroutine stacks), less what it returned |
 
+The default heap share is a quarter of the machine's physical memory
+divided among the workers, at least 128 MiB and at most 1 GiB
+([worker-heap-default]): 1 GiB each for 4 workers on 16 GB, 512 MiB
+each for 8. Where physical memory can't be read (not macOS or Linux),
+it is 1 GiB. A container's memory limit isn't read: set `heap` yourself
+there. `parked` stays 4,000 at any size: what a parked goroutine costs
+in memory (its stack, what it holds) is already in `heap`; the count
+bounds what grows with goroutines whatever the memory, the garbage
+collector's stack scans and the stall watcher's goroutine profiles.
+
 The worker reports these **after each run's answer**, and the parent
 checks them then; nothing is measured during a run. So:
 
-- **A single run is not bounded.** One run can grow past 1 GiB; the
-  worker is retired after it answers.
-- **A worker is bounded by the budget plus its last run:** under 1 GiB
-  when its last run started, plus that run's peak.
-- **The total** is about N × (1 GiB + the largest run's peak), plus the
-  parent's Reports. A retired worker exits as its replacement starts, so
+- **A single run is not bounded.** One run can grow past the heap
+  budget; the worker is retired after it answers.
+- **A worker is bounded by the budget plus its last run:** under its
+  heap share when its last run started, plus that run's peak.
+- **The total** is about N × (heap share + the largest run's peak), plus
+  the parent's Reports: about a quarter of memory, plus peaks, by
+  default. A retired worker exits as its replacement starts, so
   for a moment both exist.
 
 **Hung workers.** A worker's `-test.timeout` is the test's remaining

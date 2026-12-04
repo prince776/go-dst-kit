@@ -30,9 +30,10 @@
 //   - [no-seed-in-coordinator] Under Workers, no job runs in the
 //     coordinator.
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or the
-//     command line -test.cpu), each of n workers runs with GOMAXPROCS
-//     max(1, P/n), P this process's: a run is one goroutine at a time,
-//     and n workers of P each would contend for P cores.
+//     command line -test.cpu), each worker runs with GOMAXPROCS 1, however
+//     many workers there are: a run is one goroutine at a time, and more
+//     Ps only add thread wake-ups to each handoff (tutorial ch5, one
+//     worker: 2 or 8 Ps were 14-20% slower than 1).
 //
 // Verified:
 //   - [breach-never-hangs] A worker that breaks the protocol doesn't keep
@@ -53,6 +54,12 @@
 //     before its hello, fails Do (with what it printed); a job it was
 //     given has no outcome. One that hung before its hello, until its
 //     timeout, fails Do saying it hung, with its goroutines.
+//   - [worker-heap-default] With no heap budget given, a worker's is a
+//     quarter of the machine's physical memory shared by the n workers,
+//     at least 128 MiB and at most 1 GiB (DefaultHeap); 1 GiB where
+//     physical memory can't be read. It is read with the standard library
+//     alone: sysctl hw.memsize on macOS, /proc/meminfo's MemTotal on
+//     Linux.
 package execution
 
 import (
@@ -65,7 +72,6 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/metrics"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -315,7 +321,7 @@ func (e *workers) start() (*worker, error) {
 	e.nextID++
 	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
 	w.cmd = command(e.spawn, workerEnv+"=1")
-	w.cmd.Env = append(w.cmd.Env, workerProcs(e.n)...)
+	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	w.cmd.Stdout, w.cmd.Stderr = w.out, w.out
 	w.cmd.ExtraFiles = []*os.File{jobsR, resW} // fd 3, fd 4
 	if err := w.cmd.Start(); err != nil {
@@ -689,17 +695,17 @@ func childTimeout() time.Duration {
 	return max(left, time.Second)
 }
 
-// workerProcs is the GOMAXPROCS a worker of n gets, as an environment
-// entry ([worker-gomaxprocs]): none when the user chose it (the
+// workerProcs is the GOMAXPROCS a worker gets, as an environment entry
+// ([worker-gomaxprocs]): 1, or none when the user chose it (the
 // environment's GOMAXPROCS, or -test.cpu, which the worker inherits).
-func workerProcs(n int) []string {
+func workerProcs() []string {
 	if _, set := os.LookupEnv("GOMAXPROCS"); set {
 		return nil
 	}
 	if f := flag.Lookup("test.cpu"); f != nil && f.Value.String() != "" {
 		return nil
 	}
-	return []string{"GOMAXPROCS=" + strconv.Itoa(max(1, runtime.GOMAXPROCS(0)/max(n, 1)))}
+	return []string{"GOMAXPROCS=1"}
 }
 
 // dropped are the test binary's flags a child doesn't inherit.

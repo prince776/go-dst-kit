@@ -156,7 +156,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		r.ex = execution.InProcess(opts.Parallel, r.handle)
 		r.hits0 = plantcount.All()
 	} else {
-		b := budget()
+		b := budget(opts.Parallel)
 		if opts.budget != nil {
 			b = *opts.budget
 		}
@@ -513,10 +513,12 @@ func siteNames(log []sched.StepRecord) map[uint64]string {
 	return out
 }
 
-// budget is a worker's budget: -dst.budget, else 1000 runs, 4000
-// goroutines left parked, 1 GiB.
-func budget() execution.Budget {
-	b := execution.Budget{Jobs: 1000, Parked: 4000, Heap: 1 << 30}
+// budget is a worker's budget, one of n: -dst.budget, else 1000 runs,
+// 4000 goroutines left parked, and a heap of a quarter of the machine's
+// memory shared by the n workers, between 128 MiB and 1 GiB
+// ([worker-heap-default]).
+func budget(n int) execution.Budget {
+	b := execution.Budget{Jobs: 1000, Parked: 4000, Heap: execution.DefaultHeap(execution.PhysicalMemory(), n)}
 	for _, kv := range strings.Split(*flagBudget, ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(kv), ":")
 		if !ok {

@@ -4833,9 +4833,11 @@ reruns, a bundle's rerun) and builds the Report.
 ```
 
 `-dst.parallel=N` (`Options.Parallel`, default GOMAXPROCS) is the number
-of workers. A run executes one goroutine at a time, so each of N workers
-gets GOMAXPROCS max(1, P/N), P the parent's, unless you set GOMAXPROCS or
-`-test.cpu` ([worker-gomaxprocs]).
+of workers. A run executes one goroutine at a time, so each worker gets
+GOMAXPROCS 1, however many there are, unless you set GOMAXPROCS or
+`-test.cpu` ([worker-gomaxprocs]). More Ps only add thread wake-ups to
+each handoff: one worker of tutorial chapter 5 ran 14-20% slower with 2
+or 8 Ps than with 1.
 
 ## Why processes
 
@@ -4930,7 +4932,7 @@ the environment, a map's order) ([worker-explains-early-end]).
 ## Budgets and recycling
 
 A worker is replaced when it has spent any part of its budget
-(`-dst.budget`, default `runs:1000,parked:4000,heap:1g`)
+(`-dst.budget`, default `runs:1000,parked:4000` and a heap share)
 ([worker-recycle]):
 
 | Part | Measures |
@@ -4939,15 +4941,26 @@ A worker is replaced when it has spent any part of its budget
 | `parked` | goroutines its runs left halted for good |
 | `heap` | memory the Go runtime holds from the OS (heap and goroutine stacks), less what it returned |
 
+The default heap share is a quarter of the machine's physical memory
+divided among the workers, at least 128 MiB and at most 1 GiB
+([worker-heap-default]): 1 GiB each for 4 workers on 16 GB, 512 MiB
+each for 8. Where physical memory can't be read (not macOS or Linux),
+it is 1 GiB. A container's memory limit isn't read: set `heap` yourself
+there. `parked` stays 4,000 at any size: what a parked goroutine costs
+in memory (its stack, what it holds) is already in `heap`; the count
+bounds what grows with goroutines whatever the memory, the garbage
+collector's stack scans and the stall watcher's goroutine profiles.
+
 The worker reports these **after each run's answer**, and the parent
 checks them then; nothing is measured during a run. So:
 
-- **A single run is not bounded.** One run can grow past 1 GiB; the
-  worker is retired after it answers.
-- **A worker is bounded by the budget plus its last run:** under 1 GiB
-  when its last run started, plus that run's peak.
-- **The total** is about N × (1 GiB + the largest run's peak), plus the
-  parent's Reports. A retired worker exits as its replacement starts, so
+- **A single run is not bounded.** One run can grow past the heap
+  budget; the worker is retired after it answers.
+- **A worker is bounded by the budget plus its last run:** under its
+  heap share when its last run started, plus that run's peak.
+- **The total** is about N × (heap share + the largest run's peak), plus
+  the parent's Reports: about a quarter of memory, plus peaks, by
+  default. A retired worker exits as its replacement starts, so
   for a moment both exist.
 
 **Hung workers.** A worker's `-test.timeout` is the test's remaining
@@ -6129,7 +6142,7 @@ its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
 | Flag | Default | Does |
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
-| `-dst.budget=B` | `runs:1000,parked:4000,heap:1g` | when a worker process is replaced: after so many runs, parked goroutines or heap |
+| `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
@@ -6812,6 +6825,14 @@ page is now generated from `docs/compatibility.md` and checked against
 it.
 
 ### Behaviour that changed under the same name
+
+- **A worker's default heap budget** (`-dst.budget`'s `heap`) is a
+  quarter of physical memory divided among the workers, from 128 MiB to
+  1 GiB (was 1 GiB each): 8 workers on a 16 GB machine now get 512 MiB
+  each ([worker-heap-default]). `runs` and `parked` are unchanged.
+- **Every worker runs with GOMAXPROCS 1** unless you set GOMAXPROCS or
+  `-test.cpu` (was P/N, more than 1 with `-dst.parallel` below P): more
+  Ps only slowed a run ([worker-gomaxprocs]).
 
 - **A host's tree over several disks** (`dsttest.Mount`) resolves the
   names involved before it refuses a rename or link across disks, or the
@@ -9235,9 +9256,9 @@ Verified:
     the last run the test made before it ended (file:line), and whether that run
     returned the test's own report (the path depends on something else) or an
     empty one, too large to hand over.
-  - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu
-    is given), each of a sweep's n workers runs with GOMAXPROCS max(1, P/n),
-    P the test process's.
+  - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu is
+    given), each of a sweep's workers runs with GOMAXPROCS 1, however many there
+    are.
   - [worker-races-reported] In a -race build, a data race the race detector
     reports in a worker process during a seed's run fails that seed, and no
     other seed of that worker, with a RaceError carrying the detector's report.

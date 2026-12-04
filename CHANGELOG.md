@@ -140,6 +140,14 @@ it.
 
 ### Behaviour that changed under the same name
 
+- **A worker's default heap budget** (`-dst.budget`'s `heap`) is a
+  quarter of physical memory divided among the workers, from 128 MiB to
+  1 GiB (was 1 GiB each): 8 workers on a 16 GB machine now get 512 MiB
+  each ([worker-heap-default]). `runs` and `parked` are unchanged.
+- **Every worker runs with GOMAXPROCS 1** unless you set GOMAXPROCS or
+  `-test.cpu` (was P/N, more than 1 with `-dst.parallel` below P): more
+  Ps only slowed a run ([worker-gomaxprocs]).
+
 - **A host's tree over several disks** (`dsttest.Mount`) resolves the
   names involved before it refuses a rename or link across disks, or the
   removal of a mount point, as Linux does: ordinary `Stat` calls on the
