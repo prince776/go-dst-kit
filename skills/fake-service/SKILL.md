@@ -1,14 +1,14 @@
 ---
 name: fake-service
-description: Fake a service a go-dst-kit simulation can't run (an object store, a database, a payments API) so it fails the way the real one does - fault points with dst.Call, dst.Inject and dst.Step.
+description: Fake a service a go-dst-kit simulation can't run (an object store, a database, a payments API) so it fails the way the real one does - a plain fake, a wrapper with dst.Call fault points, dst.Inject for error answers, dst.Step for half-done operations, a service host for outages.
 ---
 
 # Fake a service you don't run
 
-A fake that always succeeds tests nothing. Keep the fake plain: a correct,
-in-memory version of the client interface. Then add faults in a wrapper
-with the same interface, one `dst.Call` per method. Site page
-`guides/fakes` is the long form.
+A fake that always succeeds tests nothing, and a fake that fails in ways
+the real service never does reports bugs that aren't. Pages named below
+are under `$KIT/site/`, where
+`KIT=$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)`.
 
 ```go complete
 package bank
@@ -50,22 +50,70 @@ func (f Faulty) Transfer(ctx context.Context, from, to string, n int) error {
 }
 ```
 
-1. **Pick the errors.** Return what the real client returns. Before (Fail)
-   means refused: nothing happened. After (FailAfter) means the reply was
-   lost after the service acted. If the real client can't tell them
-   apart, use the same error for both. A read maps both to one error; a
-   write is where FailAfter finds bugs.
-2. **Partial operations.** Put a `dst.Step` between the effects of an
-   operation that can stop halfway, and return at once on its error
-   (dstlint's `step-result` rule reports one thrown away).
-3. **Error answers.** `dst.Call` can't make the service *answer* with an
-   error (a 429, a failed precondition). For that, call `dst.Inject` in
-   the fake and return the error response on `dst.Fail`.
-4. **Enable them.** Put `"points"` in `fault.Enable`. Name points
-   `service.operation`; add `"service.outage"` and run the service on
-   `h.Service` to take a whole service down. `Options.Points` overrides
-   rates by name prefix. Give points some latency (`Slow`), or crashes
-   never land inside a call.
-5. **Check they fired.** Each firing counts as a coverage marker, so
+1. **Keep the fake plain and correct.** An in-memory version of the
+   client interface, usable in any test. Faults go in a wrapper with the
+   same interface, one `dst.Call` per method, one per remote round trip
+   (a multipart upload gets one per part). Don't use fault points to
+   fake crashes or partitions of your own system: the runner does those.
+
+2. **Choose the errors from the real client.** `dst.Call` decides per
+   call: None (the operation runs), Fail (`Errors.Before`, the operation
+   doesn't run: refused), FailAfter (the operation runs, the caller gets
+   `Errors.After`: the reply was lost). Most bugs live in FailAfter: the
+   write happened and the caller thinks it didn't.
+   - Map "definitely not done" (a 503 before processing, a failed
+     precondition) to Before, "don't know" (a timeout) to After. If the
+     real client can't tell them apart, use one error for both, so the
+     code under test treats every error as possibly applied.
+   - A read maps both to one error. A read with side effects (a
+     consuming receive, a lease renewal) is a write.
+
+3. **Act like a server that has the request.** Injected latency waits on
+   the caller's context; if it ends first, `Call` returns the context's
+   error, but the operation still happens unless the decision was Fail.
+   So the fake must not give up because the caller's context is done. A
+   context already done means the request is never sent.
+
+4. **Model the answers too.** `dst.Call` can't make the service *answer*
+   with an error (a 429, a precondition failure, an error inside a 200).
+   For those, call `dst.Inject` in the fake and return the error response
+   when it says so. Model the service's documented failure modes:
+   [failure-modes.md](failure-modes.md).
+
+5. **Half-done operations.** Put a `dst.Step` between the effects of an
+   operation that can stop partway (debited, not credited), and return at
+   once on its error; dstlint's `step-result` rule reports one thrown
+   away. A stopped call returns `Errors.Before` though earlier steps took
+   effect: the case where "unavailable" doesn't mean "nothing happened".
+   The payments example's planted bug, a payer that retries an
+   "unavailable" transfer under a new idempotency key, pays twice only
+   in a call stopped after paying.
+
+6. **Enable and size them.** Put `"points"` in `fault.Enable`. Names are
+   `service.operation`. Rates are drawn per seed: a third of seeds keep a
+   point quiet; the rest fail 0.1% to 20% of calls, some slowed 1ms to 1s.
+   Points fire only in the fault phase. `Options.Points` overrides by
+   name prefix (`{"bank.": {}}` silences the bank). Give points latency,
+   or crashes never land inside a call.
+
+7. **A whole service down.** Run the fake's server on `h.Service` and
+   enable `"service.outage"`. Keep what must survive an outage outside
+   the service host's start function, or on its disk. Host faults (power
+   loss, kills, pauses) skip service hosts; link faults and outages
+   don't.
+
+8. **Check they fired.** Each firing counts as a marker (`point NAME:
+   fail`, `: fail-after`, `: slow`, `: outage`), so
    `h.Expect("point bank.transfer: fail-after")` fails a sweep that never
    reached the ambiguous case.
+
+9. **Free it at the run's end.** A goroutine still blocked when a run
+   ends stays parked, holding the fake. If the fake holds much, empty it
+   with `h.OnRelease`.
+
+## Read when
+
+- The tools for each kind of fault, rates, overrides, Buggify: `$KIT/site/guides/fakes.md` (/guides/fakes)
+- Service hosts, `dst.Step`, keeping the fake's state: `$KIT/site/guides/services.md` (/guides/services)
+- A worked example end to end: `$KIT/site/tutorial/5-faking-a-service.md` (/tutorial/5-faking-a-service)
+- What a fault point does exactly: `$KIT/site/reference/fault-model.md` (/reference/fault-model)

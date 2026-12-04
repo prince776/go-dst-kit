@@ -1,15 +1,17 @@
 ---
 name: write-sim-test
-description: Write a go-dst-kit simulation test for a Go system - servers on hosts, a workload of clients, and checks that state what the system guarantees - then grow its faults and prove it.
+description: Write a go-dst-kit simulation test for a Go system - servers on hosts, a workload of clients that act like real ones, checks that state what the system guarantees - then grow its faults, prove it with plants, and size its seeds.
 ---
 
 # Write a simulation test
 
-The test below is the shape to start from: servers on hosts, clients in
-the workload, the model outside every host, and checks named for what
-the system guarantees. Site pages `tutorial/1-a-store-on-a-host` to
-`tutorial/4-checks` build one step by step; `guides/workload` and
-`guides/checks` are the design advice.
+A simulation finds bugs only in what the workload makes the system do,
+and reports them only through checks. Most of a test's power is in those
+two choices, not in the runner. Pages named below are under
+`$KIT/site/`, where `KIT=$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)`;
+`go doc` gives exact signatures.
+
+The shape to start from:
 
 ```go complete
 package store_test
@@ -25,47 +27,134 @@ import (
 )
 
 func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 200, Faults: fault.Enable("host.crash", "link.cut")}
+	opts := dsttest.Options{Seeds: 200, Faults: fault.Enable("host.power-loss", "link.cut")}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		for _, name := range []string{"db1", "db2", "db3"} {
 			h.Host(name, func(w *dst.World) { serve(w, name) }) // runs again after each restart
 		}
 		acked := map[string]string{} // the model: outside every host, so it survives crashes
-		h.Go(func(w *dst.World) { // a client, on the test's own host, which never fails
-			for i := 0; h.Phase() == dsttest.Faulty; i++ {
-				k, v := fmt.Sprint("k", w.Rand().IntN(8)), fmt.Sprint(i)
-				if put(w, k, v) == nil {
-					acked[k] = v
-					h.Sometimes("write acked")
+		for c := range 2 {
+			h.Go(func(w *dst.World) { // clients, on the test's own host, which never fails
+				for i := 0; h.Phase() == dsttest.Faulty; i++ {
+					k, v := fmt.Sprint("k", w.Rand().IntN(8)), fmt.Sprint(c, "-", i)
+					if put(w, k, v) == nil {
+						acked[k] = v
+						h.Sometimes("write acked")
+					}
+					w.Sleep(10 * time.Millisecond)
 				}
-				w.Sleep(10 * time.Millisecond)
-			}
-		})
+			})
+		}
 		h.Expect("write acked") // a sweep where no write succeeds tested nothing
 		h.Final("acknowledged writes survive", func(w *dst.World) error { return readBack(w, acked) })
 	})
 }
 
 // Your system's, in place of these.
-func serve(w *dst.World, name string)                       {}
-func put(w *dst.World, k, v string) error                   { return nil }
+func serve(w *dst.World, name string)                      {}
+func put(w *dst.World, k, v string) error                  { return nil }
 func readBack(w *dst.World, acked map[string]string) error { return nil }
 ```
 
-1. **Hosts.** `h.Host` boots a server; its start function is the server's
-   `main`, run again on what the disk kept after every restart. Anything
-   a run uses is created inside the setup function: seeds run in parallel.
-2. **Workload.** Clients go in `h.Go`, doing what real clients do, as
-   variously as a run allows. Every workload goroutine must return by the
-   end of the run, or the seed fails as stuck.
-3. **Checks.** Use `h.Always` for what holds at every step and `h.Final`
-   for what holds once faults stop. For linearizability, record the
-   clients' calls with `check.NewHistory` and check them with
-   `check.Linearizable`. Pair each `h.Sometimes` with `h.Expect` so a
-   sweep that never reached it fails.
-4. **Faults.** Start with none and get a clean pass. Then enable one
-   family at a time, up to `dsttest.DefaultFaults()`.
-5. **Prove it.** Run `go test -run TestStore -dst.seeds=500` (the flag
-   reaches `dsttest.Run`, not `Sweep`). Read the
-   coverage table: a marker few seeds reach is barely tested. Then plant
-   a bug per check (skill `write-plant`).
+## Steps
+
+1. **Put each piece where it lives.**
+   - Servers go on hosts: `h.Host(name, start)` runs `start` as the
+     host's `main`, and again after every restart, on what its disk kept.
+     Keep a pointer to the current incarnation if checks need it.
+   - Clients are the workload, in `h.Go`, on the test's own host, which
+     never fails. Every workload goroutine, and every goroutine it starts,
+     must return by the end of the recovery phase, or the seed fails as
+     stuck. A loop meant to run forever goes on `h.World().Go`.
+   - The model and fakes go in the setup function, outside every host,
+     so they survive crashes.
+   - Create everything a run uses inside the setup function. Seeds run
+     in worker processes: a variable of the test function written by the
+     setup changes the worker's copy, and an assertion on it after the
+     sweep checks nothing. Report observations with `h.Note` and read
+     them with `dsttest.NotesOf` or `dsttest.SumNotes`.
+   - Check: the test passes with no faults (`Faults` left unset) before
+     you add any.
+
+2. **Make the clients act like real ones.** Doing less misses bugs; doing
+   more reports bugs that aren't.
+   - Retry the same request (same ID, same body) after an error or a
+     timeout, and expect the same answer to a resend.
+   - Call every writer of shared state, often: lost updates need two
+     writers in the same window. Run several clients per identity.
+   - Cover every kind of answer (not found, refused, quota), sizes near
+     the code's boundaries, and misuse a real client can send (a replay,
+     a stale version), checked to be refused.
+   - Draw data from `w.Rand()` so seeds vary the data too; keep going
+     for the whole fault phase.
+   - Record what a client sent *before* sending it: a request whose reply
+     is lost may still take effect.
+   - A fixed amount of work stops starting operations when
+     `h.Phase()` leaves `dsttest.Faulty`, so it fits the run.
+   - Give every request a deadline. A read with none can hang after a
+     power loss: only TCP keep-alive, 15 seconds later, ends it, and not
+     always (site page `tutorial/6-a-failing-seed`, "`dst trace`").
+
+3. **Write checks that mean something.** The reference
+   [checks.md](checks.md) has the details; the judgement in short:
+   - Name each check for the guarantee it states: `h.Always` for what
+     holds after every step (no World use, cheap), `h.Final` for what
+     holds once faults stop. A `h.Failf` inline has no name, so a plant
+     can't be matched to it.
+   - Promise only what the system documents. Read its contract before
+     writing the check; on raft, two of three new failures in one round
+     were checks promising more than raft does.
+   - Check only what's observable: with two consumers, the recorded order
+     isn't the handoff order.
+   - Allow for the faults in liveness bounds ("leader within 2s of the
+     cluster being quiet": `h.Quiet`, `h.Timeline`), in true time
+     (`h.Now`), never a host's skewed `w.Now`.
+   - For linearizability record a `check.History` and use
+     `check.Linearizable`; mark a timed-out write `Abandon`, not `Fail`.
+     For crash recovery of an ordered log, `check.Prefix`.
+   - Pair each `h.Sometimes` with `h.Expect`, so a sweep that never
+     reached it fails instead of passing.
+
+4. **Add faults one family at a time.** `Options.Faults` defaults to
+   none. Enable one family (`host.power-loss`, then `link.cut`, then
+   `disk.torn`, ...), get it green, then move to
+   `dsttest.DefaultFaults()`. Some faults are left out of the default on
+   purpose and are enabled by name when the system expects them:
+   `process.kill`, `host.crash`, `host.lose`, `clock.step`,
+   `disk.corrupt`, `disk.data-writeback` (ext4 `data=writeback`: zeros
+   inside a file after a crash). A kill halts every goroutine of the
+   process at its next World operation and runs no defers, as a real
+   SIGKILL does; don't treat a missing deferred cleanup as a bug.
+
+5. **Rule out a vacuous pass.** Go through [vacuous-passes.md](vacuous-passes.md)
+   before trusting a green sweep. The usual one: instant fakes, so
+   crashes land only between requests. Pair crashes with latency
+   (`points.latency`).
+
+6. **Prove each check.** Plant the bug each check is for and show it
+   fails, and fails through that check (skill `write-plant`).
+
+7. **Size the seeds.** `-dst.seeds` and `-dst.first` shape `dsttest.Run`
+   alone, not `dsttest.Sweep` or `dsttest.Plants`. Every push: a fixed
+   range (`Options.Seeds`, default 100) as a regression gate. Nightly:
+   `-dst.seeds=N -dst.first=random -dst.keepgoing`, N sized to a few
+   minutes per test. Read the coverage table: a marker few seeds reach is
+   barely tested.
+
+8. **Keep memory bounded.** A goroutine blocked at a run's end stays
+   parked for good, holding what it references; a worker is replaced
+   after its budget (`-dst.budget`). A fake that holds a lot is emptied
+   with `h.OnRelease`.
+
+Never make a failure pass by weakening a check, narrowing the faults or
+lowering the seeds: skill `triage-seed`.
+
+## Read when
+
+- Designing the workload, phases, features: `$KIT/site/guides/workload.md` (/guides/workload)
+- Writing checks, bounds, oracles: `$KIT/site/guides/checks.md` (/guides/checks)
+- The whole path on one example: `$KIT/site/tutorial/1-a-store-on-a-host.md` to `4-checks.md` (/tutorial/1-a-store-on-a-host)
+- Every fault and what it does: `$KIT/site/reference/fault-model.md` (/reference/fault-model)
+- Worker processes, budgets, what a setup may depend on: `$KIT/site/internals/execution.md` (/internals/execution)
+- Seed counts and CI: `$KIT/site/guides/ci.md` (/guides/ci)
+- What a pass doesn't tell you: `$KIT/site/limits.md` (/limits)

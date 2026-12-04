@@ -6,18 +6,27 @@ whole, and output it can parse.
 
 ## Skills
 
-A skill is a short procedure an agent loads when the task matches. CI
-checks that every identifier, command and page a skill names exists, and
-that every complete code block in it compiles.
+A skill is a procedure an agent loads when the task matches: each step
+carries the judgement the guides teach (why, the trap, how to check it
+worked), and each skill ends with "Read when" pointers to the pages for
+depth, as paths in the module (`$KIT/site/guides/checks.md`, `$KIT`
+being the kit's directory in the module cache, which the `go list -m`
+command below prints) and on the site. Long checklists sit in files
+beside the skill. CI checks that every identifier, command, JSON field,
+page and pointer a skill or its files name exists, and that every
+complete code block compiles.
 
 | Skill | For |
 |---|---|
-| `adopt-dst` | bringing a Go project under simulation, a package at a time |
-| `write-sim-test` | a first test: servers on hosts, a workload, checks |
-| `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`) |
-| `write-plant` | a planted bug that proves a check catches it, or a candidate fix |
-| `debug-failure` | from a failing seed to its first wrong event: the records, `dst explain`, `dst trace`, the replay |
-| `triage-seed` | bug or test? Fix it and keep it fixed, never by weakening the test |
+| `adopt-dst` | the whole adoption, end to end: sizing, migration, first test, plants, CI; sends each step to its skill |
+| `migrate-package` | one package onto a World: dstmigrate, what it can't do, dstlint and its rules, what neither sees, production unchanged |
+| `write-sim-test` | a test: hosts, a workload like real clients, checks that state guarantees, faults a family at a time, seed counts |
+| `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`, service hosts) |
+| `write-plant` | a planted bug that proves a check catches it, and only it; a candidate fix; validating a fix wide |
+| `review-sim-test` | whether a green sweep means anything: coverage, plants, vacuous passes, worker-process traps, budgets |
+| `debug-failure` | from a failing seed to its first wrong event: the records, `dst explain`, `dst trace`, the replay, stuck runs, nondeterminism |
+| `triage-seed` | bug or test, with evidence; fix it and keep it fixed, never by weakening the test |
+| `report-bug` | a found bug as a regression test and a drafted upstream report (never posted unasked) |
 
 The skills are in the repository's `skills/` folder. Copy them into your
 project, at your module's kit version:
