@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/contrib/errgroup"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/integration/x/errgroup"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 

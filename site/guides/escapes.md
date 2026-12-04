@@ -58,7 +58,7 @@ so and asks for a report.
 
 The example's other two escapes are blocked warnings: `x/time/rate`'s
 `Wait` and an AWS SDK-style retryer's `time.Sleep`. Fix them with
-`contrib/rate` (x/time's limiter on the World's clock) and `w.Sleep`.
+`integration/x/rate` (x/time's limiter on the World's clock) and `w.Sleep`.
 
 ## What the run doesn't see
 
@@ -134,7 +134,7 @@ target these escapes:
   or is passed a context, with `dst.AfterDone` as the fix; `//dst:ok`
   can't excuse it;
 - `x/time/rate`'s real-clock methods (`Wait`, `WaitN`, `Allow`,
-  `Reserve`, `Reservation.Delay`), pointing to `contrib/rate` or the
+  `Reserve`, `Reservation.Delay`), pointing to `integration/x/rate` or the
   forms taking `w.Now()`.
 
 On `examples/escapes` it reports all three plants.

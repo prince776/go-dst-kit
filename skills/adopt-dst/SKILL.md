@@ -13,7 +13,7 @@ green. Page names below are the site's (`llms-full.txt` holds them all);
    at a time". List what the code does that the simulation must own:
    goroutines, locks, channels, timers, files, the network, randomness.
    List too every library that starts goroutines or does I/O itself. Each
-   needs an adapter (`dsthttp`, `dstgrpc`, `contrib/...`) or a fake (skill
+   needs an adapter (`dsthttp`, `dstgrpc`, `integration/x/...`) or a fake (skill
    `fake-service`).
 2. **Thread the World.** `dstmigrate -world 'Server=$.w' ./pkg` does the
    mechanical part (`-n` prints instead of writing). Review its diff; don't

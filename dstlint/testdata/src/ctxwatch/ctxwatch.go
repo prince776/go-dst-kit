@@ -39,7 +39,7 @@ func watch(ctx context.Context) {}
 
 func limits(ctx context.Context, now time.Time) {
 	l := rate.NewLimiter(1, 1)
-	l.Wait(ctx)      // want `rate.Limiter.Wait reads the real clock; use contrib/rate's Limiter`
+	l.Wait(ctx)      // want `rate.Limiter.Wait reads the real clock; use integration/x/rate's Limiter`
 	l.WaitN(ctx, 2)  // want `rate.Limiter.WaitN reads the real clock`
 	l.Allow()        // want `rate.Limiter.Allow reads the real clock`
 	r := l.Reserve() // want `rate.Limiter.Reserve reads the real clock`

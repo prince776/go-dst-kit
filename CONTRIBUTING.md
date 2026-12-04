@@ -35,7 +35,7 @@ lane. The docs job runs `--check` and fails on a job without one.
   - The core module runs without `-race` on Go 1.25.x (every test, full).
   - It runs with `-race -short` on the latest Go.
   - It runs on macOS arm64, without `-race`, on the latest Go.
-  - The other modules run with `-race` (integration/dstgrpc, contrib, dstlint).
+  - The other modules run with `-race` (integration/dstgrpc, integration/x, dstlint).
   - The examples run without it, except `escapes` and `workerpool`.
 - **Nightly**, and by hand from the Actions tab (Run workflow):
   - every core test in full under `-race`;
