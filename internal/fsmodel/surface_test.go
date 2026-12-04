@@ -38,8 +38,11 @@ var modelled = map[string][]fsmodel.Kind{
 // notModelled is the rest of the surface, each with why the model leaves
 // it out and what checks it instead. Every entry is a gap in the
 // model's cover: nothing here is compared with the operating system on
-// random sequences. It is empty today.
-var notModelled = map[string]string{}
+// random sequences. Only functions that touch no file are here.
+var notModelled = map[string]string{
+	"Getwd": "touches no file: on a simulated disk it is the constant \".\" (dsttest's TestGetwdAbs, [getwd-abs])",
+	"Abs":   "touches no file: on a simulated disk it is path.Clean of the name (dsttest's TestGetwdAbs, [getwd-abs])",
+}
 
 // surface is the file-system surface a World exposes: the methods of
 // dst.FS and dst.File, and package dst's exported functions whose first

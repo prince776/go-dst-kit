@@ -4564,6 +4564,20 @@ A running host's disk passes `os`'s contract suite: reads see every
 completed write, renames are atomic, and errors are `*fs.PathError`s
 wrapping the same `syscall` errors. Only crashes differ.
 
+## Names are relative to the disk's root
+
+A host's processes name files as `os.Root` does: relative to the disk's
+root, never absolute, never climbing out with `..`. Every host has a
+tree of its own, so no absolute path of the test's machine can mean
+anything on it; such a name fails with `path escapes from parent`,
+which names the remedy. The root is the process's working directory:
+`dst.Getwd(w.FS())` is `"."`, and `dst.Abs(w.FS(), name)` is the name
+cleaned (`"data/../wal"` is `"wal"`), so a program that makes its paths
+absolute before joining and opening them reaches the same files. In
+production both are `os.Getwd` and `filepath.Abs`, unchanged. Code that
+branches on `filepath.IsAbs` of the result sees `false` in a simulation;
+`os.Chdir` has no World form (dstlint reports it).
+
 ## Two layers: the page cache and the platter
 
 Each file has a **written** state (the page cache, which reads see) and
@@ -5008,7 +5022,8 @@ determinism golden didn't move:
   `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
   `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
   `Readdirnames`); most have one fixed case in the contract suite.
-  `TestModelCoversTheSurface` lists each with its reason.
+  `TestModelCoversTheSurface` lists each with its reason. `Getwd` and
+  `Abs` touch no file; their own test pins them.
 - **Network**: the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers; `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported
@@ -5802,7 +5817,10 @@ variants, `AfterDone`.
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`.
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`; `Getwd`
+and `Abs` (`os.Getwd` and `filepath.Abs` in production; on a simulated
+disk the working directory is its root, `"."`, and `Abs` cleans a name
+without making it absolute).
 
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`;
 `DialTimeout`, `Pipe`, `NetPipe`.
@@ -5987,6 +6005,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `os.ReadFile`, `WriteFile`, `Create`, `Open` | `dst.ReadFile(w.FS(), ...)`, ... | `dst.SyncDir(fsys, dir)` to fsync a directory |
 | `os.Chmod`, `Chtimes`, `Truncate`, `MkdirTemp`, `CreateTemp`, `DirFS` | `dst.Chmod(w.FS(), ...)`, ... | os's own in production; simulated temporary names come from a counter, `MkdirTemp("", ...)` goes in `tmp`; modes and times aren't crash-modelled |
 | `filepath.Walk`, `WalkDir`, `Glob` | `dst.Walk(w.FS(), ...)`, ... | filepath's own in production (symbolic links as there) |
+| `os.Getwd`, `filepath.Abs` | `dst.Getwd(w.FS())`, `dst.Abs(w.FS(), name)` | os's and filepath's own in production; on a simulated disk the working directory is its root, `"."`, and `Abs` only cleans a name (an absolute one would escape the disk). `os.Chdir` stays, reported |
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
@@ -7493,6 +7512,23 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **`dsttest.Plants` says which checks failed a plant's seeds** when
+  none was the plant's own: "no seed of 8 failed by its own checks
+  [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known
+  base bugs" even for a plant declaring no KnownBase; known base bugs
+  are now mentioned only when some of the seeds are listed.
+- **`dst.Getwd(fsys)` and `dst.Abs(fsys, name)`** are `os.Getwd` and
+  `filepath.Abs` on the World's filesystem: os's and filepath's own in
+  production. On a simulated disk (or a rooted or supplied FS) the
+  working directory is the root, `"."`, and `Abs` cleans the name
+  without making it absolute, so a program that makes its paths
+  absolute (tidwall/wal's `Open`) reaches the same files instead of
+  failing every seed with "path escapes from parent". dstmigrate
+  rewrites `os.Getwd` and `filepath.Abs` to them; dstlint reports them,
+  and now also `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+  `UserCacheDir`, `UserConfigDir` and `os.Executable`, which were
+  invisible to both tools. The "path escapes from parent" error names
+  the remedy.
 - **dstmigrate `-world-field` no longer adds a nil dereference.** It
   put `w := dst.Or(opts.World)` at the top of the function, above the
   function's own `if opts == nil` check, so a documented
@@ -8311,6 +8347,15 @@ var ErrStopped = errors.New("dst: the call stopped at this step")
 
 FUNCTIONS
 
+func Abs(fsys FS, name string) (string, error)
+    Abs is filepath.Abs on fsys: filepath's own on the real World's production
+    filesystem. On any other, names are relative to its root, the working
+    directory (Getwd), so the name made absolute is the name itself, cleaned:
+    Abs("data/../wal") is "wal", and a program that makes its paths absolute
+    before joining and opening them names the same files on a simulated disk.
+    filepath.IsAbs of the result is false there: code that branches on it
+    behaves differently in a simulation.
+
 func AfterDone(ctx context.Context, f func()) (stop func() bool)
     AfterDone is context.AfterFunc for a World: once ctx is done, f runs in its
     own goroutine (a goroutine of the context's World, for a simulated context),
@@ -8456,6 +8501,22 @@ func FileChmod(f File, mode fs.FileMode) error
 func FreeSpace(fsys FS) (free uint64, ok bool)
     FreeSpace reports the bytes free for writing on fsys (statfs(2)'s available
     blocks), ok false if fsys can't tell.
+
+func Getwd(fsys FS) (string, error)
+    Getwd is os.Getwd on fsys: os's own on the real World's production
+    filesystem (realworld with no Options.Dir or FS). Every other filesystem
+    (a simulated disk, one rooted at a Dir, one a program supplies) names files
+    relative to its root, and that root is the working directory: Getwd is ".",
+    the name of the root such a filesystem accepts. A simulated process has no
+    other working directory; os.Chdir has no World form.
+
+    Verified:
+      - [getwd-abs] On the real World's production filesystem Getwd and Abs
+        are os.Getwd and filepath.Abs, results and errors alike, also after a
+        Chdir. On any other, Getwd is "." and Abs(name) is path.Clean(name):
+        a relative name stays relative, so the filesystem reaches the file the
+        original name did (an absolute path from filepath.Abs escapes its root),
+        and an absolute or climbing name is still rejected.
 
 func Glob(fsys FS, pattern string) ([]string, error)
     Glob is filepath.Glob on fsys: filepath's own on a filesystem with a Glob

@@ -1549,13 +1549,18 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 		}
 	case "path/filepath":
 		switch s.Sel.Name {
-		case "Walk", "WalkDir", "Glob":
+		case "Walk", "WalkDir", "Glob", "Abs":
 			if !m.realFS {
 				// filepath's own in the production World (dst.WalkDir).
 				n.Fun = sel(ast.NewIdent("dst"), s.Sel.Name)
 				n.Args = append([]ast.Expr{call(sel(m.w(), "FS"))}, n.Args...)
 				setPos(n, pos)
 				m.changes++
+			}
+		case "EvalSymlinks":
+			if !m.realFS {
+				e, _ := subst.Lookup("path/filepath", "", "EvalSymlinks")
+				m.warn(n, "filepath.EvalSymlinks has no World equivalent; kept, it still uses the real process's: "+e.Use)
 			}
 		}
 	case "io":
@@ -1652,7 +1657,7 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 // of another shape): used as values, they are reported ([func-values]).
 var valueOnly = map[string]map[string]bool{
 	"context":       {"WithCancel": true, "WithTimeout": true, "WithDeadline": true, "WithCancelCause": true, "WithTimeoutCause": true, "WithDeadlineCause": true, "AfterFunc": true},
-	"path/filepath": {"Walk": true, "WalkDir": true, "Glob": true},
+	"path/filepath": {"Walk": true, "WalkDir": true, "Glob": true, "Abs": true},
 	"io":            {"Pipe": true},
 	"net":           {"DialTimeout": true, "Pipe": true},
 	"net/http":      {"ListenAndServe": true, "Serve": true},
@@ -1834,7 +1839,8 @@ func (m *migrator) fileCall(n *ast.CallExpr, s *ast.SelectorExpr, pkg string) {
 		case "Lstat":
 			m.warn(n, "os.Lstat has no World equivalent; it still uses the real filesystem (w.FS().Stat would do where no symbolic link can be: the real World's Stat follows them)")
 		default:
-			m.warn(n, pkg+"."+name+" has no World equivalent; it still uses the real filesystem")
+			e, _ := subst.Lookup(pkg, "", name)
+			m.warn(n, pkg+"."+name+" has no World equivalent; kept, it still uses the real process's: "+e.Use)
 		}
 		return
 	default:

@@ -226,8 +226,9 @@ func TestMigrateFSMore(t *testing.T) {
 		}
 	}
 	for _, l := range strings.Split(warnings, "\n") {
-		// os.Symlink sets the program up (symbolic links are still to come).
-		if (strings.Contains(l, "no World equivalent") || strings.Contains(l, "isn't part of dst.File")) && !strings.Contains(l, "os.Symlink") {
+		// os.Symlink sets the program up (symbolic links are still to
+		// come); os.TempDir checks where MkdirTemp put its directory.
+		if (strings.Contains(l, "no World equivalent") || strings.Contains(l, "isn't part of dst.File")) && !strings.Contains(l, "os.Symlink") && !strings.Contains(l, "os.TempDir") {
 			t.Errorf("reported: %s", l)
 		}
 	}
@@ -731,6 +732,38 @@ func TestMigrateWorldFieldNilCheck(t *testing.T) {
 	}
 	if n := strings.Count(warnings, "only when opts isn't nil"); n != 2 {
 		t.Errorf("%d guarded reads reported, want 2:\n%s", n, warnings)
+	}
+}
+
+// Verifies: [inexact-is-kept]
+// os.Getwd and filepath.Abs become dst.Getwd and dst.Abs on the World's
+// FS, and the program prints the same before and after on the real
+// World; filepath.EvalSymlinks, os.TempDir, os.UserHomeDir and
+// os.Executable, which have no exact World form, are kept and reported
+// with their remedy.
+// Fails if: Getwd or Abs is left (invisible to both tools, it fails in
+// every simulated seed with "path escapes from parent"), rewritten
+// inexactly (the output differs), or one of the four is rewritten or goes
+// unreported.
+func TestMigrateCwd(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "cwd")
+	if !strings.Contains(want, "abs under wd: true") {
+		t.Fatalf("the original program printed %q", want)
+	}
+	for _, re := range []string{`wd, err := dst\.Getwd\(__w\.FS\(\)\)`, `abs, err := dst\.Abs\(__w\.FS\(\), dir\)`,
+		`filepath\.EvalSymlinks\(dir\)`, `os\.TempDir\(\)`, `os\.UserHomeDir\(\)`, `os\.Executable\(\)`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+	for _, w := range []string{"filepath.EvalSymlinks has no World equivalent; kept", "os.TempDir has no World equivalent; kept, it still uses the real process's: dst.MkdirTemp",
+		"os.UserHomeDir has no World equivalent", "os.Executable has no World equivalent"} {
+		if !strings.Contains(warnings, w) {
+			t.Errorf("not reported: %q in\n%s", w, warnings)
+		}
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
 	}
 }
 

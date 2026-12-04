@@ -49,6 +49,12 @@ Install the tools once:
      another goroutine). A loop that makes its own progress wants
      `w.Gosched()`: name it with `-gosched`.
    - Dot imports of std packages it rewrites aren't rewritten.
+   - `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+     `os.Executable`, `os.Chdir`: kept, each reported with its remedy.
+     A simulated disk's names are relative to its root: a path built
+     from the test process's directory fails in every seed with "path
+     escapes from parent". dstmigrate rewrites `os.Getwd` and
+     `filepath.Abs` to `dst.Getwd(w.FS())` and `dst.Abs(w.FS(), p)`.
    - "F reads opts.World only when opts isn't nil": `-world-field`
      couldn't see that the config pointer is non-nil before the World's
      first use, so it guarded the read (a nil config gets the World the
