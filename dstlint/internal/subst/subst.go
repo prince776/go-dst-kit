@@ -104,6 +104,7 @@ var listed = func() map[string]bool {
 var NotReplacements = map[string]string{
 	"As":           "finds a capability through Unwrap: no std counterpart",
 	"Buggify":      "a fault point in the program's own code",
+	"ErrHostNotIP": "the typed UDP helpers' error for a host with no IP: no std counterpart",
 	"Call":         "a fault point around a service call",
 	"Do":           "a fault point around a service call",
 	"Inject":       "a fault point in a fake",

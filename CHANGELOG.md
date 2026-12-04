@@ -238,6 +238,18 @@ page, `site/reference/compatibility.md`, is the one copy.
   `dst.CloseRead(c)` call them on any connection that has them (a
   simulated connection is no `*net.TCPConn`, so a type assertion to it
   fails in a simulation).
+- **Socket methods.** `dst.SetAcceptDeadline`, `SetLinger`, `SetNoDelay`,
+  `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`,
+  `SetReadBuffer`, `SetWriteBuffer`, `ReadFromUDP`, `WriteToUDP` and
+  the `AddrPort` forms call the socket's own method of that name (as
+  `dst.CloseWrite` does), so code holding a World's `net.Conn` has what
+  `*net.TCPConn` and `*net.UDPConn` have. On a simulated socket a
+  listener's deadline and `SetLinger(0)` do what the kernel does; the
+  rest are accepted. See Limits for what isn't supported.
+- **New files on the simulated disk get the usual umask** (022): a file
+  made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
+  0755, as on a default Linux or macOS. They used to keep the bits asked
+  for.
 - **The simulated disk's `Rename` refuses a directory as the new name**
   (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
   device that runs the contract suite fails `fs/rename` until it does

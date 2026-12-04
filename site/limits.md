@@ -62,6 +62,31 @@ the kit claims support.
 - **A failed fsync's pages being evicted.** After a failed fsync, reads
   still return the written data until a crash.
 
+## Socket methods of the net package's concrete types
+
+A World's network returns `net.Conn`, `net.Listener` and
+`net.PacketConn`. A simulated socket is not a `*net.TCPConn`,
+`*net.UDPConn` or `*net.TCPListener`, so a type assertion to one fails
+in a simulation. Use the `dst` helper of the same name instead
+(`dst.CloseWrite(c)`, `dst.SetNoDelay(c, true)`, `dst.ReadFromUDP(pc, b)`,
+`dst.SetAcceptDeadline(ln, t)`): each calls the socket's own method when
+it has one and returns `errors.ErrUnsupported` when it doesn't.
+
+- **Accepted, with no effect in a simulation:** `SetNoDelay`,
+  `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
+  0. No Nagle delay or socket buffer size is modelled.
+- **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
+  the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
+  read) when the other host has a name and not an IP: a `*net.UDPAddr`
+  can't hold `"db"`. Use `ReadFrom` and `WriteTo`, or name the simulated
+  host by an IP literal.
+- **Not supported:** `AcceptTCP` (it returns a `*net.TCPConn`; use
+  `Accept`), `File` and `SyscallConn` (there is no file descriptor;
+  `dstlint` reports them), `ReadMsgUDP` and `WriteMsgUDP` and their
+  `AddrPort` forms (out-of-band data isn't modelled), `MultipathTCP`.
+  `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths;
+  `io.Copy` works without them.
+
 ## Overhead in production
 
 Each primitive is the standard one behind an inlined branch, with the

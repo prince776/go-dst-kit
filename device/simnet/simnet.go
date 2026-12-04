@@ -112,6 +112,14 @@
 //     still a byte stream (nothing lost, repeated, reordered or made
 //     up), and a datagram is received at most once, whole; a datagram
 //     arrives twice only with link.udp-dup on.
+//   - [accept-deadline] A listener's SetDeadline makes an Accept that
+//     waits, or is made, past it fail with a timeout; the zero time
+//     lifts it, and a connection that arrives in time is accepted.
+//   - [socket-options] SetLinger(0) makes Close discard what wasn't sent
+//     and reset the connection (the peer's Read fails with ECONNRESET);
+//     SetNoDelay, SetReadBuffer and SetWriteBuffer (on a connection and
+//     a UDP socket) are accepted and change nothing; each fails on a
+//     closed socket.
 //   - [half-close] CloseWrite ends this end's writing only: the peer
 //     reads everything written before it and then EOF (behind a
 //     partition, once it heals), and can go on writing, which this end
@@ -607,6 +615,8 @@ type listener struct {
 	a      addr
 	queue  []*endpoint
 	closed bool
+	// deadline is SetDeadline's: Accept gives up once it has passed.
+	deadline time.Time
 }
 
 // Listen is net.Listen on this host.
@@ -657,8 +667,27 @@ func (l *listener) Accept() (net.Conn, error) {
 			l.queue = l.queue[1:]
 			return e, nil
 		}
-		l.w.WaitAs("accept on " + l.a.String())
+		if l.deadline.IsZero() {
+			l.w.WaitAs("accept on " + l.a.String())
+			continue
+		}
+		if l.h.passed(l.deadline) {
+			return nil, &net.OpError{Op: "accept", Net: "tcp", Addr: l.a, Err: os.ErrDeadlineExceeded}
+		}
+		l.w.WaitAsFor("accept on "+l.a.String(), l.h.left(l.deadline))
 	}
+}
+
+// SetDeadline is (*net.TCPListener).SetDeadline: an Accept waiting, or
+// made, once t has passed fails with a timeout ([accept-deadline]).
+func (l *listener) SetDeadline(t time.Time) error {
+	l.live("set deadline")
+	if l.closed {
+		return &net.OpError{Op: "set", Net: "tcp", Addr: l.a, Err: net.ErrClosed}
+	}
+	l.deadline = t
+	l.w.Broadcast() // a waiting Accept rechecks against it
+	return nil
 }
 
 func (l *listener) Close() error {
@@ -901,6 +930,7 @@ type endpoint struct {
 	eof         bool
 	err         error // reset
 	closed      bool
+	linger0     bool // SetLinger(0): Close resets ([socket-options])
 	wshut       bool // CloseWrite: the FIN is sent, Writes fail ([half-close])
 	rshut       bool // CloseRead: Reads say EOF, what arrives is dropped
 	rdl, wdl    time.Time
@@ -1240,10 +1270,45 @@ func (e *endpoint) Close() error {
 		return e.opErr("close", net.ErrClosed)
 	}
 	e.closed = true
-	e.shut()
+	if e.linger0 && e.err == nil {
+		// SO_LINGER 0: what wasn't sent is discarded and the peer gets a
+		// reset, not a FIN ([socket-options]).
+		e.out.segs = nil
+		e.buf = nil
+		e.err = syscall.ECONNRESET
+		e.out.push(segment{rst: true})
+	} else {
+		e.shut()
+	}
 	e.w.Broadcast()
 	return nil
 }
+
+// The socket options of *net.TCPConn. SetLinger(0) changes what Close
+// does; the others change nothing a program can see here (no Nagle
+// delay, no socket buffer other than Options.Window, is modelled) and
+// are accepted. All fail on a closed connection, as the net package's
+// do ([socket-options]).
+
+func (e *endpoint) option() error {
+	e.live("set")
+	if e.closed {
+		return e.opErr("set", net.ErrClosed)
+	}
+	return nil
+}
+
+func (e *endpoint) SetLinger(sec int) error {
+	if err := e.option(); err != nil {
+		return err
+	}
+	e.linger0 = sec == 0
+	return nil
+}
+
+func (e *endpoint) SetNoDelay(bool) error    { return e.option() }
+func (e *endpoint) SetReadBuffer(int) error  { return e.option() }
+func (e *endpoint) SetWriteBuffer(int) error { return e.option() }
 
 // shut is the kernel's close of a socket (a Close, or the process's
 // death): a FIN behind what was written; but with input the process

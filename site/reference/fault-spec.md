@@ -77,9 +77,7 @@ These are completeness gaps: a program that uses one cannot do so in a simulatio
 
 **File system**: every method of `dst.FS` and `dst.File` and every `dst` function that takes one is compared with the operating system on random sequences (`internal/fsmodel/surface_test.go` fails if one is added and not covered). A directory handle is listed once, whole: where a second listing starts after the directory changed is the platform's own. Times are compared only as `Chtimes` sets them.
 
-**Network, missing from the simulated types** (31; `device/simnet/surface_test.go`): on a connection `SetNoDelay`, `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`, `SetLinger`, `SetReadBuffer`, `SetWriteBuffer`, `File`, `SyscallConn`, `ReadFrom`, `WriteTo`, `MultipathTCP`; on a listener `AcceptTCP`, `SetDeadline`, `File`, `SyscallConn`; on a UDP socket the typed and message forms (`ReadFromUDP`, `ReadMsgUDP`, `WriteToUDP`, `WriteMsgUDP` and their `AddrPort` variants), `Read`, `Write`, `RemoteAddr`, the buffer sizes, `File`, `SyscallConn`.
-
-**Network, present but compared with nothing but the simulation's own tests** (6): `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
+**Network**: the socket methods of `*net.TCPConn`, `*net.UDPConn` and `*net.TCPListener` are reached through `dst` helpers of the same name. [Limits](/limits) lists which are accepted with no effect and which are not supported (`AcceptTCP`, `File`, `SyscallConn`, the `Msg` forms, `MultipathTCP`, the keep-alive setters until keep-alive is modelled). `device/simnet/surface_test.go` fails if a method of those types is unaccounted for. Six are compared with nothing but the simulation's own tests: `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
 
 **Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (the script leaves it out because real TCP's answer depends on timing).
 

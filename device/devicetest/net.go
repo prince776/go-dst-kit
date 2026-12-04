@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -15,6 +16,9 @@ import (
 var netChecks = []Check{
 	{"net/echo", netEcho},
 	{"net/half-close", netHalfClose},
+	{"net/accept-deadline", netAcceptDeadline},
+	{"net/linger-zero", netLingerZero},
+	{"net/options", netOptions},
 	{"net/stream-in-order", netStream},
 	{"net/concurrent-writes", netConcurrentWrites},
 	{"net/refused", netRefused},
@@ -22,6 +26,7 @@ var netChecks = []Check{
 	{"net/read-deadline", netDeadline},
 	{"net/close", netClose},
 	{"udp/echo", udpEcho},
+	{"udp/typed", udpTyped},
 	{"udp/boundaries", udpBoundaries},
 	{"udp/connected", udpConnected},
 	{"udp/read-deadline", udpDeadline},
@@ -399,5 +404,166 @@ func netDialTimeout(w *dst.World) {
 	ln.Close()
 	if _, err := dst.DialTimeout(w, "tcp", addr, time.Minute); err == nil {
 		failf("DialTimeout to a closed listener succeeded")
+	}
+}
+
+// The socket methods of the net package's concrete types, through the
+// dst helpers. A device's sockets may lack an optional one (the helper
+// then returns errors.ErrUnsupported, and the case asks nothing more);
+// one that has it must do what the operating system's does.
+
+// netAcceptDeadline: a listener's deadline ends an Accept with a timeout,
+// and lifting it lets the next connection in.
+func netAcceptDeadline(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	if err := dst.SetAcceptDeadline(ln, w.Now().Add(20*time.Millisecond)); errors.Is(err, errors.ErrUnsupported) {
+		return
+	} else {
+		must(err)
+	}
+	if c, err := ln.Accept(); !errors.Is(err, os.ErrDeadlineExceeded) {
+		failf("Accept past the listener's deadline: %v, %v; want a timeout", c, err)
+	}
+	if c, err := ln.Accept(); !errors.Is(err, os.ErrDeadlineExceeded) {
+		failf("a second Accept past the deadline: %v, %v; want a timeout", c, err)
+	}
+	must(dst.SetAcceptDeadline(ln, time.Time{}))
+	dialed := dst.MakeChan[error](w, 1)
+	w.Go(func() {
+		c, err := w.Net().Dial("tcp", ln.Addr().String())
+		if err == nil {
+			c.Close()
+		}
+		dialed.Send(err)
+	})
+	c, err := ln.Accept()
+	must(err)
+	c.Close()
+	if err, _ := dialed.Recv(); err != nil {
+		failf("the dial after the deadline was lifted: %v", err)
+	}
+	ln.Close()
+	if err := dst.SetAcceptDeadline(ln, time.Time{}); err == nil {
+		failf("SetDeadline on a closed listener succeeded")
+	}
+}
+
+// netLingerZero: with SetLinger(0) a Close resets the connection: the
+// peer's Read fails with ECONNRESET, where it would have read EOF.
+func netLingerZero(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	got := dst.MakeChan[error](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got.Send(err)
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(w.Now().Add(30 * time.Second))
+		_, err = io.ReadAll(c)
+		got.Send(err)
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	if err := dst.SetLinger(c, 0); errors.Is(err, errors.ErrUnsupported) {
+		c.Close()
+		got.Recv()
+		return
+	} else {
+		must(err)
+	}
+	must(c.Close())
+	if err, _ := got.Recv(); !errors.Is(err, syscall.ECONNRESET) {
+		failf("the peer of a Close with SetLinger(0) read to %v; want ECONNRESET", err)
+	}
+}
+
+// netOptions: the options that change nothing visible are accepted on an
+// open socket and refused on a closed one.
+func netOptions(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	w.Go(func() {
+		if c, err := ln.Accept(); err == nil {
+			io.Copy(io.Discard, c)
+			c.Close()
+		}
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	pc := listenUDP(w)
+	options := []struct {
+		name string
+		set  func() error
+	}{
+		{"SetNoDelay", func() error { return dst.SetNoDelay(c, true) }},
+		{"SetLinger(-1)", func() error { return dst.SetLinger(c, -1) }},
+		{"SetReadBuffer", func() error { return dst.SetReadBuffer(c, 1<<16) }},
+		{"SetWriteBuffer", func() error { return dst.SetWriteBuffer(c, 1<<16) }},
+		{"SetReadBuffer on a UDP socket", func() error { return dst.SetReadBuffer(pc, 1<<16) }},
+		{"SetWriteBuffer on a UDP socket", func() error { return dst.SetWriteBuffer(pc, 1<<16) }},
+	}
+	has := map[string]bool{}
+	for _, o := range options {
+		switch err := o.set(); {
+		case errors.Is(err, errors.ErrUnsupported):
+		case err != nil:
+			failf("%s on an open socket: %v", o.name, err)
+		default:
+			has[o.name] = true
+		}
+	}
+	must(c.Close())
+	must(pc.Close())
+	for _, o := range options {
+		if err := o.set(); has[o.name] && err == nil {
+			failf("%s on a closed socket succeeded", o.name)
+		}
+	}
+}
+
+// udpTyped: the typed forms carry the same datagrams and name the sender
+// by its IP. Where a host has no IP (a simulated host with a name), a
+// typed read says so with dst.ErrHostNotIP and still returns the
+// datagram.
+func udpTyped(w *dst.World) {
+	a, b := listenUDP(w), listenUDP(w)
+	defer a.Close()
+	defer b.Close()
+	b.SetReadDeadline(w.Now().Add(5 * time.Second))
+	a.SetReadDeadline(w.Now().Add(5 * time.Second))
+	to, ok := b.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		// No IP here: the untyped send, and the typed read's refusal.
+		_, err := a.WriteTo([]byte("ping"), b.LocalAddr())
+		must(err)
+		buf := make([]byte, 16)
+		n, from, err := dst.ReadFromUDP(b, buf)
+		if !errors.Is(err, dst.ErrHostNotIP) || from != nil || string(buf[:n]) != "ping" {
+			failf("ReadFromUDP from a host with no IP: %q, %v, %v; want the datagram and ErrHostNotIP", buf[:n], from, err)
+		}
+		return
+	}
+	n, err := dst.WriteToUDP(a, []byte("ping"), to)
+	if err != nil || n != 4 {
+		failf("WriteToUDP: %d, %v", n, err)
+	}
+	buf := make([]byte, 16)
+	n, from, err := dst.ReadFromUDP(b, buf)
+	must(err)
+	if string(buf[:n]) != "ping" || from.String() != a.LocalAddr().String() {
+		failf("ReadFromUDP: %q from %v; want \"ping\" from %v", buf[:n], from, a.LocalAddr())
+	}
+	n, err = dst.WriteToUDPAddrPort(b, []byte("pong"), from.AddrPort())
+	if err != nil || n != 4 {
+		failf("WriteToUDPAddrPort: %d, %v", n, err)
+	}
+	n, ap, err := dst.ReadFromUDPAddrPort(a, buf)
+	must(err)
+	if want := to.AddrPort(); string(buf[:n]) != "pong" || ap.Port() != want.Port() || ap.Addr().Unmap() != want.Addr().Unmap() {
+		failf("ReadFromUDPAddrPort: %q from %v; want \"pong\" from %v", buf[:n], ap, want)
 	}
 }

@@ -5650,6 +5650,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
 | `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
+| `c.(*net.TCPConn).SetNoDelay`, `SetKeepAlive`..., `SetLinger`, `SetReadBuffer`...; `(*net.UDPConn).ReadFromUDP`, `WriteToUDP` and the `AddrPort` forms; `(*net.TCPListener).SetDeadline` | `dst.SetNoDelay(c, on)`, ..., `dst.ReadFromUDP(pc, b)`, ..., `dst.SetAcceptDeadline(ln, t)` | the socket's own method in production; `errors.ErrUnsupported` from a socket without it; the typed UDP forms need a host named by an IP (`dst.ErrHostNotIP`) |
 | `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
@@ -6265,9 +6266,7 @@ These are completeness gaps: a program that uses one cannot do so in a simulatio
 
 **File system**: every method of `dst.FS` and `dst.File` and every `dst` function that takes one is compared with the operating system on random sequences (`internal/fsmodel/surface_test.go` fails if one is added and not covered). A directory handle is listed once, whole: where a second listing starts after the directory changed is the platform's own. Times are compared only as `Chtimes` sets them.
 
-**Network, missing from the simulated types** (31; `device/simnet/surface_test.go`): on a connection `SetNoDelay`, `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`, `SetLinger`, `SetReadBuffer`, `SetWriteBuffer`, `File`, `SyscallConn`, `ReadFrom`, `WriteTo`, `MultipathTCP`; on a listener `AcceptTCP`, `SetDeadline`, `File`, `SyscallConn`; on a UDP socket the typed and message forms (`ReadFromUDP`, `ReadMsgUDP`, `WriteToUDP`, `WriteMsgUDP` and their `AddrPort` variants), `Read`, `Write`, `RemoteAddr`, the buffer sizes, `File`, `SyscallConn`.
-
-**Network, present but compared with nothing but the simulation's own tests** (6): `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
+**Network**: the socket methods of `*net.TCPConn`, `*net.UDPConn` and `*net.TCPListener` are reached through `dst` helpers of the same name. [Limits](limits.md) lists which are accepted with no effect and which are not supported (`AcceptTCP`, `File`, `SyscallConn`, the `Msg` forms, `MultipathTCP`, the keep-alive setters until keep-alive is modelled). `device/simnet/surface_test.go` fails if a method of those types is unaccounted for. Six are compared with nothing but the simulation's own tests: `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
 
 **Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (the script leaves it out because real TCP's answer depends on timing).
 
@@ -7131,6 +7130,18 @@ page, `site/reference/compatibility.md`, is the one copy.
   `dst.CloseRead(c)` call them on any connection that has them (a
   simulated connection is no `*net.TCPConn`, so a type assertion to it
   fails in a simulation).
+- **Socket methods.** `dst.SetAcceptDeadline`, `SetLinger`, `SetNoDelay`,
+  `SetKeepAlive`, `SetKeepAlivePeriod`, `SetKeepAliveConfig`,
+  `SetReadBuffer`, `SetWriteBuffer`, `ReadFromUDP`, `WriteToUDP` and
+  the `AddrPort` forms call the socket's own method of that name (as
+  `dst.CloseWrite` does), so code holding a World's `net.Conn` has what
+  `*net.TCPConn` and `*net.UDPConn` have. On a simulated socket a
+  listener's deadline and `SetLinger(0)` do what the kernel does; the
+  rest are accepted. See Limits for what isn't supported.
+- **New files on the simulated disk get the usual umask** (022): a file
+  made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
+  0755, as on a default Linux or macOS. They used to keep the bits asked
+  for.
 - **The simulated disk's `Rename` refuses a directory as the new name**
   (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
   device that runs the contract suite fails `fs/rename` until it does
@@ -7420,6 +7431,31 @@ the kit claims support.
 - **Bandwidth limits.** Links have latency and loss, not throughput caps.
 - **A failed fsync's pages being evicted.** After a failed fsync, reads
   still return the written data until a crash.
+
+## Socket methods of the net package's concrete types
+
+A World's network returns `net.Conn`, `net.Listener` and
+`net.PacketConn`. A simulated socket is not a `*net.TCPConn`,
+`*net.UDPConn` or `*net.TCPListener`, so a type assertion to one fails
+in a simulation. Use the `dst` helper of the same name instead
+(`dst.CloseWrite(c)`, `dst.SetNoDelay(c, true)`, `dst.ReadFromUDP(pc, b)`,
+`dst.SetAcceptDeadline(ln, t)`): each calls the socket's own method when
+it has one and returns `errors.ErrUnsupported` when it doesn't.
+
+- **Accepted, with no effect in a simulation:** `SetNoDelay`,
+  `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
+  0. No Nagle delay or socket buffer size is modelled.
+- **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
+  the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
+  read) when the other host has a name and not an IP: a `*net.UDPAddr`
+  can't hold `"db"`. Use `ReadFrom` and `WriteTo`, or name the simulated
+  host by an IP literal.
+- **Not supported:** `AcceptTCP` (it returns a `*net.TCPConn`; use
+  `Accept`), `File` and `SyscallConn` (there is no file descriptor;
+  `dstlint` reports them), `ReadMsgUDP` and `WriteMsgUDP` and their
+  `AddrPort` forms (out-of-band data isn't modelled), `MultipathTCP`.
+  `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths;
+  `io.Copy` works without them.
 
 ## Overhead in production
 
@@ -7758,6 +7794,12 @@ simulator's engine)
 
 VARIABLES
 
+var ErrHostNotIP = errors.New("dst: the address's host is not an IP")
+    ErrHostNotIP is what the typed UDP helpers return for an address whose host
+    isn't an IP: a *net.UDPAddr and a netip.AddrPort hold an IP, and a simulated
+    host named "db" has none. Use ReadFrom and WriteTo, or name the host by an
+    IP literal.
+
 var ErrInjected = errors.New("dst: injected fault")
     ErrInjected is the error Do returns for an injected fault. Fakes that use
     Inject directly can wrap it, or return their own service's errors.
@@ -8047,6 +8089,15 @@ func ProcessName(w *World) string
 func ReadFile(fsys FS, name string) ([]byte, error)
     ReadFile is os.ReadFile on fsys.
 
+func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error)
+    ReadFromUDP is (*net.UDPConn).ReadFromUDP on pc: its own when it has one,
+    else ReadFrom with the sender's address as a *net.UDPAddr (ErrHostNotIP,
+    with the datagram read, if the sender's host isn't an IP).
+
+func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, error)
+    ReadFromUDPAddrPort is (*net.UDPConn).ReadFromUDPAddrPort on pc,
+    as ReadFromUDP is ReadFromUDP.
+
 func Readdir(f File, n int) ([]fs.FileInfo, error)
     Readdir is (*os.File).Readdir on f: f's own when it has one, else the
     FileInfos of f.ReadDir(n) (an entry removed in between is skipped, as os
@@ -8078,6 +8129,36 @@ func Select2[A, B any](w *World, a Op[A], b Op[B])
 
 func Select3[A, B, C any](w *World, a Op[A], b Op[B], c Op[C])
     Select3 is Select with exactly three cases; see Select2.
+
+func SetAcceptDeadline(ln net.Listener, t time.Time) error
+    SetAcceptDeadline is (*net.TCPListener).SetDeadline on ln: Accept fails with
+    a timeout (os.ErrDeadlineExceeded) once t has passed; the zero time means no
+    deadline.
+
+func SetKeepAlive(c net.Conn, keepalive bool) error
+    SetKeepAlive is (*net.TCPConn).SetKeepAlive on c.
+
+func SetKeepAliveConfig(c net.Conn, config net.KeepAliveConfig) error
+    SetKeepAliveConfig is (*net.TCPConn).SetKeepAliveConfig on c.
+
+func SetKeepAlivePeriod(c net.Conn, d time.Duration) error
+    SetKeepAlivePeriod is (*net.TCPConn).SetKeepAlivePeriod on c.
+
+func SetLinger(c net.Conn, sec int) error
+    SetLinger is (*net.TCPConn).SetLinger on c. With sec 0, Close discards what
+    wasn't sent and resets the connection: the peer's Read fails with ECONNRESET
+    where it would have read to EOF.
+
+func SetNoDelay(c net.Conn, noDelay bool) error
+    SetNoDelay is (*net.TCPConn).SetNoDelay on c.
+
+func SetReadBuffer(sock any, bytes int) error
+    SetReadBuffer is SetReadBuffer on a connection or a UDP socket
+    (*net.TCPConn's, *net.UDPConn's): the size of the operating system's receive
+    buffer.
+
+func SetWriteBuffer(sock any, bytes int) error
+    SetWriteBuffer is SetWriteBuffer on a connection or a UDP socket.
 
 func Simulated(w *World) bool
     Simulated reports whether w is a simulated World.
@@ -8173,6 +8254,14 @@ func WithTimeoutCause(w *World, parent context.Context, d time.Duration, cause e
 
 func WriteFile(fsys FS, name string, data []byte, perm fs.FileMode) error
     WriteFile is os.WriteFile on fsys. Like os.WriteFile it doesn't Sync.
+
+func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error)
+    WriteToUDP is (*net.UDPConn).WriteToUDP on pc: its own when it has one,
+    else WriteTo.
+
+func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, error)
+    WriteToUDPAddrPort is (*net.UDPConn).WriteToUDPAddrPort on pc: its own when
+    it has one, else WriteTo.
 
 
 TYPES
@@ -13441,6 +13530,13 @@ Verified:
     slow and lossy and datagrams lost, a connection is still a byte stream
     (nothing lost, repeated, reordered or made up), and a datagram is received
     at most once, whole; a datagram arrives twice only with link.udp-dup on.
+  - [accept-deadline] A listener's SetDeadline makes an Accept that waits, or is
+    made, past it fail with a timeout; the zero time lifts it, and a connection
+    that arrives in time is accepted.
+  - [socket-options] SetLinger(0) makes Close discard what wasn't sent and
+    reset the connection (the peer's Read fails with ECONNRESET); SetNoDelay,
+    SetReadBuffer and SetWriteBuffer (on a connection and a UDP socket) are
+    accepted and change nothing; each fails on a closed socket.
   - [half-close] CloseWrite ends this end's writing only: the peer reads
     everything written before it and then EOF (behind a partition, once it
     heals), and can go on writing, which this end reads; this end's later Writes

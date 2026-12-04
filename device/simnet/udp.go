@@ -247,6 +247,19 @@ func (pc *packetConn) close() {
 
 func (pc *packetConn) LocalAddr() net.Addr { return pc.a.udp() }
 
+// SetReadBuffer and SetWriteBuffer are accepted and change nothing: the
+// socket's buffer is udpBuffer datagrams ([socket-options]).
+func (pc *packetConn) SetReadBuffer(int) error  { return pc.option() }
+func (pc *packetConn) SetWriteBuffer(int) error { return pc.option() }
+
+func (pc *packetConn) option() error {
+	pc.live("set")
+	if pc.closed {
+		return pc.opErr("set", net.ErrClosed)
+	}
+	return nil
+}
+
 func (pc *packetConn) SetDeadline(t time.Time) error {
 	pc.rdl, pc.wdl = t, t
 	pc.deadlineChanged()

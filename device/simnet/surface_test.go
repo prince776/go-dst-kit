@@ -20,6 +20,11 @@ var checkedBy = map[string]string{
 	"Conn.Read": "script", "Conn.Write": "script", "Conn.Close": "script", "Conn.CloseWrite": "script", "Conn.CloseRead": "script",
 	"Conn.SetReadDeadline": "script", "Conn.SetDeadline": simOnly, "Conn.SetWriteDeadline": simOnly,
 	"Conn.LocalAddr": simOnly, "Conn.RemoteAddr": simOnly,
+	"Conn.SetLinger": "contract: net/linger-zero", "Conn.SetNoDelay": "contract: net/options",
+	"Conn.SetReadBuffer": "contract: net/options", "Conn.SetWriteBuffer": "contract: net/options",
+	"Listener.SetDeadline":     "contract: net/accept-deadline",
+	"PacketConn.SetReadBuffer": "contract: net/options", "PacketConn.SetWriteBuffer": "contract: net/options",
+	"PacketConn.Read": "contract: udp/connected", "PacketConn.Write": "contract: udp/connected", "PacketConn.RemoteAddr": "contract: udp/connected",
 	"Listener.Accept": "script", "Listener.Close": "script", "Listener.Addr": "script",
 	"PacketConn.ReadFrom": "script", "PacketConn.WriteTo": "script", "PacketConn.Close": "script", "PacketConn.LocalAddr": "script",
 	"PacketConn.SetReadDeadline": "script", "PacketConn.SetDeadline": simOnly, "PacketConn.SetWriteDeadline": simOnly,
@@ -35,18 +40,17 @@ const simOnly = "not compared with the operating system"
 // Each is a gap in what the simulation can stand in for.
 var missing = map[string]string{
 	"Conn.File": "no file descriptor", "Conn.SyscallConn": "no file descriptor",
-	"Conn.SetNoDelay": "no Nagle delay is modelled: nothing to switch", "Conn.SetLinger": "Close's unsent data is always sent",
+
 	"Conn.SetKeepAlive": "no keep-alive probes are modelled", "Conn.SetKeepAlivePeriod": "as SetKeepAlive", "Conn.SetKeepAliveConfig": "as SetKeepAlive",
-	"Conn.SetReadBuffer": "the window is Options.Window", "Conn.SetWriteBuffer": "the window is Options.Window",
+
 	"Conn.ReadFrom": "io.Copy's fast path; Write does the same", "Conn.WriteTo": "io.Copy's fast path; Read does the same",
 	"Conn.MultipathTCP": "not modelled",
 	"Listener.File":     "no file descriptor", "Listener.SyscallConn": "no file descriptor",
-	"Listener.AcceptTCP": "returns *net.TCPConn, which a simulated connection isn't", "Listener.SetDeadline": "Accept has no deadline here",
-	"PacketConn.File": "no file descriptor", "PacketConn.SyscallConn": "no file descriptor",
-	"PacketConn.Read": "a connected socket's (Dial \"udp\"), which has it", "PacketConn.Write": "a connected socket's (Dial \"udp\"), which has it", "PacketConn.RemoteAddr": "a connected socket's, which has it",
-	"PacketConn.ReadFromUDP": "typed forms of ReadFrom", "PacketConn.ReadFromUDPAddrPort": "typed forms of ReadFrom", "PacketConn.ReadMsgUDP": "out-of-band data isn't modelled", "PacketConn.ReadMsgUDPAddrPort": "as ReadMsgUDP",
-	"PacketConn.WriteToUDP": "typed forms of WriteTo", "PacketConn.WriteToUDPAddrPort": "typed forms of WriteTo", "PacketConn.WriteMsgUDP": "as ReadMsgUDP", "PacketConn.WriteMsgUDPAddrPort": "as ReadMsgUDP",
-	"PacketConn.SetReadBuffer": "no socket buffer size is modelled", "PacketConn.SetWriteBuffer": "no socket buffer size is modelled",
+	"Listener.AcceptTCP": "returns *net.TCPConn, which a simulated connection isn't",
+	"PacketConn.File":    "no file descriptor", "PacketConn.SyscallConn": "no file descriptor",
+
+	"PacketConn.ReadFromUDP": "dst.ReadFromUDP does it with ReadFrom", "PacketConn.ReadFromUDPAddrPort": "dst.ReadFromUDPAddrPort does it with ReadFrom", "PacketConn.ReadMsgUDP": "out-of-band data isn't modelled", "PacketConn.ReadMsgUDPAddrPort": "as ReadMsgUDP",
+	"PacketConn.WriteToUDP": "dst.WriteToUDP does it with WriteTo", "PacketConn.WriteToUDPAddrPort": "dst.WriteToUDPAddrPort does it with WriteTo", "PacketConn.WriteMsgUDP": "as ReadMsgUDP", "PacketConn.WriteMsgUDPAddrPort": "as ReadMsgUDP",
 }
 
 func methods(t reflect.Type) []string {
@@ -68,11 +72,13 @@ func TestNetSurfaceAccountedFor(t *testing.T) {
 	var conn net.Conn
 	var ln net.Listener
 	var pc net.PacketConn
+	var connected net.Conn // Dial("udp"): the same socket, connected
 	res := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		ln, _ = w.Net().Listen("tcp", "localhost:0")
 		w.Go(func() { ln.Accept() })
 		conn, _ = w.Net().Dial("tcp", ln.Addr().String())
 		pc, _ = w.Net().ListenPacket("udp", "localhost:0")
+		connected, _ = w.Net().Dial("udp", pc.LocalAddr().String())
 	})
 	if res.Err != nil || conn == nil || ln == nil || pc == nil {
 		t.Fatalf("no simulated sockets: %v", res.Err)
@@ -88,6 +94,9 @@ func TestNetSurfaceAccountedFor(t *testing.T) {
 		{"Net", reflect.TypeFor[dst.Net](), reflect.TypeFor[dst.Net]()},
 	} {
 		has := methods(side.sim)
+		if side.name == "PacketConn" {
+			has = append(has, methods(reflect.TypeOf(connected))...)
+		}
 		for _, m := range methods(side.std) {
 			name := side.name + "." + m
 			accounted[name] = true
