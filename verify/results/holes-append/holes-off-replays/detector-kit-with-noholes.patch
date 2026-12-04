@@ -1,0 +1,178 @@
+diff --git a/device/simdisk/simdisk.go b/device/simdisk/simdisk.go
+index 5875644..bbfe0c5 100644
+--- a/device/simdisk/simdisk.go
++++ b/device/simdisk/simdisk.go
+@@ -1237,8 +1237,18 @@ func (f *FS) sync(x *inode) error {
+ 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
+ 		f.env.World().Sleep(d)
+ 	}
++	verifyBefore := map[*op]bool{} // VERIFY detector: the file's unsynced writes before the failure's latency
++	for _, o := range f.pending {
++		if o.isData() && o.ino == x {
++			verifyBefore[o] = true
++		}
++	}
+ 	if !x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x }) &&
+ 		f.ioError(faults.DiskErrorsFsync(), "sync") {
++		if slices.ContainsFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x && !verifyBefore[o] }) {
++			f.env.Mark("VERIFY-RACE failing fsync dropped a write made during its latency")
++			verifyCount++
++		}
+ 		// A writeback error: the file's unsynced writes are dropped from
+ 		// the page cache's dirty set, never to be durable.
+ 		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return o.isData() && o.ino == x })
+@@ -1471,6 +1481,28 @@ func (f *FS) Crash() {
+ 		}
+ 		ino.durable = f.punch(base, full)
+ 		holed++
++		{ // VERIFY: which pages the holes left without their new content
++			ps := int64(f.opts.PageSize)
++			if ps == 0 {
++				ps = 4096
++			}
++			var over, app []int64
++			for off := int64(0); off < int64(len(full)); off += ps {
++				e := min(off+ps, int64(len(full)))
++				got := []byte{}
++				if off < int64(len(ino.durable)) {
++					got = ino.durable[off:min(e, int64(len(ino.durable)))]
++				}
++				if !bytes.Equal(got, full[off:e]) {
++					if off < int64(len(base)) {
++						over = append(over, off)
++					} else {
++						app = append(app, off)
++					}
++				}
++			}
++			f.env.Logf("VERIFY holes: file of %d bytes before the crash, %d with its unsynced writes, %d durable now; pages not written back: overwritten range %v, appended range %v", len(base), len(full), len(ino.durable), over, app)
++		}
+ 		tornOps = slices.DeleteFunc(tornOps, func(o *op) bool { return o.ino == ino })
+ 		for _, o := range ops {
+ 			end := o.off + int64(len(o.data))
+@@ -1516,7 +1548,7 @@ func (f *FS) Crash() {
+ 					ops = append(ops, o)
+ 				}
+ 			}
+-			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles()) {
++			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || os.Getenv("VERIFY_NOHOLES") == "1" || !f.env.Happens(faults.DiskHoles()) { // VERIFY: holes off on request
+ 				continue
+ 			}
+ 			// The queue's cut no longer decides this file's writes: the
+@@ -1585,7 +1617,7 @@ func (f *FS) Crash() {
+ 			if k < len(ops) {
+ 				tear(ops[k])
+ 			}
+-			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && f.env.Happens(faults.DiskHoles()) {
++			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && os.Getenv("VERIFY_NOHOLES") != "1" && f.env.Happens(faults.DiskHoles()) { // VERIFY
+ 				// The content the pending writes would leave: not the live
+ 				// content, which also holds writes a failed fsync dropped
+ 				// ([fsync-error-forgets]).
+@@ -1722,6 +1754,8 @@ type file struct {
+ 	closed   bool
+ 	dirPos   int
+ 	dirOrder []fs.DirEntry
++
++	verifyStale func() // VERIFY detector
+ }
+ 
+ func (h *file) check(opName string) error {
+@@ -1800,9 +1834,18 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
+ 
+ func (h *file) Write(p []byte) (int, error) {
+ 	off := h.off
+-	if h.flag&os.O_APPEND != 0 {
++	app := h.flag&os.O_APPEND != 0
++	if app {
+ 		off = int64(len(h.ino.live))
+ 	}
++	h.verifyStale = func() { // VERIFY detector (scratch only): the offset read before enter() is stale after it
++		if app && off != int64(len(h.ino.live)) {
++			h.fs.env.Mark("VERIFY-RACE stale O_APPEND offset")
++		}
++		if !app && off != h.off {
++			h.fs.env.Mark("VERIFY-RACE stale shared-handle offset")
++		}
++	}
+ 	n, wrote, err := h.writeAt(p, off, "write")
+ 	h.off = off + int64(wrote) // a short write moves the offset by what it wrote, as os does
+ 	return n, err
+@@ -1829,7 +1872,12 @@ func (h *file) WriteAt(p []byte, off int64) (int, error) {
+ // though the bytes were written and the offset moved, as on Linux (the
+ // write, then generic_write_sync).
+ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
++	stale := h.verifyStale
++	h.verifyStale = nil
+ 	h.fs.enter()
++	if stale != nil {
++		stale()
++	}
+ 	if err := h.check(opName); err != nil {
+ 		return 0, 0, err
+ 	}
+diff --git a/device/simnet/simnet.go b/device/simnet/simnet.go
+index f9874d8..15c5bef 100644
+--- a/device/simnet/simnet.go
++++ b/device/simnet/simnet.go
+@@ -849,7 +849,10 @@ type pipe struct {
+ 	waiting  int           // Writes blocked on a full window
+ }
+ 
++var verifyNextID uint64 // VERIFY detector: Write ids (only compared within one endpoint)
++
+ type endpoint struct {
++	verifyMid uint64 // VERIFY detector: a Write with part of its bytes out and the rest waiting
+ 	n           *Network
+ 	h           *Host
+ 	w           *dst.Cond // Read's and Write's
+@@ -1050,6 +1053,13 @@ func (e *endpoint) Write(p []byte) (int, error) {
+ 	e.live("write")
+ 	n := e.n
+ 	n.w.Gosched()
++	verifyNextID++ // VERIFY detector (scratch only)
++	me := verifyNextID
++	defer func() {
++		if e.verifyMid == me {
++			e.verifyMid = 0
++		}
++	}()
+ 	written := 0
+ 	var rto, probe time.Duration // a full window's probe timer
+ 	for {
+@@ -1077,12 +1087,17 @@ func (e *endpoint) Write(p []byte) (int, error) {
+ 			return written, e.opErr("write", e.err)
+ 		}
+ 		k := min(n.opts.Window-o.unread, len(p))
++		if e.verifyMid != 0 && e.verifyMid != me {
++			n.env.Mark("VERIFY-RACE conn write interleaved inside another Write")
++			verifyCount++
++		}
+ 		o.push(segment{data: slices.Clone(p[:k])})
+ 		o.unread += k
+ 		p, written = p[k:], written+k
+ 		if len(p) == 0 {
+ 			return written, nil
+ 		}
++		e.verifyMid = me // part of this Write is out, the rest waits
+ 	}
+ }
+ 
+diff --git a/internal/sched/sched.go b/internal/sched/sched.go
+index 484b663..c14dfe2 100644
+--- a/internal/sched/sched.go
++++ b/internal/sched/sched.go
+@@ -918,6 +918,14 @@ func (s *Scheduler) fork(seed uint64) {
+ // forks, and its first step is reported by FirstMarks.
+ func (s *Scheduler) Mark(name string) {
+ 	s.marks[name]++
++	if s.marks[name] == 1 && strings.HasPrefix(name, "VERIFY-RACE") { // VERIFY detector (scratch only)
++		if p := os.Getenv("VERIFY_MARKLOG"); p != "" {
++			if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
++				fmt.Fprintf(f, "seed=%d step=%d %s\n", s.opts.Seed, s.steps, name)
++				f.Close()
++			}
++		}
++	}
+ 	if s.marks[name] == 1 {
+ 		s.firstAt[name] = s.steps
+ 	}
