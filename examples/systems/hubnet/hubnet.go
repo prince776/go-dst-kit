@@ -20,6 +20,8 @@
 //   - A host that loses power says nothing: its peers' reads wait. Back
 //     on, it answers what an old connection sends with a reset. What a
 //     partition held of its writes dies with it.
+//   - A host frozen whole answers nothing: dials to it wait, and what is
+//     sent to it arrives when it runs again.
 //   - A killed process's sockets close: its peers read what it wrote,
 //     then EOF; dials to its ports are refused.
 //   - Data sent to a closed connection is answered with a reset.
@@ -42,6 +44,9 @@
 //     enabled, ports flap and the flap is marked and described.
 //   - [hubnet-public-only] It imports nothing of go-dst-kit but dst,
 //     device, sim and fault: what a network outside this repository can.
+//   - [hubnet-reached-per-run] A test reaches a run's hub from any World
+//     of the run (dst.Device[*hubnet.Network](w, "net")), whatever other
+//     runs the process is in the middle of.
 //   - [hubnet-released] After a run, Release leaves no connection, host
 //     or buffered byte reachable from the network or from a connection a
 //     parked goroutine still holds.
@@ -121,21 +126,23 @@ func New(env sim.Env, bugs Bugs) *Network {
 		latency: 100*time.Microsecond + time.Duration(env.ConfigRand("latency").Int64N(int64(2*time.Millisecond)))}
 }
 
-// Attach is device.Network's: the host's dst.Net.
-func (n *Network) Attach(h sim.Host) dst.Net {
+// Attach is device.Network's: the host's attachment, a device.HostNet.
+// It is a component of the host like its disk, and hears what a disk
+// hears: the host's power losses and its processes' deaths.
+func (n *Network) Attach(h sim.Host) device.HostNet {
 	x := &host{n: n, h: h, name: h.Name(), listeners: map[int]*listener{}, nextPort: 30000}
 	n.hosts[x.name] = x
 	return x
 }
 
-// HostDown is device.Network's: the host lost power. Its sockets say
-// nothing more (each end remembers the boot it was made in, so nothing
-// here needs to find them), its listeners are gone, and what a partition
-// held of its writes is dropped.
-func (n *Network) HostDown(name string) {
-	h := n.hosts[name]
+// Crash is sim.Crasher's: the host lost power. Its sockets say nothing
+// more (each end remembers the boot it was made in, so nothing here
+// needs to find them), its listeners are gone, and what a partition held
+// of its writes is dropped.
+func (h *host) Crash() {
+	n := h.n
 	for _, c := range n.conns {
-		if c.h == h && n.cut(name, c.peer.h.name) {
+		if c.h == h && n.cut(h.name, c.peer.h.name) {
 			c.peer.flight = nil
 		}
 	}
@@ -143,21 +150,34 @@ func (n *Network) HostDown(name string) {
 	n.forget()
 }
 
-// ProcessGone is device.Network's: a process died and its host didn't.
-// Its sockets close as a kernel closes them.
-func (n *Network) ProcessGone(p string) {
+// Pause and Resume are sim.Pauser's, which is optional: the whole host
+// froze (a stopped virtual machine), and runs again. While it is frozen
+// the hub reads sim.Host's Paused where something reaches the host (a
+// dial, a segment); only the resume needs an event, to deliver what
+// waited.
+func (h *host) Pause() {}
+
+func (h *host) Resume() {
+	for _, c := range h.n.conns {
+		if c.h == h {
+			c.pump()
+		}
+	}
+}
+
+// ProcessGone is sim.ProcessWatcher's: a process of the host died and
+// the host didn't. Its sockets close as a kernel closes them.
+func (h *host) ProcessGone(p string) {
+	n := h.n
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
-	n.deaths[p]++                                            // from here its sockets are a dead process's
-	for _, name := range slices.Sorted(maps.Keys(n.hosts)) { // in a fixed order: closing wakes waiters
-		h := n.hosts[name]
-		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-			if l := h.listeners[port]; l.owner == p {
-				l.close()
-			}
+	n.deaths[p]++ // from here its sockets are a dead process's
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
 		}
 	}
 	n.forget()
@@ -199,6 +219,9 @@ func (n *Network) Release() {
 // Held is how many hosts and connection ends the hub still holds (for
 // tests: none after Release).
 func (n *Network) Held() int { return len(n.hosts) + len(n.conns) }
+
+// Attached reports whether a host of that name is plugged into this hub.
+func (n *Network) Attached(host string) bool { return n.hosts[host] != nil }
 
 // Latency is device.LatencyReporter's: the run's Settings and the checks
 // that bound a delay read it.
@@ -319,12 +342,12 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(&net.DNSError{Err: "no such host", Name: to.host, IsNotFound: true})
 	}
 	// The SYN gets through when the link is open both ways and the host
-	// has power; until then the dial waits, looking again at each heal
+	// has power and isn't frozen; until then the dial waits, looking again at each heal
 	// and every 100ms (a power-on tells nobody).
 	stop := dst.AfterDone(ctx, n.healed.Broadcast)
 	defer stop()
 	giveUp := w.Now().Add(dialTimeout)
-	for n.cut(h.name, to.host) || n.cut(to.host, h.name) || !th.h.Up() {
+	for n.cut(h.name, to.host) || n.cut(to.host, h.name) || !th.h.Up() || th.h.Paused() {
 		if err := ctx.Err(); err != nil {
 			return nil, opErr(err)
 		}
@@ -458,6 +481,9 @@ func (c *conn) pump() {
 		if !c.h.h.Up() {
 			c.flight = nil // nobody there: silence
 			return
+		}
+		if c.h.h.Paused() {
+			return // a frozen host takes nothing in; its Resume pumps again
 		}
 		s := c.flight[0]
 		c.flight = c.flight[1:]

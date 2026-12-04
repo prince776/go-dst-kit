@@ -2736,8 +2736,24 @@ that are byte streams and nothing else. It imports only `dst`, `device`,
 - There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
 - A port can flap, resetting a connection at both ends (its own fault).
 
-A network is what the runner tells it: hosts attach, lose power and are
-cut off, processes die, the run ends.
+A network is two types. The `device.Network` is the fabric: hosts
+attach, links are cut and healed, the run ends. What `Attach` returns
+for a host is a `device.HostNet`: the host's `dst.Net`, and a component
+of the host like its disk, with a disk's lifecycle. It hears `Crash`
+when the host loses power and `ProcessGone` when one of its processes
+dies, after the host's other components. Two more are optional: a
+`Restart` method (`sim.Restarter`) hears power-ons, and `Pause` and
+`Resume` (`sim.Pauser`) a freeze of the whole host. What `Attach` got,
+the `sim.Host`, answers the same questions on demand (`Up`, `Boots`,
+`Paused`), for a network that only needs them when something arrives:
+hubnet reads `Paused` when a dial or a segment reaches a host, and has a
+`Resume` to deliver what waited.
+
+A wrapper around an attachment must have `Unwrap() any` (or forward the
+optional methods itself): the runner finds them with `dst.As`, and a
+wrapper that hides them cuts the inner attachment off from power-ons
+and freezes. The two required methods can't be forgotten: the wrapper
+wouldn't compile.
 
 ```go
 // New returns a hub with no host attached. The latency of the run is
@@ -2748,21 +2764,23 @@ func New(env sim.Env, bugs Bugs) *Network {
 		latency: 100*time.Microsecond + time.Duration(env.ConfigRand("latency").Int64N(int64(2*time.Millisecond)))}
 }
 
-// Attach is device.Network's: the host's dst.Net.
-func (n *Network) Attach(h sim.Host) dst.Net {
+// Attach is device.Network's: the host's attachment, a device.HostNet.
+// It is a component of the host like its disk, and hears what a disk
+// hears: the host's power losses and its processes' deaths.
+func (n *Network) Attach(h sim.Host) device.HostNet {
 	x := &host{n: n, h: h, name: h.Name(), listeners: map[int]*listener{}, nextPort: 30000}
 	n.hosts[x.name] = x
 	return x
 }
 
-// HostDown is device.Network's: the host lost power. Its sockets say
-// nothing more (each end remembers the boot it was made in, so nothing
-// here needs to find them), its listeners are gone, and what a partition
-// held of its writes is dropped.
-func (n *Network) HostDown(name string) {
-	h := n.hosts[name]
+// Crash is sim.Crasher's: the host lost power. Its sockets say nothing
+// more (each end remembers the boot it was made in, so nothing here
+// needs to find them), its listeners are gone, and what a partition held
+// of its writes is dropped.
+func (h *host) Crash() {
+	n := h.n
 	for _, c := range n.conns {
-		if c.h == h && n.cut(name, c.peer.h.name) {
+		if c.h == h && n.cut(h.name, c.peer.h.name) {
 			c.peer.flight = nil
 		}
 	}
@@ -2770,21 +2788,34 @@ func (n *Network) HostDown(name string) {
 	n.forget()
 }
 
-// ProcessGone is device.Network's: a process died and its host didn't.
-// Its sockets close as a kernel closes them.
-func (n *Network) ProcessGone(p string) {
+// Pause and Resume are sim.Pauser's, which is optional: the whole host
+// froze (a stopped virtual machine), and runs again. While it is frozen
+// the hub reads sim.Host's Paused where something reaches the host (a
+// dial, a segment); only the resume needs an event, to deliver what
+// waited.
+func (h *host) Pause() {}
+
+func (h *host) Resume() {
+	for _, c := range h.n.conns {
+		if c.h == h {
+			c.pump()
+		}
+	}
+}
+
+// ProcessGone is sim.ProcessWatcher's: a process of the host died and
+// the host didn't. Its sockets close as a kernel closes them.
+func (h *host) ProcessGone(p string) {
+	n := h.n
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
-	n.deaths[p]++                                            // from here its sockets are a dead process's
-	for _, name := range slices.Sorted(maps.Keys(n.hosts)) { // in a fixed order: closing wakes waiters
-		h := n.hosts[name]
-		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-			if l := h.listeners[port]; l.owner == p {
-				l.close()
-			}
+	n.deaths[p]++ // from here its sockets are a dead process's
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
 		}
 	}
 	n.forget()
@@ -2923,6 +2954,30 @@ var flaps = dsttest.Options{
 	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
 }
 ```
+### Reaching your device from a test
+
+A check often needs the device itself: its counters, its state. Every
+host's World has two devices the test didn't name: `root`, the host's
+root disk, and `net`, the run's network, each as its factory returned
+it. `dst.Device` finds them as it finds a named device, through
+wrappers too:
+
+```go
+// hubOf is the run's hub, from any World of the run: every host's World,
+// and the harness's own, has the run's network as its device "net" (and
+// its root disk as "root"). A variable set by Options.Network's function
+// wouldn't do: runs at once in one process would share it.
+func hubOf(w *dst.World) *hubnet.Network { return dst.Device[*hubnet.Network](w, "net") }
+```
+The harness's own World (what a `Final` check gets) has `net` as well.
+Don't keep the device in a variable the factory sets: `Options.Network`'s
+function isn't the run's own, and with seeds running at once in one
+process (Windows, `-dst.inprocess`) runs would share it. A host can't
+have a device of its own named `root` or `net`.
+
+A fault of your own chooses among them with `fault.Devices[T]`: the
+network at each host is `HOST/net`, the root disk `HOST/disk`.
+
 ## The rules a device must keep
 
 A device runs inside the simulation:
@@ -3997,6 +4052,11 @@ The program finds it either way:
 	m, ok := dst.LookupDevice[hsm.Module](w, "hsm-a") // or: ok false
 	all := dst.Devices[hsm.Module](w)                 // every device that is a Module, in name order
 ```
+Two devices are there without being named: `root`, the host's root
+disk, and `net`, the run's network (a test's handle on them; code under
+test uses `w.FS()` and `w.Net()`). `Devices[T]` and `OnlyDevice[T]`
+count them when they are a `T`.
+
 If it's optional in production, use `LookupDevice`: `Device` panics on
 a `realworld.Named` without it. All of a host's processes see its
 devices.
@@ -4040,13 +4100,22 @@ func (f *Fake) Open() (int, error) {
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
-name order**:
+name order**, and its attachment to the network (a `device.HostNet`,
+which hears the same calls) last:
 
 | Event | What happens |
 |---|---|
-| power loss | every process stops; `Crash()` on each component; then the network hears of it. No `ProcessGone` |
+| power loss | every process stops; `Crash()` on each component. No `ProcessGone` |
 | power on | `Restart()` on each component; then the processes boot |
 | kill (or the end of a termination) | `ProcessGone(p)` on each component; no `Crash` |
+| freeze (`host.pause`: the whole host, kernel included) | every process stops running; `Pause()` on each component that is a `sim.Pauser` |
+| thaw | `Resume()` on each; then the processes run on. A power loss during a freeze sends `Crash` and no `Resume` |
+
+`Crash` and `ProcessGone` are required of a disk and of a network
+attachment; `Restart`, `Pause` and `Resume` are optional, for any
+component. A paused *process* (`process.pause`) is no event: its kernel
+runs. Package `sim`'s doc has the whole table, with what each event
+means in a kernel.
 
 Each runs once per event, within the step: no blocking, only state
 changes and waking waiters. The HSM, like a real one, drops a dead
@@ -4647,7 +4716,9 @@ Connections behave like TCP:
   or, when the host has rebooted since, the connection is reset. If
   not, the next probe is one interval later, and after 9 unanswered the
   end fails with `ETIMEDOUT`: 150s after it last heard from the peer. A
-  paused host answers, since its kernel runs. Probes on a healthy
+  host with a paused process answers, since its kernel runs; a host
+  frozen whole (`host.pause`) doesn't, and its freeze starts its peers'
+  timers as a power loss does. Probes on a healthy
   connection change nothing, so none is simulated and an idle
   connection holds no timer (a pending timer would hide a deadlock).
   With data unacknowledged the kernel sends no probes and leaves the
@@ -5829,7 +5900,9 @@ faults](reference/fault-model.md) and the families `faults.PowerLossEffects()`,
 
 [A simulated filesystem](guides/devices.md) implements `device.Disk` (a
 `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults`); a network,
-`device.Network` (`Attach`, `HostDown`, `ProcessGone`, ...). Every
+`device.Network` (`Attach`, `Block`, `Heal`, `StopFaults`), whose
+`Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash`
+and `ProcessGone`, as a disk has). Every
 [component](guides/custom-devices.md) gets a `sim.Env`: its host's World,
 seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
@@ -6082,7 +6155,10 @@ clock, disks and address, and talk over loopback, which no link fault
 cuts. They fail apart: a kill or termination ends one (its disks release
 its files and locks; its sockets close as the kernel closes them) and
 `process.pause` freezes one, while a power loss ends them all and
-`host.pause` freezes them all.
+`host.pause` freezes them all, and the host's kernel with them: a frozen
+host answers nothing on the network (dials to it wait, what is sent to
+it arrives when it runs again, its peers' keep-alive probes go
+unanswered), where a host with one process paused answers as ever.
 
 A host is **down** while its main process isn't running or the host is
 frozen or lost. `MaxDown` and the rules below use this.
@@ -6091,7 +6167,10 @@ Named devices (`dsttest.Device(name, mk)`, reached with
 `dst.Device[T](w, name)`; `realworld.Options.Devices` in production)
 belong to a host: an HSM, a second disk (`Mount` with `Named`), a sensor.
 Each hears of power losses, process deaths and power-ons (package `sim`),
-and a fault can target one by name (`fault.Devices[T]("hsm-a")`).
+and a fault can target one by name (`fault.Devices[T]("hsm-a")`). The
+root disk and the network are devices too: `dst.Device[T](w, "root")`
+and `dst.Device[T](w, "net")` in any World of the run, and for a fault
+`HOST/disk` and `HOST/net`.
 
 A disk or device wrapper with an `Unwrap` keeps the wrapped one's
 capabilities: `dst.As` finds them through it, for the dst helpers
@@ -6329,9 +6408,9 @@ name. UDP is below.
   it heals or their context expires.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a **reset**. Keep-alive
-  is on, as Go sets it: a connection whose peer's host lost power or is
-  cut off, with nothing unacknowledged, fails with `ETIMEDOUT` 150s
-  after the peer last answered.
+  is on, as Go sets it: a connection whose peer's host lost power, is
+  cut off or is frozen whole, with nothing unacknowledged, fails with
+  `ETIMEDOUT` 150s after the peer last answered.
 - A **reset** arrives in order and discards data the receiver hadn't read
   (like TCP RST). Closing a connection with unread input sends one, as
   Linux does. With network faults on, a seed may also reset connections
@@ -6557,7 +6636,7 @@ The method's limit: `dm-log-writes` replays prefixes of the block writes in the 
 | `link.udp-dup` | A datagram delivered twice | Deliver a datagram twice | Be the result of any other fault | `TestNetFaultsWithinBounds` (duplication appears with it and never without) | None |
 | `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
 | Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
-| Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power or is cut off with `ETIMEDOUT`, 150s after the peer last answered (15s idle, 9 probes 15s apart); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a paused host does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged). Not run against a real kernel |
+| Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power, is cut off or is frozen whole (`host.pause`) with `ETIMEDOUT`, 150s after the peer last answered (15s idle, 9 probes 15s apart); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a host with a paused process does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged). Not run against a real kernel |
 | Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
 
 ## What the simulation lacks
@@ -7310,6 +7389,7 @@ are mechanical; sed them in a fork.
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
 | `faults.Disk()` | `faults.PowerLossEffects()` |
+| `device.Network`'s `Attach(h) dst.Net`, `HostDown(host)`, `ProcessGone(p)` | `Attach(h) device.HostNet`: the host's attachment is a `dst.Net` with `Crash()` and `ProcessGone(p)`, the lifecycle a `device.Disk` has, and `Restart()` if it is a `sim.Restarter`. A network of your own moves the body of `HostDown(host)` to its per-host type's `Crash()` and `ProcessGone` beside it; a wrapper's `Attach` returns a type that embeds the inner `device.HostNet`. The calls come when they did: after the host's other components |
 | `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
 | a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
@@ -7469,6 +7549,29 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
+  the simulated network**, as a stopped virtual machine doesn't: a dial
+  to it waits (its SYN is retransmitted), what is sent to it is held and
+  arrives when it runs again, and its peers' keep-alive probes go
+  unanswered, so a freeze of more than 150s ends their connections with
+  `ETIMEDOUT`. It used to accept connections and data while frozen. A
+  host with one process paused (`process.pause`) answers as before.
+  Components hear a freeze through the new optional `sim.Pauser`
+  (`Pause()`, `Resume()`), and `sim.Host` has `Paused()`. **Seeds'
+  histories changed** wherever a host was frozen with connections to it
+  (13 of the 32 seeds of the kit's determinism golden).
+- **Every World of a run has its root disk as the device `root` and the
+  run's network as `net`**, as the test's factories returned them:
+  `dst.Device[*mynet.Network](w, "net")` in a check, from a host's
+  World or the harness's own, instead of a variable the factory sets. A
+  fault of a test's own chooses the network at a host with
+  `fault.Devices[T]("net")` (`HOST/net`), as it could already choose the
+  root disk (`HOST/disk`). Two things change for existing tests:
+  `dst.Devices[T]` and `dst.OnlyDevice[T]` now count the root disk and
+  the network when they are a `T` (`OnlyDevice[device.Disk]` on a host
+  with one named mount finds two: ask by name), and a host can't have a
+  device of its own named `root` or `net` (the setup panics, saying so).
+  No built-in fault's choices change.
 - **A network without datagrams can pass `devicetest.Net`.** A network
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
@@ -7807,8 +7910,8 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   on by default with Go's settings (15s idle, a probe every 15s, 9
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
-  power or is cut off fails with `ETIMEDOUT` after 150s without an
-  answer; a probe that reaches a rebooted host draws a reset. Not
+  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
+  without an answer; a probe that reaches a rebooted host draws a reset. Not
   modelled: the retransmission timeout. A connection with data sent and
   never acknowledged (written to a host that had already lost power)
   waits for its deadline or the host's return, where Linux gives up
@@ -8278,10 +8381,13 @@ func CryptoText(w *World) string
 
 func Device[T any](w *World, name string) T
     Device returns the World's device named name as a T (it, or what it wraps:
-    As): a hardware security module, a second disk, a GPU, a sensor. In a
-    simulation a test gives a host its devices (dsttest.Device), and a fault can
-    target one alone; in production, realworld.Options.Devices. It panics if the
-    World has no device named name, or it isn't a T.
+    As): a hardware security module, a second disk, a GPU, a sensor.
+    In a simulation a test gives a host its devices (dsttest.Device),
+    and a fault can target one alone; in production, realworld.Options.Devices.
+    A simulated World also has its host's root disk as "root" and the run's
+    network as "net", each as the test's factory returned it (a test's handle on
+    them: code under test uses w.FS() and w.Net(), which a real World has too).
+    It panics if the World has no device named name, or it isn't a T.
 
     Verified:
       - [devices-by-name] Device finds a World's device by name, as a T
@@ -8289,9 +8395,13 @@ func Device[T any](w *World, name string) T
         Get returns the only one; each panics, naming what it wanted, when there
         is none (or, Get, more than one) or it isn't a T, where LookupDevice
         reports false. A host's processes see the same devices. In a simulation
-        a fault chooses one by its name alone (fault.Devices[T]("hsm-a")),
-        on a host or a service host; fault.DevicesAtRest also while its host is
-        down or its service in an outage.
+        a fault chooses one by its name alone (fault.Devices[T]("hsm-a")), on a
+        host or a service host; fault.DevicesAtRest also while its host is down
+        or its service in an outage. In a simulation "root" is the host's own
+        root disk and "net" the run's network, in every World of the run (the
+        harness's too), as their factories returned them and through what they
+        wrap; a host can't be given a device of either name; and a fault chooses
+        the network at a host as "HOST/net", the root disk as "HOST/disk".
 
 func Devices[T any](w *World) []T
     Devices returns every device of the World that is a T, in name order.
@@ -10706,8 +10816,12 @@ func (m *Host) OpenFiles() []string
     opens.
 
 func (m *Host) Pause()
-    Pause stops the host without crashing it: its goroutines don't run,
-    its timers fire late, while its clock and the network carry on.
+    Pause stops the host whole without crashing it, as a stopped virtual
+    machine is: its goroutines don't run and its timers fire late, while its
+    clock carries on. Its kernel is stopped with it, so its components hear of
+    it (sim.Pauser) and the network gets no answer from it: dials to it wait,
+    what is sent to it arrives when it resumes, and a peer's keep-alive gives up
+    on a freeze that outlasts it.
 
     A freeze holds the host's processes as it found them: one a fault had
     already paused (process.pause) stays paused when the host resumes, and one
@@ -10757,7 +10871,9 @@ func Device[T any](name string, mk func(env sim.Env) T) HostOption
     It hears of the host's power losses (sim.Crasher), its processes'
     deaths (sim.ProcessWatcher) and its power-ons (sim.Restarter), and
     fault.Devices[T](name) targets it. A disk mounted in the host's tree is
-    Mount's, with Named.
+    Mount's, with Named. The names "root" and "net" are taken: every host has
+    its root disk and the run's network under them (dst.Device[T](w, "root"),
+    dst.Device[T](w, "net")).
 
 func Env(kv ...string) HostOption
     Env gives each of the host's processes an environment ("KEY=value" entries,
@@ -12036,9 +12152,11 @@ func AnyService() Chooser[Host]
 
 func Devices[T any](name string) Chooser[Device]
     Devices is the devices whose Value (or what it wraps: As) is a T,
-    on hosts that are up and not lost, named name ("" any; a device's name is
-    the part after its host's, "disk" or "disk@/wal"). A fault on data at rest,
-    which a powered-off host's disk suffers too, chooses with DevicesAtRest.
+    on hosts that are up and not lost, named name ("" any; a device's name
+    is the part after its host's: "disk" the root disk, "disk@/wal" a mount,
+    "net" the run's network at that host, or the name the test gave a device).
+    A fault on data at rest, which a powered-off host's disk suffers too,
+    chooses with DevicesAtRest.
 
 func DevicesAtRest[T any](name string) Chooser[Device]
     DevicesAtRest is Devices, with the devices of hosts that are down (not
@@ -12103,8 +12221,9 @@ type Device interface {
 	Host() Host
 	Value() any
 }
-    Device is one named device on a host ("db1/disk", "db1/disk@/wal"). Value is
-    the device itself: a fault asserts the capability it needs (device.Filler,
+    Device is one named device on a host ("db1/disk", "db1/disk@/wal",
+    "db1/net": the run's network, as that host has it). Value is the
+    device itself: a fault asserts the capability it needs (device.Filler,
     device.Staller, ...).
 
 type Event struct {
@@ -13216,6 +13335,23 @@ type FullReporter interface{ Full() bool }
     that is (so a fill isn't counted twice). A Filler without it is always a
     candidate.
 
+type HostNet interface {
+	dst.Net
+	// Crash: the host lost power. Its sockets vanish, sending nothing,
+	// and nothing of this boot reaches the next.
+	sim.Crasher
+	// ProcessGone: a process died and its host didn't. Its sockets close
+	// as the kernel closes them: what it wrote is sent, then a FIN.
+	sim.ProcessWatcher
+}
+    HostNet is one host's attachment to the network: the processes' Worlds
+    use it as their dst.Net. It is to the network what a Disk is to storage,
+    a component of its host with the same lifecycle: it hears the host's power
+    losses (Crash) and its processes' deaths (ProcessGone), and, optionally,
+    its power-ons (sim.Restarter) and its freezes (sim.Pauser), after the host's
+    other components each time ([lifecycle-order]). A wrapper of one needs
+    Unwrap() any, or the optional calls don't reach what it wraps.
+
 type LatencyReporter interface {
 	Latency() (min, mean time.Duration)
 }
@@ -13250,15 +13386,9 @@ type Mounter interface{ PrepareMount(dir string) }
     A host with mounts needs a root disk that is a Mounter.
 
 type Network interface {
-	// Attach connects a host under its name and returns its dst.Net,
+	// Attach connects a host under its name and returns its attachment,
 	// which its processes share. Called once per host, before it boots.
-	Attach(h sim.Host) dst.Net
-	// HostDown: the host lost power. Its sockets vanish, sending nothing,
-	// and nothing of this boot reaches the next.
-	HostDown(host string)
-	// ProcessGone: a process died and its host didn't. Its sockets close
-	// as the kernel closes them: what it wrote is sent, then a FIN.
-	sim.ProcessWatcher
+	Attach(h sim.Host) HostNet
 	// Block stops traffic from one host to another (one way), until
 	// Heal; Heal removes every block (held traffic flows again).
 	Block(from, to string)
@@ -13267,8 +13397,8 @@ type Network interface {
 	// resets or losses. Properties of links (a slow one stays slow) stay.
 	StopFaults()
 }
-    Network is the fabric connecting the hosts: each host's processes use
-    Attach's dst.Net.
+    Network is the fabric connecting the hosts: each host's processes use what
+    Attach returns for it.
 
 type OpenFileLister interface{ OpenFiles() []string }
     OpenFileLister lists the names of the handles open on the disk, once per
@@ -13361,17 +13491,18 @@ Verified:
   - [suite-catches] A filesystem that breaks os semantics fails FS and RealFS,
     naming the check it breaks, and one that keeps them passes; likewise a
     network that breaks net semantics fails Net and RealNet.
-  - [lifecycle-catches] A simulated network that breaks what the runner tells
-    it (device.Network: a Heal that delivers nothing held, a HostDown that
-    keeps a host's sockets) fails NetLifecycle, naming the checks it breaks;
-    simnet passes it.
+  - [lifecycle-catches] A simulated network that breaks what the runner tells it
+    (device.Network: a Heal that delivers nothing held, a host attachment whose
+    Crash keeps the host's sockets, or whose ProcessGone keeps a dead process's)
+    fails NetLifecycle, naming the checks it breaks; simnet passes it.
 
 NetLifecycle holds a simulated network to the runner's side of its contract,
 which the net package's semantics don't cover: a partition holds and Heal
 delivers in order; a powered-off host is silent, and a reset answers its peer
 after it is back; a killed process's peer reads what it wrote, then EOF; nothing
 of a boot reaches the next; what a partition held of a host's writes dies with
-its power.
+its power; a host frozen whole answers no dial, and reads what was sent to it
+when it runs again.
 
 Depends on: device, dst, dsttest, realworld
 
@@ -13859,14 +13990,15 @@ Its model of TCP:
   - Keep-alive is on for every connection, as the net package turns it on (15s
     idle, a probe every 15s, 9 probes): the kernel of an idle connection probes
     its peer, and ends the connection with ETIMEDOUT when 9 probes in a row go
-    unanswered. A powered-off host and a cut link (either way) don't answer;
-    a paused host does (its kernel runs); a host that rebooted answers with
-    a reset. So a Read from a peer that vanished fails 150s after it last
-    answered, without a deadline. While data is unacknowledged the kernel
-    sends no probes (its retransmission timer runs instead, giving up after
-    about 15 minutes: not modelled, such a connection waits). SetKeepAlive,
-    SetKeepAlivePeriod and SetKeepAliveConfig change it. Probes a peer answers
-    change nothing and aren't simulated.
+    unanswered. A powered-off host and a cut link (either way) don't answer,
+    nor a host frozen whole (a stopped virtual machine); a host with a paused
+    process does (its kernel runs); a host that rebooted answers with a reset.
+    So a Read from a peer that vanished fails 150s after it last answered,
+    without a deadline. While data is unacknowledged the kernel sends no probes
+    (its retransmission timer runs instead, giving up after about 15 minutes:
+    not modelled, such a connection waits). SetKeepAlive, SetKeepAlivePeriod
+    and SetKeepAliveConfig change it. Probes a peer answers change nothing and
+    aren't simulated.
   - A killed process's host stays up, and its kernel closes the process's
     sockets: what was written is still delivered, then a FIN (peers read EOF at
     once), or a reset where it left input unread; data sent to it afterwards
@@ -13970,6 +14102,13 @@ Verified:
     turns it off; SetKeepAlivePeriod sets the idle time (whole seconds, rounded
     up), SetKeepAliveConfig all three (zero the default, negative unchanged).
     A connection with data unacknowledged doesn't time out by keep-alive.
+  - [freeze-answers-nothing] A host frozen whole (host.pause) answers nothing: a
+    dial to it doesn't connect (its SYN is retransmitted, and connects once the
+    host runs again), what is written to it is held unacknowledged and arrives
+    in order when it resumes, nothing is reset, and its peers' keep-alive probes
+    go unanswered, so a freeze longer than idle + count × interval after the
+    peer last heard from it ends their connections with ETIMEDOUT, and a shorter
+    one doesn't. A host with only a process paused answers as ever.
   - [half-close] CloseWrite ends this end's writing only: the peer reads
     everything written before it and then EOF (behind a partition, once it
     heals), and can go on writing, which this end reads; this end's later Writes
@@ -14020,7 +14159,7 @@ func New(env sim.Env, opts Options) *Network
     Rand("") for its own draws, "udp-links" for lossy links' datagrams,
     and ConfigRand("link/A>B") for each link's behaviour.
 
-func (n *Network) Attach(m sim.Host) dst.Net
+func (n *Network) Attach(m sim.Host) device.HostNet
     Attach connects host m to the network under its name; the dst.Net it returns
     is the host's attachment.
 
@@ -14035,14 +14174,6 @@ func (n *Network) Heal()
     Heal removes every block; held traffic flows again, in order, except on
     connections link.heal-reset resets.
 
-func (n *Network) HostDown(host string)
-    HostDown closes a host's sockets at a power loss, sending nothing:
-    its peers hear silence, and nothing of this boot reaches the next. What a
-    partition holds of what it sent was never on the far side's wire: it sat
-    in the lost kernel's send queue, waiting to be retransmitted, and is gone
-    with it ([power-loss-drops-held]); what is on an uncut link is on the wire,
-    and still arrives.
-
 func (n *Network) Latency() (min, mean time.Duration)
     Latency is the network's latency: the floor and the tail's mean
     (link.latency-spike's included).
@@ -14051,11 +14182,6 @@ func (n *Network) Link(from, to string) device.LinkInfo
     Link reports the behaviour of the link from one host to another: its added
     latency, its chance of losing a segment, and whether it drops datagrams
     (while the network isn't calm).
-
-func (n *Network) ProcessGone(p string)
-    ProcessGone closes the sockets of process p (a kill), as the kernel closes
-    them: what it wrote is still sent, then a FIN; data arriving later is
-    answered with a reset; its ports are free.
 
 func (n *Network) Release()
     Release empties the network once the run's Result is complete

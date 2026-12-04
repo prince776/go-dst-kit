@@ -37,7 +37,8 @@
 //     likewise a network that breaks net semantics fails Net and RealNet.
 //   - [lifecycle-catches] A simulated network that breaks what the runner
 //     tells it (device.Network: a Heal that delivers nothing held, a
-//     HostDown that keeps a host's sockets) fails NetLifecycle, naming
+//     host attachment whose Crash keeps the host's sockets, or whose
+//     ProcessGone keeps a dead process's) fails NetLifecycle, naming
 //     the checks it breaks; simnet passes it.
 //
 // NetLifecycle holds a simulated network to the runner's side of its
@@ -45,7 +46,9 @@
 // holds and Heal delivers in order; a powered-off host is silent, and a
 // reset answers its peer after it is back; a killed process's peer reads
 // what it wrote, then EOF; nothing of a boot reaches the next; what a
-// partition held of a host's writes dies with its power.
+// partition held of a host's writes dies with its power; a host frozen
+// whole answers no dial, and reads what was sent to it when it runs
+// again.
 //
 // Depends on: device, dst, dsttest, realworld
 package devicetest

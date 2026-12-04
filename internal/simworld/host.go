@@ -42,6 +42,9 @@ type Machine struct {
 	// the order made.
 	Comps   []Comp
 	devices map[string]any // every named device (dst.Device)
+	// Frozen: the whole host is paused (the harness's freeze: host.pause,
+	// Host.Pause), kernel included; sim.Host's Paused.
+	Frozen bool
 	// parts are every component of the host, disks included ("root",
 	// a mount's directory or device name, a device's name), in name
 	// order: the order the simulation calls them in.
@@ -133,6 +136,9 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	mounted := map[string]device.Disk{}
 	partName := map[string]string{} // a mounted disk's component name, by directory
 	for _, d := range opts.Devices {
+		if d.Name == RootName || d.Name == NetName {
+			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is taken: every host's root disk is its device \"" + RootName + "\" and the network its device \"" + NetName + "\" (dst.Device finds them under those names); give this device another name")
+		}
 		if _, dup := m.devices[d.Name]; dup || d.Name == "" || strings.Contains(d.Name, "/") {
 			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is empty, has a slash, or is taken")
 		}
@@ -171,19 +177,35 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		m.Dirs = append(m.Dirs, dirs...)
 		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
 	}
-	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
+	// Every World of the host finds its root disk and the network by
+	// name, as it finds the devices the test named ([devices-by-name]).
+	m.devices[RootName], m.devices[NetName] = m.Disks[0], s.Net
+	m.parts = []Comp{{Name: RootName, Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {
 		m.parts = append(m.parts, Comp{Name: partName[dir], Value: m.Disks[1+i]})
 	}
 	m.parts = append(m.parts, m.Comps...)
 	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
-	m.Net = s.Net.Attach(hostView{m})
+	// The host's attachment to the network is its last component: it
+	// hears each event after the others ([lifecycle-order]).
+	att := s.Net.Attach(hostView{m})
+	m.Net = att
+	m.parts = append(m.parts, Comp{Name: "net", Value: att})
 	p := m.newProcess(sm, name)
 	m.World = p.World
 	s.machines[name] = m
 	s.order = append(s.order, m)
 	return m
 }
+
+// RootName and NetName are the names every host's root disk and the
+// run's network have among the host's devices (dst.Device). A second
+// network, if a run ever had one, would be a device the test names, as a
+// second disk is (dsttest.Named); "net" stays the one every host has.
+const (
+	RootName = "root"
+	NetName  = "net"
+)
 
 // hostView is a host as the network sees it (sim.Host).
 type hostView struct{ m *Machine }
@@ -192,6 +214,7 @@ func (h hostView) Name() string      { return h.m.Name }
 func (h hostView) World() *dst.World { return h.m.DevWorld }
 func (h hostView) Up() bool          { return !h.m.down }
 func (h hostView) Boots() int        { return h.m.boots }
+func (h hostView) Paused() bool      { return h.m.Frozen && !h.m.down }
 
 // Boot runs the machine's Start function in a new goroutine.
 func (m *Machine) Boot() {
@@ -204,7 +227,7 @@ func (m *Machine) Boot() {
 
 // Crash cuts the host's power, in sim's lifecycle order: every process
 // and the devices' goroutines stop (none runs again), then each
-// component hears Crash, in name order, then the fabric HostDown; no
+// component hears Crash, in name order, the network attachment last; no
 // ProcessGone. A goroutine of the host calling it (a component's
 // CrashSelf) never returns: it stops last, being the one running.
 func (m *Machine) Crash() {
@@ -212,6 +235,7 @@ func (m *Machine) Crash() {
 		return
 	}
 	m.down = true
+	m.Frozen = false // a power loss ends a freeze: Crash, and no Resume
 	s := m.sim.S
 	var self *sched.Machine
 	var cur *sched.Task
@@ -230,7 +254,6 @@ func (m *Machine) Crash() {
 			cr.Crash()
 		}
 	}
-	m.sim.Net.HostDown(m.Name)
 	if self != nil {
 		s.Crash(self)
 	}
@@ -297,6 +320,35 @@ func (m *Machine) Pause() {
 func (m *Machine) Resume() {
 	for _, p := range m.Procs {
 		m.sim.S.Resume(p.M)
+	}
+}
+
+// Freeze marks the whole host paused (the caller has paused its
+// processes) and tells each component that is a sim.Pauser, in the
+// lifecycle's order. Unfreeze is the end of it: each Pauser hears Resume
+// (the caller then resumes the processes). A power loss in between ends
+// the freeze with Crash alone.
+func (m *Machine) Freeze() {
+	if m.Frozen || m.down {
+		return
+	}
+	m.Frozen = true
+	for _, c := range m.parts {
+		if p, ok := dst.As[sim.Pauser](c.Value); ok {
+			p.Pause()
+		}
+	}
+}
+
+func (m *Machine) Unfreeze() {
+	if !m.Frozen {
+		return
+	}
+	m.Frozen = false
+	for _, c := range m.parts {
+		if p, ok := dst.As[sim.Pauser](c.Value); ok {
+			p.Resume()
+		}
 	}
 }
 

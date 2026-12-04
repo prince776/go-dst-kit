@@ -98,8 +98,24 @@ that are byte streams and nothing else. It imports only `dst`, `device`,
 - There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
 - A port can flap, resetting a connection at both ends (its own fault).
 
-A network is what the runner tells it: hosts attach, lose power and are
-cut off, processes die, the run ends.
+A network is two types. The `device.Network` is the fabric: hosts
+attach, links are cut and healed, the run ends. What `Attach` returns
+for a host is a `device.HostNet`: the host's `dst.Net`, and a component
+of the host like its disk, with a disk's lifecycle. It hears `Crash`
+when the host loses power and `ProcessGone` when one of its processes
+dies, after the host's other components. Two more are optional: a
+`Restart` method (`sim.Restarter`) hears power-ons, and `Pause` and
+`Resume` (`sim.Pauser`) a freeze of the whole host. What `Attach` got,
+the `sim.Host`, answers the same questions on demand (`Up`, `Boots`,
+`Paused`), for a network that only needs them when something arrives:
+hubnet reads `Paused` when a dial or a segment reaches a host, and has a
+`Resume` to deliver what waited.
+
+A wrapper around an attachment must have `Unwrap() any` (or forward the
+optional methods itself): the runner finds them with `dst.As`, and a
+wrapper that hides them cuts the inner attachment off from power-ons
+and freezes. The two required methods can't be forgotten: the wrapper
+wouldn't compile.
 
 <<< @/../examples/systems/hubnet/hubnet.go#lifecycle
 
@@ -126,6 +142,25 @@ A test puts it in place of simnet with `Options.Network`, and enables
 its fault with `Options.Faults.With(hubnet.Faults...)`:
 
 <<< @/../examples/systems/hubnet/hubnet_test.go#mount
+
+### Reaching your device from a test
+
+A check often needs the device itself: its counters, its state. Every
+host's World has two devices the test didn't name: `root`, the host's
+root disk, and `net`, the run's network, each as its factory returned
+it. `dst.Device` finds them as it finds a named device, through
+wrappers too:
+
+<<< @/../examples/systems/hubnet/hubnet_test.go#reach
+
+The harness's own World (what a `Final` check gets) has `net` as well.
+Don't keep the device in a variable the factory sets: `Options.Network`'s
+function isn't the run's own, and with seeds running at once in one
+process (Windows, `-dst.inprocess`) runs would share it. A host can't
+have a device of its own named `root` or `net`.
+
+A fault of your own chooses among them with `fault.Devices[T]`: the
+network at each host is `HOST/net`, the root disk `HOST/disk`.
 
 ## The rules a device must keep
 

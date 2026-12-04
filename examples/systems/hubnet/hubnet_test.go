@@ -3,6 +3,7 @@ package hubnet_test
 import (
 	"bufio"
 	"context"
+	"flag"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -20,16 +21,8 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 )
 
-// last is the hub of the run in progress: Options.Network makes it, and
-// the run's checks read its counters. (A run's network is made in the
-// process that runs it, a worker's, before the run starts.)
-var last *hubnet.Network
-
 func hub(bugs hubnet.Bugs) func(env sim.Env) device.Network {
-	return func(env sim.Env) device.Network {
-		last = hubnet.New(env, bugs)
-		return last
-	}
+	return func(env sim.Env) device.Network { return hubnet.New(env, bugs) }
 }
 
 // udpChecks are the contract suite's datagram checks, which a network
@@ -124,8 +117,8 @@ func counter(noDedupe, report bool) func(h *dsttest.Harness) {
 		})
 		if report {
 			h.Final("report the hub", func(w *dst.World) error {
-				h.Note("flaps", last.Flaps)
-				h.Note("described", last.Describe())
+				h.Note("flaps", hubOf(w).Flaps)
+				h.Note("described", hubOf(w).Describe())
 				return nil
 			})
 		}
@@ -222,6 +215,52 @@ func TestHonoursFaults(t *testing.T) {
 	if n, _, _ := flapped(ignoring); n == 0 {
 		t.Errorf("IgnoreFaults: no port flapped with no fault enabled; the check can't fail")
 	}
+}
+
+// #region reach
+// hubOf is the run's hub, from any World of the run: every host's World,
+// and the harness's own, has the run's network as its device "net" (and
+// its root disk as "root"). A variable set by Options.Network's function
+// wouldn't do: runs at once in one process would share it.
+func hubOf(w *dst.World) *hubnet.Network { return dst.Device[*hubnet.Network](w, "net") }
+
+// #endregion reach
+
+// Verifies: [hubnet-reached-per-run]
+// Fails if: with seeds run at once in this process (as on Windows, or
+// with -dst.inprocess, and -dst.parallel above 1), a run's check reaches
+// a hub its own host isn't plugged into: another run's, as a variable set
+// by Options.Network's function and shared by the runs would give.
+func TestHubReachedPerRun(t *testing.T) {
+	if err := flag.Set("dst.inprocess", "true"); err != nil {
+		t.Fatal(err)
+	}
+	defer flag.Set("dst.inprocess", "false")
+	o := dsttest.Options{Seeds: 64, Parallel: 8, DeterminismChecks: -1, Network: hub(hubnet.Bugs{}), FaultPhase: time.Second, RecoveryPhase: time.Second}
+	rep := dsttest.Sweep(t, o, func(h *dsttest.Harness) {
+		name := fmt.Sprintf("srv%d", h.Seed())
+		srv := h.Host(name, func(w *dst.World) {
+			for h.Phase() == dsttest.Faulty {
+				w.Sleep(10 * time.Millisecond)
+			}
+		})
+		h.Final("the check reaches its own run's hub", func(*dst.World) error {
+			if n := hubOf(srv.World()); n == nil || !n.Attached(name) {
+				return fmt.Errorf("the hub the check reached has no host %s: it is another run's", name)
+			}
+			return nil
+		})
+	})
+	if rep.Runs != 64 || len(rep.Failed) > 0 {
+		t.Errorf("%d of %d runs reached another run's hub (first: %v)", len(rep.Failed), rep.Runs, firstErr(rep))
+	}
+}
+
+func firstErr(rep dsttest.Report) error {
+	if len(rep.Failed) == 0 {
+		return nil
+	}
+	return rep.Failed[0].Err
 }
 
 // Verifies: [hubnet-released]

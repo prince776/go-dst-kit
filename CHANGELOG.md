@@ -103,6 +103,7 @@ are mechanical; sed them in a fork.
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
 | `faults.Disk()` | `faults.PowerLossEffects()` |
+| `device.Network`'s `Attach(h) dst.Net`, `HostDown(host)`, `ProcessGone(p)` | `Attach(h) device.HostNet`: the host's attachment is a `dst.Net` with `Crash()` and `ProcessGone(p)`, the lifecycle a `device.Disk` has, and `Restart()` if it is a `sim.Restarter`. A network of your own moves the body of `HostDown(host)` to its per-host type's `Crash()` and `ProcessGone` beside it; a wrapper's `Attach` returns a type that embeds the inner `device.HostNet`. The calls come when they did: after the host's other components |
 | `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
 | a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
@@ -262,6 +263,29 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
+  the simulated network**, as a stopped virtual machine doesn't: a dial
+  to it waits (its SYN is retransmitted), what is sent to it is held and
+  arrives when it runs again, and its peers' keep-alive probes go
+  unanswered, so a freeze of more than 150s ends their connections with
+  `ETIMEDOUT`. It used to accept connections and data while frozen. A
+  host with one process paused (`process.pause`) answers as before.
+  Components hear a freeze through the new optional `sim.Pauser`
+  (`Pause()`, `Resume()`), and `sim.Host` has `Paused()`. **Seeds'
+  histories changed** wherever a host was frozen with connections to it
+  (13 of the 32 seeds of the kit's determinism golden).
+- **Every World of a run has its root disk as the device `root` and the
+  run's network as `net`**, as the test's factories returned them:
+  `dst.Device[*mynet.Network](w, "net")` in a check, from a host's
+  World or the harness's own, instead of a variable the factory sets. A
+  fault of a test's own chooses the network at a host with
+  `fault.Devices[T]("net")` (`HOST/net`), as it could already choose the
+  root disk (`HOST/disk`). Two things change for existing tests:
+  `dst.Devices[T]` and `dst.OnlyDevice[T]` now count the root disk and
+  the network when they are a `T` (`OnlyDevice[device.Disk]` on a host
+  with one named mount finds two: ask by name), and a host can't have a
+  device of its own named `root` or `net` (the setup panics, saying so).
+  No built-in fault's choices change.
 - **A network without datagrams can pass `devicetest.Net`.** A network
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged

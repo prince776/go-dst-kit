@@ -17,24 +17,53 @@
 //
 // # Down: optional interfaces
 //
-// The simulation calls Crasher, ProcessWatcher, Restarter and Describer
-// on a component that has them.
+// The simulation calls Crasher, ProcessWatcher, Restarter, Pauser and
+// Describer on a component that has them.
 //
 // # The lifecycle
 //
+// One vocabulary for every component of a host: its disks, its devices,
+// and its attachment to the network (device.HostNet).
+//
+//	event         caused by               interface        a disk     a host's network   what it means in a kernel
+//	                                                       (Disk)     (HostNet)
+//	power loss    host.power-loss,        Crasher          required   required           the machine is off: memory, page
+//	              host.crash, CrashSelf,  Crash()                                        cache and sockets are gone, and
+//	              Host.PowerOff                                                          nothing says so to anyone
+//	power on      the end of a power      Restarter        optional   optional           a new boot: nothing of the old
+//	              loss, Host.PowerOn      Restart()                                      one answers to its name
+//	process       process.kill,           ProcessWatcher   required   required           the kernel lives and cleans up:
+//	death         host.crash, the end of  ProcessGone(p)                                 files and locks released, sockets
+//	              a termination,                                                         closed (what was written is sent,
+//	              Host.Kill                                                              then a FIN)
+//	freeze        host.pause,             Pauser           optional   optional           a stopped virtual machine: the
+//	              Host.Pause              Pause()                                        kernel runs no more than the
+//	                                                                                     processes; it answers nothing
+//	thaw          the end of a freeze,    Pauser           optional   optional           it runs again, as it was; what
+//	              Host.Resume             Resume()                                       waited for it arrives
+//	a process     process.pause           none                                           SIGSTOP: the kernel still runs
+//	paused                                                                               (ACKs, keep-alive answers)
+//
+// In order, for one host:
+//
+//	event         what happens, in order
+//	power loss    every process and the components' goroutines stop (none
+//	              runs again); Crash on each component. No ProcessGone:
+//	              Crash covers it. No Resume, if the host was frozen.
+//	(downtime)
+//	power on      Restart on each component; then the processes boot
+//	kill          the process stops; ProcessGone(p) on each component; no
+//	              Crash
+//	freeze        every process stops running (none is stopped for good);
+//	              Pause on each component
+//	thaw          Resume on each component; then the processes run on
+//
 // A host's components are called in name order ("hsm-a" before "root"
 // before "wal"), each through As (so a wrapper that implements an
-// interface gets the call, and passes it inward itself):
-//
-//	event           what happens, in order
-//	power loss      every process and the components' goroutines stop
-//	                (none runs again); Crash on each component; the
-//	                fabric's HostDown. No ProcessGone: Crash covers it.
-//	(downtime)
-//	power on        Restart on each component; then the processes boot
-//	kill            the process stops; ProcessGone(p) on each component,
-//	(or the end of  then the fabric's; no Crash
-//	a termination)
+// interface gets the call, and passes it inward itself), and its
+// attachment to the network (what the fabric's Attach returned for it)
+// last, after the disks and devices: its sockets go when everything that
+// used them has.
 //
 // Each callback is called once per event, never twice for one; it runs
 // within the simulation's step, so it must not block (no waiting on the
@@ -45,7 +74,16 @@
 //     before any component hears Crash; components hear Crash, Restart
 //     and ProcessGone in name order, each once per event; a power loss
 //     sends no ProcessGone, a kill no Crash; the processes boot after
-//     every Restart.
+//     every Restart. The host's network attachment hears each of the
+//     three after every other component of the host, and no other
+//     host's.
+//   - [freeze-is-heard] A whole-host freeze sends Pause to each component
+//     that is a Pauser, once, in the same order, after the processes have
+//     stopped running; its end sends Resume, in that order, before they
+//     run on. A paused process sends neither. A power loss during a
+//     freeze sends Crash and no Resume; the next boot's Restart follows.
+//     sim.Host's Paused is true exactly between a Pause and the Resume
+//     or power loss that ends it.
 //
 // Depends on: dst, fault
 package sim
@@ -136,6 +174,15 @@ type (
 	ProcessWatcher interface{ ProcessGone(p string) }
 	// Restarter: the host is back on (after Crash).
 	Restarter interface{ Restart() }
+	// Pauser: the whole host froze (host.pause: a stopped virtual
+	// machine, its kernel with it), and later runs again. Between the two
+	// the host answers nothing and none of its timers fires. A power loss
+	// while frozen sends Crash and no Resume. A paused process
+	// (process.pause) is no event for a component: its kernel runs.
+	Pauser interface {
+		Pause()
+		Resume()
+	}
 	// Describer describes this seed's draws for the failure report
 	// ("disk{ordered true, torn 0.10}").
 	Describer interface{ Describe() string }
@@ -163,6 +210,15 @@ type Host interface {
 	// (a connection from an earlier boot is stale).
 	Up() bool
 	Boots() int
+	// Paused reports whether the whole host is frozen (host.pause, a
+	// stopped virtual machine): its kernel runs no more than its
+	// processes, so it answers nothing (no ACK, no reset, no keep-alive
+	// reply) until it resumes, and what reaches it waits. A host with
+	// only a process paused (process.pause, a SIGSTOP) is not: its
+	// kernel answers. A fabric reads this when something arrives, as it
+	// reads Up; a component that must act at the moment of the pause or
+	// the resume is a Pauser.
+	Paused() bool
 }
 
 // NoLock is a sync.Locker that does nothing, for a dst.Cond guarding a

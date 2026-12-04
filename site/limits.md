@@ -79,8 +79,8 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   on by default with Go's settings (15s idle, a probe every 15s, 9
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
-  power or is cut off fails with `ETIMEDOUT` after 150s without an
-  answer; a probe that reaches a rebooted host draws a reset. Not
+  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
+  without an answer; a probe that reaches a rebooted host draws a reset. Not
   modelled: the retransmission timeout. A connection with data sent and
   never acknowledged (written to a host that had already lost power)
   waits for its deadline or the host's return, where Linux gives up

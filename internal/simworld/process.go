@@ -35,7 +35,6 @@ func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
 				w.ProcessGone(name)
 			}
 		}
-		s.Net.ProcessGone(name)
 	})
 	m.Procs = append(m.Procs, p)
 	return p

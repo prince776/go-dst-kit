@@ -178,8 +178,18 @@ func (t hostT) Devices() []fault.Device {
 	for i := range t.m.m.Comps {
 		out = append(out, compT{t.m, i})
 	}
-	return out
+	return append(out, netT{t.m})
 }
+
+// netT is the network at a host as a fault.Device: "HOST/net", its Value
+// the run's network, so fault.Devices[T]("net") chooses the hosts for a
+// fault of a network's own (T the network's type, or what it wraps).
+type netT struct{ m *Host }
+
+func (n netT) Name() string              { return n.m.Name() + "/net" }
+func (n netT) Host() fault.Host          { return hostT{n.m} }
+func (n netT) Value() any                { return n.m.h.sim.Net }
+func (n netT) Report(name string, v any) { n.m.h.report(n.m, name, v) }
 
 // compT is a host's named device (dsttest.Device) as a fault.Device:
 // "HOST/NAME", so fault.Devices[T]("NAME") targets it alone.

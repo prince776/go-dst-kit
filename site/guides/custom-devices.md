@@ -22,6 +22,11 @@ The program finds it either way:
 
 <<< @/snippets/customdevices/devices_test.go#lookup
 
+Two devices are there without being named: `root`, the host's root
+disk, and `net`, the run's network (a test's handle on them; code under
+test uses `w.FS()` and `w.Net()`). `Devices[T]` and `OnlyDevice[T]`
+count them when they are a `T`.
+
 If it's optional in production, use `LookupDevice`: `Device` panics on
 a `realworld.Named` without it. All of a host's processes see its
 devices.
@@ -55,13 +60,22 @@ The HSM fake keys sessions by `env.Caller()`:
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
-name order**:
+name order**, and its attachment to the network (a `device.HostNet`,
+which hears the same calls) last:
 
 | Event | What happens |
 |---|---|
-| power loss | every process stops; `Crash()` on each component; then the network hears of it. No `ProcessGone` |
+| power loss | every process stops; `Crash()` on each component. No `ProcessGone` |
 | power on | `Restart()` on each component; then the processes boot |
 | kill (or the end of a termination) | `ProcessGone(p)` on each component; no `Crash` |
+| freeze (`host.pause`: the whole host, kernel included) | every process stops running; `Pause()` on each component that is a `sim.Pauser` |
+| thaw | `Resume()` on each; then the processes run on. A power loss during a freeze sends `Crash` and no `Resume` |
+
+`Crash` and `ProcessGone` are required of a disk and of a network
+attachment; `Restart`, `Pause` and `Resume` are optional, for any
+component. A paused *process* (`process.pause`) is no event: its kernel
+runs. Package `sim`'s doc has the whole table, with what each event
+means in a kernel.
 
 Each runs once per event, within the step: no blocking, only state
 changes and waking waiters. The HSM, like a real one, drops a dead

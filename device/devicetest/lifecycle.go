@@ -109,6 +109,49 @@ var netLifecycleChecks = []LifecycleCheck{
 	{"lifecycle/kill-sends-fin", killSendsFIN},
 	{"lifecycle/nothing-crosses-boots", nothingCrossesBoots},
 	{"lifecycle/senders-power-loss-drops-held", sendersPowerLossDropsHeld},
+	{"lifecycle/frozen-host-answers-nothing", frozenAnswersNothing},
+}
+
+// A host frozen whole (Host.Pause, host.pause: sim.Host's Paused) answers
+// nothing: a dial to it neither connects nor is refused while it is
+// frozen; a connection to it isn't reset; and once it runs again, what
+// was written to it during the freeze is read in order and a dial
+// connects.
+func frozenAnswersNothing(h *dsttest.Harness) func(w *dst.World) {
+	var got []byte
+	b := server(h, &got, "")
+	return func(w *dst.World) {
+		c := dialB(w)
+		w.Sleep(100 * time.Millisecond)
+		b.Pause()
+		c.Write([]byte("held, "))
+		c.Write([]byte("in order"))
+		ctx, cancel := dst.WithTimeout(w, context.Background(), time.Second)
+		c2, err := w.Net().DialContext(ctx, "tcp", "b:7")
+		cancel()
+		switch {
+		case err == nil:
+			c2.Close()
+			failf("a dial to a frozen host connected: its kernel answers no SYN")
+		case errors.Is(err, syscall.ECONNREFUSED):
+			failf("a dial to a frozen host was refused: its kernel answers nothing")
+		}
+		if err := readErr(w, c, 100*time.Millisecond); !errors.Is(err, os.ErrDeadlineExceeded) {
+			failf("a read from a frozen host: %v, want silence", err)
+		}
+		b.Resume()
+		ctx, cancel = dst.WithTimeout(w, context.Background(), 30*time.Second)
+		defer cancel()
+		c3, err := w.Net().DialContext(ctx, "tcp", "b:7")
+		if err != nil {
+			failf("a dial to a host that runs again: %v", err)
+		}
+		c3.Close()
+		w.Sleep(time.Second)
+		if string(got) != "held, in order" {
+			failf("after the freeze the host read %q, want %q", got, "held, in order")
+		}
+	}
 }
 
 // A partition holds what is written across it, and Heal delivers it, in

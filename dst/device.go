@@ -10,7 +10,10 @@ import (
 // wraps: As): a hardware security module, a second disk, a GPU, a
 // sensor. In a simulation a test gives a host its devices
 // (dsttest.Device), and a fault can target one alone; in production,
-// realworld.Options.Devices. It panics if the World has no device named
+// realworld.Options.Devices. A simulated World also has its host's root
+// disk as "root" and the run's network as "net", each as the test's
+// factory returned it (a test's handle on them: code under test uses
+// w.FS() and w.Net(), which a real World has too). It panics if the World has no device named
 // name, or it isn't a T.
 //
 // Verified:
@@ -22,7 +25,11 @@ import (
 //     devices. In a simulation a fault chooses one by its name alone
 //     (fault.Devices[T]("hsm-a")), on a host or a service host;
 //     fault.DevicesAtRest also while its host is down or its service in
-//     an outage.
+//     an outage. In a simulation "root" is the host's own root disk and
+//     "net" the run's network, in every World of the run (the harness's
+//     too), as their factories returned them and through what they wrap;
+//     a host can't be given a device of either name; and a fault chooses
+//     the network at a host as "HOST/net", the root disk as "HOST/disk".
 func Device[T any](w *World, name string) T {
 	v, ok := w.devices[name]
 	if !ok {
