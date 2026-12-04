@@ -68,6 +68,13 @@ func readBack(w *dst.World, acked map[string]string) error { return nil }
      stuck. A loop meant to run forever goes on `h.World().Go`.
    - The model and fakes go in the setup function, outside every host,
      so they survive crashes.
+   - A check that needs a host's component reaches it by name:
+     `dst.Device[T](m.World(), name)` for a named device (an HSM given
+     with `dsttest.Device`), `"root"` for the host's root disk, `"net"`
+     for the run's network, each as its factory returned it (by default
+     `*simdisk.Disk` and `*simnet.Network`). The code under test keeps
+     using `w.FS()` and `w.Net()`. Your own components: skill
+     `write-device-or-fault`.
    - Create everything a run uses inside the setup function. Seeds run
      in worker processes: a variable of the test function written by the
      setup changes the worker's copy, and an assertion on it after the

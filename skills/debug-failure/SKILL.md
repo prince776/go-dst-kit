@@ -57,7 +57,8 @@ noticed later. Pages named below are under `$KIT/site/`, where
    the test made the hang:
    - a client request with no deadline, waiting on a host that lost
      power: only TCP keep-alive (15 seconds) ends it, and not after a
-     write the dead host never acknowledged;
+     write the dead host never acknowledged; nor against a peer whose
+     process stays paused, since its kernel answers every probe;
    - a workload loop with no end, which belongs on `h.World().Go`;
    - a fixed amount of work too large for the phases (slow, not stuck).
    A killed process runs no defers: a lock its deferred unlock would
