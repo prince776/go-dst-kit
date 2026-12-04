@@ -37,7 +37,9 @@ noticed later. Pages named below are under `$KIT/site/`, where
    - Nondeterminism ("seed N is nondeterministic"): step 6.
 
 3. **Ask the bundle.** Install the CLI once
-   (`go install github.com/prince776/go-dst-kit/cmd/dst@latest`), then:
+   (`go install github.com/prince776/go-dst-kit/cmd/dst@latest`; for a
+   local checkout or a `replace`d kit, `(cd "$KIT" && go install ./cmd/dst)`
+   instead, so the CLI reads the bundles that kit writes), then:
    - `dst explain -json BUNDLE`: `"kind"`, `"check"` and `"message"` say
      what failed; `"faults_active"` what was injected around it (each
      with `"what"`, `"target"`, `"from"`, `"to"`); `"goroutines"` who was

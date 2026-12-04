@@ -13,8 +13,53 @@ goes wrong without it.
 | `h.Sometimes` + `h.Expect` | counted per seed, required across the sweep | n/a | coverage: the sweep must reach it |
 
 A Final check can power a host off (`m.PowerOff()`) and read what its
-disk kept (`m.World().FS()`), to judge durable state rather than the
-page cache.
+disk kept through `m.World().FS()`, to judge durable state rather than
+the page cache. Reading the powered-off host's disk is what the docs and
+`examples/mistakes/wal` do. Using the rest of its World (starting
+goroutines, timers, the network) while it is off is not documented: if
+the library's open function needs a whole World, give it one that reads
+only through `FS()`, or power the host back on (`m.PowerOn()`) and let
+its boot code judge recovery.
+
+## Failing a named check from host code
+
+The natural place to judge recovery is at boot, inside the host, but
+`h.Failf` there carries no check name, so a plant can't be matched to
+it (`dsttest.Plants` matches the names of `h.Always` and `h.Final`).
+The kit has no call that fails a named check from host code. Until it
+does, record the violation and report it from a named `h.Always`, which
+runs after every step, so it fires right after the boot that found it:
+
+```go
+var recovery error // set by the host's boot code, read by the check
+h.Always("recovery keeps every acknowledged write", func() error { return recovery })
+h.Host("db", func(w *dst.World) {
+	if err := verify(l.Records()); err != nil && recovery == nil {
+		recovery = fmt.Errorf("boot %d: %w", boots, err)
+		return
+	}
+	// ...
+})
+```
+
+Keep the first violation, not the last: later boots build on a
+recovery the check already rejected.
+
+## An injected error is not a violation
+
+Under faults, calls fail: `Open` and `Read` return I/O errors, a full
+disk refuses a write, a fault point refuses a request. Treating every
+error as a broken guarantee reports bugs that aren't (one trial flagged
+47 of 300 seeds this way under `dsttest.DefaultFaults()`). For each
+call, state what must hold *when it fails*:
+
+- the operation's effect is absent (a failed append's record never
+  appears) or, for an ambiguous error, may or may not be there;
+- the system recovers once the fault ends (retry the open, `h.Sometimes`
+  that it failed);
+- what was acknowledged before is still there.
+
+Fail the check on those, not on the error itself.
 
 ## Stay true under faults
 

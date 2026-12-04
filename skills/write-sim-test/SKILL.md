@@ -56,6 +56,27 @@ func put(w *dst.World, k, v string) error                  { return nil }
 func readBack(w *dst.World, acked map[string]string) error { return nil }
 ```
 
+## A library that owns a disk
+
+A write-ahead log, an embedded store: no server, no client. The shape
+changes (`examples/mistakes/wal` is the worked example; read its
+`wal_test.go`):
+
+- The workload runs **inside** `h.Host`: the start function opens the
+  library on `w.FS()`, verifies what it recovered, then appends in a loop
+  until the power goes. Every boot runs it again.
+- The model (what was written, what was acknowledged) lives in the setup
+  function, outside the host, so it survives the crash and the next boot
+  can judge recovery against it.
+- Verify at boot: the recovered records are a prefix of what was written
+  and include everything acknowledged (`check.Prefix` does this for you).
+  To fail that check by name, see [checks.md](checks.md), "Failing a
+  named check from host code".
+- A Final powers the host off and reads what its disk kept:
+  `m.PowerOff()`, then the library's read function on `m.World().FS()`.
+- Opening can fail for a while under disk faults: retry as a service
+  retries its startup, and `h.Sometimes` it.
+
 ## Steps
 
 1. **Put each piece where it lives.**
@@ -80,8 +101,12 @@ func readBack(w *dst.World, acked map[string]string) error { return nil }
      setup changes the worker's copy, and an assertion on it after the
      sweep checks nothing. Report observations with `h.Note` and read
      them with `dsttest.NotesOf` or `dsttest.SumNotes`.
-   - Check: the test passes with no faults (`Faults` left unset) before
-     you add any.
+   - Check: the test passes with `Faults` left unset before you add any.
+     That is not a crash-free run if a check powers a host off
+     (`m.PowerOff()` in a Final): every power loss applies the disk's
+     crash model, so unsynced data and directory entries are lost even
+     then, and a durability bug fails here already. That is a real
+     failure, not noise.
 
 2. **Make the clients act like real ones.** Doing less misses bugs; doing
    more reports bugs that aren't.
@@ -146,7 +171,9 @@ func readBack(w *dst.World, acked map[string]string) error { return nil }
    range (`Options.Seeds`, default 100) as a regression gate. Nightly:
    `-dst.seeds=N -dst.first=random -dst.keepgoing`, N sized to a few
    minutes per test. Read the coverage table: a marker few seeds reach is
-   barely tested.
+   barely tested. The report's count ("8 seeds from 1") can be smaller
+   than `-dst.seeds`: without `-dst.keepgoing` a sweep stops at its first
+   failures, and the seeds already running in parallel finish.
 
 8. **Keep memory bounded.** A goroutine blocked at a run's end stays
    parked for good, holding what it references; a worker is replaced
