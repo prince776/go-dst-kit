@@ -238,12 +238,12 @@ jobs:
       # --record rewrites the recorded blocks that changed.
       - run: python3 site/check-samples.py --recorded
       # Every name a skill gives an agent exists; its complete blocks compile.
-      - run: python3 scripts/check-skills.py
-      # scripts/ci-gate.sh has a lane for every job here.
-      - run: scripts/ci-gate.sh --check
+      - run: python3 tools/check-skills.py
+      # tools/ci-gate.sh has a lane for every job here.
+      - run: tools/ci-gate.sh --check
       # The laws' bookkeeping: every law declared once, each Verifies
       # marker naming a declared law.
-      - run: python3 scripts/check-laws.py
+      - run: python3 tools/check-laws.py
       # llms.txt and llms-full.txt are the site and godoc as they are now.
       - run: python3 site/gen-llms.py --check
       - working-directory: site/snippets
@@ -296,7 +296,7 @@ jobs:
       # every failure listed with its replay (the list and why: the script).
       # A failure's lines, with each failing seed's replay, go to the job
       # summary.
-      - run: set -o pipefail; scripts/nightly.sh 2>&1 | tee "$RUNNER_TEMP/sweep.txt"
+      - run: set -o pipefail; tools/nightly.sh 2>&1 | tee "$RUNNER_TEMP/sweep.txt"
       - if: failure()
         run: |
           { echo "## nightly-sweep: failed"; echo '```'

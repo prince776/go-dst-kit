@@ -28,19 +28,19 @@ day-to-day testing: `CONTRIBUTING.md`.
 | `internal/goid/`, `internal/cthread/` | goroutine identity; a C-thread helper for the scheduler's tests |
 | `internal/worldhook/`, `internal/runhook/`, `internal/plantcount/` | small hooks that keep a constructor, the runner and plant counters out of the public API |
 | `fault/` | the fault API: `Fault`/`Injector`, `Scheduled`/`PerCall`/`Property`, params (`Every`, `Lasting`, `Size`, `Level`, `Chance`), `Mix` (`Enable`/`With`/`Set`/`Off`/`Limit`), `Either`/`Together`/`Then`, `Group`, targets and choosers |
-| `faults/` | the built-in faults (`host.*`, `process.*`, `link.*`, `disk.*`, `clock.*`, `service.outage`), declared on `fault`'s public API only |
+| `fault/faults/` | the built-in faults (`host.*`, `process.*`, `link.*`, `disk.*`, `clock.*`, `service.outage`), declared on `fault`'s public API only |
 | `internal/injector/` | runs a run's faults: resolving a `Mix` (per-fault streams, groups, limits, per-call and property answers) and the scheduled-fault loop (turns, numbering, strikes, triggers, Undos) |
 | `dsttest/` | the runner: hosts, processes, named devices, services (`h.Host`, `h.Process`, `h.Service`); seeds, the fault phase, phases, invariants, the timeline, replay |
 | `dsttest/shrink/` | looks for a smaller failing run (experimental) |
-| `dstbugs/` | switches for planted bugs, importable from production code |
-| `check/` | linearizability checker, KV model, World-timed History |
+| `dst/dstbugs/` | switches for planted bugs, importable from production code |
+| `dsttest/check/` | linearizability checker, KV model, World-timed History |
 | `integration/dsthttp/` | net/http over the World (core module) |
 | `integration/dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
 | `integration/x/` | errgroup, rate, dstslog (own module: x/sync, x/time; experimental, outside the stability promise) |
 | `dstlint/` | the linter and `dstmigrate` (own module: x/tools, Go 1.26); one substitution table in `dstlint/internal/subst` drives both and the site's table |
 | `cmd/dst/`, `cmd/dstbench/` | the CLI for bundles (explain, trace, diff, replay, timeline); the benchmark tool |
-| `oracle/crash/` | a manually run job that crashes real file systems and records what they can do |
-| `scripts/` | `test-fast.py` (after every edit), `ci-gate.sh` (CI's lanes locally), `check-laws.py`, nightly and release scripts |
+| `tools/oracle/crash/` | a manually run job that crashes real file systems and records what they can do |
+| `tools/` | `test-fast.py` (after every edit), `ci-gate.sh` (CI's lanes locally), `check-laws.py`, nightly and release scripts |
 | `skills/` | procedures for coding agents; CI checks what they name exists |
 | `examples/` | own module: the tutorial's chapters, small examples of classic mistakes, larger systems, and user-written devices (`blobfs` a disk, `hubnet` a network, `hsm`); see `examples/README.md` |
 
@@ -62,7 +62,7 @@ that way. Public APIs must not expose `internal/` types.
   test must be able to fail: a negative case in the same test, or an
   independent model checked in both directions. No mutants file. When
   in doubt, break the code by hand once and watch the test fail.
-  `scripts/check-laws.py` must pass. Laws are the coordinator's call,
+  `tools/check-laws.py` must pass. Laws are the coordinator's call,
   with two exceptions that go to Prince: a law that guards a boundary
   (`[public-face]`, the real World as a passthrough, zero dependencies)
   is never weakened or given an exception, and a change to public API
@@ -74,8 +74,8 @@ that way. Public APIs must not expose `internal/` types.
   interface (`device.Releaser`, a `dst` helper asserting a small
   interface).
 - **Testing** (details in `CONTRIBUTING.md`): after every edit,
-  `scripts/test-fast.py`; before pushing, `scripts/test-fast.py --race`.
-  The gate for a branch is its own CI run. `scripts/ci-gate.sh` runs
+  `tools/test-fast.py`; before pushing, `tools/test-fast.py --race`.
+  The gate for a branch is its own CI run. `tools/ci-gate.sh` runs
   CI's lanes locally when needed. A change that moves seed histories
   fails `internal/determinism`; re-record its golden only on purpose,
   with a CHANGELOG line.

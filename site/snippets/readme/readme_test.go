@@ -12,7 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 	notes "github.com/prince776/go-dst-kit/site/snippets/quickstart/notes"
 )
 

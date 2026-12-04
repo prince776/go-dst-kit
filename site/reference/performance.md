@@ -6,7 +6,7 @@ Measured on **an Apple M1 (darwin/arm64), Go 1.25.0, at commit
 d701da2**, with `GOMAXPROCS=4`. To rerun:
 
 ```sh
-scripts/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
+tools/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
 ```
 
 Ops run with `-cpu 1` (ns/op is CPU cost), 10 times each, compared by
@@ -56,7 +56,7 @@ The exceptions:
 
 ## The gate: production didn't get slower
 
-`scripts/perf.sh -ref OLD` fails if any real-World op is more than 5%
+`tools/perf.sh -ref OLD` fails if any real-World op is more than 5%
 slower than at `OLD` (p<0.05), or allocates more. Against
 `snapshot/pre-redesign-2026-11-30` (before the components and faults
 redesign), d701da2 **passes**, every op within noise.

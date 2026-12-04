@@ -4,7 +4,7 @@
 
 Three tiers, each a step up from the last:
 
-1. **After every edit**, run `scripts/test-fast.py`. It tests the packages
+1. **After every edit**, run `tools/test-fast.py`. It tests the packages
    your change touches, without `-race` and with `-short` (the reduced
    forms, below): those with a changed file (since the merge base with
    `origin/main`, uncommitted changes included) and every package of the
@@ -12,19 +12,19 @@ Three tiers, each a step up from the last:
    `dsttest/` or `internal/sched/` takes 41 to 49 seconds on a loaded
    8-core Mac (73 to 80 with `--full`). Pass `-- -run X` for one test,
    and `--list` to see the packages.
-2. **Before pushing**, run `scripts/test-fast.py --race`: the same packages
+2. **Before pushing**, run `tools/test-fast.py --race`: the same packages
    under the race detector.
 3. **The hand-in check is the branch's CI run.** Push the branch; CI runs
    on every push (about 5 minutes once its caches are warm). The CI run is
    what a change merges on. You don't need to run the full gate on your
    machine first.
 
-`scripts/ci-gate.sh` runs CI's jobs locally, one lane per job. Use it when
+`tools/ci-gate.sh` runs CI's jobs locally, one lane per job. Use it when
 you want a job's exact steps before pushing, or when CI can't be reached:
 
-    scripts/ci-gate.sh                  every lane but the nightly ones (about 25 minutes)
-    scripts/ci-gate.sh library docs     some lanes
-    scripts/ci-gate.sh --check          every ci.yml job has a lane
+    tools/ci-gate.sh                  every lane but the nightly ones (about 25 minutes)
+    tools/ci-gate.sh library docs     some lanes
+    tools/ci-gate.sh --check          every ci.yml job has a lane
 
 When you add or rename a job in `.github/workflows/ci.yml`, give it a
 lane. The docs job runs `--check` and fails on a job without one.
@@ -59,5 +59,5 @@ record the hand-break in the commit.
 ## Laws and tests
 
 Each law in a package's documentation has a test marked `// Verifies:
-[law]` with a `// Fails if:` line. `python3 scripts/check-laws.py` checks
+[law]` with a `// Fails if:` line. `python3 tools/check-laws.py` checks
 this bookkeeping, and CI runs it.

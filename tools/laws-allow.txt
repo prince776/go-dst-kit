@@ -1,4 +1,4 @@
-# laws-allow.txt: what scripts/check-laws.py excuses.
+# laws-allow.txt: what tools/check-laws.py excuses.
 #
 # A directory (ending in /): no test under it needs a Verifies line.
 # "FILE TEST": that test doesn't. "duplicate ID": that law id may be
@@ -36,8 +36,8 @@ internal/execution/isolate_test.go TestIsolatedSkips
 internal/execution/workers_test.go TestFakeWorker
 
 # Real tests of behaviour no law states yet.
-check/check_test.go TestViolationExplains
-check/check_test.go TestResultErr
+dsttest/check/check_test.go TestViolationExplains
+dsttest/check/check_test.go TestResultErr
 cmd/dst/dst_test.go TestDebugCommand
 cmd/dstbench/main_test.go TestSignificant
 cmd/dstbench/main_test.go TestParseRecords
@@ -47,7 +47,7 @@ dst/std_test.go TestCryptoReaderIsStd
 dst/std_test.go TestMathRandReplaysAndSeeds
 dst/std_test.go TestOnceFuncMadeOutsideASimulation
 dst/std_test.go TestAfterDoneStopIsStd
-dstbugs/off_test.go TestTaggedBuild
+dst/dstbugs/off_test.go TestTaggedBuild
 integration/dstgrpc/dstgrpc_test.go TestPartitionedCall
 integration/dstgrpc/exact_test.go TestStressExactConcurrentCalls
 dstlint/cmd/dstmigrate/main_test.go TestMigrateSample

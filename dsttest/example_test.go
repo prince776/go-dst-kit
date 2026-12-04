@@ -11,7 +11,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 // exampleOpts are the examples' options: one seed's worth of short phases,

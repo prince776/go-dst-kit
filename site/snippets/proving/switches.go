@@ -5,7 +5,7 @@ package proving
 
 import (
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/dstbugs"
+	"github.com/prince776/go-dst-kit/dst/dstbugs"
 )
 
 type node struct {

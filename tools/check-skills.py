@@ -30,7 +30,7 @@ def sh(args, cwd=root):
 # ---- what exists ----
 pkgs = {p.parent.name: p.parent for p in root.glob("*/doc.go")} | {
     p.parent.name: p.parent for p in root.glob("*/*.go") if p.parent.parent == root}
-pkgs = {k: v for k, v in pkgs.items() if k not in ("examples", "site", "scripts", "internal", "cmd", "skills")}
+pkgs = {k: v for k, v in pkgs.items() if k not in ("examples", "site", "tools", "internal", "cmd", "skills")}
 bare = {"Options": "dsttest", "Harness": "dsttest", "Point": "dsttest", "Plant": "dsttest", "World": "dst"}
 recv = {"h": "dsttest.Harness", "w": "dst.World"}
 

@@ -7,7 +7,7 @@ description: Plant a known bug behind a dstbugs switch to prove a go-dst-kit sim
 
 A plant re-inserts a bug a check is meant to catch. The sweep then shows
 that the check fails on it, and only that check. The contract is in
-`go doc github.com/prince776/go-dst-kit/dstbugs`. The test side is in site
+`go doc github.com/prince776/go-dst-kit/dst/dstbugs`. The test side is in site
 page `guides/proving-checks`.
 
 1. **Pick the check and the bug.** Name the guarantee the check states

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 

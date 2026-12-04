@@ -3904,7 +3904,7 @@ measurements as written. Still, name each test with its own seed count:
 seeds cost from milliseconds to seconds, so one N leaves a cheap test
 short or a dear one far past its budget. Size each count to a few
 minutes; the kit's own nightly is
-[`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
+[`tools/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/tools/nightly.sh).
 
 ## Keeping what failed: the corpus
 
@@ -5459,8 +5459,8 @@ half, and with fewer allocations on the hot path the sweep runs about 9%
 faster. To rerun (Linux):
 
 ```sh
-scripts/measure-workers.sh 2000 workers
-scripts/measure-workers.sh 2000 inprocess
+tools/measure-workers.sh 2000 workers
+tools/measure-workers.sh 2000 inprocess
 ```
 
 ## What we chose not to do
@@ -5679,10 +5679,10 @@ documents every identifier, with runnable examples.
 | [`dst`](#dst-the-world) | the World, and everything your code uses from it |
 | [`realworld`](#realworld) | the production World |
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, hosts, processes, services, checks, replay |
-| [`fault`](#fault-and-faults), `faults` | declaring faults and enabling them; the built-in ones |
+| [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
-| [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
-| [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
+| [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
+| [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
@@ -5831,7 +5831,7 @@ implementation.
 
 ## `check`: oracles
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/check)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest/check)
 
 - `NewHistory[In, Out](w)` records operations (`Invoke`, then `Return`,
   `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks them;
@@ -5843,7 +5843,7 @@ implementation.
 
 ## `dstbugs`
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst/dstbugs)
 
 `Bug(name)` and `Fix(name)` are switches, on only in a `dstbugs`-tagged
 build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
@@ -6520,7 +6520,7 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 ### The crash oracle
 
-`oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
+`tools/oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
 
 The run of 2026-12-04, Linux 7.0.0-1020-azure, 8 to 56 crash points per configuration and way of running the workload:
 
@@ -6919,13 +6919,13 @@ From v1.0.0, each package promises this:
 |---|---|---|
 | `dst` | stable | no breaking change before v2 |
 | `dsttest` | stable | no breaking change before v2 |
-| `fault`, `faults` | stable | no breaking change before v2 |
+| `fault`, `fault/faults` | stable | no breaking change before v2 |
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
 | `integration/dsthttp` | stable | no breaking change before v2 |
-| `dstbugs` | stable | no breaking change before v2 |
-| `check` | stable | no breaking change before v2 |
+| `dst/dstbugs` | stable | no breaking change before v2 |
+| `dsttest/check` | stable | no breaking change before v2 |
 | `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
@@ -7090,7 +7090,7 @@ Measured on **an Apple M1 (darwin/arm64), Go 1.25.0, at commit
 d701da2**, with `GOMAXPROCS=4`. To rerun:
 
 ```sh
-scripts/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
+tools/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
 ```
 
 Ops run with `-cpu 1` (ns/op is CPU cost), 10 times each, compared by
@@ -7140,7 +7140,7 @@ The exceptions:
 
 ## The gate: production didn't get slower
 
-`scripts/perf.sh -ref OLD` fails if any real-World op is more than 5%
+`tools/perf.sh -ref OLD` fails if any real-World op is more than 5%
 slower than at `OLD` (p<0.05), or allocates more. Against
 `snapshot/pre-redesign-2026-11-30` (before the components and faults
 redesign), d701da2 **passes**, every op within noise.
@@ -7333,6 +7333,10 @@ are mechanical; sed them in a fork.
 | module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
 | `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
+| package `github.com/prince776/go-dst-kit/faults` | `github.com/prince776/go-dst-kit/fault/faults`, beside `fault`. The package name stays `faults`, so only the import line changes: `sed -i 's#go-dst-kit/faults"#go-dst-kit/fault/faults"#' $(grep -rl go-dst-kit/faults --include=*.go .)` |
+| package `github.com/prince776/go-dst-kit/dstbugs` | `github.com/prince776/go-dst-kit/dst/dstbugs`, beside the World it ships with in production builds. The package name stays `dstbugs`: `sed -i 's#go-dst-kit/dstbugs"#go-dst-kit/dst/dstbugs"#' $(grep -rl go-dst-kit/dstbugs --include=*.go .)` |
+| package `github.com/prince776/go-dst-kit/check` | `github.com/prince776/go-dst-kit/dsttest/check`: oracles for simulation tests, beside the runner. The package name stays `check`: `sed -i 's#go-dst-kit/check"#go-dst-kit/dsttest/check"#' $(grep -rl go-dst-kit/check --include=*.go .)` |
+| `scripts/` (the gate, test-fast, nightly, perf, release-smoke, the laws and skills checks, demo) and `oracle/crash` | `tools/` and `tools/oracle/crash`: repository tooling, not packages; `scripts/X` is `tools/X` |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -11430,10 +11434,10 @@ type Warning struct {
 func (w Warning) String() string
 ```
 
-## package github.com/prince776/go-dst-kit/check
+## package github.com/prince776/go-dst-kit/dsttest/check
 
 ```
-package check // import "github.com/prince776/go-dst-kit/check"
+package check // import "github.com/prince776/go-dst-kit/dsttest/check"
 
 Package check holds oracles every simulation needs: a linearizability checker
 over client histories, a key-value model for it, a history recorder that
@@ -12615,10 +12619,10 @@ type Unwrapper interface {
     otherwise.
 ```
 
-## package github.com/prince776/go-dst-kit/faults
+## package github.com/prince776/go-dst-kit/fault/faults
 
 ```
-package faults // import "github.com/prince776/go-dst-kit/faults"
+package faults // import "github.com/prince776/go-dst-kit/fault/faults"
 
 Package faults is the built-in faults, each declared with package fault's
 exported API alone, as a test's own faults are: nothing here has access the
@@ -12964,10 +12968,10 @@ type Options struct {
     Options configure the real World.
 ```
 
-## package github.com/prince776/go-dst-kit/dstbugs
+## package github.com/prince776/go-dst-kit/dst/dstbugs
 
 ```
-package dstbugs // import "github.com/prince776/go-dst-kit/dstbugs"
+package dstbugs // import "github.com/prince776/go-dst-kit/dst/dstbugs"
 
 Package dstbugs switches bugs planted for simulation tests, and candidate fixes
 for what they find, in the code under test.

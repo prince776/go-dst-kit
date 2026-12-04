@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/dstbugs"
+	"github.com/prince776/go-dst-kit/dst/dstbugs"
 	"github.com/prince776/go-dst-kit/dsttest"
 )
 

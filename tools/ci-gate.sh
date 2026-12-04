@@ -3,9 +3,9 @@
 # per job. The check a change merges on is its branch's CI run; this is
 # for running a job's steps before pushing, or when CI can't be reached.
 #
-#   scripts/ci-gate.sh                    every lane but the nightly ones
-#   scripts/ci-gate.sh library docs       those lanes
-#   scripts/ci-gate.sh --check            every ci.yml job has a lane (CI runs this)
+#   tools/ci-gate.sh                    every lane but the nightly ones
+#   tools/ci-gate.sh library docs       those lanes
+#   tools/ci-gate.sh --check            every ci.yml job has a lane (CI runs this)
 #
 # Go releases, as toolchain names (GOTOOLCHAIN downloads them):
 #   GATE_GO     the floor, CI's 1.25.x        (default go1.25.0)
@@ -24,10 +24,10 @@ if [ "${1:-}" = --check ]; then
 	jobs=$(awk '/^jobs:/{on=1; next} on && /^  [a-z][a-z0-9-]*:$/{sub(/:$/,""); print $1}' .github/workflows/ci.yml)
 	bad=0
 	for j in $jobs; do
-		case " $LANES $NIGHTLY $CI_ONLY " in *" $j "*) ;; *) echo "ci.yml job $j has no lane in scripts/ci-gate.sh"; bad=1 ;; esac
+		case " $LANES $NIGHTLY $CI_ONLY " in *" $j "*) ;; *) echo "ci.yml job $j has no lane in tools/ci-gate.sh"; bad=1 ;; esac
 	done
 	for l in $LANES $NIGHTLY $CI_ONLY; do
-		echo "$jobs" | grep -qx "$l" || { echo "scripts/ci-gate.sh lane $l is no ci.yml job"; bad=1; }
+		echo "$jobs" | grep -qx "$l" || { echo "tools/ci-gate.sh lane $l is no ci.yml job"; bad=1; }
 	done
 	exit $bad
 fi
@@ -112,9 +112,9 @@ lint_examples() {
 docs() {
 	export GOTOOLCHAIN=$G
 	step "docs: samples" python3 site/check-samples.py --recorded
-	step "docs: skills" python3 scripts/check-skills.py
+	step "docs: skills" python3 tools/check-skills.py
 	step "docs: lanes match ci.yml" "$0" --check
-	step "docs: laws" python3 scripts/check-laws.py
+	step "docs: laws" python3 tools/check-laws.py
 	step "docs: llms" python3 site/gen-llms.py --check
 	step "docs: snippets" bash -c 'cd site/snippets && test -z "$(gofmt -l .)" && go vet ./... && go vet -tags dstbugs ./...'
 	step "docs: snippets' tests" bash -c 'cd site/snippets && go test -count=1 $(go list ./... | grep -vxF "$(sed -n "s#^\([a-z][^ ]*\).*#github.com/prince776/go-dst-kit/site/snippets/\1#p" fails-by-design.txt)")'
@@ -135,7 +135,7 @@ nightly_race() {
 	step "nightly-race: stress" env GOTOOLCHAIN=$GS DST_STRESS=50 go test -race -count=1 -timeout 40m -run Stress ./internal/worldtest
 }
 nightly_sweep() {
-	step "nightly-sweep" env GOTOOLCHAIN=$G scripts/nightly.sh
+	step "nightly-sweep" env GOTOOLCHAIN=$G tools/nightly.sh
 	step "nightly-sweep: examples -race" env GOTOOLCHAIN=$G bash -c 'cd examples && go test -race -count=1 -timeout 30m ./...'
 }
 

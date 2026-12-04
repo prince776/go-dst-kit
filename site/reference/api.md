@@ -9,10 +9,10 @@ documents every identifier, with runnable examples.
 | [`dst`](#dst-the-world) | the World, and everything your code uses from it |
 | [`realworld`](#realworld) | the production World |
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, hosts, processes, services, checks, replay |
-| [`fault`](#fault-and-faults), `faults` | declaring faults and enabling them; the built-in ones |
+| [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
-| [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
-| [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
+| [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
+| [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
@@ -161,7 +161,7 @@ implementation.
 
 ## `check`: oracles
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/check)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest/check)
 
 - `NewHistory[In, Out](w)` records operations (`Invoke`, then `Return`,
   `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks them;
@@ -173,7 +173,7 @@ implementation.
 
 ## `dstbugs`
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst/dstbugs)
 
 `Bug(name)` and `Fix(name)` are switches, on only in a `dstbugs`-tagged
 build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant

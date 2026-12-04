@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 	"github.com/prince776/go-dst-kit/examples/tutorial/ch5"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 const clients = 3

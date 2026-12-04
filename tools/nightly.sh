@@ -19,8 +19,8 @@
 # too; their own tests still run on every push. ch1 is the store with no
 # faults and costs seconds.
 #
-#   scripts/nightly.sh            run them all
-#   scripts/nightly.sh ch4 wal    run the entries whose package matches
+#   tools/nightly.sh            run them all
+#   tools/nightly.sh ch4 wal    run the entries whose package matches
 set -u
 cd "$(dirname "$0")/../examples"
 

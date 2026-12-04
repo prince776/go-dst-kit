@@ -247,8 +247,8 @@ half, and with fewer allocations on the hot path the sweep runs about 9%
 faster. To rerun (Linux):
 
 ```sh
-scripts/measure-workers.sh 2000 workers
-scripts/measure-workers.sh 2000 inprocess
+tools/measure-workers.sh 2000 workers
+tools/measure-workers.sh 2000 inprocess
 ```
 
 ## What we chose not to do

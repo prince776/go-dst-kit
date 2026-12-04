@@ -4,7 +4,7 @@
 
 ## Checklist
 
-- [ ] The fast tier passes (`scripts/test-fast.py`); CI runs the rest.
+- [ ] The fast tier passes (`tools/test-fast.py`); CI runs the rest.
 - [ ] A changed or new law has a `// Verifies:` test with a `// Fails if:` line, and the test fails when the code is broken by hand.
 - [ ] User-visible changes are in `CHANGELOG.md`, and docs or examples that show them are updated.
 - [ ] The core module still has no dependencies.

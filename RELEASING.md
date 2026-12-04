@@ -55,7 +55,7 @@ patch release doesn't, and the CHANGELOG lists every breaking change.
 
 1. CI is green on the commit to tag (every module, both Go releases, the
    lint-examples job).
-2. `scripts/perf.sh -ref <previous root tag>` passes its gate: no op of
+2. `tools/perf.sh -ref <previous root tag>` passes its gate: no op of
    the real World more than 5% slower at p<0.05, and no more
    allocations. Put its numbers in `site/reference/performance.md`, labelled with the
    machine, Go release and commit.
@@ -141,7 +141,7 @@ Push each tag as it's made (`git push origin <tag>`) and check
 `go list -m github.com/prince776/go-dst-kit/<module>@<version>` resolves
 before the next step, since each later step fetches the earlier ones.
 
-5. **Smoke.** After the last tag, run `scripts/release-smoke.sh v0.3.0`
+5. **Smoke.** After the last tag, run `tools/release-smoke.sh v0.3.0`
    with Go 1.26 or later. In an empty temporary module, with no replace
    and no workspace, it requires the four modules at that version from
    the proxy, installs `dst`, `dstlint` and `dstmigrate` with

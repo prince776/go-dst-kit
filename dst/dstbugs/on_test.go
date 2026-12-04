@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/prince776/go-dst-kit/dstbugs"
+	"github.com/prince776/go-dst-kit/dst/dstbugs"
 )
 
 // Verifies: [on-reads-env], [hits-count-reaches]

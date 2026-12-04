@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 // Verifies: [no-special-access] (the runner's half)
@@ -58,7 +58,7 @@ func TestRunnerNamesNoBuiltin(t *testing.T) {
 			for file, f := range pkg.Files {
 				alias := ""
 				for _, imp := range f.Imports {
-					if p, _ := strconv.Unquote(imp.Path.Value); p == "github.com/prince776/go-dst-kit/faults" {
+					if p, _ := strconv.Unquote(imp.Path.Value); p == "github.com/prince776/go-dst-kit/fault/faults" {
 						alias = "faults"
 						if imp.Name != nil {
 							alias = imp.Name.Name
