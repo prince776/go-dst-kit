@@ -2,9 +2,13 @@
 
 ## The test loop
 
-Three tiers, each a step up from the last:
+Three tiers, each a step up from the last. The repository's tools are a
+Go module of their own, `tools/`; install the ones you run by hand once,
+and again when they change:
 
-1. **After every edit**, run `tools/test-fast.py`. It tests the packages
+    (cd tools && go install ./cmd/...)    # testfast, checklaws, ... into $(go env GOPATH)/bin
+
+1. **After every edit**, run `testfast`. It tests the packages
    your change touches, without `-race` and with `-short` (the reduced
    forms, below): those with a changed file (since the merge base with
    `origin/main`, uncommitted changes included) and every package of the
@@ -12,7 +16,7 @@ Three tiers, each a step up from the last:
    `dsttest/` or `internal/sched/` takes 41 to 49 seconds on a loaded
    8-core Mac (73 to 80 with `--full`). Pass `-- -run X` for one test,
    and `--list` to see the packages.
-2. **Before pushing**, run `tools/test-fast.py --race`: the same packages
+2. **Before pushing**, run `testfast --race`: the same packages
    under the race detector.
 3. **The hand-in check is the branch's CI run.** Push the branch; CI runs
    on every push (about 5 minutes once its caches are warm). The CI run is
