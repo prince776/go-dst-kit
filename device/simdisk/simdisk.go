@@ -1726,6 +1726,24 @@ func (f *Disk) punch(durable, written []byte) []byte {
 	return out
 }
 
+// named reports whether the directory d is still in the tree (a
+// directory has one name, so one walk finds it).
+func (f *Disk) named(d *inode) bool {
+	var in func(at *inode) bool
+	in = func(at *inode) bool {
+		if at == d {
+			return true
+		}
+		for _, c := range at.liveDents {
+			if c.dir && in(c) {
+				return true
+			}
+		}
+		return false
+	}
+	return in(f.root)
+}
+
 // resetLive makes the live tree the durable one.
 func (f *Disk) resetLive(d *inode, seen map[*inode]bool) {
 	if seen[d] {
@@ -2011,6 +2029,10 @@ func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {
 	}
 	if h.fs.metaError(faults.DiskErrorsMeta(), "meta", "readdir") {
 		return nil, pathErr("readdirent", h.name, syscall.EIO)
+	}
+	if !h.fs.named(h.ino) {
+		// A handle of a directory since removed: Linux's getdents fails.
+		return nil, pathErr("readdirent", h.name, syscall.ENOENT)
 	}
 	if h.dirOrder == nil {
 		// Directory order is unspecified; make it seeded-random so code

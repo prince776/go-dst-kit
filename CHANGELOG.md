@@ -250,6 +250,9 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Listing through a handle of a removed directory fails** on the
+  simulated disk with `ENOENT`, as Linux's `getdents` does; it used to
+  list nothing.
 - **The simulated disk's `Rename` refuses a directory as the new name**
   (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
   device that runs the contract suite fails `fs/rename` until it does

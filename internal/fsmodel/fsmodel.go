@@ -717,6 +717,11 @@ func (s *state) step(in In) Out {
 				at, found = n, true
 			}
 		}
+		if !found && s.os == Linux {
+			// A removed directory: Linux's getdents fails; macOS lists
+			// nothing.
+			return Out{Err: "ENOENT"}
+		}
 		var names []string
 		for n := range s.names {
 			if found && parent(n) == at && n != at {
