@@ -47,7 +47,7 @@ func skill(name, body string) map[string]string {
 func TestRules(t *testing.T) {
 	root := kitRoot(t)
 	for _, tc := range []struct{ name, body, want string }{
-		{"clean", "`dst.Call`, `h.Go`, `w.Sleep`, `Options.Points`, `check.Linearizable`, `faults.Gray`, `dstbugs.Bug`, `-dst.seeds`, `dst explain -json B`, skill `clean`, site page `guides/fakes`, \"Buggify\".", ""},
+		{"clean", "`dst.Call`, `h.Go`, `w.Sleep`, `Options.Points`, `check.Linearizable`, `faults.Gray`, `dstbugs.Bug`, `-dst.seeds`, `dst explain -json B`, skill `clean`, site page `guides/fakes`, \"Choosing the errors\".", ""},
 		{"ident", "`dst.NoSuchThing`", "dst.NoSuchThing: go doc ./dst NoSuchThing knows no such name"},
 		{"nested-pkg", "`check.Nope`", "go doc ./dsttest/check Nope"},
 		{"recv", "`h.NoMethod`", "h.NoMethod: go doc ./dsttest Harness.NoMethod"},
