@@ -1,6 +1,6 @@
 // Pipe and NetPipe are adapted from Go's io/pipe.go and net/pipe.go:
 // Copyright 2009 and 2010 The Go Authors, under the BSD-style license in
-// third_party/go/LICENSE.
+// NOTICE.
 
 package dst
 

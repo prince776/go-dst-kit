@@ -119,6 +119,13 @@ version that saved it. `Run` replays the corpus before sweeping
 - **passes, an exact replay**: the same run now passes, so only the
   checks changed: was the bug fixed in the checks alone?
 
+The fingerprint hashes scheduling decisions and events, not the values
+the code draws, so a run whose schedule doesn't depend on its data can
+change without drifting. In practice data feeds back into scheduling (a
+retry, a branch that sends) and the drift shows. Either way a saved path
+is a head start, not a regression test: when a sweep finds a bug, also
+write a plain test of the code that was wrong.
+
 An entry carries its format's version; one from a newer kit is refused,
 saying to update or delete it ([corpus-entry-versioned]).
 

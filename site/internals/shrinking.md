@@ -1,7 +1,7 @@
 # Shrinking (experimental)
 
 ::: warning Experimental
-Shrinking lives in `experimental/shrink`, outside the library's
+Shrinking lives in `dsttest/shrink`, outside the library's
 compatibility promise. It works and is tested, but it rarely makes real
 failures much smaller. It's here for those who want to experiment, and
 as a record of what was tried.

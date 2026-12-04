@@ -108,6 +108,24 @@ Other flags and rewrites:
   progress: they keep `w.Gosched()`. Every other Gosched becomes
   `w.Yield()`, safe for spins ([Substitutions](/reference/substitutions)).
   A name matching no function is reported.
+- Channels another package hands out stay raw: a variable set from one
+  (`done := ctx.Done()`), and one handed to a function taking a raw
+  channel (`signal.Notify(c, ...)`; use `dst.NotifyContext`), keep their
+  type and `make`, and are reported. A select case receiving from one
+  receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
+  real World; a simulated World can't, as reported. A select sending on
+  one is reported and left. A statement `<-ctx.Done()` becomes
+  `dst.Done(ctx).Recv()`.
+- A receive used as a value in any other assignment or expression
+  (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
+  per package to `dst_recv.go` (`dst_recv_x_test.go` for an external
+  test package).
+- With `-world 'T=$.w'`, a `T` with no field `w` gets one (`w
+  *dst.World`). A positional literal of `T` no longer builds once the
+  field is added, and is reported, as is a literal with no World at
+  hand: set those by hand.
+- A dot import of a package it rewrites (`. "time"`) is reported: its
+  names are rewritten only when qualified, so import it by name first.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including a newer version, may

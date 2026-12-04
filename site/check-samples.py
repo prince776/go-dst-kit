@@ -13,8 +13,6 @@ must equal that region exactly.
   check-samples.py --recorded   also rerun every recorded output block and
                                 compare it with what the code prints now
   check-samples.py --record     rerun them and rewrite the lines that changed
-  check-samples.py --sync-compat  write reference/compatibility.md from
-                                docs/compatibility.md (the two must agree)
 
 A recorded block is a ```text block after a marker line,
 <!-- recorded: DIR -->, DIR relative to the repository, or
@@ -227,26 +225,6 @@ def recorded(update):
         print(f"re-recorded {changed} lines")
     return problems
 
-
-# The site's compatibility page is the repository's docs/compatibility.md
-# with links made the site's: the two must agree (--sync-compat writes
-# the site's from the repository's).
-COMPAT_LINKS = [("](fault-model.md)", "](/reference/fault-model)"),
-                ("`RELEASING.md` gives the order.", "[`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.")]
-
-
-def compat_for_site():
-    text = (site.parent / "docs" / "compatibility.md").read_text()
-    for a, b in COMPAT_LINKS:
-        text = text.replace(a, b)
-    return text
-
-
-compat_site = site / "reference" / "compatibility.md"
-if "--sync-compat" in sys.argv:
-    compat_site.write_text(compat_for_site())
-elif compat_site.read_text() != compat_for_site():
-    bad.append("reference/compatibility.md differs from docs/compatibility.md (with the site's links): edit docs/compatibility.md, then check-samples.py --sync-compat")
 
 if "--recorded" in sys.argv or "--record" in sys.argv:
     bad += recorded("--record" in sys.argv)

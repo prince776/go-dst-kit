@@ -185,7 +185,7 @@ var hostMassRestart fault.Fault = massRestart{massKills}
 // where production's monotonic readings wouldn't (a false positive):
 // measure with w.Since and w.Until. dstlint reports the comparisons it can
 // see, but not one made through an interface: give an app-level clock an
-// adapter whose monotonic half comes from w.Since (docs/fault-model.md).
+// adapter whose monotonic half comes from w.Since (site/reference/fault-model.md).
 func ClockStep() *fault.ScheduledFault { return clockStep }
 
 var clockStep *fault.ScheduledFault = fault.Scheduled("clock.step", fault.Every(500*time.Millisecond, 5*time.Second),

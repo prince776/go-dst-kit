@@ -1,4 +1,4 @@
-// Package runhook lets the module's own tools (experimental/shrink, the
+// Package runhook lets the module's own tools (dsttest/shrink, the
 // determinism golden test) run a test's paths through dsttest's runner,
 // which isn't public API: dsttest sets New when it is linked in. The
 // types travel as any, since this package can't import dsttest; the

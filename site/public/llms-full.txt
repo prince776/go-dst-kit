@@ -2206,7 +2206,9 @@ Each case becomes a callback; a variable carries a `return` or `break`:
 		return ctx.Err()
 	}
 ```
-On the real World `Select` costs about 4× a native `select`
+Like Go's, `Select` picks at random among the ready cases (in a
+simulation, by the seed), runs `dst.Default(fn)` if none is ready and
+there is one, and otherwise waits. On the real World `Select` costs about 4× a native `select`
 (reflection). On hot paths with two or three cases and no default,
 `dst.Select2` and `dst.Select3` compile to a native one.
 
@@ -2345,6 +2347,35 @@ The example's other two escapes are blocked warnings: `x/time/rate`'s
 - **A goroutine with its own profiler labels** (`pprof.Do`) hides from
   the watcher.
 
+## Remedies dstlint points to
+
+[Compatibility](reference/compatibility.md#fidelity-how-close-the-simulation-is-to-the-real-thing)
+lists what a simulation doesn't model (package-level variables, the
+pid and environment, exit, signals, cgo); dstlint reports each in
+simulated code. The fixes that need more than a substitution:
+
+- **`iter.Pull`** runs the sequence on a coroutine the World didn't
+  start, so a World operation in it fails the run. Range over the
+  sequence instead.
+- **A finalizer that asserts an object was closed** (and exits if not)
+  misfires in a simulation, where a crash abandons a machine's objects
+  open. Don't register it for objects made in a simulated World
+  (`dst.Simulated(w)` at construction), and find leaks with the runner
+  instead: goroutines left at a run's end, or an `h.Final` that counts
+  what is still open.
+- **A pooled value that is itself World-bound** (a `*dst.Timer` in a
+  `dst.Pool`): `New` can't know the caller's World. Branch where the
+  World is known: `if dst.Simulated(w)`, make one in `w`; otherwise take
+  one from the pool, which keeps the real World's pooling exactly.
+- **An exported API that returns a channel** (`CloseChan() <-chan
+  struct{}`): dstmigrate changes its result to `dst.Chan[T]`, which
+  breaks callers. Keep the signature with `c.Raw()`, the native channel
+  behind a real World's `dst.Chan` (it panics on a simulated one), and
+  give simulated callers the `dst.Chan` through another method.
+- **A receive-only channel a library hands you** is used through
+  `dst.RecvOnly(ch)`, in the real World only: a simulated World can't
+  wait on it. Fake the library in a simulation.
+
 ## dstlint
 
 ```
@@ -2465,6 +2496,11 @@ the test checks a history that didn't happen. `dstlint` reports a
 `dst.Step` whose result is thrown away (rule `step-result`). Outside a
 `Call`, or in a call not chosen to stop, `Step` returns nil and draws
 nothing; in the real World it is nil, always.
+
+`examples/payments` plants `NewKeyOnUnavailable`: a payer that takes
+"unavailable" to mean nothing happened and retries under a new
+idempotency key. Only a transfer stopped after paying (or a reply lost
+before an outage) shows that it pays twice.
 
 ## Keeping the fake's state
 
@@ -2753,7 +2789,9 @@ anything outside is shared between seeds.
   process that can die on its own.
 - **Clients are the workload.** `h.Go` starts them on the test's own
   host, which never fails. One still blocked at the end of the run fails
-  the seed as stuck, with what it waits on.
+  the seed as stuck, with what it waits on, and so does any goroutine it
+  started. A loop meant to run forever (a background poller) goes on
+  `h.World().Go` instead.
 - **Fakes and the model go outside every host,** in the setup function,
   so they survive every crash ([Faking the services you
   call](guides/fakes.md)).
@@ -2793,6 +2831,35 @@ the World's clock:
 The `Abandon` case matters most: the checker lets a timed-out write
 take effect later. [Checks that mean something](guides/checks.md) covers
 the rest of the model.
+
+### A consensus library: put a service on it
+
+To check a replicated log (Raft, Paxos) for linearizability, put a small
+key-value service on it, as an application would, and record its
+clients' history:
+
+- **The state machine** applies commands `{ID, Key, Value, Get}` to a
+  map. A command whose ID it has already applied (a client's retry,
+  appended to the log again) is answered from its first application, as
+  Raft's client sessions do, so a retry can't show as a write applied
+  twice. It also checks the log: each index once, in increasing order
+  (`h.Always`).
+- **Writes** go through the log and wait for the result.
+- **Reads** go through the log too, or by ReadIndex (Raft paper §6.4):
+  once per term, commit an entry of that term (a barrier); then, per read, take the
+  commit index, confirm leadership with a quorum, wait until the state
+  machine has applied that far, and read locally. Record both read
+  paths: ReadIndex is where stale reads hide.
+- **Outcomes:** an operation that never entered the log (not the
+  leader, an enqueue timeout) is `Fail`; a read with no answer is `Fail`
+  too, since it changed nothing, which spares the checker an operation
+  it would have to try at every point; a write with no answer is
+  `Abandon`.
+
+Beside the history, keep the checks that don't need one: acknowledged
+writes survive, every member applied the same sequence, every member
+catches up once faults stop. Plant a ReadIndex without the commit for
+the linearizability check alone: the other checks don't see it.
 
 ## How long a run lasts
 
@@ -2836,7 +2903,10 @@ pace or a client type; the rest then run more often. Some bugs show only
 without a behaviour that crowds them out: on go-diskqueue, lagging
 consumers hide one bug and expose another.
 
-`Options.Features` pins features; `{"*": true}` pins them all. Keep one
+`Options.Features` pins features: `{"*": true}` pins them all on,
+`{"*": false, "x": true}` all off but x. A failing seed's report lists
+its features, and `dstbench` shows features that change a bug's rate
+threefold either way. Keep one
 sweep of the original workload as a floor, since features trade the
 easy bugs' rate for the hard ones'. Don't put a rare trigger behind a
 feature: a bug needing two gets a quarter of the seeds.
@@ -2956,11 +3026,27 @@ records what the faults did:
 		_ = q // check the leader appeared by q.From + 2s, if q lasted that long
 	}
 	// Or allow for some of it: ignore slowness, count everything else.
-	now := h.World().Now()
+	now := h.Now() // true time: a host's World clock is skewed
 	quiet := h.Timeline().Without(dsttest.Slow).Quiet(time.Time{}, now, "db1", "db2", "db3")
 ```
 "Two seconds plus however long the leader was paused" fails only on
-real slowness.
+real slowness. `Intervals()` turns a timeline into its stretches:
+`Covered(from, to)` is how long they cover of a window, overlaps counted
+once, and `Overlaps(from, to)` is whether any meets it.
+
+```go
+	start := h.Now()
+	op()
+	// How long m was paused or its disk stalled during the operation,
+	// overlaps counted once: the bound allows for that much.
+	held := m.Timeline().Of(dsttest.Paused, dsttest.Stalled).Intervals().Covered(start, h.Now())
+	if took := h.Now().Sub(start) - held; took > bound {
+		return fmt.Errorf("took %v beyond the faults, bound %v", took, bound)
+	}
+```
+The timeline is in true time, so a check that windows it takes its
+times from `h.Now()`, never from a host's `w.Now()`: each host's clock
+has its own offset and rate.
 
 ## Oracles in the `check` package
 
@@ -2971,6 +3057,43 @@ real slowness.
   state must follow some first writes, including every durable one.
 - **`check.Value`** makes values identify their write (key, id, size),
   so a wrong-key, short or altered value is corruption, not a stale read.
+  `check.DecodeValue` reads the id back, or says how the value is wrong.
+
+### Recovery as a prefix of the writes
+
+A store with a write-ahead log promises that after a crash its state is
+the state after some first writes, and at least the durable ones.
+Record each write as the workload makes it; after each restart, ask
+which prefix the recovered state is:
+
+```go
+	m := check.NewPrefix(make([]uint32, keys), applyBatch, slices.Equal[[]uint32])
+
+	// Each write, in the order the store commits it:
+	id := m.Invoke("put k07", batch) // the id stays the write's
+	switch err := db.Apply(batch, sync); {
+	case err == nil:
+		m.Ack(id, sync) // a synced write makes every write up to it durable
+	case errors.Is(err, errRefused):
+		m.Refused(id) // it definitely didn't happen
+	}
+
+	// After a crash and a restart: which prefix is the recovered state?
+	floor := m.Durable() // what a power loss must keep
+	if kill {
+		floor = m.Acknowledged() // a kill keeps the page cache too
+	}
+	s, err := m.Recover(db.ReadAll(), floor)
+	if err != nil {
+		h.Failf("recovery: %v", err) // *check.LostDurableError or *check.NotPrefixError
+		return
+	}
+	m.Truncate(s, kill) // the model keeps what the crash kept
+```
+Invoke the writes in the order the store commits them: concurrent
+writes go in the order of the sequence numbers the store gave them. For
+reads, `m.Now()` stamps a read's start and `m.Window(since)` is the
+range of prefixes it may have seen.
 
 ## The runner's own checks
 
@@ -3052,7 +3175,15 @@ acknowledgement.
 Injected latency waits on the caller's context. If the context ends
 first, `Call` returns its error, but the operation still happens unless
 the decision was Fail. A context already done means the request is
-never sent.
+never sent. So the fake should act like a server that has the request,
+not give up because the caller's context is done.
+
+If you already write wrappers with pre- and post-call error hooks, Fail
+is the pre-call error and FailAfter the post-call one; the runner
+chooses them from the seed, so a failure replays, rates vary per seed
+and each firing is counted. `dst.Do` is `Call` for an operation that
+returns only an error and takes no context: both faults return
+`dst.ErrInjected`.
 
 ## Choosing the errors
 
@@ -3157,7 +3288,9 @@ Keep the off path the code as it is: test the switch first, and do
 anything the bug needs inside its branch. Without the `dstbugs` build tag, `dstbugs.Bug` is the constant `false`
 and inlines away: production has no bug and no cost. With it, a switch
 is on when `$DSTBUG` lists its name (comma-separated, read on each
-call).
+call, so a test can `t.Setenv` it). `dstbugs.Hits(name)` says how often
+code reached a switch in the process: one the workload never reaches
+can't matter to it.
 
 Plant the bug as it really happens; a stronger one flatters the sweep.
 
@@ -3346,7 +3479,7 @@ one run, sending the same snapshot forever.
 - **Is the fault outside the contract?** Silent disk corruption is fair
   only to a system that checksums its data.
 
-Then shrink it: `experimental/shrink` drops fault classes and events
+Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
 
 ## 6. A seed that runs differently twice
@@ -4779,6 +4912,13 @@ version that saved it. `Run` replays the corpus before sweeping
 - **passes, an exact replay**: the same run now passes, so only the
   checks changed: was the bug fixed in the checks alone?
 
+The fingerprint hashes scheduling decisions and events, not the values
+the code draws, so a run whose schedule doesn't depend on its data can
+change without drifting. In practice data feeds back into scheduling (a
+retry, a branch that sends) and the drift shows. Either way a saved path
+is a head start, not a regression test: when a sweep finds a bug, also
+write a plain test of the code that was wrong.
+
 An entry carries its format's version; one from a newer kit is refused,
 saying to update or delete it ([corpus-entry-versioned]).
 
@@ -4970,7 +5110,9 @@ A seed's Result is the same in any worker, and in the parent with
 [determinism check](internals/determinism.md)'s second run is always in
 another worker, so an input that differs per process (a key generated at
 test start) shows as nondeterminism. A Result's `Err` keeps the kit's
-error types; an error of your own crosses as its text, so `errors.Is`
+error types (`errors.As` works, and `Result.Kind` names the kind:
+`"always"`, `"final"`, `"stuck"`, `"deadlock"`, `"panic"`, `"ended"` and
+the rest); an error of your own crosses as its text, so `errors.Is`
 against your sentinel doesn't match it. A note (`h.Note`) crosses as
 `gob`: a basic value, or one of a type `gob.Register` registered (time
 values are); a value that can't cross fails its run, saying so
@@ -5137,7 +5279,7 @@ Each default beat measured alternatives:
 # Shrinking (experimental)
 
 ::: warning Experimental
-Shrinking lives in `experimental/shrink`, outside the library's
+Shrinking lives in `dsttest/shrink`, outside the library's
 compatibility promise. It works and is tested, but it rarely makes real
 failures much smaller. It's here for those who want to experiment, and
 as a record of what was tried.
@@ -5223,7 +5365,7 @@ documents every identifier, with runnable examples.
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
-| [`experimental/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
+| [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `contrib/errgroup`, `contrib/rate`, `contrib/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
@@ -6313,6 +6455,24 @@ Other flags and rewrites:
   progress: they keep `w.Gosched()`. Every other Gosched becomes
   `w.Yield()`, safe for spins ([Substitutions](reference/substitutions.md)).
   A name matching no function is reported.
+- Channels another package hands out stay raw: a variable set from one
+  (`done := ctx.Done()`), and one handed to a function taking a raw
+  channel (`signal.Notify(c, ...)`; use `dst.NotifyContext`), keep their
+  type and `make`, and are reported. A select case receiving from one
+  receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
+  real World; a simulated World can't, as reported. A select sending on
+  one is reported and left. A statement `<-ctx.Done()` becomes
+  `dst.Done(ctx).Recv()`.
+- A receive used as a value in any other assignment or expression
+  (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
+  per package to `dst_recv.go` (`dst_recv_x_test.go` for an external
+  test package).
+- With `-world 'T=$.w'`, a `T` with no field `w` gets one (`w
+  *dst.World`). A positional literal of `T` no longer builds once the
+  field is added, and is reported, as is a literal with no World at
+  hand: set those by hand.
+- A dot import of a package it rewrites (`. "time"`) is reported: its
+  names are rewritten only when qualified, so import it by name first.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including a newer version, may
@@ -6406,7 +6566,7 @@ From v1.0.0, each package promises this:
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
-| `experimental/shrink` | experimental | may change or go away in any release |
+| `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
 | `internal/...` | none | not importable |
@@ -6737,7 +6897,7 @@ release:
 | `dsttest.WithDisk(mk)` | `dsttest.RootDisk(mk)` |
 | `dsttest.WithMount(dir, mk)`, `Device(name, mk, MountAt(dir))`, `DeviceOption` | `dsttest.Mount(dir, dsttest.Disk(mk), dsttest.Named(name))` |
 | `Harness.Cut(from, to)` | the timeline: `Harness.Timeline()`, `Harness.Link(from, to)`, `Harness.Quiet(...)` |
-| `dsttest.Shrink`, `Shrunk` | package `experimental/shrink` |
+| `dsttest.Shrink`, `Shrunk` | package `dsttest/shrink` (experimental) |
 | `dst.Exit(w, code)` | `w.Exit(code)` |
 | `dst.Get[T](w)` | `dst.OnlyDevice[T](w)` |
 | `faults.X` variables (`faults.HostPowerLoss`, `faults.Gray`, ...) | functions: `faults.HostPowerLoss()`, `faults.Gray()` |
@@ -6802,14 +6962,15 @@ are mechanical; sed them in a fork.
 | `devicetest.FSChecks`, `NetChecks`, `NetLifecycleChecks` | unexported: `devicetest.FS`, `Net`, `RealFS`, `RealNet`, `NetLifecycle` run them |
 | `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
+| `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
+| `third_party/go/LICENSE` | the end of `NOTICE`, which lists the files adapted from Go; their headers point there |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
 `cmd/dst`, markers and dstlint's comments and rules. Its fidelity table
 no longer calls `dstgrpc` API-equivalent: `dsthttp` is, for handlers and
 clients; `dstgrpc` is behavioural for the documented cases. The site's
-page is now generated from `docs/compatibility.md` and checked against
-it.
+page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
 
@@ -10287,7 +10448,7 @@ type Path struct {
 	// order, and skips the effect of those listed, drawing as it would
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
-	// "inject: fault event 3: crash"). experimental/shrink fills it in.
+	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
 	Drop []int
 }
     Path names a run: a root seed and, optionally, forks. The root seed decides
@@ -10558,7 +10719,7 @@ type Result struct {
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
 	// out), and FaultLog those events, in order: what a shrinker drops
-	// (experimental/shrink).
+	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed
@@ -12008,7 +12169,7 @@ func ClockStep() *fault.ScheduledFault
     where production's monotonic readings wouldn't (a false positive): measure
     with w.Since and w.Until. dstlint reports the comparisons it can see,
     but not one made through an interface: give an app-level clock an adapter
-    whose monotonic half comes from w.Since (docs/fault-model.md).
+    whose monotonic half comes from w.Since (site/reference/fault-model.md).
 
 func DiskCorrupt() fault.Fault
     DiskCorrupt corrupts a file at rest, silently (a flipped bit, a misdirected

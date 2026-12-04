@@ -1,6 +1,6 @@
 // WalkDir, Walk and Glob are adapted from Go's path/filepath/path.go and
 // path/filepath/match.go: Copyright 2009 and 2010 The Go Authors, under
-// the BSD-style license in third_party/go/LICENSE.
+// the BSD-style license in NOTICE.
 
 package dst
 

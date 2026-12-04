@@ -40,7 +40,7 @@ module alone (`v0.2.1`, `dstgrpc/v0.2.1`, ...). v0.3.0 retracts those
 too.
 
 After v0.3.0 the 0.x policy holds ([the compatibility
-page](docs/compatibility.md)): a minor release may break the API, a
+page](site/reference/compatibility.md)): a minor release may break the API, a
 patch release doesn't, and the CHANGELOG lists every breaking change.
 
 ## Before tagging
@@ -49,7 +49,7 @@ patch release doesn't, and the CHANGELOG lists every breaking change.
    lint-examples job).
 2. `scripts/perf.sh -ref <previous root tag>` passes its gate: no op of
    the real World more than 5% slower at p<0.05, and no more
-   allocations. Put its numbers in `docs/perf.md`, labelled with the
+   allocations. Put its numbers in `site/reference/performance.md`, labelled with the
    machine, Go release and commit.
 3. The release notes list every law added, reworded or retired
    (`Verified:` lines; `git diff <previous tag> -- '*.go' | grep -A3 Verified`).

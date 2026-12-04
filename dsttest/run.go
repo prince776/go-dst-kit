@@ -145,7 +145,7 @@ type Result struct {
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
 	// out), and FaultLog those events, in order: what a shrinker drops
-	// (experimental/shrink).
+	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed

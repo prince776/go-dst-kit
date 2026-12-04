@@ -60,6 +60,11 @@ the test checks a history that didn't happen. `dstlint` reports a
 `Call`, or in a call not chosen to stop, `Step` returns nil and draws
 nothing; in the real World it is nil, always.
 
+`examples/payments` plants `NewKeyOnUnavailable`: a payer that takes
+"unavailable" to mean nothing happened and retries under a new
+idempotency key. Only a transfer stopped after paying (or a reply lost
+before an outage) shows that it pays twice.
+
 ## Keeping the fake's state
 
 Keep what must survive an outage outside the service host's start (like

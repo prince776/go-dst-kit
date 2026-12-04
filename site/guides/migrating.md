@@ -109,7 +109,9 @@ Each case becomes a callback; a variable carries a `return` or `break`:
 
 <<< @/snippets/migrating/server.go#select
 
-On the real World `Select` costs about 4× a native `select`
+Like Go's, `Select` picks at random among the ready cases (in a
+simulation, by the seed), runs `dst.Default(fn)` if none is ready and
+there is one, and otherwise waits. On the real World `Select` costs about 4× a native `select`
 (reflection). On hot paths with two or three cases and no default,
 `dst.Select2` and `dst.Select3` compile to a native one.
 
