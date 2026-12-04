@@ -5675,7 +5675,7 @@ documents every identifier, with runnable examples.
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, hosts, processes, services, checks, replay |
 | [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
-| [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
+| [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
@@ -5825,7 +5825,7 @@ implementation.
 
 ## `check`: oracles
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/check)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest/check)
 
 - `NewHistory[In, Out](w)` records operations (`Invoke`, then `Return`,
   `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks them;
@@ -6906,7 +6906,7 @@ From v1.0.0, each package promises this:
 | `realworld` | stable | no breaking change before v2 |
 | `integration/dsthttp` | stable | no breaking change before v2 |
 | `dst/dstbugs` | stable | no breaking change before v2 |
-| `check` | stable | no breaking change before v2 |
+| `dsttest/check` | stable | no breaking change before v2 |
 | `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
@@ -7316,6 +7316,7 @@ are mechanical; sed them in a fork.
 | `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 | package `github.com/prince776/go-dst-kit/faults` | `github.com/prince776/go-dst-kit/fault/faults`, beside `fault`. The package name stays `faults`, so only the import line changes: `sed -i 's#go-dst-kit/faults"#go-dst-kit/fault/faults"#' $(grep -rl go-dst-kit/faults --include=*.go .)` |
 | package `github.com/prince776/go-dst-kit/dstbugs` | `github.com/prince776/go-dst-kit/dst/dstbugs`, beside the World it ships with in production builds. The package name stays `dstbugs`: `sed -i 's#go-dst-kit/dstbugs"#go-dst-kit/dst/dstbugs"#' $(grep -rl go-dst-kit/dstbugs --include=*.go .)` |
+| package `github.com/prince776/go-dst-kit/check` | `github.com/prince776/go-dst-kit/dsttest/check`: oracles for simulation tests, beside the runner. The package name stays `check`: `sed -i 's#go-dst-kit/check"#go-dst-kit/dsttest/check"#' $(grep -rl go-dst-kit/check --include=*.go .)` |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -11409,10 +11410,10 @@ type Warning struct {
 func (w Warning) String() string
 ```
 
-## package github.com/prince776/go-dst-kit/check
+## package github.com/prince776/go-dst-kit/dsttest/check
 
 ```
-package check // import "github.com/prince776/go-dst-kit/check"
+package check // import "github.com/prince776/go-dst-kit/dsttest/check"
 
 Package check holds oracles every simulation needs: a linearizability checker
 over client histories, a key-value model for it, a history recorder that

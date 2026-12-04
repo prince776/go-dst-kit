@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prince776/go-dst-kit/check"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 )
 
 // The state is a value id per key, as in pebble's and rosedb's models; an

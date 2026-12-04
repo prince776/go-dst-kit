@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 )
 
 // store is the shape of a store with a write-ahead log: a batch of

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/check"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 	"github.com/prince776/go-dst-kit/examples/tutorial/ch7"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"

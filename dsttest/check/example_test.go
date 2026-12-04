@@ -5,7 +5,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/prince776/go-dst-kit/check"
+	"github.com/prince776/go-dst-kit/dsttest/check"
 )
 
 func kvPut(client int, call, ret time.Duration, val string) check.Op[check.KVInput, check.KVOutput] {
