@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Classifies one recovered tree of workload.py: which crash shapes it
-shows. Prints the shapes, space-separated (nothing for none).
+shows. Prints the shapes, space-separated ("none" for none), then a tab and
+the tree itself, one letter per page: "ow=oABCDEFo ap=aABC tw=ttWWWttt
+names=r1,c2" ("0" a page of zeros, "?" anything else, "~" a short page).
 
   overwrite-reorder  a later overwrite of ow is on disk, an earlier one not
   append-hole        ap's size covers a later append whose data is there,
@@ -13,6 +15,10 @@ shows. Prints the shapes, space-separated (nothing for none).
   dir-reorder        c2 (created last) is there, and neither c1 nor r1 is
   dir-rename-split   c1 and r1 both exist, or r1 is there without its data
   synced-lost        something fsynced before the workload is gone or changed
+
+and, in brackets, how far the crash point had got: "(some overwrites)",
+"(some appends)", "(names)" (r1 or c2 exists): rows that must not be
+empty for the shapes above to mean anything.
 """
 import os, sys
 
@@ -43,6 +49,10 @@ else:
             shapes.add("synced-lost")  # neither old nor new
     if any(new[j] and not new[i] for i in range(6) for j in range(i + 1, 6)):
         shapes.add("overwrite-reorder")
+    # What the crash point had reached (not shapes of interest: they show
+    # the points fall inside the workload's writeback).
+    if any(new) and not all(new):
+        shapes.add("(some overwrites)")
     pages = (len(ap) + PAGE - 1) // PAGE - 1  # appended pages inside the size
     there = []
     for i in range(pages):
@@ -54,12 +64,34 @@ else:
         shapes.add("append-hole")
     if there != sorted(there, reverse=True):
         shapes.add("append-not-prefix")
+    if 0 < pages < 6:
+        shapes.add("(some appends)")
     w = [tw[(2 + i) * PAGE:(3 + i) * PAGE] == b"W" * PAGE for i in range(3)]
     if any(w) and not all(w):
         shapes.add("write-torn")
 c1, r1, c2 = os.path.exists(f"{d}/c1"), os.path.exists(f"{d}/r1"), os.path.exists(f"{d}/c2")
+if r1 or c2:
+    shapes.add("(names)")
 if c2 and not c1 and not r1:
     shapes.add("dir-reorder")
 if c1 and r1:
     shapes.add("dir-rename-split")
-print(" ".join(sorted(shapes)))
+
+
+def letters(data):
+    if data is None:
+        return "-"
+    out = ""
+    for off in range(0, len(data), PAGE):
+        page = data[off:off + PAGE]
+        if len(page) < PAGE:
+            out += "~"
+        elif page == page[:1] * PAGE:
+            out += "0" if page[0] == 0 else chr(page[0])
+        else:
+            out += "?"
+    return out
+
+
+names = ",".join(n for n, there in (("c1", c1), ("r1", r1), ("c2", c2)) if there)
+print((" ".join(sorted(shapes)) or "none") + f"\tow={letters(ow)} ap={letters(ap)} tw={letters(tw)} names={names}")

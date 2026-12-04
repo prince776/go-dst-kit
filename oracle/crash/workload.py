@@ -2,7 +2,7 @@
 """The real-crash oracle's workload: unsynced writes whose order on disk
 is in question, on a file system mounted over dm-log-writes.
 
-usage: workload.py prep|run DIR natural|range
+usage: workload.py prep|run DIR natural|range|commit [SETTLE_SECONDS]
 
 prep makes the durable starting state (everything fsynced). run makes
 the unsynced changes, in program order:
@@ -14,7 +14,11 @@ the unsynced changes, in program order:
   c1   created, written, renamed to r1; then c2 is created. No directory
        fsync.
 
-natural leaves writeback to the kernel's flusher. range asks for
+natural leaves writeback to the kernel's flusher. commit fsyncs another
+file straight after the writes, which makes a journalling file system
+commit while the workload's data is still in the page cache (run.sh
+slows the flusher for it): where the file system lets a size reach the
+disk before the data it covers, this shows it. range asks for
 writeback of the later pages first (sync_file_range, which starts
 writeback of a range and makes nothing durable): a legal request that
 gives the file system the chance to put a later page on disk before an
@@ -46,6 +50,7 @@ def main():
         durable(f"{d}/ow", b"o" * 8 * PAGE)
         durable(f"{d}/ap", b"a" * PAGE)
         durable(f"{d}/tw", b"t" * 8 * PAGE)
+        durable(f"{d}/other", b"-")
         fd = os.open(d, os.O_RDONLY)
         os.fsync(fd)
         os.close(fd)
@@ -64,6 +69,11 @@ def main():
     os.close(fd)
     os.rename(f"{d}/c1", f"{d}/r1")
     os.close(os.open(f"{d}/c2", os.O_CREAT | os.O_WRONLY, 0o644))
+    if mode == "commit":
+        fd = os.open(f"{d}/other", os.O_WRONLY)
+        os.write(fd, b"+")
+        os.fsync(fd)
+        os.close(fd)
     if mode == "range":
         # Later pages first, each given time to reach the device.
         for page in (6, 4, 2, 5, 3, 1):
@@ -73,8 +83,10 @@ def main():
         start_writeback(tw, 4)
         time.sleep(0.3)
         start_writeback(tw, 2, 2)
-    # The flusher takes the rest (the script sets it to a second).
-    time.sleep(4)
+    # The flusher takes the rest (the script sets it to a second), and
+    # every file system's periodic commit comes round (ext4's is 5s,
+    # btrfs's 30s).
+    time.sleep(float(sys.argv[4]) if len(sys.argv) > 4 else 35)
     for fd in (ow, ap, tw):
         os.close(fd)
 
