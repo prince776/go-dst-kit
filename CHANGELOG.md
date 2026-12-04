@@ -278,6 +278,17 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Simulated connections give up on data that is never
+  acknowledged**, as Linux's retransmission timer does with its default
+  `tcp_retries2` of 15: a connection with data written to a peer whose
+  host lost power or is frozen whole, or across a cut (either way),
+  fails with `ETIMEDOUT` 949.7s after the data was sent, keep-alive on
+  or off, where a `Read` without a deadline used to wait for ever; a
+  retransmission that reaches a host that rebooted resets the
+  connection. And an end that is over (reset, or timed out) now answers
+  data that still reaches it with a reset, where it used to drop it.
+  **Seeds' histories changed** wherever data went unacknowledged (the
+  timer's steps; 17 of the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and

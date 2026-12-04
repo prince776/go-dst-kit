@@ -1225,7 +1225,7 @@ faults:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 767ms (2607x), 2704374 steps
+    100 seeds from 1: 33m20s simulated in 1.164s (1718x), 2704442 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -1413,13 +1413,13 @@ It passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.239s (1614x), 4926290 steps
+    100 seeds from 1: 33m20s simulated in 1.894s (1056x), 4926816 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
           point index.add: fail                               30 seeds ( 30.0%)      401 times
           point index.add: fail-after                         27 seeds ( 27.0%)      294 times
           point index.add: slow                               28 seeds ( 28.0%)      630 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2261 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2271 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -1550,10 +1550,11 @@ moment stalls a client for 15 seconds, and for 150 if the host stays
 down.
 
 A read without a deadline can still hang for ever: with keep-alive
-turned off, against a peer that stays paused (its kernel answers every
-probe), or after a write to a host that had already lost power (with
-data unacknowledged the kernel sends no probes, and the retransmission
-timeout that would end it isn't simulated: see [Limits](limits.md)).
+turned off, or against a peer that stays paused (its kernel answers every
+probe). After a write to a host that had already lost power it waits
+for over 15 minutes: with data unacknowledged the kernel sends no
+probes, and its retransmission timer gives up only after 949.7s (see
+[Limits](limits.md)).
 
 ## Replay and a debugger
 
@@ -1659,8 +1660,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 11.355s (528x), 22288870 steps
-          a fork struck                                       74 seeds ( 24.7%)       89 times
+    300 seeds from 1: 1h40m0s simulated in 18.123s (331x), 22654082 steps
+          a fork struck                                       72 seeds ( 24.0%)       88 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -4723,8 +4724,20 @@ Connections behave like TCP:
   connection change nothing, so none is simulated and an idle
   connection holds no timer (a pending timer would hide a deadlock).
   With data unacknowledged the kernel sends no probes and leaves the
-  connection to its retransmission timer, which isn't modelled
-  ([keep-alive]). A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
+  connection to its retransmission timer ([keep-alive]). The
+  simulation keeps, for each direction, when the oldest unacknowledged
+  segment was first sent: a segment lost to a powered-off host, one
+  that arrived but whose ACK a cut stopped, or one held by a partition
+  or a freeze. When such a segment may stay unacknowledged (at the send,
+  the peer's power loss or freeze, a block, the sender's own resume) a
+  timer starts at the next retransmission on Linux's schedule (200ms,
+  then 200ms doubling to 120s, each rounded up as the kernel's timer
+  wheel at 1000Hz rounds it: a 120s timer fires after 122.88s). At each one, a peer that would answer
+  acknowledges (or, rebooted, resets) and the timer stops; else the
+  next is armed, and 949.7s after the first send the end fails with
+  `ETIMEDOUT`, sending nothing ([retransmission-timeout]). Again a
+  healthy connection holds no timer.
+  A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
   connects or is refused once the host is back, or fails with
   `ETIMEDOUT` after 127s.
 - A **killed** process's host stays up and its kernel closes the
@@ -6411,7 +6424,9 @@ name. UDP is below.
   deadline. A restarted host answers old connections with a **reset**. Keep-alive
   is on, as Go sets it: a connection whose peer's host lost power, is
   cut off or is frozen whole, with nothing unacknowledged, fails with
-  `ETIMEDOUT` 150s after the peer last answered.
+  `ETIMEDOUT` 150s after the peer last answered; one with data
+  unacknowledged fails with `ETIMEDOUT` 949.7s after the data was sent
+  (Linux's retransmission timeout).
 - A **reset** arrives in order and discards data the receiver hadn't read
   (like TCP RST). Closing a connection with unread input sends one, as
   Linux does. With network faults on, a seed may also reset connections
@@ -6638,6 +6653,7 @@ The method's limit: `dm-log-writes` replays prefixes of the block writes in the 
 | `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
 | Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
 | Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power, is cut off or is frozen whole (`host.pause`) with `ETIMEDOUT`, 150s after the peer last answered (15s idle, 9 probes 15s apart); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a host with a paused process does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged). Not run against a real kernel |
+| Retransmission timeout | The kernel retransmitting data nobody acknowledges | End a connection with data its peer never acknowledges (its host lost power or is frozen whole, or a link is cut either way) with `ETIMEDOUT`, 949.7s after the data was first sent, keep-alive on or off; reset one whose peer rebooted, at the next retransmission (200ms, then 200ms doubling to 120s, after the send) | End a connection whose peer acknowledges in time (a host with a paused process does); end one sooner than the kernel's timer would | `TestRetransmissionTimeout` (S) | Verified: Linux v6.12 `include/net/tcp.h` (`TCP_RTO_MIN` 200ms, `TCP_RTO_MAX` 120s, `TCP_RETR2` 15), `Documentation/networking/ip-sysctl.rst` (15 gives "a hypothetical timeout of 924.6 seconds"), `tcp_timer.c` (`tcp_model_timeout`, `tcp_write_err`), `kernel/time/timer.c` (`calc_index`: the wheel rounds a timer up to its level's granularity, so each late 120s timeout fires after 122.88s). Measured 2026-12-04 on 7.0.0-1018-aws (HZ=1000, `tools/oracle/net/rto.sh`): with the peer's firewall dropping everything, retransmissions at 0.2s, 0.4s, 0.8s, 1.6s, 3.3s, 6.6s, 13.2s, 26.5s, 52.6s, 104.8s, 211.3s, then 122.9s apart to 825.7s, and `ETIMEDOUT` at 948.6s (the model: 949.7s, each step within 1.1s); then the next read EOF and the next write `EPIPE`. With the peer's interface down (same segment: ARP fails) the read ends with `EHOSTUNREACH` at 956.7s, which the simulation doesn't model. A peer with its process stopped never times out |
 | Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
 
 ## What the simulation lacks
@@ -7573,6 +7589,17 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Simulated connections give up on data that is never
+  acknowledged**, as Linux's retransmission timer does with its default
+  `tcp_retries2` of 15: a connection with data written to a peer whose
+  host lost power or is frozen whole, or across a cut (either way),
+  fails with `ETIMEDOUT` 949.7s after the data was sent, keep-alive on
+  or off, where a `Read` without a deadline used to wait for ever; a
+  retransmission that reaches a host that rebooted resets the
+  connection. And an end that is over (reset, or timed out) now answers
+  data that still reaches it with a reset, where it used to drop it.
+  **Seeds' histories changed** wherever data went unacknowledged (the
+  timer's steps; 17 of the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and
@@ -7935,11 +7962,20 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
   power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
-  without an answer; a probe that reaches a rebooted host draws a reset. Not
-  modelled: the retransmission timeout. A connection with data sent and
-  never acknowledged (written to a host that had already lost power)
-  waits for its deadline or the host's return, where Linux gives up
-  after about 15 minutes.
+  without an answer; a probe that reaches a rebooted host draws a reset.
+- **The retransmission timeout is Linux's default, at one schedule.** A
+  connection with data that is never acknowledged fails with
+  `ETIMEDOUT` 949.7s after the data was sent, as Linux with
+  `tcp_retries2` = 15, a 1000Hz kernel and a round trip far below 200ms
+  (948.6s measured on a real kernel, see the
+  [fault spec](reference/fault-spec.md)). Not modelled: a round trip long
+  enough to raise the retransmission timeout above its 200ms floor (a
+  real one gives up later), another `HZ` (250Hz gives about 935.6s), a
+  changed `tcp_retries2`, and `TCP_USER_TIMEOUT`. A powered-off peer on
+  the same Ethernet segment is silent here; on Linux the sender's ARP
+  then fails and the read ends with `EHOSTUNREACH` instead, at about the
+  same time (956.7s measured). The simulation's silence is a routed or
+  cloud network's, where nothing answers for a vanished host.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`
@@ -14018,11 +14054,19 @@ Its model of TCP:
     nor a host frozen whole (a stopped virtual machine); a host with a paused
     process does (its kernel runs); a host that rebooted answers with a reset.
     So a Read from a peer that vanished fails 150s after it last answered,
-    without a deadline. While data is unacknowledged the kernel sends no probes
-    (its retransmission timer runs instead, giving up after about 15 minutes:
-    not modelled, such a connection waits). SetKeepAlive, SetKeepAlivePeriod
+    without a deadline. While data is unacknowledged the kernel sends no probes:
+    its retransmission timer runs instead. SetKeepAlive, SetKeepAlivePeriod
     and SetKeepAliveConfig change it. Probes a peer answers change nothing and
     aren't simulated.
+  - Data that is never acknowledged (its peer's host lost power or is frozen
+    whole, or a link is cut either way, ACKs included) is retransmitted on
+    Linux's schedule (tcp_retries2 = 15: after 200ms, then 200ms doubling
+    up to 120s, each timer late by the kernel's timer wheel at HZ=1000),
+    and the connection fails with ETIMEDOUT 949.7s after the data was first sent
+    (a real kernel: 948.6s), keep-alive on or off. A retransmission that reaches
+    a host that rebooted draws a reset. Retransmissions a peer acknowledges
+    change nothing and aren't simulated. A connection end that is over (reset,
+    or timed out) answers data that still reaches it with a reset.
   - A killed process's host stays up, and its kernel closes the process's
     sockets: what was written is still delivered, then a FIN (peers read EOF at
     once), or a reset where it left input unread; data sent to it afterwards
@@ -14125,7 +14169,17 @@ Verified:
     ECONNRESET then. SetKeepAlive(false), or SetKeepAliveConfig without Enable,
     turns it off; SetKeepAlivePeriod sets the idle time (whole seconds, rounded
     up), SetKeepAliveConfig all three (zero the default, negative unchanged).
-    A connection with data unacknowledged doesn't time out by keep-alive.
+    A connection with data unacknowledged doesn't time out by keep-alive
+    ([retransmission-timeout] ends it).
+  - [retransmission-timeout] A connection with data its peer never acknowledges
+    (the peer's host lost power or is frozen whole, or the link is cut either
+    way, before or after the data left) fails with ETIMEDOUT, a timeout
+    to net.Error, 949.688s after the data was first sent (retransmitAt),
+    whatever keep-alive is set to, as Linux with its default tcp_retries2 of 15;
+    unless the peer acknowledges first (a heal or a thaw in time; a host with a
+    paused process always does). A retransmission that reaches the peer's host
+    after it rebooted ends it with ECONNRESET then. Data that reaches an end
+    already over (its own keep-alive ended it) draws a reset.
   - [freeze-answers-nothing] A host frozen whole (host.pause) answers nothing: a
     dial to it doesn't connect (its SYN is retransmitted, and connects once the
     host runs again), what is written to it is held unacknowledged and arrives

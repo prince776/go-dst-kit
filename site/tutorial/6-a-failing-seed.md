@@ -83,10 +83,11 @@ moment stalls a client for 15 seconds, and for 150 if the host stays
 down.
 
 A read without a deadline can still hang for ever: with keep-alive
-turned off, against a peer that stays paused (its kernel answers every
-probe), or after a write to a host that had already lost power (with
-data unacknowledged the kernel sends no probes, and the retransmission
-timeout that would end it isn't simulated: see [Limits](/limits)).
+turned off, or against a peer that stays paused (its kernel answers every
+probe). After a write to a host that had already lost power it waits
+for over 15 minutes: with data unacknowledged the kernel sends no
+probes, and its retransmission timer gives up only after 949.7s (see
+[Limits](/limits)).
 
 ## Replay and a debugger
 

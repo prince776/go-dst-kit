@@ -38,8 +38,20 @@ Connections behave like TCP:
   connection change nothing, so none is simulated and an idle
   connection holds no timer (a pending timer would hide a deadlock).
   With data unacknowledged the kernel sends no probes and leaves the
-  connection to its retransmission timer, which isn't modelled
-  ([keep-alive]). A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
+  connection to its retransmission timer ([keep-alive]). The
+  simulation keeps, for each direction, when the oldest unacknowledged
+  segment was first sent: a segment lost to a powered-off host, one
+  that arrived but whose ACK a cut stopped, or one held by a partition
+  or a freeze. When such a segment may stay unacknowledged (at the send,
+  the peer's power loss or freeze, a block, the sender's own resume) a
+  timer starts at the next retransmission on Linux's schedule (200ms,
+  then 200ms doubling to 120s, each rounded up as the kernel's timer
+  wheel at 1000Hz rounds it: a 120s timer fires after 122.88s). At each one, a peer that would answer
+  acknowledges (or, rebooted, resets) and the timer stops; else the
+  next is armed, and 949.7s after the first send the end fails with
+  `ETIMEDOUT`, sending nothing ([retransmission-timeout]). Again a
+  healthy connection holds no timer.
+  A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
   connects or is refused once the host is back, or fails with
   `ETIMEDOUT` after 127s.
 - A **killed** process's host stays up and its kernel closes the
