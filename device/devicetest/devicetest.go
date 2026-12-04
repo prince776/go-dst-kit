@@ -18,7 +18,20 @@
 // dials itself as "localhost". It fails by panicking with a Failure, in
 // the goroutine that runs it, so it works the same in both Worlds.
 //
+// A network may have no datagrams. It says so by returning an error for
+// which errors.Is(err, errors.ErrUnsupported) holds from ListenPacket
+// (and from Dial("udp", ...)), as a socket without an optional method
+// makes its dst helper say ErrUnsupported. Net and RealNet then skip each
+// datagram check ("udp/...") and log one line for it with t.Logf, "NAME:
+// skipped, why", so a test of a network that does have datagrams can
+// assert that nothing was skipped. Any other error fails the check.
+// Streams are not optional.
+//
 // Verified:
+//   - [no-datagrams-skips] A network whose ListenPacket says
+//     errors.ErrUnsupported fails no datagram check and has each logged
+//     as skipped, once; one whose ListenPacket fails otherwise fails
+//     them all; the built-in network and the OS's skip none.
 //   - [suite-catches] A filesystem that breaks os semantics fails FS and
 //     RealFS, naming the check it breaks, and one that keeps them passes;
 //     likewise a network that breaks net semantics fails Net and RealNet.
@@ -52,6 +65,28 @@ import (
 
 // Failure is a failed check.
 type Failure string
+
+// skip ends a check the network under test can't be asked: it has no
+// datagrams.
+type skip string
+
+// skipNote is the key a simulated check's skip is noted under.
+const skipNote = "devicetest: skipped"
+
+// runCheck runs c on w and returns why it was skipped ("" if it ran).
+func runCheck(c Check, w *dst.World) (skipped string) {
+	defer func() {
+		if r := recover(); r != nil {
+			s, ok := r.(skip)
+			if !ok {
+				panic(r)
+			}
+			skipped = string(s)
+		}
+	}()
+	c.Fn(w)
+	return ""
+}
 
 func failf(format string, args ...any) { panic(Failure(fmt.Sprintf(format, args...))) }
 
@@ -100,7 +135,9 @@ func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.
 			if done {
 				return // a restart: the check ran
 			}
-			c.Fn(w)
+			if why := runCheck(c, w); why != "" {
+				h.Note(skipNote, why)
+			}
 			done = true
 		}, mo...)
 		h.Final("the check finished", func(*dst.World) error {
@@ -113,6 +150,9 @@ func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.
 	for _, r := range rep.Failed {
 		t.Errorf("%s (seed %d): %v", c.Name, r.Seed, r.Err)
 	}
+	if why := dsttest.NotesOf[string](rep, skipNote); len(why) > 0 {
+		t.Logf("%s: skipped, %s", c.Name, why[0])
+	}
 }
 
 // RealFS runs the file checks against a filesystem for the real World: each
@@ -121,7 +161,7 @@ func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.
 func RealFS(t testing.TB, newFS func() dst.FS) {
 	t.Helper()
 	for _, c := range fsChecks {
-		if err := realCheck(c, realworld.Options{FS: newFS()}); err != nil {
+		if _, err := realCheck(c, realworld.Options{FS: newFS()}); err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 		}
 	}
@@ -132,14 +172,19 @@ func RealFS(t testing.TB, newFS func() dst.FS) {
 func RealNet(t testing.TB, network dst.Net) {
 	t.Helper()
 	for _, c := range netChecks {
-		if err := realCheck(c, realworld.Options{Net: network}); err != nil {
+		skipped, err := realCheck(c, realworld.Options{Net: network})
+		if err != nil {
 			t.Errorf("%s: %v", c.Name, err)
+		}
+		if skipped != "" {
+			t.Logf("%s: skipped, %s", c.Name, skipped)
 		}
 	}
 }
 
-// realCheck runs c on a real World, turning its panic into an error.
-func realCheck(c Check, opts realworld.Options) error {
+// realCheck runs c on a real World, turning its panic into an error; it
+// reports why it was skipped, if it was.
+func realCheck(c Check, opts realworld.Options) (skipped string, err error) {
 	done := make(chan error)
 	go func() {
 		defer func() {
@@ -147,8 +192,8 @@ func realCheck(c Check, opts realworld.Options) error {
 				done <- fmt.Errorf("%v", r)
 			}
 		}()
-		c.Fn(realworld.New(opts))
+		skipped = runCheck(c, realworld.New(opts))
 		done <- nil
 	}()
-	return <-done
+	return skipped, <-done
 }
