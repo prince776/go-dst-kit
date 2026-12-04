@@ -32,8 +32,8 @@ checks that every acknowledged note is there.
   memory of what the store promised.
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
-  what was synced, maybe tearing the last write or leaving a hole
-  (`faults.PowerLossEffects()`).
+  what was synced, maybe tearing the last write or keeping a later
+  page without an earlier one (`faults.PowerLossEffects()`).
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 
@@ -95,13 +95,12 @@ the seed says so.
 
 <!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
 ```text
-seed 1 failed: after a restart: note 318 should be "note 318", the file has "\x00\x00\x00\x00\x00\x00\x00\x00\x00note 318"
+seed 11 failed: after a restart: note 63 should be "note 63", the file has "note 6note 63"
 ```
 
-Now a note is wrong. Power failed mid-write: the file's new length
-reached the disk but the bytes didn't, leaving nine zero bytes (a
-*hole*; a torn write leaves a fragment). The next boot appended right
-after them. **Bug three: before appending, cut the file back to its last
+Now a note is wrong. Power failed mid-write: only the first bytes of
+the line reached the disk (a *torn write*). The next boot appended right
+after the fragment. **Bug three: before appending, cut the file back to its last
 complete line.**
 
 <<< @/snippets/quickstart/notes/notes.go#truncate
@@ -111,7 +110,7 @@ complete line.**
 <!-- recorded: site/snippets/quickstart/notes -->
 ```text
 $ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 603ms (3317x), 3501467 steps
+    100 seeds from 1: 33m20s simulated in 533ms (3756x), 3501459 steps
 --- PASS: TestStore (0.92s)
 ```
 
