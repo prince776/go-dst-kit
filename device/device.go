@@ -32,7 +32,8 @@
 //	})
 //
 // devicetest holds a component to the os and net packages' semantics;
-// examples/blobfs is a disk of a test's own, end to end.
+// examples/blobfs is a disk of a test's own, end to end, and
+// examples/hubnet a network.
 //
 // Verified:
 //   - [public-face] Package device, simdisk and simnet import nothing of

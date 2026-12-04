@@ -42,7 +42,7 @@ day-to-day testing: `CONTRIBUTING.md`.
 | `oracle/crash/` | a manually run job that crashes real file systems and records what they can do |
 | `scripts/` | `test-fast.py` (after every edit), `ci-gate.sh` (CI's lanes locally), `check-laws.py`, nightly and release scripts |
 | `skills/` | procedures for coding agents; CI checks what they name exists |
-| `examples/` | own module: the tutorial's chapters, small examples of classic mistakes, larger systems, and user-written devices (`blobfs`, `hsm`); see `examples/README.md` |
+| `examples/` | own module: the tutorial's chapters, small examples of classic mistakes, larger systems, and user-written devices (`blobfs` a disk, `hubnet` a network, `hsm`); see `examples/README.md` |
 
 The library module (`go.mod`, Go 1.25) has **no dependencies**; keep it
 that way. Public APIs must not expose `internal/` types.

@@ -3,6 +3,7 @@ package devicetest
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -274,8 +275,14 @@ func netClose(w *dst.World) {
 	}
 }
 
+// listenUDP is a datagram socket of the network under test. A network
+// without datagrams says so with errors.ErrUnsupported, and the check
+// that asked is skipped ([no-datagrams-skips]); any other error fails it.
 func listenUDP(w *dst.World) net.PacketConn {
 	pc, err := w.Net().ListenPacket("udp", "localhost:0")
+	if errors.Is(err, errors.ErrUnsupported) {
+		panic(skip(fmt.Sprintf("the network has no datagrams (ListenPacket: %v)", err)))
+	}
 	must(err)
 	return pc
 }
@@ -495,7 +502,15 @@ func netOptions(w *dst.World) {
 	})
 	c, err := w.Net().Dial("tcp", ln.Addr().String())
 	must(err)
-	pc := listenUDP(w)
+	// A network without datagrams has no socket to set a buffer on: the
+	// helpers then say ErrUnsupported for the nil socket, as for a socket
+	// without the method.
+	pc, err := w.Net().ListenPacket("udp", "localhost:0")
+	if errors.Is(err, errors.ErrUnsupported) {
+		pc = nil
+	} else {
+		must(err)
+	}
 	options := []struct {
 		name string
 		set  func() error
@@ -523,7 +538,9 @@ func netOptions(w *dst.World) {
 		}
 	}
 	must(c.Close())
-	must(pc.Close())
+	if pc != nil {
+		must(pc.Close())
+	}
 	for _, o := range options {
 		if err := o.set(); has[o.name] && err == nil {
 			failf("%s on a closed socket succeeded", o.name)

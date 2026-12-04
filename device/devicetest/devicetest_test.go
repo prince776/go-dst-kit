@@ -1,6 +1,7 @@
 package devicetest_test
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -26,6 +27,24 @@ import (
 type recorder struct {
 	testing.TB
 	errs []string
+	logs []string
+}
+
+func (r *recorder) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+// skipped names the checks the suite logged as skipped, in order (a
+// check logged twice is listed twice).
+func (r *recorder) skipped() []string {
+	var out []string
+	for _, l := range r.logs {
+		if name, _, ok := strings.Cut(l, ": skipped, "); ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (r *recorder) Helper() {}
@@ -85,6 +104,69 @@ func (f wrongFS) MkdirTemp(dir, pattern string) (string, error) {
 }
 func (f wrongFS) CreateTemp(dir, pattern string) (dst.File, error) {
 	return dst.CreateTemp(f.FS, dir, pattern)
+}
+
+// noUDP is a network without datagrams, which says so as the suite asks:
+// errors.ErrUnsupported. plainUDP's datagrams just fail.
+type noUDP struct {
+	dst.Net
+	err error
+}
+
+func (n noUDP) ListenPacket(network, address string) (net.PacketConn, error) {
+	return nil, &net.OpError{Op: "listen", Net: network, Err: n.err}
+}
+
+// noUDPNet is simnet whose hosts are noUDP.
+type noUDPNet struct {
+	*simnet.Network
+	err error
+}
+
+func (n noUDPNet) Attach(m sim.Host) dst.Net { return noUDP{n.Network.Attach(m), n.err} }
+
+// udpChecks are the suite's datagram checks.
+var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected", "udp/echo", "udp/read-deadline", "udp/typed"}
+
+// Verifies: [no-datagrams-skips]
+// Fails if: for a simulated network or a real one whose ListenPacket says
+// errors.ErrUnsupported, the suite fails any check, or doesn't log each
+// of the six datagram checks as skipped, once, or logs another; for one
+// whose ListenPacket fails with another error, it fails anything but the
+// six, or skips one; or the built-in network or the OS's has a check
+// skipped (a ListenPacket of theirs that said ErrUnsupported by mistake
+// would otherwise quiet six checks).
+func TestNoDatagramsSkips(t *testing.T) {
+	osNet := realworld.New(realworld.Options{}).Net()
+	sim := func(err error) func(r *recorder) {
+		return func(r *recorder) {
+			devicetest.Net(r, func(env sim.Env) device.Network {
+				return noUDPNet{dsttest.DefaultNetwork(env).(*simnet.Network), err}
+			})
+		}
+	}
+	unsupported, broken := fmt.Errorf("no datagrams here: %w", errors.ErrUnsupported), errors.New("datagrams are broken")
+	for _, tc := range []struct {
+		name          string
+		run           func(r *recorder)
+		failed, skips []string
+	}{
+		{"simnet", func(r *recorder) { devicetest.Net(r, dsttest.DefaultNetwork) }, nil, nil},
+		{"os network", func(r *recorder) { devicetest.RealNet(r, nil) }, nil, nil},
+		{"simnet without datagrams", sim(unsupported), nil, udpChecks},
+		{"os network without datagrams", func(r *recorder) { devicetest.RealNet(r, noUDP{osNet, unsupported}) }, nil, udpChecks},
+		{"simnet, datagrams broken", sim(broken), append([]string{"net/options"}, udpChecks...), nil},
+		{"os network, datagrams broken", func(r *recorder) { devicetest.RealNet(r, noUDP{osNet, broken}) }, append([]string{"net/options"}, udpChecks...), nil},
+	} {
+		r := &recorder{TB: t}
+		tc.run(r)
+		if got := r.checks(); !slices.Equal(got, tc.failed) {
+			t.Errorf("%s: failed checks %v, want %v; errors:\n%s", tc.name, got, tc.failed, strings.Join(r.errs, "\n"))
+		}
+		if got := r.skipped(); !slices.Equal(got, tc.skips) {
+			t.Errorf("%s: skipped checks %v, want %v", tc.name, got, tc.skips)
+		}
+	}
 }
 
 // keepOpen is a network whose listeners never close: a later dial
