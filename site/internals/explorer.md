@@ -64,13 +64,16 @@ same runs on any machine and parallelism.
 
 ## Strikes
 
-Half the forks (`Explore.Strike`, 0.5) **strike**: they inject one fault,
-of a class the seed has on, within 10ms of the fork point. The nemesis
-wakes when the fork applies, so the parent's prefix stays exact.
+A **strike** is a fork that injects one fault right after the fork
+point. Half the forks strike (`Explore.Strike`, 0.5): within 10ms of
+simulated time after the fork, the fault injector fires one scheduled
+fault of a class the seed has on. The injector is woken only when the
+fork applies, so the fork's prefix stays exactly its parent's run
+([fork-strike-prefix]). A fork after the fault phase doesn't strike.
 
-In the hard bugs studied, a run was usually doomed by a fault at one
-moment, such as a crash just after compaction wrote its truncates. The
-root's schedule lands there by luck; a strike, on purpose.
+Hard bugs are often doomed by a fault at one moment, such as a crash
+just after compaction wrote its truncates. The root's schedule lands
+there by luck; a strike, on purpose.
 
 ## Budgets: not digging forever
 
@@ -86,19 +89,17 @@ Budgets stop forks sinking into one promising root:
 
 A fork costs a full run: the prefix is re-executed, not restored. With
 half the runs forks, bugs fresh seeds find often arrive about twice as
-late, so on common bugs it ties or loses.
-
-It buys reach. On raft it found two bugs no sweep did; on rosedb, the
-rarest planted bugs 1.8× to 17× sooner. On memberlist it found a lost
-node's revival that two 1,000-seed sweeps never reached, by forking twice
-from a rare cluster state.
+late, so on common bugs it ties or loses. It buys reach: bugs that need
+a rare state, and then a fault or an interleaving in it.
 
 ## Choosing the defaults
 
-Each default beat measured alternatives:
+Each default beat the alternatives measured on several real systems and
+five small ones:
 
-- **Fresh share 0.75** (raft, rosedb) helped bugs fresh seeds find and
-  cost the ones only forks found.
-- **Strike share 0.9** lost on both raft and rosedb, starving forks that
-  need *no* fault.
-- **Root budgets of 12 and 16** lost to 8 across five toy systems.
+- **Fresh share 0.75** helped bugs fresh seeds find and cost the ones
+  only forks found.
+- **Strike share 0.9** starved forks that need *no* fault.
+- **Root budgets of 12 and 16** lost to 8.
+
+The measurements are in the [case studies](/case-studies/#measurements).

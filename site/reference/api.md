@@ -13,7 +13,7 @@ documents every identifier, with runnable examples.
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
-| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
+| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
 | `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
@@ -124,7 +124,7 @@ callers pass none.
 
 **Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
 Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
-`DefaultNetwork` (ours, with the run's draws) are for wrapping.
+`DefaultNetwork` (the built-in devices, with the run's draws) are for wrapping.
 
 **Configuration:** [`Options`](/reference/flags) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
@@ -161,7 +161,7 @@ seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
 ...) let faults and the report reach a device. `simdisk` and `simnet` are
-ours; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
+the built-in devices; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
 implementation.
 
 ## `check`: oracles

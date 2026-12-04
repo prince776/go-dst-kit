@@ -6,7 +6,7 @@ rare interleavings. This chapter writes the first test and shows the
 seed deciding how goroutines interleave. The code is in
 [`examples/tutorial/ch1`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch1).
 
-## The store
+## The program to test: a store
 
 `Put` returns a version per key: 1 for the first write, one more for
 each after. Every write must get a version of its own.

@@ -48,7 +48,7 @@ caught within 50 schedules.
 file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
-the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+the OS's own, not the kit's ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
 writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
 `fs/rename`'s directory cases (onto an empty directory, onto itself, a
@@ -229,4 +229,4 @@ They hold the models to `os` and `net` on Linux and macOS as Go shows
 them, and to the fault rules in [the fault model](/reference/fault-model).
 They don't model a particular file system's or kernel's timing, ext4's
 or your SSD's quirks, or real TCP's congestion control: test those on
-real infrastructure ([Why simulate?](/start/why#when-not-to-use-it)).
+real infrastructure ([Why simulate?](/start/why#where-dst-is-less-valuable)).

@@ -1,9 +1,9 @@
 # When a seed fails
 
-A failing seed fails the same way every run, on any machine with the
-same CPU architecture. Read the report, ask `dst explain`, replay with
-the event log, then rule out the harness ([chapter
-6](/tutorial/6-a-failing-seed) does this on one failure).
+A failing seed fails the same way every time you rerun it
+([when that holds across machines](/reference/compatibility#determinism-and-replay)).
+Read the report, ask `dst explain`, then replay with the event log
+([chapter 6](/tutorial/6-a-failing-seed) does this on one failure).
 
 ## 1. Read the report
 
@@ -70,17 +70,19 @@ waits on. For the rest, ask each host:
 
 <<< @/snippets/reference/reference_test.go#waiting
 
-On raft, a lagging follower's leader had re-dialed it 27,593 times in
-one run, sending the same snapshot forever.
+A goroutine waiting on the same thing in every sample (a dial, a lock,
+a reply) is where the liveness bug is.
 
-## 5. The system, or the harness?
+## 5. Is it the system or the test?
+
+A failure is a bug in the system under test or in the test. Before
+fixing the system, check the test:
 
 - **Does the check promise more than the system?** ([Promise only what
   the system promises](/guides/checks#promise-only-what-the-system-promises).)
-- **Did the harness cause it?** A workload doing what no real client
-  would, or an operator racing the fault injector.
-- **Is the fault outside the contract?** Silent disk corruption is fair
-  only to a system that checksums its data.
+- **Does the workload do what no real client would?**
+- **Is the fault outside the system's contract?** Silent disk corruption
+  is fair only to a system that checksums its data.
 
 Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
@@ -108,8 +110,8 @@ Line 24 is the `w.GoNamed` in the map loop. Causes, most common first:
 3. **A goroutine the World didn't start**, where `dst.Current()` is the
    real World.
 4. **State shared between seeds**, such as a `sync.Pool`.
-5. **Memory reuse**: reading a released buffer. On pebble, two runs with
-   the same schedule and draws read different data.
+5. **Memory reuse**: reading a released buffer, whose contents depend
+   on what the process did before, not on the seed.
 6. **Something made per process**: keys generated at init, or crypto
    drawing a key-dependent number of random bytes.
 

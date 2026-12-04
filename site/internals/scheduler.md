@@ -51,7 +51,12 @@ dst primitive has, with no allocation. In a simulation:
 - Code that uses no dst atomics schedules exactly as it did before they
   existed ([atomic-unchanged-elsewhere]).
 
-For loops without an atomic, two calls:
+For loops without an atomic, two calls. Both are `runtime.Gosched` in
+the real World; they differ in a simulation because time is virtual. A
+goroutine that only offers a turn stays runnable, and the clock never
+advances while one can run: a spin waiting for a sleeping goroutine
+needs `Yield`, which waits for progress; a loop doing its own work needs
+`Gosched`, which doesn't.
 
 | Loop | Call | In a simulation |
 |---|---|---|
@@ -81,8 +86,9 @@ demoted, so a polling loop can't starve what it waits for.
 ## Virtual time
 
 The clock moves only when **no goroutine can run**, straight to the next
-timer, so sleeping is free. On one core, raft's busiest test runs about
-43× faster than real time and the quickstart's store over 2,000×
+timer, so sleeping is free. How much faster than real time a test runs
+depends on how much it waits: the quickstart's store runs over 2,000×
+faster on one core, a busy five-node consensus test tens of times
 ([Performance](/reference/performance)).
 
 Each host's clock adds an offset and a rate drift to true time, drawn per

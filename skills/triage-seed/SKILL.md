@@ -80,7 +80,7 @@ Pages named below are under `$KIT/site/`, where
 
 ## Read when
 
-- The system, or the harness: `$KIT/site/guides/debugging.md` (/guides/debugging#_5-the-system-or-the-harness)
+- Is it the system or the test: `$KIT/site/guides/debugging.md` (/guides/debugging#_5-is-it-the-system-or-the-test)
 - Promising only what the system promises: `$KIT/site/guides/checks.md` (/guides/checks#promise-only-what-the-system-promises)
 - Why each fault is real: `$KIT/site/reference/fault-spec.md` (/reference/fault-spec)
 - What the simulation doesn't model: `$KIT/site/limits.md` (/limits)
