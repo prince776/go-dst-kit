@@ -8,7 +8,7 @@ three bugs in twenty lines that look correct. The finished code is in
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-## The store
+## The program to test: a store
 
 A store appends notes to a file, one per line. When `Add` returns nil,
 the note must survive a crash.

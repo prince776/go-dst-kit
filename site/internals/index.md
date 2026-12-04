@@ -20,7 +20,7 @@ reports.
    │  FS: os, or yours    │          │  hosts and processes             │
    │  Net: net, or yours  │          │                                  │
    └──────────────────────┘          │  devices (package device):       │
-        production                   │   simdisk  ─┐ ours, built only   │
+        production                   │   simdisk  ─┐ built in, only     │
                                      │   simnet   ─┘ on the public API; │
                                      │   or yours  : wrap or replace    │
                                      └───────────────┬──────────────────┘

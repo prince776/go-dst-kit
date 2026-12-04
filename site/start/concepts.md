@@ -7,9 +7,7 @@ choice, and **checks** say whether the program kept its promises.
 
 ## The World
 
-Your code uses a `*dst.World` for anything that waits or is
-nondeterministic, from goroutines and locks to the clock, files and the
-network. It can't tell which of two kinds it has.
+There are two kinds of World, and your code can't tell which it has:
 
 - **The real World** is the standard library: `w.Go(f)` is `go f()`,
   `w.FS()` is `os`. It costs about one branch per call
@@ -134,8 +132,10 @@ doesn't.
 The runner also reports deadlocks, leaks, panics, blocking outside the
 World ([Escapes](/guides/escapes)) and nondeterminism.
 
-**A check that never fails proves nothing.** Plant its bug behind a
-test-only switch and show the check catches it:
+## Planting bugs
+
+A check that never fails proves nothing. To show one works, plant the
+bug it's for behind a test-only switch, and show the check catches it:
 
 <<< @/snippets/concepts/app.go#plant
 

@@ -63,8 +63,8 @@ with disk faults, that state is reachable.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose
-it. That pair found pebble bugs where the next process trusted data the
-dead one never synced.
+it. That pair catches a process that trusts data a killed predecessor
+never synced: the data reads back fine until the power goes.
 
 ## How disks fail while running
 

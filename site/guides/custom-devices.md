@@ -5,10 +5,11 @@ disk and network (an HSM, a second disk, a GPU, a sensor). That's a
 **named device**: the simulation gets a fake, production the real
 client, and the program finds it by name.
 
-The example is `examples/systems/hsm`, a signing service with an HSM fake of
-about 40 lines (`fake_test.go`).
+Three steps: declare it, write its fake, and make the fake hear what
+happens to its host. The example is `examples/systems/hsm`, a signing
+service with an HSM fake of about 40 lines (`fake_test.go`).
 
-## Declaring one
+## 1. Declare it
 
 In the test, use `dsttest.Device`:
 
@@ -36,27 +37,34 @@ A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))`.
 `fault.Devices`. To wrap the usual disk (with this run's faults), use
 `dsttest.DefaultDisk(env)`.
 
-## The fake: `sim.Env`
+## 2. Write the fake
 
-The fake's constructor gets a `sim.Env`:
+The fake's constructor gets a `sim.Env`, its line up to the simulation
+([how faults reach a component](/guides/custom-faults#up-and-down-the-simulation-and-a-component)):
 
 | Method | For |
 |---|---|
-| `World()` | its own goroutines and timers, if any |
+| `World()` | waiting, sleeping and its own goroutines and timers, on its host's clock |
+| `Name()` | its name ("db1/hsm-a"), which namespaces its streams, markers and faults |
 | `Caller()` | the calling process ("db1", "db1/sidecar"): who owns a session or lock |
 | `After(d, fn)` | a callback after d of World time, within the step (no goroutine: only change state, wake waiters) |
-| `Now()` | true time since the run's start, for reports only; wait with `World()` |
-| `Rand(label)`, `ConfigRand(label)` | seeded randomness |
-| `Happens`, `Has`, `On` | the faults the run turned on |
+| `Elapsed()` | true time since the run's start, for reports only; wait with `World()` |
+| `Rand(label)`, `ConfigRand(label)` | seeded randomness: `Rand` follows the run (a fork reseeds it), `ConfigRand` is for properties fixed per run (is this device slow?) |
+| `Happens`, `Has`, `On` | the faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
 | `CrashSelf()` | lose the host's power mid-call (mid-write) |
-| `Mark`, `Logf`, `Verbose` | coverage markers, the event log |
+| `Mark`, `Logf`, `Verbose` | coverage markers (which also steer guided exploration), the event log |
 | `Misuse(msg)` | fail the run on what the real device can't do (a dead process's session used) |
+
+Keep three rules, or runs stop replaying: wait only through `World()`
+or `After` (no `go` statement, no lock that can block); draw randomness
+only from `Rand` and `ConfigRand`; inject faults only through
+`Happens`, `Has` and `On`.
 
 The HSM fake keys sessions by `env.Caller()`:
 
 <<< @/../examples/systems/hsm/fake_test.go#open
 
-## The lifecycle
+## 3. Make it hear its host: the lifecycle
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
@@ -86,9 +94,11 @@ process's sessions, and all of them at a power loss:
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
 
-When the run ends, the runner calls `Release()` on a device that has
-one (`device.Releaser`). It empties the device for good, so goroutines
-left parked holding it keep a shell
+## When a run ends
+
+The runner calls `Release()` on a device that has one
+(`device.Releaser`). It empties the device for good, so goroutines left
+parked holding it keep only a shell
 ([When a run ends](/guides/devices#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
