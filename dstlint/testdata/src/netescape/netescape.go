@@ -3,6 +3,7 @@ package netescape
 
 import (
 	"context"
+	"io/ioutil"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -57,5 +58,6 @@ func resolve(ctx context.Context) {
 	os.UserCacheDir()                         // want `os.UserCacheDir escapes the World`
 	os.UserConfigDir()                        // want `os.UserConfigDir escapes the World`
 	os.Executable()                           // want `os.Executable escapes the World`
+	ioutil.ReadDir(".")                       // want `io/ioutil.ReadDir escapes the World; use w.FS\(\).ReadDir`
 	exec.Command("ls")                        // want `os/exec.Command escapes the World`
 }

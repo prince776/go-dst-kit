@@ -237,8 +237,8 @@ page, `site/reference/compatibility.md`, is the one copy.
   failing every seed with "path escapes from parent". dstmigrate
   rewrites `os.Getwd` and `filepath.Abs` to them; dstlint reports them,
   and now also `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
-  `UserCacheDir`, `UserConfigDir` and `os.Executable`, which were
-  invisible to both tools. The "path escapes from parent" error names
+  `UserCacheDir`, `UserConfigDir`, `os.Executable` and
+  `ioutil.ReadDir`, which dstlint didn't see. The "path escapes from parent" error names
   the remedy.
 - **dstmigrate `-world-field` no longer adds a nil dereference.** It
   put `w := dst.Or(opts.World)` at the top of the function, above the

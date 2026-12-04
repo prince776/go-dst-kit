@@ -20,6 +20,7 @@ var Entries = []Entry{
 	{Kind: Func, Pkg: "google.golang.org/grpc", Name: "NewClient", Rule: "escape", Use: "dstgrpc.NewClientExact(w, ...)", Migrate: Rewrite, Rows: []string{"grpc"}},
 	{Kind: Func, Pkg: "google.golang.org/grpc", Name: "NewServer", Rule: "escape", Use: "dstgrpc.NewServerExact(w, ...)", Migrate: Rewrite, Rows: []string{"grpc"}},
 	{Kind: Func, Pkg: "io", Name: "Pipe", Rule: "escape", Use: "dst.Pipe(w)", Migrate: Rewrite, World: []string{"Pipe", "PipeReader", "PipeWriter"}, Rows: []string{"pipes"}},
+	{Kind: Func, Pkg: "io/ioutil", Name: "ReadDir", Rule: "escape", Use: "w.FS().ReadDir, which returns DirEntries (each entry's Info is the FileInfo ioutil.ReadDir gave; both sort by name)", Migrate: Report},
 	{Kind: Func, Pkg: "io/ioutil", Name: "ReadFile", Rule: "escape", Use: "dst.ReadFile(w.FS(), ...)", Migrate: Rewrite, World: []string{"ReadFile"}, Rows: []string{"os-helpers"}},
 	{Kind: Func, Pkg: "io/ioutil", Name: "TempDir", Rule: "escape", Use: "dst.MkdirTemp(w.FS(), ...)", Migrate: Rewrite, World: []string{"MkdirTemp"}, Rows: []string{"os-more"}},
 	{Kind: Func, Pkg: "io/ioutil", Name: "TempFile", Rule: "escape", Use: "dst.CreateTemp(w.FS(), ...)", Migrate: Rewrite, World: []string{"CreateTemp"}, Rows: []string{"os-more"}},
