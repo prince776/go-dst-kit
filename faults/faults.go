@@ -11,6 +11,7 @@
 //	link.slow link.lossy link.udp-block link.latency-spike    (properties)
 //	disk.full disk.corrupt disk.stall
 //	disk.power-loss-in-io disk.torn disk.holes                (per call)
+//	disk.data-writeback                                       (per call)
 //	disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
 //	disk.dirs-unordered disk.slow                             (properties)
 //	service.outage
@@ -375,8 +376,20 @@ func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 func DiskTorn() *fault.CallFault { return diskTorn }
 
 // DiskHoles writes a file's unsynced pages back out of order at a crash,
-// leaving holes, once per crash and file.
+// once per crash and file, as ext4's data=ordered and XFS may: each page
+// the writes overwrote holds its old or its new content, independently,
+// and what they appended is there up to a page boundary (never a later
+// appended page without an earlier one, never a size past the data).
 func DiskHoles() *fault.CallFault { return diskHoles }
+
+// DiskDataWriteback writes a file's unsynced pages back at a crash as a
+// file system that doesn't order data before the size does (ext4
+// mounted data=writeback, ext2): the size may cover pages that never
+// reached the disk, which read as zeros, before or after pages that
+// did. Once per crash and file, like [DiskHoles], which it replaces for
+// that file. Not part of [PowerLossEffects]: enable it by name for code
+// that must survive such a file system.
+func DiskDataWriteback() *fault.CallFault { return diskDataWriteback }
 
 // DiskErrorsFsync fails a file Sync with unsynced writes with EIO; those
 // writes never become durable, and the next Sync succeeds (Linux's
@@ -409,6 +422,7 @@ var (
 	diskPowerLossInIO  = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.AvoidsSpared())
 	diskTorn           = fault.PerCall("disk.torn", fault.Chance(0, 1))
 	diskHoles          = fault.PerCall("disk.holes", fault.Chance(0, 1))
+	diskDataWriteback  = fault.PerCall("disk.data-writeback", fault.Chance(0, 1))
 	diskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
 	diskErrorsWrite    = fault.PerCall("disk.errors.write", fault.Chance(0, 0.005), fault.AvoidsSpared())
 	diskErrorsRead     = fault.PerCall("disk.errors.read", fault.Chance(0, 0.005), fault.AvoidsSpared())
@@ -457,7 +471,7 @@ func All() []fault.Fault {
 	return []fault.Fault{
 		hostPowerLoss, processKill, processTerminate, linkCut, linkCutOneWay, hostPause, serviceOutage, hostLose, hostMassRestart,
 		hostSlow, diskFull, diskCorrupt, diskStall,
-		diskPowerLossInIO, diskTorn, diskHoles,
+		diskPowerLossInIO, diskTorn, diskHoles, diskDataWriteback,
 		diskErrorsFsync, diskErrorsWrite, diskErrorsRead, diskErrorsMeta, diskErrorsNoSpace, diskErrorsDirFsync, diskErrorsClose,
 		diskDirsUnordered, diskSlow,
 		linkReset, linkUDPLoss, linkUDPDup, linkHealReset,

@@ -1715,7 +1715,7 @@ covers quiet runs and stormy ones ([Faults and the swarm](internals/faults.md)).
 
 | Fault | What happens | What it catches |
 |---|---|---|
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, leaves zero-filled holes, lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, writes a file's pages back out of order (a later overwrite without an earlier one), lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
 | `disk.errors.*` (`read`, `write`, `fsync`, `dir-fsync`, `meta`, `close`, `no-space`) | an I/O call fails with EIO or ENOSPC | untested error paths; retrying an fsync whose data is gone |
 | `disk.full` | the disk accepts nothing more until faults stop | full-disk handling and recovery |
 | `disk.slow`, `disk.stall` | fsyncs slow down; the disk stops answering for a spell | timeouts and health checks around storage |
@@ -4288,9 +4288,29 @@ Each seed picks a mode:
 On top of either:
 
 - **Torn writes:** a file's first lost write may survive in part.
-- **Holes:** in some seeds a crash writes unsynced pages back out of
-  order, so a file can end in zeros past what reached the disk, or show a
-  page's *older* content (a recycled log file's old records).
+- **Holes:** in some seeds a crash writes a file's unsynced pages back
+  out of order, as ext4's `data=ordered` and XFS do. A page of what was
+  durable holds its old or its new content, each on its own, so a later
+  overwrite can survive without an earlier one and a recycled log file
+  can show a page of old records. What the writes appended survives up
+  to a page boundary: those file systems put data on the disk before the
+  size that covers it, so an appended page is never missing before one
+  that is there and never reads as zeros.
+- **A writeback-mode file system** (`disk.data-writeback`, off unless a
+  test enables it by name): the same crash where the size can reach the
+  disk before the data (ext4 `data=writeback`, ext2). The file is its old
+  or its new size and every page is old or new on its own, so appended
+  pages can read as zeros inside the size. This was `disk.holes` before
+  it was narrowed to what the default file systems do; both are checked
+  against real file systems by the [crash oracle](reference/fault-spec.md#the-crash-oracle).
+
+Ordered mode without `disk.holes` is stricter than real ext4
+`data=ordered`: it keeps a prefix of everything in issue order, while
+the oracle saw ext4 commit later directory changes (after an `fsync` of
+another file) with earlier in-place overwrites still unwritten. Only
+newly allocated data is written before the commit that names it. With
+`disk.holes`, which the default mix draws in two thirds of the seeds
+with disk faults, that state is reachable.
 - **Directory ordering:** a crash normally keeps a prefix of the unsynced
   directory changes. In half the seeds with disk faults, changes survive
   independently (still a prefix per name) and a directory `Sync` covers
@@ -5941,12 +5961,19 @@ journaling filesystems allow:
 - A file's first lost write may survive in part (torn).
 - In either mode, a crash may instead write a file's unsynced data back
   out of order, by 4KB page (`disk.holes`: two thirds of the seeds with
-  disk faults draw a chance per crash and file). Each page the lost
-  writes touched holds its last written content or what was durable, and
-  the size is the durable one or the last written one. So a file can end
-  in zeros past what reached the disk, and a page that didn't reach it
-  shows older content (in a reused or recycled file, old records). Files
-  with an unsynced truncate keep the prefix rule.
+  disk faults draw a chance per crash and file), as ext4's default mode
+  and XFS do. Each page of what was durable holds its durable content or
+  its last written one, independently: a later overwrite can be there and
+  an earlier one not, and a page that didn't reach the disk shows older
+  content (in a reused or recycled file, old records). What the writes
+  appended is there up to a page boundary: never a later page without
+  the earlier ones, never zeros the program didn't write. Files with an
+  unsynced truncate keep the prefix rule.
+- `disk.data-writeback` (not in the default mix; enable it by name) is
+  the same crash on a file system that doesn't write data before the
+  size that covers it (ext4 mounted `data=writeback`, ext2): the file is
+  its durable or its written size, and a page the writes added can read
+  as zeros inside the size, before or after one that holds its data.
 - Power can fail inside a `Write`, `Sync` or directory operation.
 - A host can have **several disks** (`dsttest.Mount("wal")`), like a
   server with its WAL on its own disk. Every name at or under the
@@ -6235,9 +6262,10 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 | Fault | Real event | May | Must never | Checked by | Evidence |
 |---|---|---|---|---|---|
 | Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Verified: [POSIX `fsync`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) (a completed `fsync` is durable only where `_POSIX_SYNCHRONIZED_IO` is defined, and the promise that data is "recorded on the disk" is in its rationale, not its normative text); [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (writes to different files persist out of order on most file systems) |
-| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except holes, below) | `TestCrashIsLegal` (S) | Verified: [ext4 `data=ordered`](https://docs.kernel.org/admin-guide/ext4.html) (data is written out before its metadata is committed) |
+| Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except a file's own pages with `disk.holes`, below) | `TestCrashIsLegal` (S) | Verified: [ext4 `data=ordered`](https://docs.kernel.org/admin-guide/ext4.html) (data is written out before its metadata is committed) |
 | `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (no file system they tested makes a multi-block append atomic; a prefix may persist) |
-| `disk.holes` | Writeback out of order: some pages of an unsynced range written, others not | Leave, page by page, the old or the new content of a file's unsynced pages | Touch a page before the file's last `fsync` point, another file's data, or a directory change | the `[holes-ordered]` tests, `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Partly: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) report an append leaving garbage when the size persists before the data; they found successive appends to one file persisted in order, so the page-by-page reordering within a file is the kit's own reading |
+| `disk.holes` | Writeback out of order on a file system that writes data before the size that covers it (ext4 `data=ordered`, XFS) | Leave each page of what was durable with its old or its new content, independently; keep what the writes appended up to a page boundary | Leave an appended page without the ones before it, or a size past the data that reached the disk (zeros the program never wrote); touch a durable page no write has touched since its `fsync`, another file's data, or a directory change | `TestHolesOrderedKeepSynced` (S), `TestCrashHoles` (S, C), `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Verified by the [crash oracle](#the-crash-oracle), run of 2026-12-04 on Linux 7.0.0-1020-azure: ext4 (`data=ordered`) and XFS both recovered to a later overwrite without an earlier one, and on no default configuration to an appended page that was missing, zero, or ahead of an earlier one. Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (Table 1: overwrites are not ordered on ext4 and XFS; "successive appends to the same file are persisted in order") |
+| `disk.data-writeback` (off unless a test enables it) | The same crash on a file system that doesn't order data before the size (ext4 `data=writeback`, ext2) | Leave the file at its durable or its written size, each page its durable content, its written content or, past the durable end, zeros | Leave a byte that is none of those; touch another file or a directory change | `TestCrashDataWriteback` (S, C), `TestHolesOrderedKeepSynced`, `TestCrashWithinBounds` (S) | Partly. The same oracle run saw one shape: on ext4 `data=writeback,nodelalloc`, a size covering appended pages that read as zeros (with delayed allocation, the default, it did not). The fault also allows a mix of zero and written pages inside the appended range, which this run didn't see; [Pillai et al.](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) report it for the writeback modes (Table 1: appends to one file not persisted in order on ext2, ext3 and ext4 in writeback mode) |
 | `disk.dirs-unordered` | Directory changes journalled per directory, not as one log | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | None |
 | `disk.power-loss-in-io` | Power lost inside a system call | Lose power partway through an operation; the host restarts | Return a successful sync to the program as durable when power was lost inside it | `TestIOPowerLossRestarts`, `TestCrashWithinBounds` | None |
 | `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Verified: [Rebello et al., USENIX ATC 2020](https://www.usenix.org/conference/atc20/presentation/rebello) (ext4, XFS and Btrfs mark the pages clean after a failed `fsync`, and PostgreSQL's retried `fsync` succeeded without writing the data). Recalled: the name "fsyncgate" |
@@ -6246,6 +6274,25 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 | `disk.full` | No space left | Short write then `ENOSPC`; creates fail | Lose anything already written; grow | `TestFullStaysFull` | None |
 | `disk.stall`, `disk.slow` | A device that stops answering, or a slow `fsync` | Delay every operation | Change any result | `TestDiskStall`, `TestLinearizable` with stalls (S) | None |
 | `disk.corrupt` | Bit rot; a misdirected write | Flip a bit or replace a page with another page of the file, silently | Report an error; touch a second file | `TestCorrupt` | Verified: [Bairavasundaram et al., FAST 2008](https://www.usenix.org/conference/fast-08/analysis-data-corruption-storage-stack) (silent corruption in production, including lost and misdirected writes) |
+
+### The crash oracle
+
+`oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
+
+The run of 2026-12-04, Linux 7.0.0-1020-azure, 8 to 56 crash points per configuration and way of running the workload:
+
+| Shape after a crash | ext4 `data=ordered` | ext4 `data=writeback` | ext4 `nodelalloc` | ext4 `data=writeback,nodelalloc` | XFS | Btrfs |
+|---|---|---|---|---|---|---|
+| A later overwrite on disk, an earlier one not | yes | yes | yes | yes | yes | no |
+| A size covering appended pages that read as zeros | no | no | no | yes | no | no |
+| A later appended page there, an earlier one not | no | no | no | no | no | no |
+| Part of one three-page write | no | no | no | no | no | no |
+| A later directory change kept, an earlier one lost | no | no | no | no | no | no |
+| Data covered by an `fsync` lost | no | no | no | no | no | no |
+
+The overwrite shape needed writeback asked for out of order (`sync_file_range`); the zero pages needed a journal commit before writeback (an `fsync` of another file). A "no" means this workload didn't produce it, not that the file system can't: the three-page write always went down as one block write, and the create, rename and second create were always committed together, so the rows for `disk.torn` and `disk.dirs-unordered` take no evidence from this run.
+
+The method's limit: `dm-log-writes` replays prefixes of the block writes in the order the file system submitted them. It shows what the file system orders. It doesn't show what a drive that reorders or drops unflushed writes in its cache would add.
 
 ## Network faults
 
@@ -6728,7 +6775,7 @@ library.
 | Device | Tier | What that means |
 |---|---|---|
 | `simdisk`: files, directories, renames, links, locks | behavioural | `devicetest.FS` runs the same suite against it and (`RealFS`) against `os` |
-| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, leave holes, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
+| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, write a file's pages back out of order, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
 | `simdisk`: errors and timing | abstracted | ENOSPC and EIO as Linux reports them, from faults; fsync latency drawn per seed |
 | `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
@@ -7142,6 +7189,22 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **`disk.holes` no longer leaves holes in what a file's unsynced
+  writes appended.** It still leaves each overwritten page of durable
+  data old or new on its own, but the appended range now survives as a
+  prefix cut at a page boundary, with no zeros inside the size: what
+  ext4's `data=ordered` and XFS do, checked on real file systems by the
+  new crash oracle (`oracle/crash`). The old behaviour is the new fault
+  `disk.data-writeback` (`faults.DiskDataWriteback()`), which models
+  ext4 `data=writeback` or ext2 and is not in `faults.PowerLossEffects()`
+  or the default mix: enable it by name. **Seeds' histories changed**
+  wherever a crash wrote a file back with holes (8 of the 32 seeds of
+  the kit's determinism golden): a seed that failed before may not
+  replay, and a failure that needed zeros inside an appended range needs
+  `disk.data-writeback` now.
+- **Listing through a handle of a removed directory fails** on the
+  simulated disk with `ENOENT`, as Linux's `getdents` does; it used to
+  list nothing.
 - **The simulated disk's `Rename` refuses a directory as the new name**
   (`EEXIST`), as `os.Rename` does; it used to replace an empty one. A
   device that runs the contract suite fails `fs/rename` until it does
@@ -12278,6 +12341,7 @@ families a test enables (fault.Enable):
     link.slow link.lossy link.udp-block link.latency-spike    (properties)
     disk.full disk.corrupt disk.stall
     disk.power-loss-in-io disk.torn disk.holes                (per call)
+    disk.data-writeback                                       (per call)
     disk.errors.{fsync,write,read,meta,no-space,dir-fsync,close} (per call)
     disk.dirs-unordered disk.slow                             (properties)
     service.outage
@@ -12334,6 +12398,15 @@ func DiskCorrupt() fault.Fault
     phase on average, on a disk of a host that is up or down (data at rest:
     a crashed host's disk too, before its recovery reads it).
 
+func DiskDataWriteback() *fault.CallFault
+    DiskDataWriteback writes a file's unsynced pages back at a crash as a
+    file system that doesn't order data before the size does (ext4 mounted
+    data=writeback, ext2): the size may cover pages that never reached the disk,
+    which read as zeros, before or after pages that did. Once per crash
+    and file, like DiskHoles, which it replaces for that file. Not part of
+    PowerLossEffects: enable it by name for code that must survive such a file
+    system.
+
 func DiskDirsUnordered() *fault.PropertyFault
     DiskDirsUnordered makes a disk's directory changes survive a crash per name,
     not as one journal.
@@ -12371,7 +12444,10 @@ func DiskFull() *fault.ScheduledFault
 
 func DiskHoles() *fault.CallFault
     DiskHoles writes a file's unsynced pages back out of order at a crash,
-    leaving holes, once per crash and file.
+    once per crash and file, as ext4's data=ordered and XFS may: each page the
+    writes overwrote holds its old or its new content, independently, and what
+    they appended is there up to a page boundary (never a later appended page
+    without an earlier one, never a size past the data).
 
 func DiskPowerLossInIO() *fault.CallFault
     DiskPowerLossInIO loses power inside a disk I/O call; the runner restarts
@@ -13067,16 +13143,23 @@ real journaling filesystems allow, chosen by the seed:
     without a journal commit between changes behave this way under load.)
   - The first lost write of a file may survive in part (torn: disk.torn).
   - With disk.holes, in either mode, a file's unsynced writes may instead reach
-    the disk out of order, page by page: after a crash each page they touched
-    holds either its last written content or what was durable, independently
-    of the other pages, and the file's size is either the durable one or the
-    last written one (so a size past the data written reads as zeros, and a
-    page not written back shows the file's older content, as in a reused file).
+    the disk out of order, page by page, as ext4's data=ordered and XFS allow:
+    after a crash each page of what was durable holds either its durable content
+    or its last written one, independently of the other pages (so a later
+    overwrite may be there and an earlier one not), and what the writes added
+    past the durable size is there up to a cut at a page boundary: the durable
+    size, a boundary past it, or the written size. No appended page is missing
+    before one that is there, and the size never runs past data that reached
+    the disk (those file systems write the data before the size that covers it).
     Files with an unsynced truncate keep the prefix rule. In Ordered mode the
-    queue's cut still decides every directory change and every other file;
-    a file with holes holds, page by page, its content at the last Sync or its
-    unsynced writes', as ext4's data=ordered allows (it orders data before the
-    journal commit that names it, not one file's pages among themselves).
+    queue's cut still decides every directory change and every other file.
+  - With disk.data-writeback (not one of faults.PowerLossEffects: a test enables
+    it by name), the file is instead written back as a file system that doesn't
+    order data before the size leaves it (ext4 mounted data=writeback, ext2):
+    its size is the durable one or the last written one, and each page holds
+    its last written content or what was durable, independently, so a page the
+    writes added may read as zeros inside the size, before or after one that
+    holds its data.
   - Power can fail inside a Write, Sync or directory operation
     (disk.power-loss-in-io).
   - Stall makes the disk stop answering for a while: every operation that
@@ -13153,20 +13236,30 @@ Verified:
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
   - [crash-within-bounds] Whatever the mode and the crash faults on (torn
-    writes, holes, unordered directory changes, power lost inside I/O),
-    a crash stays inside POSIX's promises as a program can check them from its
-    own operations alone: a name created and its directory fsynced is there;
-    one never created, or removed and its directory fsynced, is not; no file
-    holds a byte that no write put at that offset (zero apart); and a byte the
-    file's last fsync covered, untouched since, is unchanged, the file's size
-    one it has had since that fsync.
+    writes, holes, a data=writeback file system, unordered directory changes,
+    power lost inside I/O), a crash stays inside POSIX's promises as a program
+    can check them from its own operations alone: a name created and its
+    directory fsynced is there; one never created, or removed and its directory
+    fsynced, is not; no file holds a byte that no write put at that offset
+    (zero apart); and a byte the file's last fsync covered, untouched since,
+    is unchanged, the file's size one it has had since that fsync.
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
-  - [holes-ordered] With Ordered and disk.holes, a crash may leave holes in a
-    file's unsynced pages, but none before the last Sync's point (what any Sync
-    made durable stays, in every file) and none in another file's data or in a
-    directory change.
+  - [holes-ordered] With Ordered and disk.holes, a crash may write a file's
+    unsynced pages back out of order (a later one there, an earlier one not),
+    but what a Sync made durable and no write has touched since stays, in every
+    file, and no other file's data or directory change is touched.
+  - [holes-append-prefix] With disk.holes, in either mode, what a file's
+    unsynced writes added past its durable size survives a crash as a prefix cut
+    at a page boundary (or whole, or not at all): never an appended page without
+    the ones before it, never a size past the data, so never zeros the program
+    didn't write.
+  - [data-writeback] With disk.data-writeback, in either mode, a crash may leave
+    a file with unsynced writes at its durable or its written size with each
+    page its durable content (zeros past the durable end) or its written one,
+    independently; every such state happens for some seed, and none without the
+    fault.
   - [dirs-unordered] With disk.dirs-unordered, a crash may keep a later
     directory change and drop an earlier one, but the surviving changes are,
     per name, a prefix of its changes; renames are atomic; and a directory

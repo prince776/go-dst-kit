@@ -115,7 +115,7 @@ func (d *durable) check(name string, data []byte, missing bool) string {
 
 // Verifies: [crash-within-bounds]
 // Fails if: for any of 300 seeds per mode (ordered and harsh, with torn
-// writes, holes, unordered directory changes and power lost inside I/O
+// writes, holes, a data=writeback file system, unordered directory changes and power lost inside I/O
 // all on), after 40 random operations on three names (create, write at
 // an offset, append, truncate, fsync, remove, directory fsync, each
 // write its own byte) and a crash, repeated three times over: a name the
@@ -130,7 +130,7 @@ func TestCrashWithinBounds(t *testing.T) {
 	for _, ordered := range []bool{true, false} {
 		seen := map[string]int{}
 		for seed := uint64(1); seed <= 300; seed++ {
-			opts := testOpts{Ordered: ordered, TornWriteProb: 0.3, HoleProb: 0.3, UnorderedDirs: true, IOCrashProb: 0.01, PageSize: 4}
+			opts := testOpts{Ordered: ordered, TornWriteProb: 0.3, HoleProb: 0.3, WritebackProb: 0.2, UnorderedDirs: true, IOCrashProb: 0.01, PageSize: 4}
 			sim := newSim(seed, opts)
 			disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 			names := []string{"a", "b", "c"}

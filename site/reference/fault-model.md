@@ -256,12 +256,19 @@ journaling filesystems allow:
 - A file's first lost write may survive in part (torn).
 - In either mode, a crash may instead write a file's unsynced data back
   out of order, by 4KB page (`disk.holes`: two thirds of the seeds with
-  disk faults draw a chance per crash and file). Each page the lost
-  writes touched holds its last written content or what was durable, and
-  the size is the durable one or the last written one. So a file can end
-  in zeros past what reached the disk, and a page that didn't reach it
-  shows older content (in a reused or recycled file, old records). Files
-  with an unsynced truncate keep the prefix rule.
+  disk faults draw a chance per crash and file), as ext4's default mode
+  and XFS do. Each page of what was durable holds its durable content or
+  its last written one, independently: a later overwrite can be there and
+  an earlier one not, and a page that didn't reach the disk shows older
+  content (in a reused or recycled file, old records). What the writes
+  appended is there up to a page boundary: never a later page without
+  the earlier ones, never zeros the program didn't write. Files with an
+  unsynced truncate keep the prefix rule.
+- `disk.data-writeback` (not in the default mix; enable it by name) is
+  the same crash on a file system that doesn't write data before the
+  size that covers it (ext4 mounted `data=writeback`, ext2): the file is
+  its durable or its written size, and a page the writes added can read
+  as zeros inside the size, before or after one that holds its data.
 - Power can fail inside a `Write`, `Sync` or directory operation.
 - A host can have **several disks** (`dsttest.Mount("wal")`), like a
   server with its WAL on its own disk. Every name at or under the

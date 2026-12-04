@@ -250,6 +250,19 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **`disk.holes` no longer leaves holes in what a file's unsynced
+  writes appended.** It still leaves each overwritten page of durable
+  data old or new on its own, but the appended range now survives as a
+  prefix cut at a page boundary, with no zeros inside the size: what
+  ext4's `data=ordered` and XFS do, checked on real file systems by the
+  new crash oracle (`oracle/crash`). The old behaviour is the new fault
+  `disk.data-writeback` (`faults.DiskDataWriteback()`), which models
+  ext4 `data=writeback` or ext2 and is not in `faults.PowerLossEffects()`
+  or the default mix: enable it by name. **Seeds' histories changed**
+  wherever a crash wrote a file back with holes (8 of the 32 seeds of
+  the kit's determinism golden): a seed that failed before may not
+  replay, and a failure that needed zeros inside an appended range needs
+  `disk.data-writeback` now.
 - **Listing through a handle of a removed directory fails** on the
   simulated disk with `ENOENT`, as Linux's `getdents` does; it used to
   list nothing.

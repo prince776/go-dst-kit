@@ -33,9 +33,29 @@ Each seed picks a mode:
 On top of either:
 
 - **Torn writes:** a file's first lost write may survive in part.
-- **Holes:** in some seeds a crash writes unsynced pages back out of
-  order, so a file can end in zeros past what reached the disk, or show a
-  page's *older* content (a recycled log file's old records).
+- **Holes:** in some seeds a crash writes a file's unsynced pages back
+  out of order, as ext4's `data=ordered` and XFS do. A page of what was
+  durable holds its old or its new content, each on its own, so a later
+  overwrite can survive without an earlier one and a recycled log file
+  can show a page of old records. What the writes appended survives up
+  to a page boundary: those file systems put data on the disk before the
+  size that covers it, so an appended page is never missing before one
+  that is there and never reads as zeros.
+- **A writeback-mode file system** (`disk.data-writeback`, off unless a
+  test enables it by name): the same crash where the size can reach the
+  disk before the data (ext4 `data=writeback`, ext2). The file is its old
+  or its new size and every page is old or new on its own, so appended
+  pages can read as zeros inside the size. This was `disk.holes` before
+  it was narrowed to what the default file systems do; both are checked
+  against real file systems by the [crash oracle](/reference/fault-spec#the-crash-oracle).
+
+Ordered mode without `disk.holes` is stricter than real ext4
+`data=ordered`: it keeps a prefix of everything in issue order, while
+the oracle saw ext4 commit later directory changes (after an `fsync` of
+another file) with earlier in-place overwrites still unwritten. Only
+newly allocated data is written before the commit that names it. With
+`disk.holes`, which the default mix draws in two thirds of the seeds
+with disk faults, that state is reachable.
 - **Directory ordering:** a crash normally keeps a prefix of the unsynced
   directory changes. In half the seeds with disk faults, changes survive
   independently (still a prefix per name) and a directory `Sync` covers

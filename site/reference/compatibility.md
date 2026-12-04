@@ -145,7 +145,7 @@ library.
 | Device | Tier | What that means |
 |---|---|---|
 | `simdisk`: files, directories, renames, links, locks | behavioural | `devicetest.FS` runs the same suite against it and (`RealFS`) against `os` |
-| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, leave holes, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
+| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, write a file's pages back out of order, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
 | `simdisk`: errors and timing | abstracted | ENOSPC and EIO as Linux reports them, from faults; fsync latency drawn per seed |
 | `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |

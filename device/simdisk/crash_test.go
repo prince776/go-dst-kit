@@ -40,6 +40,7 @@ type fop struct {
 	name, to string
 	data     string
 	size     int
+	over     bool // a write at offset 0 (an overwrite, or the first bytes), not an append
 }
 
 func (o fop) String() string {
@@ -47,6 +48,9 @@ func (o fop) String() string {
 	case kCreate:
 		return "create " + o.name
 	case kWrite:
+		if o.over {
+			return fmt.Sprintf("writeat0 %s %q", o.name, o.data)
+		}
 		return fmt.Sprintf("write %s %q", o.name, o.data)
 	case kTrunc:
 		return fmt.Sprintf("truncate %s %d", o.name, o.size)
@@ -65,11 +69,23 @@ func (o fop) String() string {
 
 var files = []string{"a", "b", "d/c"}
 
-func gen(r *rand.Rand, n int) []fop {
+func gen(r *rand.Rand, n int) []fop { return genAfter(r, n, false) }
+
+// genAfter is gen, after (if synced) a head that leaves the file a
+// durable with "stuv" (two pages) and an unsynced overwrite of both
+// pages in part ("pqr"): what out-of-order write-back shows in, and few
+// short random sequences reach. n counts the operations after the head.
+func genAfter(r *rand.Rand, n int, synced bool) []fop {
 	live := map[string]bool{}
 	ino := map[string]int{} // which file each live name is (links share one)
 	inos := 0
 	var ops []fop
+	if synced {
+		ops = []fop{{k: kCreate, name: "a"}, {k: kWrite, name: "a", data: "stuv"}, {k: kSync, name: "a"}, {k: kSyncDir, name: "."},
+			{k: kWrite, name: "a", data: "pqr", over: true}}
+		live["a"], ino["a"], inos = true, 1, 1
+		n += len(ops)
+	}
 	for len(ops) < n {
 		name := files[r.IntN(len(files))]
 		var o fop
@@ -80,7 +96,7 @@ func gen(r *rand.Rand, n int) []fop {
 			}
 			o = fop{k: kCreate, name: name}
 		case k <= 2:
-			o = fop{k: kWrite, name: name, data: []string{"x", "yz", "pqr"}[r.IntN(3)]}
+			o = fop{k: kWrite, name: name, data: []string{"x", "yz", "pqr"}[r.IntN(3)], over: r.IntN(4) == 0}
 		case k == 3:
 			o = fop{k: kTrunc, name: name, size: r.IntN(3)}
 		case k == 4:
@@ -164,7 +180,8 @@ type entry struct {
 
 type model struct {
 	ordered  bool
-	holes    bool // harsh mode: files may be written back page by page
+	holes    bool // files may be written back out of order (disk.holes)
+	anyOrder bool // and as data=writeback does (disk.data-writeback)
 	dirs     bool // harsh mode: directory changes survive per name (UnorderedDirs)
 	live     map[string]*obj
 	liveData map[*obj]string
@@ -267,7 +284,11 @@ func (m *model) do(o fop) {
 		m.metaOp(mop{k: kCreate, name: o.name, o: x})
 	case kWrite:
 		x := m.live[o.name]
-		m.data(x, dop{write: true, off: len(m.liveData[x]), data: o.data})
+		off := len(m.liveData[x])
+		if o.over {
+			off = 0
+		}
+		m.data(x, dop{write: true, off: off, data: o.data})
 	case kTrunc:
 		x := m.live[o.name]
 		m.data(x, dop{size: o.size})
@@ -362,20 +383,50 @@ func tornVariants(s string, d dop) []string {
 const testPage = 2
 
 // holeVariants lists what a file may hold after an out-of-order
-// write-back: its size durable or last written, each page from its last
-// written content or its durable content (zeros past either's end). A
-// file with an unsynced truncate has none (the prefix rule only).
-func holeVariants(o *obj) []string { return holeVariantsOf(o.durable, o.pending) }
+// write-back (disk.holes): each page of its durable content old or as
+// last written, and what the writes added past the durable size there up
+// to a cut (the durable size, a page boundary past it, the written
+// size). With anyOrder (disk.data-writeback) also: its size durable or
+// last written, each page from its last written content or its durable
+// content (zeros past either's end). A file with an unsynced truncate
+// has none (the prefix rule only).
+func (m *model) holeVariants(o *obj) []string { return m.holeVariantsOf(o.durable, o.pending) }
 
 // holeVariantsOf is holeVariants for a file whose durable content is
 // durable and whose unsynced operations are pending.
-func holeVariantsOf(durable string, pending []dop) []string {
+func (m *model) holeVariantsOf(durable string, pending []dop) []string {
 	if len(pending) == 0 || slices.ContainsFunc(pending, func(d dop) bool { return !d.write }) {
 		return nil
 	}
 	live := durable
 	for _, d := range pending {
 		live = d.apply(live)
+	}
+	var out []string
+	if m.holes {
+		cuts := []int{len(durable)}
+		for b := (len(durable)/testPage + 1) * testPage; b < len(live); b += testPage {
+			cuts = append(cuts, b)
+		}
+		if len(live) > len(durable) {
+			cuts = append(cuts, len(live))
+		}
+		for _, cut := range cuts {
+			var rec func(off int, acc string)
+			rec = func(off int, acc string) {
+				if off >= len(durable) {
+					out = append(out, acc+live[len(durable):cut])
+					return
+				}
+				end := min(off+testPage, len(durable))
+				rec(end, acc+durable[off:end])
+				rec(end, acc+live[off:end])
+			}
+			rec(0, "")
+		}
+	}
+	if !m.anyOrder {
+		return out
 	}
 	pageOf := func(src string, off, size int) string {
 		b := make([]byte, min(off+testPage, size)-off)
@@ -384,7 +435,6 @@ func holeVariantsOf(durable string, pending []dop) []string {
 		}
 		return string(b)
 	}
-	var out []string
 	for _, size := range []int{len(durable), len(live)} {
 		var rec func(off int, acc string)
 		rec = func(off int, acc string) {
@@ -435,9 +485,7 @@ func (m *model) legal() map[string]bool {
 				if k < len(m.all) && m.all[k].data && m.all[k].o == o {
 					opts = append(opts, tornVariants(get(o), m.all[k].d)...)
 				}
-				if m.holes {
-					opts = append(opts, holeVariantsOf(o.durable, pending[o])...)
-				}
+				opts = append(opts, m.holeVariantsOf(o.durable, pending[o])...)
 				return opts
 			}
 			names := slices.Sorted(maps.Keys(ns))
@@ -501,12 +549,10 @@ func (m *model) legal() map[string]bool {
 					s = o.pending[j].apply(s)
 				}
 			}
-			if m.holes {
-				for _, v := range holeVariants(o) {
-					next := maps.Clone(acc)
-					next[o] = v
-					rec(i+1, next)
-				}
+			for _, v := range m.holeVariants(o) {
+				next := maps.Clone(acc)
+				next[o] = v
+				rec(i+1, next)
 			}
 		}
 		rec(0, map[*obj]string{})
@@ -515,6 +561,23 @@ func (m *model) legal() map[string]bool {
 }
 
 // ---- the same sequence on the simulated disk ----
+
+// writeOp is the write o: through f (opened O_APPEND) at the file's end,
+// or, for an overwrite, at offset 0 through a handle of its own (an
+// O_APPEND handle's WriteAt is refused).
+func writeOp(fsys dst.FS, f dst.File, o fop) error {
+	if !o.over {
+		_, err := f.Write([]byte(o.data))
+		return err
+	}
+	g, err := fsys.OpenFile(o.name, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer g.Close()
+	_, err = g.WriteAt([]byte(o.data), 0)
+	return err
+}
 
 func play(t *testing.T, ops []fop, seed uint64, ordered bool) (got string, legal map[string]bool) {
 	t.Helper()
@@ -546,7 +609,7 @@ func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts testOpts, mounts 
 	t.Helper()
 	ordered := opts.Ordered
 	m := newModel(ordered)
-	m.holes = opts.HoleProb > 0
+	m.holes, m.anyOrder = opts.HoleProb > 0, opts.WritebackProb > 0
 	m.dirs = opts.UnorderedDirs && !ordered
 	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	var failure error
@@ -583,7 +646,7 @@ func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts testOpts, mounts 
 				check(err)
 				switch o.k {
 				case kWrite:
-					_, err = f.Write([]byte(o.data))
+					err = writeOp(fsys, f, o)
 				case kTrunc:
 					err = f.Truncate(int64(o.size))
 				default:
@@ -634,58 +697,80 @@ func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts testOpts, mounts 
 	return got, legal
 }
 
-// Verifies: [crash-is-legal], [crash-explores] (with holes), [holes-ordered]
+// Verifies: [crash-is-legal], [crash-explores] (with holes), [holes-ordered], [holes-append-prefix]
 // Fails if: in either mode with holes, a crash leaves a state that neither
 // the prefix rules nor out-of-order page write-back allow (a page with
-// content that was never written there, a size neither durable nor
-// last written), or some legal state, holes included, never happens; or,
-// against vacuity, no explored sequence has a state only holes allow.
+// content that was never written there; an appended page missing before
+// one that is there, or a size past the data that reached the disk), or
+// some legal state, holes included, never happens; or, against vacuity,
+// no explored sequence has a state only holes allow.
 func TestCrashHoles(t *testing.T) {
 	for _, ordered := range []bool{false, true} {
-		testCrashHoles(t, ordered)
+		testCrashHoles(t, testOpts{Ordered: ordered, HoleProb: 0.5}, "holes")
 	}
 }
 
-// Verifies: [holes-ordered], [crash-is-legal], [crash-explores] (with
-// holes, in Ordered mode): TestCrashHoles's ordered half.
-func testCrashHoles(t *testing.T, ordered bool) {
-	mode := modeName(ordered)
+// Verifies: [data-writeback], [crash-is-legal], [crash-explores] (with
+// disk.data-writeback)
+// Fails if: in either mode with disk.data-writeback, a crash leaves a
+// state that neither the prefix rules nor a data=writeback file system
+// allow (a size neither durable nor last written, a page neither its
+// durable content, its written content nor, past the durable end,
+// zeros), or one of those states never happens (among them a page of
+// zeros inside the size before a page that holds its data); or, against
+// vacuity, no explored sequence has a state only it allows.
+func TestCrashDataWriteback(t *testing.T) {
+	for _, ordered := range []bool{false, true} {
+		testCrashHoles(t, testOpts{Ordered: ordered, WritebackProb: 0.5}, "data-writeback")
+	}
+}
+
+// testCrashHoles is TestCrashHoles for a disk of opts (what, for the
+// messages).
+func testCrashHoles(t *testing.T, opts testOpts, what string) {
+	mode := modeName(opts.Ordered)
 	r := rand.New(rand.NewPCG(42, 2))
 	for i := range shortOr(250, 1000) {
 		ops := gen(r, 1+r.IntN(10))
 		for s := range uint64(3) {
-			got, legal := playHoles(t, ops, uint64(i)*8+s, ordered, 0.5)
+			got, legal := playDisk(t, ops, uint64(i)*8+s, opts)
 			if !legal[got] {
-				t.Fatalf("%s, holes: after %v and a crash, %q isn't legal; legal:\n  %s", mode, ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
+				t.Fatalf("%s, "+what+": after %v and a crash, %q isn't legal; legal:\n  %s", mode, ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
 			}
 		}
 	}
 	r = rand.New(rand.NewPCG(7, 2))
 	checked, holeOnly := 0, 0
-	for range 300 {
-		ops := gen(r, 1+r.IntN(5))
-		_, legal := playHoles(t, ops, 0, ordered, 0.5)
+	for i := range 300 {
+		// Half of them after an unsynced overwrite of a synced file.
+		var ops []fop
+		if i%2 == 1 {
+			ops = genAfter(r, r.IntN(4), true)
+		} else {
+			ops = gen(r, 1+r.IntN(5))
+		}
+		_, legal := playDisk(t, ops, 0, opts)
 		if len(legal) > 16 {
 			continue
 		}
 		checked++
-		_, prefixOnly := play(t, ops, 0, ordered)
+		_, prefixOnly := play(t, ops, 0, opts.Ordered)
 		if len(legal) > len(prefixOnly) {
 			holeOnly++
 		}
 		seen := map[string]bool{}
 		for s := uint64(1); s <= 3000 && len(seen) < len(legal); s++ {
-			got, _ := playHoles(t, ops, s, ordered, 0.5)
+			got, _ := playDisk(t, ops, s, opts)
 			seen[got] = true
 		}
 		for o := range legal {
 			if !seen[o] {
-				t.Fatalf("%s, holes: after %v, legal state %q never happened in 3000 seeds (saw %v)", mode, ops, o, slices.Sorted(maps.Keys(seen)))
+				t.Fatalf("%s, "+what+": after %v, legal state %q never happened in 3000 seeds (saw %v)", mode, ops, o, slices.Sorted(maps.Keys(seen)))
 			}
 		}
 	}
 	if checked < 100 || holeOnly < 10 {
-		t.Fatalf("%s, holes: %d sequences explored, %d with states only holes allow; want at least 100 and 10", mode, checked, holeOnly)
+		t.Fatalf("%s, "+what+": %d sequences explored, %d with states only holes allow; want at least 100 and 10", mode, checked, holeOnly)
 	}
 }
 
@@ -862,24 +947,34 @@ func TestDirsOwnStream(t *testing.T) {
 	}
 }
 
-// Verifies: [holes-ordered]
-// Fails if: in Ordered mode with holes certain (HoleProb 1), a crash
-// changes what a Sync made durable (a's first write, synced, and all of
-// b, synced and never written again), or puts anything but a's synced
-// content or its unsynced write in a's later pages; or, against vacuity,
-// no seed leaves a hole (a page of the written size never written back).
-// And with HoleProb 0, in either mode, no seed leaves one.
-// (testPage is 2: a's unsynced write xyzw is pages "xy" and "zw".)
+// Verifies: [holes-ordered] [holes-append-prefix] [data-writeback]
+// Fails if: with holes certain (HoleProb 1), in either mode, a crash
+// changes another file's synced data (b), or a synced page of a that
+// nothing overwrote since; or leaves, of the four bytes a's unsynced
+// append added, anything but none, the first page or both (a page of
+// zeros inside the size, the second page without the first: what
+// disk.holes did before it was narrowed to what ext4's data=ordered and
+// XFS do); or, against vacuity, no seed keeps an appended page while the
+// earlier unsynced overwrite of a's first page is lost. With
+// disk.data-writeback certain instead: fails if no seed leaves a page of
+// zeros inside a's size. With neither, in either mode: fails if any seed
+// leaves either of those.
+// (testPage is 2: a is pages "AA" "AA", overwritten "pq" at 0 and
+// appended "xy" "zw".)
 func TestHolesOrderedKeepSynced(t *testing.T) {
 	ops := []fop{
 		{k: kCreate, name: "a"}, {k: kCreate, name: "b"}, {k: kSyncDir, name: "."},
 		{k: kWrite, name: "a", data: "AAAA"}, {k: kSync, name: "a"},
 		{k: kWrite, name: "b", data: "BBBB"}, {k: kSync, name: "b"},
+		{k: kWrite, name: "a", data: "pq", over: true},
 		{k: kWrite, name: "a", data: "xyzw"},
 	}
-	run := func(ordered bool, holeProb float64) (holes int) {
+	// reordered: seeds that kept an appended page without the earlier
+	// overwrite; zeros: seeds with a page of zeros inside a's size.
+	run := func(o testOpts) (reordered, zeros int) {
+		what := fmt.Sprintf("%s, holes %v, data-writeback %v", modeName(o.Ordered), o.HoleProb, o.WritebackProb)
 		for s := range uint64(400) {
-			got, _ := playHoles(t, ops, s, ordered, holeProb)
+			got, _ := playDisk(t, ops, s, o)
 			// got is "a=...;b=..."
 			var a, b string
 			for _, part := range strings.Split(got, ";") {
@@ -892,32 +987,46 @@ func TestHolesOrderedKeepSynced(t *testing.T) {
 				}
 			}
 			if b != "BBBB" {
-				t.Fatalf("%s, holes %v, seed %d: b is %q, want its synced BBBB", modeName(ordered), holeProb, s, b)
+				t.Fatalf("%s, seed %d: b is %q, want its synced BBBB", what, s, b)
 			}
-			if !strings.HasPrefix(a, "AAAA") {
-				t.Fatalf("%s, holes %v, seed %d: a is %q, want its synced AAAA first", modeName(ordered), holeProb, s, a)
+			if len(a) < 4 || a[2:4] != "AA" {
+				t.Fatalf("%s, seed %d: a is %q, want its synced second page AA, which nothing overwrote", what, s, a)
 			}
-			tail := a[4:]
-			// The cut and a tear leave a prefix of xyzw; holes leave the
-			// synced size, or the written one with each page written back
-			// or not (zeros past the synced end).
+			head, tail := a[:2], a[4:]
+			if head != "AA" && head != "pq" && head != "pA" { // "pA": the overwrite torn
+				t.Fatalf("%s, seed %d: a starts %q, which no write-back leaves", what, s, head)
+			}
+			// The cut and a tear leave a prefix of xyzw; holes one cut at a
+			// page; data=writeback the written size with each page written
+			// back or not (zeros past the synced end).
 			prefix := map[string]bool{"": true, "x": true, "xy": true, "xyz": true, "xyzw": true}
-			hole := map[string]bool{"\x00\x00zw": true, "xy\x00\x00": true, "\x00\x00\x00\x00": true}
-			if !prefix[tail] && !hole[tail] {
-				t.Fatalf("%s, holes %v, seed %d: a's unsynced part is %q, which no write-back leaves", modeName(ordered), holeProb, s, tail)
+			zero := map[string]bool{"\x00\x00zw": true, "xy\x00\x00": true, "\x00\x00\x00\x00": true}
+			switch {
+			case zero[tail]:
+				zeros++
+				if o.WritebackProb == 0 {
+					t.Fatalf("%s, seed %d: a's appended part is %q: zeros inside the size, which only disk.data-writeback leaves", what, s, tail)
+				}
+			case !prefix[tail]:
+				t.Fatalf("%s, seed %d: a's appended part is %q, which no write-back leaves", what, s, tail)
+			case o.HoleProb == 1 && len(tail)%2 != 0:
+				t.Fatalf("%s, seed %d: a's appended part is %q, want it cut at a page", what, s, tail)
 			}
-			if hole[tail] {
-				holes++
+			if head == "AA" && tail != "" && !zero[tail] {
+				reordered++
 			}
 		}
-		return holes
-	}
-	if n := run(true, 1); n == 0 {
-		t.Fatal("ordered, holes 1: no seed of 400 left a hole in a's unsynced pages")
+		return reordered, zeros
 	}
 	for _, ordered := range []bool{false, true} {
-		if n := run(ordered, 0); n != 0 {
-			t.Fatalf("%s, holes 0: %d seeds left a hole", modeName(ordered), n)
+		if n, _ := run(testOpts{Ordered: ordered, HoleProb: 1}); n == 0 {
+			t.Fatalf("%s, holes 1: no seed of 400 kept an appended page without the earlier overwrite", modeName(ordered))
+		}
+		if _, z := run(testOpts{Ordered: ordered, WritebackProb: 1}); z == 0 {
+			t.Fatalf("%s, data-writeback 1: no seed of 400 left a page of zeros inside a's size", modeName(ordered))
+		}
+		if n, z := run(testOpts{Ordered: ordered}); n != 0 || z != 0 {
+			t.Fatalf("%s, neither fault: %d seeds kept an appended page without the earlier overwrite, %d left zeros inside the size", modeName(ordered), n, z)
 		}
 	}
 }
@@ -1055,7 +1164,7 @@ func playKill(t *testing.T, ops []fop, seed uint64, ordered, power bool) (live, 
 				check(err)
 				switch o.k {
 				case kWrite:
-					_, err = f.Write([]byte(o.data))
+					err = writeOp(fsys, f, o)
 				case kTrunc:
 					err = f.Truncate(int64(o.size))
 				default:

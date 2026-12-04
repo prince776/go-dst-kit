@@ -22,6 +22,7 @@ type testOpts struct {
 	NoSpaceLatency time.Duration
 
 	TornWriteProb, IOCrashProb, HoleProb                       float64
+	WritebackProb                                              float64 // disk.data-writeback
 	UnorderedDirs                                              bool
 	SyncErrProb, WriteErrProb, ReadErrProb                     float64
 	MetaErrProb, MetaNoSpaceProb, DirSyncErrProb, CloseErrProb float64
@@ -35,7 +36,7 @@ func (o testOpts) disk() simdisk.Options {
 // rates are o's per-call faults and their rates.
 func (o testOpts) rates() map[*fault.CallFault]float64 {
 	return map[*fault.CallFault]float64{
-		faults.DiskTorn(): o.TornWriteProb, faults.DiskPowerLossInIO(): o.IOCrashProb, faults.DiskHoles(): o.HoleProb,
+		faults.DiskTorn(): o.TornWriteProb, faults.DiskPowerLossInIO(): o.IOCrashProb, faults.DiskHoles(): o.HoleProb, faults.DiskDataWriteback(): o.WritebackProb,
 		faults.DiskErrorsFsync(): o.SyncErrProb, faults.DiskErrorsWrite(): o.WriteErrProb, faults.DiskErrorsRead(): o.ReadErrProb,
 		faults.DiskErrorsMeta(): o.MetaErrProb, faults.DiskErrorsNoSpace(): o.MetaNoSpaceProb,
 		faults.DiskErrorsDirFsync(): o.DirSyncErrProb, faults.DiskErrorsClose(): o.CloseErrProb,

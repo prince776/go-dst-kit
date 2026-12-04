@@ -32,18 +32,26 @@
 //   - The first lost write of a file may survive in part (torn:
 //     disk.torn).
 //   - With disk.holes, in either mode, a file's unsynced writes may instead
-//     reach the disk out of order, page by page: after a crash each page
-//     they touched holds either its last written content or what was
-//     durable, independently of the other pages, and the file's size is
-//     either the durable one or the last written one (so a size past the
-//     data written reads as zeros, and a page not written back shows the
-//     file's older content, as in a reused file). Files with an unsynced
-//     truncate keep the prefix rule. In Ordered mode the queue's cut still
-//     decides every directory change and every other file; a file with
-//     holes holds, page by page, its content at the last Sync or its
-//     unsynced writes', as ext4's data=ordered allows (it orders data
-//     before the journal commit that names it, not one file's pages
-//     among themselves).
+//     reach the disk out of order, page by page, as ext4's data=ordered
+//     and XFS allow: after a crash each page of what was durable holds
+//     either its durable content or its last written one, independently
+//     of the other pages (so a later overwrite may be there and an
+//     earlier one not), and what the writes added past the durable size
+//     is there up to a cut at a page boundary: the durable size, a
+//     boundary past it, or the written size. No appended page is missing
+//     before one that is there, and the size never runs past data that
+//     reached the disk (those file systems write the data before the
+//     size that covers it). Files with an unsynced truncate keep the
+//     prefix rule. In Ordered mode the queue's cut still decides every
+//     directory change and every other file.
+//   - With disk.data-writeback (not one of faults.PowerLossEffects: a
+//     test enables it by name), the file is instead written back as a
+//     file system that doesn't order data before the size leaves it
+//     (ext4 mounted data=writeback, ext2): its size is the durable one or
+//     the last written one, and each page holds its last written content
+//     or what was durable, independently, so a page the writes added may
+//     read as zeros inside the size, before or after one that holds its
+//     data.
 //   - Power can fail inside a Write, Sync or directory operation
 //     (disk.power-loss-in-io).
 //   - Stall makes the disk stop answering for a while: every operation
@@ -133,8 +141,9 @@
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
 //     above allow, in either mode.
 //   - [crash-within-bounds] Whatever the mode and the crash faults on
-//     (torn writes, holes, unordered directory changes, power lost
-//     inside I/O), a crash stays inside POSIX's promises as a program
+//     (torn writes, holes, a data=writeback file system, unordered
+//     directory changes, power lost inside I/O), a crash stays inside
+//     POSIX's promises as a program
 //     can check them from its own operations alone: a name created and
 //     its directory fsynced is there; one never created, or removed and
 //     its directory fsynced, is not; no file holds a byte that no write
@@ -144,10 +153,21 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
-//   - [holes-ordered] With Ordered and disk.holes, a crash may leave holes
-//     in a file's unsynced pages, but none before the last Sync's point
-//     (what any Sync made durable stays, in every file) and none in
-//     another file's data or in a directory change.
+//   - [holes-ordered] With Ordered and disk.holes, a crash may write a
+//     file's unsynced pages back out of order (a later one there, an
+//     earlier one not), but what a Sync made durable and no write has
+//     touched since stays, in every file, and no other file's data or
+//     directory change is touched.
+//   - [holes-append-prefix] With disk.holes, in either mode, what a
+//     file's unsynced writes added past its durable size survives a crash
+//     as a prefix cut at a page boundary (or whole, or not at all): never
+//     an appended page without the ones before it, never a size past the
+//     data, so never zeros the program didn't write.
+//   - [data-writeback] With disk.data-writeback, in either mode, a crash
+//     may leave a file with unsynced writes at its durable or its written
+//     size with each page its durable content (zeros past the durable
+//     end) or its written one, independently; every such state happens
+//     for some seed, and none without the fault.
 //   - [dirs-unordered] With disk.dirs-unordered, a crash may keep a later
 //     directory change and drop an earlier one, but the surviving changes
 //     are, per name, a prefix of its changes; renames are atomic; and a
@@ -300,6 +320,8 @@ type Disk struct {
 	name   string // the host's
 	rng    *rand.Rand
 	holes  *rand.Rand // hole page choices only ([holes-own-stream])
+	// writeback is disk.data-writeback's page choices only.
+	writeback *rand.Rand
 	// unordered: directory changes survive a crash per name
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
@@ -499,7 +521,7 @@ func New(env sim.Env, opts Options) *Disk {
 	if opts.Dir != "" {
 		checkMountDir(opts.Dir)
 	}
-	f := &Disk{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"),
+	f := &Disk{opts: opts, env: env, name: env.Name(), rng: env.Rand(""), holes: env.Rand("holes"), writeback: env.Rand("writeback"),
 		dirs: env.Rand("dirs"), corrupt: env.Rand("corrupt")}
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
@@ -1494,7 +1516,14 @@ func (f *Disk) Crash() {
 	f.open = nil
 	f.locks = nil
 	f.endStall() // a power loss resets the disk
-	lost, holed, reordered := 0, 0, false
+	lost, holed, writebacks, reordered := 0, 0, 0, false
+	// Whether a file with unsynced writes is written back out of order,
+	// and how: both faults are asked either way, so neither moves the
+	// other's draws.
+	outOfOrder := func() (yes, anyOrder bool) {
+		anyOrder = f.env.Happens(faults.DiskDataWriteback())
+		return f.env.Happens(faults.DiskHoles()) || anyOrder, anyOrder
+	}
 	survive := func(o *op) { f.makeDurable(o) }
 	var lostOps []*op // for the log: what was lost
 	var tornOps []*op // the writes torn, one per file at most
@@ -1510,12 +1539,17 @@ func (f *Disk) Crash() {
 	// replaces any tear of the file, and a write is lost exactly when
 	// some byte of it, as the writes leave it, isn't on the disk
 	// ([crash-lost-kinds]).
-	holes := func(ino *inode, base []byte, ops []*op) (lostHere []*op) {
+	holes := func(ino *inode, base []byte, ops []*op, anyOrder bool) (lostHere []*op) {
 		full := slices.Clone(base)
 		for _, o := range ops {
 			full = writeAt(full, o.off, o.data)
 		}
-		ino.durable = f.punch(base, full)
+		if anyOrder {
+			ino.durable = punchAny(f.writeback, f.pageSize(), base, full)
+			writebacks++
+		} else {
+			ino.durable = f.punch(base, full)
+		}
 		holed++
 		tornOps = slices.DeleteFunc(tornOps, func(o *op) bool { return o.ino == ino })
 		for _, o := range ops {
@@ -1565,13 +1599,17 @@ func (f *Disk) Crash() {
 					ops = append(ops, o)
 				}
 			}
-			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) || !f.env.Happens(faults.DiskHoles()) {
+			if slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) {
+				continue
+			}
+			yes, anyOrder := outOfOrder()
+			if !yes {
 				continue
 			}
 			// The queue's cut no longer decides this file's writes: the
 			// pages do.
 			lostOps = slices.DeleteFunc(lostOps, func(o *op) bool { return o.isData() && o.ino == ino })
-			lostHere := holes(ino, base[ino], ops)
+			lostHere := holes(ino, base[ino], ops, anyOrder)
 			lostOps = append(lostOps, lostHere...)
 		}
 		lost = len(lostOps)
@@ -1634,11 +1672,15 @@ func (f *Disk) Crash() {
 			if k < len(ops) {
 				tear(ops[k])
 			}
-			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) && f.env.Happens(faults.DiskHoles()) {
+			yes, anyOrder := false, false
+			if !slices.ContainsFunc(ops, func(o *op) bool { return o.kind == opTruncate }) {
+				yes, anyOrder = outOfOrder()
+			}
+			if yes {
 				// The content the pending writes would leave: not the live
 				// content, which also holds writes a failed fsync dropped
 				// ([fsync-error-forgets]).
-				lostHere := holes(ino, base, ops)
+				lostHere := holes(ino, base, ops, anyOrder)
 				lost, lostOps = lost+len(lostHere), append(lostOps, lostHere...)
 				continue
 			}
@@ -1688,6 +1730,9 @@ func (f *Disk) Crash() {
 	}
 	if holed > 0 {
 		f.env.Mark("disk wrote a file back out of order (holes)")
+		if writebacks > 0 {
+			f.env.Mark("disk wrote a file back with its size ahead of its data (data=writeback)")
+		}
 		if f.onHoles != nil {
 			f.onHoles()
 		}
@@ -1700,23 +1745,55 @@ func (f *Disk) Crash() {
 	}
 }
 
-// punch is a file written back out of order: its size is the durable
-// one or the written one, and each page holds the written content or the
-// durable content (zeros past either's end), drawn independently from
-// the holes stream.
-func (f *Disk) punch(durable, written []byte) []byte {
-	ps := f.opts.PageSize
-	if ps <= 0 {
-		ps = 4096
+func (f *Disk) pageSize() int {
+	if f.opts.PageSize > 0 {
+		return f.opts.PageSize
 	}
+	return 4096
+}
+
+// punch is a file written back out of order by a file system that puts
+// data on the disk before the size that covers it (ext4's data=ordered,
+// XFS): each page of what was durable holds its durable content or its
+// written one, independently, and the range the writes added past the
+// durable size is there up to a cut, at the durable size, a page
+// boundary past it or the written size; all drawn from the holes
+// stream. So no appended page is missing before one that is there, and
+// the size never runs past the data.
+func (f *Disk) punch(durable, written []byte) []byte {
+	ps := f.pageSize()
+	cuts := []int{len(durable)}
+	for b := (len(durable)/ps + 1) * ps; b < len(written); b += ps {
+		cuts = append(cuts, b)
+	}
+	if len(written) > len(durable) {
+		cuts = append(cuts, len(written))
+	}
+	out := slices.Clone(written[:cuts[f.holes.IntN(len(cuts))]])
+	for off := 0; off < len(durable); off += ps {
+		if f.holes.IntN(2) == 0 {
+			copy(out[off:], durable[off:min(off+ps, len(durable))])
+		}
+	}
+	return out
+}
+
+// punchAny is a file written back out of order by a file system that
+// doesn't order data before the size (ext4's data=writeback, ext2; the
+// disk.data-writeback fault): its size is the durable one or the written
+// one, and each page holds the written content or the durable content
+// (zeros past either's end), drawn independently from r. So a page the
+// writes added may read as zeros inside the size, before or after one
+// that holds its data.
+func punchAny(r *rand.Rand, ps int, durable, written []byte) []byte {
 	size := len(durable)
-	if f.holes.IntN(2) == 0 {
+	if r.IntN(2) == 0 {
 		size = len(written)
 	}
 	out := make([]byte, size)
 	for off := 0; off < size; off += ps {
 		src := durable
-		if f.holes.IntN(2) == 0 {
+		if r.IntN(2) == 0 {
 			src = written
 		}
 		if off < len(src) {
