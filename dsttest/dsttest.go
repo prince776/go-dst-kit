@@ -534,6 +534,11 @@
 //     another check is reported, not a problem, and doesn't count as a
 //     catch; one that passes, or that the plant's checks catch, is
 //     reported as stale.
+//   - [fail-check-named] Harness.FailCheck(name, err), called from any
+//     goroutine of the run (a host's boot code included), fails the run
+//     with an *InvariantError named name, and name is registered: a
+//     plant whose Checks name it is caught by it, and one naming another
+//     check is not.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest

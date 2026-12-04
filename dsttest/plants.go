@@ -143,7 +143,7 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 	var problems []string
 	for _, c := range p.Checks {
 		if !registered[c] {
-			problems = append(problems, fmt.Sprintf("%s names check %q, which the setup doesn't register (Always or Final): registered %q", p.Bug, c, slices.Sorted(maps.Keys(registered))))
+			problems = append(problems, fmt.Sprintf("%s names check %q, which the setup doesn't register (Always, Final, or a FailCheck some run made): registered %q", p.Bug, c, slices.Sorted(maps.Keys(registered))))
 		}
 	}
 	for i, n := range strings.Split(p.Bug, ",") {

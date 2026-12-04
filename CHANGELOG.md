@@ -199,6 +199,11 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **`Harness.FailCheck(name, err)`** fails the run as the named check,
+  from any goroutine of the run, a host's boot code included, and
+  registers the name, so `Plants` matches a plant caught there as it
+  matches an `Always` or `Final`. The workaround through a named
+  `Always` is no longer needed.
 - **dstlint leaves real-World test files unchecked**: a `_test.go`
   file that imports `realworld` and not `dsttest` is the package's
   ordinary tests on the real World (what `dstmigrate -tests` writes), so

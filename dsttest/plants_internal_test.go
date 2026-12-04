@@ -7,6 +7,10 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
 // Verifies: [plants-caught-by-their-checks]
@@ -158,5 +162,42 @@ func TestKnownBaseNotes(t *testing.T) {
 	}
 	if strings.Contains(got, "99") {
 		t.Errorf("a seed the sweep didn't run is reported:\n%s", got)
+	}
+}
+
+// Verifies: [fail-check-named]
+// Fails if: a FailCheck from a host's boot code doesn't fail the run as
+// an *InvariantError of its name, its name isn't registered (Plants
+// would say the setup doesn't register it), a plant naming it isn't
+// counted as caught, or a plant naming another check is.
+func TestFailCheckNamed(t *testing.T) {
+	setup := func(h *Harness) {
+		h.Always("logs match", func() error { return nil })
+		h.Host("db", func(w *dst.World) {
+			w.Sleep(time.Millisecond)
+			h.FailCheck("recovery keeps acked writes", errors.New("boot 1: record 7 lost"))
+			w.Sleep(time.Hour)
+		})
+	}
+	res := runSeed(1, Options{Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, setup, nil)
+	var inv *InvariantError
+	if !errors.As(res.Err, &inv) || inv.Name != "recovery keeps acked writes" || !strings.Contains(res.Err.Error(), "record 7 lost") {
+		t.Fatalf("the run failed with %v, want the named check's InvariantError", res.Err)
+	}
+	rep := Report{Runs: 1, Failed: []Result{res}, Results: []Result{res}}
+	registered := map[string]bool{}
+	for _, c := range res.checks {
+		registered[c] = true
+	}
+	if !registered["recovery keeps acked writes"] || !registered["logs match"] {
+		t.Fatalf("registered checks %v, want the Always and the FailCheck name", res.checks)
+	}
+	caught := Plant{Bug: "drop-acked", Checks: []string{"recovery keeps acked writes"}}
+	if got := plantProblems(caught, rep, registered, []int64{0}, []int64{1}); len(got) > 0 {
+		t.Errorf("a plant caught through FailCheck: problems %q, want none", got)
+	}
+	other := Plant{Bug: "drop-acked", Checks: []string{"logs match"}}
+	if got := strings.Join(plantProblems(other, rep, registered, []int64{0}, []int64{1}), "\n"); !strings.Contains(got, `failed, but not by ["logs match"]`) {
+		t.Errorf("a plant naming another check: problems %q, want the seed reported", got)
 	}
 }

@@ -3257,6 +3257,10 @@ its disk (`m.PowerOff()`, then `m.World().FS()`).
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](guides/proving-checks.md) match failures by name.
+**`FailCheck(name, err)`** is the named form, callable from any goroutine
+of the run, a host's own code included: a boot that finds its recovered
+state wrong fails the run as the check `name`, and a plant names it like
+an `Always` or `Final`.
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.
@@ -7521,6 +7525,11 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **`Harness.FailCheck(name, err)`** fails the run as the named check,
+  from any goroutine of the run, a host's boot code included, and
+  registers the name, so `Plants` matches a plant caught there as it
+  matches an `Always` or `Final`. The workaround through a named
+  `Always` is no longer needed.
 - **dstlint leaves real-World test files unchecked**: a `_test.go`
   file that imports `realworld` and not `dsttest` is the package's
   ordinary tests on the real World (what `dstmigrate -tests` writes), so
@@ -10332,6 +10341,10 @@ Verified:
     the setup doesn't register. A seed in the plant's KnownBase that fails by
     another check is reported, not a problem, and doesn't count as a catch;
     one that passes, or that the plant's checks catch, is reported as stale.
+  - [fail-check-named] Harness.FailCheck(name, err), called from any
+    goroutine of the run (a host's boot code included), fails the run with an
+    *InvariantError named name, and name is registered: a plant whose Checks
+    name it is caught by it, and one naming another check is not.
 
 Depends on: dst, dstbugs, internal/simworld
 
@@ -10650,6 +10663,14 @@ func (h *Harness) Expect(names ...string)
 func (h *Harness) Fail(err error)
     Fail fails the run with err (from workload goroutines that detect a
     violation).
+
+func (h *Harness) FailCheck(name string, err error)
+    FailCheck fails the run as the check name failing with err: an
+    *InvariantError of that name, which Plants matches like an Always or Final
+    check of the name, and the name counts as one the setup registers. It may
+    be called from any goroutine of the run: the workload's, a Final check's,
+    or a host's own code (a boot that finds its recovered state wrong). Only the
+    run's first failure is kept.
 
 func (h *Harness) Failf(format string, args ...any)
     Failf is Fail with a formatted error.
@@ -11027,7 +11048,8 @@ type InvariantError struct {
 	Name string
 	Err  error
 }
-    InvariantError is a broken Always invariant.
+    InvariantError is a broken Always invariant, or a check failed by
+    Harness.FailCheck.
 
 func (e *InvariantError) Error() string
 

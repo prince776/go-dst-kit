@@ -462,6 +462,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	for _, f := range h.final {
 		res.checks = append(res.checks, f.name)
 	}
+	res.checks = append(res.checks, h.failChecks...)
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {

@@ -9,7 +9,8 @@ goes wrong without it.
 |---|---|---|---|
 | `h.Always(name, fn)` | after every scheduling step | no: no sleeps, channels or locks that wait | invariants over the servers' fields ("one leader per term") |
 | `h.Final(name, fn)` | once, after the workload finished | yes | durable state, convergence ("acknowledged writes survive") |
-| `h.Failf` / `h.Fail` | from anywhere, inline | yes | a client noticing something impossible; has no name to plant against |
+| `h.FailCheck(name, err)` | from anywhere, inline (host code too) | yes | a boot judging its recovery, a client noticing something impossible; named, so a plant can name it |
+| `h.Failf` / `h.Fail` | from anywhere, inline | yes | the same, unnamed: no plant can be matched to it |
 | `h.Sometimes` + `h.Expect` | counted per seed, required across the sweep | n/a | coverage: the sweep must reach it |
 
 A Final check can power a host off (`m.PowerOff()`) and read what its
@@ -23,27 +24,23 @@ its boot code judge recovery.
 
 ## Failing a named check from host code
 
-The natural place to judge recovery is at boot, inside the host, but
-`h.Failf` there carries no check name, so a plant can't be matched to
-it (`dsttest.Plants` matches the names of `h.Always` and `h.Final`).
-The kit has no call that fails a named check from host code. Until it
-does, record the violation and report it from a named `h.Always`, which
-runs after every step, so it fires right after the boot that found it:
+The natural place to judge recovery is at boot, inside the host.
+`h.FailCheck` fails the run there as a named check, which
+`dsttest.Plants` matches as it matches `h.Always` and `h.Final` (`h.Failf`
+carries no name, so no plant can be matched to it):
 
 ```go
-var recovery error // set by the host's boot code, read by the check
-h.Always("recovery keeps every acknowledged write", func() error { return recovery })
 h.Host("db", func(w *dst.World) {
-	if err := verify(l.Records()); err != nil && recovery == nil {
-		recovery = fmt.Errorf("boot %d: %w", boots, err)
+	if err := verify(l.Records()); err != nil {
+		h.FailCheck("recovery keeps every acknowledged write", fmt.Errorf("boot %d: %w", boots, err))
 		return
 	}
 	// ...
 })
 ```
 
-Keep the first violation, not the last: later boots build on a
-recovery the check already rejected.
+The run keeps its first failure: later boots build on a recovery the
+check already rejected.
 
 ## An injected error is not a violation
 
