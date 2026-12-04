@@ -1,0 +1,19 @@
+# The real-crash oracle (oracle/crash): what real file systems leave after
+# a crash, for the shapes the simulated disk's crash faults produce. Run
+# by hand; it is evidence for the fault specification, not a gate.
+name: oracle
+on:
+  workflow_dispatch:
+jobs:
+  crash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -q btrfs-progs xfsprogs >/dev/null
+      - run: sudo oracle/crash/run.sh "$RUNNER_TEMP/oracle"
+      - run: cat "$RUNNER_TEMP/oracle/result.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-crash
+          path: ${{ runner.temp }}/oracle
