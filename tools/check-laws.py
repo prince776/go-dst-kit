@@ -9,13 +9,13 @@ line of the comment above it (ids may run on to the next lines, up to
   - a law has no test naming it;
   - a test names a law no Verified list declares;
   - a law id is declared in two places (one guarantee has one home; two
-    guarantees have two names), but for scripts/laws-allow.txt's
+    guarantees have two names), but for tools/laws-allow.txt's
     "duplicate ID" lines;
   - a Test or Fuzz function has no Verifies line, but for the tests
-    scripts/laws-allow.txt lists: a directory ("examples/": every test
+    tools/laws-allow.txt lists: a directory ("examples/": every test
     under it) or one test ("dsttest/path_test.go TestFork"). A new test
     states the law it proves, or is added there with the reason;
-  - scripts/laws-allow.txt lists a test that now has a Verifies line, or
+  - tools/laws-allow.txt lists a test that now has a Verifies line, or
     is gone (the list only shrinks by itself being kept true).
 
   check-laws.py           check
@@ -76,7 +76,7 @@ for path in sorted(root.rglob("*.go")):
             unmarked.append((str(rel), name))
 
 allow_dirs, allow_tests, allow_dups = [], set(), set()
-allow = root / "scripts" / "laws-allow.txt"
+allow = root / "tools" / "laws-allow.txt"
 for line in allow.read_text().split("\n"):
     line = line.split("#", 1)[0].strip()
     if not line:
@@ -89,7 +89,7 @@ for line in allow.read_text().split("\n"):
     elif len(f) == 2:
         allow_tests.add((f[0], f[1]))
     else:
-        sys.exit(f"scripts/laws-allow.txt: can't read {line!r}")
+        sys.exit(f"tools/laws-allow.txt: can't read {line!r}")
 
 bad = []
 for law in sorted(laws):
@@ -103,16 +103,16 @@ for law in sorted(verifies):
 in_dir = lambda f: any(f.startswith(d) for d in allow_dirs)
 for f, name in unmarked:
     if not in_dir(f) and (f, name) not in allow_tests:
-        bad.append(f"{f}: {name} has no // Verifies: line (state its law, or list it in scripts/laws-allow.txt with the reason)")
+        bad.append(f"{f}: {name} has no // Verifies: line (state its law, or list it in tools/laws-allow.txt with the reason)")
 unmarked_set = set(unmarked)
 for f, name in sorted(allow_tests):
     if (f, name) not in tests:
-        bad.append(f"scripts/laws-allow.txt: {f} {name} doesn't exist any more: remove the line")
+        bad.append(f"tools/laws-allow.txt: {f} {name} doesn't exist any more: remove the line")
     elif (f, name) not in unmarked_set:
-        bad.append(f"scripts/laws-allow.txt: {f} {name} has a Verifies line now: remove the line")
+        bad.append(f"tools/laws-allow.txt: {f} {name} has a Verifies line now: remove the line")
 for law in sorted(allow_dups):
     if len(laws.get(law, [])) < 2:
-        bad.append(f"scripts/laws-allow.txt: [{law}] isn't declared twice any more: remove the line")
+        bad.append(f"tools/laws-allow.txt: [{law}] isn't declared twice any more: remove the line")
 
 if "--list" in sys.argv:
     for law in sorted(laws):

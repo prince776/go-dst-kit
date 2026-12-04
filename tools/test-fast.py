@@ -4,12 +4,12 @@
 every package of the same module that depends on one (its tests
 included).
 
-  scripts/test-fast.py              changes since the merge base with origin/main, and uncommitted ones
-  scripts/test-fast.py --base REF   since REF instead
-  scripts/test-fast.py --race       the same packages under -race (before pushing)
-  scripts/test-fast.py --full       without -short: the slow tests' full forms
-  scripts/test-fast.py --list       print the packages, run nothing
-  scripts/test-fast.py -- ARGS      pass ARGS to go test (-short, -run X, ...)
+  tools/test-fast.py              changes since the merge base with origin/main, and uncommitted ones
+  tools/test-fast.py --base REF   since REF instead
+  tools/test-fast.py --race       the same packages under -race (before pushing)
+  tools/test-fast.py --full       without -short: the slow tests' full forms
+  tools/test-fast.py --list       print the packages, run nothing
+  tools/test-fast.py -- ARGS      pass ARGS to go test (-short, -run X, ...)
 
 A change to a module's go.mod or to a file outside any package tests the
 whole module. A change to dst/ also tests dstlint's substitution table

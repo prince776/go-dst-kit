@@ -5,12 +5,12 @@
 #
 # Record it (asciinema 2.x):
 #
-#   asciinema rec --cols 110 --rows 32 -c scripts/demo.sh demo.cast
+#   asciinema rec --cols 110 --rows 32 -c tools/demo.sh demo.cast
 #
 # Check it without recording or pauses (every step's output is checked
 # against what the narration says; a mismatch stops the script):
 #
-#   DEMO_FAST=1 scripts/demo.sh
+#   DEMO_FAST=1 tools/demo.sh
 #
 # By default the demo module uses this checkout of the kit (a replace
 # directive), so it runs before a release. DEMO_VERSION=v0.3.0 fetches

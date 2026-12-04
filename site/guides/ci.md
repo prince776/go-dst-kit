@@ -27,7 +27,7 @@ measurements as written. Still, name each test with its own seed count:
 seeds cost from milliseconds to seconds, so one N leaves a cheap test
 short or a dear one far past its budget. Size each count to a few
 minutes; the kit's own nightly is
-[`scripts/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/scripts/nightly.sh).
+[`tools/nightly.sh`](https://github.com/prince776/go-dst-kit/blob/main/tools/nightly.sh).
 
 ## Keeping what failed: the corpus
 

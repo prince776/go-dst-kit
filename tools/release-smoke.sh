@@ -7,9 +7,9 @@
 # store (taken from site/snippets/quickstart/notes). Needs Go 1.26 or later
 # (dstlint's floor). Not run in CI: it needs the tags.
 #
-#   scripts/release-smoke.sh v0.3.0
+#   tools/release-smoke.sh v0.3.0
 set -euo pipefail
-v=${1:?usage: scripts/release-smoke.sh VERSION}
+v=${1:?usage: tools/release-smoke.sh VERSION}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 kit=github.com/prince776/go-dst-kit
 export GOWORK=off GOFLAGS=-mod=mod

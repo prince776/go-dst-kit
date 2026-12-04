@@ -61,7 +61,7 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 ### The crash oracle
 
-`oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
+`tools/oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
 
 The run of 2026-12-04, Linux 7.0.0-1020-azure, 8 to 56 crash points per configuration and way of running the workload:
 
