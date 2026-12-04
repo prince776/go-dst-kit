@@ -118,14 +118,14 @@ are mechanical; sed them in a fork.
 | `devicetest.FSChecks`, `NetChecks`, `NetLifecycleChecks` | unexported: `devicetest.FS`, `Net`, `RealFS`, `RealNet`, `NetLifecycle` run them |
 | `Options.Explore` (an int), `ExploreBy` (a comma-separated string), `ExploreFresh`, `ExploreStrike`, `ExploreBudget`, `ExploreRootBudget`, `ExploreBatch` | `Options.Explore`, an `ExploreOptions`: `Runs`, `By` (a `[]string`), `Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`; the tuning is marked experimental. A `Sweep` given `Explore.Runs` or `-dst.explore` says in the log that it doesn't explore |
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
+| `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
 `cmd/dst`, markers and dstlint's comments and rules. Its fidelity table
 no longer calls `dstgrpc` API-equivalent: `dsthttp` is, for handlers and
 clients; `dstgrpc` is behavioural for the documented cases. The site's
-page is now generated from `docs/compatibility.md` and checked against
-it.
+page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
 

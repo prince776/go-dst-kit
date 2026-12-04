@@ -43,7 +43,7 @@ type corpusEntry struct {
 	Trace       string   `json:"trace,omitempty"` // an unnumbered entry's Fingerprint
 	Checkpoints []string `json:"checkpoints,omitempty"`
 	// Go and Kit are the Go release and go-dst-kit version that saved it:
-	// replay is exact only on the same ones (docs/compatibility.md), so a
+	// replay is exact only on the same ones (site/reference/compatibility.md), so a
 	// drift after an upgrade says which changed.
 	Go  string `json:"go,omitempty"`
 	Kit string `json:"kit,omitempty"`

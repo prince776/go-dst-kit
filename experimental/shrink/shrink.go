@@ -29,8 +29,8 @@
 //
 // Compared with DEMi: Run is DEMi's first phase (delta debugging over
 // external events) over the injector's fault events, with forks and fault
-// classes as further external choices; docs/research.md ("Shrinking a
-// failing run") compares it with delta debugging, DEMi, Hypothesis and
+// classes as further external choices; site/related-work.md ("Shrinking
+// a failing run") compares it with delta debugging, DEMi, Hypothesis and
 // Antithesis.
 //
 // Verified:

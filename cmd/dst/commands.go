@@ -233,7 +233,7 @@ func replayCmd(args []string, out io.Writer) error {
 	}
 	m := b.Manifest
 	for _, w := range mismatches(m) {
-		fmt.Fprintln(out, "warning: "+w+": replay is exact only on the same ones (docs/compatibility.md)")
+		fmt.Fprintln(out, "warning: "+w+": replay is exact only on the same ones (site/reference/compatibility.md)")
 	}
 	argv, err := splitCommand(m.Replay)
 	if err != nil {
