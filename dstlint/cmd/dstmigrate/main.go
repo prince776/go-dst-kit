@@ -167,9 +167,10 @@
 //   - [atomic-retype] A variable or field sync/atomic's integer functions
 //     use becomes dst's typed atomic, and those calls its methods, only
 //     when it is the package's own, unexported, declared without a value
-//     and apart from variables that stay, and every use of it is an
-//     atomic call's operand; otherwise it stays, reported with the
-//     reason. sync/atomic's types become dst's of the same name unless
+//     or with a constant zero (n := int32(0) becomes var n dst.Int32),
+//     apart from variables that stay, and every use of it is an atomic
+//     call's operand; otherwise it stays, its declaration and every
+//     call on it alike, reported with the reason. sync/atomic's types become dst's of the same name unless
 //     the package hands one to another package's function.
 //   - [fallback-after-nil-check] -world-field's read of the World from
 //     a config passed by pointer (w := dst.Or(opts.World)) never

@@ -997,9 +997,13 @@ func Loose() {
 // report.golden: a variable or field every use of which is an atomic
 // call becomes dst's typed atomic and its calls its methods; one read
 // plainly, sharing a declaration with one that stays, exported, or given
-// a value stays and is reported; sync/atomic's types become dst's.
+// a value stays and is reported; a local given a constant zero (n :=
+// int32(0), var n int64 = 0) becomes a var of dst's type, and one given
+// another value, or declared by a := of several names, stays with its
+// calls; sync/atomic's types become dst's.
 // Fails if: the output or the report differs from its golden, or the
-// output doesn't vet.
+// output doesn't vet (a := whose calls became methods while it stayed an
+// int32 doesn't: finished.Add undefined).
 func TestMigrateTable(t *testing.T) {
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")

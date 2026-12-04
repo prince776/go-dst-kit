@@ -127,3 +127,19 @@ func (t *T) Use(ctx context.Context, sink func(*atomic.Int64)) {
 }
 
 type unsafePointerHolder struct{}
+
+// Locals: a := or var given a constant zero becomes dst's atomic, its
+// declaration a var; one given another value, or declared with another
+// name, stays, and so do its calls.
+func locals() {
+	finished := int32(0)
+	var zero int64 = 0
+	count := int64(5)
+	x, y := uint32(0), 1
+	atomic.AddInt32(&finished, 1)
+	_ = atomic.LoadInt32(&finished)
+	atomic.AddInt64(&zero, 1)
+	atomic.AddInt64(&count, 1)
+	atomic.AddUint32(&x, 1)
+	_ = y
+}
