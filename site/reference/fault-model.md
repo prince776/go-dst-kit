@@ -178,7 +178,7 @@ restarts a downtime after the grace period, and counts as down for
 
 Termination reaches shutdown paths that kills and power loss never run: a
 consumer that commits its batch on SIGTERM before processing it
-(`examples/consumer`) passes 300 seeds of `host.crash` and is caught by
+(`examples/systems/consumer`) passes 300 seeds of `host.crash` and is caught by
 `process.terminate`.
 
 **Restart** reruns the main process's start function on what the disk

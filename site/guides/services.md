@@ -4,12 +4,12 @@ A service you don't run (a bank's API, a cloud table, a managed queue)
 is a [fake](/guides/fakes) in a test, called through `dst.Call`. Give
 the fake a **service host** and each call also crosses the simulated
 network, so cuts, slow links and outages reach it as they would the real
-one. Examples: `examples/payments` (a payer and a bank) and
-`examples/hsm` (a signer storing to Azure Table).
+one. Examples: `examples/systems/payments` (a payer and a bank) and
+`examples/systems/hsm` (a signer storing to Azure Table).
 
 ## The call
 
-<<< @/../examples/payments/payments.go#call
+<<< @/../examples/systems/payments/payments.go#call
 
 The name is `service.operation`. `op` is the fake's method in a test,
 the real client's in production. `dst.Errors` is what the caller sees on
@@ -18,7 +18,7 @@ client can't tell apart.
 
 ## The service host
 
-<<< @/../examples/payments/payments_test.go#service
+<<< @/../examples/systems/payments/payments_test.go#service
 
 Calls named `name.*` reach the host `h.Service(name, start)` makes. Each
 one:
@@ -60,7 +60,7 @@ the test checks a history that didn't happen. `dstlint` reports a
 `Call`, or in a call not chosen to stop, `Step` returns nil and draws
 nothing; in the real World it is nil, always.
 
-`examples/payments` plants `NewKeyOnUnavailable`: a payer that takes
+`examples/systems/payments` plants `NewKeyOnUnavailable`: a payer that takes
 "unavailable" to mean nothing happened and retries under a new
 idempotency key. Only a transfer stopped after paying (or a reply lost
 before an outage) shows that it pays twice.

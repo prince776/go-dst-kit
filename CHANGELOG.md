@@ -80,7 +80,7 @@ Goroutines still blocked when a run ends stay parked for good, and keep
 what they reference. Once a run's `Result` is complete, the runner now
 empties the run in place, so they keep shells: the scheduler's state,
 every device that implements the new `device.Releaser` (`Release()`;
-simdisk, simnet and `examples/blobfs` do), and every function the new
+simdisk, simnet and `examples/systems/blobfs` do), and every function the new
 `Harness.OnRelease(fn)` registered, for a test's fakes. A device or
 fake of your own that holds much data should implement or register one
 ([devices-released], [on-release-called]).
@@ -134,6 +134,7 @@ are mechanical; sed them in a fork.
 | package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
+| `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -257,7 +258,7 @@ page, `site/reference/compatibility.md`, is the one copy.
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
   with `t.Logf` as `NAME: skipped, why`; any other error fails them as
-  before. `examples/hubnet` is such a network: a network of a test's
+  before. `examples/systems/hubnet` is such a network: a network of a test's
   own, in place of simnet, built on the public packages alone.
 - **Simulated connections have TCP keep-alive**, on by default with
   Go's settings (15s idle, a probe every 15s, 9 probes). A connection

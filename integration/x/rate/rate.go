@@ -3,7 +3,7 @@
 // TokensAt) at the World's time, so the arithmetic is the library's, not
 // a copy. Only the wait differs: in a simulated World, Wait sleeps on a
 // World timer instead of a real one, which would stall the simulation
-// (the stall watcher's example: examples/escapes).
+// (the stall watcher's example: examples/mistakes/escapes).
 //
 //	lim := rate.NewLimiter(w, rate.Every(time.Second), 5) // instead of rate.NewLimiter(...)
 //

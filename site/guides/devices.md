@@ -68,7 +68,7 @@ ends, below). Without one, it never gets that fault.
 
 ### A worked example: an object store as a filesystem
 
-`examples/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
+`examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
 
 - Names are durable at once: each create or rename is a store request.
 - Data is durable at `Sync`, which uploads the whole file. Before that, a
@@ -76,21 +76,21 @@ ends, below). Without one, it never gets that fault.
 - A failed upload stays dirty, so the next `Sync` retries.
 
 
-<<< @/../examples/blobfs/blobfs.go#lifecycle
+<<< @/../examples/systems/blobfs/blobfs.go#lifecycle
 
-<<< @/../examples/blobfs/blobfs.go#faults
+<<< @/../examples/systems/blobfs/blobfs.go#faults
 
 The upload asks for them (`IgnoreFaults` and `SwallowUploadError` are
 planted bugs):
 
-<<< @/../examples/blobfs/blobfs.go#inject
+<<< @/../examples/systems/blobfs/blobfs.go#inject
 
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](/guides/custom-faults)); otherwise none happen.
 
 ### A worked example: a network of your own
 
-`examples/hubnet` replaces simnet: every host on one switch, connections
+`examples/systems/hubnet` replaces simnet: every host on one switch, connections
 that are byte streams and nothing else. It imports only `dst`, `device`,
 `sim` and `fault`. Its rules are its own:
 
@@ -101,14 +101,14 @@ that are byte streams and nothing else. It imports only `dst`, `device`,
 A network is what the runner tells it: hosts attach, lose power and are
 cut off, processes die, the run ends.
 
-<<< @/../examples/hubnet/hubnet.go#lifecycle
+<<< @/../examples/systems/hubnet/hubnet.go#lifecycle
 
 Its fault is declared as the built-in ones are, and asked about where it
 would happen:
 
-<<< @/../examples/hubnet/hubnet.go#faults
+<<< @/../examples/systems/hubnet/hubnet.go#faults
 
-<<< @/../examples/hubnet/hubnet.go#inject
+<<< @/../examples/systems/hubnet/hubnet.go#inject
 
 The runner drives `link.cut` itself, through `Block` and `Heal`. The
 other built-in link faults (`link.reset`, `link.slow`, `link.lossy` and
@@ -120,12 +120,12 @@ Its connections are no `*net.TCPConn`. Code under test reaches their
 extra methods through the `dst` helpers, which find a method by name on
 any connection:
 
-<<< @/../examples/hubnet/hubnet.go#helpers
+<<< @/../examples/systems/hubnet/hubnet.go#helpers
 
 A test puts it in place of simnet with `Options.Network`, and enables
 its fault with `Options.Faults.With(hubnet.Faults...)`:
 
-<<< @/../examples/hubnet/hubnet_test.go#mount
+<<< @/../examples/systems/hubnet/hubnet_test.go#mount
 
 ## The rules a device must keep
 

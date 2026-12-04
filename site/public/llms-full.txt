@@ -104,7 +104,7 @@ what a simulation finds.
 
 In ten minutes you'll test a tiny store and watch the simulation find
 three bugs in twenty lines that look correct. The finished code is in
-[`examples/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/quickstart).
+[`examples/tutorial/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/quickstart).
 
 ```sh
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
@@ -2086,7 +2086,7 @@ Four levels, by the code's shape:
 |---|---|---|---|
 | **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A harness: one host, a workload | go-diskqueue |
 | **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of them, several hosts, checks for the protocol's guarantees | rosedb, hashicorp/raft |
-| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails | `examples/payments`, `examples/hsm` |
+| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails | `examples/systems/payments`, `examples/systems/hsm` |
 | **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs | cockroachdb/pebble, hashicorp/memberlist |
 
 The hardest dependency sets the level: a small service using a UDP
@@ -2284,7 +2284,7 @@ wait, or you're auditing a migration. Code that waits outside the World
 **escapes** into real time, which no seed controls, so its failing seed
 may not replay.
 
-`examples/escapes` is a database client with three escapes from real
+`examples/mistakes/escapes` is a database client with three escapes from real
 libraries, each beside its fix.
 
 ## Hard failures
@@ -2294,7 +2294,7 @@ These fail the run, with the stack:
 - **A goroutine started outside the World waits on a simulated
   context,** like `database/sql`'s and `pgx`'s cancel watchers:
 
-  <<< @/../examples/escapes/escapes.go#watcher
+  <<< @/../examples/mistakes/escapes/escapes.go#watcher
 
   Its `Done` (or `Err`, `Deadline`) call would wake at a real moment.
   Use `dst.AfterDone(ctx, conn.Close)`.
@@ -2416,7 +2416,7 @@ target these escapes:
   `Reserve`, `Reservation.Delay`), pointing to `integration/x/rate` or the
   forms taking `w.Now()`.
 
-On `examples/escapes` it reports all three plants.
+On `examples/mistakes/escapes` it reports all three plants.
 
 ---
 
@@ -2428,8 +2428,8 @@ A service you don't run (a bank's API, a cloud table, a managed queue)
 is a [fake](guides/fakes.md) in a test, called through `dst.Call`. Give
 the fake a **service host** and each call also crosses the simulated
 network, so cuts, slow links and outages reach it as they would the real
-one. Examples: `examples/payments` (a payer and a bank) and
-`examples/hsm` (a signer storing to Azure Table).
+one. Examples: `examples/systems/payments` (a payer and a bank) and
+`examples/systems/hsm` (a signer storing to Azure Table).
 
 ## The call
 
@@ -2499,7 +2499,7 @@ the test checks a history that didn't happen. `dstlint` reports a
 `Call`, or in a call not chosen to stop, `Step` returns nil and draws
 nothing; in the real World it is nil, always.
 
-`examples/payments` plants `NewKeyOnUnavailable`: a payer that takes
+`examples/systems/payments` plants `NewKeyOnUnavailable`: a payer that takes
 "unavailable" to mean nothing happened and retries under a new
 idempotency key. Only a transfer stopped after paying (or a reply lost
 before an outage) shows that it pays twice.
@@ -2615,7 +2615,7 @@ ends, below). Without one, it never gets that fault.
 
 ### A worked example: an object store as a filesystem
 
-`examples/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
+`examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
 
 - Names are durable at once: each create or rename is a store request.
 - Data is durable at `Sync`, which uploads the whole file. Before that, a
@@ -2708,7 +2708,7 @@ A test enables them with `Options.Faults.With(blobfs.Faults...)`
 
 ### A worked example: a network of your own
 
-`examples/hubnet` replaces simnet: every host on one switch, connections
+`examples/systems/hubnet` replaces simnet: every host on one switch, connections
 that are byte streams and nothing else. It imports only `dst`, `device`,
 `sim` and `fault`. Its rules are its own:
 
@@ -3953,7 +3953,7 @@ disk and network (an HSM, a second disk, a GPU, a sensor). That's a
 **named device**: the simulation gets a fake, production the real
 client, and the program finds it by name.
 
-The example is `examples/hsm`, a signing service with an HSM fake of
+The example is `examples/systems/hsm`, a signing service with an HSM fake of
 about 40 lines (`fake_test.go`).
 
 ## Declaring one
@@ -4087,7 +4087,7 @@ Faults target a device by name or type: see
 # Your own faults
 
 The built-in faults (package `faults`) cover hosts, processes, links,
-disks, clocks and services. Declare your own the same way. `examples/hsm`'s `hsm.fail` makes an HSM busy for a while, in
+disks, clocks and services. Declare your own the same way. `examples/systems/hsm`'s `hsm.fail` makes an HSM busy for a while, in
 12 lines (`fault_test.go`):
 
 ```go
@@ -6112,7 +6112,7 @@ restarts a downtime after the grace period, and counts as down for
 
 Termination reaches shutdown paths that kills and power loss never run: a
 consumer that commits its batch on SIGTERM before processing it
-(`examples/consumer`) passes 300 seeds of `host.crash` and is caught by
+(`examples/systems/consumer`) passes 300 seeds of `host.crash` and is caught by
 `process.terminate`.
 
 **Restart** reruns the main process's start function on what the disk
@@ -7254,7 +7254,7 @@ Goroutines still blocked when a run ends stay parked for good, and keep
 what they reference. Once a run's `Result` is complete, the runner now
 empties the run in place, so they keep shells: the scheduler's state,
 every device that implements the new `device.Releaser` (`Release()`;
-simdisk, simnet and `examples/blobfs` do), and every function the new
+simdisk, simnet and `examples/systems/blobfs` do), and every function the new
 `Harness.OnRelease(fn)` registered, for a test's fakes. A device or
 fake of your own that holds much data should implement or register one
 ([devices-released], [on-release-called]).
@@ -7308,6 +7308,7 @@ are mechanical; sed them in a fork.
 | package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
+| `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -7431,7 +7432,7 @@ page, `site/reference/compatibility.md`, is the one copy.
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
   with `t.Logf` as `NAME: skipped, why`; any other error fails them as
-  before. `examples/hubnet` is such a network: a network of a test's
+  before. `examples/systems/hubnet` is such a network: a network of a test's
   own, in place of simnet, built on the public packages alone.
 - **Simulated connections have TCP keep-alive**, on by default with
   Go's settings (15s idle, a probe every 15s, 9 probes). A connection
@@ -13118,8 +13119,8 @@ takes ours and adds to it:
     })
 
 devicetest holds a component to the os and net packages' semantics;
-examples/blobfs is a disk of a test's own, end to end, and examples/hubnet a
-network.
+examples/systems/blobfs is a disk of a test's own, end to end, and
+examples/systems/hubnet a network.
 
 Verified:
   - [public-face] Package device, simdisk and simnet import nothing of

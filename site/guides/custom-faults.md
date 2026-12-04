@@ -1,10 +1,10 @@
 # Your own faults
 
 The built-in faults (package `faults`) cover hosts, processes, links,
-disks, clocks and services. Declare your own the same way. `examples/hsm`'s `hsm.fail` makes an HSM busy for a while, in
+disks, clocks and services. Declare your own the same way. `examples/systems/hsm`'s `hsm.fail` makes an HSM busy for a while, in
 12 lines (`fault_test.go`):
 
-<<< @/../examples/hsm/fault_test.go#fail
+<<< @/../examples/systems/hsm/fault_test.go#fail
 
 Add it to the Mix:
 

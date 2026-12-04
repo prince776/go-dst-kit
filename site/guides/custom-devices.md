@@ -5,7 +5,7 @@ disk and network (an HSM, a second disk, a GPU, a sensor). That's a
 **named device**: the simulation gets a fake, production the real
 client, and the program finds it by name.
 
-The example is `examples/hsm`, a signing service with an HSM fake of
+The example is `examples/systems/hsm`, a signing service with an HSM fake of
 about 40 lines (`fake_test.go`).
 
 ## Declaring one
@@ -49,7 +49,7 @@ The fake's constructor gets a `sim.Env`:
 
 The HSM fake keys sessions by `env.Caller()`:
 
-<<< @/../examples/hsm/fake_test.go#open
+<<< @/../examples/systems/hsm/fake_test.go#open
 
 ## The lifecycle
 
@@ -67,7 +67,7 @@ Each runs once per event, within the step: no blocking, only state
 changes and waking waiters. The HSM, like a real one, drops a dead
 process's sessions, and all of them at a power loss:
 
-<<< @/../examples/hsm/fake_test.go#lifecycle
+<<< @/../examples/systems/hsm/fake_test.go#lifecycle
 
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
@@ -84,7 +84,7 @@ it wraps: faults and helpers use `dst.As[T]`, which looks through it.
 The example's wal disk logger has only `OpenFile` and `Unwrap`, and
 `LockFile` and `disk.stall` still work:
 
-<<< @/../examples/hsm/hsm_test.go#logged
+<<< @/../examples/systems/hsm/hsm_test.go#logged
 
 As with `errors.As`, the **outermost** implementation wins: a wrapper
 with its own `Crash` or `Stall` gets the call and must pass it inward.
