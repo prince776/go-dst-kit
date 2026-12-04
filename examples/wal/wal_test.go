@@ -118,11 +118,17 @@ func TestPlantedBugs(t *testing.T) {
 		"NoFsync":            {NoFsync: true},
 		"NoDirSync":          {NoDirSync: true},
 		"NoTruncateTornTail": {NoTruncateTornTail: true},
-		"ChecksumDataOnly":   {ChecksumDataOnly: true}, // found only with holes (out-of-order write-back)
+		"ChecksumDataOnly":   {ChecksumDataOnly: true}, // found only where the size outlives the data (disk.data-writeback)
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := opts
 			o.DeterminismChecks = -1
+			if bugs.ChecksumDataOnly {
+				// Zeros inside the file's size: what a file system that
+				// doesn't write data before the size leaves (ext4
+				// data=writeback), not one of the default disk faults.
+				o.Faults = o.Faults.Enable("disk.data-writeback")
+			}
 			rep := dsttest.Sweep(t, o, harness(bugs))
 			if len(rep.Failed) == 0 {
 				t.Fatalf("%d seeds never caught %s", rep.Runs, name)

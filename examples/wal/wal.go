@@ -65,7 +65,8 @@ type Bugs struct {
 	NoRepairAfterError bool
 	// ChecksumDataOnly checksums the data alone, not the length: zeros
 	// past the data written back (a crash that kept the file's size but
-	// not its last pages) read as valid empty records.
+	// not its last pages, as a file system mounted data=writeback may:
+	// the disk.data-writeback fault) read as valid empty records.
 	ChecksumDataOnly bool
 }
 
