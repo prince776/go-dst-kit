@@ -88,6 +88,45 @@ planted bugs):
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](/guides/custom-faults)); otherwise none happen.
 
+### A worked example: a network of your own
+
+`examples/hubnet` replaces simnet: every host on one switch, connections
+that are byte streams and nothing else. It imports only `dst`, `device`,
+`sim` and `fault`. Its rules are its own:
+
+- A `Write` never blocks, and arrives whole after the run's one latency.
+- There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
+- A port can flap, resetting a connection at both ends (its own fault).
+
+A network is what the runner tells it: hosts attach, lose power and are
+cut off, processes die, the run ends.
+
+<<< @/../examples/hubnet/hubnet.go#lifecycle
+
+Its fault is declared as the built-in ones are, and asked about where it
+would happen:
+
+<<< @/../examples/hubnet/hubnet.go#faults
+
+<<< @/../examples/hubnet/hubnet.go#inject
+
+The runner drives `link.cut` itself, through `Block` and `Heal`. The
+other built-in link faults (`link.reset`, `link.slow`, `link.lossy` and
+the rest) are questions simnet asks. Your network honours one by asking
+the same question (`env.Happens(faults.LinkReset())`), and a fault it
+never asks about never happens on it, though the test enabled it.
+
+Its connections are no `*net.TCPConn`. Code under test reaches their
+extra methods through the `dst` helpers, which find a method by name on
+any connection:
+
+<<< @/../examples/hubnet/hubnet.go#helpers
+
+A test puts it in place of simnet with `Options.Network`, and enables
+its fault with `Options.Faults.With(hubnet.Faults...)`:
+
+<<< @/../examples/hubnet/hubnet_test.go#mount
+
 ## The rules a device must keep
 
 A device runs inside the simulation:
@@ -122,5 +161,15 @@ A misbehaving filesystem makes every simulation on it lie.
 
 <<< @/snippets/devices/devices_test.go#contract
 
-`devicetest.Net` does the same for a network; `RealFS` and `RealNet`
-check production implementations against `os` and `net` semantics.
+`devicetest.Net` does the same for a network, and `NetLifecycle` holds
+it to what the runner tells it (partitions, power losses, kills);
+`RealFS` and `RealNet` check production implementations against `os` and
+`net` semantics.
+
+A network may leave datagrams out. It says so by returning an error
+that is `errors.ErrUnsupported` from `ListenPacket` and `Dial("udp")`.
+The suite then skips each `udp/` check and logs `NAME: skipped, why`
+with `t.Logf`; any other error fails them. Streams aren't optional. In
+the test of a network that does have datagrams, assert that nothing was
+skipped. hubnet's test asserts the opposite: exactly the six datagram
+checks.

@@ -17,5 +17,5 @@ every planted bug is caught, for the right reason.
 
 Also here: [`quickstart`](quickstart) and [`tutorial`](tutorial), the
 code behind the site's quickstart and tutorial, and more systems:
-[`payments`](payments), [`hsm`](hsm), [`blobfs`](blobfs),
+[`payments`](payments), [`hsm`](hsm), [`blobfs`](blobfs), [`hubnet`](hubnet),
 [`sidecar`](sidecar), [`consumer`](consumer) and [`escapes`](escapes).

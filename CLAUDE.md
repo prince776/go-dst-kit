@@ -29,7 +29,7 @@ waits or is nondeterministic. User docs: the site (`site/`), `README.md`,
 | `dsthttp/` | net/http over the World |
 | `dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
 | `dstlint/` | analyzer for `//dst:simulated` packages (own module: x/tools) |
-| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, consumer, sidecar, hsm (a full custom device, fault and service), payments, quickstart, blobfs (a third-party device) |
+| `examples/` | own module: wal, dedupe, lease, heartbeat, objstore, gcounter, twophase, workerpool, consumer, sidecar, hsm (a full custom device, fault and service), payments, quickstart, blobfs (a third-party disk), hubnet (a third-party network) |
 
 The library module (`go.mod`, Go 1.25) has **no dependencies**; keep it
 that way. Public APIs must not expose `internal/` types.

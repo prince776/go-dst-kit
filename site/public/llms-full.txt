@@ -2711,6 +2711,203 @@ planted bugs):
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](guides/custom-faults.md)); otherwise none happen.
 
+### A worked example: a network of your own
+
+`examples/hubnet` replaces simnet: every host on one switch, connections
+that are byte streams and nothing else. It imports only `dst`, `device`,
+`sim` and `fault`. Its rules are its own:
+
+- A `Write` never blocks, and arrives whole after the run's one latency.
+- There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
+- A port can flap, resetting a connection at both ends (its own fault).
+
+A network is what the runner tells it: hosts attach, lose power and are
+cut off, processes die, the run ends.
+
+```go
+// New returns a hub with no host attached. The latency of the run is
+// drawn here, from a configuration stream of the hub's own.
+func New(env sim.Env, bugs Bugs) *Network {
+	return &Network{env: env, bugs: bugs, hosts: map[string]*host{}, blocked: map[[2]string]bool{}, deaths: map[string]int{},
+		healed: newCond(), ignoring: env.Rand("ignore-faults"),
+		latency: 100*time.Microsecond + time.Duration(env.ConfigRand("latency").Int64N(int64(2*time.Millisecond)))}
+}
+
+// Attach is device.Network's: the host's dst.Net.
+func (n *Network) Attach(h sim.Host) dst.Net {
+	x := &host{n: n, h: h, name: h.Name(), listeners: map[int]*listener{}, nextPort: 30000}
+	n.hosts[x.name] = x
+	return x
+}
+
+// HostDown is device.Network's: the host lost power. Its sockets say
+// nothing more (each end remembers the boot it was made in, so nothing
+// here needs to find them), its listeners are gone, and what a partition
+// held of its writes is dropped.
+func (n *Network) HostDown(name string) {
+	h := n.hosts[name]
+	for _, c := range n.conns {
+		if c.h == h && n.cut(name, c.peer.h.name) {
+			c.peer.flight = nil
+		}
+	}
+	h.listeners = map[int]*listener{}
+	n.forget()
+}
+
+// ProcessGone is device.Network's: a process died and its host didn't.
+// Its sockets close as a kernel closes them.
+func (n *Network) ProcessGone(p string) {
+	for _, c := range n.conns {
+		if c.owner == p && c.live() && !c.closed {
+			c.close()
+		}
+	}
+	n.deaths[p]++                                            // from here its sockets are a dead process's
+	for _, name := range slices.Sorted(maps.Keys(n.hosts)) { // in a fixed order: closing wakes waiters
+		h := n.hosts[name]
+		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+			if l := h.listeners[port]; l.owner == p {
+				l.close()
+			}
+		}
+	}
+	n.forget()
+}
+
+// Block and Heal are device.Network's: a partition, one way at a time.
+func (n *Network) Block(from, to string) { n.blocked[[2]string{from, to}] = true }
+
+func (n *Network) Heal() {
+	n.blocked = map[[2]string]bool{}
+	for _, c := range n.conns {
+		c.pump()
+	}
+	n.healed.Broadcast()
+}
+
+// StopFaults is device.Network's: the fault phase is over. PortFlap is a
+// per-call fault, which the runner stops itself (Happens says no).
+func (n *Network) StopFaults() {}
+
+// Release is device.Releaser's: the run is over. Everything a goroutine
+// the run left parked could still reach through a connection or a
+// listener is emptied, and the hub's tables dropped.
+func (n *Network) Release() {
+	for _, c := range n.conns {
+		c.in, c.flight, c.peer, c.h = nil, nil, nil, nil
+	}
+	for _, h := range n.hosts {
+		for _, l := range h.listeners {
+			l.queue = nil
+		}
+		h.listeners = nil
+	}
+	n.hosts, n.conns, n.blocked, n.deaths = nil, nil, nil, nil
+}
+```
+Its fault is declared as the built-in ones are, and asked about where it
+would happen:
+
+```go
+// PortFlap resets a connection under a Write, at both ends: 0.1% to 1%
+// of the Writes of a run that has it on. Declared as package faults
+// declares the built-in ones; a test enables it with
+// Options.Faults.With(hubnet.Faults...).
+var PortFlap = fault.PerCall("hubnet.port-flap", fault.Chance(0.001, 0.01))
+
+// Faults are hubnet's faults, for a test's Mix.
+var Faults = []fault.Fault{PortFlap}
+```
+```go
+func (c *conn) Write(p []byte) (int, error) {
+	n := c.n
+	n.env.World().Gosched()
+	switch {
+	case c.closed:
+		return 0, c.opErr("write", net.ErrClosed)
+	case c.err != nil:
+		return 0, c.opErr("write", c.err)
+	case c.wshut:
+		return 0, c.opErr("write", syscall.EPIPE)
+	case !c.wdl.IsZero() && c.h.h.World().Until(c.wdl) <= 0:
+		return 0, c.opErr("write", os.ErrDeadlineExceeded)
+	}
+	// Happens is false unless the test enabled PortFlap, this seed has it
+	// on and the fault phase is running: the device never decides that.
+	if n.env.Happens(PortFlap) || n.bugs.IgnoreFaults && n.ignoring.IntN(200) == 0 {
+		n.Flaps++
+		n.env.Mark(MarkFlap)
+		n.env.Logf("hubnet: port flap resets %s -> %s", c.local, c.remote)
+		c.reset()
+		c.peer.reset()
+		return 0, c.opErr("write", c.err)
+	}
+	if len(p) > 0 {
+		c.send(segment{data: slices.Clone(p)})
+	}
+	return len(p), nil
+}
+```
+The runner drives `link.cut` itself, through `Block` and `Heal`. The
+other built-in link faults (`link.reset`, `link.slow`, `link.lossy` and
+the rest) are questions simnet asks. Your network honours one by asking
+the same question (`env.Happens(faults.LinkReset())`), and a fault it
+never asks about never happens on it, though the test enabled it.
+
+Its connections are no `*net.TCPConn`. Code under test reaches their
+extra methods through the `dst` helpers, which find a method by name on
+any connection:
+
+```go
+// The dst helpers find these by name, as they find *net.TCPConn's:
+// dst.CloseWrite(c), dst.CloseRead(c), dst.SetNoDelay(c, true). A method
+// the connection doesn't have (SetLinger, the keep-alive setters) makes
+// its helper return errors.ErrUnsupported.
+
+// CloseWrite ends this end's writing: the peer reads what was written,
+// then EOF, and can still write.
+func (c *conn) CloseWrite() error {
+	if c.closed {
+		return c.opErr("close", net.ErrClosed)
+	}
+	if !c.wshut && c.err == nil {
+		c.send(segment{fin: true})
+	}
+	c.wshut = true
+	return nil
+}
+
+// CloseRead ends this end's reading: Reads say EOF, and what arrives is
+// dropped.
+func (c *conn) CloseRead() error {
+	if c.closed {
+		return c.opErr("close", net.ErrClosed)
+	}
+	c.rshut, c.in = true, nil
+	c.cond.Broadcast()
+	return nil
+}
+
+// SetNoDelay is accepted and changes nothing: the hub has no Nagle delay.
+func (c *conn) SetNoDelay(bool) error {
+	if c.closed {
+		return c.opErr("set", net.ErrClosed)
+	}
+	return nil
+}
+```
+A test puts it in place of simnet with `Options.Network`, and enables
+its fault with `Options.Faults.With(hubnet.Faults...)`:
+
+```go
+var flaps = dsttest.Options{
+	Seeds:      100,
+	Faults:     fault.Enable("link.cut").With(hubnet.Faults...),
+	Network:    hub(hubnet.Bugs{}), // func(env sim.Env) device.Network
+	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
+}
+```
 ## The rules a device must keep
 
 A device runs inside the simulation:
@@ -2748,8 +2945,18 @@ func TestMyDisk(t *testing.T) {
 	devicetest.FS(t, func(env sim.Env) device.Disk { return withQuota(dsttest.DefaultDisk(env), 10<<30) })
 }
 ```
-`devicetest.Net` does the same for a network; `RealFS` and `RealNet`
-check production implementations against `os` and `net` semantics.
+`devicetest.Net` does the same for a network, and `NetLifecycle` holds
+it to what the runner tells it (partitions, power losses, kills);
+`RealFS` and `RealNet` check production implementations against `os` and
+`net` semantics.
+
+A network may leave datagrams out. It says so by returning an error
+that is `errors.ErrUnsupported` from `ListenPacket` and `Dial("udp")`.
+The suite then skips each `udp/` check and logs `NAME: skipped, why`
+with `t.Logf`; any other error fails them. Streams aren't optional. In
+the test of a network that does have datagrams, assert that nothing was
+skipped. hubnet's test asserts the opposite: exactly the six datagram
+checks.
 
 ---
 
@@ -7225,6 +7432,12 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A network without datagrams can pass `devicetest.Net`.** A network
+  whose `ListenPacket` (and `Dial("udp")`) returns an error that is
+  `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
+  with `t.Logf` as `NAME: skipped, why`; any other error fails them as
+  before. `examples/hubnet` is such a network: a network of a test's
+  own, in place of simnet, built on the public packages alone.
 - **Simulated connections have TCP keep-alive**, on by default with
   Go's settings (15s idle, a probe every 15s, 9 probes). A connection
   whose peer's host lost power, or is cut off, now fails with
@@ -12910,7 +13123,8 @@ takes ours and adds to it:
     })
 
 devicetest holds a component to the os and net packages' semantics;
-examples/blobfs is a disk of a test's own, end to end.
+examples/blobfs is a disk of a test's own, end to end, and examples/hubnet a
+network.
 
 Verified:
   - [public-face] Package device, simdisk and simnet import nothing of
@@ -13094,7 +13308,19 @@ filesystem; a network on which the World's host listens and dials itself as
 "localhost". It fails by panicking with a Failure, in the goroutine that runs
 it, so it works the same in both Worlds.
 
+A network may have no datagrams. It says so by returning an error for which
+errors.Is(err, errors.ErrUnsupported) holds from ListenPacket (and from
+Dial("udp", ...)), as a socket without an optional method makes its dst helper
+say ErrUnsupported. Net and RealNet then skip each datagram check ("udp/...")
+and log one line for it with t.Logf, "NAME: skipped, why", so a test of a
+network that does have datagrams can assert that nothing was skipped. Any other
+error fails the check. Streams are not optional.
+
 Verified:
+  - [no-datagrams-skips] A network whose ListenPacket says errors.ErrUnsupported
+    fails no datagram check and has each logged as skipped, once; one whose
+    ListenPacket fails otherwise fails them all; the built-in network and the
+    OS's skip none.
   - [suite-catches] A filesystem that breaks os semantics fails FS and RealFS,
     naming the check it breaks, and one that keeps them passes; likewise a
     network that breaks net semantics fails Net and RealNet.
