@@ -59,7 +59,11 @@
 // excuses only the rules named. A reason that starts with any word and a
 // colon reads as rules (an unknown one is reported): write
 // //dst:ok: Note: ... to excuse every rule with such a reason. The -disable flag
-// (-disable=now-sub,unset-world) turns rules off for the whole run.
+// (-disable=now-sub,unset-world) turns rules off for the whole run, and
+// the -only flag (-only=escape,real-clock) runs just the rules named, to
+// adopt one rule at a time. With both, -only chooses the rules and
+// -disable takes away from them: a rule named by both is off. A broken
+// //dst:ok (no reason, an unknown rule) is reported whatever the flags.
 //
 // Run it with `go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...`
 // or as a go vet tool.
@@ -108,6 +112,10 @@
 //   - [names-rules] Every report ends with its rule's name in brackets,
 //     and -disable=rule[,rule] turns exactly those rules off (an unknown
 //     name is an error).
+//   - [only-rules] -only=rule[,rule] reports exactly those rules; with
+//     -disable too, those rules less the disabled ones; an unknown or
+//     empty name is an error that lists the rules; a broken //dst:ok is
+//     still reported.
 //   - [flags-context-watcher] In an opted-in package, a go statement whose
 //     function captures a context.Context or a receive-only struct{}
 //     channel (a Done channel), or is passed a context, is reported with
@@ -285,30 +293,64 @@ var Analyzer = &analysis.Analyzer{
 // disable is the -disable flag: rules not to report.
 var disable string
 
+// only is the -only flag: the rules to report, the others off.
+var only string
+
 // showScope is the -scope flag: say, for each package, whether it is
 // simulated code and why.
 var showScope bool
 
 func init() {
 	Analyzer.Flags.StringVar(&disable, "disable", "", "comma-separated rules not to report: "+strings.Join(rules, ", "))
+	Analyzer.Flags.StringVar(&only, "only", "", "comma-separated rules to report, and no other (with -disable: these less the disabled): "+strings.Join(rules, ", "))
 	Analyzer.Flags.BoolVar(&showScope, "scope", false, "print, for each package, whether it is simulated code (checked) and why")
 }
 
 const dstPath = "github.com/prince776/go-dst-kit/dst"
 
+// rulesOff is the rules the flags turn off: with -only, every rule it
+// doesn't name; and every rule -disable names.
+func rulesOff(only, disable string) (map[string]bool, error) {
+	named := func(flag, v string) (map[string]bool, error) {
+		out := map[string]bool{}
+		for _, r := range strings.Split(v, ",") {
+			r = strings.TrimSpace(r)
+			if !slices.Contains(rules, r) {
+				return nil, fmt.Errorf("dstlint: -%s: unknown rule %q (rules: %s)", flag, r, strings.Join(rules, ", "))
+			}
+			out[r] = true
+		}
+		return out, nil
+	}
+	off := map[string]bool{}
+	if only != "" {
+		on, err := named("only", only)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rules {
+			off[r] = !on[r]
+		}
+	}
+	if disable != "" {
+		d, err := named("disable", disable)
+		if err != nil {
+			return nil, err
+		}
+		for r := range d {
+			off[r] = true
+		}
+	}
+	return off, nil
+}
+
 // reporter reports under one rule.
 type reporter func(pos token.Pos, format string, args ...any)
 
 func run(pass *analysis.Pass) (any, error) {
-	off := map[string]bool{}
-	if disable != "" {
-		for _, r := range strings.Split(disable, ",") {
-			r = strings.TrimSpace(r)
-			if !slices.Contains(rules, r) {
-				return nil, fmt.Errorf("dstlint: -disable: unknown rule %q (rules: %s)", r, strings.Join(rules, ", "))
-			}
-			off[r] = true
-		}
+	off, err := rulesOff(only, disable)
+	if err != nil {
+		return nil, err
 	}
 	simulated := optedIn(pass)
 	var setters map[types.Object]bool

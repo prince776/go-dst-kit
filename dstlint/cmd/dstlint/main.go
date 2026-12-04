@@ -32,7 +32,7 @@ func main() {
 const dstPath = "github.com/prince776/go-dst-kit/dst"
 
 // valueFlags are the flags that take a value as the next argument.
-var valueFlags = map[string]bool{"c": true, "disable": true, "tags": true, "cpuprofile": true, "memprofile": true, "trace": true, "debug": true}
+var valueFlags = map[string]bool{"c": true, "disable": true, "only": true, "tags": true, "cpuprofile": true, "memprofile": true, "trace": true, "debug": true}
 
 // args finds the package patterns, -tags and -test in the command line
 // the checker will parse.

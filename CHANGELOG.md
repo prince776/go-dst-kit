@@ -177,6 +177,10 @@ page, `site/reference/compatibility.md`, is the one copy.
   more or less, or with other options) fails the sweep, saying which
   run differed. Reports past 64 MiB in all aren't handed over: there
   the earlier call returns an empty report.
+- **`dstlint -only rule[,rule]`** reports just the rules named, to adopt
+  the linter one rule at a time. With `-disable` too, `-only` chooses
+  and `-disable` takes away. An unknown name is an error listing the
+  rules.
 - **dstlint's run-order rule reports only a run inside a range over a
   map.** Runs and stops decided by an earlier report are fine now; a
   `//dst:ok run-order` excuse on one is no longer needed.
