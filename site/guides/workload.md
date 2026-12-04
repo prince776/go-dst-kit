@@ -130,9 +130,8 @@ feature: a bug needing two gets a quarter of the seeds.
 Each of these passed a real sweep with bugs in:
 
 - **Crashes with nothing slow.** Instant fakes let crashes land only
-  between requests. Pair `host.power-loss` with `points.latency`: one
-  service passed 1,000 crash-only seeds and failed most once calls were
-  slow.
+  between requests. Pair `host.power-loss` with `points.latency`, so
+  crashes also land while a request is in flight.
 - **A workload that skips writers.** A fix to two of three writers
   passes.
 - **Coverage nobody checked.** `h.Sometimes` what must happen (a payment

@@ -21,7 +21,7 @@ complete code block compiles.
 | `adopt-dst` | the whole adoption, end to end: sizing, migration, first test, plants, CI; sends each step to its skill |
 | `migrate-package` | one package onto a World: dstmigrate, what it can't do, dstlint and its rules, what neither sees, production unchanged |
 | `write-sim-test` | a test: hosts, a workload like real clients, checks that state guarantees, faults a family at a time, seed counts |
-| `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of ours: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
+| `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of a built-in one: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
 | `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`, service hosts) |
 | `write-plant` | a planted bug that proves a check catches it, and only it; a candidate fix; validating a fix wide |
 | `review-sim-test` | whether a green sweep means anything: coverage, plants, vacuous passes, worker-process traps, budgets |

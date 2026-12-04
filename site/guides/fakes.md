@@ -119,8 +119,8 @@ documented failure modes:
 
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
-points latency (`Options.Points` with `Slow`). One service passed 1,000
-crash seeds, then failed most once its calls were slow.
+points latency (`Options.Points` with `Slow`): a service can pass a
+thousand crash seeds with instant calls and fail most once they're slow.
 :::
 
 ## When a run ends
