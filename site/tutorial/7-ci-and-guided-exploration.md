@@ -75,9 +75,8 @@ $ go test -run TestStore -v -dst.explore=300
 A fork that **struck** injected a fault right after forking. Still, a
 plain 300-seed sweep reached the same 249, in fewer steps: these bugs
 show up within a few seeds, and sweeps find those faster. Guidance
-pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
-rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
-([the measurements](/guides/guided-exploration#when-it-pays)). Sweep
+pays on bugs rarer than about one in 1,000 seeds
+([when it pays](/guides/guided-exploration#when-it-pays)). Sweep
 first; explore once the sweep goes quiet. See [Finding rare
 bugs](/guides/guided-exploration).
 

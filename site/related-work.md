@@ -148,7 +148,7 @@ wall hours.
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
-| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `dsttest.Shrink` |
+| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `shrink.Run` (`dsttest/shrink`) |
 
 ## Shrinking a failing run
 
@@ -162,11 +162,11 @@ Checked 2026-11-29.
 | Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns each with fresh fault patterns, and plots the bug's probability over time: the jumps are the deciding moments. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
 | TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
 
-`dsttest.Shrink` is DEMi's first phase over the nemesis's fault events:
-it switches classes off, drops forks, ddmins the fault events (each
-keeps its turn and draws, so the later schedule stays put), and cuts the
-fault phase. On raft, rosedb and memberlist it finds the few events a
-failure needs but rarely shortens the run.
+`dsttest/shrink` is DEMi's first phase over the fault injector's
+events: it switches classes off, drops forks, ddmins the fault events
+(each keeps its turn and draws, so the later schedule stays put), and
+cuts the fault phase. On real systems it finds the few events a failure
+needs but rarely shortens the run.
 
 What it lacks:
 - **DEMi's "stay close to the original" replay.** After a drop the
@@ -180,5 +180,5 @@ What it lacks:
   a recorded sequence, so Hypothesis-style reduction and dropping
   operations don't apply yet.
 - **Localization.** Antithesis's analysis needs only forks along a
-  failing path, with a failure rate at each. `Explore` has both; raft's
-  and rosedb's write-ups measured the point of no return by hand.
+  failing path, with a failure rate at each. `Explore` has both, but
+  finding the point of no return is still done by hand.

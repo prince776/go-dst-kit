@@ -48,7 +48,7 @@ caught within 50 schedules.
 file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
-the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+the OS's own, not the kit's ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
 writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
 `fs/rename`'s directory cases (onto an empty directory, onto itself, a

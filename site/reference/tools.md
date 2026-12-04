@@ -83,7 +83,7 @@ Other flags and rewrites:
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
   owner to hold a World. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
-  (pebble's `failoverManager.init` calling `newStopper`). Names match in
+  (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
 - `-world-field 'Config.World'` threads a library's options: each
   function given a `*Config` (or `Config`) that needs a World starts

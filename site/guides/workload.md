@@ -114,8 +114,8 @@ out.
 
 `h.Feature(name)` is on in half the seeds. Use it to drop an action, a
 pace or a client type; the rest then run more often. Some bugs show only
-without a behaviour that crowds them out: on go-diskqueue, lagging
-consumers hide one bug and expose another.
+without a behaviour that crowds them out: in a queue, consumers that
+lag can hide one bug and expose another.
 
 `Options.Features` pins features: `{"*": true}` pins them all on,
 `{"*": false, "x": true}` all off but x. A failing seed's report lists

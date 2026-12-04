@@ -19,30 +19,18 @@ works](/internals/explorer)).
 
 | A bug a plain sweep finds... | Guided exploration |
 |---|---|
-| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a fresh-seed bug arrives later. On memberlist's five common planted bugs: 1,197 runs to first finds, against plain's 906. |
-| once in 1,000 seeds or less | **wins.** 1.8× to 17× faster on rosedb's rarest planted bugs, and found raft bugs no 1,000-seed sweep reached. |
-| never | **sometimes finds it.** Raft's bugs 6.21 and 6.22, and memberlist's revival of a node already detected as lost, were found only by guided runs. |
+| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a bug any fresh seed can hit arrives later. |
+| once in 1,000 seeds or less | **wins**, often several times faster. |
+| never, in the sweeps you can afford | **sometimes finds it**, by forking again from a rare state a fork reached. |
 
 Run the sweep first; once it goes quiet, explore with the same setup.
-
-### What it can't reach
-
-Guidance makes rare states common, not rare *steps*:
-
-- **A state the workload caps.** A pebble bug needs 8,192 records
-  waiting in one log file, but the workload's largest memtable fills
-  first. Change the workload.
-- **A trigger one event wide.** The same bug needs *exactly* 8,192
-  entries and a sync before the next write. Progress can climb to the
-  edge, but nothing steers the last step.
-- **A marker drowned out.** A pebble near-miss marker was reached in 38
-  runs and never forked from: about 100 markers and thousands of
-  interleaving pairs shared its class. Make markers few and meaningful.
+The measurements behind this table are in the [case
+studies](/case-studies/#measurements).
 
 ## What it steers by
 
-A fork starts from a **feature** few runs reach. The best features come
-from you.
+A fork starts from a **feature**, something few runs reached. The best
+features come from you.
 
 **Markers** (`h.Sometimes`). The runner marks each injected fault
 ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
@@ -52,32 +40,53 @@ few percent of runs; one firing every run steers nothing.
 
 **Your system's log messages, as markers.** Wrap the logger so each
 template at Info and above becomes a `Sometimes`, with numbers and names
-made generic. "failed to restore snapshot" anchored two of raft's finds.
+made generic. An error path such as "failed to restore snapshot" is a
+good place to fork from.
 
 **Abstract states** (`h.State(func() uint64)`): a hash of a coarse view,
-such as roles, configurations and counts capped at a few. Too coarse
-saturates: rosedb's first state had 100 values, every run reached them
-all, and it steered nothing. A few hundred found its rarest bugs.
+such as roles, configurations and counts capped at a few. Aim for a few
+hundred distinct states: if every run reaches every state, none is rare
+and the states steer nothing.
 
 **Progress quantities** (`h.Progress(name, func() int64)`): a high-water
 mark of dangerous ground, such as the largest commit lag or segments
-written since the last merge. A fork starts at a new high. These
-anchored most finds on raft and rosedb.
+written since the last merge. A fork starts at each new high, so a
+lineage of forks can climb it.
 
 ::: tip A quantity has to be able to climb
-memberlist capped "concurrent sync handlers" at 128, so every run hit
-the cap and guidance did no better than plain. "Most refusals at one
-node" keeps climbing, and gave 33% more refusals per run than plain.
+A quantity with a cap every run reaches ("concurrent handlers", capped
+at 128) is a marker that always fires. Pick one with no ceiling in
+practice ("most refusals at one node").
 :::
 
-## Strikes
+## Strikes: a fault right after the fork
 
-Half of all forks **strike**: right after forking, the runner injects
-one fault of a class the seed has on (a crash, a partition, a pause, a
-lost server). Each hard bug measured was doomed by a well-timed fault,
-such as a crash that lost compaction's truncates. Most guided finds on
-raft and rosedb were strike forks; raft's 6.21 and memberlist's
-guided-only find were not.
+A **strike** is a fork that injects one fault right after it starts:
+within 10ms of simulated time, it fires one of the scheduled faults the
+seed already has on (a crash, a partition, a pause). Half of all forks
+strike (`Strike`, 0.5); a fork taken after the fault phase doesn't.
+
+Many hard bugs need a fault at one exact moment, such as a crash just
+after a compaction wrote its truncates. A plain run lands a fault there
+by luck. A strike puts one there on purpose, right at the rare state
+the fork resumed from. The other half of forks inject nothing, for bugs
+that need a rare state and no fault.
+
+In a report, `a fork struck` counts the runs that struck.
+
+## What it can't reach
+
+Guidance makes rare states common, not rare *steps*:
+
+- **A state the workload caps.** If a bug needs 8,192 records waiting
+  in one log file and the workload's buffer flushes at 4,096, no fork
+  gets there. Change the workload.
+- **A trigger one event wide.** A bug that needs *exactly* 8,192
+  entries and a sync before the next write: progress can climb to the
+  edge, but nothing steers the last step.
+- **A marker drowned out.** Forks are shared out among features, so one
+  marker among hundreds is rarely forked from. Make markers few and
+  meaningful.
 
 ## Measuring whether it worked
 
@@ -87,14 +96,13 @@ guided-only find were not.
 - **Replay every find without its bug.** It must pass with the plant
   off; otherwise it's a different failure.
 - **Run a guided control** (every bug fixed or off) after any harness
-  change. It finds harness mistakes sweeps miss: memberlist's found two
-  checks promising more than the system, and one real mechanism.
+  change. Forks reach states sweeps don't, so a control finds checks
+  that promise more than the system does.
 
 ## The knobs
 
-Each default was kept after measuring alternatives on several systems:
-
-They are `Options.Explore`, an `ExploreOptions`. `Runs` and `By` are
+They are `Options.Explore`, an `ExploreOptions`. Each default was kept
+after measuring alternatives on several systems. `Runs` and `By` are
 stable; the rest is the strategy's tuning, experimental: it may change
 in any release.
 
@@ -103,7 +111,7 @@ in any release.
 | `Runs` | `Seeds` | how many guided runs |
 | `By` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
 | `Fresh` | 0.5 | share of runs that are fresh seeds |
-| `Strike` | 0.5 | share of forks that inject a fault |
+| `Strike` | 0.5 | share of forks that strike; negative for none |
 | `RootBudget` | 8 | barren forks of one root seed before it's dropped |
 | `Budget` | max(8, Runs/10) | forks from one feature |
 | `Batch` | 32 | runs per generation |

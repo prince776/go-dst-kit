@@ -1568,9 +1568,9 @@ dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^Te
 `-dst.breakat=N` stops at the start of step N (a `runtime.Breakpoint`).
 The run is deterministic, so breakpoints and prints don't change it.
 
-Before calling it a bug, rule out the harness: a check that promises too
-much, or a workload no client would run. [When a seed
-fails](guides/debugging.md) has the checklist.
+A failure can also be the test's own: a check that promises too much,
+or a workload no client would run. [When a seed
+fails](guides/debugging.md#_5-the-system-or-the-harness) has the checklist.
 
 ## What's missing
 
@@ -1668,9 +1668,8 @@ $ go test -run TestStore -v -dst.explore=300
 A fork that **struck** injected a fault right after forking. Still, a
 plain 300-seed sweep reached the same 249, in fewer steps: these bugs
 show up within a few seeds, and sweeps find those faster. Guidance
-pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
-rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
-([the measurements](guides/guided-exploration.md#when-it-pays)). Sweep
+pays on bugs rarer than about one in 1,000 seeds
+([when it pays](guides/guided-exploration.md#when-it-pays)). Sweep
 first; explore once the sweep goes quiet. See [Finding rare
 bugs](guides/guided-exploration.md).
 
@@ -1957,14 +1956,9 @@ Yes. Everything that waits or is nondeterministic (goroutines, channels,
 keep their shape.
 
 `dstmigrate` does the substitutions; you give it the World's place in
-each type, and do what it lists. On upstream
-[go-diskqueue](https://github.com/nsqio/go-diskqueue) (726 lines) it
-made 57 changes to the queue and 166 to its tests, leaving the
-constructor's World (one struct literal; we added a `NewWorld`
-constructor by hand) and two `sync/atomic` counters in the tests that
-`dstlint` then flagged. The upstream tests gave the same result before
-and after. The harness, its workload and its checks are yours to write.
-[Migrating your code](guides/migrating.md)
+each type, and fix what it lists: each place it found no World. Your existing tests should pass unchanged on the real
+World afterwards. The test harness, its workload and its checks are
+yours to write. [Migrating your code](guides/migrating.md)
 
 ## How is this different from…
 
@@ -2038,13 +2032,11 @@ against 247ns. The exceptions: a `Timer` allocates once more, and
 
 ## How long does adoption take?
 
-We didn't record hours. What we have is the shape: a self-contained
-package (go-diskqueue) is a `dstmigrate` run and a small harness; a
-library with its own I/O interfaces (raft, rosedb) needs fakes and
-several hosts; one with its own I/O layer (pebble, memberlist) needs
-adapters and determinism work. yamux took one `dstmigrate` command and
-two hand edits. [How hard will it be?](guides/migrating.md#how-hard-will-it-be),
-[case studies](case-studies/index.md)
+It depends on the code's shape more than its size: a self-contained
+package is a `dstmigrate` run and a small test harness; a library with
+its own I/O interfaces needs fakes and several hosts; one with its own
+I/O layer needs adapters and determinism work.
+[How hard will it be?](guides/migrating.md#how-hard-will-it-be)
 
 ## Is the simulated disk and network trustworthy?
 
@@ -3184,8 +3176,8 @@ out.
 
 `h.Feature(name)` is on in half the seeds. Use it to drop an action, a
 pace or a client type; the rest then run more often. Some bugs show only
-without a behaviour that crowds them out: on go-diskqueue, lagging
-consumers hide one bug and expose another.
+without a behaviour that crowds them out: in a queue, consumers that
+lag can hide one bug and expose another.
 
 `Options.Features` pins features: `{"*": true}` pins them all on,
 `{"*": false, "x": true}` all off but x. A failing seed's report lists
@@ -3231,8 +3223,8 @@ Next: [Checks that mean something](guides/checks.md).
 # Checks that mean something
 
 A simulation finds bugs only through its checks. A weak check misses
-bugs; a strong one invents them. In one round of the raft adoption, two
-of three new failures were checks promising more than raft does.
+bugs; one that promises more than the system does reports bugs that
+aren't there.
 
 ## The four kinds
 
@@ -3274,14 +3266,12 @@ apply every check.
 
 ## Promise only what the system promises
 
-This is the hard part. In hashicorp/raft, "every leader holds every
-committed entry" failed on a candidate that won while paused and lacked
-entries committed in a *later* term. Leader Completeness covers only
-earlier terms. Elsewhere the harness itself lost a server for good and
-then promoted it; raft was right to stall.
-
-When a check fails, suspect the check and the harness first. Take the
-exact guarantee from the system's docs and the protocol's paper.
+This is the hard part. Take the exact guarantee from the system's docs
+and the protocol's paper, not from memory. Raft's Leader Completeness,
+for example, says a leader holds every entry committed in *earlier*
+terms; "every leader holds every committed entry" is stronger. It fails
+on a correct implementation when an old term's leader, paused while a
+later term commits entries, doesn't have them.
 
 ## Check only what's observable
 
@@ -3638,7 +3628,8 @@ branch:
 		n.setLast(i)
 	}
 ```
-A raft fix hit this: its condition read state through a lock.
+A condition that reads state through a lock is the common way to get
+this wrong.
 :::
 
 A test that shows the fix sweeps with the bug on, asserts the sweep
@@ -3652,16 +3643,16 @@ assertion between them holds.
 ## Validating a fix: hunt wide
 
 A fix that makes its seed pass has fixed *that* history. Hunt a
-thousand seeds or more, every known fix on. On raft, a correct fix made
-a long-removed server campaign forever in about one seed in a thousand;
-a 300-seed hunt missed it.
+thousand seeds or more, every known fix on: a fix that is right for its
+bug can break something else once in a thousand seeds, which a few
+hundred seeds miss.
 
 ## Run a control
 
 After any harness or library change, sweep with every known bug fixed
 or off. It should find nothing. Classify anything it finds before
-fixing: in the case studies, these were over-strong checks, impossible
-harness situations, and real mechanisms nobody had seen.
+fixing: a check that promises too much, a situation the test set up
+that can't happen, or a real bug nobody had seen.
 
 ## Measuring the sweep itself: dstbench
 
@@ -3681,10 +3672,10 @@ Next: [When a seed fails](guides/debugging.md).
 
 # When a seed fails
 
-A failing seed fails the same way every run, on any machine with the
-same CPU architecture. Read the report, ask `dst explain`, replay with
-the event log, then rule out the harness ([chapter
-6](tutorial/6-a-failing-seed.md) does this on one failure).
+A failing seed fails the same way every time you rerun it
+([when that holds across machines](reference/compatibility.md#determinism-and-replay)).
+Read the report, ask `dst explain`, then replay with the event log
+([chapter 6](tutorial/6-a-failing-seed.md) does this on one failure).
 
 ## 1. Read the report
 
@@ -3751,17 +3742,19 @@ waits on. For the rest, ask each host:
 		t.Log(g) // "raft.(*Raft).runLeader.func3: select", "replicate: dial n0:7000", ...
 	}
 ```
-On raft, a lagging follower's leader had re-dialed it 27,593 times in
-one run, sending the same snapshot forever.
+A goroutine waiting on the same thing in every sample (a dial, a lock,
+a reply) is where the liveness bug is.
 
 ## 5. The system, or the harness?
 
+A failure is a bug in the system or in the test harness. Before fixing
+the system, check the harness:
+
 - **Does the check promise more than the system?** ([Promise only what
   the system promises](guides/checks.md#promise-only-what-the-system-promises).)
-- **Did the harness cause it?** A workload doing what no real client
-  would, or an operator racing the fault injector.
-- **Is the fault outside the contract?** Silent disk corruption is fair
-  only to a system that checksums its data.
+- **Does the workload do what no real client would?**
+- **Is the fault outside the system's contract?** Silent disk corruption
+  is fair only to a system that checksums its data.
 
 Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
@@ -3794,8 +3787,8 @@ Line 24 is the `w.GoNamed` in the map loop. Causes, most common first:
 3. **A goroutine the World didn't start**, where `dst.Current()` is the
    real World.
 4. **State shared between seeds**, such as a `sync.Pool`.
-5. **Memory reuse**: reading a released buffer. On pebble, two runs with
-   the same schedule and draws read different data.
+5. **Memory reuse**: reading a released buffer, whose contents depend
+   on what the process did before, not on the seed.
 6. **Something made per process**: keys generated at init, or crypto
    drawing a key-dependent number of random bytes.
 
@@ -3835,30 +3828,18 @@ works](internals/explorer.md)).
 
 | A bug a plain sweep finds... | Guided exploration |
 |---|---|
-| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a fresh-seed bug arrives later. On memberlist's five common planted bugs: 1,197 runs to first finds, against plain's 906. |
-| once in 1,000 seeds or less | **wins.** 1.8× to 17× faster on rosedb's rarest planted bugs, and found raft bugs no 1,000-seed sweep reached. |
-| never | **sometimes finds it.** Raft's bugs 6.21 and 6.22, and memberlist's revival of a node already detected as lost, were found only by guided runs. |
+| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a bug any fresh seed can hit arrives later. |
+| once in 1,000 seeds or less | **wins**, often several times faster. |
+| never, in the sweeps you can afford | **sometimes finds it**, by forking again from a rare state a fork reached. |
 
 Run the sweep first; once it goes quiet, explore with the same setup.
-
-### What it can't reach
-
-Guidance makes rare states common, not rare *steps*:
-
-- **A state the workload caps.** A pebble bug needs 8,192 records
-  waiting in one log file, but the workload's largest memtable fills
-  first. Change the workload.
-- **A trigger one event wide.** The same bug needs *exactly* 8,192
-  entries and a sync before the next write. Progress can climb to the
-  edge, but nothing steers the last step.
-- **A marker drowned out.** A pebble near-miss marker was reached in 38
-  runs and never forked from: about 100 markers and thousands of
-  interleaving pairs shared its class. Make markers few and meaningful.
+The measurements behind this table are in the [case
+studies](case-studies/index.md#measurements).
 
 ## What it steers by
 
-A fork starts from a **feature** few runs reach. The best features come
-from you.
+A fork starts from a **feature**, something few runs reached. The best
+features come from you.
 
 **Markers** (`h.Sometimes`). The runner marks each injected fault
 ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
@@ -3868,32 +3849,53 @@ few percent of runs; one firing every run steers nothing.
 
 **Your system's log messages, as markers.** Wrap the logger so each
 template at Info and above becomes a `Sometimes`, with numbers and names
-made generic. "failed to restore snapshot" anchored two of raft's finds.
+made generic. An error path such as "failed to restore snapshot" is a
+good place to fork from.
 
 **Abstract states** (`h.State(func() uint64)`): a hash of a coarse view,
-such as roles, configurations and counts capped at a few. Too coarse
-saturates: rosedb's first state had 100 values, every run reached them
-all, and it steered nothing. A few hundred found its rarest bugs.
+such as roles, configurations and counts capped at a few. Aim for a few
+hundred distinct states: if every run reaches every state, none is rare
+and the states steer nothing.
 
 **Progress quantities** (`h.Progress(name, func() int64)`): a high-water
 mark of dangerous ground, such as the largest commit lag or segments
-written since the last merge. A fork starts at a new high. These
-anchored most finds on raft and rosedb.
+written since the last merge. A fork starts at each new high, so a
+lineage of forks can climb it.
 
 ::: tip A quantity has to be able to climb
-memberlist capped "concurrent sync handlers" at 128, so every run hit
-the cap and guidance did no better than plain. "Most refusals at one
-node" keeps climbing, and gave 33% more refusals per run than plain.
+A quantity with a cap every run reaches ("concurrent handlers", capped
+at 128) is a marker that always fires. Pick one with no ceiling in
+practice ("most refusals at one node").
 :::
 
-## Strikes
+## Strikes: a fault right after the fork
 
-Half of all forks **strike**: right after forking, the runner injects
-one fault of a class the seed has on (a crash, a partition, a pause, a
-lost server). Each hard bug measured was doomed by a well-timed fault,
-such as a crash that lost compaction's truncates. Most guided finds on
-raft and rosedb were strike forks; raft's 6.21 and memberlist's
-guided-only find were not.
+A **strike** is a fork that injects one fault right after it starts:
+within 10ms of simulated time, it fires one of the scheduled faults the
+seed already has on (a crash, a partition, a pause). Half of all forks
+strike (`Strike`, 0.5); a fork taken after the fault phase doesn't.
+
+Many hard bugs need a fault at one exact moment, such as a crash just
+after a compaction wrote its truncates. A plain run lands a fault there
+by luck. A strike puts one there on purpose, right at the rare state
+the fork resumed from. The other half of forks inject nothing, for bugs
+that need a rare state and no fault.
+
+In a report, `a fork struck` counts the runs that struck.
+
+## What it can't reach
+
+Guidance makes rare states common, not rare *steps*:
+
+- **A state the workload caps.** If a bug needs 8,192 records waiting
+  in one log file and the workload's buffer flushes at 4,096, no fork
+  gets there. Change the workload.
+- **A trigger one event wide.** A bug that needs *exactly* 8,192
+  entries and a sync before the next write: progress can climb to the
+  edge, but nothing steers the last step.
+- **A marker drowned out.** Forks are shared out among features, so one
+  marker among hundreds is rarely forked from. Make markers few and
+  meaningful.
 
 ## Measuring whether it worked
 
@@ -3903,14 +3905,13 @@ guided-only find were not.
 - **Replay every find without its bug.** It must pass with the plant
   off; otherwise it's a different failure.
 - **Run a guided control** (every bug fixed or off) after any harness
-  change. It finds harness mistakes sweeps miss: memberlist's found two
-  checks promising more than the system, and one real mechanism.
+  change. Forks reach states sweeps don't, so a control finds checks
+  that promise more than the system does.
 
 ## The knobs
 
-Each default was kept after measuring alternatives on several systems:
-
-They are `Options.Explore`, an `ExploreOptions`. `Runs` and `By` are
+They are `Options.Explore`, an `ExploreOptions`. Each default was kept
+after measuring alternatives on several systems. `Runs` and `By` are
 stable; the rest is the strategy's tuning, experimental: it may change
 in any release.
 
@@ -3919,7 +3920,7 @@ in any release.
 | `Runs` | `Seeds` | how many guided runs |
 | `By` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
 | `Fresh` | 0.5 | share of runs that are fresh seeds |
-| `Strike` | 0.5 | share of forks that inject a fault |
+| `Strike` | 0.5 | share of forks that strike; negative for none |
 | `RootBudget` | 8 | barren forks of one root seed before it's dropped |
 | `Budget` | max(8, Runs/10) | forks from one feature |
 | `Batch` | 32 | runs per generation |
@@ -4274,7 +4275,7 @@ reports.
    │  FS: os, or yours    │          │  hosts and processes             │
    │  Net: net, or yours  │          │                                  │
    └──────────────────────┘          │  devices (package device):       │
-        production                   │   simdisk  ─┐ ours, built only   │
+        production                   │   simdisk  ─┐ built in, only     │
                                      │   simnet   ─┘ on the public API; │
                                      │   or yours  : wrap or replace    │
                                      └───────────────┬──────────────────┘
@@ -4435,8 +4436,9 @@ demoted, so a polling loop can't starve what it waits for.
 ## Virtual time
 
 The clock moves only when **no goroutine can run**, straight to the next
-timer, so sleeping is free. On one core, raft's busiest test runs about
-43× faster than real time and the quickstart's store over 2,000×
+timer, so sleeping is free. How much faster than real time a test runs
+depends on how much it waits: the quickstart's store runs over 2,000×
+faster on one core, a busy five-node consensus test tens of times
 ([Performance](reference/performance.md)).
 
 Each host's clock adds an offset and a rate drift to true time, drawn per
@@ -4616,8 +4618,8 @@ with disk faults, that state is reachable.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose
-it. That pair found pebble bugs where the next process trusted data the
-dead one never synced.
+it. That pair catches a process that trusts data a killed predecessor
+never synced: the data reads back fine until the power goes.
 
 ## How disks fail while running
 
@@ -4853,7 +4855,7 @@ caught within 50 schedules.
 file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
-the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+the OS's own, not the kit's ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
 writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
 `fs/rename`'s directory cases (onto an empty directory, onto itself, a
@@ -5343,10 +5345,10 @@ end another goroutine, so a halted goroutine stays parked, with its stack
 and everything it references, until its process exits.
 
 Unwinding instead (running the defers, as `runtime.Goexit` would) is
-wrong, not just unfaithful. On pebble, a killed goroutine's
-`defer pool.Put(buf)` put half-written buffers back into a process-wide
-pool, and later seeds in the same process picked them up: panics and
-nondeterminism in seeds that had done nothing wrong.
+wrong, not just unfaithful. A killed goroutine's `defer pool.Put(buf)`
+would put a half-written buffer back into a process-wide pool, and a
+later seed in the same process would pick it up: panics and
+nondeterminism in seeds that did nothing wrong.
 
 So a process that runs many seeds accumulates their halted goroutines.
 What they reference can still be emptied. Once a run's result is
@@ -5370,20 +5372,21 @@ connection. Retained heap per finished seed, in one process, from 40 to
 | Tutorial chapter 5 (replicated store) | 680 KB | 160 KB |
 | Tutorial chapter 7 | 700 KB | 165 KB |
 | Quickstart (disk) | 322 KB | 195 KB |
-| rosedb, `TestDSTCrashesFixed` (disk-heavy) | 28.6 MB | 1.8 MB |
-| hashicorp/raft, `TestDSTPhase3Sweep` (network-heavy) | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
+| A disk-heavy key-value store | 28.6 MB | 1.8 MB |
+| A network-heavy consensus library | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
 
 The release pays off where the kit holds the bulk, and does little where
-the program's parked goroutines pin their own buffers. In rosedb, 93% was
-the simulated disk's contents; what remains is rosedb's own WAL segment
-buffers, held by parked goroutines, and its test's model. In the
-tutorial it is mostly the test's own data and the `bufio` buffers on its
-connections. In raft it is raft's own: a 256 KB
-`bufio.Reader` per accepted connection, in the frame of a goroutine
-parked at the seed's end, and a 256 KB `bufio.Writer` per pooled
-connection; the kit's share was about 2%. Nothing can reach a buffer
-only a parked frame holds. The pool can be reached: a 10-line hook that
-empties the transport's pool took 3.3 MB a seed off:
+the program's parked goroutines pin their own buffers. In the key-value
+store, 93% was the simulated disk's contents; what remains is the
+store's own log buffers, held by parked goroutines, and its test's
+model. In the tutorial it is mostly the test's own data and the `bufio`
+buffers on its connections. In the consensus library it is the
+library's own: a 256 KB `bufio.Reader` per accepted connection, in the
+frame of a goroutine parked at the seed's end, and a 256 KB
+`bufio.Writer` per pooled connection; the kit's share was about 2%.
+Nothing can reach a buffer only a parked frame holds. The pool can be
+reached: a 10-line hook that empties the transport's pool took 3.3 MB a
+seed off:
 
 ```go
 	// Drop the pool's connections, and their buffers, when the run ends;
@@ -5462,10 +5465,10 @@ collector's stack scans and the stall watcher's goroutine profiles.
 
 As a rule of thumb, a worker runs about heap budget ÷ (retained per
 seed) seeds, or 4,000 ÷ (goroutines left parked per seed), whichever is
-fewer. raft retains 11.7 MB and leaves 98 goroutines parked per seed:
-`parked` binds at about 40 seeds (470 MB), and a 512 MiB heap share (16
-GB, 8 workers) at about 44. So a raft-like test replaces each worker
-about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
+fewer. The consensus library above retains 11.7 MB and leaves 98
+goroutines parked per seed: `parked` binds at about 40 seeds (470 MB),
+and a 512 MiB heap share (16 GB, 8 workers) at about 44. So a test like
+it replaces each worker about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
 160 KB per seed and leaves about 24 parked: `parked` binds at about 170
 seeds, near 30 MB.
 
@@ -5543,12 +5546,12 @@ tools/measure-workers.sh 2000 workers
 tools/measure-workers.sh 2000 inprocess
 ```
 
-## What we chose not to do
+## What the kit doesn't do, and why
 
 - **Kill goroutines.** Go can't. Halting at the next World operation is
   as close as it gets; the process is the unit that can be freed.
 - **Unwind killed goroutines.** Their defers would run code a real crash
-  never runs, and leak state into later seeds (the pebble pools above).
+  never runs, and leak state into later seeds (the pools above).
 - **Free what only a parked frame holds.** A halted goroutine's stack
   is live to the garbage collector, and so is everything its locals
   point at. Only unwinding the goroutine would drop them, and unwinding
@@ -5633,13 +5636,16 @@ same runs on any machine and parallelism.
 
 ## Strikes
 
-Half the forks (`Explore.Strike`, 0.5) **strike**: they inject one fault,
-of a class the seed has on, within 10ms of the fork point. The nemesis
-wakes when the fork applies, so the parent's prefix stays exact.
+A **strike** is a fork that injects one fault right after the fork
+point. Half the forks strike (`Explore.Strike`, 0.5): within 10ms of
+simulated time after the fork, the fault injector fires one scheduled
+fault of a class the seed has on. The injector is woken only when the
+fork applies, so the fork's prefix stays exactly its parent's run
+([fork-strike-prefix]). A fork after the fault phase doesn't strike.
 
-In the hard bugs studied, a run was usually doomed by a fault at one
-moment, such as a crash just after compaction wrote its truncates. The
-root's schedule lands there by luck; a strike, on purpose.
+Hard bugs are often doomed by a fault at one moment, such as a crash
+just after compaction wrote its truncates. The root's schedule lands
+there by luck; a strike, on purpose.
 
 ## Budgets: not digging forever
 
@@ -5655,22 +5661,20 @@ Budgets stop forks sinking into one promising root:
 
 A fork costs a full run: the prefix is re-executed, not restored. With
 half the runs forks, bugs fresh seeds find often arrive about twice as
-late, so on common bugs it ties or loses.
-
-It buys reach. On raft it found two bugs no sweep did; on rosedb, the
-rarest planted bugs 1.8× to 17× sooner. On memberlist it found a lost
-node's revival that two 1,000-seed sweeps never reached, by forking twice
-from a rare cluster state.
+late, so on common bugs it ties or loses. It buys reach: bugs that need
+a rare state, and then a fault or an interleaving in it.
 
 ## Choosing the defaults
 
-Each default beat measured alternatives:
+Each default beat the alternatives measured on several real systems and
+five small ones:
 
-- **Fresh share 0.75** (raft, rosedb) helped bugs fresh seeds find and
-  cost the ones only forks found.
-- **Strike share 0.9** lost on both raft and rosedb, starving forks that
-  need *no* fault.
-- **Root budgets of 12 and 16** lost to 8 across five toy systems.
+- **Fresh share 0.75** helped bugs fresh seeds find and cost the ones
+  only forks found.
+- **Strike share 0.9** starved forks that need *no* fault.
+- **Root budgets of 12 and 16** lost to 8.
+
+The measurements are in the [case studies](case-studies/index.md#measurements).
 
 ---
 
@@ -5706,7 +5710,7 @@ run still fails with the same normalized failure signature:
 
 ### Dropping an event without moving the rest
 
-The nemesis numbers every turn of every fault class in firing order. A
+The fault injector numbers every turn of every fault class in firing order. A
 dropped event **keeps its turn and makes the same random draws**; only
 its effect is skipped. Every other event keeps its time and number, and
 the run is identical up to the first drop. A golden test pins that a
@@ -5715,18 +5719,14 @@ path dropping nothing runs exactly as before.
 Switching a class *off* shifts everything after, since an enabled class
 takes scheduling steps even with nothing to hit. Hence step 2.
 
-## What it gives on real systems
+## What it gives
 
-| Run | Fault events | Steps |
-|---|---|---|
-| a toy needing one crash | 10 → 1 | 12,198 → 6,771 |
-| raft bug 6.23 | 3 → 2 | unchanged |
-| memberlist seed 292 | 249 → 113 | went *up* |
-| rosedb finds | all needed | unchanged |
-
-It reliably shows **which few faults a failure needs**. It rarely
-**shortens the run**: phases and final checks fix a run's length, and
-once a fault is gone the system responds differently.
+On a toy that needs one crash, it cuts 10 fault events to 1 and the run
+from 12,198 steps to 6,771. On real systems it reliably shows **which
+few faults a failure needs**, and rarely **shortens the run**: phases
+and final checks fix a run's length, and once a fault is gone the system
+responds differently. The measurements are in the [case
+studies](case-studies/index.md#measurements).
 
 ## What's missing
 
@@ -5763,7 +5763,7 @@ documents every identifier, with runnable examples.
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
-| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
+| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
@@ -5871,7 +5871,7 @@ callers pass none.
 
 **Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
 Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
-`DefaultNetwork` (ours, with the run's draws) are for wrapping.
+`DefaultNetwork` (the built-in devices, with the run's draws) are for wrapping.
 
 **Configuration:** [`Options`](reference/flags.md) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
@@ -5908,7 +5908,7 @@ seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
 ...) let faults and the report reach a device. `simdisk` and `simnet` are
-ours; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
+the built-in devices; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
 implementation.
 
 ## `check`: oracles
@@ -6868,7 +6868,7 @@ Other flags and rewrites:
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
   owner to hold a World. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
-  (pebble's `failoverManager.init` calling `newStopper`). Names match in
+  (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
 - `-world-field 'Config.World'` threads a library's options: each
   function given a `*Config` (or `Config`) that needs a World starts
@@ -7233,16 +7233,6 @@ slower than at `OLD` (p<0.05), or allocates more. Against
 `snapshot/pre-redesign-2026-11-30` (before the components and faults
 redesign), d701da2 **passes**, every op within noise.
 
-While being built, the gate caught:
-
-- **`Once.Do` no longer inlining** (0.53ns → 2.12ns) after a new nil
-  check. The check now runs only when the function would, like
-  `sync.Once`'s panic.
-- **An order effect.** After `signal.NotifyContext` runs, later ops
-  measure slower (`Select` 285ns → 360ns), so its benchmarks are in a
-  file Go runs last. Sim benchmarks run first did the same, hence one
-  process per tier.
-
 ## Simulation speed
 
 Per operation (`Sim` benchmarks, one simulated host):
@@ -7266,8 +7256,9 @@ The simulated disk and network beat the real ones (no system calls);
 goroutines and channels are slower (each operation is a traced
 scheduling decision).
 
-Whole tests, seeds 1-20 one at a time (`-dst.seeds=20 -dst.parallel=1`),
-CPU time (user+sys) from `/usr/bin/time`:
+Whole tests of three open-source systems adopted for the [case
+studies](case-studies/index.md), seeds 1-20 one at a time (`-dst.seeds=20
+-dst.parallel=1`), CPU time (user+sys) from `/usr/bin/time`:
 
 | Test | Steps | Simulated | CPU | Steps per CPU-second |
 |---|---|---|---|---|
@@ -7711,6 +7702,75 @@ library now: kills that keep the page cache, file locks, gray failure,
 clock drift, disks that stall, several disks per host, out-of-order
 directory changes, and the first-difference report for nondeterminism.
 
+## Measurements
+
+Evidence from these adoptions behind claims the guides make in general
+terms.
+
+### Guided exploration against plain sweeps
+
+| Bugs | Result |
+|---|---|
+| memberlist, five common planted bugs (found in 10 to 200 seeds) | guided needed 1,197 runs to first finds, plain sweeps 906 |
+| rosedb, the rarest planted bugs (under one in 1,000 seeds) | guided found them 1.8× to 17× sooner |
+| raft 6.21 and 6.22; memberlist's revival of a node already detected as lost | found only by guided runs; memberlist's took two forks from a rare cluster state, where two 1,000-seed sweeps never reached it |
+
+- **Strikes.** Most guided finds on raft and rosedb were strike forks;
+  raft's 6.21 and memberlist's guided-only find were not.
+- **Features that steered.** Progress quantities anchored most finds on
+  raft and rosedb; the log message "failed to restore snapshot", as a
+  marker, anchored two of raft's.
+- **Features that didn't.** rosedb's first abstract state had 100
+  values, every run reached them all, and it steered nothing; a few
+  hundred found its rarest bugs. memberlist's "concurrent sync handlers"
+  was capped at 128, every run hit the cap, and guidance did no better
+  than plain; "most refusals at one node" kept climbing and gave 33% more
+  refusals per run. A pebble near-miss marker was reached in 38 runs and
+  never forked from: about 100 markers and thousands of interleaving
+  pairs shared its class.
+- **What it couldn't reach.** A pebble bug needs 8,192 records waiting
+  in one log file, but the workload's largest memtable fills first; and
+  it needs exactly 8,192 entries and a sync before the next write.
+- **Controls.** memberlist's guided control (every bug off) found two
+  checks promising more than the system, and one real mechanism.
+- **Defaults.** A fresh share of 0.75 (raft, rosedb) helped bugs fresh
+  seeds find and cost the ones only forks found; a strike share of 0.9
+  lost on both, starving forks that need no fault; root budgets of 12
+  and 16 lost to 8 across five small systems.
+
+### Shrinking
+
+| Run | Fault events | Steps |
+|---|---|---|
+| a small system needing one crash | 10 → 1 | 12,198 → 6,771 |
+| raft bug 6.23 | 3 → 2 | unchanged |
+| memberlist seed 292 | 249 → 113 | went *up* |
+| rosedb finds | all needed | unchanged |
+
+### Other lessons the guides generalize
+
+- **Over-strong checks.** In one round on raft, two of three new
+  failures were checks promising more than raft does: "every leader
+  holds every committed entry" failed on a candidate that won while
+  paused and lacked entries committed in a *later* term (Leader
+  Completeness covers only earlier terms). Elsewhere the harness itself
+  lost a server for good and then promoted it; raft was right to stall.
+- **Hunting wide.** On raft, a correct fix made a long-removed server
+  campaign forever in about one seed in a thousand; a 300-seed hunt
+  missed it.
+- **Fix switches.** A raft fix whose condition read state through a
+  lock changed every run, fix on or off.
+- **Unwinding killed goroutines.** On pebble, a killed goroutine's
+  `defer pool.Put(buf)` put half-written buffers back into a
+  process-wide pool, and later seeds picked them up.
+- **Workload features.** On go-diskqueue, lagging consumers hide one bug
+  and expose another.
+- **Migration size.** On upstream go-diskqueue (726 lines), `dstmigrate`
+  made 57 changes to the queue and 166 to its tests, leaving the
+  constructor's World and two `sync/atomic` counters in the tests that
+  `dstlint` then flagged; the upstream tests gave the same result before
+  and after. yamux took one `dstmigrate` command and two hand edits.
+
 ---
 
 <!-- page: case-studies/yamux.md -->
@@ -8096,7 +8156,7 @@ wall hours.
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
-| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `dsttest.Shrink` |
+| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `shrink.Run` (`dsttest/shrink`) |
 
 ## Shrinking a failing run
 
@@ -8110,11 +8170,11 @@ Checked 2026-11-29.
 | Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns each with fresh fault patterns, and plots the bug's probability over time: the jumps are the deciding moments. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
 | TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
 
-`dsttest.Shrink` is DEMi's first phase over the nemesis's fault events:
-it switches classes off, drops forks, ddmins the fault events (each
-keeps its turn and draws, so the later schedule stays put), and cuts the
-fault phase. On raft, rosedb and memberlist it finds the few events a
-failure needs but rarely shortens the run.
+`dsttest/shrink` is DEMi's first phase over the fault injector's
+events: it switches classes off, drops forks, ddmins the fault events
+(each keeps its turn and draws, so the later schedule stays put), and
+cuts the fault phase. On real systems it finds the few events a failure
+needs but rarely shortens the run.
 
 What it lacks:
 - **DEMi's "stay close to the original" replay.** After a drop the
@@ -8128,8 +8188,8 @@ What it lacks:
   a recorded sequence, so Hypothesis-style reduction and dropping
   operations don't apply yet.
 - **Localization.** Antithesis's analysis needs only forks along a
-  failing path, with a failure rate at each. `Explore` has both; raft's
-  and rosedb's write-ups measured the point of no return by hand.
+  failing path, with a failure rate at each. `Explore` has both, but
+  finding the point of no return is still done by hand.
 
 ---
 

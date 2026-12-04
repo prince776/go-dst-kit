@@ -1,8 +1,8 @@
 # Checks that mean something
 
 A simulation finds bugs only through its checks. A weak check misses
-bugs; a strong one invents them. In one round of the raft adoption, two
-of three new failures were checks promising more than raft does.
+bugs; one that promises more than the system does reports bugs that
+aren't there.
 
 ## The four kinds
 
@@ -39,14 +39,12 @@ apply every check.
 
 ## Promise only what the system promises
 
-This is the hard part. In hashicorp/raft, "every leader holds every
-committed entry" failed on a candidate that won while paused and lacked
-entries committed in a *later* term. Leader Completeness covers only
-earlier terms. Elsewhere the harness itself lost a server for good and
-then promoted it; raft was right to stall.
-
-When a check fails, suspect the check and the harness first. Take the
-exact guarantee from the system's docs and the protocol's paper.
+This is the hard part. Take the exact guarantee from the system's docs
+and the protocol's paper, not from memory. Raft's Leader Completeness,
+for example, says a leader holds every entry committed in *earlier*
+terms; "every leader holds every committed entry" is stronger. It fails
+on a correct implementation when an old term's leader, paused while a
+later term commits entries, doesn't have them.
 
 ## Check only what's observable
 

@@ -102,9 +102,9 @@ dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^Te
 `-dst.breakat=N` stops at the start of step N (a `runtime.Breakpoint`).
 The run is deterministic, so breakpoints and prints don't change it.
 
-Before calling it a bug, rule out the harness: a check that promises too
-much, or a workload no client would run. [When a seed
-fails](/guides/debugging) has the checklist.
+A failure can also be the test's own: a check that promises too much,
+or a workload no client would run. [When a seed
+fails](/guides/debugging#_5-the-system-or-the-harness) has the checklist.
 
 ## What's missing
 
