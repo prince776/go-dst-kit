@@ -380,6 +380,7 @@ func (h *host) Pause() {
 	for _, p := range h.n.pipes {
 		if p.to.h == h && p.from.h != h {
 			p.from.armKeepAlive()
+			p.from.armRetransmit()
 		}
 	}
 }
@@ -388,6 +389,9 @@ func (h *host) Resume() {
 	for _, p := range h.n.pipes {
 		if p.to.h == h {
 			p.pump()
+		}
+		if p.from.h == h {
+			p.from.armRetransmit() // its own timers run again
 		}
 	}
 }
@@ -455,6 +459,7 @@ func (n *Network) hostDown(host string) {
 	for _, p := range n.pipes {
 		if p.to.h == h && p.from.h != h {
 			p.from.armKeepAlive() // its peers' probes go unanswered from now
+			p.from.armRetransmit()
 		}
 	}
 }
@@ -474,6 +479,7 @@ func (n *Network) Block(from, to string) {
 	for _, p := range n.pipes {
 		if e := p.from; e.h.name == from && p.to.h.name == to || e.h.name == to && p.to.h.name == from {
 			e.armKeepAlive()
+			e.armRetransmit()
 		}
 	}
 }
@@ -978,6 +984,7 @@ type segment struct {
 	fin  bool
 	rst  bool
 	due  time.Duration
+	sent time.Duration // when it was first transmitted (the retransmission timeout counts from it)
 }
 
 // pipe is one direction of a connection.
@@ -990,6 +997,8 @@ type pipe struct {
 	rto      time.Duration // the retransmission timeout while losses repeat (lossy links)
 	unread   int           // bytes written and not yet read (Options.Window bounds it)
 	void     bool          // a segment went to a powered-off host: sent, never to be acknowledged
+	unacked  bool          // a segment arrived whose ACK couldn't come back (the way back is cut): retransmitted until one does
+	lost     time.Duration // when the oldest segment of void or unacked was first transmitted
 	waiting  int           // Writes blocked on a full window
 }
 
@@ -1014,6 +1023,7 @@ type endpoint struct {
 	heard       time.Duration // when this end last received anything: data, a FIN, the ACK of what it sent
 	kaArmed     bool          // a probe is due (a timer is pending)
 	kaSent      int           // probes sent and unanswered
+	rtArmed     bool          // a retransmission is due (a timer is pending)
 	wshut       bool          // CloseWrite: the FIN is sent, Writes fail ([half-close])
 	rshut       bool          // CloseRead: Reads say EOF, what arrives is dropped
 	rdl, wdl    time.Time
@@ -1116,10 +1126,12 @@ func (p *pipe) push(seg segment) {
 			p.rto = 0
 		}
 	}
-	seg.due = max(n.env.Elapsed()+d, p.lastDue)
+	seg.sent = n.env.Elapsed()
+	seg.due = max(seg.sent+d, p.lastDue)
 	p.lastDue = seg.due
 	p.segs = append(p.segs, seg)
 	p.pump()
+	p.from.armRetransmit()
 }
 
 func (p *pipe) pump() {
@@ -1141,6 +1153,7 @@ func (p *pipe) deliver() {
 		}
 		to := p.to
 		if !to.h.m.Up() {
+			p.owe(p.segs[0].sent)
 			p.segs = nil // power loss is silence
 			p.void = true
 			return
@@ -1155,6 +1168,12 @@ func (p *pipe) deliver() {
 		to.heard = n.env.Elapsed()
 		if !n.cut(to.h.name, p.from.h.name) {
 			p.from.heard = to.heard
+			p.unacked = false
+		} else if !seg.rst {
+			// It arrived, and the sender can't know: it goes on
+			// retransmitting until an ACK comes back or it gives up.
+			p.owe(seg.sent)
+			p.unacked = true
 		}
 		if seg.rst {
 			to.abort()
@@ -1186,6 +1205,15 @@ func (p *pipe) deliver() {
 		to.w.Broadcast()
 	}
 	p.pump()
+}
+
+// owe records that a segment first transmitted at sent stays
+// unacknowledged with nothing left to deliver (it went to a powered-off
+// host, or its ACK was cut off): lost keeps the oldest such.
+func (p *pipe) owe(sent time.Duration) {
+	if !p.void && !p.unacked {
+		p.lost = sent
+	}
 }
 
 // abort breaks the connection at this end: unsent and unread data are
@@ -1508,7 +1536,7 @@ func (e *endpoint) armKeepAlive() {
 // (tcp_keepalive_timer): a probe is sent, unless the last count of them
 // went unanswered, which ends the connection with ETIMEDOUT; or unless
 // data is unacknowledged, when the kernel leaves the connection to its
-// retransmission timer (not modelled). A host that has rebooted answers
+// retransmission timer (retransmit). A host that has rebooted answers
 // the probe with a reset.
 func (e *endpoint) keepAliveProbe() {
 	e.kaArmed = false
@@ -1531,6 +1559,9 @@ func (e *endpoint) keepAliveProbe() {
 		e.w.Broadcast()
 		return
 	}
+	if _, owed := e.out.unacknowledged(); owed {
+		return // no probes while data is unacknowledged: the retransmission timer's ([retransmission-timeout])
+	}
 	if e.answered() {
 		if pe.h.m.Boots() != pe.inc {
 			n.env.Logf("network: keep-alive probe %s -> %s answered with a reset (the host rebooted)", e.local, e.rem)
@@ -1541,12 +1572,109 @@ func (e *endpoint) keepAliveProbe() {
 		e.heard = n.env.Elapsed() // answered: alive, and nothing to simulate until the next cut
 		return
 	}
-	if len(e.out.segs) > 0 || e.out.void {
-		return
-	}
 	e.kaSent++
 	e.kaArmed = true
 	n.env.After(e.ka.interval, e.keepAliveProbe)
+}
+
+// The retransmission timer's schedule (Linux, tcp_retries2 = 15, a
+// round trip far below the 200ms minimum timeout, one segment
+// outstanding): how long after a segment was first transmitted each
+// retransmission of it goes out, and when the timer gives up. A tail
+// loss probe after 200ms, then the timeout: 200ms, doubling at each
+// retransmission up to 120s (TCP_RTO_MIN, TCP_RTO_MAX), 15 times; the
+// 16th time the timer fires it finds 924.6s (tcp_retries2's hypothetical
+// timeout, Documentation/networking/ip-sysctl.rst) passed since the first
+// retransmission, and ends the connection (tcp_write_timeout).
+var retransmitAt = func() []time.Duration {
+	at := []time.Duration{200 * time.Millisecond}
+	rto := 200 * time.Millisecond
+	for range 16 {
+		at = append(at, at[len(at)-1]+rto)
+		rto = min(2*rto, 120*time.Second)
+	}
+	return at
+}()
+
+// retransmitGiveUp is how long after its first transmission a segment
+// nobody acknowledges ends its connection: 924.8s.
+var retransmitGiveUp = retransmitAt[len(retransmitAt)-1]
+
+// unacknowledged reports whether anything this direction sent is
+// unacknowledged, and when the oldest of it was first transmitted.
+func (p *pipe) unacknowledged() (since time.Duration, owed bool) {
+	switch {
+	case p.void || p.unacked:
+		return p.lost, true
+	case len(p.segs) > 0:
+		return p.segs[0].sent, true
+	}
+	return 0, false
+}
+
+// armRetransmit starts this end's retransmission timer if what it sent
+// may stay unacknowledged: called when it sends, and when its peer's host
+// loses power or freezes, a link between them is cut, or its own host
+// resumes. While the peer answers, a segment is acknowledged when it
+// arrives and no timer is simulated.
+func (e *endpoint) armRetransmit() {
+	if e.rtArmed || e.gone() || e.h.m.Paused() || e.answered() {
+		return
+	}
+	since, owed := e.out.unacknowledged()
+	if !owed {
+		return
+	}
+	waited := e.n.env.Elapsed() - since
+	next := retransmitGiveUp
+	for _, at := range retransmitAt {
+		if at > waited {
+			next = at
+			break
+		}
+	}
+	e.rtArmed = true
+	e.n.env.After(max(next-waited, 0), e.retransmit)
+}
+
+// retransmit is the kernel's retransmission timer firing
+// (tcp_retransmit_timer): the oldest unacknowledged segment is sent
+// again, unless nobody acknowledged it for retransmitGiveUp, which ends
+// the connection with ETIMEDOUT (tcp_write_err; no reset is sent). A
+// retransmission that gets through is acknowledged, or, by a host that
+// has rebooted, answered with a reset.
+func (e *endpoint) retransmit() {
+	e.rtArmed = false
+	if e.gone() || e.h.m.Paused() {
+		return // (a frozen host's timer doesn't run; Resume arms it again)
+	}
+	n, pe, o := e.n, e.peer, e.out
+	since, owed := o.unacknowledged()
+	if !owed {
+		return
+	}
+	if e.answered() {
+		if pe.h.m.Boots() != pe.inc {
+			n.env.Logf("network: retransmission %s -> %s answered with a reset (the host rebooted)", e.local, e.rem)
+			n.note("retransmission drew a reset")
+			e.abort()
+			return
+		}
+		// What is held is on its way again (Heal pumped it); what had
+		// arrived unacknowledged is acknowledged now.
+		o.unacked = false
+		e.heard = n.env.Elapsed()
+		return
+	}
+	if n.env.Elapsed()-since >= retransmitGiveUp {
+		n.env.Logf("network: retransmission timed out %s -> %s: unacknowledged for %v", e.local, e.rem, n.env.Elapsed()-since)
+		n.note("connection timed out (retransmission)")
+		e.err = syscall.ETIMEDOUT
+		o.segs = nil
+		e.w.Broadcast()
+		return
+	}
+	e.armRetransmit()
 }
 
 func (e *endpoint) SetNoDelay(bool) error    { return e.option() }
