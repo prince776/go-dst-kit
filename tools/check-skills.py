@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """check-skills.py: every name a skill gives an agent exists.
 
-For each skills/NAME/SKILL.md, fails if:
+For each skills/NAME/SKILL.md, and each reference file beside it
+(skills/NAME/*.md), fails if:
   - its front matter's name isn't NAME, or it has no description;
   - a kit identifier it names (dst.Call, dsttest.Harness, h.Go, w.Sleep,
     Options.Points) is unknown to go doc;
@@ -11,6 +12,12 @@ For each skills/NAME/SKILL.md, fails if:
   - a `go install`ed path isn't a command of the kit;
   - a site page it names (site page `guides/fakes`) is missing, or a
     "quoted" section after it isn't one of that page's headings;
+  - a pointer at a page ($KIT/site/guides/fakes.md, or the site path
+    /guides/fakes#anchor) names a page or heading that doesn't exist, or
+    a SKILL.md has no "## Read when" section;
+  - a reference file it links ([checklist](checklist.md)) is missing;
+  - a JSON field it quotes (`"look_first"`) is in no record's struct
+    tags, or a "schema" number isn't the records' schema;
   - a skill it names (skill `write-plant`) is missing;
   - a ```go complete block doesn't compile (go vet, with and without the
     dstbugs tag) in a module of its own that requires this kit.
@@ -28,9 +35,25 @@ def sh(args, cwd=root):
 
 
 # ---- what exists ----
-pkgs = {p.parent.name: p.parent for p in root.glob("*/doc.go")} | {
-    p.parent.name: p.parent for p in root.glob("*/*.go") if p.parent.parent == root}
-pkgs = {k: v for k, v in pkgs.items() if k not in ("examples", "site", "tools", "internal", "cmd", "skills")}
+# Every public package of the core module, by its name (check is
+# dsttest/check, faults fault/faults): what a skill writes as check.X.
+pkgs = {}
+for line in subprocess.run(["go", "list", "-f", "{{.Name}} {{.ImportPath}}", "./..."], cwd=root,
+                           capture_output=True, text=True).stdout.split("\n"):
+    if not line.strip():
+        continue
+    name, path = line.split()
+    rel = path.removeprefix(MOD).lstrip("/")
+    if name != "main" and rel and not rel.startswith(("internal", "cmd")) and "/internal/" not in rel:
+        pkgs.setdefault(name, rel)
+# The JSON fields a skill may quote ("look_first"): -dst.json's records,
+# dst explain -json's, the bundle's and dstbench's, by their struct tags.
+json_fields = set()
+for g in [*(root / "cmd/dst").glob("*.go"), *(root / "cmd/dstbench").glob("*.go"), root / "dsttest/jsonout.go",
+          *(root / "internal/bundle").glob("*.go")]:
+    if not g.name.endswith("_test.go"):
+        json_fields |= set(re.findall(r'json:"(\w+)', g.read_text()))
+json_schema = re.search(r"JSONSchema = (\d+)", (root / "dsttest/jsonout.go").read_text()).group(1)
 bare = {"Options": "dsttest", "Harness": "dsttest", "Point": "dsttest", "Plant": "dsttest", "World": "dst"}
 recv = {"h": "dsttest.Harness", "w": "dst.World"}
 
@@ -66,8 +89,19 @@ doc_cache = {}
 def go_doc(pkg, sym):
     key = (pkg, sym)
     if key not in doc_cache:
-        doc_cache[key] = sh(["go", "doc", "./" + pkg, sym]).returncode == 0
+        doc_cache[key] = sh(["go", "doc", "./" + pkgs.get(pkg, pkg), sym]).returncode == 0
     return doc_cache[key]
+
+
+def slug(h):
+    """VitePress's anchor for a heading."""
+    h = re.sub(r"[`*]", "", h).strip().lower()
+    h = re.sub(r"[^\w]+", "-", h).strip("-")
+    return "_" + h if h[:1].isdigit() else h
+
+
+def raw_headings(page):
+    return re.findall(r"^#{1,4}\s+(.*)$", page.read_text(), re.M)
 
 
 def headings(page):
@@ -77,13 +111,31 @@ def headings(page):
 
 # ---- each skill ----
 complete = []
-for md in sorted((root / "skills").glob("*/SKILL.md")):
+for md in sorted((root / "skills").glob("*/*.md")):
     rel = md.relative_to(root)
     text = md.read_text()
     fm = re.match(r"---\n(.*?)\n---\n", text, re.S)
-    if not fm or not re.search(rf"^name: {re.escape(md.parent.name)}$", fm.group(1), re.M) \
-            or not re.search(r"^description: \S", fm.group(1), re.M):
+    if md.name == "SKILL.md" and (not fm or not re.search(rf"^name: {re.escape(md.parent.name)}$", fm.group(1), re.M)
+                                  or not re.search(r"^description: \S", fm.group(1), re.M)):
         bad.append(f"{rel}: front matter needs name: {md.parent.name} and a description")
+    # A reference file beside it, or another skill's ([x](checklist.md)).
+    for m in re.finditer(r"\]\(((?:\.\./[\w-]+/)?[\w-]+\.md)(#[\w-]+)?\)", text):
+        if not (md.parent / m.group(1)).is_file():
+            bad.append(f"{rel}:{text[:m.start()].count(chr(10)) + 1}: {m.group(1)}: no such file beside it")
+    if md.name == "SKILL.md" and not re.search(r"^## Read when", text, re.M):
+        bad.append(f"{rel}: no \"## Read when\" section pointing at the pages for depth")
+    # Pages as a user's project reaches them: $KIT/site/PATH.md, and the
+    # site path (/PATH or /PATH#anchor).
+    for m in re.finditer(r"\$KIT/site/([\w./-]+?\.md)", text):
+        if not (root / "site" / m.group(1)).is_file():
+            bad.append(f"{rel}:{text[:m.start()].count(chr(10)) + 1}: $KIT/site/{m.group(1)}: no such page")
+    for m in re.finditer(r"\(/((?:guides|reference|internals|start|tutorial|case-studies)/[\w-]+|limits|related-work)(?:#([\w-]+))?\)", text):
+        f = root / "site" / (m.group(1) + ".md")
+        n = text[:m.start()].count("\n") + 1
+        if not f.is_file():
+            bad.append(f"{rel}:{n}: site path /{m.group(1)}: no such page")
+        elif m.group(2) and m.group(2) not in {slug(h) for h in raw_headings(f)}:
+            bad.append(f"{rel}:{n}: /{m.group(1)}#{m.group(2)}: no such heading")
     for m in re.finditer(r"^```go complete\n(.*?)^```", text, re.M | re.S):
         complete.append((rel, text[:m.start()].count("\n") + 2, m.group(1)))
     # The code: spans and fenced blocks, each with its line.
@@ -104,7 +156,7 @@ for md in sorted((root / "skills").glob("*/SKILL.md")):
                 continue
             full = sym + ("." + meth if meth else "")
             if not go_doc(pkg, full):
-                bad.append(f"{where}: {m.group(0)}: go doc ./{pkg} {full} knows no such name")
+                bad.append(f"{where}: {m.group(0)}: go doc ./{pkgs.get(pkg, pkg)} {full} knows no such name")
         for m in re.finditer(r"(?<![\w.])(Options|Harness|Point|Plant|World)\.([A-Z]\w*)", code):
             if not go_doc(bare[m.group(1)], m.group(1) + "." + m.group(2)):
                 bad.append(f"{where}: {m.group(0)}: no such field or method")
@@ -142,6 +194,14 @@ for md in sorted((root / "skills").glob("*/SKILL.md")):
                 sec = " ".join(q.group(1).split()) if q else ""
                 if q and not any(h.startswith(sec.split(":")[0]) for h in headings(f)):
                     bad.append(f'{rel}:{n}: site page {page} has no section "{sec}"')
+        # In a paragraph about JSON output, a quoted name is a field.
+        if re.search(r"json", para, re.I):
+            for m in re.finditer(r'`"([a-z][a-z_]*)"', para):
+                if m.group(1) not in json_fields:
+                    bad.append(f'{rel}:{n}: "{m.group(1)}": no JSON record has this field')
+        for m in re.finditer(r'"schema"`?\D{0,12}(\d+)', para):
+            if m.group(1) != json_schema:
+                bad.append(f'{rel}:{n}: "schema" {m.group(1)}: the records are schema {json_schema}')
         for m in re.finditer(r"skills? `([\w-]+)`", para):
             if m.group(1) not in skills:
                 bad.append(f"{rel}:{n}: skill {m.group(1)}: no such skill")
