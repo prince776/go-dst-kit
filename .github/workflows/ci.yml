@@ -248,7 +248,7 @@ jobs:
       # marker naming a declared law.
       - run: '"$RUNNER_TEMP/bin/checklaws"'
       # llms.txt and llms-full.txt are the site and godoc as they are now.
-      - run: python3 site/gen-llms.py --check
+      - run: '"$RUNNER_TEMP/bin/genllms" --check'
       - working-directory: site/snippets
         # The quickstart's early steps fail on purpose: compiled, not run.
         run: |
