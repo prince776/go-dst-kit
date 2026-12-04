@@ -36,7 +36,7 @@ func skillsDir(t *testing.T, skills map[string]map[string]string) string {
 	return dir
 }
 
-const good = "---\nname: %s\ndescription: a skill.\n---\n\n# A skill\n\n%s\n\n## Read when\n\n- Checks: `$KIT/site/guides/checks.md` (/guides/checks#the-four-kinds)\n"
+const good = "---\nname: %s\ndescription: a skill.\n---\n\n# A skill\n\n%s\n\n## Read when\n\n- Checks: `$KIT/site/guides/checks.md` (/guides/checks#the-kinds-of-check)\n"
 
 func skill(name, body string) map[string]string {
 	return map[string]string{"SKILL.md": strings.Replace(strings.Replace(good, "%s", name, 1), "%s", body, 1)}
