@@ -84,7 +84,7 @@ modules() {
 		esac
 		for v in $vs; do
 			if [ "$m" = examples ]; then
-				step "modules $m $v" env GOTOOLCHAIN=$v bash -c "cd $m && go vet ./... && go test -count=1 ./... && go test -race -count=1 ./escapes ./workerpool"
+				step "modules $m $v" env GOTOOLCHAIN=$v bash -c "cd $m && go vet ./... && go test -count=1 ./... && go test -race -count=1 ./mistakes/escapes ./mistakes/workerpool"
 			else
 				step "modules $m $v" env GOTOOLCHAIN=$v bash -c "cd $m && go vet ./... && go test -race -count=1 ./..."
 			fi
@@ -99,8 +99,8 @@ lint_examples() {
 		step "lint-examples $v" env GOTOOLCHAIN=$v bash -c "
 			cd dstlint && go build -o $T/dstlint-$v ./cmd/dstlint && cd ../examples &&
 			$T/dstlint-$v \$(go list ./... | grep -v '/escapes\$') &&
-			{ $T/dstlint-$v ./escapes > $T/esc-$v.txt 2>&1; test \$? -eq 3; } &&
-			sed 's#^.*/escapes/#escapes/#' $T/esc-$v.txt | diff -u escapes/dstlint.golden -"
+			{ $T/dstlint-$v ./mistakes/escapes > $T/esc-$v.txt 2>&1; test \$? -eq 3; } &&
+			sed 's#^.*/escapes/#escapes/#' $T/esc-$v.txt | diff -u mistakes/escapes/dstlint.golden -"
 		step "lint-examples $v: kit tests' shape" env GOTOOLCHAIN=$v bash -c "
 			for m in . integration/dstgrpc integration/x; do
 				out=\$(cd \$m && $T/dstlint-$v ./... 2>&1 || true)

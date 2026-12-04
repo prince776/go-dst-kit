@@ -5,7 +5,7 @@ wait, or you're auditing a migration. Code that waits outside the World
 **escapes** into real time, which no seed controls, so its failing seed
 may not replay.
 
-`examples/escapes` is a database client with three escapes from real
+`examples/mistakes/escapes` is a database client with three escapes from real
 libraries, each beside its fix.
 
 ## Hard failures
@@ -15,7 +15,7 @@ These fail the run, with the stack:
 - **A goroutine started outside the World waits on a simulated
   context,** like `database/sql`'s and `pgx`'s cancel watchers:
 
-  <<< @/../examples/escapes/escapes.go#watcher
+  <<< @/../examples/mistakes/escapes/escapes.go#watcher
 
   Its `Done` (or `Err`, `Deadline`) call would wake at a real moment.
   Use `dst.AfterDone(ctx, conn.Close)`.
@@ -137,4 +137,4 @@ target these escapes:
   `Reserve`, `Reservation.Delay`), pointing to `integration/x/rate` or the
   forms taking `w.Now()`.
 
-On `examples/escapes` it reports all three plants.
+On `examples/mistakes/escapes` it reports all three plants.

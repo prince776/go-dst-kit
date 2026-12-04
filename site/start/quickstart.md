@@ -2,7 +2,7 @@
 
 In ten minutes you'll test a tiny store and watch the simulation find
 three bugs in twenty lines that look correct. The finished code is in
-[`examples/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/quickstart).
+[`examples/tutorial/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/quickstart).
 
 ```sh
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies

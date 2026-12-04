@@ -24,26 +24,26 @@
 set -u
 cd "$(dirname "$0")/../examples"
 
-# package             test                  seeds
+# package                 test                  seeds
 entries='
-./blobfs              TestSyncedSurvives    50000
-./consumer            TestConsumer          31000
-./dedupe              TestExactlyOnce       50000
-./escapes             TestEscapes           50000
-./gcounter            TestGCounter          13000
-./heartbeat           TestHeartbeat         43000
-./hsm                 TestHSM               22000
-./lease               TestLease             22000
-./lease               TestLeaseClockSteps   43000
-./objstore            TestObjstore          19000
-./payments            TestPayments          50000
-./quickstart          TestNotes             11000
-./sidecar             TestSidecar           25000
-./tutorial/ch1        TestStore             50000
-./tutorial/ch7        TestStore             5300
-./twophase            TestTwoPhase          50000
-./wal                 TestWAL               50000
-./workerpool          TestMap               50000
+./mistakes/dedupe         TestExactlyOnce       50000
+./mistakes/escapes        TestEscapes           50000
+./mistakes/gcounter       TestGCounter          13000
+./mistakes/heartbeat      TestHeartbeat         43000
+./mistakes/lease          TestLease             22000
+./mistakes/lease          TestLeaseClockSteps   43000
+./mistakes/objstore       TestObjstore          19000
+./mistakes/twophase       TestTwoPhase          50000
+./mistakes/wal            TestWAL               50000
+./mistakes/workerpool     TestMap               50000
+./systems/blobfs          TestSyncedSurvives    50000
+./systems/consumer        TestConsumer          31000
+./systems/hsm             TestHSM               22000
+./systems/payments        TestPayments          50000
+./systems/sidecar         TestSidecar           25000
+./tutorial/ch1            TestStore             50000
+./tutorial/ch7            TestStore             5300
+./tutorial/quickstart     TestNotes             11000
 '
 
 failed=()

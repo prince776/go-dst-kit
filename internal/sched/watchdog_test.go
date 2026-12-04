@@ -140,9 +140,9 @@ func TestWatchdogNamesKitCode(t *testing.T) {
 	for fn, kit := range map[string]bool{
 		"github.com/prince776/go-dst-kit/device/simdisk.(*FS).Crash": true,
 		"example.com/app.spin": false,
-		"github.com/prince776/go-dst-kit/examples/wal.(*Log).Append":    false,
-		"github.com/prince776/go-dst-kit/dsttest_test.TestX.func1":      false,
-		"github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run": true,
+		"github.com/prince776/go-dst-kit/examples/mistakes/wal.(*Log).Append": false,
+		"github.com/prince776/go-dst-kit/dsttest_test.TestX.func1":            false,
+		"github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run":       true,
 	} {
 		sm, ok := classify([]frame{{fn, "x.go:1"}, task})
 		if !ok || sm.kit != kit {
