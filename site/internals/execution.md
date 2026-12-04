@@ -81,10 +81,15 @@ connection. Retained heap per finished seed, in one process, from 40 to
 | Tutorial chapter 5 (replicated store) | 680 KB | 160 KB |
 | Tutorial chapter 7 | 700 KB | 165 KB |
 | Quickstart (disk) | 322 KB | 195 KB |
-| hashicorp/raft, `TestDSTPhase3Sweep` | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
+| rosedb, `TestDSTCrashesFixed` (disk-heavy) | 28.6 MB | 1.8 MB |
+| hashicorp/raft, `TestDSTPhase3Sweep` (network-heavy) | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
 
-In the tutorial what remains is mostly the test's own data and the
-`bufio` buffers on its connections. In raft it is raft's own: a 256 KB
+The release pays off where the kit holds the bulk, and does little where
+the program's parked goroutines pin their own buffers. In rosedb, 93% was
+the simulated disk's contents; what remains is rosedb's own WAL segment
+buffers, held by parked goroutines, and its test's model. In the
+tutorial it is mostly the test's own data and the `bufio` buffers on its
+connections. In raft it is raft's own: a 256 KB
 `bufio.Reader` per accepted connection, in the frame of a goroutine
 parked at the seed's end, and a 256 KB `bufio.Writer` per pooled
 connection; the kit's share was about 2%. Nothing can reach a buffer
