@@ -71,7 +71,15 @@ records what the faults did:
 <<< @/snippets/reference/reference_test.go#quiet
 
 "Two seconds plus however long the leader was paused" fails only on
-real slowness.
+real slowness. `Intervals()` turns a timeline into its stretches:
+`Covered(from, to)` is how long they cover of a window, overlaps counted
+once, and `Overlaps(from, to)` is whether any meets it.
+
+<<< @/snippets/reference/reference_test.go#covered
+
+The timeline is in true time, so a check that windows it takes its
+times from `h.Now()`, never from a host's `w.Now()`: each host's clock
+has its own offset and rate.
 
 ## Oracles in the `check` package
 
@@ -82,6 +90,21 @@ real slowness.
   state must follow some first writes, including every durable one.
 - **`check.Value`** makes values identify their write (key, id, size),
   so a wrong-key, short or altered value is corruption, not a stale read.
+  `check.DecodeValue` reads the id back, or says how the value is wrong.
+
+### Recovery as a prefix of the writes
+
+A store with a write-ahead log promises that after a crash its state is
+the state after some first writes, and at least the durable ones.
+Record each write as the workload makes it; after each restart, ask
+which prefix the recovered state is:
+
+<<< @/snippets/reference/prefix_test.go#prefix
+
+Invoke the writes in the order the store commits them: concurrent
+writes go in the order of the sequence numbers the store gave them. For
+reads, `m.Now()` stamps a read's start and `m.Window(since)` is the
+range of prefixes it may have seen.
 
 ## The runner's own checks
 

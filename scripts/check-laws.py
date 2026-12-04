@@ -25,7 +25,7 @@ Run it from anywhere; it needs only Python."""
 import collections, pathlib, re, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-SKIP = {".git", "node_modules", "third_party", "testdata", ".vitepress"}
+SKIP = {".git", "node_modules", "testdata", ".vitepress"}
 ID = r"\[([a-z0-9][a-z0-9._-]*)\]"
 
 laws = collections.defaultdict(list)      # id -> ["file:line"]

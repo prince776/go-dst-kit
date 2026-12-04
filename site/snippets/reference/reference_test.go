@@ -63,10 +63,26 @@ func bounded(h *dsttest.Harness, db1, db2, db3 *dsttest.Host) {
 		_ = q // check the leader appeared by q.From + 2s, if q lasted that long
 	}
 	// Or allow for some of it: ignore slowness, count everything else.
-	now := h.World().Now()
+	now := h.Now() // true time: a host's World clock is skewed
 	quiet := h.Timeline().Without(dsttest.Slow).Quiet(time.Time{}, now, "db1", "db2", "db3")
 	// #endregion quiet
 	_ = quiet
 }
+
+func covered(h *dsttest.Harness, m *dsttest.Host, bound time.Duration, op func()) error {
+	// #region covered
+	start := h.Now()
+	op()
+	// How long m was paused or its disk stalled during the operation,
+	// overlaps counted once: the bound allows for that much.
+	held := m.Timeline().Of(dsttest.Paused, dsttest.Stalled).Intervals().Covered(start, h.Now())
+	if took := h.Now().Sub(start) - held; took > bound {
+		return fmt.Errorf("took %v beyond the faults, bound %v", took, bound)
+	}
+	// #endregion covered
+	return nil
+}
+
+var _ = covered
 
 var _ = bounded

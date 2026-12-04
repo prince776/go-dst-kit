@@ -209,7 +209,9 @@ A seed's Result is the same in any worker, and in the parent with
 [determinism check](/internals/determinism)'s second run is always in
 another worker, so an input that differs per process (a key generated at
 test start) shows as nondeterminism. A Result's `Err` keeps the kit's
-error types; an error of your own crosses as its text, so `errors.Is`
+error types (`errors.As` works, and `Result.Kind` names the kind:
+`"always"`, `"final"`, `"stuck"`, `"deadlock"`, `"panic"`, `"ended"` and
+the rest); an error of your own crosses as its text, so `errors.Is`
 against your sentinel doesn't match it. A note (`h.Note`) crosses as
 `gob`: a basic value, or one of a type `gob.Register` registered (time
 values are); a value that can't cross fails its run, saying so

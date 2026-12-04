@@ -13,7 +13,9 @@ Keep the off path the code as it is: test the switch first, and do
 anything the bug needs inside its branch. Without the `dstbugs` build tag, `dstbugs.Bug` is the constant `false`
 and inlines away: production has no bug and no cost. With it, a switch
 is on when `$DSTBUG` lists its name (comma-separated, read on each
-call).
+call, so a test can `t.Setenv` it). `dstbugs.Hits(name)` says how often
+code reached a switch in the process: one the workload never reaches
+can't matter to it.
 
 Plant the bug as it really happens; a stronger one flatters the sweep.
 

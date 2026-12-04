@@ -879,7 +879,7 @@ func pooledWorldValues(pass *analysis.Pass, f *ast.File, report func(token.Pos, 
 			for _, r := range ret.Results {
 				if what := worldBound(pass.TypesInfo.TypeOf(r), map[types.Type]bool{}); what != "" {
 					report(r.Pos(), "a pooled value holding a %s: the pool can hand it to code in another World, where it would wait outside that World; "+
-						"keep the World in the value and remake the %s when the World changes (docs/migrating.md)", what, what)
+						"keep the World in the value and remake the %s when the World changes (site/guides/escapes.md)", what, what)
 				}
 			}
 			return true

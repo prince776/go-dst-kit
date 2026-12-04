@@ -58,7 +58,7 @@ func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs map[types.Object]
 	if at := cgoFile(pass, f); at.IsValid() {
 		report(ruleCgo)(at, "cgo in a simulated package: C code isn't simulated (its globals are one per test process, shared by every "+
 			"simulated process and seed and kept across restarts; its threads and clock are real; a kill frees none of its memory); "+
-			"keep C behind an interface the simulation fakes (docs/compatibility.md)")
+			"keep C behind an interface the simulation fakes (site/reference/compatibility.md)")
 	}
 	isMain := pass.Pkg.Name() == "main"
 	for _, d := range f.Decls {
@@ -147,7 +147,7 @@ func runtimeUse(pass *analysis.Pass, id *ast.Ident, registering bool, report fun
 			"(and dst.Current there is the real World); range over the sequence instead, or keep World operations out of it", name)
 	case path == "runtime" && (name == "SetFinalizer" || name == "AddCleanup"), path == "weak" && name == "Make":
 		report(ruleGCTiming)(at, "%s depends on when the collector runs, which other parallel seeds' allocations move: what it does happens "+
-			"at a moment no seed decides, outside the World; close or release explicitly (docs/migrating.md)", qualified(obj.Pkg().Name(), recv, name))
+			"at a moment no seed decides, outside the World; close or release explicitly (site/guides/escapes.md)", qualified(obj.Pkg().Name(), recv, name))
 	case registering && recv == "" && (registries[path][name] || path == promauto && strings.HasPrefix(name, "New")):
 		report(ruleProcess)(at, "%s %s", qualified(obj.Pkg().Name(), recv, name), registryAdvice)
 	case path == "sync" && recv == "Map" && name == "Range",
