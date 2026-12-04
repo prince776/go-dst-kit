@@ -1,6 +1,6 @@
 // OnceFunc, OnceValue and OnceValues are adapted from Go's
 // sync/oncefunc.go: Copyright 2022 The Go Authors, under the BSD-style
-// license in third_party/go/LICENSE.
+// license in NOTICE.
 
 package dst
 
