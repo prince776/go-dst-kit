@@ -76,7 +76,7 @@ library() {
 
 modules() {
 	local m v vs
-	for m in integration/dstgrpc integration/x dstlint examples; do
+	for m in integration/dstgrpc integration/x dstlint examples tools; do
 		case $m in
 		dstlint) vs="$G26 $GS" ;;
 		examples) vs="$G" ;;
@@ -112,7 +112,8 @@ lint_examples() {
 docs() {
 	export GOTOOLCHAIN=$G
 	step "docs: samples" python3 site/check-samples.py --recorded
-	step "docs: skills" python3 tools/check-skills.py
+	step "docs: tools" bash -c "cd tools && go build -o $T/bin/ ./cmd/..."
+	step "docs: skills" $T/bin/checkskills
 	step "docs: lanes match ci.yml" "$0" --check
 	step "docs: laws" python3 tools/check-laws.py
 	step "docs: llms" python3 site/gen-llms.py --check
