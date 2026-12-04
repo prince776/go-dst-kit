@@ -276,7 +276,7 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/sim"
 )
 

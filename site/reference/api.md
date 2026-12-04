@@ -9,7 +9,7 @@ documents every identifier, with runnable examples.
 | [`dst`](#dst-the-world) | the World, and everything your code uses from it |
 | [`realworld`](#realworld) | the production World |
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, hosts, processes, services, checks, replay |
-| [`fault`](#fault-and-faults), `faults` | declaring faults and enabling them; the built-in ones |
+| [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |

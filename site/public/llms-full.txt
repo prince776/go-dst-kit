@@ -5673,7 +5673,7 @@ documents every identifier, with runnable examples.
 | [`dst`](#dst-the-world) | the World, and everything your code uses from it |
 | [`realworld`](#realworld) | the production World |
 | [`dsttest`](#dsttest-the-runner) | the test runner: seeds, hosts, processes, services, checks, replay |
-| [`fault`](#fault-and-faults), `faults` | declaring faults and enabling them; the built-in ones |
+| [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
@@ -6900,7 +6900,7 @@ From v1.0.0, each package promises this:
 |---|---|---|
 | `dst` | stable | no breaking change before v2 |
 | `dsttest` | stable | no breaking change before v2 |
-| `fault`, `faults` | stable | no breaking change before v2 |
+| `fault`, `fault/faults` | stable | no breaking change before v2 |
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
@@ -7314,6 +7314,7 @@ are mechanical; sed them in a fork.
 | module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
 | `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
+| package `github.com/prince776/go-dst-kit/faults` | `github.com/prince776/go-dst-kit/fault/faults`, beside `fault`. The package name stays `faults`, so only the import line changes: `sed -i 's#go-dst-kit/faults"#go-dst-kit/fault/faults"#' $(grep -rl go-dst-kit/faults --include=*.go .)` |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -12592,10 +12593,10 @@ type Unwrapper interface {
     otherwise.
 ```
 
-## package github.com/prince776/go-dst-kit/faults
+## package github.com/prince776/go-dst-kit/fault/faults
 
 ```
-package faults // import "github.com/prince776/go-dst-kit/faults"
+package faults // import "github.com/prince776/go-dst-kit/fault/faults"
 
 Package faults is the built-in faults, each declared with package fault's
 exported API alone, as a test's own faults are: nothing here has access the

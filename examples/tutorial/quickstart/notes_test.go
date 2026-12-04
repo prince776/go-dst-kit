@@ -10,7 +10,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/tutorial/quickstart"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 // notesTest is the quickstart's test: a host adds notes until it

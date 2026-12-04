@@ -13,7 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/tutorial/ch4"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 const clients = 3

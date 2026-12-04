@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/faults"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 // UDP: datagrams between hosts. Each datagram is delivered whole or not at

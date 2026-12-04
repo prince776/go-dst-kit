@@ -281,7 +281,7 @@ func TestPublicOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	const kit = "github.com/prince776/go-dst-kit/"
-	allowed := []string{"dst", "device", "sim", "fault", "faults"}
+	allowed := []string{"dst", "device", "sim", "fault", "fault/faults"}
 	n := 0
 	for _, imp := range f.Imports {
 		path := strings.Trim(imp.Path.Value, `"`)

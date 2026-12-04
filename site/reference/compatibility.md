@@ -32,7 +32,7 @@ From v1.0.0, each package promises this:
 |---|---|---|
 | `dst` | stable | no breaking change before v2 |
 | `dsttest` | stable | no breaking change before v2 |
-| `fault`, `faults` | stable | no breaking change before v2 |
+| `fault`, `fault/faults` | stable | no breaking change before v2 |
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
