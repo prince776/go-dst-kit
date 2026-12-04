@@ -18,6 +18,10 @@ import (
 // are known base bugs, or that has an unknown seed failing by another
 // check beside a known one; or if it rejects a sweep its checks caught,
 // the failures wrapped or not, or one whose other failures are all known.
+// When no failure is the plant's, the summary names the checks that
+// failed the seeds instead, and mentions known base bugs only when some
+// seeds are in KnownBase (it used to say "all known base bugs" for a plant
+// declaring none, caught by another check).
 // And (TestKnownBaseNotes) known seeds are reported as known when they
 // fail by another check and as stale otherwise.
 func TestPlantProblems(t *testing.T) {
@@ -56,6 +60,10 @@ func TestPlantProblems(t *testing.T) {
 		{"a stall isn't another check", p, failed(&StuckError{Stuck: []string{"x"}}), reached, `seed 1 failed, but not by`},
 		{"known base bug, another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{2: "F8"}}, failed(inv("logs match"), inv("C1")), reached, ""},
 		{"only known base bugs failed", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("C1")), reached, `no seed of 10 failed by its own checks`},
+		{"only other checks, no known base", p, failed(inv("C1"), fin("C1"), errors.New("panic: boom")), reached,
+			`no seed of 10 failed by its own checks ["logs match" "converged"] (3 failed: 2 by "C1", 1 by a panic or another error)`},
+		{"known and other", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("C1"), inv("C1")), reached,
+			`(2 failed: 1 by "C1", 1 a known base bug)`},
 		{"an unknown seed by another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("logs match"), inv("C1")), reached, `seed 2 failed, but not by`},
 		{"nondeterministic", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7}}}, reached, `seed 7 is nondeterministic`},
 	} {
@@ -66,6 +74,10 @@ func TestPlantProblems(t *testing.T) {
 		case c.want != "" && !strings.Contains(strings.Join(got, "\n"), c.want):
 			t.Errorf("%s: problems %q, want one containing %q", c.name, got, c.want)
 		}
+	}
+	// A plant declaring no known base bugs: the summary doesn't mention them.
+	if got := strings.Join(plantProblems(p, failed(inv("C1")), reg, before, reached), "\n"); strings.Contains(got, "known base") {
+		t.Errorf("no KnownBase declared, but the problems say %q", got)
 	}
 }
 
