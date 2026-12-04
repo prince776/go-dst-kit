@@ -22,6 +22,7 @@ var checkedBy = map[string]string{
 	"Conn.LocalAddr": simOnly, "Conn.RemoteAddr": simOnly,
 	"Conn.SetLinger": "contract: net/linger-zero", "Conn.SetNoDelay": "contract: net/options",
 	"Conn.SetReadBuffer": "contract: net/options", "Conn.SetWriteBuffer": "contract: net/options",
+	"Conn.SetKeepAlive": "contract: net/options (accepted, refused when closed; what it does: TestKeepAlive, against the kernel's source)", "Conn.SetKeepAlivePeriod": "as SetKeepAlive", "Conn.SetKeepAliveConfig": "as SetKeepAlive",
 	"Listener.SetDeadline":     "contract: net/accept-deadline",
 	"PacketConn.SetReadBuffer": "contract: net/options", "PacketConn.SetWriteBuffer": "contract: net/options",
 	"PacketConn.Read": "contract: udp/connected", "PacketConn.Write": "contract: udp/connected", "PacketConn.RemoteAddr": "contract: udp/connected",
@@ -40,8 +41,6 @@ const simOnly = "not compared with the operating system"
 // Each is a gap in what the simulation can stand in for.
 var missing = map[string]string{
 	"Conn.File": "no file descriptor", "Conn.SyscallConn": "no file descriptor",
-
-	"Conn.SetKeepAlive": "no keep-alive probes are modelled", "Conn.SetKeepAlivePeriod": "as SetKeepAlive", "Conn.SetKeepAliveConfig": "as SetKeepAlive",
 
 	"Conn.ReadFrom": "io.Copy's fast path; Write does the same", "Conn.WriteTo": "io.Copy's fast path; Read does the same",
 	"Conn.MultipathTCP": "not modelled",

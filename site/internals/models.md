@@ -204,12 +204,14 @@ determinism golden didn't move:
   `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
   `Readdirnames`); most have one fixed case in the contract suite.
   `TestModelCoversTheSurface` lists each with its reason.
-- **Network**: 31 methods of `net`'s types are missing from the
-  simulated ones (keep-alive, `SetNoDelay`, `SetLinger`, buffer sizes,
-  `File`, `SyscallConn`, the typed UDP forms, `AcceptTCP`, a listener's
-  `SetDeadline`), and 6 the simulation has are compared with nothing but
-  its own tests (`SetDeadline`, `SetWriteDeadline`, `LocalAddr`,
-  `RemoteAddr`). `TestNetSurfaceAccountedFor` lists each.
+- **Network**: the socket options and typed UDP forms of `net`'s types
+  are reached through `dst` helpers; `File`, `SyscallConn`, `AcceptTCP`,
+  the `Msg` forms and `MultipathTCP` aren't supported
+  ([Limits](/limits)). 6 methods the simulation has are compared with
+  nothing but its own tests (`SetDeadline`, `SetWriteDeadline`,
+  `LocalAddr`, `RemoteAddr`), and keep-alive is held to the kernel's
+  source, not to a running kernel. `TestNetSurfaceAccountedFor` lists
+  each.
 
 Work under way closes these gaps. The
 [fault specification](/reference/fault-spec#what-the-simulation-lacks)

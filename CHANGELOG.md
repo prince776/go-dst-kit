@@ -250,6 +250,15 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Simulated connections have TCP keep-alive**, on by default with
+  Go's settings (15s idle, a probe every 15s, 9 probes). A connection
+  whose peer's host lost power, or is cut off, now fails with
+  `ETIMEDOUT` 150s after the peer last answered, where a `Read` without
+  a deadline used to wait for ever; a probe that reaches a host that
+  rebooted resets the connection without a write. `dst.SetKeepAlive`,
+  `SetKeepAlivePeriod` and `SetKeepAliveConfig` change it (they were
+  accepted with no effect). A run that keeps a connection idle across a
+  power loss or partition longer than that sees the error.
 - **`disk.holes` no longer leaves holes in what a file's unsynced
   writes appended.** It still leaves each overwritten page of durable
   data old or new on its own, but the appended range now survives as a

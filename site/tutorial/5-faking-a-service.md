@@ -66,7 +66,7 @@ It passes with every kind of point failure:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.188s (1684x), 4926288 steps
+    100 seeds from 1: 33m20s simulated in 1.239s (1614x), 4926290 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
           point index.add: fail                               30 seeds ( 30.0%)      401 times

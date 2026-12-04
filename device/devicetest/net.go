@@ -481,8 +481,9 @@ func netLingerZero(w *dst.World) {
 	}
 }
 
-// netOptions: the options that change nothing visible are accepted on an
-// open socket and refused on a closed one.
+// netOptions: the options that change nothing a healthy connection shows
+// (the keep-alive setters among them) are accepted on an open socket and
+// refused on a closed one.
 func netOptions(w *dst.World) {
 	ln := listen(w)
 	defer ln.Close()
@@ -501,6 +502,11 @@ func netOptions(w *dst.World) {
 	}{
 		{"SetNoDelay", func() error { return dst.SetNoDelay(c, true) }},
 		{"SetLinger(-1)", func() error { return dst.SetLinger(c, -1) }},
+		{"SetKeepAlive", func() error { return dst.SetKeepAlive(c, true) }},
+		{"SetKeepAlivePeriod", func() error { return dst.SetKeepAlivePeriod(c, 30*time.Second) }},
+		{"SetKeepAliveConfig", func() error {
+			return dst.SetKeepAliveConfig(c, net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 10 * time.Second, Count: 4})
+		}},
 		{"SetReadBuffer", func() error { return dst.SetReadBuffer(c, 1<<16) }},
 		{"SetWriteBuffer", func() error { return dst.SetWriteBuffer(c, 1<<16) }},
 		{"SetReadBuffer on a UDP socket", func() error { return dst.SetReadBuffer(pc, 1<<16) }},

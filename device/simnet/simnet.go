@@ -15,8 +15,21 @@
 //   - A partition stalls a connection (like TCP retransmitting): nothing
 //     crosses it, and after Heal everything held arrives, in order.
 //   - A crashed host is silent (power loss sends nothing): its peers'
-//     reads wait, until their deadlines or until the host restarts and
-//     answers their next packet with a reset.
+//     reads wait, until their deadlines, until the host restarts and
+//     answers their next packet with a reset, or until keep-alive gives
+//     up.
+//   - Keep-alive is on for every connection, as the net package turns it
+//     on (15s idle, a probe every 15s, 9 probes): the kernel of an idle
+//     connection probes its peer, and ends the connection with ETIMEDOUT
+//     when 9 probes in a row go unanswered. A powered-off host and a cut
+//     link (either way) don't answer; a paused host does (its kernel
+//     runs); a host that rebooted answers with a reset. So a Read from a
+//     peer that vanished fails 150s after it last answered, without a
+//     deadline. While data is unacknowledged the kernel sends no probes
+//     (its retransmission timer runs instead, giving up after about 15
+//     minutes: not modelled, such a connection waits). SetKeepAlive,
+//     SetKeepAlivePeriod and SetKeepAliveConfig change it. Probes a peer
+//     answers change nothing and aren't simulated.
 //   - A killed process's host stays up, and its kernel closes the
 //     process's sockets: what was written is still delivered, then a FIN
 //     (peers read EOF at once), or a reset where it left input unread;
@@ -118,8 +131,20 @@
 //   - [socket-options] SetLinger(0) makes Close discard what wasn't sent
 //     and reset the connection (the peer's Read fails with ECONNRESET);
 //     SetNoDelay, SetReadBuffer and SetWriteBuffer (on a connection and
-//     a UDP socket) are accepted and change nothing; each fails on a
-//     closed socket.
+//     a UDP socket) are accepted and change nothing; each, and the
+//     keep-alive setters, fails on a closed socket.
+//   - [keep-alive] A connection with nothing unacknowledged whose peer
+//     stops answering (its host lost power, or the link is cut either
+//     way) fails with ETIMEDOUT, a timeout to net.Error, at the time the
+//     kernel's timer gives up: idle + count × interval after it last
+//     heard from the peer (150s by Go's defaults), unless a probe is
+//     answered first (a heal in time; a paused host always answers). A
+//     probe that reaches a host that rebooted ends it with ECONNRESET
+//     then. SetKeepAlive(false), or SetKeepAliveConfig without Enable,
+//     turns it off; SetKeepAlivePeriod sets the idle time (whole seconds,
+//     rounded up), SetKeepAliveConfig all three (zero the default,
+//     negative unchanged). A connection with data unacknowledged doesn't
+//     time out by keep-alive.
 //   - [half-close] CloseWrite ends this end's writing only: the peer
 //     reads everything written before it and then EOF (behind a
 //     partition, once it heals), and can go on writing, which this end
@@ -391,6 +416,11 @@ func (n *Network) HostDown(host string) {
 	for _, port := range slices.Sorted(maps.Keys(h.packets)) {
 		h.packets[port].close()
 	}
+	for _, p := range n.pipes {
+		if p.to.h == h && p.from.h != h {
+			p.from.armKeepAlive() // its peers' probes go unanswered from now
+		}
+	}
 }
 
 func (n *Network) sortedHosts() []*host {
@@ -405,6 +435,11 @@ func (n *Network) sortedHosts() []*host {
 func (n *Network) Block(from, to string) {
 	n.blocked[[2]string{from, to}] = true
 	n.env.Logf("network: block %s -> %s", from, to)
+	for _, p := range n.pipes {
+		if e := p.from; e.h.name == from && p.to.h.name == to || e.h.name == to && p.to.h.name == from {
+			e.armKeepAlive()
+		}
+	}
 }
 
 // partition cuts every path between the two groups, both ways (the
@@ -911,6 +946,7 @@ type pipe struct {
 	armed    bool
 	rto      time.Duration // the retransmission timeout while losses repeat (lossy links)
 	unread   int           // bytes written and not yet read (Options.Window bounds it)
+	void     bool          // a segment went to a powered-off host: sent, never to be acknowledged
 	waiting  int           // Writes blocked on a full window
 }
 
@@ -931,8 +967,12 @@ type endpoint struct {
 	err         error // reset
 	closed      bool
 	linger0     bool // SetLinger(0): Close resets ([socket-options])
-	wshut       bool // CloseWrite: the FIN is sent, Writes fail ([half-close])
-	rshut       bool // CloseRead: Reads say EOF, what arrives is dropped
+	ka          keepAlive
+	heard       time.Duration // when this end last received anything: data, a FIN, the ACK of what it sent
+	kaArmed     bool          // a probe is due (a timer is pending)
+	kaSent      int           // probes sent and unanswered
+	wshut       bool          // CloseWrite: the FIN is sent, Writes fail ([half-close])
+	rshut       bool          // CloseRead: Reads say EOF, what arrives is dropped
 	rdl, wdl    time.Time
 	deadlineGen int
 }
@@ -941,6 +981,8 @@ func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob str
 	a := &endpoint{n: n, h: ha, w: newCond(), inc: ha.m.Boots(), owner: oa, local: aa, rem: ab}
 	b := &endpoint{n: n, h: hb, w: newCond(), inc: hb.m.Boots(), owner: ob, local: ab, rem: aa}
 	a.born, b.born = n.deaths[oa], n.deaths[ob]
+	a.ka, b.ka = defaultKeepAlive, defaultKeepAlive
+	a.heard, b.heard = n.env.Elapsed(), n.env.Elapsed()
 	a.peer, b.peer = b, a
 	a.out = &pipe{n: n, from: a, to: b}
 	b.out = &pipe{n: n, from: b, to: a}
@@ -1057,10 +1099,17 @@ func (p *pipe) deliver() {
 		to := p.to
 		if !to.h.m.Up() {
 			p.segs = nil // power loss is silence
+			p.void = true
 			return
 		}
 		seg := p.segs[0]
 		p.segs = p.segs[1:]
+		// Both ends hear the other: the segment, and its ACK (if the way
+		// back is open). Keep-alive counts idleness from here.
+		to.heard = n.env.Elapsed()
+		if !n.cut(to.h.name, p.from.h.name) {
+			p.from.heard = to.heard
+		}
 		if seg.rst {
 			to.abort()
 			continue
@@ -1304,6 +1353,147 @@ func (e *endpoint) SetLinger(sec int) error {
 	}
 	e.linger0 = sec == 0
 	return nil
+}
+
+// keepAlive is a connection's keep-alive settings, as the kernel holds
+// them (SO_KEEPALIVE, TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT).
+type keepAlive struct {
+	on             bool
+	idle, interval time.Duration
+	count          int
+}
+
+// defaultKeepAlive is what the net package sets on every TCP connection
+// it dials or accepts (net.Dialer.KeepAlive and net.ListenConfig.KeepAlive
+// left zero): on, 15s idle, 15s between probes, 9 probes (Go 1.25's
+// defaultTCPKeepAliveIdle, defaultTCPKeepAliveInterval and
+// defaultTCPKeepAliveCount).
+var defaultKeepAlive = keepAlive{on: true, idle: 15 * time.Second, interval: 15 * time.Second, count: 9}
+
+// SetKeepAlive turns the connection's keep-alive probes on or off
+// ([keep-alive]).
+func (e *endpoint) SetKeepAlive(on bool) error {
+	if err := e.option(); err != nil {
+		return err
+	}
+	e.ka.on = on
+	e.armKeepAlive()
+	return nil
+}
+
+// SetKeepAlivePeriod sets the idle time before the first probe, as
+// (*net.TCPConn).SetKeepAlivePeriod does: zero is the default 15s, a
+// negative one changes nothing, and the kernel counts in whole seconds
+// (rounded up).
+func (e *endpoint) SetKeepAlivePeriod(d time.Duration) error {
+	if err := e.option(); err != nil {
+		return err
+	}
+	e.ka.idle = keepAliveTime(d, e.ka.idle, defaultKeepAlive.idle)
+	return nil
+}
+
+// SetKeepAliveConfig is (*net.TCPConn).SetKeepAliveConfig: Enable turns
+// the probes on or off; of Idle, Interval and Count, zero is the default
+// and a negative one changes nothing.
+func (e *endpoint) SetKeepAliveConfig(c net.KeepAliveConfig) error {
+	if err := e.option(); err != nil {
+		return err
+	}
+	e.ka.on = c.Enable
+	e.ka.idle = keepAliveTime(c.Idle, e.ka.idle, defaultKeepAlive.idle)
+	e.ka.interval = keepAliveTime(c.Interval, e.ka.interval, defaultKeepAlive.interval)
+	switch {
+	case c.Count == 0:
+		e.ka.count = defaultKeepAlive.count
+	case c.Count > 0:
+		e.ka.count = c.Count
+	}
+	e.armKeepAlive()
+	return nil
+}
+
+func keepAliveTime(d, now, def time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return def
+	case d < 0:
+		return now
+	}
+	return (d + time.Second - 1) / time.Second * time.Second
+}
+
+// gone reports whether this end is no longer a socket of a running
+// kernel: closed, broken, or of a boot or a process that is over.
+func (e *endpoint) gone() bool {
+	return e.n == nil || e.closed || e.err != nil || !e.h.m.Up() || e.h.m.Boots() != e.inc || e.n.deaths[e.owner] != e.born
+}
+
+// answered reports whether the peer's host would get a packet of this
+// end's now and its answer come back: it has power, and the link is cut
+// neither way. (A paused host answers: its kernel runs.)
+func (e *endpoint) answered() bool {
+	pe := e.peer
+	return pe.h.m.Up() && !e.n.cut(e.h.name, pe.h.name) && !e.n.cut(pe.h.name, e.h.name)
+}
+
+// armKeepAlive starts this end's keep-alive probes if they may go
+// unanswered: called when its peer's host loses power or a link between
+// them is cut (and when keep-alive is set). While the peer answers,
+// probes change nothing, so none is simulated: the first one that
+// matters is the next on the kernel's schedule, an idle time after this
+// end last heard from the peer, and every idle time since (each
+// answered).
+func (e *endpoint) armKeepAlive() {
+	if e.kaArmed || !e.ka.on || e.gone() {
+		return
+	}
+	now := e.n.env.Elapsed()
+	next := e.heard + e.ka.idle
+	if next < now {
+		next = e.heard + (now-e.heard+e.ka.idle-1)/e.ka.idle*e.ka.idle
+	}
+	e.kaArmed, e.kaSent = true, 0
+	e.n.env.After(next-now, e.keepAliveProbe)
+}
+
+// keepAliveProbe is the kernel's keep-alive timer firing
+// (tcp_keepalive_timer): a probe is sent, unless the last count of them
+// went unanswered, which ends the connection with ETIMEDOUT; or unless
+// data is unacknowledged, when the kernel leaves the connection to its
+// retransmission timer (not modelled). A host that has rebooted answers
+// the probe with a reset.
+func (e *endpoint) keepAliveProbe() {
+	e.kaArmed = false
+	if !e.ka.on || e.gone() {
+		return
+	}
+	n, pe := e.n, e.peer
+	if e.kaSent >= e.ka.count {
+		// Nothing came back since the last probe, whatever the link is
+		// now: the timer finds every probe unanswered.
+		n.env.Logf("network: keep-alive timed out %s -> %s after %d probes", e.local, e.rem, e.kaSent)
+		n.note("connection timed out (keep-alive)")
+		e.err = syscall.ETIMEDOUT
+		e.w.Broadcast()
+		return
+	}
+	if e.answered() {
+		if pe.h.m.Boots() != pe.inc {
+			n.env.Logf("network: keep-alive probe %s -> %s answered with a reset (the host rebooted)", e.local, e.rem)
+			n.note("keep-alive probe drew a reset")
+			e.abort()
+			return
+		}
+		e.heard = n.env.Elapsed() // answered: alive, and nothing to simulate until the next cut
+		return
+	}
+	if len(e.out.segs) > 0 || e.out.void {
+		return
+	}
+	e.kaSent++
+	e.kaArmed = true
+	n.env.After(e.ka.interval, e.keepAliveProbe)
 }
 
 func (e *endpoint) SetNoDelay(bool) error    { return e.option() }

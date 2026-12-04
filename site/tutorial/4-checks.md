@@ -36,7 +36,7 @@ faults:
 <!-- recorded: examples/tutorial/ch4 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 758ms (2638x), 2704372 steps
+    100 seeds from 1: 33m20s simulated in 767ms (2607x), 2704374 steps
 --- PASS: TestStore (3.17s)
 ```
 

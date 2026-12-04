@@ -20,8 +20,24 @@ Connections behave like TCP:
   it; the heal delivers what was held. Dials into it wait for the heal
   or their deadline.
 - A **powered-off host is silent**: its peers' reads wait until their
-  deadline, or until it boots and answers their next packet with a
-  reset. A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
+  deadline, until it boots and answers their next packet with a reset,
+  or until keep-alive gives up.
+- **Keep-alive** is the kernel's, with the settings Go puts on every TCP
+  connection (15s idle, a probe every 15s, 9 probes). When a
+  connection's peer loses power or a link between them is cut, the
+  simulation starts that end's probe timer where the kernel's would be:
+  the next multiple of the idle time since the end last heard from its
+  peer. Each probe asks whether the peer's host has power and the link
+  is open both ways. If so, the probe is answered and the timer stops,
+  or, when the host has rebooted since, the connection is reset. If
+  not, the next probe is one interval later, and after 9 unanswered the
+  end fails with `ETIMEDOUT`: 150s after it last heard from the peer. A
+  paused host answers, since its kernel runs. Probes on a healthy
+  connection change nothing, so none is simulated and an idle
+  connection holds no timer (a pending timer would hide a deadlock).
+  With data unacknowledged the kernel sends no probes and leaves the
+  connection to its retransmission timer, which isn't modelled
+  ([keep-alive]). A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
   connects or is refused once the host is back, or fails with
   `ETIMEDOUT` after 127s.
 - A **killed** process's host stays up and its kernel closes the
@@ -52,6 +68,8 @@ Each is a law with a test that fails when it stops holding:
 - **One Dial, at most one connection** ([dial-arrives-once]), and a dial
   whose host lost power before it connected never connects
   ([dial-dies-with-boot]).
+- **Keep-alive ends a connection to a peer that vanished**
+  ([keep-alive]).
 - **Power off is silent; kill closes** ([crash-is-silent],
   [kill-closes-sockets]); what a partition holds of a powered-off
   host's writes dies with it ([power-loss-drops-held]).

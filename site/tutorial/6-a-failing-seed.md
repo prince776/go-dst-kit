@@ -15,22 +15,23 @@ It looks harmless: cuts heal, and resets make the client retry.
 
 ## The report
 
-Seed 1 fails anyway:
+Seed 6 fails anyway:
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
-    seed 1 failed: workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
-          workload1: read from kv:7000
+    seed 6 failed: workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+          workload2: finished ~440ms after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=1 -dst.v
-        bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/1 (dst explain …)
+        replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
-No check failed: the workload didn't finish. After an extra fault-free
-recovery phase, `workload1` was still reading from `kv:7000`. Deadlocks,
-leaks and lost wakeups all look like this, so the report names what each
-stuck goroutine waits on.
+No check failed: the workload finished late. When the fault-free
+recovery phase ended, `workload2` was still reading from `kv:7000`, and
+it finished 440ms later. A goroutine that never finishes (a deadlock, a
+leak, a lost wakeup) is reported the same way, as stuck, so the report
+names what each one waits on.
 
 ## The bundle and `dst explain`
 
@@ -40,25 +41,21 @@ timeline. `dst explain` says where to look:
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
-$ dst explain /var/folders/…/TestPlanted/1
-TestPlanted 1 failed: stuck
-  workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):
-  workload1: read from kv:7000
-  at step 13295, 30s simulated
+$ dst explain /var/folders/…/TestPlanted/6
+TestPlanted 6 failed: unfinished
+  workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+  workload2: finished ~440ms after the recovery phase ended (was: read from kv:7000)
+  ...
+  at step 21909, 20.47s simulated
   ...
 
-goroutines involved:
-  workload1 on test: stuck: read from kv:7000
-  main on test: took the failing step
-  ...
-
-look first:
-  1. examples/tutorial/ch6/kv.go:363  ch6.(*Client).try  (where workload1 waits)
-  2. examples/tutorial/ch6/kv.go:261  ch6.ServeReplica  (where kv2.main waits)
+faults active around it:
+  none
 ```
 
-Line 363 is the `ReadString`: the client sent its `PUT` and waits for a
-reply. What happened to the other end?
+The faults stopped at 10s and the run ended at 20s, so the client spent
+the whole recovery phase in one read: it had sent its `PUT` and was
+waiting for the reply. What happened to the other end?
 
 ## `dst trace`
 
@@ -66,21 +63,30 @@ reply. What happened to the other end?
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst trace /var/folders/…/TestPlanted/1 -kind fault | grep 'power o'
-    4370   4.081711318s  test       main                 fault  inject: power off kv
-    4371   5.118755069s  test       main                 fault  inject: power on kv
-    4388   5.290048704s  test       main                 fault  inject: power off kv2
-    4389   5.565141784s  test       main                 fault  inject: power on kv2
-    4395   6.752965815s  test       main                 fault  inject: power off kv
-    4398   7.385320245s  test       main                 fault  inject: power on kv
-    4791   9.106615102s  test       main                 fault  inject: power off kv
-    4797   9.388800824s  test       main                 fault  inject: power on kv
+$ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restart
+   16725   5.424808085s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
+   16729   6.590834951s  test       inject/ioloss        fault  inject: restart kv
+$ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
+   21823  20.400705297s                                  net    network: keep-alive probe test:40759 -> kv:7000 answered with a reset (the host rebooted)
+   21850  20.424808085s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
-`kv` lost power three times, and like a real power cut sent no FIN or
-reset. Peers notice only when they next send and get a reset. A client
-that only reads never sends, so it waits forever. The deadline turned
-that silence into a retry.
+`kv` lost power at 5.4s with requests in hand, and like a real power cut
+sent no FIN or reset. Peers notice only when they next send and get a
+reset. A client that only reads never sends. Its kernel does, in the
+end: TCP keep-alive, which Go turns on for every connection, probes a
+peer it hasn't heard from for 15 seconds. At 20.4s, 15 seconds after the
+clients last heard from `kv`, their probes reached the rebooted host,
+drew resets, and the clients retried. The deadline turned the silence
+into a retry within a second; without it each power loss at the wrong
+moment stalls a client for 15 seconds, and for 150 if the host stays
+down.
+
+A read without a deadline can still hang for ever: with keep-alive
+turned off, against a peer that stays paused (its kernel answers every
+probe), or after a write to a host that had already lost power (with
+data unacknowledged the kernel sends no probes, and the retransmission
+timeout that would end it isn't simulated: see [Limits](/limits)).
 
 ## Replay and a debugger
 
@@ -89,8 +95,8 @@ or stop a debugger at any step:
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst debug /var/folders/…/TestPlanted/1 -at 13295
-dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=1 -dst.breakat=13295
+$ dst debug /var/folders/…/TestPlanted/6 -at 21909
+dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=21909
 ```
 
 `-dst.breakat=N` stops at the start of step N (a `runtime.Breakpoint`).

@@ -374,7 +374,10 @@ name. UDP is below.
   and healing delivers what was held. Dials into a partition wait until
   it heals or their context expires.
 - A crashed host is **silent**: dials and writes to it hang until their
-  deadline. A restarted host answers old connections with a **reset**.
+  deadline. A restarted host answers old connections with a **reset**. Keep-alive
+  is on, as Go sets it: a connection whose peer's host lost power or is
+  cut off, with nothing unacknowledged, fails with `ETIMEDOUT` 150s
+  after the peer last answered.
 - A **reset** arrives in order and discards data the receiver hadn't read
   (like TCP RST). Closing a connection with unread input sends one, as
   Linux does. With network faults on, a seed may also reset connections

@@ -75,6 +75,16 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
 - **Accepted, with no effect in a simulation:** `SetNoDelay`,
   `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
   0. No Nagle delay or socket buffer size is modelled.
+- **Keep-alive is modelled for the cases that end a connection.** It is
+  on by default with Go's settings (15s idle, a probe every 15s, 9
+  probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
+  `SetKeepAliveConfig` change it. A connection whose peer's host lost
+  power or is cut off fails with `ETIMEDOUT` after 150s without an
+  answer; a probe that reaches a rebooted host draws a reset. Not
+  modelled: the retransmission timeout. A connection with data sent and
+  never acknowledged (written to a host that had already lost power)
+  waits for its deadline or the host's return, where Linux gives up
+  after about 15 minutes.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`
