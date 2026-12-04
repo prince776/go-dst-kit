@@ -33,6 +33,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Designing the workload](guides/workload.md): A simulation finds bugs only in what the workload makes the system do.
 - [Checks that mean something](guides/checks.md): A simulation finds bugs only through its checks.
 - [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake**.
+- [Rare paths: Buggify](guides/buggify.md): Faults break things around your code: a crash, a cut link, a failed call.
 - [Proving your checks work](guides/proving-checks.md): A pass can mean a correct system or checks that can't see the bug.
 
 ## Guides: finding bugs

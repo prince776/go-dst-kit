@@ -21,25 +21,44 @@ Most faults need nothing from you:
 | A service you call fails, times out, is slow | `points`: its fake's fault points | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
-| Your own code should take a rare legal path | `dst.Buggify` | the other path |
+| Your own code should take a rare legal path | `dst.Buggify` ([Buggify](/guides/buggify)) | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults` (full list in
 [the fault model](/reference/fault-model)).
 
-## A plain fake, and a wrapper that adds faults
+## Designing a fake with faults
 
-The fake is a correct in-memory client, usable in any test. A wrapper
-with the same interface adds faults:
+Build it in two layers:
+
+1. **A plain fake:** a correct in-memory client with the real one's
+   interface, usable in any test.
+2. **A wrapper that adds faults,** with the same interface: each method
+   is one `dst.Call`, named `service.operation`, around the fake's
+   method.
 
 <<< @/snippets/fakes/faulty.go#wrapper
 
-## The three decisions
+The fake stays simple and correct; every failure comes from the
+wrapper, on the seed's schedule. In production, wrap the real client the
+same way: in the real World `dst.Call` just runs the operation.
+
+If an operation has effects in several steps (a debit, then a credit),
+mark each place it could stop with `dst.Step` ([half-done
+operations](/guides/services#half-done-operations-dst-step)).
+
+## What a call can do
+
+Each call gets one of these, drawn from the seed:
 
 | Decision | The operation | The caller gets | Models |
 |---|---|---|---|
 | None | happens | the real result | normal |
 | Fail | doesn't happen | `Errors.Before` | refused (503, throttled), connection refused |
 | FailAfter | happens | `Errors.After` instead of the result | a timeout or reset after the service acted: the lost reply |
+| Stopped at a `dst.Step` | partly happens: the steps before the stop | `Errors.Before` (no reply at all if the stop crashed a service host) | a service that failed partway through the request |
+
+A call can stop at a `Step` only if its operation takes steps; a call
+chosen to stop that passes every step ends as FailAfter.
 
 Most bugs live in FailAfter: the write happened and the caller thinks it
 didn't. Blind retries write twice; reporting failure loses an
@@ -95,7 +114,7 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
+  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
   ensures the ambiguous case was reached.
 
 ::: warning Crashes need something slow
@@ -103,15 +122,6 @@ With instant fakes, crashes land only *between* requests. Give fault
 points latency (`Options.Points` with `Slow`). One service passed 1,000
 crash seeds, then failed most once its calls were slow.
 :::
-
-## Buggify
-
-`dst.Buggify(w, name)`, after FoundationDB's BUGGIFY, takes a legal but
-rare path in your own code: a tiny buffer, an early flush, a spurious
-retry. It's active in about a quarter of seeds, then true on about a
-quarter of calls; in the real World it's always false.
-
-<<< @/snippets/fakes/faulty.go#buggify
 
 ## When a run ends
 
@@ -127,4 +137,4 @@ complete, after the devices are released. No simulated goroutine runs
 again, so it needs no lock. Leave the fake safe to hold: nothing calls
 it afterwards. A run the watchdog aborted isn't released.
 
-Next: [Proving your checks work](/guides/proving-checks).
+Next: [Rare paths in your own code: Buggify](/guides/buggify).

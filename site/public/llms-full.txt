@@ -3269,7 +3269,10 @@ A simulation finds bugs only through its checks. A weak check misses
 bugs; one that promises more than the system does reports bugs that
 aren't there.
 
-## The four kinds
+## The kinds of check
+
+Four kinds, written with five calls (`Sometimes` and `Expect` work as a
+pair):
 
 ```go
 	h.Always("one leader per term", func() error { return nil })          // after every scheduling step
@@ -3278,9 +3281,19 @@ aren't there.
 	h.Sometimes("leader changed")                                         // coverage: counted per seed...
 	h.Expect("leader changed")                                            // ...and required across the sweep
 ```
-**`Always`** sees every instant. It may read server fields without
-locks but must not use the World (no sleeps, channels or `dst.Mutex`).
-Keep it cheap.
+| Call | Runs | Use it for |
+|---|---|---|
+| `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
+| `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
+| `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
+| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+
+**`Always`** runs between steps, while no goroutine of the system runs,
+so it can read the system's fields without its locks. It must not use
+the World: a World operation from it that would wait, yield or start a
+goroutine (a sleep, a channel operation, a held `dst.Mutex`) fails the
+run as misuse, with the stack. Reading the clock and taking a free
+`dst.Mutex` are fine. It runs on every step, so keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
 its disk (`m.PowerOff()`, then `m.World().FS()`).
@@ -3290,6 +3303,45 @@ its disk (`m.PowerOff()`, then `m.World().FS()`).
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.
+
+## Black-box and white-box checks
+
+A check can look at the system from outside, as a client does, or from
+inside, at its state. A good test has both.
+
+| | Black-box | White-box |
+|---|---|---|
+| **Checks** | what clients observe: results, acknowledgements, the history of operations | internal invariants: one leader per term, a log's indexes increasing, a commit index that never goes back |
+| **How** | the workload records each operation and its outcome; `Final` (or `Failf`) checks them, with an oracle such as `check.Linearizable` | `Always` reads every replica's state on every step; `Final` reads it at the end |
+| **Finds** | violations of the system's guarantees, the bugs users see | a broken invariant at the step it breaks, before it reaches a client, or when no client would ever notice |
+| **Costs** | nothing tied to the implementation | it changes when the implementation does |
+
+Use black-box checks for the system's promises: they are what must
+hold. Add white-box checks for the invariants the code relies on: they
+fail closer to the cause, which makes a failing seed faster to debug.
+
+**White-box state.** The test builds the system in its host functions,
+so it can keep a pointer to each instance and read it in `Always`.
+Read only what is consistent at every scheduling point: a goroutine may
+be stopped mid-update, between two World operations, when `Always`
+runs. Something consistent only at the end belongs in `Final`.
+
+**Assertions in the code under test.** A panic in a simulated goroutine
+fails the run with its seed and stack, so the system's own assertions
+(`if term < r.term { panic(...) }`) are checks too, at no extra cost.
+`h.OnPanic` marks the panics that are a process stopping on purpose
+(fail-stop), which then crash the process instead.
+
+**Coverage from inside.** `h.Sometimes` records that a state was
+reached; `h.Expect` fails the sweep if no seed reached it. Call it from
+the workload, or from a hook your code exposes for tests.
+
+### Check what was recorded, not what you assume
+
+Other goroutines may run between a receive and its recording, so with
+two consumers the recorded order isn't the handoff order. Check each
+consumer's order and their union (no duplicates, nothing missing); check
+exact order only with one consumer.
 
 ## Write checks that stay true under faults
 
@@ -3315,13 +3367,6 @@ for example, says a leader holds every entry committed in *earlier*
 terms; "every leader holds every committed entry" is stronger. It fails
 on a correct implementation when an old term's leader, paused while a
 later term commits entries, doesn't have them.
-
-## Check only what's observable
-
-Other goroutines may run between a receive and its recording, so with
-two consumers the recorded order isn't the handoff order. Check each
-consumer's order and their union (no duplicates, nothing missing); check
-exact order only with one consumer.
 
 ## Bounds that allow for the faults
 
@@ -3452,15 +3497,20 @@ Most faults need nothing from you:
 | A service you call fails, times out, is slow | `points`: its fake's fault points | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
-| Your own code should take a rare legal path | `dst.Buggify` | the other path |
+| Your own code should take a rare legal path | `dst.Buggify` ([Buggify](guides/buggify.md)) | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults` (full list in
 [the fault model](reference/fault-model.md)).
 
-## A plain fake, and a wrapper that adds faults
+## Designing a fake with faults
 
-The fake is a correct in-memory client, usable in any test. A wrapper
-with the same interface adds faults:
+Build it in two layers:
+
+1. **A plain fake:** a correct in-memory client with the real one's
+   interface, usable in any test.
+2. **A wrapper that adds faults,** with the same interface: each method
+   is one `dst.Call`, named `service.operation`, around the fake's
+   method.
 
 ```go
 // Faulty wraps any Store with fault points.
@@ -3477,13 +3527,27 @@ func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string
 	})
 }
 ```
-## The three decisions
+The fake stays simple and correct; every failure comes from the
+wrapper, on the seed's schedule. In production, wrap the real client the
+same way: in the real World `dst.Call` just runs the operation.
+
+If an operation has effects in several steps (a debit, then a credit),
+mark each place it could stop with `dst.Step` ([half-done
+operations](guides/services.md#half-done-operations-dst-step)).
+
+## What a call can do
+
+Each call gets one of these, drawn from the seed:
 
 | Decision | The operation | The caller gets | Models |
 |---|---|---|---|
 | None | happens | the real result | normal |
 | Fail | doesn't happen | `Errors.Before` | refused (503, throttled), connection refused |
 | FailAfter | happens | `Errors.After` instead of the result | a timeout or reset after the service acted: the lost reply |
+| Stopped at a `dst.Step` | partly happens: the steps before the stop | `Errors.Before` (no reply at all if the stop crashed a service host) | a service that failed partway through the request |
+
+A call can stop at a `Step` only if its operation takes steps; a call
+chosen to stop that passes every step ends as FailAfter.
 
 Most bugs live in FailAfter: the write happened and the caller thinks it
 didn't. Blind retries write twice; reporting failure loses an
@@ -3539,7 +3603,7 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
+  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
   ensures the ambiguous case was reached.
 
 ::: warning Crashes need something slow
@@ -3548,19 +3612,6 @@ points latency (`Options.Points` with `Slow`). One service passed 1,000
 crash seeds, then failed most once its calls were slow.
 :::
 
-## Buggify
-
-`dst.Buggify(w, name)`, after FoundationDB's BUGGIFY, takes a legal but
-rare path in your own code: a tiny buffer, an early flush, a spurious
-retry. It's active in about a quarter of seeds, then true on about a
-quarter of calls; in the real World it's always false.
-
-```go
-	batch := 64
-	if dst.Buggify(w, "tiny-batch") {
-		batch = 1
-	}
-```
 ## When a run ends
 
 Goroutines still blocked when a run ends stay parked for good: Go can't
@@ -3577,6 +3628,70 @@ The runner calls each function once, in order, when the run's result is
 complete, after the devices are released. No simulated goroutine runs
 again, so it needs no lock. Leave the fake safe to hold: nothing calls
 it afterwards. A run the watchdog aborted isn't released.
+
+Next: [Rare paths in your own code: Buggify](guides/buggify.md).
+
+---
+
+<!-- page: guides/buggify.md -->
+
+# Rare paths in your own code: Buggify
+
+Faults break things around your code: a crash, a cut link, a failed
+call. Some bugs need your own code to take a path that is legal but
+rare: a write split into many small pieces, a timeout that fires early,
+a retry sent twice. `dst.Buggify` makes those paths common in a
+simulation, after FoundationDB's `BUGGIFY`.
+
+## What it is
+
+`dst.Buggify(w, name)` is a named point in your code that returns true
+now and then in a simulation, and never in production:
+
+```go
+	batch := 64
+	if dst.Buggify(w, "tiny-batch") {
+		batch = 1
+	}
+```
+Here the code flushes one record at a time instead of 64 in some
+seeds. Both paths are correct; the rare one exercises the code that
+reads, merges and recovers partial batches.
+
+## When to use it
+
+Use it where the code *may* do something unusual and the rest of the
+system must cope:
+
+- **Sizes at their edge:** a batch of one, a buffer of a few bytes, a
+  short read or write.
+- **Timing at its edge:** a timeout or lease that expires early, a
+  flush or compaction started sooner.
+- **Choices a peer must tolerate:** a duplicate or spurious retry, an
+  answer from a lagging replica, a cache miss.
+
+Each path you buggify must be one production could legitimately take.
+A path that breaks the system's contract finds bugs that aren't there.
+
+## How it's controlled
+
+| | |
+|---|---|
+| **Enabled by** | `points` in `Options.Faults` (`dsttest.DefaultFaults()` has it), the same switch as fault points |
+| **Per seed** | each point is active in about a quarter of seeds, drawn from its own stream: adding a point leaves the others' draws unchanged |
+| **Per call** | an active point returns true on about a quarter of calls |
+| **When** | only during the fault phase; false in the recovery phase and always false in the real World |
+| **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
+| **Coverage** | each firing counts as `buggify NAME`, so `h.Expect("buggify tiny-batch")` fails a sweep that never took the path |
+
+## Buggify or an injected fault?
+
+| | Injected fault | Buggify |
+|---|---|---|
+| **What changes** | the world around the code: a crash, a lost reply, a disk error | the code's own choice, between two correct behaviours |
+| **Who decides** | the runner, or a fault point (`dst.Call`, `dst.Inject`) at a boundary | your code, at a `Buggify` point |
+| **What it tests** | that the code handles a failure | that the rest of the system handles a legal but rare behaviour |
+| **In production** | happens on its own | never: `Buggify` is false |
 
 Next: [Proving your checks work](guides/proving-checks.md).
 
