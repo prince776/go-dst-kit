@@ -238,6 +238,7 @@ func (pc *packetConn) close() {
 		return
 	}
 	pc.closed = true
+	pc.buf = nil // no ReadFrom gets them now; a goroutine still holding pc keeps a shell
 	if pc.h.packets[pc.a.port] == pc {
 		delete(pc.h.packets, pc.a.port)
 	}

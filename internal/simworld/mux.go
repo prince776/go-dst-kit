@@ -1,6 +1,7 @@
-package simdisk
+package simworld
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,8 +13,6 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/internal/muxhook"
-	"github.com/prince776/go-dst-kit/sim"
 )
 
 // mux is one host's tree over several disks: a root disk, and disks
@@ -21,12 +20,14 @@ import (
 // its own. Every operation on a name at or under a mount's directory goes
 // to that disk, the rest to the root ([mounts]). A rename or link between
 // disks fails with EXDEV, and removing or renaming a mount point (or
-// renaming a directory holding one) fails with EBUSY. The disks may be any device.Disk; the root
-// must be a device.Mounter. An error the mux gives itself reaches the
-// disk it names as an operation would on a simdisk (waiting out a stall),
-// and is a scheduling point (Yield) on any other.
+// renaming a directory holding one) fails with EBUSY. The disks may be
+// any device.Disk; the root must be a device.Mounter. Before it refuses
+// an operation itself, the mux resolves the names involved as the
+// kernel does, by ordinary Stat calls on the disks holding them, and
+// answers from what they say, in Linux's order: so a refusal is a
+// scheduling point, waits out a stalled disk, and reports a missing name
+// as ENOENT, on any disk ([mounts]).
 type mux struct {
-	env    sim.Env
 	root   device.Disk
 	mounts []mount // deepest directory first
 }
@@ -39,12 +40,12 @@ type mount struct {
 // newMux mounts each disk at its directory (dirs[i] for mounts[i]) in
 // root's tree, creating the mount point there (durably: it exists before
 // the run starts, PrepareMount).
-func newMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) *mux {
+func newMux(root device.Disk, dirs []string, mounts []device.Disk) *mux {
 	pm, ok := root.(device.Mounter)
 	if !ok {
-		panic("simdisk: a host's root disk must be a device.Mounter to have mounts")
+		panic("simworld: a host's root disk must be a device.Mounter to have mounts")
 	}
-	m := &mux{env: env, root: root}
+	m := &mux{root: root}
 	for i, d := range mounts {
 		checkMountDir(dirs[i])
 		m.mounts = append(m.mounts, mount{path.Clean(dirs[i]), d})
@@ -56,8 +57,6 @@ func newMux(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) 
 	return m
 }
 
-func (f *Disk) mountDir() string { return path.Clean(f.opts.Dir) }
-
 // checkMountDir panics unless dir names a directory inside the host's
 // tree as its processes name files: relative, not the tree itself, not
 // escaping it ([mount-dir-checked]). A name like "/wal" could never match
@@ -66,41 +65,7 @@ func (f *Disk) mountDir() string { return path.Clean(f.opts.Dir) }
 func checkMountDir(dir string) {
 	c := path.Clean(dir)
 	if dir == "" || path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		panic(fmt.Sprintf("simdisk: mount directory %q: want a directory of the host's tree as its processes name it, relative and inside it (\"wal\", not \"/wal\")", dir))
-	}
-}
-
-// PrepareMount creates dir and its parents, durably (device.Mounter).
-func (f *Disk) PrepareMount(dir string) { f.mkdirDurable(path.Clean(dir)) }
-
-// enter is an operation reaching d that the mux answers itself.
-func (m *mux) enter(d device.Disk) {
-	if f, ok := d.(*Disk); ok {
-		f.enter()
-		return
-	}
-	m.env.World().Gosched()
-}
-
-// Dir is the directory the disk is mounted at ("" for a root disk).
-func (f *Disk) Dir() string {
-	if f.opts.Dir == "" {
-		return ""
-	}
-	return f.mountDir()
-}
-
-// mkdirDurable creates dir and its parents in the live and durable trees
-// at once, outside the crash model (a mount point made before the run).
-func (f *Disk) mkdirDurable(dir string) {
-	ino := f.root
-	for _, part := range strings.Split(dir, "/") {
-		next, ok := ino.liveDents[part]
-		if !ok {
-			next = f.newInode(true, fs.ModeDir|0o755)
-			ino.liveDents[part], ino.durableDents[part] = next, next
-		}
-		ino = next
+		panic(fmt.Sprintf("simworld: mount directory %q: want a directory of the host's tree as its processes name it, relative and inside it (\"wal\", not \"/wal\")", dir))
 	}
 }
 
@@ -147,7 +112,9 @@ func (m *mux) MkdirAll(name string, perm fs.FileMode) error {
 
 func (m *mux) Remove(name string) error {
 	if m.isMount(name) {
-		m.enter(m.root)
+		if _, err := m.lookup(name); err != nil {
+			return pathErr("remove", name, errnoOf(err))
+		}
 		return pathErr("remove", name, syscall.EBUSY)
 	}
 	return m.disk(name).Remove(name)
@@ -208,29 +175,81 @@ func (m *mux) RemoveAll(name string) error {
 
 func (m *mux) Rename(oldpath, newpath string) error {
 	linkErr := func(err error) error { return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err} }
-	if len(m.mountsUnder(oldpath)) > 0 || len(m.mountsUnder(newpath)) > 0 {
-		// A mount point, or a directory holding one: Linux moves the
-		// mount with it or refuses; the mux refuses ([mounts]).
-		m.enter(m.root)
-		return linkErr(syscall.EBUSY)
-	}
+	busy := len(m.mountsUnder(oldpath)) > 0 || len(m.mountsUnder(newpath)) > 0
 	d1, d2 := m.disk(oldpath), m.disk(newpath)
-	if d1 != d2 {
-		m.enter(d1)
+	if !busy && d1 == d2 {
+		return d1.Rename(oldpath, newpath)
+	}
+	// Refused; first resolved as Linux's rename does: both parents, then
+	// EXDEV if they are on different disks, then the old name, then EBUSY
+	// for a mount point, or (the mux's own rule, where Linux would move
+	// the mount) a directory holding one.
+	for _, p := range []string{oldpath, newpath} {
+		if err := m.lookupDir(path.Dir(path.Clean(p))); err != nil {
+			return linkErr(err)
+		}
+	}
+	if m.disk(path.Dir(path.Clean(oldpath))) != m.disk(path.Dir(path.Clean(newpath))) {
 		return linkErr(syscall.EXDEV)
 	}
-	return d1.Rename(oldpath, newpath)
+	if _, err := m.lookup(oldpath); err != nil {
+		return linkErr(errnoOf(err))
+	}
+	return linkErr(syscall.EBUSY)
 }
 
 // Link is os.Link (dst.Link): EXDEV between disks.
 func (m *mux) Link(oldname, newname string) error {
 	d1, d2 := m.disk(oldname), m.disk(newname)
-	if d1 != d2 {
-		m.enter(d1)
-		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EXDEV}
+	if d1 == d2 {
+		return dst.Link(d1, oldname, newname)
 	}
-	return dst.Link(d1, oldname, newname)
+	// Refused; first resolved as Linux's link does: the old name, the new
+	// one's parent, EEXIST if the new name exists, then EXDEV.
+	linkErr := func(err error) error { return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: err} }
+	if _, err := d1.Stat(oldname); err != nil {
+		return linkErr(errnoOf(err))
+	}
+	if err := m.lookupDir(path.Dir(path.Clean(newname))); err != nil {
+		return linkErr(err)
+	}
+	if _, err := d2.Stat(newname); err == nil {
+		return linkErr(syscall.EEXIST)
+	}
+	return linkErr(syscall.EXDEV)
 }
+
+// lookup resolves name as the kernel does before acting on it: a Stat on
+// the disk holding its parent (for a mount point, the root's directory
+// under the mount), an ordinary operation of that disk.
+func (m *mux) lookup(name string) (fs.FileInfo, error) {
+	return m.disk(path.Dir(path.Clean(name))).Stat(name)
+}
+
+// lookupDir resolves dir as a parent: its error (ENOENT, ...), or
+// ENOTDIR if it isn't a directory.
+func (m *mux) lookupDir(dir string) error {
+	fi, err := m.disk(dir).Stat(dir)
+	switch {
+	case err != nil:
+		return errnoOf(err)
+	case !fi.IsDir():
+		return syscall.ENOTDIR
+	}
+	return nil
+}
+
+// errnoOf is err without its *fs.PathError (the Stat's op and name), for
+// the refused operation's own error to carry.
+func errnoOf(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
+}
+
+func pathErr(op, name string, err error) error { return &fs.PathError{Op: op, Path: name, Err: err} }
 
 func (m *mux) Stat(name string) (fs.FileInfo, error) { return m.disk(name).Stat(name) }
 func (m *mux) ReadDir(name string) ([]fs.DirEntry, error) {
@@ -255,8 +274,5 @@ func (m *mux) CreateTemp(dir, pattern string) (dst.File, error) {
 // LockFile is dst.LockFile on the disk holding name.
 func (m *mux) LockFile(name string) (func() error, error) { return dst.LockFile(m.disk(name), name) }
 
-func init() {
-	muxhook.New = func(env sim.Env, root device.Disk, dirs []string, mounts []device.Disk) dst.FS {
-		return newMux(env, root, dirs, mounts)
-	}
-}
+// FreeSpace is the root disk's.
+func (m *mux) FreeSpace() (uint64, bool) { return dst.FreeSpace(m.root) }

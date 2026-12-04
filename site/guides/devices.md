@@ -63,8 +63,8 @@ It gets a `sim.Env`:
 Optional interfaces let faults and the report reach it: `Filler` (full
 disk), `Staller` (stops answering), `Corrupter` (silent corruption),
 `OpenFileLister`, `Mounter` (a root disk holding mounts), `Describer`
-(its draws on the failure report). Without one, it never gets that
-fault.
+(its draws on the failure report), `Releaser` (empties it when the run
+ends, below). Without one, it never gets that fault.
 
 ### A worked example: an object store as a filesystem
 
@@ -100,6 +100,20 @@ A device runs inside the simulation:
   the test didn't enable the fault, or the fault phase is over.
 
 Escape detectors and determinism checks catch breaches of the first two.
+
+## When a run ends
+
+Goroutines still blocked when a run ends stay parked for good: Go can't
+stop a goroutine. One that holds your device, or a file or socket of
+it, keeps everything the device reaches. Implement `device.Releaser`:
+`Release()` empties the device in place. blobfs's is in its lifecycle
+above. Clear what a held handle reaches, too, not only your tables.
+
+The runner calls `Release` once, when the run's result is complete, on
+every device of every host and on the network. No simulated goroutine
+runs again, so it needs no lock. Leave the device safe to hold: nothing
+calls it afterwards. A run the watchdog aborted isn't released.
+simdisk and simnet release through the same interface.
 
 ## Prove it behaves
 

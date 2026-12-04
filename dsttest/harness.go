@@ -60,6 +60,7 @@ type hooks struct {
 	canLose   func(*Host) bool // OnLoss
 	lost      func(*Host)
 	onCorrupt func(*Host, Corruption)
+	onRelease []func()
 	onPanic   func(v any) bool // OnPanic
 }
 
@@ -148,6 +149,36 @@ func (h *Harness) OnLoss(canLose func(m *Host) bool, lost func(m *Host)) {
 // tell a lost write the system reported (an error, a fail-stop) from one
 // it let pass. A nil fn is none.
 func (h *Harness) OnCorrupt(fn func(m *Host, c Corruption)) { h.onCorrupt = fn }
+
+// OnRelease registers fn to empty the test's own state (a fake's
+// tables, a model's history) once the run is over. The runner calls each
+// fn once, in the order registered, when the run's Result is complete,
+// after the simulation's state and its devices are released
+// (device.Releaser). A run's goroutines that are still blocked then stay
+// parked for good (Go can't stop them), and any of them may hold the
+// fake in its frame, keeping all it reaches alive until the process
+// ends: fn empties it in place, so such a frame keeps a shell
+// ([released-runs-hollow]). None of the run's goroutines runs again, so
+// fn needs no locking against them; what it empties must stay safe to
+// hold afterwards (nothing calls it). A run the watchdog aborted is not
+// released: its last goroutine may still be running. A nil fn is none.
+func (h *Harness) OnRelease(fn func()) {
+	if fn != nil {
+		h.onRelease = append(h.onRelease, fn)
+	}
+}
+
+// release drops the test's callbacks once the run's Result is complete
+// and released: a goroutine the run left parked may hold h (a setup
+// closure does), and through the callbacks (checks, State and Progress
+// functions, hooks) all the test state they close over, a history
+// included. None is called again. The rest of h, and its hosts, stay
+// readable ([released-runs-hollow]).
+func (h *Harness) release() {
+	h.hooks = hooks{}
+	h.always, h.final, h.workload = nil, nil, nil
+	h.states, h.progress = nil, nil
+}
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a
 // system that panics when its disk fails, say, as hashicorp/raft does when

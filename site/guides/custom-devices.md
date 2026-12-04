@@ -72,6 +72,11 @@ process's sessions, and all of them at a power loss:
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
 
+When the run ends, the runner calls `Release()` on a device that has
+one (`device.Releaser`). It empties the device for good, so goroutines
+left parked holding it keep a shell
+([When a run ends](/guides/devices#when-a-run-ends)).
+
 ## Wrappers keep what they wrap
 
 A wrapper (logging, metrics, encryption) with `Unwrap() any` keeps what

@@ -2572,8 +2572,8 @@ It gets a `sim.Env`:
 Optional interfaces let faults and the report reach it: `Filler` (full
 disk), `Staller` (stops answering), `Corrupter` (silent corruption),
 `OpenFileLister`, `Mounter` (a root disk holding mounts), `Describer`
-(its draws on the failure report). Without one, it never gets that
-fault.
+(its draws on the failure report), `Releaser` (empties it when the run
+ends, below). Without one, it never gets that fault.
 
 ### A worked example: an object store as a filesystem
 
@@ -2616,6 +2616,19 @@ func (f *FS) Crash() {
 
 // StopFaults ends the injected faults; slow uploads stay slow.
 func (f *FS) StopFaults() { f.calm = true }
+
+// Release empties the bucket once the run is over (device.Releaser): a
+// goroutine the run left parked may still hold the FS, or a handle and
+// through it an inode, so the inodes lose their bytes, not only the
+// tables their names. Nothing calls the FS again.
+func (f *FS) Release() {
+	for _, m := range []map[string]*inode{f.live, f.bucket} {
+		for _, ino := range m {
+			ino.data, ino.durable = nil, nil
+		}
+	}
+	f.live, f.bucket, f.locks = nil, nil, nil
+}
 ```
 ```go
 // blobfs's faults, declared as package faults declares the built-in ones.
@@ -2667,6 +2680,20 @@ A device runs inside the simulation:
   the test didn't enable the fault, or the fault phase is over.
 
 Escape detectors and determinism checks catch breaches of the first two.
+
+## When a run ends
+
+Goroutines still blocked when a run ends stay parked for good: Go can't
+stop a goroutine. One that holds your device, or a file or socket of
+it, keeps everything the device reaches. Implement `device.Releaser`:
+`Release()` empties the device in place. blobfs's is in its lifecycle
+above. Clear what a held handle reaches, too, not only your tables.
+
+The runner calls `Release` once, when the run's result is complete, on
+every device of every host and on the network. No simulated goroutine
+runs again, so it needs no lock. Leave the device safe to hold: nothing
+calls it afterwards. A run the watchdog aborted isn't released.
+simdisk and simnet release through the same interface.
 
 ## Prove it behaves
 
@@ -3086,6 +3113,23 @@ quarter of calls; in the real World it's always false.
 		batch = 1
 	}
 ```
+## When a run ends
+
+Goroutines still blocked when a run ends stay parked for good: Go can't
+stop a goroutine. One that holds your fake keeps everything the fake
+holds, for every seed the worker runs. Empty the fake with
+`h.OnRelease`:
+
+```go
+	store := &memStore{objects: map[string][]byte{}}
+	// The run is over: a goroutine left parked may still hold store.
+	h.OnRelease(func() { store.objects = nil })
+```
+The runner calls each function once, in order, when the run's result is
+complete, after the devices are released. No simulated goroutine runs
+again, so it needs no lock. Leave the fake safe to hold: nothing calls
+it afterwards. A run the watchdog aborted isn't released.
+
 Next: [Proving your checks work](guides/proving-checks.md).
 
 ---
@@ -3659,6 +3703,11 @@ func (f *Fake) Crash() { clear(f.sessions) }
 ```
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
+
+When the run ends, the runner calls `Release()` on a device that has
+one (`device.Releaser`). It empties the device for good, so goroutines
+left parked holding it keep a shell
+([When a run ends](guides/devices.md#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
 
@@ -4818,7 +4867,20 @@ pool, and later seeds in the same process picked them up: panics and
 nondeterminism in seeds that had done nothing wrong.
 
 So a process that runs many seeds accumulates their halted goroutines.
-A worker is how that memory is given back.
+What they reference can still be emptied. Once a run's result is
+complete, the runner releases the run in place
+([released-runs-hollow]):
+
+- the scheduler's tasks, timers, logs and machines;
+- every device with a `Release` (`device.Releaser`): simdisk's files,
+  simnet's unread and in-flight data, and your own devices' contents;
+- the test's checks and hooks, and what they close over (a history);
+- whatever your `h.OnRelease` functions empty (your fakes).
+
+A halted goroutine then keeps a shell, its stack, and what its own frames
+hold. In tutorial chapter 5 a finished seed retains about 160 KB, down
+from 680 KB; most of the rest is the test's own data. A worker is how
+that memory is given back.
 
 ## How a worker finds its sweep
 
@@ -6685,6 +6747,17 @@ release:
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
 
+### Releasing a finished run
+
+Goroutines still blocked when a run ends stay parked for good, and keep
+what they reference. Once a run's `Result` is complete, the runner now
+empties the run in place, so they keep shells: the scheduler's state,
+every device that implements the new `device.Releaser` (`Release()`;
+simdisk, simnet and `examples/blobfs` do), and every function the new
+`Harness.OnRelease(fn)` registered, for a test's fakes. A device or
+fake of your own that holds much data should implement or register one
+([devices-released], [on-release-called]).
+
 ### Renamed and removed in v0.3.0
 
 From the pre-release API review: old name, then what replaces it. Most
@@ -6739,6 +6812,15 @@ page is now generated from `docs/compatibility.md` and checked against
 it.
 
 ### Behaviour that changed under the same name
+
+- **A host's tree over several disks** (`dsttest.Mount`) resolves the
+  names involved before it refuses a rename or link across disks, or the
+  removal of a mount point, as Linux does: ordinary `Stat` calls on the
+  disks. A refusal is now a scheduling point on any disk and waits out a
+  stalled one, and the errors come in Linux's order: a rename across
+  disks from a missing directory is `ENOENT`, of a missing file
+  `EXDEV`; a link of a missing file is `ENOENT`, onto an existing name
+  `EEXIST` ([mounts]).
 
 - **Guided exploration** no longer counts go-dst-kit's own frames
   (dsttest's harness, the fault injector) as interleaving-pair sites, so
@@ -9166,6 +9248,20 @@ Verified:
     a pause there is no stall, and a sweep refuses the flag.
   - [html-self-contained] A bundle's page loads nothing from outside and has a
     lane for every host.
+  - [released-runs-hollow] Once a run's Result is complete, what the run owns
+    is emptied in place: its scheduler's tasks, timers, logs and machines;
+    its devices' contents (simdisk's files, those only a closed or stale handle
+    reaches included; simnet's unread and in-flight data); and the test's
+    callbacks (checks, State and Progress functions, hooks) with what they close
+    over. The goroutines it left parked for good keep only shells, their stacks,
+    and what their own frames hold; a run the watchdog aborted is left whole
+    (its last goroutine may still be running).
+  - [devices-released] Once a run's Result is complete, the runner calls
+    Release, once, on every device that is a device.Releaser: each host's disks,
+    mounts and named devices, the test's own included, then the network;
+    a goroutine the run left parked holding one keeps what Release left of it.
+  - [on-release-called] Each function Harness.OnRelease registered is called
+    once, in order, at the same point, after the devices.
   - [corpus-entry-versioned] A corpus entry carries its format's version and its
     run's fingerprint as "fingerprint". An entry from before versions ("trace"
     for the fingerprint) reads as before; one from a newer go-dst-kit, or one
@@ -9771,6 +9867,19 @@ func (h *Harness) OnPanic(isFailStop func(v any) bool)
     supervisor would. Any other panic, and any panic on a NeverCrash host, fails
     the run as before: keep isFailStop narrow, so a real bug (a nil dereference)
     still fails. A nil isFailStop is none: every panic fails the run.
+
+func (h *Harness) OnRelease(fn func())
+    OnRelease registers fn to empty the test's own state (a fake's tables, a
+    model's history) once the run is over. The runner calls each fn once, in the
+    order registered, when the run's Result is complete, after the simulation's
+    state and its devices are released (device.Releaser). A run's goroutines
+    that are still blocked then stay parked for good (Go can't stop them),
+    and any of them may hold the fake in its frame, keeping all it reaches alive
+    until the process ends: fn empties it in place, so such a frame keeps a
+    shell ([released-runs-hollow]). None of the run's goroutines runs again,
+    so fn needs no locking against them; what it empties must stay safe to hold
+    afterwards (nothing calls it). A run the watchdog aborted is not released:
+    its last goroutine may still be running. A nil fn is none.
 
 func (h *Harness) Partition(a, b []string)
     Partition cuts the network between two groups of hosts (by name; the test's
@@ -12357,10 +12466,9 @@ examples/blobfs is a disk of a test's own, end to end.
 Verified:
   - [public-face] Package device, simdisk and simnet import nothing of
     go-dst-kit but dst, device, sim, fault and faults (the faults they ask
-    about): a test's own device can do whatever ours do. The one exception
-    gives, never takes: simdisk sets internal/muxhook.New, so the simulation can
-    build a host's tree over several disks without simdisk's mux being public,
-    and uses nothing else of it.
+    about): a test's own device can do whatever ours do, and the simulation
+    reaches ours only through what it reaches any device by (its interfaces and
+    the optional ones here, Releaser included).
   - [streams-namespaced] Two devices drawing from the same label (two hosts'
     disks, a root disk and a mount, a disk and the network) get streams of their
     own, none the runner's; the built-ins' streams are exactly the labels they
@@ -12476,6 +12584,19 @@ type Period struct {
     link), because of which fault if the device knows (Fault: a property it
     asked about; "" lets the runner name the injection that started it at that
     moment), and when (Open while it lasts).
+
+type Releaser interface{ Release() }
+    Releaser is a device (a disk, a network, any device a host mounts) that lets
+    go of what it holds once its run is over. The runner calls Release on each,
+    once, when the run's Result is complete, after the simulation's own state
+    is released. A run's goroutines that are still blocked then stay parked for
+    good (Go can't stop them), and any of them may hold the device in its frame,
+    keeping all it reaches alive until the process ends: Release empties the
+    device in place, so such a frame keeps a shell ([released-runs-hollow]).
+    None of the simulation's goroutines runs again, so Release needs no locking
+    against them; the device must stay safe to hold afterwards (nothing calls
+    it), and nil maps or slices are fine. A run the watchdog aborted is not
+    released: its last goroutine may still be running.
 
 type Staller interface{ Stall(d time.Duration) bool }
     Staller can stop answering: every call reaching it blocks for d from now
@@ -12645,10 +12766,10 @@ real journaling filesystems allow, chosen by the seed:
     until the stall ends, then goes on as usual. A power loss ends a stall (the
     disk resets), and so does StopFaults; a kill doesn't.
   - Open files go stale after a crash.
-  - A host may have several disks (mux): a root disk, and disks mounted at
-    directories of it (Options.Dir), each with its own faults, random streams,
-    fill and stalls. A crash or kill reaches all of them; a rename or link
-    between disks fails with EXDEV, and removing or renaming a mount point
+  - A host may have several disks (the simulation's mux): a root disk, and disks
+    mounted at directories of it (Options.Dir), each with its own faults, random
+    streams, fill and stalls. A crash or kill reaches all of them; a rename or
+    link between disks fails with EXDEV, and removing or renaming a mount point
     (or a directory holding one) with EBUSY. A mount's directory is relative,
     as the processes name files ("wal").
   - A kill (the process dies, the host stays up) keeps the page cache:
@@ -12757,17 +12878,10 @@ Verified:
     one page replaced by another page of the same file, in its live and durable
     content alike, keeping its size; it returns what it did; it draws from a
     stream of its own, so a disk that is never corrupted crashes as before.
-  - [mounts] With a mux, every operation on a name at or under a mount's
-    directory reaches that disk and no other, so its rules, fill and stalls are
-    its own; a rename or link between disks fails with EXDEV, and removing or
-    renaming a mount point with EBUSY; names in files, entries and errors are
-    the host-tree names; each disk draws from streams of its own, so adding one
-    changes no other's crashes.
-  - [mount-dir-checked] New and newMux refuse (panic, naming it) a mount
-    directory the processes couldn't name: absolute ("/wal"), empty, the tree
-    itself, or escaping it; a relative one inside the tree mounts there.
-  - [mount-ancestor-busy] Renaming a directory that holds a mount point,
-    or renaming onto one, fails with EBUSY and changes nothing.
+  - [mount-dir-checked] New, and the simulation's mux for a disk of any device,
+    refuse (panic, naming it) a mount directory the processes couldn't name:
+    absolute ("/wal"), empty, the tree itself, or escaping it; a relative one
+    inside the tree mounts there.
   - [stop-faults-ends-stall] After StopFaults no operation waits for a stall:
     one blocked by it goes on then, and its "stalled" span ends then.
   - [holes-report-exact] When a crash writes a file back with holes, its pages
@@ -12917,6 +13031,18 @@ func (f *Disk) ProcessGone(p string)
 func (f *Disk) ReadDir(name string) ([]fs.DirEntry, error)
     ReadDir is os.ReadDir: entries sorted by name.
 
+func (f *Disk) Release()
+    Release empties the disk once the run's Result is complete
+    (device.Releaser): its trees, pending operations, locks and open handles'
+    table go, and with them the file contents a parked goroutine's World kept
+    alive. Nothing uses the disk again ([released-runs-hollow]).
+
+    It hollows what it can reach in place, not only the roots: a parked
+    goroutine's frame may hold a handle, and through it an inode and its bytes,
+    so every inode (in the live and durable trees, in a pending operation, or
+    open, unlinked or not) loses its contents, every pending operation its data,
+    and every handle its directory listing.
+
 func (f *Disk) Remove(name string) error
     Remove is os.Remove.
 
@@ -12970,10 +13096,10 @@ type Options struct {
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
 	// Dir, if set, is the directory of the host's tree this disk holds
-	// (a mount point, see mux): its names are that directory's, and its
-	// root is it. Empty: the disk holds the whole tree. It is relative,
-	// as the processes name files ("wal", not "/wal"): New and newMux
-	// panic on an absolute one, ".", or one escaping the tree.
+	// (a mount point): its names are that directory's, and its root is
+	// it. Empty: the disk holds the whole tree. It is relative, as the
+	// processes name files ("wal", not "/wal"): New and the simulation's
+	// mount panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
     Options configure a disk's fault behaviour.
@@ -13172,6 +13298,14 @@ func (n *Network) ProcessGone(p string)
     ProcessGone closes the sockets of process p (a kill), as the kernel closes
     them: what it wrote is still sent, then a FIN; data arriving later is
     answered with a reset; its ports are free.
+
+func (n *Network) Release()
+    Release empties the network once the run's Result is complete
+    (device.Releaser): every connection it can reach (live, pruned but still
+    held, queued at a listener, being dialed) loses its unread and in-flight
+    data, every UDP socket its datagrams, and the network its tables.
+    A goroutine the run left parked may hold a connection in its frame; it keeps
+    a shell. Nothing uses the network again ([released-runs-hollow]).
 
 func (n *Network) StopFaults()
     StopFaults turns off random connection resets (the runner's recovery phase).

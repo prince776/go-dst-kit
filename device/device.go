@@ -37,10 +37,9 @@
 // Verified:
 //   - [public-face] Package device, simdisk and simnet import nothing of
 //     go-dst-kit but dst, device, sim, fault and faults (the faults they
-//     ask about): a test's own device can do whatever ours do. The one
-//     exception gives, never takes: simdisk sets internal/muxhook.New, so
-//     the simulation can build a host's tree over several disks without
-//     simdisk's mux being public, and uses nothing else of it.
+//     ask about): a test's own device can do whatever ours do, and the
+//     simulation reaches ours only through what it reaches any device by
+//     (its interfaces and the optional ones here, Releaser included).
 //   - [streams-namespaced] Two devices drawing from the same label (two
 //     hosts' disks, a root disk and a mount, a disk and the network)
 //     get streams of their own, none the runner's; the built-ins' streams
@@ -68,6 +67,20 @@ type Disk interface {
 	// (a full disk frees up, a stall ends at once).
 	StopFaults()
 }
+
+// Releaser is a device (a disk, a network, any device a host mounts)
+// that lets go of what it holds once its run is over. The runner calls
+// Release on each, once, when the run's Result is complete, after the
+// simulation's own state is released. A run's goroutines that are still
+// blocked then stay parked for good (Go can't stop them), and any of
+// them may hold the device in its frame, keeping all it reaches alive
+// until the process ends: Release empties the device in place, so such
+// a frame keeps a shell ([released-runs-hollow]). None of the
+// simulation's goroutines runs again, so Release needs no locking
+// against them; the device must stay safe to hold afterwards (nothing
+// calls it), and nil maps or slices are fine. A run the watchdog
+// aborted is not released: its last goroutine may still be running.
+type Releaser interface{ Release() }
 
 // The injector drives these on disks that have them (Faults.Disk,
 // Faults.Gray, Faults.Corrupt); a disk without one never gets that fault.

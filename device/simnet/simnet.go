@@ -172,6 +172,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"weak"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
@@ -270,12 +271,13 @@ type Network struct {
 	pipes   []*pipe
 	dials   []*dial
 	links   map[[2]string]*link
-	calm    bool          // StopFaults: links no longer lose segments or datagrams, nor block UDP
-	linky   bool          // a link property is on: links may differ (else every link is plain)
-	udpRng  *rand.Rand    // lossy links' datagram losses (its own stream: other draws stay put)
-	calmAt  time.Duration // when StopFaults made it calm
-	spike   bool          // link.latency-spike: the mean latency x20
-	pruneAt int           // newConn prunes once pipes reach this many
+	calm    bool                 // StopFaults: links no longer lose segments or datagrams, nor block UDP
+	linky   bool                 // a link property is on: links may differ (else every link is plain)
+	udpRng  *rand.Rand           // lossy links' datagram losses (its own stream: other draws stay put)
+	calmAt  time.Duration        // when StopFaults made it calm
+	spike   bool                 // link.latency-spike: the mean latency x20
+	pruneAt int                  // newConn prunes once pipes reach this many
+	pruned  []weak.Pointer[pipe] // the pipes prune forgot, for release: a parked goroutine may still hold one
 }
 
 // New returns a network with no hosts. Its streams are env's: Rand("")
@@ -925,10 +927,60 @@ func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob str
 // skip exactly those before drawing, so forgetting them changes no draw;
 // nothing else of them is reachable ([conns-forgotten]).
 func (n *Network) prune() {
+	n.pruned = slices.DeleteFunc(n.pruned, func(w weak.Pointer[pipe]) bool { return w.Value() == nil })
 	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
 		a, b := p.from, p.to
-		return (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+		over := (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
+		if over {
+			n.pruned = append(n.pruned, weak.Make(p))
+		}
+		return over
 	})
+}
+
+// Release empties the network once the run's Result is complete
+// (device.Releaser): every
+// connection it can reach (live, pruned but still held, queued at a
+// listener, being dialed) loses its unread and in-flight data, every UDP
+// socket its datagrams, and the network its tables. A goroutine the run
+// left parked may hold a connection in its frame; it keeps a shell.
+// Nothing uses the network again ([released-runs-hollow]).
+func (n *Network) Release() {
+	hollow := func(e *endpoint) {
+		if e == nil || e.peer == nil {
+			return // nil, or hollowed already
+		}
+		for _, x := range []*endpoint{e, e.peer} {
+			x.out.segs, x.out.n, x.out.from, x.out.to = nil, nil, nil, nil
+			x.buf, x.err, x.n, x.h, x.out = nil, nil, nil, nil, nil
+		}
+		e.peer.peer, e.peer = nil, nil
+	}
+	for _, p := range n.pipes {
+		hollow(p.from)
+	}
+	for _, w := range n.pruned {
+		if p := w.Value(); p != nil {
+			hollow(p.from)
+		}
+	}
+	for _, d := range n.dials {
+		hollow(d.conn)
+		hollow(d.a)
+	}
+	for _, h := range n.hosts {
+		for _, l := range h.listeners {
+			for _, e := range l.queue {
+				hollow(e)
+			}
+			l.queue = nil
+		}
+		for _, pc := range h.packets {
+			pc.buf = nil
+		}
+		h.listeners, h.packets = nil, nil
+	}
+	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
 }
 
 func (p *pipe) push(seg segment) {
@@ -1289,6 +1341,7 @@ var (
 	_ device.LinkReporter     = (*Network)(nil)
 	_ device.TimelineReporter = (*Network)(nil)
 	_ device.LatencyReporter  = (*Network)(nil)
+	_ device.Releaser         = (*Network)(nil)
 )
 
 // StopFaults turns off random connection resets (the runner's recovery

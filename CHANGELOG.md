@@ -74,6 +74,17 @@ release:
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
 
+### Releasing a finished run
+
+Goroutines still blocked when a run ends stay parked for good, and keep
+what they reference. Once a run's `Result` is complete, the runner now
+empties the run in place, so they keep shells: the scheduler's state,
+every device that implements the new `device.Releaser` (`Release()`;
+simdisk, simnet and `examples/blobfs` do), and every function the new
+`Harness.OnRelease(fn)` registered, for a test's fakes. A device or
+fake of your own that holds much data should implement or register one
+([devices-released], [on-release-called]).
+
 ### Renamed and removed in v0.3.0
 
 From the pre-release API review: old name, then what replaces it. Most
@@ -128,6 +139,15 @@ page is now generated from `docs/compatibility.md` and checked against
 it.
 
 ### Behaviour that changed under the same name
+
+- **A host's tree over several disks** (`dsttest.Mount`) resolves the
+  names involved before it refuses a rename or link across disks, or the
+  removal of a mount point, as Linux does: ordinary `Stat` calls on the
+  disks. A refusal is now a scheduling point on any disk and waits out a
+  stalled one, and the errors come in Linux's order: a rename across
+  disks from a missing directory is `ENOENT`, of a missing file
+  `EXDEV`; a link of a missing file is `ENOENT`, onto an existing name
+  `EEXIST` ([mounts]).
 
 - **Guided exploration** no longer counts go-dst-kit's own frames
   (dsttest's harness, the fault injector) as interleaving-pair sites, so

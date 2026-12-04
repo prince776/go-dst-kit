@@ -58,7 +58,20 @@ pool, and later seeds in the same process picked them up: panics and
 nondeterminism in seeds that had done nothing wrong.
 
 So a process that runs many seeds accumulates their halted goroutines.
-A worker is how that memory is given back.
+What they reference can still be emptied. Once a run's result is
+complete, the runner releases the run in place
+([released-runs-hollow]):
+
+- the scheduler's tasks, timers, logs and machines;
+- every device with a `Release` (`device.Releaser`): simdisk's files,
+  simnet's unread and in-flight data, and your own devices' contents;
+- the test's checks and hooks, and what they close over (a history);
+- whatever your `h.OnRelease` functions empty (your fakes).
+
+A halted goroutine then keeps a shell, its stack, and what its own frames
+hold. In tutorial chapter 5 a finished seed retains about 160 KB, down
+from 680 KB; most of the rest is the test's own data. A worker is how
+that memory is given back.
 
 ## How a worker finds its sweep
 

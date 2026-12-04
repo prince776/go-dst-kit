@@ -3,6 +3,7 @@ package sched
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -110,5 +111,39 @@ func TestSampleIsTheStep(t *testing.T) {
 	}
 	if !sleeper {
 		t.Fatalf("step 2's own stall wasn't warned of: %v", s.Warnings())
+	}
+}
+
+// Verifies: [run-outlives-watcher]
+// Fails if: Run returns while its watcher goroutine is still at work (here
+// inside a slow sample of a step that ended meanwhile), so the watcher may
+// read a Task as the caller releases it; or, against vacuity, the
+// watcher never sampled the step.
+func TestRunOutlivesWatcher(t *testing.T) {
+	var inSample atomic.Int32
+	var sampled atomic.Bool
+	sampleHook = func() {
+		inSample.Add(1)
+		sampled.Store(true)
+		time.Sleep(200 * time.Millisecond)
+		inSample.Add(-1)
+	}
+	defer func() { sampleHook = nil }()
+	s := New(Options{Seed: 1, StallWarn: 20 * time.Millisecond, BusyAfter: 10 * time.Second})
+	m := s.NewMachine("m")
+	// Blocked outside the World past StallWarn: the watcher samples it,
+	// and the step (and the run) ends while the sample is still going.
+	root := s.Spawn(m, "sleeper", func() { time.Sleep(60 * time.Millisecond) })
+	err := s.Run(root.Done)
+	busy := inSample.Load()
+	s.Shutdown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sampled.Load() {
+		t.Fatal("the watcher never sampled the blocked step: the test proves nothing")
+	}
+	if busy != 0 {
+		t.Fatal("Run returned while its watcher was still sampling: it may read the run's Tasks after Run, as Release clears them")
 	}
 }

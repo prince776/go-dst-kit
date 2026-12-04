@@ -37,6 +37,20 @@
 //     stays. Links with zero shares change nothing.
 //   - [udp-blocked] A link that blocks UDP drops every datagram while TCP
 //     on it flows, until the network is calm.
+//   - [mounts] A host's tree over several disks (mux.go): every
+//     operation on a name at or under a mount's directory reaches that
+//     disk and no other, so its rules, fill and stalls are its own; a
+//     rename or link between disks fails with EXDEV, and removing or
+//     renaming a mount point with EBUSY, each after the names involved
+//     are resolved as Linux resolves them, by ordinary Stat calls on
+//     their disks (rename: both parents, EXDEV, the old name, EBUSY;
+//     link: the old name, the new one's parent, EEXIST, EXDEV), so a
+//     refusal waits out a stalled disk and a missing name is ENOENT on
+//     any disk; names in files, entries and errors are the host-tree
+//     names; each disk draws from streams of its own, so adding one
+//     changes no other's crashes.
+//   - [mount-ancestor-busy] Renaming a directory that holds a mount
+//     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
 // Depends on: dst, device, internal/devenv, internal/sched, device/simdisk,
 // device/simnet
@@ -58,7 +72,6 @@ import (
 	"github.com/prince776/go-dst-kit/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
-	"github.com/prince776/go-dst-kit/internal/muxhook"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -332,8 +345,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			dirs = append(dirs, dir)
 		}
 		m.Dirs = append(m.Dirs, dirs...)
-		muxEnv := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/mounts", name, "machine/"+name+"/mux", "config/machine/"+name+"/mux/", s.hooks)
-		m.fs = muxhook.New(muxEnv, m.Disks[0], dirs, m.Disks[1:])
+		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
 	}
 	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {
@@ -574,4 +586,30 @@ func (s *Sim) SimNet() *simnet.Network {
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// Release lets go of what the run owns once its result is complete
+// (sched's Scheduler.Release), then calls Release on each device that is
+// a device.Releaser (each host's disks and devices, hosts in order and
+// devices by name, then the network) and reports true: the goroutines
+// the run left parked hold only shells. A run the watchdog aborted is
+// left whole, devices too, and Release reports false: its last
+// goroutine may still be running.
+func (s *Sim) Release() bool {
+	if !s.S.Release() {
+		return false
+	}
+	for _, m := range s.order {
+		for _, p := range m.parts {
+			if r, ok := p.Value.(device.Releaser); ok {
+				r.Release()
+			}
+		}
+		m.sim, m.Start, m.Procs, m.Comps, m.parts, m.devices = nil, nil, nil, nil, nil, nil
+	}
+	if r, ok := s.Net.(device.Releaser); ok {
+		r.Release()
+	}
+	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
+	return true
 }

@@ -52,8 +52,8 @@
 //     power loss ends a stall (the disk resets), and so does StopFaults;
 //     a kill doesn't.
 //   - Open files go stale after a crash.
-//   - A host may have several disks (mux): a root disk, and disks
-//     mounted at directories of it (Options.Dir), each with its own
+//   - A host may have several disks (the simulation's mux): a root disk,
+//     and disks mounted at directories of it (Options.Dir), each with its own
 //     faults, random streams, fill and stalls. A crash or kill reaches
 //     all of them; a rename or link between disks fails with EXDEV, and
 //     removing or renaming a mount point (or a directory holding one)
@@ -181,19 +181,11 @@
 //     its live and durable content alike, keeping its size; it returns
 //     what it did; it draws from a stream of its own, so a disk that is
 //     never corrupted crashes as before.
-//   - [mounts] With a mux, every operation on a name at or under a
-//     mount's directory reaches that disk and no other, so its rules,
-//     fill and stalls are its own; a rename or link between disks fails
-//     with EXDEV, and removing or renaming a mount point with EBUSY; names
-//     in files, entries and errors are the host-tree names; each disk
-//     draws from streams of its own, so adding one changes no other's
-//     crashes.
-//   - [mount-dir-checked] New and newMux refuse (panic, naming it) a
-//     mount directory the processes couldn't name: absolute ("/wal"),
-//     empty, the tree itself, or escaping it; a relative one inside the
-//     tree mounts there.
-//   - [mount-ancestor-busy] Renaming a directory that holds a mount
-//     point, or renaming onto one, fails with EBUSY and changes nothing.
+//   - [mount-dir-checked] New, and the simulation's mux for a disk of
+//     any device, refuse (panic, naming it) a mount
+//     directory the processes couldn't name: absolute ("/wal"), empty,
+//     the tree itself, or escaping it; a relative one inside the tree
+//     mounts there.
 //   - [stop-faults-ends-stall] After StopFaults no operation waits for a
 //     stall: one blocked by it goes on then, and its "stalled" span ends
 //     then.
@@ -259,6 +251,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"weak"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
@@ -285,10 +278,10 @@ type Options struct {
 	// PageSize is the page size for holes (0: 4096). Tests make it small.
 	PageSize int
 	// Dir, if set, is the directory of the host's tree this disk holds
-	// (a mount point, see mux): its names are that directory's, and its
-	// root is it. Empty: the disk holds the whole tree. It is relative,
-	// as the processes name files ("wal", not "/wal"): New and newMux
-	// panic on an absolute one, ".", or one escaping the tree.
+	// (a mount point): its names are that directory's, and its root is
+	// it. Empty: the disk holds the whole tree. It is relative, as the
+	// processes name files ("wal", not "/wal"): New and the simulation's
+	// mount panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
 
@@ -297,11 +290,16 @@ var ErrStale = syscall.ESTALE
 
 // Disk is one host's disk.
 type Disk struct {
-	opts  Options
-	env   sim.Env
-	name  string // the host's
-	rng   *rand.Rand
-	holes *rand.Rand // hole page choices only ([holes-own-stream])
+	// gone are the handles that left open (closed, stale after a crash,
+	// their process dead), for Release: a parked goroutine may hold one,
+	// and through it an inode no tree has any more.
+	gone   []weak.Pointer[file]
+	goneAt int // forget's compaction point
+	opts   Options
+	env    sim.Env
+	name   string // the host's
+	rng    *rand.Rand
+	holes  *rand.Rand // hole page choices only ([holes-own-stream])
 	// unordered: directory changes survive a crash per name
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
@@ -350,6 +348,7 @@ var (
 	_ device.Corrupter        = (*Disk)(nil)
 	_ device.OpenFileLister   = (*Disk)(nil)
 	_ device.Mounter          = (*Disk)(nil)
+	_ device.Releaser         = (*Disk)(nil)
 )
 
 // Corrupt corrupts one regular file holding data, chosen from the disk's
@@ -1467,6 +1466,7 @@ func (f *Disk) ProcessGone(p string) {
 		if h.owner == p {
 			h.gone = true
 			delete(f.open, h)
+			f.forget(h)
 		}
 	}
 	for ino, l := range f.locks {
@@ -1482,6 +1482,9 @@ func (f *Disk) ProcessGone(p string) {
 // lock free, and what wasn't durable may be lost.
 func (f *Disk) Crash() {
 	f.gen++
+	for h := range f.open {
+		f.forget(h)
+	}
 	f.open = nil
 	f.locks = nil
 	f.endStall() // a power loss resets the disk
@@ -2031,6 +2034,7 @@ func (h *file) Close() error {
 	}
 	h.closed = true
 	delete(h.fs.open, h)
+	h.fs.forget(h)
 	if h.fs.metaError(faults.DiskErrorsClose(), "close", "close") {
 		return pathErr("close", h.name, syscall.EIO) // closed anyway, as close(2)
 	}
@@ -2092,4 +2096,64 @@ func (f *Disk) LockFile(name string) (func() error, error) {
 		}
 		return nil
 	}, nil
+}
+
+// forget notes, weakly, a handle that left open, for Release.
+func (f *Disk) forget(h *file) {
+	if len(f.gone) >= f.goneAt {
+		f.gone = slices.DeleteFunc(f.gone, func(w weak.Pointer[file]) bool { return w.Value() == nil })
+		f.goneAt = max(64, 2*len(f.gone))
+	}
+	f.gone = append(f.gone, weak.Make(h))
+}
+
+// Release empties the disk once the run's Result is complete
+// (device.Releaser): its trees, pending operations, locks and open
+// handles' table go, and with them the file contents a parked
+// goroutine's World kept alive. Nothing uses the disk again
+// ([released-runs-hollow]).
+//
+// It hollows what it can reach in place, not only the roots: a parked
+// goroutine's frame may hold a handle, and through it an inode and its
+// bytes, so every inode (in the live and durable trees, in a pending
+// operation, or open, unlinked or not) loses its contents, every pending
+// operation its data, and every handle its directory listing.
+func (f *Disk) Release() {
+	seen := map[*inode]bool{}
+	var hollow func(n *inode)
+	hollow = func(n *inode) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		live, durable := n.liveDents, n.durableDents
+		n.live, n.durable, n.liveDents, n.durableDents = nil, nil, nil, nil
+		for _, c := range live {
+			hollow(c)
+		}
+		for _, c := range durable {
+			hollow(c)
+		}
+	}
+	hollow(f.root)
+	for _, o := range f.pending {
+		hollow(o.ino)
+		hollow(o.dir)
+		hollow(o.dir2)
+		o.data = nil
+	}
+	for h := range f.open {
+		hollow(h.ino)
+		h.dirOrder = nil
+	}
+	for _, w := range f.gone {
+		if h := w.Value(); h != nil {
+			hollow(h.ino)
+			h.dirOrder = nil
+		}
+	}
+	f.gone = nil
+	f.root, f.pending, f.locks, f.open = nil, nil, nil, nil
+	f.stalls, f.fulls, f.stallWake, f.env = nil, nil, nil, nil
+	f.onCrashLoss, f.onCrashLost, f.onHoles, f.onDirsUnordered = nil, nil, nil, nil
 }

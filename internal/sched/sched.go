@@ -10,6 +10,10 @@
 //
 // Verified:
 //   - [one-at-a-time] At most one task runs at any moment.
+//   - [run-outlives-watcher] Run returns only once its watcher (the
+//     stall and watchdog goroutine) has stopped: after Run, nothing but
+//     the run's own parked goroutines holds its Tasks, so Release can
+//     clear them.
 //   - [seed-replays] The same seed and program give the same sequence of
 //     scheduling decisions and the same fingerprint.
 //   - [deadlock-reported] A run where nothing can run or wake fails, listing
@@ -114,6 +118,7 @@ package sched
 import (
 	"cmp"
 	"container/heap"
+	"context"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -1109,7 +1114,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	t.wake = make(chan struct{})
 	s.runnable = append(s.runnable, t)
 	s.Logf("spawn %s", t)
-	go t.main(fn)
+	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
 }
 
@@ -1124,8 +1129,8 @@ func (t *Task) String() string {
 	return fmt.Sprintf("%s#%d", t.Name, t.ID)
 }
 
-func (t *Task) main(fn func()) {
-	pprof.SetGoroutineLabels(t.s.st.labels) // the stall watcher finds the run's goroutines by it
+func (t *Task) main(fn func(), labels context.Context) {
+	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
 	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
@@ -1900,10 +1905,16 @@ func (s *Scheduler) Resume(m *Machine) {
 // Run runs tasks until done reports true, a task fails, or the run
 // deadlocks. done is checked between steps.
 func (s *Scheduler) Run(done func() bool) error {
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
+	stopWatch, watched := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(stopWatch)
+		<-watched // nothing of the run is read once Run returns ([run-outlives-watcher])
+	}()
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
-	go s.watch(stopWatch)
+	go func() {
+		defer close(watched)
+		s.watch(stopWatch)
+	}()
 	g := goid.Cheap()
 	s.loopGoid.Store(g)
 	s.looping.Store(true)
@@ -2230,6 +2241,38 @@ func (s *Scheduler) Shutdown() {
 		parkedGoroutines.Add(int64(s.parkedN))
 		parkedRuns.Add(1)
 	}
+}
+
+// Release lets go of what the run owns, once its Result is complete:
+// the goroutines Shutdown left parked never run again, but each still
+// holds its Task, so a Task that pointed at the Scheduler (and through
+// it every task, timer, log and machine of the run) kept all of it alive
+// until the process ended. After Release a parked goroutine's Task is a
+// shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
+// A run the watchdog aborted is left as it is: the goroutine that held
+// the baton may still be running, and will halt at its next World
+// operation, through the Scheduler. Release reports whether it let go,
+// so the caller leaves the run's devices whole too when it didn't.
+func (s *Scheduler) Release() bool {
+	if !s.shuttingDown || s.over.Load() {
+		return false
+	}
+	for _, t := range s.tasks {
+		t.s, t.sleepTimer, t.wokenBy, t.call, t.Parent = nil, Timer{}, nil, nil, nil
+		if t.state == finished {
+			t.Machine = nil
+		}
+	}
+	for _, m := range s.machines {
+		m.s, m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, nil, nil
+	}
+	s.tasks, s.runnable, s.cur, s.spinners, s.lastStepper, s.lastPick = nil, nil, nil, nil, nil, nil
+	s.events, s.machines, s.queues, s.locals, s.streams = nil, nil, nil, nil, nil
+	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
+	s.nilWorlds, s.drops, s.eligible, s.permBuf = nil, nil, nil, nil
+	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
+	s.running.Store(nil)
+	return true
 }
 
 // parkedGoroutines and parkedRuns are Parked's counts.
