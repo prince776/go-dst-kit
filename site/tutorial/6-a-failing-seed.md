@@ -104,7 +104,7 @@ The run is deterministic, so breakpoints and prints don't change it.
 
 A failure can also be the test's own: a check that promises too much,
 or a workload no client would run. [When a seed
-fails](/guides/debugging#_5-the-system-or-the-harness) has the checklist.
+fails](/guides/debugging#_5-is-it-the-system-or-the-test) has the checklist.
 
 ## What's missing
 

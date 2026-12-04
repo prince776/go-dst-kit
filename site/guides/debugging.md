@@ -70,10 +70,10 @@ waits on. For the rest, ask each host:
 A goroutine waiting on the same thing in every sample (a dial, a lock,
 a reply) is where the liveness bug is.
 
-## 5. The system, or the harness?
+## 5. Is it the system or the test?
 
-A failure is a bug in the system or in the test harness. Before fixing
-the system, check the harness:
+A failure is a bug in the system under test or in the test. Before
+fixing the system, check the test:
 
 - **Does the check promise more than the system?** ([Promise only what
   the system promises](/guides/checks#promise-only-what-the-system-promises).)
