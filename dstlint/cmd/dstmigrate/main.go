@@ -171,6 +171,15 @@
 //     atomic call's operand; otherwise it stays, reported with the
 //     reason. sync/atomic's types become dst's of the same name unless
 //     the package hands one to another package's function.
+//   - [fallback-after-nil-check] -world-field's read of the World from
+//     a config passed by pointer (w := dst.Or(opts.World)) never
+//     dereferences a nil the original didn't: it goes where the function
+//     shows the pointer isn't nil, and before its first use of the
+//     World (just before the first statement that always reads through
+//     the pointer, or just after an `if opts == nil` that returns,
+//     panics or sets a new value, whichever comes first). When the
+//     function shows no such place, the read is guarded (`if opts !=
+//     nil`), after a default the function gives a nil, and reported.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -857,7 +866,7 @@ func (m *migrator) file(f *ast.File) bool {
 		uses := m.wUses
 		m.decl(d)
 		if fallback != "" && m.wUses > uses {
-			m.worldFallback(fd, fallback)
+			m.worldFallback(f, fd, fallback)
 		}
 	}
 	m.addWorldFields(f)
