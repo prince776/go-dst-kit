@@ -48,7 +48,15 @@ acknowledgement.
 Injected latency waits on the caller's context. If the context ends
 first, `Call` returns its error, but the operation still happens unless
 the decision was Fail. A context already done means the request is
-never sent.
+never sent. So the fake should act like a server that has the request,
+not give up because the caller's context is done.
+
+If you already write wrappers with pre- and post-call error hooks, Fail
+is the pre-call error and FailAfter the post-call one; the runner
+chooses them from the seed, so a failure replays, rates vary per seed
+and each firing is counted. `dst.Do` is `Call` for an operation that
+returns only an error and takes no context: both faults return
+`dst.ErrInjected`.
 
 ## Choosing the errors
 

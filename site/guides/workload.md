@@ -18,7 +18,9 @@ anything outside is shared between seeds.
   process that can die on its own.
 - **Clients are the workload.** `h.Go` starts them on the test's own
   host, which never fails. One still blocked at the end of the run fails
-  the seed as stuck, with what it waits on.
+  the seed as stuck, with what it waits on, and so does any goroutine it
+  started. A loop meant to run forever (a background poller) goes on
+  `h.World().Go` instead.
 - **Fakes and the model go outside every host,** in the setup function,
   so they survive every crash ([Faking the services you
   call](/guides/fakes)).
@@ -49,6 +51,35 @@ the World's clock:
 The `Abandon` case matters most: the checker lets a timed-out write
 take effect later. [Checks that mean something](/guides/checks) covers
 the rest of the model.
+
+### A consensus library: put a service on it
+
+To check a replicated log (Raft, Paxos) for linearizability, put a small
+key-value service on it, as an application would, and record its
+clients' history:
+
+- **The state machine** applies commands `{ID, Key, Value, Get}` to a
+  map. A command whose ID it has already applied (a client's retry,
+  appended to the log again) is answered from its first application, as
+  Raft's client sessions do, so a retry can't show as a write applied
+  twice. It also checks the log: each index once, in increasing order
+  (`h.Always`).
+- **Writes** go through the log and wait for the result.
+- **Reads** go through the log too, or by ReadIndex (Raft paper §6.4):
+  once per term, commit an entry of that term (a barrier); then, per read, take the
+  commit index, confirm leadership with a quorum, wait until the state
+  machine has applied that far, and read locally. Record both read
+  paths: ReadIndex is where stale reads hide.
+- **Outcomes:** an operation that never entered the log (not the
+  leader, an enqueue timeout) is `Fail`; a read with no answer is `Fail`
+  too, since it changed nothing, which spares the checker an operation
+  it would have to try at every point; a write with no answer is
+  `Abandon`.
+
+Beside the history, keep the checks that don't need one: acknowledged
+writes survive, every member applied the same sequence, every member
+catches up once faults stop. Plant a ReadIndex without the commit for
+the linearizability check alone: the other checks don't see it.
 
 ## How long a run lasts
 
@@ -86,7 +117,10 @@ pace or a client type; the rest then run more often. Some bugs show only
 without a behaviour that crowds them out: on go-diskqueue, lagging
 consumers hide one bug and expose another.
 
-`Options.Features` pins features; `{"*": true}` pins them all. Keep one
+`Options.Features` pins features: `{"*": true}` pins them all on,
+`{"*": false, "x": true}` all off but x. A failing seed's report lists
+its features, and `dstbench` shows features that change a bug's rate
+threefold either way. Keep one
 sweep of the original workload as a floor, since features trade the
 easy bugs' rate for the hard ones'. Don't put a rare trigger behind a
 feature: a bug needing two gets a quarter of the seeds.

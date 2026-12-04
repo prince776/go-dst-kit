@@ -70,6 +70,35 @@ The example's other two escapes are blocked warnings: `x/time/rate`'s
 - **A goroutine with its own profiler labels** (`pprof.Do`) hides from
   the watcher.
 
+## Remedies dstlint points to
+
+[Compatibility](/reference/compatibility#fidelity-how-close-the-simulation-is-to-the-real-thing)
+lists what a simulation doesn't model (package-level variables, the
+pid and environment, exit, signals, cgo); dstlint reports each in
+simulated code. The fixes that need more than a substitution:
+
+- **`iter.Pull`** runs the sequence on a coroutine the World didn't
+  start, so a World operation in it fails the run. Range over the
+  sequence instead.
+- **A finalizer that asserts an object was closed** (and exits if not)
+  misfires in a simulation, where a crash abandons a machine's objects
+  open. Don't register it for objects made in a simulated World
+  (`dst.Simulated(w)` at construction), and find leaks with the runner
+  instead: goroutines left at a run's end, or an `h.Final` that counts
+  what is still open.
+- **A pooled value that is itself World-bound** (a `*dst.Timer` in a
+  `dst.Pool`): `New` can't know the caller's World. Branch where the
+  World is known: `if dst.Simulated(w)`, make one in `w`; otherwise take
+  one from the pool, which keeps the real World's pooling exactly.
+- **An exported API that returns a channel** (`CloseChan() <-chan
+  struct{}`): dstmigrate changes its result to `dst.Chan[T]`, which
+  breaks callers. Keep the signature with `c.Raw()`, the native channel
+  behind a real World's `dst.Chan` (it panics on a simulated one), and
+  give simulated callers the `dst.Chan` through another method.
+- **A receive-only channel a library hands you** is used through
+  `dst.RecvOnly(ch)`, in the real World only: a simulated World can't
+  wait on it. Fake the library in a simulation.
+
 ## dstlint
 
 ```
