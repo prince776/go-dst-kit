@@ -156,12 +156,15 @@ func inc(w *dst.World, id string) bool {
 	return err == nil && line == "ok\n"
 }
 
+// #region mount
 var flaps = dsttest.Options{
 	Seeds:      100,
 	Faults:     fault.Enable("link.cut").With(hubnet.Faults...),
-	Network:    hub(hubnet.Bugs{}),
+	Network:    hub(hubnet.Bugs{}), // func(env sim.Env) device.Network
 	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
 }
+
+// #endregion mount
 
 // Verifies: [hubnet-honours-faults]
 // Fails if: the counter miscounts on a hubnet whose ports flap and whose

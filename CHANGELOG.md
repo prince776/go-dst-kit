@@ -253,6 +253,12 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A network without datagrams can pass `devicetest.Net`.** A network
+  whose `ListenPacket` (and `Dial("udp")`) returns an error that is
+  `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
+  with `t.Logf` as `NAME: skipped, why`; any other error fails them as
+  before. `examples/hubnet` is such a network: a network of a test's
+  own, in place of simnet, built on the public packages alone.
 - **Simulated connections have TCP keep-alive**, on by default with
   Go's settings (15s idle, a probe every 15s, 9 probes). A connection
   whose peer's host lost power, or is cut off, now fails with
