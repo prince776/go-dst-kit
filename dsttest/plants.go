@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prince776/go-dst-kit/dstbugs"
+	"github.com/prince776/go-dst-kit/dst/dstbugs"
 )
 
 // A Plant is a bug planted behind dstbugs.Bug, and the checks that must

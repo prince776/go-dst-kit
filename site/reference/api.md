@@ -12,7 +12,7 @@ documents every identifier, with runnable examples.
 | [`fault`](#fault-and-faults), `fault/faults` | declaring faults and enabling them; the built-in ones |
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
-| [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
+| [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
@@ -173,7 +173,7 @@ implementation.
 
 ## `dstbugs`
 
-[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dstbugs)
+[godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst/dstbugs)
 
 `Bug(name)` and `Fix(name)` are switches, on only in a `dstbugs`-tagged
 build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant

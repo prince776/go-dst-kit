@@ -136,6 +136,7 @@ are mechanical; sed them in a fork.
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
 | `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 | package `github.com/prince776/go-dst-kit/faults` | `github.com/prince776/go-dst-kit/fault/faults`, beside `fault`. The package name stays `faults`, so only the import line changes: `sed -i 's#go-dst-kit/faults"#go-dst-kit/fault/faults"#' $(grep -rl go-dst-kit/faults --include=*.go .)` |
+| package `github.com/prince776/go-dst-kit/dstbugs` | `github.com/prince776/go-dst-kit/dst/dstbugs`, beside the World it ships with in production builds. The package name stays `dstbugs`: `sed -i 's#go-dst-kit/dstbugs"#go-dst-kit/dst/dstbugs"#' $(grep -rl go-dst-kit/dstbugs --include=*.go .)` |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,

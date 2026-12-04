@@ -37,7 +37,7 @@ From v1.0.0, each package promises this:
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
 | `integration/dsthttp` | stable | no breaking change before v2 |
-| `dstbugs` | stable | no breaking change before v2 |
+| `dst/dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |

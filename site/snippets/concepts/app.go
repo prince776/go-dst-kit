@@ -9,7 +9,7 @@ import (
 	"errors"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/dstbugs"
+	"github.com/prince776/go-dst-kit/dst/dstbugs"
 )
 
 // DB stands in for the program under test.
