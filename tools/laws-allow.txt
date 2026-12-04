@@ -1,4 +1,4 @@
-# laws-allow.txt: what tools/check-laws.py excuses.
+# laws-allow.txt: what checklaws (tools/cmd/checklaws) excuses.
 #
 # A directory (ending in /): no test under it needs a Verifies line.
 # "FILE TEST": that test doesn't. "duplicate ID": that law id may be

@@ -63,5 +63,5 @@ record the hand-break in the commit.
 ## Laws and tests
 
 Each law in a package's documentation has a test marked `// Verifies:
-[law]` with a `// Fails if:` line. `python3 tools/check-laws.py` checks
+[law]` with a `// Fails if:` line. `checklaws` (from `tools/`) checks
 this bookkeeping, and CI runs it.

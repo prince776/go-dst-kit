@@ -246,7 +246,7 @@ jobs:
       - run: tools/ci-gate.sh --check
       # The laws' bookkeeping: every law declared once, each Verifies
       # marker naming a declared law.
-      - run: python3 tools/check-laws.py
+      - run: '"$RUNNER_TEMP/bin/checklaws"'
       # llms.txt and llms-full.txt are the site and godoc as they are now.
       - run: python3 site/gen-llms.py --check
       - working-directory: site/snippets

@@ -115,7 +115,7 @@ docs() {
 	step "docs: tools" bash -c "cd tools && go build -o $T/bin/ ./cmd/..."
 	step "docs: skills" $T/bin/checkskills
 	step "docs: lanes match ci.yml" "$0" --check
-	step "docs: laws" python3 tools/check-laws.py
+	step "docs: laws" $T/bin/checklaws
 	step "docs: llms" python3 site/gen-llms.py --check
 	step "docs: snippets" bash -c 'cd site/snippets && test -z "$(gofmt -l .)" && go vet ./... && go vet -tags dstbugs ./...'
 	step "docs: snippets' tests" bash -c 'cd site/snippets && go test -count=1 $(go list ./... | grep -vxF "$(sed -n "s#^\([a-z][^ ]*\).*#github.com/prince776/go-dst-kit/site/snippets/\1#p" fails-by-design.txt)")'
