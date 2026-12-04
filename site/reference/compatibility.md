@@ -66,7 +66,7 @@ the API. From v1.0.0:
 | Failure bundles | experimental: the format (`"format": "dst-bundle/2.x"`) adds fields within a major; a new major is a new `dst`, which refuses the old bundles saying so. That a failing seed writes a bundle, and the bundle's replay command, are stable |
 | `cmd/dst` | stable: its command names, flags and exit codes (0 done, 1 failed or different, 2 a usage error); its output's text is experimental, `explain -json`'s fields follow the `-dst.json` rule |
 | Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Expect` can name; a renamed one is in the release notes |
-| `//dst:ok` comments, rule names, `-disable` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
+| `//dst:ok` comments, rule names, `-disable`, `-only` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
 | `//dst:simulated`, `//dst:real` | stable with `dstlint` v1.0.0 |
 | `dstmigrate`'s flags | experimental (see Packages) |
 

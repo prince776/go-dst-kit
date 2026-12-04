@@ -140,11 +140,24 @@ import `dst`, or marked `//dst:simulated`; [the rule](/guides/escapes#dstlint)):
 standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
 and every `dst.Current`. `-scope` says which packages it checked and
-why; `-disable` turns rules off by name.
+why.
 
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
+
+Every report ends with its rule's name in brackets. Two flags choose
+rules by those names:
+
+| Flag | Does |
+|---|---|
+| `-only rule[,rule]` | reports just these rules |
+| `-disable rule[,rule]` | reports every rule but these |
+| both | `-only` chooses, `-disable` takes away: a rule named by both is off |
+
+An unknown name is an error that lists the rules, and so does
+`dstlint -help`. A broken `//dst:ok` (no reason, an unknown rule) is
+reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
 checked yet; the runner's determinism check catches it.

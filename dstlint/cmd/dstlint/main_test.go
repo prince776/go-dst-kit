@@ -56,6 +56,16 @@ func TestScope(t *testing.T) {
 	if strings.Contains(out, "nothing was checked") {
 		t.Errorf("said nothing was checked with two packages in scope:\n%s", out)
 	}
+	// -only's value isn't a package pattern, written either way, and an
+	// unknown rule is an error that lists the rules ([only-rules]).
+	for _, args := range [][]string{{"-only", "escape", "./plain", "./wiring"}, {"-only=escape", "./plain", "./wiring"}} {
+		if out := lint(args...); !strings.Contains(out, "nothing was checked") || strings.Contains(out, "matched no packages") {
+			t.Errorf("dstlint %v read -only's value as a package:\n%s", args, out)
+		}
+	}
+	if out := lint("-only", "no-such-rule", "./imp"); !strings.Contains(out, `-only: unknown rule "no-such-rule" (rules: escape, `) {
+		t.Errorf("-only no-such-rule: want an error listing the rules, got:\n%s", out)
+	}
 	if out := lint("./plain", "./wiring"); !strings.Contains(out, "none of these packages is simulated code, so nothing was checked") {
 		t.Errorf("checked nothing without saying so:\n%s", out)
 	}

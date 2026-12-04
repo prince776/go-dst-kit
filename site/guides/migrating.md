@@ -132,6 +132,17 @@ $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 Fix what it reports, or excuse a line with `//dst:ok` and a reason.
+
+On a large codebase, adopt one rule at a time. Each report ends with its
+rule's name, and `-only` runs just the rules you name:
+
+```sh
+dstlint -only escape ./...                # first the escapes
+dstlint -only escape,real-clock ./...     # then add a rule, in CI too
+```
+
+Once the list is most of the rules, turn it around: plain `dstlint` with
+`-disable` for the few not yet clean.
 These escape the linter:
 
 - **Map iteration order** is random per process. Sort keys before acting

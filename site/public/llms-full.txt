@@ -2239,6 +2239,17 @@ $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
 Fix what it reports, or excuse a line with `//dst:ok` and a reason.
+
+On a large codebase, adopt one rule at a time. Each report ends with its
+rule's name, and `-only` runs just the rules you name:
+
+```sh
+dstlint -only escape ./...                # first the escapes
+dstlint -only escape,real-clock ./...     # then add a rule, in CI too
+```
+
+Once the list is most of the rules, turn it around: plain `dstlint` with
+`-disable` for the few not yet clean.
 These escape the linter:
 
 - **Map iteration order** is random per process. Sort keys before acting
@@ -6831,11 +6842,24 @@ import `dst`, or marked `//dst:simulated`; [the rule](guides/escapes.md#dstlint)
 standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
 and every `dst.Current`. `-scope` says which packages it checked and
-why; `-disable` turns rules off by name.
+why.
 
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
+
+Every report ends with its rule's name in brackets. Two flags choose
+rules by those names:
+
+| Flag | Does |
+|---|---|
+| `-only rule[,rule]` | reports just these rules |
+| `-disable rule[,rule]` | reports every rule but these |
+| both | `-only` chooses, `-disable` takes away: a rule named by both is off |
+
+An unknown name is an error that lists the rules, and so does
+`dstlint -help`. A broken `//dst:ok` (no reason, an unknown rule) is
+reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
 checked yet; the runner's determinism check catches it.
@@ -6934,7 +6958,7 @@ the API. From v1.0.0:
 | Failure bundles | experimental: the format (`"format": "dst-bundle/2.x"`) adds fields within a major; a new major is a new `dst`, which refuses the old bundles saying so. That a failing seed writes a bundle, and the bundle's replay command, are stable |
 | `cmd/dst` | stable: its command names, flags and exit codes (0 done, 1 failed or different, 2 a usage error); its output's text is experimental, `explain -json`'s fields follow the `-dst.json` rule |
 | Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Expect` can name; a renamed one is in the release notes |
-| `//dst:ok` comments, rule names, `-disable` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
+| `//dst:ok` comments, rule names, `-disable`, `-only` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
 | `//dst:simulated`, `//dst:real` | stable with `dstlint` v1.0.0 |
 | `dstmigrate`'s flags | experimental (see Packages) |
 
@@ -7355,6 +7379,10 @@ page, `site/reference/compatibility.md`, is the one copy.
   more or less, or with other options) fails the sweep, saying which
   run differed. Reports past 64 MiB in all aren't handed over: there
   the earlier call returns an empty report.
+- **`dstlint -only rule[,rule]`** reports just the rules named, to adopt
+  the linter one rule at a time. With `-disable` too, `-only` chooses
+  and `-disable` takes away. An unknown name is an error listing the
+  rules.
 - **dstlint's run-order rule reports only a run inside a range over a
   map.** Runs and stops decided by an earlier report are fine now; a
   `//dst:ok run-order` excuse on one is no longer needed.

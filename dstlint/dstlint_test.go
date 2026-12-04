@@ -149,6 +149,35 @@ func TestDisable(t *testing.T) {
 	}
 }
 
+// Verifies: [only-rules]
+// Fails if: -only=now-sub reports another rule (escape, on the fixture's
+// time.Sleep) or misses now-sub; with -only=now-sub,escape and
+// -disable=now-sub, now-sub is still reported or escape isn't; a broken //dst:ok
+// goes unreported under -only; or an unknown name, or an empty one
+// (a trailing comma), isn't an error that lists the rules.
+func TestOnly(t *testing.T) {
+	set := func(only, disable string) {
+		for name, v := range map[string]string{"only": only, "disable": disable} {
+			if err := dstlint.Analyzer.Flags.Set(name, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer set("", "")
+	set("now-sub", "")
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "only")
+	set("now-sub,escape", "now-sub")
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "onlyless")
+	for _, bad := range []string{"no-such-rule", "now-sub,"} {
+		set(bad, "")
+		rt := &recorder{T: t}
+		analysistest.Run(rt, analysistest.TestData(), dstlint.Analyzer, "only")
+		if !strings.Contains(rt.msgs, "-only: unknown rule") || !strings.Contains(rt.msgs, "rules: escape, ") {
+			t.Errorf("-only=%s: want an unknown-rule error listing the rules, got %q", bad, rt.msgs)
+		}
+	}
+}
+
 // recorder collects analysistest's errors instead of failing.
 type recorder struct {
 	*testing.T
