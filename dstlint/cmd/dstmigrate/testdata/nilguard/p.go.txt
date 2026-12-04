@@ -1,0 +1,127 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+// Options is a -world-field type, passed by pointer; nil means defaults.
+type Options struct {
+	Name string
+	Wait time.Duration
+}
+
+var defaults = &Options{Name: "default"}
+
+// OpenDefault replaces a nil with the defaults, then reads through it.
+func OpenDefault(opts *Options) string {
+	if opts == nil {
+		opts = defaults
+	}
+	if opts.Wait < 0 {
+		opts.Wait = 0
+	}
+	time.Sleep(opts.Wait)
+	return opts.Name
+}
+
+// OpenReturn returns early on a nil.
+func OpenReturn(opts *Options) string {
+	if opts == nil {
+		return "none"
+	}
+	time.Sleep(0)
+	return opts.Name
+}
+
+// OpenLate checks a few statements down, and sets a new value.
+func OpenLate(name string, opts *Options) string {
+	if name == "" {
+		name = "late"
+	}
+	n := len(name)
+	if nil == opts || n > 100 {
+		opts = &Options{Name: name}
+	} // the default
+	// Wait before answering.
+	time.Sleep(0)
+	return opts.Name
+}
+
+// OpenPanic panics on a nil, with its own message.
+func OpenPanic(opts *Options) string {
+	if opts == nil {
+		panic("OpenPanic: nil options")
+	}
+	time.Sleep(0)
+	return opts.Name
+}
+
+// OpenMaybe never reads through a nil: the World's read is guarded.
+func OpenMaybe(opts *Options) string {
+	name := "maybe"
+	if opts != nil {
+		name = opts.Name
+	}
+	time.Sleep(0)
+	return name
+}
+
+// OpenUnproven replaces a nil with a value the tool can't see is
+// non-nil, and uses the World before reading through it.
+func OpenUnproven(opts *Options) string {
+	if opts == nil {
+		opts = defaults
+	}
+	time.Sleep(0)
+	if opts == nil {
+		return "nil defaults"
+	}
+	return opts.Name
+}
+
+// OpenDeref reads through its options first thing, as the original did.
+func OpenDeref(opts *Options) string {
+	name := opts.Name
+	time.Sleep(0)
+	return name
+}
+
+// OpenShort checks for nil on the left of an ||, and returns.
+func OpenShort(opts *Options) string {
+	if opts == nil || opts.Name == "" {
+		return "short"
+	}
+	time.Sleep(0)
+	return opts.Name
+}
+
+// ByValue takes its options by value: nothing to check.
+func ByValue(opts Options) string {
+	time.Sleep(0)
+	return opts.Name
+}
+
+func try(name string, f func() string) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Printf("%s: panic: %v\n", name, r)
+		}
+	}()
+	fmt.Printf("%s: %s\n", name, f())
+}
+
+func main() {
+	set := &Options{Name: "set"}
+	for _, o := range []*Options{nil, set} {
+		try("OpenDefault", func() string { return OpenDefault(o) })
+		try("OpenReturn", func() string { return OpenReturn(o) })
+		try("OpenLate", func() string { return OpenLate("", o) })
+		try("OpenPanic", func() string { return OpenPanic(o) })
+		try("OpenMaybe", func() string { return OpenMaybe(o) })
+		try("OpenUnproven", func() string { return OpenUnproven(o) })
+		try("OpenDeref", func() string { return OpenDeref(o) })
+		try("OpenShort", func() string { return OpenShort(o) })
+	}
+	try("ByValue", func() string { return ByValue(Options{Name: "value"}) })
+}

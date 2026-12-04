@@ -5998,7 +5998,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
-| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
+| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
 <!-- end generated -->
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
@@ -6877,7 +6877,15 @@ Other flags and rewrites:
 
   <<< @/snippets/tools/tools.go#or
 
-  and uses `w`, adding the field if the type lacks it.
+  and uses `w`, adding the field if the type lacks it. A config passed
+  by pointer is read only where the function shows it isn't nil, so
+  migration never adds a nil dereference: after an `if conf == nil`
+  that returns, panics or sets a default (`Open(path, nil)` keeps
+  working), or just before the first statement that reads through
+  `conf` anyway. Where nothing before the World's first use shows that,
+  the read is guarded (`w := dst.Or(nil); if conf != nil { w =
+  dst.Or(conf.World) }`) and reported: check that a nil config should
+  mean the World the code runs on.
 - With `-world 'T=$.w'`, a receiverless function given a `T`
   (`newStream(session *Session)`) uses that parameter's World
   (`session.w`), and a literal of `T` that leaves `w` unset gets the
@@ -7486,6 +7494,21 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstmigrate `-world-field` no longer adds a nil dereference.** It
+  put `w := dst.Or(opts.World)` at the top of the function, above the
+  function's own `if opts == nil` check, so a documented
+  `Open(path, nil)` panicked in production after migration. The read
+  now goes after such a check (or before the first statement that
+  reads through `opts` anyway); where the function shows neither
+  before the World's first use, the read is guarded (`if opts != nil`)
+  and reported. Re-run dstmigrate or move the line by hand.
+- **dstmigrate retypes an atomic variable all or nothing.** A local
+  declared `n := int32(0)` had its atomic calls rewritten to methods
+  but kept its type, which didn't build. A variable declared with a
+  constant zero (`:=` or `var`) now becomes `var n dst.Int32`; one
+  given another value, or declared by a `:=` of several names, keeps
+  its type and its calls, reported (dstlint's `atomic` rule reports
+  the calls).
 - **dstlint checks every package that imports `dst`**, not only those
   marked `//dst:simulated`: a package one of whose non-test files
   imports `dst` is simulated code. `//dst:real` opts a package out, and

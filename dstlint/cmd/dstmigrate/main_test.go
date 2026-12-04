@@ -274,7 +274,7 @@ func TestMigrateGRPC(t *testing.T) {
 // beforeAndAfter runs testdata/<name>/p.go.txt as a program on the real
 // World, migrates it (no -world: it defines __w), runs it again, and
 // returns both outputs, the migrated source and the tool's warnings.
-func beforeAndAfter(t *testing.T, name string) (want, got, migrated, warnings string) {
+func beforeAndAfter(t *testing.T, name string, flags ...string) (want, got, migrated, warnings string) {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
@@ -339,7 +339,7 @@ func beforeAndAfter(t *testing.T, name string) (want, got, migrated, warnings st
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	warnings = run(bin, ".")
+	warnings = run(bin, append(flags, ".")...)
 	m, _ := os.ReadFile(filepath.Join(dir, "p.go"))
 	migrated = string(m)
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644) // what the migration needs
@@ -667,20 +667,70 @@ func TestMigrateWorldThreading(t *testing.T) {
 		"\tw := dst.Or(s.World)\n\n\tw.Sleep(",
 		"type Client struct {\n\taddr string\n\n\t// w is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Its constructors set it.\n\tw *dst.World\n}",
 		"func (c *Client) Ping() { c.w.Sleep(time.Millisecond) }",
-		"\tw := dst.Or(opts.World)\n\n\treturn &Client{\n\t\tw:    w,\n\t\taddr: addr,\n\t}",
+		// OpenClient never reads through opts: the read is guarded.
+		"\tw := dst.Or(nil)\n\tif opts != nil {\n\t\tw = dst.Or(opts.World)\n\t}\n\n\treturn &Client{\n\t\tw:    w,\n\t\taddr: addr,\n\t}",
 		"func NewClient(addr string) *Client { return &Client{addr: addr} }",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "dst.Or(") != 4 || strings.Contains(got, "realworld") {
-		t.Errorf("want dst.Or fallbacks in NewServer, Open, Probe and OpenClient only, and no realworld import:\n%s", got)
+	if strings.Count(got, "dst.Or(") != 5 || strings.Contains(got, "realworld") {
+		t.Errorf("want dst.Or fallbacks in NewServer, Open, Probe and OpenClient (two, guarded) only, and no realworld import:\n%s", got)
 	}
 	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing", "a Client literal with no World at hand: the migration adds its field w; set it by hand"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
+	}
+}
+
+// Verifies: [fallback-after-nil-check]
+// A program calling functions that take *Options, with nil and with a
+// value, prints the same before and after -world-field: each shape of
+// nil check (a default, an early return, a check a few statements down,
+// a panic, none at all).
+// Fails if: the World is read through the pointer above the function's
+// nil check (OpenDefault(nil), OpenReturn(nil) and the rest panic with
+// a nil dereference where the original returned), below the first use
+// of the World, or unguarded where the function shows nothing
+// (OpenMaybe, OpenUnproven); or the guarded read isn't reported.
+func TestMigrateWorldFieldNilCheck(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "nilguard", "-world-field", "Options.World")
+	if !strings.Contains(want, "OpenDefault: default\nOpenReturn: none\nOpenLate: late\nOpenPanic: panic: OpenPanic: nil options\nOpenMaybe: maybe\nOpenUnproven: default\nOpenDeref: panic: runtime error") {
+		t.Fatalf("the original program printed\n%s", want)
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+	safe := func(p string) string {
+		return "\tw := dst.Or(nil)\n\tif " + p + " != nil {\n\t\tw = dst.Or(" + p + ".World)\n\t}\n"
+	}
+	for _, want := range []string{
+		// After the default, before the first read through the pointer.
+		"\t\topts = defaults\n\t}\n\tw := dst.Or(opts.World)\n\tif opts.Wait < 0 {",
+		"\t\treturn \"none\"\n\t}\n\tw := dst.Or(opts.World)\n\tw.Sleep(0)",
+		// Comments stay with their statements.
+		"\t} // the default\n\tw := dst.Or(opts.World)\n\t// Wait before answering.\n\tw.Sleep(0)",
+		"\t\tpanic(\"OpenPanic: nil options\")\n\t}\n\tw := dst.Or(opts.World)\n",
+		"func OpenMaybe(opts *Options) string {\n" + safe("opts"),
+		// Unproven: guarded, after the default, so the default's World is read.
+		"\t\topts = defaults\n\t}\n" + safe("opts") + "\n\tw.Sleep(0)\n\tif opts == nil {",
+		"func OpenDeref(opts *Options) string {\n\tw := dst.Or(opts.World)\n\n\tname := opts.Name",
+		"\t\treturn \"short\"\n\t}\n\tw := dst.Or(opts.World)\n\tw.Sleep(0)",
+		"func ByValue(opts Options) string {\n\tw := dst.Or(opts.World)\n\n",
+	} {
+		if !strings.Contains(migrated, want) {
+			t.Errorf("missing %q in:\n%s", want, migrated)
+		}
+	}
+	for _, fn := range []string{"OpenMaybe", "OpenUnproven"} {
+		if !strings.Contains(warnings, fn+" reads opts.World only when opts isn't nil") {
+			t.Errorf("the guarded read in %s wasn't reported:\n%s", fn, warnings)
+		}
+	}
+	if n := strings.Count(warnings, "only when opts isn't nil"); n != 2 {
+		t.Errorf("%d guarded reads reported, want 2:\n%s", n, warnings)
 	}
 }
 
@@ -947,9 +997,13 @@ func Loose() {
 // report.golden: a variable or field every use of which is an atomic
 // call becomes dst's typed atomic and its calls its methods; one read
 // plainly, sharing a declaration with one that stays, exported, or given
-// a value stays and is reported; sync/atomic's types become dst's.
+// a value stays and is reported; a local given a constant zero (n :=
+// int32(0), var n int64 = 0) becomes a var of dst's type, and one given
+// another value, or declared by a := of several names, stays with its
+// calls; sync/atomic's types become dst's.
 // Fails if: the output or the report differs from its golden, or the
-// output doesn't vet.
+// output doesn't vet (a := whose calls became methods while it stayed an
+// int32 doesn't: finished.Add undefined).
 func TestMigrateTable(t *testing.T) {
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")

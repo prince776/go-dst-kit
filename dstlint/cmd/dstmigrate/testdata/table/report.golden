@@ -3,5 +3,7 @@ p.go:26:2: a stays a plain integer under sync/atomic calls (not dst's typed atom
 p.go:26:5: b stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): it is used other than by an atomic call (p.go:93)
 p.go:40:5: Exported stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): it is exported: code elsewhere may use it as an integer
 p.go:41:5: started stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): its declaration gives it a value (a dst atomic starts at zero)
+p.go:137:2: count stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): its declaration gives it a value (a dst atomic starts at zero)
+p.go:138:2: x stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): it is declared by a := of several names
 marked table simulated (//dst:simulated in p.go)
-rewrote p.go (93 changes)
+rewrote p.go (98 changes)
