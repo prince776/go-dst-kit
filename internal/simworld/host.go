@@ -1,0 +1,317 @@
+package simworld
+
+import (
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/device/simdisk"
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/sched"
+	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/sim"
+)
+
+// Machine is one simulated host and its main process: its disks (which
+// outlive power losses), its network address, and its processes, which
+// share its clock, disks and address.
+type Machine struct {
+	Name string
+	// M and World are the main process's (Procs[0]).
+	M     *sched.Machine
+	World *dst.World
+	// Dev runs the host's devices (their goroutines and timers): it ends
+	// only when the host loses power. DevWorld is its World.
+	Dev      *sched.Machine
+	DevWorld *dst.World
+	// Disks are the root disk, then the mounted ones, at
+	// MachineOptions.Mounts' directories, in directory order (Dirs[i]
+	// is Disks[i]'s, "" for the root).
+	Disks []device.Disk
+	Dirs  []string
+	// Net is the host's network attachment, its processes' dst.Net.
+	Net dst.Net
+	// Start runs the main process (again after each restart).
+	Start func(w *dst.World)
+	Procs []*Process
+	// Comps are the host's named devices that aren't mounted disks, in
+	// the order made.
+	Comps   []Comp
+	devices map[string]any // every named device (dst.Device)
+	// parts are every component of the host, disks included ("root",
+	// a mount's directory or device name, a device's name), in name
+	// order: the order the simulation calls them in.
+	parts []Comp
+	fs    dst.FS
+	sim   *Sim
+	down  bool // powered off
+	boots int  // power-ons
+}
+
+// Comp is a named device of a host.
+type Comp struct {
+	Name  string
+	Value any
+}
+
+// MachineOptions configure a machine.
+type MachineOptions struct {
+	Disk simdisk.Options
+	// Mounts are further disks, each at a directory of the machine's tree
+	// (simdisk's mux): every name at or under it is on that disk.
+	Mounts map[string]simdisk.Options
+	// NewDisk, if set, makes each of the machine's disks (env.Mount() says
+	// which) instead of simdisk.New(env, its options); env.Defaults is
+	// those options.
+	NewDisk func(env *devenv.Env, mount string) device.Disk
+	// Clock is the machine's clock (default: true time). It persists
+	// across restarts.
+	Clock sched.Clock
+	// Devices are the host's named devices (dst.Device), made in order
+	// on its devices machine.
+	Devices []DeviceSpec
+}
+
+// DeviceSpec is a named device: Make builds it, once, with an Env named
+// "HOST/Name". With Mount, it is a disk (a device.Disk) mounted at that
+// directory of the host's tree, as MachineOptions.Mounts' are.
+type DeviceSpec struct {
+	Name  string
+	Make  func(env *devenv.Env) any
+	Mount string
+}
+
+// Machine returns the named machine, creating it (with default options)
+// on first use.
+func (s *Sim) Machine(name string) *Machine {
+	if m, ok := s.machines[name]; ok {
+		return m
+	}
+	return s.AddMachine(name, MachineOptions{})
+}
+
+// AddMachine creates a machine.
+func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
+	if _, ok := s.machines[name]; ok {
+		panic("simworld: duplicate host " + name)
+	}
+	sm := s.S.NewMachine(name)
+	sm.SetClock(opts.Clock)
+	if s.Faults.StepsClocks() {
+		sm.TagEras() // a fault may step its clock
+	}
+	if c := sm.Clock(); c != (sched.Clock{Rate: 1}) {
+		s.S.Logf("host %s clock: offset %v, rate %.6f", name, c.Offset, c.Rate)
+	}
+	dev := s.S.NewProcess(sm.Host(), name+"/devices")
+	dev.Internal = true
+	m := &Machine{Name: name, M: sm, Dev: dev, sim: s}
+	m.DevWorld = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: dev, Epoch: s.start, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	newDisk := func(dir string, o simdisk.Options) device.Disk {
+		label := "machine/" + name + "/disk"
+		comp := name + "/root"
+		if dir != "" {
+			dir = path.Clean(dir)
+			label += "@" + dir // a mounted disk: streams of its own
+			comp = name + "/" + dir
+		}
+		env := devenv.NewEnv(s.S, dev, m.DevWorld, comp, name, label, "config/"+label+"/", s.hooks)
+		o.Dir = dir
+		env.Defaults = o
+		if opts.NewDisk != nil {
+			return opts.NewDisk(env, dir)
+		}
+		return simdisk.New(env, o)
+	}
+	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
+	m.fs = m.Disks[0]
+	m.devices = map[string]any{}
+	mounted := map[string]device.Disk{}
+	partName := map[string]string{} // a mounted disk's component name, by directory
+	for _, d := range opts.Devices {
+		if _, dup := m.devices[d.Name]; dup || d.Name == "" || strings.Contains(d.Name, "/") {
+			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is empty, has a slash, or is taken")
+		}
+		env := devenv.NewEnv(s.S, dev, m.DevWorld, name+"/"+d.Name, name, "machine/"+name+"/device/"+d.Name, "config/machine/"+name+"/device/"+d.Name+"/", s.hooks)
+		o := opts.Disk // a disk device may be our default disk (dsttest.DefaultDisk)
+		if d.Mount != "" {
+			o.Dir = path.Clean(d.Mount)
+		}
+		env.Defaults = o
+		v := d.Make(env)
+		m.devices[d.Name] = v
+		if d.Mount == "" {
+			m.Comps = append(m.Comps, Comp{Name: d.Name, Value: v})
+			continue
+		}
+		disk, ok := v.(device.Disk)
+		if !ok {
+			panic("simworld: host " + name + ": device " + d.Name + " is mounted, but isn't a device.Disk")
+		}
+		mounted[path.Clean(d.Mount)] = disk
+		partName[path.Clean(d.Mount)] = d.Name
+	}
+	if len(opts.Mounts) > 0 || len(mounted) > 0 {
+		var dirs []string
+		for _, dir := range slices.Sorted(maps.Keys(opts.Mounts)) {
+			if mounted[path.Clean(dir)] != nil {
+				panic("simworld: host " + name + ": two disks mounted at " + dir)
+			}
+			mounted[path.Clean(dir)] = newDisk(dir, opts.Mounts[dir])
+			partName[path.Clean(dir)] = path.Clean(dir)
+		}
+		for _, dir := range slices.Sorted(maps.Keys(mounted)) {
+			m.Disks = append(m.Disks, mounted[dir])
+			dirs = append(dirs, dir)
+		}
+		m.Dirs = append(m.Dirs, dirs...)
+		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
+	}
+	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
+	for i, dir := range m.Dirs[1:] {
+		m.parts = append(m.parts, Comp{Name: partName[dir], Value: m.Disks[1+i]})
+	}
+	m.parts = append(m.parts, m.Comps...)
+	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
+	m.Net = s.Net.Attach(hostView{m})
+	p := m.newProcess(sm, name)
+	m.World = p.World
+	s.machines[name] = m
+	s.order = append(s.order, m)
+	return m
+}
+
+// hostView is a host as the network sees it (sim.Host).
+type hostView struct{ m *Machine }
+
+func (h hostView) Name() string      { return h.m.Name }
+func (h hostView) World() *dst.World { return h.m.DevWorld }
+func (h hostView) Up() bool          { return !h.m.down }
+func (h hostView) Boots() int        { return h.m.boots }
+
+// Boot runs the machine's Start function in a new goroutine.
+func (m *Machine) Boot() {
+	if m.Start == nil {
+		panic("simworld: host " + m.Name + " has no Start function")
+	}
+	m.Procs[0].Start = m.Start
+	m.Procs[0].Boot()
+}
+
+// Crash cuts the host's power, in sim's lifecycle order: every process
+// and the devices' goroutines stop (none runs again), then each
+// component hears Crash, in name order, then the fabric HostDown; no
+// ProcessGone. A goroutine of the host calling it (a component's
+// CrashSelf) never returns: it stops last, being the one running.
+func (m *Machine) Crash() {
+	if m.down {
+		return
+	}
+	m.down = true
+	s := m.sim.S
+	var self *sched.Machine
+	var cur *sched.Task
+	if s.InTask() { // else a callback between steps (a timer of the runner's)
+		cur = s.Current()
+	}
+	for _, sm := range append([]*sched.Machine{m.Dev}, m.procMachines()...) {
+		if cur != nil && cur.Machine == sm && !cur.Done() {
+			self = sm
+			continue
+		}
+		s.Crash(sm)
+	}
+	for _, c := range m.parts {
+		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
+			cr.Crash()
+		}
+	}
+	m.sim.Net.HostDown(m.Name)
+	if self != nil {
+		s.Crash(self)
+	}
+}
+
+func (m *Machine) procMachines() []*sched.Machine {
+	var ms []*sched.Machine
+	for _, p := range m.Procs {
+		ms = append(ms, p.M)
+	}
+	return ms
+}
+
+// Kill kills the main process alone: the host stays up.
+func (m *Machine) Kill() { m.Procs[0].Kill() }
+
+// Restart brings the host back: after a power loss it powers on and
+// boots every process; otherwise it restarts the main process if it
+// died.
+func (m *Machine) Restart() {
+	if !m.down {
+		m.Procs[0].Start = m.Start
+		m.Procs[0].Restart()
+		return
+	}
+	m.Procs[0].Start = m.Start
+	for _, p := range m.PowerOn() {
+		p.Boot()
+	}
+}
+
+// PowerOn powers the host on if it is off, and brings back every dead
+// process without starting it (the caller boots those it returns).
+func (m *Machine) PowerOn() []*Process {
+	s := m.sim.S
+	if m.down {
+		m.down = false
+		m.boots++
+		s.Restart(m.Dev)
+		for _, c := range m.parts {
+			if r, ok := dst.As[sim.Restarter](c.Value); ok {
+				r.Restart()
+			}
+		}
+	}
+	var back []*Process
+	for _, p := range m.Procs {
+		if p.M.Dead() {
+			s.Restart(p.M)
+			back = append(back, p)
+		}
+	}
+	return back
+}
+
+// Pause freezes every process of the host (a VM stall); Resume thaws
+// them. The devices carry on.
+func (m *Machine) Pause() {
+	for _, p := range m.Procs {
+		m.sim.S.Pause(p.M)
+	}
+}
+
+func (m *Machine) Resume() {
+	for _, p := range m.Procs {
+		m.sim.S.Resume(p.M)
+	}
+}
+
+// Paused reports whether the main process is paused.
+func (m *Machine) Paused() bool { return m.M.Paused() }
+
+// Dead reports whether the main process is down (a kill or a power loss).
+func (m *Machine) Dead() bool { return m.M.Dead() }
+
+// Down reports whether the host has no power.
+func (m *Machine) Down() bool { return m.down }
+
+// SimDisk is the machine's i'th disk as a simdisk (nil if it is another
+// device).
+func (m *Machine) SimDisk(i int) *simdisk.Disk {
+	d, _ := m.Disks[i].(*simdisk.Disk)
+	return d
+}
