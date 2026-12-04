@@ -190,6 +190,9 @@ type Result struct {
 	via     string
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
+	// downed are the hosts the test itself powered off (Host.PowerOff
+	// from its own code, not a fault's), for the faults line.
+	downed []string
 	sites   map[uint64]string  // the names of stepLog's sites, from the process it ran in
 }
 
@@ -463,6 +466,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		res.checks = append(res.checks, f.name)
 	}
 	res.checks = append(res.checks, h.failChecks...)
+	res.downed = h.downed
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {
@@ -562,7 +566,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		if len(r.Path.Forks) > 0 && r.forked < len(r.Path.Forks) {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.forked, len(r.Path.Forks))
 		}
-		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s\ntrace: %016x", r.Seed, outcome(r), r.SimTime, r.Steps, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint)
+		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s\ntrace: %016x", r.Seed, outcome(r), r.SimTime, r.Steps, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint)
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
@@ -622,7 +626,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s", r.Seed, r.Err, faultsLine(r.Faults), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where)
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where)
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

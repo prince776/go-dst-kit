@@ -353,6 +353,9 @@ func (m *Host) Dead() bool { return m.h.sim.S.Reads() && m.m.Dead() } // [foreig
 //     *MisuseError naming the host, where before a goroutine silently
 //     never ran, a timer deadlocked the run, and Listen succeeded.
 func (m *Host) PowerOff() {
+	if !m.m.Dead() && !m.h.injecting && !slices.Contains(m.h.downed, m.Name()) {
+		m.h.downed = append(m.h.downed, m.Name())
+	}
 	if !m.m.Dead() {
 		m.h.Sometimes("host powered off")
 		m.m.Crash()

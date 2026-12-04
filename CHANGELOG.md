@@ -199,6 +199,11 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **The faults line names a test's own power-off.** A failure whose
+  Final or check powered a host off reported `faults: none`, hiding
+  that the crash model had been applied; it now adds "the test itself
+  powered off HOST (its disk kept only what was durable)". A fault's
+  power-off isn't listed there.
 - **A powered-off host's World is for its disk only.** After
   `m.PowerOff()` (or a kill, until the restart), `m.World().FS()` reads
   what the crash kept and may write what the next boot reads, and

@@ -215,7 +215,9 @@ func (t hostT) PowerOff() bool {
 	}
 	m.h.inject.Acted()
 	m.h.Logf("inject: power off %s", m.Name())
+	m.h.injecting = true
 	m.PowerOff()
+	m.h.injecting = false
 	m.h.tagHost(m)
 	return true
 }
@@ -258,7 +260,9 @@ func (t hostT) Lose() bool {
 	}
 	m.h.inject.Acted()
 	m.h.Logf("inject: lose %s for good", m.Name())
+	m.h.injecting = true
 	m.Lose()
+	m.h.injecting = false
 	m.h.tagHost(m)
 	if m.h.lost != nil {
 		m.h.lost(m)

@@ -102,6 +102,11 @@ type checkState struct {
 	final  []named[func(w *dst.World) error]
 	// failChecks are the names FailCheck was called with, in order.
 	failChecks []string
+	// downed are the hosts the test's own code powered off (Result's);
+	// injecting is set while a fault acts on a host, whose power-off
+	// isn't the test's.
+	downed    []string
+	injecting bool
 	expect     []string
 	notes      []Note
 	cover      map[string]int // every marker's count (coverage)
