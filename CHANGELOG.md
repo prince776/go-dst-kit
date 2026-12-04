@@ -134,7 +134,7 @@ are mechanical; sed them in a fork.
 | package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 | module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
-| `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
+| `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -254,6 +254,12 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A network without datagrams can pass `devicetest.Net`.** A network
+  whose `ListenPacket` (and `Dial("udp")`) returns an error that is
+  `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
+  with `t.Logf` as `NAME: skipped, why`; any other error fails them as
+  before. `examples/systems/hubnet` is such a network: a network of a test's
+  own, in place of simnet, built on the public packages alone.
 - **Simulated connections have TCP keep-alive**, on by default with
   Go's settings (15s idle, a probe every 15s, 9 probes). A connection
   whose peer's host lost power, or is cut off, now fails with

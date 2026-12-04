@@ -33,5 +33,6 @@ Three groups, one module:
 | [payments](systems/payments): orders paid through a bank | a service the system calls but doesn't run: a fake on a service host, `dst.Step` for half-done calls |
 | [hsm](systems/hsm): a signing service | every kind of component at once: a named device, its own fault, a second process, a service |
 | [blobfs](systems/blobfs): a filesystem kept in an object store | a third-party disk device, run against the FS contract suite |
+| [hubnet](systems/hubnet): a network of one switch | a third-party network device, run against the Net contract suites, with a fault of its own |
 | [sidecar](systems/sidecar): a lock server behind a proxy | a second process on the same host, killed alone |
 | [consumer](systems/consumer): a queue consumer | graceful shutdown under `process.terminate` |
