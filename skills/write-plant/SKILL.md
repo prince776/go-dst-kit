@@ -67,7 +67,21 @@ The contract is `go doc github.com/prince776/go-dst-kit/dst/dstbugs`.
    - a check named in `Checks` that the setup doesn't register is
      reported: names must match `h.Always` and `h.Final` exactly.
 
-5. **Run it in CI** as its own job, so a check that stops catching its
+5. **When the base sweep is red on a real bug.** `Plants` first sweeps
+   with no plant, which must pass. If the system has a real, unfixed bug
+   (one you found and reported), that sweep fails and no plant is
+   judged. Two ways through, both in `go doc
+   github.com/prince776/go-dst-kit/dsttest Plants`:
+   - put the fix (yours, or upstream's proposed one) behind
+     `dstbugs.Fix(name)` and `t.Setenv("DSTFIX", name)` before calling
+     `Plants`: every sweep then runs with the fix on;
+   - or, for a few seeds where a plant's schedule happens to reach the
+     real bug, list them in the plant's `KnownBase` with why: they are
+     reported, not counted as the plant's catches, and flagged as stale
+     once they stop failing that way.
+   Don't drop the check or the faults to get the base sweep green.
+
+6. **Run it in CI** as its own job, so a check that stops catching its
    bug fails the build: `go test -tags dstbugs -run TestChecksCatchTheirBugs ./...`.
 
 ## Trying a fix, and validating it

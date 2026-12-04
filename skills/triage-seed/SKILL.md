@@ -65,7 +65,16 @@ Pages named below are under `$KIT/site/`, where
    seeds), and a control without the fix to know the bug's rate. A fix
    that lowers the rate without ending it is not a fix.
 
-6. **Record it.** The bug, the guarantee it broke, the faults that
+6. **A known bug you can't fix yet** (it's upstream, reported, open):
+   the kit has no "known failing" state for `dsttest.Run`, so the sweep
+   stays red, and that is the honest state. What it offers today: put
+   the proposed fix behind `dstbugs.Fix(name)` and run the sweep in a
+   `-tags dstbugs` job with `DSTFIX=name`, so CI keeps exploring
+   everything else on the fixed code, while the plain job stays red with
+   a link to the report. Don't `t.Skip` the sweep, pin a passing seed,
+   or turn the fault off.
+
+7. **Record it.** The bug, the guarantee it broke, the faults that
    triggered it, how many seeds it took, the fix, and the regression
    test. For a bug in someone else's project, skill `report-bug`.
 

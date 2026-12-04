@@ -13,8 +13,20 @@ Pages named below are under `$KIT/site/`, where
 `KIT=$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)`.
 Install the tools once:
 `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest` and
-`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`
-(Go 1.26 or later for these two).
+`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`.
+They live in the kit's separate `dstlint` module and need Go 1.26 or
+later. `@latest` installs the newest tag; to match a local checkout or
+an untagged or `replace`d kit, install from the kit's directory instead:
+`(cd "$KIT/dstlint" && GOTOOLCHAIN=auto go install ./cmd/dstlint ./cmd/dstmigrate)`.
+
+Two `go.mod` surprises before you start:
+- `go mod tidy` run before the migration removes the kit's require:
+  nothing imports the kit yet. Run dstmigrate first (its rewrite imports
+  `dst`), then `go mod tidy`; or `go get github.com/prince776/go-dst-kit`
+  again after tidying.
+- Requiring the kit raises your module's `go` line to the kit's (1.25)
+  if it was older: a library's users then need that Go release too. Say
+  so in the change.
 
 1. **Start green.** The package's existing tests pass, and the working
    tree is committed, so the rewrite is one reviewable diff.
