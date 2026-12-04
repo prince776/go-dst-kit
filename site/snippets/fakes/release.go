@@ -1,6 +1,10 @@
 package fakes
 
-import "github.com/prince776/go-dst-kit/dsttest"
+import (
+	"bufio"
+
+	"github.com/prince776/go-dst-kit/dsttest"
+)
 
 // memStore is an in-memory object store: a test's fake.
 type memStore struct{ objects map[string][]byte }
@@ -14,3 +18,17 @@ func releaseSetup(h *dsttest.Harness) {
 }
 
 var _ = releaseSetup
+
+// transport is a system's connection pool, each connection with large
+// buffers.
+type transport struct{ pool map[string][]*bufio.Writer }
+
+func poolSetup(h *dsttest.Harness, t *transport) {
+	// #region pool
+	// Drop the pool's connections, and their buffers, when the run ends;
+	// close nothing: no simulated code runs again.
+	h.OnRelease(func() { t.pool = nil })
+	// #endregion pool
+}
+
+var _ = poolSetup

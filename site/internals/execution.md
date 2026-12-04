@@ -71,9 +71,30 @@ complete, the runner releases the run in place
 - whatever your `h.OnRelease` functions empty (your fakes).
 
 A halted goroutine then keeps a shell, its stack, and what its own frames
-hold. In tutorial chapter 5 a finished seed retains about 160 KB, down
-from 680 KB; most of the rest is the test's own data. A worker is how
-that memory is given back.
+hold. The release removes what the kit owns. That dominates in a small or
+disk-heavy program, and is a few percent in one with large buffers per
+connection. Retained heap per finished seed, in one process, from 40 to
+160 seeds:
+
+| Test | Before | After |
+|---|---|---|
+| Tutorial chapter 5 (replicated store) | 680 KB | 160 KB |
+| Tutorial chapter 7 | 700 KB | 165 KB |
+| Quickstart (disk) | 322 KB | 195 KB |
+| hashicorp/raft, `TestDSTPhase3Sweep` | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
+
+In the tutorial what remains is mostly the test's own data and the
+`bufio` buffers on its connections. In raft it is raft's own: a 256 KB
+`bufio.Reader` per accepted connection, in the frame of a goroutine
+parked at the seed's end, and a 256 KB `bufio.Writer` per pooled
+connection; the kit's share was about 2%. Nothing can reach a buffer
+only a parked frame holds. The pool can be reached: a 10-line hook that
+empties the transport's pool took 3.3 MB a seed off:
+
+<<< @/snippets/fakes/release.go#pool
+
+Beyond that, the bound on memory is the worker's budget, not the
+release. A worker is how that memory is given back.
 
 ## How a worker finds its sweep
 
@@ -141,6 +162,15 @@ there. `parked` stays 4,000 at any size: what a parked goroutine costs
 in memory (its stack, what it holds) is already in `heap`; the count
 bounds what grows with goroutines whatever the memory, the garbage
 collector's stack scans and the stall watcher's goroutine profiles.
+
+As a rule of thumb, a worker runs about heap budget ÷ (retained per
+seed) seeds, or 4,000 ÷ (goroutines left parked per seed), whichever is
+fewer. raft retains 11.7 MB and leaves 98 goroutines parked per seed:
+`parked` binds at about 40 seeds (470 MB), and a 512 MiB heap share (16
+GB, 8 workers) at about 44. So a raft-like test replaces each worker
+about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
+160 KB per seed and leaves about 24 parked: `parked` binds at about 170
+seeds, near 30 MB.
 
 The worker reports these **after each run's answer**, and the parent
 checks them then; nothing is measured during a run. So:
@@ -218,6 +248,13 @@ scripts/measure-workers.sh 2000 inprocess
   as close as it gets; the process is the unit that can be freed.
 - **Unwind killed goroutines.** Their defers would run code a real crash
   never runs, and leak state into later seeds (the pebble pools above).
+- **Free what only a parked frame holds.** A halted goroutine's stack
+  is live to the garbage collector, and so is everything its locals
+  point at. Only unwinding the goroutine would drop them, and unwinding
+  is out (above). The kit empties what it owns in place, and
+  `device.Releaser` and `h.OnRelease` let you empty yours; a buffer that
+  only a parked frame holds (a `bufio.Reader` in a connection's read
+  loop) stays until the worker is replaced.
 - **Fork the process per seed.** Go can't fork safely with threads
   running, and a fresh process per seed costs a start and a rerun of the
   test function each time. Workers amortize both over up to 1,000 seeds.
