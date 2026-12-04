@@ -68,4 +68,4 @@ both read (`dstlint/internal/subst`).
 Map iteration order, libraries that wait on their own, raw blocking,
 package-level primitives, pooled World objects, finalizers, and spin
 loops on atomics: see [Step 3 of the migration
-guide](/guides/migrating#step-3-find-what-escaped).
+guide](/guides/migrating#step-3-find-and-fix-what-escaped).

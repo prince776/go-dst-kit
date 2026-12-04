@@ -228,4 +228,4 @@ They hold the models to `os` and `net` on Linux and macOS as Go shows
 them, and to the fault rules in [the fault model](/reference/fault-model).
 They don't model a particular file system's or kernel's timing, ext4's
 or your SSD's quirks, or real TCP's congestion control: test those on
-real infrastructure ([Why simulate?](/start/why#when-not-to-use-it)).
+real infrastructure ([Why simulate?](/start/why#where-dst-is-less-valuable)).

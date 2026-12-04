@@ -157,3 +157,8 @@ terms.
   constructor's World and two `sync/atomic` counters in the tests that
   `dstlint` then flagged; the upstream tests gave the same result before
   and after. yamux took one `dstmigrate` command and two hand edits.
+- **Levels.** By [the migration guide's
+  levels](/guides/migrating#how-hard-will-it-be): go-diskqueue is L1;
+  rosedb and hashicorp/raft L2; `examples/systems/payments` and
+  `examples/systems/hsm` L3; cockroachdb/pebble and hashicorp/memberlist
+  L4.

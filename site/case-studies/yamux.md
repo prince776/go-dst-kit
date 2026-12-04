@@ -105,5 +105,5 @@ workaround.
 - A function given a `-world` type takes its World (added after this
   adoption); a one-case select with a default needs no World.
 - `dst.Pool` for pooled World-bound values; `Chan.Raw` for an exported
-  channel ([Migrating](/guides/migrating#step-3-find-what-escaped)).
+  channel ([Migrating](/guides/migrating#step-3-find-and-fix-what-escaped)).
 - A stall plant names the liveness check `dsttest.WorkloadFinishes`.
