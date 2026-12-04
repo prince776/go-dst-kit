@@ -2408,9 +2408,13 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 It checks **simulated code**: a package one of whose non-test files
 imports `dst`, or any of whose files has a `//dst:simulated` comment
 (`dstmigrate` writes one into each package it rewrites). A `_test.go`
-file is checked only when it imports a go-dst-kit package: a package's
-ordinary tests run in the real World. Two opt-outs, each a written-down
-decision:
+file is checked only when it imports a go-dst-kit package, and not when
+it builds the real World (imports `realworld`) without importing
+`dsttest`: that is the package's ordinary tests on the real World, as
+`dstmigrate -tests -test-world 'realworld.Default()'` writes them, and
+nothing simulated runs them. A helper that simulations call belongs in a
+test file that doesn't import `realworld`, where it is checked. Two
+opt-outs, each a written-down decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;
@@ -6876,12 +6880,16 @@ turns `clock.Now()` into `dstclock.Now(w)` and `m.Elapsed()` into
 Other flags and rewrites:
 
 - `-tests` also rewrites `_test.go` files. `-test-world` gives their
-  World expression, usually a real one:
-  `'realworld.New(realworld.Options{})'`, or a helper by import path,
-  `'example.com/app/internal/dstworld.Real()'`, imported where used.
+  World expression, written out at every use, usually the real one:
+  `'realworld.Default()'` (one World, made once), or a helper by import
+  path, `'example.com/app/internal/dstworld.Real()'`, imported where
+  used. dstlint leaves test files that build the real World without
+  importing `dsttest` unchecked: they are the package's ordinary tests.
 - `-real-fs 'peersjson.go,*_test.go'` leaves os file I/O alone in the
-  matching files (base-name patterns): tests' temporary directories,
-  operator tools.
+  matching files (base-name patterns): tests' temporary directories and
+  fixtures, operator tools. Tests that use files only to set up and
+  clean up want `-real-fs '*_test.go'`, or every `os.RemoveAll` becomes
+  a call on the test World's FS.
 - `-world-param 'randomTimeout,Store.snapshotName'` gives the named
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
@@ -7513,6 +7521,13 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstlint leaves real-World test files unchecked**: a `_test.go`
+  file that imports `realworld` and not `dsttest` is the package's
+  ordinary tests on the real World (what `dstmigrate -tests` writes), so
+  its `sync/atomic` calls and other escapes are no longer reported. A
+  file importing `dsttest`, or `dst` alone (a helper simulations call),
+  is checked as before. dstmigrate rejects a `-test-world` that isn't a
+  Go expression up front instead of panicking.
 - **`dsttest.Plants` says which checks failed a plant's seeds** when
   none was the plant's own: "no seed of 8 failed by its own checks
   [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known

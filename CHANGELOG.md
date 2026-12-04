@@ -199,6 +199,13 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstlint leaves real-World test files unchecked**: a `_test.go`
+  file that imports `realworld` and not `dsttest` is the package's
+  ordinary tests on the real World (what `dstmigrate -tests` writes), so
+  its `sync/atomic` calls and other escapes are no longer reported. A
+  file importing `dsttest`, or `dst` alone (a helper simulations call),
+  is checked as before. dstmigrate rejects a `-test-world` that isn't a
+  Go expression up front instead of panicking.
 - **`dsttest.Plants` says which checks failed a plant's seeds** when
   none was the plant's own: "no seed of 8 failed by its own checks
   [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known

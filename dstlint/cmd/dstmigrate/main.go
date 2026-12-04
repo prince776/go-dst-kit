@@ -172,6 +172,9 @@
 //     call's operand; otherwise it stays, its declaration and every
 //     call on it alike, reported with the reason. sync/atomic's types become dst's of the same name unless
 //     the package hands one to another package's function.
+//   - [flags-checked-first] A -test-world that isn't a Go expression is
+//     an error before any file is rewritten, not a panic partway
+//     through a package.
 //   - [fallback-after-nil-check] -world-field's read of the World from
 //     a config passed by pointer (w := dst.Or(opts.World)) never
 //     dereferences a nil the original didn't: it goes where the function
@@ -391,6 +394,11 @@ func main() {
 	for _, name := range strings.Split(*goschedFlag, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			gosched[name] = false // set once a function of that name is met
+		}
+	}
+	if tw, _ := worldImport(*testWorld); tw != "" {
+		if _, err := parseExpr(tw); err != nil {
+			fatal(fmt.Errorf("-test-world %q isn't a Go expression: %v", *testWorld, err))
 		}
 	}
 	threading := parseWorldThreading(*worldParamFlag, *worldFieldFlag)

@@ -21,6 +21,15 @@ func TestAnalyzer(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "sim", "plain", "implicit", "testonly")
 }
 
+// Verifies: [real-world-tests-unchecked]
+// Fails if: a test file that builds the real World and doesn't import
+// dsttest is reported (the wal trial's migrated tests were, for every
+// sync/atomic call), or a simulation test (imports dsttest, even beside
+// realworld) or a helper importing only dst goes unchecked.
+func TestRealWorldTestsUnchecked(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "realtests")
+}
+
 // Verifies: [flags-unset-world], [respects-ok]
 // Fails if: a literal leaving its World unset while one is at hand goes
 // unreported (from a parameter, or a receiver two fields away, or with a

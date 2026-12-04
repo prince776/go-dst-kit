@@ -44,9 +44,15 @@ Two `go.mod` surprises before you start:
 3. **Run dstmigrate**, first with `-n` to print instead of writing:
    `dstmigrate -world 'Server=$.w' -n ./pkg`. Then for real, adding
    `-tests` to rewrite the package's tests too, with `-test-world
-   'realworld.New(realworld.Options{})'` (they usually run on the real
-   World). `-real-fs 'tools.go'` keeps os file calls in files that must
-   stay real (operator tools, fixtures).
+   'realworld.Default()'` (they usually run on the real World; the
+   expression is written at every use, so keep it short). Add
+   `-real-fs '*_test.go'` when the tests use files only to set up and
+   clean up, and `-real-fs 'tools.go'` for files that must stay real
+   (operator tools). dstlint doesn't check test files that import
+   `realworld` without `dsttest`: they are the real-World tests. Don't
+   run `go mod tidy` between adding the kit's require and the
+   migration: until a file imports the kit, tidy drops the require.
+   Tidy after.
 
 4. **Review what it couldn't do.** Its summary lists each by line:
    - `__w` where no World was at hand: it won't compile until you pass

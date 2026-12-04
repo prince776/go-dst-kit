@@ -767,6 +767,36 @@ func TestMigrateCwd(t *testing.T) {
 	}
 }
 
+// Verifies: [flags-checked-first]
+// A -test-world that isn't a Go expression is an error before anything
+// is rewritten, not a panic halfway through the package.
+// Fails if: dstmigrate panics or rewrites the file (it panicked in the
+// test file before the check).
+func TestMigrateBadTestWorld(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/bad\n\ngo 1.25.0\n"), 0o644)
+	src := "package p\n\nimport \"time\"\n\nfunc F() { time.Sleep(0) }\n"
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644)
+	// A test file, where the -test-world expression is written.
+	os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestF(t *testing.T) { time.Sleep(0) }\n"), 0o644)
+	_, here, _, _ := runtime.Caller(0)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-tests", "-test-world", "realworld.New(realworld.Options{)", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err == nil || strings.Contains(string(out), "panic") || !strings.Contains(string(out), "isn't a Go expression") {
+		t.Errorf("want a plain error naming the expression, got %v:\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "p.go")); string(got) != src {
+		t.Errorf("the file was rewritten:\n%s", got)
+	}
+}
+
 // runtime.GOMAXPROCS(0) and runtime.NumCPU() become the World's; a
 // GOMAXPROCS(n) that sets the count stays, with a warning.
 // Fails if a read isn't mapped, or a set is.
