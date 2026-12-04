@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"regexp"
@@ -85,6 +86,7 @@ func planAtomics(files []*ast.File, info *types.Info, pkg *types.Package, fset *
 		pos := fset.Position(at)
 		p.kept[v] = fmt.Sprintf("it is used other than by an atomic call (%s:%d)", filepathBase(pos.Filename), pos.Line)
 	}
+	decls := declSites(files, info)
 	for v := range p.retype {
 		switch {
 		case p.kept[v] != "":
@@ -92,9 +94,14 @@ func planAtomics(files []*ast.File, info *types.Info, pkg *types.Package, fset *
 			p.kept[v] = "it is another package's"
 		case v.Exported():
 			p.kept[v] = "it is exported: code elsewhere may use it as an integer"
-		case initialized(files, info, v):
-			p.kept[v] = "its declaration gives it a value (a dst atomic starts at zero)"
-		case sharesDecl(files, info, v, p.retype, p.kept):
+		default:
+			if why := retypableDecl(info, decls[v]); why != "" {
+				p.kept[v] = why
+			}
+		}
+	}
+	for v := range p.retype {
+		if p.kept[v] == "" && sharesDecl(files, info, v, p.retype, p.kept) {
 			p.kept[v] = "it shares its declaration with a variable that stays"
 		}
 	}
@@ -139,22 +146,81 @@ func typedAtomic(t types.Type) string {
 	return n.Obj().Name()
 }
 
-// initialized reports whether v's declaration gives it a value.
-func initialized(files []*ast.File, info *types.Info, v *types.Var) bool {
-	found := false
+// declSites maps each variable declared in files to the node declaring
+// it: an *ast.Field, *ast.ValueSpec or *ast.AssignStmt (:=), or another
+// (a range clause's, a type switch's), whose type can't be rewritten.
+func declSites(files []*ast.File, info *types.Info) map[*types.Var]ast.Node {
+	sites := map[*types.Var]ast.Node{}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Values) > 0 {
-				for _, name := range vs.Names {
-					if info.Defs[name] == v {
-						found = true
+			var names []*ast.Ident
+			switch n := n.(type) {
+			case *ast.Field:
+				names = n.Names
+			case *ast.ValueSpec:
+				names = n.Names
+			case *ast.AssignStmt:
+				if n.Tok == token.DEFINE {
+					for _, l := range n.Lhs {
+						if id, ok := l.(*ast.Ident); ok {
+							names = append(names, id)
+						}
+					}
+				}
+			case *ast.RangeStmt:
+				for _, e := range []ast.Expr{n.Key, n.Value} {
+					if id, ok := e.(*ast.Ident); ok {
+						names = append(names, id)
 					}
 				}
 			}
-			return !found
+			for _, id := range names {
+				if v, ok := info.Defs[id].(*types.Var); ok {
+					if _, seen := sites[v]; !seen {
+						sites[v] = n
+					}
+				}
+			}
+			return true
 		})
 	}
-	return found
+	return sites
+}
+
+// retypableDecl says why the declaration at site can't become dst's
+// typed atomic, or "" if it can: a field; a var without a value; a var
+// or := of one name given a constant zero (var n int64 = 0, n :=
+// int32(0)), which becomes var n dst.Int32, a dst atomic starting at
+// zero too ([atomic-retype]).
+func retypableDecl(info *types.Info, site ast.Node) string {
+	const valued = "its declaration gives it a value (a dst atomic starts at zero)"
+	switch d := site.(type) {
+	case *ast.Field:
+		return ""
+	case *ast.ValueSpec:
+		switch {
+		case len(d.Values) == 0:
+			return ""
+		case len(d.Names) == 1 && len(d.Values) == 1 && constZero(info, d.Values[0]):
+			return ""
+		}
+		return valued
+	case *ast.AssignStmt:
+		if len(d.Lhs) == 1 && len(d.Rhs) == 1 && constZero(info, d.Rhs[0]) {
+			return ""
+		}
+		if len(d.Lhs) > 1 {
+			return "it is declared by a := of several names"
+		}
+		return valued
+	}
+	return "it is declared where its type can't be written (a range or type switch variable)"
+}
+
+// constZero reports whether e is a constant zero (0, int32(0)).
+func constZero(info *types.Info, e ast.Expr) bool {
+	tv, ok := info.Types[e]
+	return ok && tv.Value != nil && tv.Value.Kind() == constant.Int && constant.Sign(tv.Value) == 0
 }
 
 // sharesDecl reports whether v is declared with another name (a, b
@@ -191,33 +257,51 @@ func sharesDecl(files []*ast.File, info *types.Info, v *types.Var, retype, kept 
 }
 
 // atomicDecls retypes the declarations of the variables that become
-// dst's typed atomics (int64 to dst.Int64), and reports those that stay.
+// dst's typed atomics (int64 to dst.Int64; n := int32(0) to var n
+// dst.Int32), and reports those that stay.
 func (m *migrator) atomicDecls(f *ast.File) {
-	retype := func(names []*ast.Ident, typ *ast.Expr) {
+	retype := func(names []*ast.Ident, typ *ast.Expr) bool {
 		for _, n := range names {
 			v, _ := m.info.Defs[n].(*types.Var)
 			if t := m.atomics.retype[v]; t != "" {
 				*typ = sel(ast.NewIdent("dst"), t)
 				setPos(*typ, n.Pos())
 				m.changes++
-				return
+				return true
 			}
 			if why := m.atomics.kept[v]; why != "" {
 				m.warn(n, fmt.Sprintf("%s stays a plain integer under sync/atomic calls (not dst's typed atomic, which the simulation explores): %s", n.Name, why))
 			}
 		}
+		return false
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch n := n.(type) {
+	astutil.Apply(f, func(c *astutil.Cursor) bool {
+		switch n := c.Node().(type) {
 		case *ast.Field:
 			retype(n.Names, &n.Type)
 		case *ast.ValueSpec:
-			if n.Type != nil {
-				retype(n.Names, &n.Type)
+			if retype(n.Names, &n.Type) {
+				n.Values = nil // a constant zero: the atomic's own
+			}
+		case *ast.AssignStmt:
+			if n.Tok != token.DEFINE {
+				break
+			}
+			var names []*ast.Ident
+			for _, l := range n.Lhs {
+				if id, ok := l.(*ast.Ident); ok {
+					names = append(names, id)
+				}
+			}
+			var typ ast.Expr
+			if retype(names, &typ) {
+				// n := int32(0) is var n dst.Int32 (planAtomics took only
+				// one name given a constant zero).
+				c.Replace(&ast.DeclStmt{Decl: &ast.GenDecl{TokPos: n.Pos(), Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: names, Type: typ}}}})
 			}
 		}
 		return true
-	})
+	}, nil)
 }
 
 // atomicCall rewrites a sync/atomic call on a variable that retypes:

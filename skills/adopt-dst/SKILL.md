@@ -50,7 +50,9 @@ signatures.
    100) as a regression gate, plus the plants as their own job. Nightly:
    `go test ./pkg -run '^TestX$' -dst.seeds=N -dst.first=random -dst.keepgoing`,
    N sized to a few minutes. `-dst.seeds` and `-dst.first` reach
-   `dsttest.Run` only, not `dsttest.Sweep` or `dsttest.Plants`.
+   `dsttest.Run` only, not `dsttest.Sweep` or `dsttest.Plants`. Without
+   `-dst.keepgoing` a sweep stops at its first failures, so its report
+   can count fewer seeds than asked.
 
 7. **When a seed fails:** skill `debug-failure`, then `triage-seed`; for
    a bug in someone else's code, `report-bug`.

@@ -37,7 +37,9 @@ noticed later. Pages named below are under `$KIT/site/`, where
    - Nondeterminism ("seed N is nondeterministic"): step 6.
 
 3. **Ask the bundle.** Install the CLI once
-   (`go install github.com/prince776/go-dst-kit/cmd/dst@latest`), then:
+   (`go install github.com/prince776/go-dst-kit/cmd/dst@latest`; for a
+   local checkout or a `replace`d kit, `(cd "$KIT" && go install ./cmd/dst)`
+   instead, so the CLI reads the bundles that kit writes), then:
    - `dst explain -json BUNDLE`: `"kind"`, `"check"` and `"message"` say
      what failed; `"faults_active"` what was injected around it (each
      with `"what"`, `"target"`, `"from"`, `"to"`); `"goroutines"` who was
@@ -57,7 +59,8 @@ noticed later. Pages named below are under `$KIT/site/`, where
    the test made the hang:
    - a client request with no deadline, waiting on a host that lost
      power: only TCP keep-alive (15 seconds) ends it, and not after a
-     write the dead host never acknowledged;
+     write the dead host never acknowledged; nor against a peer whose
+     process stays paused, since its kernel answers every probe;
    - a workload loop with no end, which belongs on `h.World().Go`;
    - a fixed amount of work too large for the phases (slow, not stuck).
    A killed process runs no defers: a lock its deferred unlock would

@@ -199,6 +199,21 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstmigrate `-world-field` no longer adds a nil dereference.** It
+  put `w := dst.Or(opts.World)` at the top of the function, above the
+  function's own `if opts == nil` check, so a documented
+  `Open(path, nil)` panicked in production after migration. The read
+  now goes after such a check (or before the first statement that
+  reads through `opts` anyway); where the function shows neither
+  before the World's first use, the read is guarded (`if opts != nil`)
+  and reported. Re-run dstmigrate or move the line by hand.
+- **dstmigrate retypes an atomic variable all or nothing.** A local
+  declared `n := int32(0)` had its atomic calls rewritten to methods
+  but kept its type, which didn't build. A variable declared with a
+  constant zero (`:=` or `var`) now becomes `var n dst.Int32`; one
+  given another value, or declared by a `:=` of several names, keeps
+  its type and its calls, reported (dstlint's `atomic` rule reports
+  the calls).
 - **dstlint checks every package that imports `dst`**, not only those
   marked `//dst:simulated`: a package one of whose non-test files
   imports `dst` is simulated code. `//dst:real` opts a package out, and
