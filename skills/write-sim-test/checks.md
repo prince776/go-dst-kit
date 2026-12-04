@@ -15,12 +15,13 @@ goes wrong without it.
 
 A Final check can power a host off (`m.PowerOff()`) and read what its
 disk kept through `m.World().FS()`, to judge durable state rather than
-the page cache. Reading the powered-off host's disk is what the docs and
-`examples/mistakes/wal` do. Using the rest of its World (starting
-goroutines, timers, the network) while it is off is not documented: if
-the library's open function needs a whole World, give it one that reads
-only through `FS()`, or power the host back on (`m.PowerOn()`) and let
-its boot code judge recovery.
+the page cache, as `examples/mistakes/wal` does. While the host is off,
+its World gives its `FS()` (reads, and writes that the next boot sees,
+such as a corrupted file), its clock and its randomness. Anything that
+would run or wait on the dead host fails the run as misuse naming it:
+`Go`, `Sleep`, a timer or ticker, `Net()`. If the library's open
+function needs a whole World, power the host back on (`m.PowerOn()`)
+and let its boot code judge recovery (`h.FailCheck`, below).
 
 ## Failing a named check from host code
 

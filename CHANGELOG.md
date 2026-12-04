@@ -199,6 +199,13 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **A powered-off host's World is for its disk only.** After
+  `m.PowerOff()` (or a kill, until the restart), `m.World().FS()` reads
+  what the crash kept and may write what the next boot reads, and
+  `Now` and `Rand` answer. `Go`, `GoNamed`, `Sleep`, every timer and
+  ticker, and `Net()` on it fail the run as misuse naming the host.
+  Before, a goroutine started there silently never ran, a timer
+  deadlocked the run, and `Listen` succeeded on a host that was off.
 - **`Harness.FailCheck(name, err)`** fails the run as the named check,
   from any goroutine of the run, a host's boot code included, and
   registers the name, so `Plants` matches a plant caught there as it

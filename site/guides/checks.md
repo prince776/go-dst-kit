@@ -13,7 +13,9 @@ locks but must not use the World (no sleeps, channels or `dst.Mutex`).
 Keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.PowerOff()`, then `m.World().FS()`).
+its disk (`m.PowerOff()`, then `m.World().FS()`). A powered-off host's
+World gives only its disk, clock and randomness: starting a goroutine,
+a sleep or timer, or the network on it fails the run as misuse.
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](/guides/proving-checks) match failures by name.
