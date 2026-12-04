@@ -5614,7 +5614,7 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 
 - `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`): `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
   `Transport`: `net/http` over the World's network.
-- `dstgrpc` (module `github.com/prince776/go-dst-kit/dstgrpc`):
+- `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServerExact`, `NewClientExact`, and interceptor options.
 
 ---
@@ -6669,7 +6669,7 @@ From v1.0.0, each package promises this:
 | `integration/dsthttp` | stable | no breaking change before v2 |
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
-| `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
+| `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
@@ -6816,8 +6816,9 @@ breaks either is known before the kit claims support for it.
 
 ## Modules and tags
 
-The repository holds four modules: the root, `dstgrpc`, `dstlint` and
-`contrib`. Each is versioned on its own (tags `v0.3.0`, `dstgrpc/v…`,
+The repository holds four modules: the root, `integration/dstgrpc`,
+`dstlint` and `contrib`. Each is versioned on its own (tags `v0.3.0`,
+`integration/dstgrpc/v…`,
 `dstlint/v…`, `contrib/v…`), and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
 
 ---
@@ -7072,6 +7073,7 @@ are mechanical; sed them in a fork.
 | `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
 | `third_party/go/LICENSE` | the end of `NOTICE`, which lists the files adapted from Go; their headers point there |
 | package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
+| module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,

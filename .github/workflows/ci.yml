@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [dstgrpc, dstlint, examples, contrib]
+        module: [integration/dstgrpc, dstlint, examples, contrib]
         go: ["1.25.x", "stable"]
         # dstlint's floor is Go 1.26 (its x/tools reads the go command's
         # export data of the current releases): 1.26.x and stable. The
@@ -154,7 +154,7 @@ jobs:
       # order of a test's Run and Sweep calls (run-order). The other rules
       # are for code under test, which the kit's own tests aren't.
       - run: |
-          for m in . dstgrpc contrib; do
+          for m in . integration/dstgrpc contrib; do
             out=$(cd "$m" && "$RUNNER_TEMP/dstlint" ./... 2>&1 || true)
             if echo "$out" | grep -E '\[(setup-state|run-order)\]'; then
               echo "in $m: setup-state or run-order reports" >&2

@@ -33,12 +33,12 @@ package all
 import (
 	_ "$kit/contrib/errgroup"
 	_ "$kit/dst"
-	_ "$kit/dstgrpc"
+	_ "$kit/integration/dstgrpc"
 	_ "$kit/dstlint"
 )
 EOF
 
-go get "$kit@$v" "$kit/dstgrpc@$v" "$kit/dstlint@$v" "$kit/contrib@$v"
+go get "$kit@$v" "$kit/integration/dstgrpc@$v" "$kit/dstlint@$v" "$kit/contrib@$v"
 for tool in cmd/dst dstlint/cmd/dstlint dstlint/cmd/dstmigrate; do
 	go install "$kit/$tool@$v"
 done
@@ -46,7 +46,7 @@ go mod tidy
 echo "go.mod:"
 sed 's/^/  /' go.mod
 # Every module resolved to VERSION, none through a replace.
-for m in "$kit" "$kit/dstgrpc" "$kit/dstlint" "$kit/contrib"; do
+for m in "$kit" "$kit/integration/dstgrpc" "$kit/dstlint" "$kit/contrib"; do
 	got=$(go list -m -f '{{.Version}}{{with .Replace}} replaced by {{.Path}}{{end}}' "$m")
 	[ "$got" = "$v" ] || { echo "$m resolved to $got, want $v" >&2; exit 1; }
 done

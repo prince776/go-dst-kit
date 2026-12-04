@@ -76,7 +76,7 @@ library() {
 
 modules() {
 	local m v vs
-	for m in dstgrpc dstlint examples contrib; do
+	for m in integration/dstgrpc dstlint examples contrib; do
 		case $m in
 		dstlint) vs="$G26 $GS" ;;
 		examples) vs="$G" ;;
@@ -102,7 +102,7 @@ lint_examples() {
 			{ $T/dstlint-$v ./escapes > $T/esc-$v.txt 2>&1; test \$? -eq 3; } &&
 			sed 's#^.*/escapes/#escapes/#' $T/esc-$v.txt | diff -u escapes/dstlint.golden -"
 		step "lint-examples $v: kit tests' shape" env GOTOOLCHAIN=$v bash -c "
-			for m in . dstgrpc contrib; do
+			for m in . integration/dstgrpc contrib; do
 				out=\$(cd \$m && $T/dstlint-$v ./... 2>&1 || true)
 				if echo \"\$out\" | grep -E '\\[(setup-state|run-order)\\]'; then exit 1; fi
 			done"

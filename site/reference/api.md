@@ -183,5 +183,5 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 
 - `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`): `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
   `Transport`: `net/http` over the World's network.
-- `dstgrpc` (module `github.com/prince776/go-dst-kit/dstgrpc`):
+- `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServerExact`, `NewClientExact`, and interceptor options.
