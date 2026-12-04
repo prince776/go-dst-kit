@@ -420,10 +420,10 @@ const (
 	// the config pointer isn't nil.
 	fallbackMidMarker  = "__dstWorldMidFallback"
 	fallbackSafeMarker = "__dstWorldSafeFallback"
-	fillMarker     = "__dstWorldFill"
-	fieldMarker    = "__dstWorldField"
-	ownMarker      = "__dstWorldOwn"
-	noElseMarker   = "__dstNoElse"
+	fillMarker         = "__dstWorldFill"
+	fieldMarker        = "__dstWorldField"
+	ownMarker          = "__dstWorldOwn"
+	noElseMarker       = "__dstNoElse"
 )
 
 var (
@@ -436,7 +436,7 @@ var (
 	fallbackMid = regexp.MustCompile(`(?m)^(\t+)` + fallbackMidMarker + `\((.*)\)\n`)
 	// The marker follows the statement before it (or the body's brace).
 	fallbackSafe = regexp.MustCompile(`(?m)^(\t+)` + fallbackSafeMarker + `\((\w+)\.(.*)\)\n`)
-	fillRE      = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
+	fillRE       = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
 )
 
 // spliceWorld writes out the markers worldParam, worldFallback and
