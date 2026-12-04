@@ -137,7 +137,10 @@ Named devices (`dsttest.Device(name, mk)`, reached with
 `dst.Device[T](w, name)`; `realworld.Options.Devices` in production)
 belong to a host: an HSM, a second disk (`Mount` with `Named`), a sensor.
 Each hears of power losses, process deaths and power-ons (package `sim`),
-and a fault can target one by name (`fault.Devices[T]("hsm-a")`).
+and a fault can target one by name (`fault.Devices[T]("hsm-a")`). The
+root disk and the network are devices too: `dst.Device[T](w, "root")`
+and `dst.Device[T](w, "net")` in any World of the run, and for a fault
+`HOST/disk` and `HOST/net`.
 
 A disk or device wrapper with an `Unwrap` keeps the wrapped one's
 capabilities: `dst.As` finds them through it, for the dst helpers

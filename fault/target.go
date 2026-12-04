@@ -68,7 +68,8 @@ type Link interface {
 	Heal()
 }
 
-// Device is one named device on a host ("db1/disk", "db1/disk@/wal").
+// Device is one named device on a host ("db1/disk", "db1/disk@/wal",
+// "db1/net": the run's network, as that host has it).
 // Value is the device itself: a fault asserts the capability it needs
 // (device.Filler, device.Staller, ...).
 type Device interface {
@@ -320,8 +321,9 @@ func As[T any](v any) (T, bool) {
 }
 
 // Devices is the devices whose Value (or what it wraps: As) is a T, on hosts that are up and not
-// lost, named name ("" any; a device's name is the part after its host's,
-// "disk" or "disk@/wal"). A fault on data at rest, which a powered-off
+// lost, named name ("" any; a device's name is the part after its host's:
+// "disk" the root disk, "disk@/wal" a mount, "net" the run's network at
+// that host, or the name the test gave a device). A fault on data at rest, which a powered-off
 // host's disk suffers too, chooses with DevicesAtRest.
 func Devices[T any](name string) Chooser[Device] { return devices[T](name, false) }
 

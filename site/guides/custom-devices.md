@@ -22,6 +22,11 @@ The program finds it either way:
 
 <<< @/snippets/customdevices/devices_test.go#lookup
 
+Two devices are there without being named: `root`, the host's root
+disk, and `net`, the run's network (a test's handle on them; code under
+test uses `w.FS()` and `w.Net()`). `Devices[T]` and `OnlyDevice[T]`
+count them when they are a `T`.
+
 If it's optional in production, use `LookupDevice`: `Device` panics on
 a `realworld.Named` without it. All of a host's processes see its
 devices.

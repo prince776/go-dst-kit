@@ -76,7 +76,9 @@ func Labels(kv map[string]string) HostOption {
 // real one under the same name. It hears of the host's power losses
 // (sim.Crasher), its processes' deaths (sim.ProcessWatcher) and its
 // power-ons (sim.Restarter), and fault.Devices[T](name) targets it. A
-// disk mounted in the host's tree is Mount's, with Named.
+// disk mounted in the host's tree is Mount's, with Named. The names
+// "root" and "net" are taken: every host has its root disk and the run's
+// network under them (dst.Device[T](w, "root"), dst.Device[T](w, "net")).
 func Device[T any](name string, mk func(env sim.Env) T) HostOption {
 	return func(m *Host) {
 		m.devices = append(m.devices, simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }})

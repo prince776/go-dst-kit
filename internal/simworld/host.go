@@ -133,6 +133,9 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	mounted := map[string]device.Disk{}
 	partName := map[string]string{} // a mounted disk's component name, by directory
 	for _, d := range opts.Devices {
+		if d.Name == RootName || d.Name == NetName {
+			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is taken: every host's root disk is its device \"" + RootName + "\" and the network its device \"" + NetName + "\" (dst.Device finds them under those names); give this device another name")
+		}
 		if _, dup := m.devices[d.Name]; dup || d.Name == "" || strings.Contains(d.Name, "/") {
 			panic("simworld: host " + name + ": device name " + strconv.Quote(d.Name) + " is empty, has a slash, or is taken")
 		}
@@ -171,7 +174,10 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		m.Dirs = append(m.Dirs, dirs...)
 		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
 	}
-	m.parts = []Comp{{Name: "root", Value: m.Disks[0]}}
+	// Every World of the host finds its root disk and the network by
+	// name, as it finds the devices the test named ([devices-by-name]).
+	m.devices[RootName], m.devices[NetName] = m.Disks[0], s.Net
+	m.parts = []Comp{{Name: RootName, Value: m.Disks[0]}}
 	for i, dir := range m.Dirs[1:] {
 		m.parts = append(m.parts, Comp{Name: partName[dir], Value: m.Disks[1+i]})
 	}
@@ -188,6 +194,15 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	s.order = append(s.order, m)
 	return m
 }
+
+// RootName and NetName are the names every host's root disk and the
+// run's network have among the host's devices (dst.Device). A second
+// network, if a run ever had one, would be a device the test names, as a
+// second disk is (dsttest.Named); "net" stays the one every host has.
+const (
+	RootName = "root"
+	NetName  = "net"
+)
 
 // hostView is a host as the network sees it (sim.Host).
 type hostView struct{ m *Machine }

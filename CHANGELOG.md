@@ -255,6 +255,18 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Every World of a run has its root disk as the device `root` and the
+  run's network as `net`**, as the test's factories returned them:
+  `dst.Device[*mynet.Network](w, "net")` in a check, from a host's
+  World or the harness's own, instead of a variable the factory sets. A
+  fault of a test's own chooses the network at a host with
+  `fault.Devices[T]("net")` (`HOST/net`), as it could already choose the
+  root disk (`HOST/disk`). Two things change for existing tests:
+  `dst.Devices[T]` and `dst.OnlyDevice[T]` now count the root disk and
+  the network when they are a `T` (`OnlyDevice[device.Disk]` on a host
+  with one named mount finds two: ask by name), and a host can't have a
+  device of its own named `root` or `net` (the setup panics, saying so).
+  No built-in fault's choices change.
 - **A network without datagrams can pass `devicetest.Net`.** A network
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged

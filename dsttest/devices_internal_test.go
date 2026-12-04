@@ -90,7 +90,10 @@ func TestDevicesByName(t *testing.T) {
 			_, ok1 := dst.LookupDevice[*fakeHSM](dw, "hsm-c")
 			_, ok2 := dst.LookupDevice[dst.FS](dw, "hsm-a")
 			check(!ok1 && !ok2, "LookupDevice of a missing device (%v) or one of another type (%v) reported it", ok1, ok2)
-			wal := dst.OnlyDevice[device.Disk](dw)
+			wal := dst.Device[device.Disk](dw, "wal")
+			if disks := dst.Devices[device.Disk](dw); len(disks) != 2 || disks[1] != wal {
+				check(false, "Devices[device.Disk]: %d disks, want the root disk and then the wal's", len(disks))
+			}
 			dst.WriteFile(dw.FS(), "wal/x", []byte("on the wal disk"), 0o644)
 			data, err := dst.ReadFile(wal, "wal/x")
 			check(err == nil && string(data) == "on the wal disk", "the Named mounted disk: %q, %v", data, err)

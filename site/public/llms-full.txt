@@ -2908,6 +2908,30 @@ var flaps = dsttest.Options{
 	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
 }
 ```
+### Reaching your device from a test
+
+A check often needs the device itself: its counters, its state. Every
+host's World has two devices the test didn't name: `root`, the host's
+root disk, and `net`, the run's network, each as its factory returned
+it. `dst.Device` finds them as it finds a named device, through
+wrappers too:
+
+```go
+// hubOf is the run's hub, from any World of the run: every host's World,
+// and the harness's own, has the run's network as its device "net" (and
+// its root disk as "root"). A variable set by Options.Network's function
+// wouldn't do: runs at once in one process would share it.
+func hubOf(w *dst.World) *hubnet.Network { return dst.Device[*hubnet.Network](w, "net") }
+```
+The harness's own World (what a `Final` check gets) has `net` as well.
+Don't keep the device in a variable the factory sets: `Options.Network`'s
+function isn't the run's own, and with seeds running at once in one
+process (Windows, `-dst.inprocess`) runs would share it. A host can't
+have a device of its own named `root` or `net`.
+
+A fault of your own chooses among them with `fault.Devices[T]`: the
+network at each host is `HOST/net`, the root disk `HOST/disk`.
+
 ## The rules a device must keep
 
 A device runs inside the simulation:
@@ -3982,6 +4006,11 @@ The program finds it either way:
 	m, ok := dst.LookupDevice[hsm.Module](w, "hsm-a") // or: ok false
 	all := dst.Devices[hsm.Module](w)                 // every device that is a Module, in name order
 ```
+Two devices are there without being named: `root`, the host's root
+disk, and `net`, the run's network (a test's handle on them; code under
+test uses `w.FS()` and `w.Net()`). `Devices[T]` and `OnlyDevice[T]`
+count them when they are a `T`.
+
 If it's optional in production, use `LookupDevice`: `Device` panics on
 a `realworld.Named` without it. All of a host's processes see its
 devices.
@@ -6079,7 +6108,10 @@ Named devices (`dsttest.Device(name, mk)`, reached with
 `dst.Device[T](w, name)`; `realworld.Options.Devices` in production)
 belong to a host: an HSM, a second disk (`Mount` with `Named`), a sensor.
 Each hears of power losses, process deaths and power-ons (package `sim`),
-and a fault can target one by name (`fault.Devices[T]("hsm-a")`).
+and a fault can target one by name (`fault.Devices[T]("hsm-a")`). The
+root disk and the network are devices too: `dst.Device[T](w, "root")`
+and `dst.Device[T](w, "net")` in any World of the run, and for a fault
+`HOST/disk` and `HOST/net`.
 
 A disk or device wrapper with an `Unwrap` keeps the wrapped one's
 capabilities: `dst.As` finds them through it, for the dst helpers
@@ -7437,6 +7469,18 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Every World of a run has its root disk as the device `root` and the
+  run's network as `net`**, as the test's factories returned them:
+  `dst.Device[*mynet.Network](w, "net")` in a check, from a host's
+  World or the harness's own, instead of a variable the factory sets. A
+  fault of a test's own chooses the network at a host with
+  `fault.Devices[T]("net")` (`HOST/net`), as it could already choose the
+  root disk (`HOST/disk`). Two things change for existing tests:
+  `dst.Devices[T]` and `dst.OnlyDevice[T]` now count the root disk and
+  the network when they are a `T` (`OnlyDevice[device.Disk]` on a host
+  with one named mount finds two: ask by name), and a host can't have a
+  device of its own named `root` or `net` (the setup panics, saying so).
+  No built-in fault's choices change.
 - **A network without datagrams can pass `devicetest.Net`.** A network
   whose `ListenPacket` (and `Dial("udp")`) returns an error that is
   `errors.ErrUnsupported` has the six `udp/` checks skipped, each logged
@@ -8246,10 +8290,13 @@ func CryptoText(w *World) string
 
 func Device[T any](w *World, name string) T
     Device returns the World's device named name as a T (it, or what it wraps:
-    As): a hardware security module, a second disk, a GPU, a sensor. In a
-    simulation a test gives a host its devices (dsttest.Device), and a fault can
-    target one alone; in production, realworld.Options.Devices. It panics if the
-    World has no device named name, or it isn't a T.
+    As): a hardware security module, a second disk, a GPU, a sensor.
+    In a simulation a test gives a host its devices (dsttest.Device),
+    and a fault can target one alone; in production, realworld.Options.Devices.
+    A simulated World also has its host's root disk as "root" and the run's
+    network as "net", each as the test's factory returned it (a test's handle on
+    them: code under test uses w.FS() and w.Net(), which a real World has too).
+    It panics if the World has no device named name, or it isn't a T.
 
     Verified:
       - [devices-by-name] Device finds a World's device by name, as a T
@@ -8257,9 +8304,13 @@ func Device[T any](w *World, name string) T
         Get returns the only one; each panics, naming what it wanted, when there
         is none (or, Get, more than one) or it isn't a T, where LookupDevice
         reports false. A host's processes see the same devices. In a simulation
-        a fault chooses one by its name alone (fault.Devices[T]("hsm-a")),
-        on a host or a service host; fault.DevicesAtRest also while its host is
-        down or its service in an outage.
+        a fault chooses one by its name alone (fault.Devices[T]("hsm-a")), on a
+        host or a service host; fault.DevicesAtRest also while its host is down
+        or its service in an outage. In a simulation "root" is the host's own
+        root disk and "net" the run's network, in every World of the run (the
+        harness's too), as their factories returned them and through what they
+        wrap; a host can't be given a device of either name; and a fault chooses
+        the network at a host as "HOST/net", the root disk as "HOST/disk".
 
 func Devices[T any](w *World) []T
     Devices returns every device of the World that is a T, in name order.
@@ -10725,7 +10776,9 @@ func Device[T any](name string, mk func(env sim.Env) T) HostOption
     It hears of the host's power losses (sim.Crasher), its processes'
     deaths (sim.ProcessWatcher) and its power-ons (sim.Restarter), and
     fault.Devices[T](name) targets it. A disk mounted in the host's tree is
-    Mount's, with Named.
+    Mount's, with Named. The names "root" and "net" are taken: every host has
+    its root disk and the run's network under them (dst.Device[T](w, "root"),
+    dst.Device[T](w, "net")).
 
 func Env(kv ...string) HostOption
     Env gives each of the host's processes an environment ("KEY=value" entries,
@@ -12004,9 +12057,11 @@ func AnyService() Chooser[Host]
 
 func Devices[T any](name string) Chooser[Device]
     Devices is the devices whose Value (or what it wraps: As) is a T,
-    on hosts that are up and not lost, named name ("" any; a device's name is
-    the part after its host's, "disk" or "disk@/wal"). A fault on data at rest,
-    which a powered-off host's disk suffers too, chooses with DevicesAtRest.
+    on hosts that are up and not lost, named name ("" any; a device's name
+    is the part after its host's: "disk" the root disk, "disk@/wal" a mount,
+    "net" the run's network at that host, or the name the test gave a device).
+    A fault on data at rest, which a powered-off host's disk suffers too,
+    chooses with DevicesAtRest.
 
 func DevicesAtRest[T any](name string) Chooser[Device]
     DevicesAtRest is Devices, with the devices of hosts that are down (not
@@ -12071,8 +12126,9 @@ type Device interface {
 	Host() Host
 	Value() any
 }
-    Device is one named device on a host ("db1/disk", "db1/disk@/wal"). Value is
-    the device itself: a fault asserts the capability it needs (device.Filler,
+    Device is one named device on a host ("db1/disk", "db1/disk@/wal",
+    "db1/net": the run's network, as that host has it). Value is the
+    device itself: a fault asserts the capability it needs (device.Filler,
     device.Staller, ...).
 
 type Event struct {

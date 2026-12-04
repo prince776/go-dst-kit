@@ -31,13 +31,13 @@ const records = 300
 // it describes them ("described").
 func logOn(bugs blobfs.Bugs, report bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		var disks []*blobfs.FS
 		if report {
-			h.Final("report the disks", func(*dst.World) error {
-				for _, d := range disks {
-					h.Note("injected", d.Injected)
-					h.Note("described", d.Describe())
-				}
+			// The host's root disk is its device "root": the blobfs the
+			// factory below returned, for this run.
+			h.Final("report the disk", func(*dst.World) error {
+				d := dst.Device[*blobfs.FS](h.Hosts()[0].World(), "root")
+				h.Note("injected", d.Injected)
+				h.Note("described", d.Describe())
 				return nil
 			})
 		}
@@ -88,9 +88,7 @@ func logOn(bugs blobfs.Bugs, report bool) func(h *dsttest.Harness) {
 				w.Sleep(20 * time.Millisecond)
 			}
 		}, dsttest.RootDisk(func(env sim.Env) device.Disk {
-			d := blobfs.New(env, bugs)
-			disks = append(disks, d)
-			return d
+			return blobfs.New(env, bugs)
 		}))
 		h.Final("every acknowledged record is in the log", func(*dst.World) error {
 			return check(db.World().FS(), "at the end")

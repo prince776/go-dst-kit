@@ -132,6 +132,25 @@ its fault with `Options.Faults.With(hubnet.Faults...)`:
 
 <<< @/../examples/systems/hubnet/hubnet_test.go#mount
 
+### Reaching your device from a test
+
+A check often needs the device itself: its counters, its state. Every
+host's World has two devices the test didn't name: `root`, the host's
+root disk, and `net`, the run's network, each as its factory returned
+it. `dst.Device` finds them as it finds a named device, through
+wrappers too:
+
+<<< @/../examples/systems/hubnet/hubnet_test.go#reach
+
+The harness's own World (what a `Final` check gets) has `net` as well.
+Don't keep the device in a variable the factory sets: `Options.Network`'s
+function isn't the run's own, and with seeds running at once in one
+process (Windows, `-dst.inprocess`) runs would share it. A host can't
+have a device of its own named `root` or `net`.
+
+A fault of your own chooses among them with `fault.Devices[T]`: the
+network at each host is `HOST/net`, the root disk `HOST/disk`.
+
 ## The rules a device must keep
 
 A device runs inside the simulation:

@@ -42,6 +42,9 @@
 //     enabled, ports flap and the flap is marked and described.
 //   - [hubnet-public-only] It imports nothing of go-dst-kit but dst,
 //     device, sim and fault: what a network outside this repository can.
+//   - [hubnet-reached-per-run] A test reaches a run's hub from any World
+//     of the run (dst.Device[*hubnet.Network](w, "net")), whatever other
+//     runs the process is in the middle of.
 //   - [hubnet-released] After a run, Release leaves no connection, host
 //     or buffered byte reachable from the network or from a connection a
 //     parked goroutine still holds.
@@ -199,6 +202,9 @@ func (n *Network) Release() {
 // Held is how many hosts and connection ends the hub still holds (for
 // tests: none after Release).
 func (n *Network) Held() int { return len(n.hosts) + len(n.conns) }
+
+// Attached reports whether a host of that name is plugged into this hub.
+func (n *Network) Attached(host string) bool { return n.hosts[host] != nil }
 
 // Latency is device.LatencyReporter's: the run's Settings and the checks
 // that bound a delay read it.
