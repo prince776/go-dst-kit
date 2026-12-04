@@ -216,7 +216,7 @@ func (g *gen) expand(md, text string) (string, error) {
 		}
 		return strings.TrimRight(string(b), "\n")
 	})
-	text = reRec.ReplaceAllString(text, "") // check-samples' markers
+	text = reRec.ReplaceAllString(text, "") // checksamples' markers
 	if loc := reFront.FindStringIndex(text); loc != nil {
 		text = text[loc[1]:]
 	}

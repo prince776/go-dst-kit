@@ -111,8 +111,8 @@ lint_examples() {
 
 docs() {
 	export GOTOOLCHAIN=$G
-	step "docs: samples" python3 site/check-samples.py --recorded
 	step "docs: tools" bash -c "cd tools && go build -o $T/bin/ ./cmd/..."
+	step "docs: samples" $T/bin/checksamples --recorded
 	step "docs: skills" $T/bin/checkskills
 	step "docs: lanes match ci.yml" "$0" --check
 	step "docs: laws" $T/bin/checklaws

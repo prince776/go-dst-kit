@@ -1,5 +1,5 @@
 // Package readme is the README's sample: the quickstart's test, shorter,
-// on the quickstart's finished store. check-samples.py keeps the README's
+// on the quickstart's finished store. checksamples keeps the README's
 // copy identical to the region below.
 package readme
 

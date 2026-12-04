@@ -239,7 +239,7 @@ jobs:
       - working-directory: tools
         run: go build -o "$RUNNER_TEMP/bin/" ./cmd/...
       # --record rewrites the recorded blocks that changed.
-      - run: python3 site/check-samples.py --recorded
+      - run: '"$RUNNER_TEMP/bin/checksamples" --recorded'
       # Every name a skill gives an agent exists; its complete blocks compile.
       - run: '"$RUNNER_TEMP/bin/checkskills"'
       # tools/ci-gate.sh has a lane for every job here.
