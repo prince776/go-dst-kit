@@ -51,7 +51,12 @@ dst primitive has, with no allocation. In a simulation:
 - Code that uses no dst atomics schedules exactly as it did before they
   existed ([atomic-unchanged-elsewhere]).
 
-For loops without an atomic, two calls:
+For loops without an atomic, two calls. Both are `runtime.Gosched` in
+the real World; they differ in a simulation because time is virtual. A
+goroutine that only offers a turn stays runnable, and the clock never
+advances while one can run: a spin waiting for a sleeping goroutine
+needs `Yield`, which waits for progress; a loop doing its own work needs
+`Gosched`, which doesn't.
 
 | Loop | Call | In a simulation |
 |---|---|---|

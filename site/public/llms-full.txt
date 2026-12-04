@@ -2574,14 +2574,15 @@ service host; `fault.AnyService()` does.
 # Bringing your own filesystem or network
 
 You need this to run on, or simulate, a different filesystem or network.
-A host's disk and network are ordinary **devices**, `device/simdisk` and
-`device/simnet`, built only on the public `device` and `sim` packages.
-Yours can replace them in production, simulation or both.
+A host's disk and network are ordinary **devices**: the built-in ones,
+`device/simdisk` and `device/simnet`, use only the public `device` and
+`sim` packages, so yours can replace them in production, simulation or
+both.
 
 | You want | Use |
 |---|---|
 | Production code on your own filesystem or network | `realworld.Options{FS, Net}` |
-| Ours, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
+| The built-in disk, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
 | A different storage model in simulation (object store, network filesystem) | your own `device.Disk` |
 | A different network model | your own `device.Network` |
 | Something else on the host (an HSM, a sensor) | a named device: [Your own devices](guides/custom-devices.md) |
@@ -2599,9 +2600,9 @@ file or socket the library touches: `dst` helpers, `dsthttp`'s
 transport and listeners, `dstgrpc`'s clients. A nil field means plain
 `os` or `net`.
 
-## In simulation: wrap ours
+## In simulation: wrap the built-in disk
 
-To add to our disk's crash model and faults:
+To add to the built-in disk's crash model and faults:
 
 ```go
 		h.Host("db", start, dsttest.RootDisk(func(env sim.Env) device.Disk {
@@ -2609,7 +2610,8 @@ To add to our disk's crash model and faults:
 		}))
 ```
 `DefaultDisk(env)` is the host's usual disk, with this run's draws and
-faults. Your wrapper sees every call; crashes and faults stay ours. Give
+faults. Your wrapper sees every call; crashes and faults stay the
+built-in disk's. Give
 it an `Unwrap`:
 
 ```go
@@ -2629,10 +2631,17 @@ The dst helpers (`LockFile`, `Link`, `Fdatasync`) and faults
 (`disk.full`, `disk.stall`) find the inner disk through it. The contract
 test below catches a missing one.
 
-## In simulation: replace ours
+## In simulation: replace the built-in device
 
-For storage that behaves differently, write a device: a `dst.FS` plus
-three lifecycle calls.
+For storage or a network that behaves differently, write a device.
+
+| A device | Implements | Required lifecycle | Optional |
+|---|---|---|---|
+| a disk | `device.Disk`: a `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults` | `Crash` (power loss), `ProcessGone` (a process died) | `Restart`, `Pause`/`Resume`; `Filler` (`disk.full`), `Staller` (`disk.stall`), `Corrupter` (`disk.corrupt`), `OpenFileLister`, `Mounter` (a root disk holding mounts), `TimelineReporter`, `sim.Describer` (its draws on the failure report), `Releaser`; the rest are in package `device` |
+| a network | `device.Network` (the fabric: `Attach`, `Block`, `Heal`, `StopFaults`), whose `Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash` and `ProcessGone`) | on the `HostNet`, as a disk's | `Restart`, `Pause`/`Resume` on the `HostNet`; `LinkReporter`, `TimelineReporter`, `sim.Describer`, `Releaser` |
+
+Without an optional interface, the device never gets that fault or
+event. A disk's skeleton:
 
 ```go
 // FS is a simulated disk of your own. Beyond dst.FS (embedded here, so
@@ -2650,25 +2659,22 @@ func (f *FS) StopFaults()          {} // the fault phase ended: inject nothing m
 
 var _ device.Disk = (*FS)(nil)
 ```
-It gets a `sim.Env`:
+It gets a `sim.Env`, the same as a named device's ([what each method
+is for](guides/custom-devices.md#_2-write-the-fake)), and keeps the same
+rules:
 
-| From `Env` | For |
-|---|---|
-| `World()` | waiting, on the host's simulated World |
-| `After(d, fn)` | a cheap timer, run inside the simulation's step |
-| `Rand(label)`, `ConfigRand(label)` | seeded per-device streams, so two hosts' disks never correlate. `Rand` follows the run; `ConfigRand` is per-run properties (is this disk slow?) |
-| `Happens(f)`, `Has(f, key)`, `On(f)` | faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
-| `CrashSelf()` | power failing *inside* your call |
-| `Caller()` | the calling process ("db1/sidecar") |
-| `Logf`, `Mark`, `Misuse` | the event log; coverage markers (which also steer guided exploration); a hard failure when a caller does what the real system can't |
+- **Never block outside the simulation.** Wait with `env.World()` (its
+  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
+  lock that can block: one simulated goroutine runs at a time.
+- **Draw only from `Env`.** Other randomness breaks replay.
+- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
+  the test didn't enable the fault, or the fault phase is over.
 
-Optional interfaces let faults and the report reach it: `Filler` (full
-disk), `Staller` (stops answering), `Corrupter` (silent corruption),
-`OpenFileLister`, `Mounter` (a root disk holding mounts), `Describer`
-(its draws on the failure report), `Releaser` (empties it when the run
-ends, below). Without one, it never gets that fault.
+Escape detectors and determinism checks catch breaches of the first two.
 
-### A worked example: an object store as a filesystem
+## Worked examples
+
+### Example: an object store as a filesystem
 
 `examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
 
@@ -2761,7 +2767,7 @@ planted bugs):
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](guides/custom-faults.md)); otherwise none happen.
 
-### A worked example: a network of your own
+### Example: a network of your own
 
 `examples/systems/hubnet` replaces simnet: every host on one switch, connections
 that are byte streams and nothing else. It imports only `dst`, `device`,
@@ -2989,7 +2995,7 @@ var flaps = dsttest.Options{
 	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
 }
 ```
-### Reaching your device from a test
+## Reaching your device from a test
 
 A check often needs the device itself: its counters, its state. Every
 host's World has two devices the test didn't name: `root`, the host's
@@ -3013,19 +3019,6 @@ have a device of its own named `root` or `net`.
 A fault of your own chooses among them with `fault.Devices[T]`: the
 network at each host is `HOST/net`, the root disk `HOST/disk`.
 
-## The rules a device must keep
-
-A device runs inside the simulation:
-
-- **Never block outside the simulation.** Wait with `env.World()` (its
-  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
-  lock that can block: one simulated goroutine runs at a time.
-- **Draw only from `Env`.** Other randomness breaks replay.
-- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
-  the test didn't enable the fault, or the fault phase is over.
-
-Escape detectors and determinism checks catch breaches of the first two.
-
 ## When a run ends
 
 Goroutines still blocked when a run ends stay parked for good: Go can't
@@ -3043,7 +3036,7 @@ simdisk and simnet release through the same interface.
 ## Prove it behaves
 
 A misbehaving filesystem makes every simulation on it lie.
-`device/devicetest` runs the contract our built-ins pass:
+`device/devicetest` runs the contract the built-in devices pass:
 
 ```go
 func TestMyDisk(t *testing.T) {
@@ -4187,10 +4180,11 @@ disk and network (an HSM, a second disk, a GPU, a sensor). That's a
 **named device**: the simulation gets a fake, production the real
 client, and the program finds it by name.
 
-The example is `examples/systems/hsm`, a signing service with an HSM fake of
-about 40 lines (`fake_test.go`).
+Three steps: declare it, write its fake, and make the fake hear what
+happens to its host. The example is `examples/systems/hsm`, a signing
+service with an HSM fake of about 40 lines (`fake_test.go`).
 
-## Declaring one
+## 1. Declare it
 
 In the test, use `dsttest.Device`:
 
@@ -4225,21 +4219,28 @@ A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))`.
 `fault.Devices`. To wrap the usual disk (with this run's faults), use
 `dsttest.DefaultDisk(env)`.
 
-## The fake: `sim.Env`
+## 2. Write the fake
 
-The fake's constructor gets a `sim.Env`:
+The fake's constructor gets a `sim.Env`, its line up to the simulation
+([how faults reach a component](guides/custom-faults.md#up-and-down-the-simulation-and-a-component)):
 
 | Method | For |
 |---|---|
-| `World()` | its own goroutines and timers, if any |
+| `World()` | waiting, sleeping and its own goroutines and timers, on its host's clock |
+| `Name()` | its name ("db1/hsm-a"), which namespaces its streams, markers and faults |
 | `Caller()` | the calling process ("db1", "db1/sidecar"): who owns a session or lock |
 | `After(d, fn)` | a callback after d of World time, within the step (no goroutine: only change state, wake waiters) |
-| `Now()` | true time since the run's start, for reports only; wait with `World()` |
-| `Rand(label)`, `ConfigRand(label)` | seeded randomness |
-| `Happens`, `Has`, `On` | the faults the run turned on |
+| `Elapsed()` | true time since the run's start, for reports only; wait with `World()` |
+| `Rand(label)`, `ConfigRand(label)` | seeded randomness: `Rand` follows the run (a fork reseeds it), `ConfigRand` is for properties fixed per run (is this device slow?) |
+| `Happens`, `Has`, `On` | the faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
 | `CrashSelf()` | lose the host's power mid-call (mid-write) |
-| `Mark`, `Logf`, `Verbose` | coverage markers, the event log |
+| `Mark`, `Logf`, `Verbose` | coverage markers (which also steer guided exploration), the event log |
 | `Misuse(msg)` | fail the run on what the real device can't do (a dead process's session used) |
+
+Keep three rules, or runs stop replaying: wait only through `World()`
+or `After` (no `go` statement, no lock that can block); draw randomness
+only from `Rand` and `ConfigRand`; inject faults only through
+`Happens`, `Has` and `On`.
 
 The HSM fake keys sessions by `env.Caller()`:
 
@@ -4255,7 +4256,7 @@ func (f *Fake) Open() (int, error) {
 	return f.next, nil
 }
 ```
-## The lifecycle
+## 3. Make it hear its host: the lifecycle
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
@@ -4294,9 +4295,11 @@ func (f *Fake) Crash() { clear(f.sessions) }
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
 
-When the run ends, the runner calls `Release()` on a device that has
-one (`device.Releaser`). It empties the device for good, so goroutines
-left parked holding it keep a shell
+## When a run ends
+
+The runner calls `Release()` on a device that has one
+(`device.Releaser`). It empties the device for good, so goroutines left
+parked holding it keep only a shell
 ([When a run ends](guides/devices.md#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
@@ -4394,7 +4397,7 @@ the simulation talk both ways, through package `sim`:
 
 A callback that comes down runs within the simulation's step, so it
 must not block: it changes the component's state and may wake its
-waiters. [Your own devices](guides/custom-devices.md#the-lifecycle)
+waiters. [Your own devices](guides/custom-devices.md#_3-make-it-hear-its-host-the-lifecycle)
 lists the lifecycle in order.
 
 ## A scheduled fault
@@ -4618,7 +4621,12 @@ dst primitive has, with no allocation. In a simulation:
 - Code that uses no dst atomics schedules exactly as it did before they
   existed ([atomic-unchanged-elsewhere]).
 
-For loops without an atomic, two calls:
+For loops without an atomic, two calls. Both are `runtime.Gosched` in
+the real World; they differ in a simulation because time is virtual. A
+goroutine that only offers a turn stays runnable, and the clock never
+advances while one can run: a spin waiting for a sleeping goroutine
+needs `Yield`, which waits for progress; a loop doing its own work needs
+`Gosched`, which doesn't.
 
 | Loop | Call | In a simulation |
 |---|---|---|
@@ -5415,11 +5423,23 @@ paths, so each replays on its own.
 A path replays exactly given **the same code**, yours and the library's.
 Change either and it explores a different history.
 
-Today it also needs **the same CPU architecture**. On arm64 the Go
-compiler may fuse a floating-point `x*y + z` into one instruction that
-rounds once, where amd64 rounds twice; the spec allows both. A few random
-draws use such arithmetic, so a seed can run slightly differently on a
-Mac and on Linux CI.
+**Across CPU architectures** (amd64 and arm64) a path usually replays,
+but it isn't promised:
+
+- **The kit's side is checked.** The determinism golden, 32 seeds of a
+  program that uses every facility of the World under every built-in
+  fault, must give the same histories on linux/amd64 and darwin/arm64,
+  and CI runs it on both. Where a draw multiplies and adds floats, the
+  kit writes the product as `float64(a*b)`, which the spec says rounds,
+  so arm64 can't fuse it into a multiply-add.
+- **Two things can still differ.** Some of the kit's draws use
+  `math.Pow`, `Exp` or `Log`, whose last bit can differ between
+  architectures; that rarely changes a run, but it can. And your own
+  code's floating-point arithmetic: on arm64 the compiler may fuse
+  `x*y + z` into one instruction that rounds once, where amd64 rounds
+  twice (the spec allows both). A decision taken on such a value (a
+  jittered backoff, a load threshold) can then go the other way. Write
+  `float64(x*y) + z` where it matters.
 
 So a seed is entropy, not a test case.
 
@@ -6211,6 +6231,12 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
 <!-- end generated -->
+
+**Why `Yield` and `Gosched` both exist.** In the real World both are
+`runtime.Gosched`. In a simulation time advances only when nothing can
+run: a spin waiting for a sleeping goroutine must wait for progress
+(`Yield`), while a loop doing its own work must not (`Gosched`). See
+[the scheduler](internals/scheduler.md#atomics-and-spin-waits).
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
@@ -7244,12 +7270,17 @@ result — when everything below is the same:
 - the Go release (the scheduler is the kit's, but its random streams are
   `math/rand/v2`'s PCG, whose derived methods Go may change, and map
   iteration and the standard library's behaviour are Go's);
-- GOARCH (the compiler fuses floating-point multiply-adds on arm64 and
-  not on amd64, so code that computes in floats can take another branch:
-  a seed found on a Mac may play differently on Linux CI).
+- GOARCH, for code whose decisions depend on floating-point values.
+  The kit's scheduling and draws are checked to give the same histories
+  on linux/amd64 and darwin/arm64 (the determinism golden). But on arm64
+  the compiler may fuse your code's `x*y + z` into one rounding where
+  amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
+  kit's draws use) can differ in their last bit. A seed that meets such
+  a difference plays differently on a Mac and on Linux CI
+  ([details](internals/determinism.md#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
-promised. A seed that found a bug is a starting point there, not a
+promised (across architectures it usually holds). A seed that found a bug is a starting point there, not a
 regression test: run the sweep again.
 
 The corpus (`testdata/dst`) records the Go release and kit version each

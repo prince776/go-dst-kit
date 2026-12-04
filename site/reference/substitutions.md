@@ -56,6 +56,12 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
 <!-- end generated -->
 
+**Why `Yield` and `Gosched` both exist.** In the real World both are
+`runtime.Gosched`. In a simulation time advances only when nothing can
+run: a spin waiting for a sleeping goroutine must wait for progress
+(`Yield`), while a loop doing its own work must not (`Gosched`). See
+[the scheduler](/internals/scheduler#atomics-and-spin-waits).
+
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
 switches goroutines between its operations, so dstlint reports it

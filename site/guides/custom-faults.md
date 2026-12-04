@@ -60,7 +60,7 @@ the simulation talk both ways, through package `sim`:
 
 A callback that comes down runs within the simulation's step, so it
 must not block: it changes the component's state and may wake its
-waiters. [Your own devices](/guides/custom-devices#the-lifecycle)
+waiters. [Your own devices](/guides/custom-devices#_3-make-it-hear-its-host-the-lifecycle)
 lists the lifecycle in order.
 
 ## A scheduled fault
