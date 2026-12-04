@@ -383,7 +383,9 @@ name. UDP is below.
   deadline. A restarted host answers old connections with a **reset**. Keep-alive
   is on, as Go sets it: a connection whose peer's host lost power, is
   cut off or is frozen whole, with nothing unacknowledged, fails with
-  `ETIMEDOUT` 150s after the peer last answered.
+  `ETIMEDOUT` 150s after the peer last answered; one with data
+  unacknowledged fails with `ETIMEDOUT` 949.7s after the data was sent
+  (Linux's retransmission timeout).
 - A **reset** arrives in order and discards data the receiver hadn't read
   (like TCP RST). Closing a connection with unread input sends one, as
   Linux does. With network faults on, a seed may also reset connections

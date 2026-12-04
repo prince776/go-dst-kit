@@ -26,11 +26,20 @@
 //     stopped virtual machine); a host with a paused process does (its
 //     kernel runs); a host that rebooted answers with a reset. So a Read from a
 //     peer that vanished fails 150s after it last answered, without a
-//     deadline. While data is unacknowledged the kernel sends no probes
-//     (its retransmission timer runs instead, giving up after about 15
-//     minutes: not modelled, such a connection waits). SetKeepAlive,
+//     deadline. While data is unacknowledged the kernel sends no probes:
+//     its retransmission timer runs instead. SetKeepAlive,
 //     SetKeepAlivePeriod and SetKeepAliveConfig change it. Probes a peer
 //     answers change nothing and aren't simulated.
+//   - Data that is never acknowledged (its peer's host lost power or is
+//     frozen whole, or a link is cut either way, ACKs included) is
+//     retransmitted on Linux's schedule (tcp_retries2 = 15: after 200ms,
+//     then 200ms doubling up to 120s, each timer late by the kernel's
+//     timer wheel at HZ=1000), and the connection fails with ETIMEDOUT
+//     949.7s after the data was first sent (a real kernel: 948.6s),
+//     keep-alive on or off. A retransmission that reaches a host that rebooted draws a
+//     reset. Retransmissions a peer acknowledges change nothing and
+//     aren't simulated. A connection end that is over (reset, or timed
+//     out) answers data that still reaches it with a reset.
 //   - A killed process's host stays up, and its kernel closes the
 //     process's sockets: what was written is still delivered, then a FIN
 //     (peers read EOF at once), or a reset where it left input unread;
@@ -145,7 +154,17 @@
 //     turns it off; SetKeepAlivePeriod sets the idle time (whole seconds,
 //     rounded up), SetKeepAliveConfig all three (zero the default,
 //     negative unchanged). A connection with data unacknowledged doesn't
-//     time out by keep-alive.
+//     time out by keep-alive ([retransmission-timeout] ends it).
+//   - [retransmission-timeout] A connection with data its peer never
+//     acknowledges (the peer's host lost power or is frozen whole, or
+//     the link is cut either way, before or after the data left) fails
+//     with ETIMEDOUT, a timeout to net.Error, 949.688s after the data was
+//     first sent (retransmitAt), whatever keep-alive is set to, as Linux
+//     with its default tcp_retries2 of 15; unless the peer acknowledges first (a
+//     heal or a thaw in time; a host with a paused process always
+//     does). A retransmission that reaches the peer's host after it
+//     rebooted ends it with ECONNRESET then. Data that reaches an end
+//     already over (its own keep-alive ended it) draws a reset.
 //   - [freeze-answers-nothing] A host frozen whole (host.pause) answers
 //     nothing: a dial to it doesn't connect (its SYN is retransmitted,
 //     and connects once the host runs again), what is written to it is
@@ -1180,6 +1199,10 @@ func (p *pipe) deliver() {
 			continue
 		}
 		if to.err != nil {
+			// This end is over (reset, or timed out): its kernel has no
+			// socket for the segment and answers with a reset.
+			p.segs = nil
+			to.out.push(segment{rst: true})
 			continue
 		}
 		if to.h.m.Boots() != to.inc || (to.closed && !seg.fin) {
@@ -1580,25 +1603,40 @@ func (e *endpoint) keepAliveProbe() {
 // The retransmission timer's schedule (Linux, tcp_retries2 = 15, a
 // round trip far below the 200ms minimum timeout, one segment
 // outstanding): how long after a segment was first transmitted each
-// retransmission of it goes out, and when the timer gives up. A tail
-// loss probe after 200ms, then the timeout: 200ms, doubling at each
-// retransmission up to 120s (TCP_RTO_MIN, TCP_RTO_MAX), 15 times; the
-// 16th time the timer fires it finds 924.6s (tcp_retries2's hypothetical
-// timeout, Documentation/networking/ip-sysctl.rst) passed since the first
-// retransmission, and ends the connection (tcp_write_timeout).
-var retransmitAt = func() []time.Duration {
-	at := []time.Duration{200 * time.Millisecond}
+// retransmission of it goes out, and when the timer gives up. A first
+// retransmission after 200ms (a tail loss probe), then the timeout:
+// 200ms, doubling at each retransmission up to 120s (TCP_RTO_MIN,
+// TCP_RTO_MAX), each firing late by the kernel's timer wheel (wheel).
+// The timer gives up the first time it fires 924.6s or more after the
+// first retransmission (tcp_retries2's "hypothetical timeout",
+// Documentation/networking/ip-sysctl.rst; tcp_write_timeout): the 16th
+// retransmission's time, 949.688s after the send. A real kernel
+// measured 948.6s (tools/oracle/net/rto.sh).
+var retransmitAt, retransmitGiveUp = func() ([]time.Duration, time.Duration) {
+	at := []time.Duration{wheel(200 * time.Millisecond)}
 	rto := 200 * time.Millisecond
-	for range 16 {
-		at = append(at, at[len(at)-1]+rto)
+	for at[len(at)-1]-at[0] < 924600*time.Millisecond {
+		at = append(at, at[len(at)-1]+wheel(rto))
 		rto = min(2*rto, 120*time.Second)
 	}
-	return at
+	return at[:len(at)-1], at[len(at)-1]
 }()
 
-// retransmitGiveUp is how long after its first transmission a segment
-// nobody acknowledges ends its connection: 924.8s.
-var retransmitGiveUp = retransmitAt[len(retransmitAt)-1]
+// wheel is when a kernel timer armed for d fires: Linux's timer wheel
+// (HZ=1000) rounds an expiry up to the granularity of the level its
+// delay falls in, strictly after it (kernel/time/timer.c, calc_index):
+// 1ms below 63ms, 8ms below 504ms, 64ms below 4.032s, 512ms below
+// 32.256s, 4.096s below 258.048s; so a 120s timer fires after 122.88s.
+// (The kernel rounds the absolute expiry; rounding the delay, as here,
+// is as if each timer were armed on the level's boundary.)
+func wheel(d time.Duration) time.Duration {
+	ticks := int64(d / time.Millisecond)
+	shift := 0
+	for ticks >= 63<<shift {
+		shift += 3
+	}
+	return time.Duration((ticks>>shift+1)<<shift) * time.Millisecond
+}
 
 // unacknowledged reports whether anything this direction sent is
 // unacknowledged, and when the oldest of it was first transmitted.

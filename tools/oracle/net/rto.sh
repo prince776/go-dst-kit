@@ -30,6 +30,8 @@ cleanup() {
     ip netns del "rto-a$i" 2>/dev/null || true
     ip netns del "rto-b$i" 2>/dev/null || true
     ip link del "rto-br$i" 2>/dev/null || true
+    ip link del "rto-a$i" 2>/dev/null || true
+    ip link del "rto-b$i" 2>/dev/null || true
   done
 }
 trap cleanup EXIT
