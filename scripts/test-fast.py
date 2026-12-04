@@ -23,7 +23,7 @@ import sys
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 # Each module and the path prefixes that belong to it (the root's excludes the others).
-MODULES = ["dstgrpc", "dstlint", "examples", "contrib", "site/snippets"]
+MODULES = ["integration/dstgrpc", "integration/x", "dstlint", "examples", "site/snippets"]
 # dstlint's substitution table is checked against dst's exported API,
 # which its test loads from the root at run time (no import shows it):
 # a change to dst/ tests it too.

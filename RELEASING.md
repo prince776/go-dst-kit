@@ -5,24 +5,26 @@ The repository holds four modules, each tagged on its own:
 | Module | Tag | Requires the root at |
 |---|---|---|
 | `github.com/prince776/go-dst-kit` | `vX.Y.Z` | — |
-| `.../dstgrpc` | `dstgrpc/vX.Y.Z` | its go.mod's require |
+| `.../integration/dstgrpc` | `integration/dstgrpc/vX.Y.Z` | its go.mod's require |
+| `.../integration/x` | `integration/x/vX.Y.Z` | its go.mod's require |
 | `.../dstlint` | `dstlint/vX.Y.Z` | (no dependency on the root) |
-| `.../contrib` | `contrib/vX.Y.Z` | its go.mod's require |
 
-In the tree, `dstgrpc` and `contrib` build against the root beside them
-(a `replace => ../`). A module's tag must not depend on the replace: its
-`require` names a root version that is already tagged.
+`integration/dstgrpc` and `integration/x` are nested in the root's
+directory tree but are modules of their own: the root's `./...` and its
+module zip leave them out. In the tree they build against the root they
+sit in (`replace github.com/prince776/go-dst-kit => ../../`). A module's
+tag must not depend on the replace: its `require` names a root version
+that is already tagged.
 
-Every go.mod in the tree that requires the root, and what each require
-says today (a replace hides it, so nothing in the tree notices a stale
-one):
+Every go.mod in the tree that requires the root says `v0.0.0`, a
+placeholder the replace stands in for, until a release sets it:
 
 | go.mod | Requires the root at | At a release |
 |---|---|---|
-| `dstgrpc/go.mod` | `v0.2.0` | set to the new root version (step 2) |
-| `contrib/go.mod` | `v0.3.0` | set to the new root version (step 4) |
-| `examples/go.mod` | `v0.2.0` | set to the new root version (not tagged: the examples aren't a published module) |
-| `site/snippets/go.mod` | `v1.0.0` | set to the new root version (not tagged); `v1.0.0` names a version that doesn't exist |
+| `integration/dstgrpc/go.mod` | `v0.0.0` | set to the new root version in its release commit (step 2), and kept: from then on it names the root it was last released with |
+| `integration/x/go.mod` | `v0.0.0` | the same (step 4) |
+| `examples/go.mod` | `v0.0.0` | left at `v0.0.0`: the examples aren't a published module |
+| `site/snippets/go.mod` | `v0.0.0` | left at `v0.0.0`: not published either |
 | `dstlint/go.mod`, the root | (none) | |
 
 `git grep -n 'prince776/go-dst-kit v' -- '*go.mod'` lists them.
@@ -30,13 +32,19 @@ one):
 ## Versions
 
 v0.3.0 is the first public release, and every module takes it:
-`v0.3.0`, `dstgrpc/v0.3.0`, `dstlint/v0.3.0`, `contrib/v0.3.0`. The
+`v0.3.0`, `integration/dstgrpc/v0.3.0`, `dstlint/v0.3.0`,
+`integration/x/v0.3.0`. The
 earlier tags (`v0.1.0`, `v0.2.0`, `dstgrpc/v0.1.0`, `dstgrpc/v0.2.0`,
-`dstlint/v0.1.0`) were pre-release, and v0.3.0 retracts them.
+`dstlint/v0.1.0`) were pre-release, and v0.3.0 retracts them. The
+`dstgrpc/` tags belong to the module's old path,
+`github.com/prince776/go-dst-kit/dstgrpc`, which v0.3.0 doesn't continue:
+see "The old dstgrpc path" below.
 
 Until v0.3.0, tag a module only when an adopter must fetch a version of
 it (a `go get` from outside the repository): the next `v0.2.x` of that
-module alone (`v0.2.1`, `dstgrpc/v0.2.1`, ...). v0.3.0 retracts those
+module alone (`v0.2.1`, ...; for the gRPC adapter, an
+`integration/dstgrpc/v0.2.x` would need a root that has
+`integration/`). v0.3.0 retracts those
 too.
 
 After v0.3.0 the 0.x policy holds ([the compatibility
@@ -71,25 +79,49 @@ retract [v0.1.0, v0.2.N]
 | Module | Directive |
 |---|---|
 | root | `retract [v0.1.0, v0.2.N]` |
-| `dstgrpc` | `retract [v0.1.0, v0.2.N]` |
+| `integration/dstgrpc` | none: its first version is v0.3.0 |
 | `dstlint` | `retract [v0.1.0, v0.2.N]` (`retract v0.1.0` if no `dstlint/v0.2.x` was tagged) |
-| `contrib` | none, unless a `contrib/v0.2.x` was tagged: then `retract [v0.2.0, v0.2.N]` |
+| `integration/x` | none: its first version is v0.3.0 (the module was `.../contrib` before, never tagged) |
 
 The directives are added at release, not before. The go command reads
 retractions from a module's newest version, so an interim `v0.2.x`
 tagged with them would retract itself.
+
+## The old dstgrpc path
+
+The gRPC adapter was the module `.../dstgrpc` (tags `dstgrpc/v0.1.0`,
+`dstgrpc/v0.2.0`); it is now `.../integration/dstgrpc`. The go command
+treats them as two modules, so nothing retracts the old one unless a
+last version of it says so. After `integration/dstgrpc/v0.3.0` is
+tagged, make one commit off the release commit (a branch of its own; it
+needn't reach main) that puts back only `dstgrpc/go.mod`, with the old
+module path and:
+
+```
+// Deprecated: moved to github.com/prince776/go-dst-kit/integration/dstgrpc.
+module github.com/prince776/go-dst-kit/dstgrpc
+
+go 1.25.0
+
+retract [v0.1.0, v0.2.1]
+```
+
+Tag it `dstgrpc/v0.2.1` and push the tag. `go get` then skips every
+old version (v0.2.1 retracts itself too), and `go list -m -u` points
+users at the new path.
 
 ## Order for v0.3.0
 
 1. **Root `v0.3.0`.** Add its retract directive, commit, tag `v0.3.0`,
    push the tag, and check `go list -m github.com/prince776/go-dst-kit@v0.3.0`
    resolves.
-2. **`dstgrpc/v0.3.0`.** Set its require to
-   `github.com/prince776/go-dst-kit v0.3.0` and add its retract
-   directive. Run `go mod tidy` with `GOFLAGS=-mod=mod` and no replace
+2. **`integration/dstgrpc/v0.3.0`.** Set its require to
+   `github.com/prince776/go-dst-kit v0.3.0` (no retract directive: its
+   first version is this one). Run `go mod tidy` with `GOFLAGS=-mod=mod` and no replace
    in effect (`GOWORK=off`, the replace commented out) to check it
    resolves from the proxy, put the replace back, commit, tag
-   `dstgrpc/v0.3.0`.
+   `integration/dstgrpc/v0.3.0`. Then retire the old path: tag
+   `dstgrpc/v0.2.1` as "The old dstgrpc path" says.
 3. **`dstlint/v0.3.0`.** It doesn't depend on the root: add its retract
    directive, commit, tag. The README and docs run `dstlint` and
    `dstmigrate` as `go run .../dstlint/cmd/...@latest`, which resolves
@@ -100,10 +132,10 @@ tagged with them would retract itself.
    temporary module and with Go 1.26 or later, that
    `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`
    and `.../cmd/dstmigrate@latest` install this version.
-4. **`contrib/v0.3.0`.** Its require already names root `v0.3.0` (the
-   replace makes that work before the tag exists). Run `go mod tidy` with
-   the replace commented out (it now fetches root v0.3.0 from the proxy),
-   put the replace back, commit, tag `contrib/v0.3.0`.
+4. **`integration/x/v0.3.0`.** Set its require to
+   `github.com/prince776/go-dst-kit v0.3.0`, run `go mod tidy` with the
+   replace commented out (it fetches root v0.3.0 from the proxy), put
+   the replace back, commit, tag `integration/x/v0.3.0`.
 
 Push each tag as it's made (`git push origin <tag>`) and check
 `go list -m github.com/prince776/go-dst-kit/<module>@<version>` resolves

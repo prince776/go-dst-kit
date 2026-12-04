@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/dstgrpc"
+	"github.com/prince776/go-dst-kit/integration/dstgrpc"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/realworld"
 )

@@ -48,8 +48,8 @@ dst/std_test.go TestMathRandReplaysAndSeeds
 dst/std_test.go TestOnceFuncMadeOutsideASimulation
 dst/std_test.go TestAfterDoneStopIsStd
 dstbugs/off_test.go TestTaggedBuild
-dstgrpc/dstgrpc_test.go TestPartitionedCall
-dstgrpc/exact_test.go TestStressExactConcurrentCalls
+integration/dstgrpc/dstgrpc_test.go TestPartitionedCall
+integration/dstgrpc/exact_test.go TestStressExactConcurrentCalls
 dstlint/cmd/dstmigrate/main_test.go TestMigrateSample
 dstlint/cmd/dstmigrate/main_test.go TestMigrateGoArgsEvaluatedNow
 dstlint/cmd/dstmigrate/main_test.go TestMigrateFiles

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prince776/go-dst-kit/contrib/rate"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/integration/x/rate"
 	"github.com/prince776/go-dst-kit/realworld"
 )
 

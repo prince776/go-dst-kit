@@ -1,9 +1,9 @@
-module github.com/prince776/go-dst-kit/dstgrpc
+module github.com/prince776/go-dst-kit/integration/dstgrpc
 
 go 1.25.0
 
 require (
-	github.com/prince776/go-dst-kit v0.2.0
+	github.com/prince776/go-dst-kit v0.0.0
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.11
 )
@@ -15,4 +15,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260706201446-f0a921348800 // indirect
 )
 
-replace github.com/prince776/go-dst-kit => ../
+replace github.com/prince776/go-dst-kit => ../../

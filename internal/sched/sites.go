@@ -37,7 +37,7 @@ func (s *Scheduler) noteSite(t *Task) {
 var siteCache sync.Map
 
 // kitModule is go-dst-kit's module path: every package under it (its
-// other modules' included: dstgrpc, contrib) is library, but programs.
+// other modules' included: integration/dstgrpc, integration/x) is library, but programs.
 const kitModule = "github.com/prince776/go-dst-kit/"
 
 // programs are go-dst-kit's packages that are programs under test, not

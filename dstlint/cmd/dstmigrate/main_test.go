@@ -296,13 +296,13 @@ func beforeAndAfter(t *testing.T, name string) (want, got, migrated, warnings st
 	gomod := "module example.com/" + name + "\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n"
 	if strings.Contains(string(src), `"google.golang.org/grpc"`) {
 		// dstgrpc is a module of its own, with grpc's requirements.
-		g, err := os.ReadFile(filepath.Join(kit, "dstgrpc", "go.mod"))
+		g, err := os.ReadFile(filepath.Join(kit, "integration", "dstgrpc", "go.mod"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		reqs := string(g)[strings.Index(string(g), "require ("):strings.Index(string(g), "replace")]
-		gomod += "\nrequire github.com/prince776/go-dst-kit/dstgrpc v0.0.0\n\nreplace github.com/prince776/go-dst-kit/dstgrpc => " + filepath.Join(kit, "dstgrpc") + "\n\n" + reqs
-		sum, _ := os.ReadFile(filepath.Join(kit, "dstgrpc", "go.sum"))
+		gomod += "\nrequire github.com/prince776/go-dst-kit/integration/dstgrpc v0.0.0\n\nreplace github.com/prince776/go-dst-kit/integration/dstgrpc => " + filepath.Join(kit, "integration", "dstgrpc") + "\n\n" + reqs
+		sum, _ := os.ReadFile(filepath.Join(kit, "integration", "dstgrpc", "go.sum"))
 		os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 	}
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644)

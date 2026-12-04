@@ -14,9 +14,9 @@ documents every identifier, with runnable examples.
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
-| [`dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
+| [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
-| `contrib/errgroup`, `contrib/rate`, `contrib/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
+| `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
 [Compatibility](/reference/compatibility).
@@ -181,7 +181,7 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 
 ## Adapters
 
-- `dsthttp`: `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
+- `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`): `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
   `Transport`: `net/http` over the World's network.
-- `dstgrpc` (module `github.com/prince776/go-dst-kit/dstgrpc`):
+- `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServerExact`, `NewClientExact`, and interceptor options.

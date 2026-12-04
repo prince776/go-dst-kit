@@ -7,7 +7,8 @@ and what it doesn't.
 
 v0.3.0 is the first public release; v0.1.0 and v0.2.x were pre-release,
 and v0.3.0 retracts them. Until v1.0.0, every module (the root,
-`dstgrpc`, `dstlint`, `contrib`) follows the same policy:
+`integration/dstgrpc`, `dstlint`, `integration/x`) follows the same
+policy:
 
 - A minor release (v0.4.0) may break the API. A patch release (v0.3.1)
   doesn't.
@@ -35,12 +36,12 @@ From v1.0.0, each package promises this:
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
-| `dsthttp` | stable | no breaking change before v2 |
+| `integration/dsthttp` | stable | no breaking change before v2 |
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
-| `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
+| `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
-| `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
+| `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
@@ -185,6 +186,7 @@ breaks either is known before the kit claims support for it.
 
 ## Modules and tags
 
-The repository holds four modules: the root, `dstgrpc`, `dstlint` and
-`contrib`. Each is versioned on its own (tags `v0.3.0`, `dstgrpc/v…`,
-`dstlint/v…`, `contrib/v…`), and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
+The repository holds four modules: the root, `integration/dstgrpc`,
+`integration/x` and `dstlint`. Each is versioned on its own (tags
+`v0.3.0`, `integration/dstgrpc/v…`, `integration/x/v…`, `dstlint/v…`),
+and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.

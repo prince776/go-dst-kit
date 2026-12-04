@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/dsthttp"
+	"github.com/prince776/go-dst-kit/integration/dsthttp"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/realworld"
 )
