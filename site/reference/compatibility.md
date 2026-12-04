@@ -35,7 +35,7 @@ From v1.0.0, each package promises this:
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
-| `dsthttp` | stable | no breaking change before v2 |
+| `integration/dsthttp` | stable | no breaking change before v2 |
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |

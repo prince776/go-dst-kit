@@ -131,6 +131,7 @@ are mechanical; sed them in a fork.
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 | `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
 | `third_party/go/LICENSE` | the end of `NOTICE`, which lists the files adapted from Go; their headers point there |
+| package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,

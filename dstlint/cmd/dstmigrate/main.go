@@ -221,7 +221,7 @@ import (
 
 const (
 	dstPath       = "github.com/prince776/go-dst-kit/dst"
-	dsthttpPath   = "github.com/prince776/go-dst-kit/dsthttp"
+	dsthttpPath   = "github.com/prince776/go-dst-kit/integration/dsthttp"
 	dstgrpcPath   = "github.com/prince776/go-dst-kit/dstgrpc"
 	realworldPath = "github.com/prince776/go-dst-kit/realworld"
 	grpcPath      = "google.golang.org/grpc"

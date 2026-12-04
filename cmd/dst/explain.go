@@ -197,7 +197,7 @@ func frames(stack string) []frame {
 }
 
 // kitPackages are go-dst-kit's own packages: not the user's code.
-var kitPackages = []string{"dst", "dsttest", "sim", "device", "fault", "faults", "internal", "realworld", "check", "dsthttp", "dstgrpc", "contrib", "dstlint", "cmd"}
+var kitPackages = []string{"dst", "dsttest", "sim", "device", "fault", "faults", "internal", "realworld", "check", "integration", "dstgrpc", "contrib", "dstlint", "cmd"}
 
 // user reports whether a frame is the user's code: a test file, or a
 // package that is neither the standard library nor the kit's.

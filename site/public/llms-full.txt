@@ -5445,7 +5445,7 @@ documents every identifier, with runnable examples.
 | [`check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
-| [`dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
+| [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `contrib/errgroup`, `contrib/rate`, `contrib/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
@@ -5612,7 +5612,7 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 
 ## Adapters
 
-- `dsthttp`: `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
+- `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`): `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
   `Transport`: `net/http` over the World's network.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/dstgrpc`):
   `NewServerExact`, `NewClientExact`, and interceptor options.
@@ -6666,7 +6666,7 @@ From v1.0.0, each package promises this:
 | `sim` | stable | no breaking change before v2 |
 | `device`, `device/simdisk`, `device/simnet`, `device/devicetest` | stable | no breaking change before v2 |
 | `realworld` | stable | no breaking change before v2 |
-| `dsthttp` | stable | no breaking change before v2 |
+| `integration/dsthttp` | stable | no breaking change before v2 |
 | `dstbugs` | stable | no breaking change before v2 |
 | `check` | stable | no breaking change before v2 |
 | `dstgrpc` (module `.../dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
@@ -7071,6 +7071,7 @@ are mechanical; sed them in a fork.
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 | `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
 | `third_party/go/LICENSE` | the end of `NOTICE`, which lists the files adapted from Go; their headers point there |
+| package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
 
 The compatibility page gains "What you type and what gets written": the
 promise for `-dst.*` flags, `-dst.json`, corpus entries, bundles,
@@ -12748,10 +12749,10 @@ func Hits(name string) int64
     switches aren't counted, so 0.
 ```
 
-## package github.com/prince776/go-dst-kit/dsthttp
+## package github.com/prince776/go-dst-kit/integration/dsthttp
 
 ```
-package dsthttp // import "github.com/prince776/go-dst-kit/dsthttp"
+package dsthttp // import "github.com/prince776/go-dst-kit/integration/dsthttp"
 
 Package dsthttp runs net/http code in a World: your http.Handlers and
 http.Client calls stay unchanged; only how the server is started and which

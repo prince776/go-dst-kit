@@ -18,7 +18,7 @@ BASE = ""  # the site's URL, e.g. "https://example.org/go-dst-kit/"; "" for rela
 site = pathlib.Path(__file__).resolve().parent
 root = site.parent
 MOD = "github.com/prince776/go-dst-kit"
-PKGS = ["dst", "dsttest", "check", "fault", "faults", "realworld", "dstbugs", "dsthttp",
+PKGS = ["dst", "dsttest", "check", "fault", "faults", "realworld", "dstbugs", "integration/dsthttp",
         "device", "device/devicetest", "device/simdisk", "device/simnet"]
 
 
