@@ -36,8 +36,8 @@ internal/execution/isolate_test.go TestIsolatedSkips
 internal/execution/workers_test.go TestFakeWorker
 
 # Real tests of behaviour no law states yet.
-check/check_test.go TestViolationExplains
-check/check_test.go TestResultErr
+dsttest/check/check_test.go TestViolationExplains
+dsttest/check/check_test.go TestResultErr
 cmd/dst/dst_test.go TestDebugCommand
 cmd/dstbench/main_test.go TestSignificant
 cmd/dstbench/main_test.go TestParseRecords
