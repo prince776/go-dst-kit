@@ -42,6 +42,9 @@ type Machine struct {
 	// the order made.
 	Comps   []Comp
 	devices map[string]any // every named device (dst.Device)
+	// Frozen: the whole host is paused (the harness's freeze: host.pause,
+	// Host.Pause), kernel included; sim.Host's Paused.
+	Frozen bool
 	// parts are every component of the host, disks included ("root",
 	// a mount's directory or device name, a device's name), in name
 	// order: the order the simulation calls them in.
@@ -211,6 +214,7 @@ func (h hostView) Name() string      { return h.m.Name }
 func (h hostView) World() *dst.World { return h.m.DevWorld }
 func (h hostView) Up() bool          { return !h.m.down }
 func (h hostView) Boots() int        { return h.m.boots }
+func (h hostView) Paused() bool      { return h.m.Frozen && !h.m.down }
 
 // Boot runs the machine's Start function in a new goroutine.
 func (m *Machine) Boot() {
@@ -231,6 +235,7 @@ func (m *Machine) Crash() {
 		return
 	}
 	m.down = true
+	m.Frozen = false // a power loss ends a freeze: Crash, and no Resume
 	s := m.sim.S
 	var self *sched.Machine
 	var cur *sched.Task
@@ -315,6 +320,35 @@ func (m *Machine) Pause() {
 func (m *Machine) Resume() {
 	for _, p := range m.Procs {
 		m.sim.S.Resume(p.M)
+	}
+}
+
+// Freeze marks the whole host paused (the caller has paused its
+// processes) and tells each component that is a sim.Pauser, in the
+// lifecycle's order. Unfreeze is the end of it: each Pauser hears Resume
+// (the caller then resumes the processes). A power loss in between ends
+// the freeze with Crash alone.
+func (m *Machine) Freeze() {
+	if m.Frozen || m.down {
+		return
+	}
+	m.Frozen = true
+	for _, c := range m.parts {
+		if p, ok := dst.As[sim.Pauser](c.Value); ok {
+			p.Pause()
+		}
+	}
+}
+
+func (m *Machine) Unfreeze() {
+	if !m.Frozen {
+		return
+	}
+	m.Frozen = false
+	for _, c := range m.parts {
+		if p, ok := dst.As[sim.Pauser](c.Value); ok {
+			p.Resume()
+		}
 	}
 }
 

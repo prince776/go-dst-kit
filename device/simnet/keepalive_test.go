@@ -1,10 +1,12 @@
 package simnet_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -28,13 +30,27 @@ type keepAliveCase struct {
 	after time.Duration
 }
 
-// Verifies: [keep-alive]
+// freeze stops a whole host, kernel included (host.pause), as the harness
+// does it: its processes paused, then its components told. thaw ends it.
+func freeze(m *simworld.Machine) {
+	m.Pause()
+	m.Freeze()
+}
+
+func thaw(m *simworld.Machine) {
+	m.Unfreeze()
+	m.Resume()
+}
+
+// Verifies: [keep-alive] [freeze-answers-nothing]
 // Fails if: a Read blocked on a connection whose peer's host lost power,
 // or was cut off (both ways, or either way alone), with nothing sent
 // since the peer last answered, doesn't fail with ETIMEDOUT 150s after it
 // last heard from the peer, to 100ms (Go's defaults: probes after 15s idle
-// and every 15s, 9 unanswered); or fails at all when the peer answers:
-// its host only paused, the cut healed before the ninth probe went
+// and every 15s, 9 unanswered); or doesn't when the peer's host is frozen
+// whole for longer than that (and resumed after or never), or does when
+// it is frozen for less; or fails at all when the peer answers: only a
+// process of its host paused, the cut healed before the ninth probe went
 // unanswered, or keep-alive off (SetKeepAlive(false), SetKeepAliveConfig
 // without Enable); or doesn't follow SetKeepAlivePeriod (the idle time
 // alone) and SetKeepAliveConfig (idle, interval, count; zero the default,
@@ -57,7 +73,23 @@ func TestKeepAlive(t *testing.T) {
 		{name: "cut from the peer only", then: func(_ *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Block("srv", "main")
 		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
-		{name: "paused", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { srv.Pause() }},
+		{name: "a paused process", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { srv.Pause() }},
+		{name: "frozen whole", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { freeze(srv) },
+			want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		{name: "frozen, with data written into the freeze", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, c net.Conn) {
+			freeze(srv)
+			c.Write([]byte("held, unacknowledged")) // no probes while it is: the retransmission timer's case
+		}},
+		{name: "frozen for 100s", then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) {
+			freeze(srv)
+			w.Sleep(100 * time.Second) // the probes at 15s..105s go unanswered; the one at 120s is answered
+			thaw(srv)
+		}},
+		{name: "frozen for 200s", then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) {
+			freeze(srv)
+			w.Sleep(200 * time.Second)
+			thaw(srv)
+		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
 		{name: "healed before the last probe", then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 			w.Sleep(130 * time.Second) // 8 probes unanswered (at 15s..120s); the ninth, at 135s, is answered
@@ -179,6 +211,108 @@ func TestKeepAlive(t *testing.T) {
 			if failure != "" {
 				t.Fatalf("%s, seed %d: %s", tc.name, seed, failure)
 			}
+		}
+	}
+}
+
+// Verifies: [freeze-answers-nothing]
+// Fails if: while a host is frozen whole, a dial to it connects or is
+// refused (it must wait: its context's deadline ends it), what is
+// written to it is lost, reordered or reset, or anything of it is read
+// by the frozen host's processes; or after the host resumes, what was
+// written doesn't arrive in order, or the dial that waited doesn't
+// connect within its SYN's next retransmission (4s).
+func TestFreezeAnswersNothing(t *testing.T) {
+	for seed := uint64(1); seed <= 5; seed++ {
+		sim := simworld.New(simworld.Options{Seed: seed, MaxTime: time.Minute})
+		srv := sim.Machine("srv")
+		var got []byte
+		conns := 0
+		srv.Start = func(w *dst.World) {
+			ln, err := w.Net().Listen("tcp", "srv:7")
+			if err != nil {
+				panic(err)
+			}
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				conns++
+				w.Go(func() {
+					buf := make([]byte, 16)
+					for {
+						n, err := c.Read(buf)
+						got = append(got, buf[:n]...)
+						if err != nil {
+							return
+						}
+					}
+				})
+			}
+		}
+		var failure string
+		fail := func(format string, args ...any) {
+			if failure == "" {
+				failure = fmt.Sprintf(format, args...)
+			}
+		}
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			w.Sleep(time.Millisecond)
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				fail("dial: %v", err)
+				return
+			}
+			c.Write([]byte("a"))
+			w.Sleep(100 * time.Millisecond)
+			freeze(srv)
+			for _, s := range []string{"b", "c"} {
+				if _, err := c.Write([]byte(s)); err != nil {
+					fail("a write to a frozen host: %v", err)
+				}
+			}
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 500*time.Millisecond)
+			_, err = w.Net().DialContext(ctx, "tcp", "srv:7")
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
+				fail("a dial to a frozen host: %v, want it to wait for its deadline", err)
+			}
+			var dialed time.Duration
+			start := w.Now()
+			done := false
+			w.Go(func() {
+				c2, err := w.Net().Dial("tcp", "srv:7")
+				if err != nil {
+					fail("the dial that waited: %v", err)
+				} else {
+					c2.Close()
+				}
+				dialed, done = w.Since(start), true
+			})
+			w.Sleep(2 * time.Second)
+			if string(got) != "a" || conns != 1 || done {
+				fail("while frozen: the host read %q on %d connections, the dial done: %v", got, conns, done)
+			}
+			thaw(srv)
+			w.Sleep(5 * time.Second)
+			if string(got) != "abc" {
+				fail("after the freeze the host read %q, want abc", got)
+			}
+			if !done || dialed > 2*time.Second+4*time.Second+100*time.Millisecond {
+				fail("the dial that waited: done %v after %v, want within a SYN retransmission of the resume", done, dialed)
+			}
+			if _, err := c.Write([]byte("d")); err != nil {
+				fail("a write after the freeze: %v", err)
+			}
+			c.Close()
+		})
+		if res.Err != nil {
+			t.Fatalf("seed %d: %v", seed, res.Err)
+		}
+		if failure != "" {
+			t.Fatalf("seed %d: %s", seed, failure)
 		}
 	}
 }

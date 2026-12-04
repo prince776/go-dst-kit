@@ -27,6 +27,8 @@ func (r *rec) Crash() {
 }
 func (r *rec) ProcessGone(p string) { *r.log = append(*r.log, "gone "+r.name+" "+p) }
 func (r *rec) Restart()             { *r.log = append(*r.log, "restart "+r.name) }
+func (r *rec) Pause()               { *r.log = append(*r.log, "pause "+r.name) }
+func (r *rec) Resume()              { *r.log = append(*r.log, "resume "+r.name) }
 
 // crashWrap implements Crasher itself (and doesn't pass it on); it
 // implements nothing else, so the rest reach what it wraps.
@@ -47,7 +49,8 @@ func (w plainWrap) Unwrap() any { return w.in }
 // the lifecycle calls it gets, as "net", and passes them on.
 type recNet struct {
 	device.Network
-	mk func(name string) *rec
+	mk   func(name string) *rec
+	seen *sim.Host // host "h", as the network sees it
 }
 
 func (n recNet) Attach(h sim.Host) device.HostNet {
@@ -55,6 +58,7 @@ func (n recNet) Attach(h sim.Host) device.HostNet {
 	if h.Name() != "h" {
 		return a
 	}
+	*n.seen = h
 	return recAtt{a, n.mk("net")}
 }
 
@@ -74,7 +78,21 @@ func (a recAtt) ProcessGone(p string) {
 }
 func (a recAtt) Restart() { a.rec.Restart() }
 
-// Verifies: [lifecycle-order] [as-unwraps]
+func (a recAtt) Pause() {
+	a.rec.Pause()
+	if p, ok := dst.As[sim.Pauser](a.HostNet); ok {
+		p.Pause()
+	}
+}
+
+func (a recAtt) Resume() {
+	a.rec.Resume()
+	if p, ok := dst.As[sim.Pauser](a.HostNet); ok {
+		p.Resume()
+	}
+}
+
+// Verifies: [lifecycle-order] [as-unwraps] [freeze-is-heard]
 // Fails if: a kill doesn't send ProcessGone to each component in name
 // order (whatever order they were made in), or sends Crash; a power loss
 // sends ProcessGone, or Crash before every process stopped, or out of
@@ -84,7 +102,11 @@ func (a recAtt) Restart() { a.rec.Restart() }
 // that doesn't keeps it from what it wraps; or the host's network
 // attachment doesn't hear each event once, after every other component of
 // the host (a Restart too, when it is a sim.Restarter), or hears another
-// host's.
+// host's; a paused process sends a component anything; a host's freeze
+// doesn't send Pause to each Pauser in the same order (the attachment
+// last), or its end Resume; a power loss during a freeze sends a Resume;
+// or sim.Host's Paused isn't true from the Pause to the Resume or power
+// loss that ends it, and false otherwise.
 func TestLifecycleOrder(t *testing.T) {
 	var log []string
 	reached := false
@@ -92,7 +114,16 @@ func TestLifecycleOrder(t *testing.T) {
 	var side *Process
 	stopped := func() bool { return host.Processes()[0].Dead() && side.Dead() }
 	mk := func(name string) *rec { return &rec{name: name, log: &log, stopped: stopped} }
-	network := func(env sim.Env) device.Network { return recNet{DefaultNetwork(env), mk} }
+	var seen sim.Host
+	network := func(env sim.Env) device.Network { return recNet{DefaultNetwork(env), mk, &seen} }
+	// mark ends a step of the test, noting whether the network sees the
+	// host frozen.
+	mark := func() {
+		if seen.Paused() {
+			log = append(log, "frozen")
+		}
+		log = append(log, "|")
+	}
 	res := runSeed(1, Options{Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, Network: network}, func(h *Harness) {
 		host = h.Host("h", func(w *dst.World) {
 			log = append(log, "boot h")
@@ -109,10 +140,19 @@ func TestLifecycleOrder(t *testing.T) {
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond)
 			log = nil
+			side.Pause()
+			mark()
+			side.Resume()
 			side.Kill()
-			log = append(log, "|")
+			mark()
+			host.Pause()
+			mark()
+			host.Resume()
+			mark()
+			host.Pause()
+			mark()
 			host.PowerOff()
-			log = append(log, "|")
+			mark()
 			host.PowerOn()
 			w.Sleep(10 * time.Millisecond)
 			reached = true
@@ -122,7 +162,11 @@ func TestLifecycleOrder(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 	want := []string{
+		"|", // a paused process: nothing
 		"gone a h/side", "gone b h/side", "gone c h/side", "gone d h/side", "gone net h/side", "|",
+		"pause a", "pause b", "pause c", "pause d", "pause net", "frozen", "|",
+		"resume a", "resume b", "resume c", "resume d", "resume net", "|",
+		"pause a", "pause b", "pause c", "pause d", "pause net", "frozen", "|",
 		"crash a", "crash b", "crash c's wrapper", "crash d", "crash net", "|",
 		"restart a", "restart b", "restart c", "restart d", "restart net", "boot h", "boot h/side",
 	}

@@ -103,8 +103,19 @@ attach, links are cut and healed, the run ends. What `Attach` returns
 for a host is a `device.HostNet`: the host's `dst.Net`, and a component
 of the host like its disk, with a disk's lifecycle. It hears `Crash`
 when the host loses power and `ProcessGone` when one of its processes
-dies, after the host's other components; give it a `Restart` method
-(`sim.Restarter`) to hear power-ons too.
+dies, after the host's other components. Two more are optional: a
+`Restart` method (`sim.Restarter`) hears power-ons, and `Pause` and
+`Resume` (`sim.Pauser`) a freeze of the whole host. What `Attach` got,
+the `sim.Host`, answers the same questions on demand (`Up`, `Boots`,
+`Paused`), for a network that only needs them when something arrives:
+hubnet reads `Paused` when a dial or a segment reaches a host, and has a
+`Resume` to deliver what waited.
+
+A wrapper around an attachment must have `Unwrap() any` (or forward the
+optional methods itself): the runner finds them with `dst.As`, and a
+wrapper that hides them cuts the inner attachment off from power-ons
+and freezes. The two required methods can't be forgotten: the wrapper
+wouldn't compile.
 
 <<< @/../examples/systems/hubnet/hubnet.go#lifecycle
 

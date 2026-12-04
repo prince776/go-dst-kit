@@ -22,8 +22,9 @@
 //     on (15s idle, a probe every 15s, 9 probes): the kernel of an idle
 //     connection probes its peer, and ends the connection with ETIMEDOUT
 //     when 9 probes in a row go unanswered. A powered-off host and a cut
-//     link (either way) don't answer; a paused host does (its kernel
-//     runs); a host that rebooted answers with a reset. So a Read from a
+//     link (either way) don't answer, nor a host frozen whole (a
+//     stopped virtual machine); a host with a paused process does (its
+//     kernel runs); a host that rebooted answers with a reset. So a Read from a
 //     peer that vanished fails 150s after it last answered, without a
 //     deadline. While data is unacknowledged the kernel sends no probes
 //     (its retransmission timer runs instead, giving up after about 15
@@ -145,6 +146,14 @@
 //     rounded up), SetKeepAliveConfig all three (zero the default,
 //     negative unchanged). A connection with data unacknowledged doesn't
 //     time out by keep-alive.
+//   - [freeze-answers-nothing] A host frozen whole (host.pause) answers
+//     nothing: a dial to it doesn't connect (its SYN is retransmitted,
+//     and connects once the host runs again), what is written to it is
+//     held unacknowledged and arrives in order when it resumes, nothing
+//     is reset, and its peers' keep-alive probes go unanswered, so a
+//     freeze longer than idle + count × interval after the peer last
+//     heard from it ends their connections with ETIMEDOUT, and a shorter
+//     one doesn't. A host with only a process paused answers as ever.
 //   - [half-close] CloseWrite ends this end's writing only: the peer
 //     reads everything written before it and then EOF (behind a
 //     partition, once it heals), and can go on writing, which this end
@@ -360,6 +369,28 @@ func (n *Network) Attach(m sim.Host) device.HostNet {
 // process's death, as every component of a host hears them.
 func (h *host) Crash()               { h.n.hostDown(h.name) }
 func (h *host) ProcessGone(p string) { h.n.processGone(p) }
+
+// Pause and Resume are sim.Pauser's: the whole host froze, kernel
+// included, and runs again. Frozen, it answers nothing (sim.Host's
+// Paused, read wherever something reaches it): what is sent to it waits
+// unacknowledged, a SYN is retransmitted, and its peers' keep-alive
+// probes go unanswered, so their timers start here as at a power loss.
+// At Resume what waited arrives, in order ([freeze-answers-nothing]).
+func (h *host) Pause() {
+	for _, p := range h.n.pipes {
+		if p.to.h == h && p.from.h != h {
+			p.from.armKeepAlive()
+		}
+	}
+}
+
+func (h *host) Resume() {
+	for _, p := range h.n.pipes {
+		if p.to.h == h {
+			p.pump()
+		}
+	}
+}
 
 // processGone closes the sockets of process p (a kill), as the kernel
 // closes them: what it wrote is still sent, then a FIN; data arriving
@@ -863,8 +894,8 @@ func (d *dial) send() {
 				fn()
 			})
 		}
-		if !dst.m.Up() {
-			d.lost = true // power loss is silence: the SYN is retransmitted
+		if !dst.m.Up() || dst.m.Paused() {
+			d.lost = true // power loss, or a frozen host, is silence: the SYN is retransmitted
 			d.retransmit(gen)
 			return
 		}
@@ -896,6 +927,13 @@ func (d *dial) retransmit(gen int) {
 	d.tries++
 	n.at(n.env.Elapsed()+rto, func() {
 		if d.done || d.gen != gen {
+			return
+		}
+		if d.h.m.Paused() {
+			// The dialer's own host is frozen: its timer fires when it
+			// runs again (looked at after the same wait).
+			d.tries--
+			d.retransmit(gen)
 			return
 		}
 		if d.tries > synRetries {
@@ -1107,6 +1145,9 @@ func (p *pipe) deliver() {
 			p.void = true
 			return
 		}
+		if to.h.m.Paused() {
+			return // a frozen host takes nothing in and answers nothing; its Resume pumps again
+		}
 		seg := p.segs[0]
 		p.segs = p.segs[1:]
 		// Both ends hear the other: the segment, and its ACK (if the way
@@ -1300,7 +1341,7 @@ func (e *endpoint) windowWait(rto, probe *time.Duration) bool {
 		*rto = 200 * time.Millisecond
 		*probe = now + *rto
 	case now >= *probe:
-		if pe := e.peer; pe.h.m.Up() && pe.h.m.Boots() != pe.inc {
+		if pe := e.peer; pe.h.m.Up() && !pe.h.m.Paused() && pe.h.m.Boots() != pe.inc {
 			e.abort() // the probe draws the rebooted peer's reset
 			return false
 		}
@@ -1436,10 +1477,11 @@ func (e *endpoint) gone() bool {
 
 // answered reports whether the peer's host would get a packet of this
 // end's now and its answer come back: it has power, and the link is cut
-// neither way. (A paused host answers: its kernel runs.)
+// neither way, and it isn't frozen whole. (A host with a paused process
+// answers: its kernel runs.)
 func (e *endpoint) answered() bool {
 	pe := e.peer
-	return pe.h.m.Up() && !e.n.cut(e.h.name, pe.h.name) && !e.n.cut(pe.h.name, e.h.name)
+	return pe.h.m.Up() && !pe.h.m.Paused() && !e.n.cut(e.h.name, pe.h.name) && !e.n.cut(pe.h.name, e.h.name)
 }
 
 // armKeepAlive starts this end's keep-alive probes if they may go
@@ -1474,6 +1516,12 @@ func (e *endpoint) keepAliveProbe() {
 		return
 	}
 	n, pe := e.n, e.peer
+	if e.h.m.Paused() {
+		// This end's own host is frozen: its kernel's timer doesn't run.
+		e.kaArmed = true
+		n.env.After(e.ka.interval, e.keepAliveProbe)
+		return
+	}
 	if e.kaSent >= e.ka.count {
 		// Nothing came back since the last probe, whatever the link is
 		// now: the timer finds every probe unanswered.

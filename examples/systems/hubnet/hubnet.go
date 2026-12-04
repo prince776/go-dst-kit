@@ -20,6 +20,8 @@
 //   - A host that loses power says nothing: its peers' reads wait. Back
 //     on, it answers what an old connection sends with a reset. What a
 //     partition held of its writes dies with it.
+//   - A host frozen whole answers nothing: dials to it wait, and what is
+//     sent to it arrives when it runs again.
 //   - A killed process's sockets close: its peers read what it wrote,
 //     then EOF; dials to its ports are refused.
 //   - Data sent to a closed connection is answered with a reset.
@@ -146,6 +148,21 @@ func (h *host) Crash() {
 	}
 	h.listeners = map[int]*listener{}
 	n.forget()
+}
+
+// Pause and Resume are sim.Pauser's, which is optional: the whole host
+// froze (a stopped virtual machine), and runs again. While it is frozen
+// the hub reads sim.Host's Paused where something reaches the host (a
+// dial, a segment); only the resume needs an event, to deliver what
+// waited.
+func (h *host) Pause() {}
+
+func (h *host) Resume() {
+	for _, c := range h.n.conns {
+		if c.h == h {
+			c.pump()
+		}
+	}
 }
 
 // ProcessGone is sim.ProcessWatcher's: a process of the host died and
@@ -325,12 +342,12 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(&net.DNSError{Err: "no such host", Name: to.host, IsNotFound: true})
 	}
 	// The SYN gets through when the link is open both ways and the host
-	// has power; until then the dial waits, looking again at each heal
+	// has power and isn't frozen; until then the dial waits, looking again at each heal
 	// and every 100ms (a power-on tells nobody).
 	stop := dst.AfterDone(ctx, n.healed.Broadcast)
 	defer stop()
 	giveUp := w.Now().Add(dialTimeout)
-	for n.cut(h.name, to.host) || n.cut(to.host, h.name) || !th.h.Up() {
+	for n.cut(h.name, to.host) || n.cut(to.host, h.name) || !th.h.Up() || th.h.Paused() {
 		if err := ctx.Err(); err != nil {
 			return nil, opErr(err)
 		}
@@ -464,6 +481,9 @@ func (c *conn) pump() {
 		if !c.h.h.Up() {
 			c.flight = nil // nobody there: silence
 			return
+		}
+		if c.h.h.Paused() {
+			return // a frozen host takes nothing in; its Resume pumps again
 		}
 		s := c.flight[0]
 		c.flight = c.flight[1:]

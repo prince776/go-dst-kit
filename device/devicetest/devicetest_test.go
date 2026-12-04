@@ -135,6 +135,10 @@ type attachment struct {
 	life device.HostNet
 }
 
+// Unwrap gives the runner the optional lifecycle of what is wrapped (its
+// Pause and Resume, a Restart): a wrapper that neither unwraps nor
+// forwards them cuts the inner attachment off from those events.
+func (a attachment) Unwrap() any          { return a.life }
 func (a attachment) Crash()               { a.life.Crash() }
 func (a attachment) ProcessGone(p string) { a.life.ProcessGone(p) }
 
@@ -259,12 +263,23 @@ type keepsDead struct{ *simnet.Network }
 
 func (n keepsDead) Attach(m sim.Host) device.HostNet { return deaf{n.Network.Attach(m), false} }
 
+// blindNet is simnet that never sees a host frozen (sim.Host's Paused).
+type blindNet struct{ *simnet.Network }
+
+func (n blindNet) Attach(m sim.Host) device.HostNet { return n.Network.Attach(neverPaused{m}) }
+
+type neverPaused struct{ sim.Host }
+
+func (neverPaused) Paused() bool { return false }
+
 // deaf is an attachment that doesn't hear one lifecycle event: a power
 // loss, or else a process's death.
 type deaf struct {
 	device.HostNet
 	crash bool
 }
+
+func (d deaf) Unwrap() any { return d.HostNet }
 
 func (d deaf) Crash() {
 	if !d.crash {
@@ -303,6 +318,11 @@ func TestLifecycleCatches(t *testing.T) {
 			return keepsSockets{dsttest.DefaultNetwork(env).(*simnet.Network)}
 		})
 	}, []string{"lifecycle/nothing-crosses-boots", "lifecycle/power-loss-is-silent", "lifecycle/senders-power-loss-drops-held"})
+	expect("simnet, blind to a freeze", func(r *recorder) {
+		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
+			return blindNet{dsttest.DefaultNetwork(env).(*simnet.Network)}
+		})
+	}, []string{"lifecycle/frozen-host-answers-nothing"})
 	expect("simnet, a process's death keeps its sockets", func(r *recorder) {
 		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
 			return keepsDead{dsttest.DefaultNetwork(env).(*simnet.Network)}

@@ -46,7 +46,9 @@
 // holds and Heal delivers in order; a powered-off host is silent, and a
 // reset answers its peer after it is back; a killed process's peer reads
 // what it wrote, then EOF; nothing of a boot reaches the next; what a
-// partition held of a host's writes dies with its power.
+// partition held of a host's writes dies with its power; a host frozen
+// whole answers no dial, and reads what was sent to it when it runs
+// again.
 //
 // Depends on: device, dst, dsttest, realworld
 package devicetest

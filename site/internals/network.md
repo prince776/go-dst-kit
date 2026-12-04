@@ -32,7 +32,9 @@ Connections behave like TCP:
   or, when the host has rebooted since, the connection is reset. If
   not, the next probe is one interval later, and after 9 unanswered the
   end fails with `ETIMEDOUT`: 150s after it last heard from the peer. A
-  paused host answers, since its kernel runs. Probes on a healthy
+  host with a paused process answers, since its kernel runs; a host
+  frozen whole (`host.pause`) doesn't, and its freeze starts its peers'
+  timers as a power loss does. Probes on a healthy
   connection change nothing, so none is simulated and an idle
   connection holds no timer (a pending timer would hide a deadlock).
   With data unacknowledged the kernel sends no probes and leaves the

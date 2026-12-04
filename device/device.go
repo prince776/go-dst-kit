@@ -131,8 +131,10 @@ type Corruption struct {
 // Worlds use it as their dst.Net. It is to the network what a Disk is to
 // storage, a component of its host with the same lifecycle: it hears the
 // host's power losses (Crash) and its processes' deaths (ProcessGone),
-// and its power-ons if it is a sim.Restarter, after the host's other
-// components each time ([lifecycle-order]).
+// and, optionally, its power-ons (sim.Restarter) and its freezes
+// (sim.Pauser), after the host's other components each time
+// ([lifecycle-order]). A wrapper of one needs Unwrap() any, or the
+// optional calls don't reach what it wraps.
 type HostNet interface {
 	dst.Net
 	// Crash: the host lost power. Its sockets vanish, sending nothing,

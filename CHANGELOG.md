@@ -255,6 +255,17 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
+  the simulated network**, as a stopped virtual machine doesn't: a dial
+  to it waits (its SYN is retransmitted), what is sent to it is held and
+  arrives when it runs again, and its peers' keep-alive probes go
+  unanswered, so a freeze of more than 150s ends their connections with
+  `ETIMEDOUT`. It used to accept connections and data while frozen. A
+  host with one process paused (`process.pause`) answers as before.
+  Components hear a freeze through the new optional `sim.Pauser`
+  (`Pause()`, `Resume()`), and `sim.Host` has `Paused()`. **Seeds'
+  histories changed** wherever a host was frozen with connections to it
+  (13 of the 32 seeds of the kit's determinism golden).
 - **Every World of a run has its root disk as the device `root` and the
   run's network as `net`**, as the test's factories returned them:
   `dst.Device[*mynet.Network](w, "net")` in a check, from a host's

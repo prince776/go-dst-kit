@@ -369,8 +369,12 @@ func (m *Host) Waiting() []string { return m.m.M.Waiting() }
 // function reads it at boot to judge what must have survived.
 func (m *Host) Killed() bool { return m.m.M.Killed() }
 
-// Pause stops the host without crashing it: its goroutines don't run,
-// its timers fire late, while its clock and the network carry on.
+// Pause stops the host whole without crashing it, as a stopped virtual
+// machine is: its goroutines don't run and its timers fire late, while
+// its clock carries on. Its kernel is stopped with it, so its components
+// hear of it (sim.Pauser) and the network gets no answer from it: dials
+// to it wait, what is sent to it arrives when it resumes, and a peer's
+// keep-alive gives up on a freeze that outlasts it.
 //
 // A freeze holds the host's processes as it found them: one a fault had
 // already paused (process.pause) stays paused when the host resumes, and
@@ -384,6 +388,7 @@ func (m *Host) Pause() {
 
 func (m *Host) freeze() {
 	m.frozen, m.held = true, nil
+	m.m.Freeze()
 	for _, p := range m.procs {
 		if !p.Dead() && !p.Paused() {
 			m.h.sim.S.Pause(p.p.M)
@@ -399,6 +404,7 @@ func (m *Host) Resume() {
 		return
 	}
 	m.frozen = false
+	m.m.Unfreeze()
 	for _, p := range m.held {
 		if !p.Dead() {
 			m.h.sim.S.Resume(p.p.M)

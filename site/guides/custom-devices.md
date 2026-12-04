@@ -68,6 +68,14 @@ which hears the same calls) last:
 | power loss | every process stops; `Crash()` on each component. No `ProcessGone` |
 | power on | `Restart()` on each component; then the processes boot |
 | kill (or the end of a termination) | `ProcessGone(p)` on each component; no `Crash` |
+| freeze (`host.pause`: the whole host, kernel included) | every process stops running; `Pause()` on each component that is a `sim.Pauser` |
+| thaw | `Resume()` on each; then the processes run on. A power loss during a freeze sends `Crash` and no `Resume` |
+
+`Crash` and `ProcessGone` are required of a disk and of a network
+attachment; `Restart`, `Pause` and `Resume` are optional, for any
+component. A paused *process* (`process.pause`) is no event: its kernel
+runs. Package `sim`'s doc has the whole table, with what each event
+means in a kernel.
 
 Each runs once per event, within the step: no blocking, only state
 changes and waking waiters. The HSM, like a real one, drops a dead

@@ -128,7 +128,10 @@ clock, disks and address, and talk over loopback, which no link fault
 cuts. They fail apart: a kill or termination ends one (its disks release
 its files and locks; its sockets close as the kernel closes them) and
 `process.pause` freezes one, while a power loss ends them all and
-`host.pause` freezes them all.
+`host.pause` freezes them all, and the host's kernel with them: a frozen
+host answers nothing on the network (dials to it wait, what is sent to
+it arrives when it runs again, its peers' keep-alive probes go
+unanswered), where a host with one process paused answers as ever.
 
 A host is **down** while its main process isn't running or the host is
 frozen or lost. `MaxDown` and the rules below use this.
@@ -378,9 +381,9 @@ name. UDP is below.
   it heals or their context expires.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a **reset**. Keep-alive
-  is on, as Go sets it: a connection whose peer's host lost power or is
-  cut off, with nothing unacknowledged, fails with `ETIMEDOUT` 150s
-  after the peer last answered.
+  is on, as Go sets it: a connection whose peer's host lost power, is
+  cut off or is frozen whole, with nothing unacknowledged, fails with
+  `ETIMEDOUT` 150s after the peer last answered.
 - A **reset** arrives in order and discards data the receiver hadn't read
   (like TCP RST). Closing a connection with unread input sends one, as
   Linux does. With network faults on, a seed may also reset connections
