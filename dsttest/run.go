@@ -193,7 +193,7 @@ type Result struct {
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
 	downed []string
-	sites   map[uint64]string  // the names of stepLog's sites, from the process it ran in
+	sites  map[uint64]string // the names of stepLog's sites, from the process it ran in
 }
 
 // FaultEvent is one fault the injector injected: its number N (as

@@ -107,11 +107,11 @@ type checkState struct {
 	// isn't the test's.
 	downed    []string
 	injecting bool
-	expect     []string
-	notes      []Note
-	cover      map[string]int // every marker's count (coverage)
-	workload   []*sched.Task  // the goroutines the test started (unfinished work)
-	rec        *recorder      // a failure bundle's rerun records (nil: none)
+	expect    []string
+	notes     []Note
+	cover     map[string]int // every marker's count (coverage)
+	workload  []*sched.Task  // the goroutines the test started (unfinished work)
+	rec       *recorder      // a failure bundle's rerun records (nil: none)
 }
 
 // exploreState is what guided exploration reads of a run.
