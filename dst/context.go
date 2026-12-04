@@ -157,7 +157,7 @@ func newSimCtx(w *World, parent context.Context) *simCtx {
 	if parent == nil {
 		panic("cannot create context from nil parent")
 	}
-	c := &simCtx{parent: parent, w: w, sig: sched.NewChan[struct{}](w.s, 0), children: map[int]func(){}}
+	c := &simCtx{parent: parent, w: w, sig: sched.NewChan[struct{}](w.s, 0)}
 	c.inner, c.innerCancel = context.WithCancelCause(context.Background())
 	c.link()
 	return c
@@ -233,6 +233,9 @@ func (c *simCtx) AfterFunc(f func()) (stop func() bool) {
 	}
 	c.nextChild++
 	id := c.nextChild
+	if c.children == nil {
+		c.children = map[int]func(){} // most contexts never get one
+	}
 	c.children[id] = f
 	return func() bool {
 		_, ok := c.children[id]

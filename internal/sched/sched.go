@@ -1449,11 +1449,17 @@ func loopFailure(r any) bool {
 // callback runs fn on the loop goroutine, between steps, guarded: a panic
 // in it, or a failure it raised, fails the run instead of escaping Run
 // ([callbacks-fail-the-run]). what names it in a PanicError.
+// what "" is a timer callback, named by when it ran only if it panics:
+// building the name costs two allocations, on every timer.
 func (s *Scheduler) callback(what string, owner Inc, fn func()) {
 	s.cbOwner = owner
+	at := s.now
 	defer func() {
 		s.cbOwner = Inc{}
 		if r := recover(); r != nil {
+			if what == "" {
+				what = fmt.Sprintf("a timer callback at t=%v", at)
+			}
 			if !loopFailure(r) {
 				s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
 			}
@@ -1734,10 +1740,10 @@ type Timer struct{ e *event }
 
 // Stop cancels the callback. It reports whether it was still pending.
 func (t Timer) Stop() bool {
-	if t.e == nil || t.e.fn == nil {
+	if t.e == nil || t.e.fn == nil && t.e.f == nil {
 		return false
 	}
-	t.e.fn = nil
+	t.e.fn, t.e.f = nil, nil
 	return true
 }
 
@@ -1763,6 +1769,30 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 	return Timer{e}
 }
 
+// A Firer is a timer callback held as a value (a pointer whose type has
+// Fire), not a closure: AtFire costs no allocation for it, where At and
+// AtFor cost one for each closure. Fire runs as At's fn does.
+type Firer interface{ Fire() }
+
+// AtFire is AtFor with the callback f.Fire.
+func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
+	if !s.Owns() {
+		return Timer{} // never fires
+	}
+	if when < s.now {
+		when = s.now
+	}
+	s.seq++
+	e := &event{at: when, seq: s.seq, f: f, owner: i}
+	heap.Push(&s.events, e)
+	return Timer{e}
+}
+
+// sleepWake is a sleeping task's wake-up, as a Firer.
+type sleepWake Task
+
+func (w *sleepWake) Fire() { t := (*Task)(w); t.s.Ready(t) }
+
 // Sleep parks the current task for d of virtual time.
 func (s *Scheduler) Sleep(d time.Duration) {
 	t := s.Current()
@@ -1773,7 +1803,7 @@ func (s *Scheduler) Sleep(d time.Duration) {
 		s.Yield()
 		return
 	}
-	t.sleepTimer = s.AtFor(t.Machine.Inc(), s.now+d, func() { s.Ready(t) })
+	t.sleepTimer = s.AtFire(t.Machine.Inc(), s.now+d, (*sleepWake)(t))
 	t.sleepUntil = s.now + d
 	s.Park(sleeping)
 }
@@ -2012,7 +2042,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		}
 		if s.events.Len() > 0 {
 			e := heap.Pop(&s.events).(*event)
-			if e.fn == nil || !e.owner.Alive() {
+			if e.fn == nil && e.f == nil || !e.owner.Alive() {
 				continue // stopped, or its incarnation died ([dead-runs-nothing])
 			}
 			if s.opts.MaxTime > 0 && e.at > s.opts.MaxTime {
@@ -2030,9 +2060,12 @@ func (s *Scheduler) Run(done func() bool) error {
 			}
 			s.now = e.at
 			s.Trace(uint64(e.at))
-			fn := e.fn
-			e.fn = nil
-			s.callback(fmt.Sprintf("a timer callback at t=%v", s.now), e.owner, fn)
+			fn, f := e.fn, e.f
+			e.fn, e.f = nil, nil
+			if f != nil {
+				fn = f.Fire
+			}
+			s.callback("", e.owner, fn)
 			s.epoch++
 			s.fruitless = 0
 			s.wakeSpinners()
@@ -2294,7 +2327,8 @@ type event struct {
 	at    time.Duration
 	seq   uint64
 	fn    func()
-	owner Inc // the incarnation that set it (zero: the simulation's own)
+	f     Firer // fn's alternative: AtFire's
+	owner Inc   // the incarnation that set it (zero: the simulation's own)
 }
 
 // instantLimit is how many timer events may run at one instant with no

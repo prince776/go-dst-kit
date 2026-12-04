@@ -124,7 +124,7 @@ func TestRealPathAllocs(t *testing.T) {
 		}, func() {
 			dch.Send(1)
 			dst.Select2(w, dst.OnRecv(dch, func(v int, _ bool) { sink += v }), dst.OnRecv(dc2, func(s string, _ bool) { sink += len(s) }))
-		}, 2}, // the two capturing callbacks: they reach the simulated path's Select, so escape
+		}, 1}, // one of the two capturing callbacks: escape analysis loses it in the simulated path
 		{"Select2 (static callbacks)", func() {
 			ch <- 1
 			select {

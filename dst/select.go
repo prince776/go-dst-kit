@@ -14,7 +14,10 @@ type Case interface {
 	// simulated World
 	ready() bool
 	commit()
-	enqueue(sel *sched.SelState, idx int) (complete func())
+	// enqueue waits on the case, as arm idx of sel, and returns its
+	// waiter; complete runs the case once the select woke for it.
+	enqueue(sel *sched.SelState, idx int) (waiter any)
+	complete(waiter any)
 	// real World
 	realCase() reflect.SelectCase
 	realDone(v reflect.Value, ok bool)
@@ -86,20 +89,26 @@ func Select(w *World, cases ...Case) {
 		return
 	}
 	sel := &sched.SelState{}
-	completes := make([]func(), len(cases))
+	var buf [4]any // the waiters, on the stack for a select of up to 4 cases
+	waiters := buf[:0]
+	if len(cases) > len(buf) {
+		waiters = make([]any, 0, len(cases))
+	}
 	n := 0
 	for i, c := range cases {
+		var w any
 		if !c.isNil() {
-			completes[i] = c.enqueue(sel, i)
+			w = c.enqueue(sel, i)
 			n++
 		}
+		waiters = append(waiters, w)
 	}
 	if n == 0 {
 		s.Park("select with no cases that can proceed (nil channels)")
 		panic("unreachable")
 	}
 	s.Park("select")
-	completes[sel.Index]()
+	cases[sel.Index].complete(waiters[sel.Index])
 }
 
 func realSelect(cases []Case) {
@@ -144,18 +153,23 @@ func (o Op[T]) commit() {
 	o.fire(v, ok)
 }
 
-func (o Op[T]) enqueue(sel *sched.SelState, idx int) func() {
+func (o Op[T]) enqueue(sel *sched.SelState, idx int) any {
 	if o.send {
-		w := o.c.sim.EnqueueSend(sel, idx, o.v)
-		return func() {
-			if w.ClosedPanic {
-				panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])
-			}
-			o.fire(o.v, true)
-		}
+		return o.c.sim.EnqueueSend(sel, idx, o.v)
 	}
-	w := o.c.sim.EnqueueRecv(sel, idx)
-	return func() { o.fire(w.Val, w.OK) }
+	return o.c.sim.EnqueueRecv(sel, idx)
+}
+
+func (o Op[T]) complete(waiter any) {
+	w := waiter.(*sched.Waiter[T])
+	if o.send {
+		if w.ClosedPanic {
+			panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])
+		}
+		o.fire(o.v, true)
+		return
+	}
+	o.fire(w.Val, w.OK)
 }
 
 func (o Op[T]) realCase() reflect.SelectCase {
@@ -180,11 +194,12 @@ func (o Op[T]) realDone(v reflect.Value, ok bool) {
 
 type defaultCase struct{ fn func() }
 
-func (d defaultCase) isNil() bool                         { return false }
-func (d defaultCase) isDefault() bool                     { return true }
-func (d defaultCase) ready() bool                         { return true }
-func (d defaultCase) commit()                             { d.run() }
-func (d defaultCase) enqueue(*sched.SelState, int) func() { return nil }
+func (d defaultCase) isNil() bool                      { return false }
+func (d defaultCase) isDefault() bool                  { return true }
+func (d defaultCase) ready() bool                      { return true }
+func (d defaultCase) commit()                          { d.run() }
+func (d defaultCase) enqueue(*sched.SelState, int) any { return nil }
+func (d defaultCase) complete(any)                     {}
 func (d defaultCase) realCase() reflect.SelectCase {
 	return reflect.SelectCase{Dir: reflect.SelectDefault}
 }

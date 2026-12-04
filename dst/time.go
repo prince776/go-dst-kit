@@ -72,13 +72,19 @@ func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
-	t.ev = s.AtFor(m.Inc(), m.TrueAfter(d), func() {
-		if t.fn != nil {
-			s.Spawn(m, "AfterFunc "+funcName(t.fn), t.fn)
-			return
-		}
-		t.C.sim.TrySend(t.w.Now())
-	})
+	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
+}
+
+// timerFire is a Timer's expiry, as a sched.Firer (no closure per arm).
+type timerFire Timer
+
+func (f *timerFire) Fire() {
+	t := (*Timer)(f)
+	if t.fn != nil {
+		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
+		return
+	}
+	t.C.sim.TrySend(t.w.Now())
 }
 
 // Stop is (*time.Timer).Stop. In a simulated World, as in Go 1.23+, no
@@ -143,10 +149,16 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 
 func (t *Ticker) arm() {
 	s, m := t.w.s, t.w.m
-	t.ev = s.AtFor(m.Inc(), m.TrueAfter(t.d), func() {
-		t.C.sim.TrySend(t.w.Now())
-		t.arm()
-	})
+	t.ev = s.AtFire(m.Inc(), m.TrueAfter(t.d), (*tickFire)(t))
+}
+
+// tickFire is a Ticker's tick, as a sched.Firer (no closure per tick).
+type tickFire Ticker
+
+func (f *tickFire) Fire() {
+	t := (*Ticker)(f)
+	t.C.sim.TrySend(t.w.Now())
+	t.arm()
 }
 
 // Stop is (*time.Ticker).Stop.

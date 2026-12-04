@@ -1,5 +1,7 @@
 package dst
 
+import "github.com/prince776/go-dst-kit/internal/sched"
+
 // Select2 is Select with exactly two cases (OnRecv, OnSend or OnDone).
 // In the real World it is a native select statement, about 4x cheaper
 // than Select (which uses reflection); in a simulated World the two are
@@ -11,7 +13,7 @@ package dst
 // method value such as h.onRecv bound once and reused), costs none.
 func Select2[A, B any](w *World, a Op[A], b Op[B]) {
 	if w.s != nil {
-		Select(w, a, b)
+		select2Sim(w.s, a, b)
 		return
 	}
 	ac, as, av := a.c, a.send, a.v
@@ -53,7 +55,7 @@ func Select2[A, B any](w *World, a Op[A], b Op[B]) {
 // Select3 is Select with exactly three cases; see Select2.
 func Select3[A, B, C any](w *World, a Op[A], b Op[B], c Op[C]) {
 	if w.s != nil {
-		Select(w, a, b, c)
+		select3Sim(w.s, a, b, c)
 		return
 	}
 	ac, as, av := a.c, a.send, a.v
@@ -153,4 +155,92 @@ func realChans[T any](c Chan[T], send bool) (<-chan T, chan<- T) {
 		panic("dst: send on a receive-only channel")
 	}
 	return nil, c.rw
+}
+
+// select2Sim is Select(w, a, b) in a simulated World, without boxing a
+// and b into Cases or making closures: the same draws, steps and
+// outcomes, in the same order, as Select's.
+func select2Sim[A, B any](s *sched.Scheduler, a Op[A], b Op[B]) {
+	if !s.Yield() {
+		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
+	for _, i := range s.Perm(2) {
+		if i == 0 && !a.isNil() && a.ready() {
+			a.commit()
+			return
+		}
+		if i == 1 && !b.isNil() && b.ready() {
+			b.commit()
+			return
+		}
+	}
+	sel := &sched.SelState{}
+	var wa, wb any
+	n := 0
+	if !a.isNil() {
+		wa = a.enqueue(sel, 0)
+		n++
+	}
+	if !b.isNil() {
+		wb = b.enqueue(sel, 1)
+		n++
+	}
+	if n == 0 {
+		s.Park("select with no cases that can proceed (nil channels)")
+		panic("unreachable")
+	}
+	s.Park("select")
+	if sel.Index == 0 {
+		a.complete(wa)
+	} else {
+		b.complete(wb)
+	}
+}
+
+// select3Sim is select2Sim for Select3.
+func select3Sim[A, B, C any](s *sched.Scheduler, a Op[A], b Op[B], c Op[C]) {
+	if !s.Yield() {
+		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
+	for _, i := range s.Perm(3) {
+		switch {
+		case i == 0 && !a.isNil() && a.ready():
+			a.commit()
+			return
+		case i == 1 && !b.isNil() && b.ready():
+			b.commit()
+			return
+		case i == 2 && !c.isNil() && c.ready():
+			c.commit()
+			return
+		}
+	}
+	sel := &sched.SelState{}
+	var wa, wb, wc any
+	n := 0
+	if !a.isNil() {
+		wa = a.enqueue(sel, 0)
+		n++
+	}
+	if !b.isNil() {
+		wb = b.enqueue(sel, 1)
+		n++
+	}
+	if !c.isNil() {
+		wc = c.enqueue(sel, 2)
+		n++
+	}
+	if n == 0 {
+		s.Park("select with no cases that can proceed (nil channels)")
+		panic("unreachable")
+	}
+	s.Park("select")
+	switch sel.Index {
+	case 0:
+		a.complete(wa)
+	case 1:
+		b.complete(wb)
+	default:
+		c.complete(wc)
+	}
 }
