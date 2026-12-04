@@ -54,10 +54,10 @@ end another goroutine, so a halted goroutine stays parked, with its stack
 and everything it references, until its process exits.
 
 Unwinding instead (running the defers, as `runtime.Goexit` would) is
-wrong, not just unfaithful. On pebble, a killed goroutine's
-`defer pool.Put(buf)` put half-written buffers back into a process-wide
-pool, and later seeds in the same process picked them up: panics and
-nondeterminism in seeds that had done nothing wrong.
+wrong, not just unfaithful. A killed goroutine's `defer pool.Put(buf)`
+would put a half-written buffer back into a process-wide pool, and a
+later seed in the same process would pick it up: panics and
+nondeterminism in seeds that did nothing wrong.
 
 So a process that runs many seeds accumulates their halted goroutines.
 What they reference can still be emptied. Once a run's result is
@@ -81,20 +81,21 @@ connection. Retained heap per finished seed, in one process, from 40 to
 | Tutorial chapter 5 (replicated store) | 680 KB | 160 KB |
 | Tutorial chapter 7 | 700 KB | 165 KB |
 | Quickstart (disk) | 322 KB | 195 KB |
-| rosedb, `TestDSTCrashesFixed` (disk-heavy) | 28.6 MB | 1.8 MB |
-| hashicorp/raft, `TestDSTPhase3Sweep` (network-heavy) | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
+| A disk-heavy key-value store | 28.6 MB | 1.8 MB |
+| A network-heavy consensus library | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
 
 The release pays off where the kit holds the bulk, and does little where
-the program's parked goroutines pin their own buffers. In rosedb, 93% was
-the simulated disk's contents; what remains is rosedb's own WAL segment
-buffers, held by parked goroutines, and its test's model. In the
-tutorial it is mostly the test's own data and the `bufio` buffers on its
-connections. In raft it is raft's own: a 256 KB
-`bufio.Reader` per accepted connection, in the frame of a goroutine
-parked at the seed's end, and a 256 KB `bufio.Writer` per pooled
-connection; the kit's share was about 2%. Nothing can reach a buffer
-only a parked frame holds. The pool can be reached: a 10-line hook that
-empties the transport's pool took 3.3 MB a seed off:
+the program's parked goroutines pin their own buffers. In the key-value
+store, 93% was the simulated disk's contents; what remains is the
+store's own log buffers, held by parked goroutines, and its test's
+model. In the tutorial it is mostly the test's own data and the `bufio`
+buffers on its connections. In the consensus library it is the
+library's own: a 256 KB `bufio.Reader` per accepted connection, in the
+frame of a goroutine parked at the seed's end, and a 256 KB
+`bufio.Writer` per pooled connection; the kit's share was about 2%.
+Nothing can reach a buffer only a parked frame holds. The pool can be
+reached: a 10-line hook that empties the transport's pool took 3.3 MB a
+seed off:
 
 <<< @/snippets/fakes/release.go#pool
 
@@ -170,10 +171,10 @@ collector's stack scans and the stall watcher's goroutine profiles.
 
 As a rule of thumb, a worker runs about heap budget ÷ (retained per
 seed) seeds, or 4,000 ÷ (goroutines left parked per seed), whichever is
-fewer. raft retains 11.7 MB and leaves 98 goroutines parked per seed:
-`parked` binds at about 40 seeds (470 MB), and a 512 MiB heap share (16
-GB, 8 workers) at about 44. So a raft-like test replaces each worker
-about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
+fewer. The consensus library above retains 11.7 MB and leaves 98
+goroutines parked per seed: `parked` binds at about 40 seeds (470 MB),
+and a 512 MiB heap share (16 GB, 8 workers) at about 44. So a test like
+it replaces each worker about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
 160 KB per seed and leaves about 24 parked: `parked` binds at about 170
 seeds, near 30 MB.
 
@@ -251,12 +252,12 @@ tools/measure-workers.sh 2000 workers
 tools/measure-workers.sh 2000 inprocess
 ```
 
-## What we chose not to do
+## What the kit doesn't do, and why
 
 - **Kill goroutines.** Go can't. Halting at the next World operation is
   as close as it gets; the process is the unit that can be freed.
 - **Unwind killed goroutines.** Their defers would run code a real crash
-  never runs, and leak state into later seeds (the pebble pools above).
+  never runs, and leak state into later seeds (the pools above).
 - **Free what only a parked frame holds.** A halted goroutine's stack
   is live to the garbage collector, and so is everything its locals
   point at. Only unwinding the goroutine would drop them, and unwinding

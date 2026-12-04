@@ -10,14 +10,9 @@ Yes. Everything that waits or is nondeterministic (goroutines, channels,
 keep their shape.
 
 `dstmigrate` does the substitutions; you give it the World's place in
-each type, and do what it lists. On upstream
-[go-diskqueue](https://github.com/nsqio/go-diskqueue) (726 lines) it
-made 57 changes to the queue and 166 to its tests, leaving the
-constructor's World (one struct literal; we added a `NewWorld`
-constructor by hand) and two `sync/atomic` counters in the tests that
-`dstlint` then flagged. The upstream tests gave the same result before
-and after. The harness, its workload and its checks are yours to write.
-[Migrating your code](/guides/migrating)
+each type, and fix what it lists: each place it found no World. Your existing tests should pass unchanged on the real
+World afterwards. The test harness, its workload and its checks are
+yours to write. [Migrating your code](/guides/migrating)
 
 ## How is this different from…
 
@@ -91,13 +86,11 @@ against 247ns. The exceptions: a `Timer` allocates once more, and
 
 ## How long does adoption take?
 
-We didn't record hours. What we have is the shape: a self-contained
-package (go-diskqueue) is a `dstmigrate` run and a small harness; a
-library with its own I/O interfaces (raft, rosedb) needs fakes and
-several hosts; one with its own I/O layer (pebble, memberlist) needs
-adapters and determinism work. yamux took one `dstmigrate` command and
-two hand edits. [How hard will it be?](/guides/migrating#how-hard-will-it-be),
-[case studies](/case-studies/)
+It depends on the code's shape more than its size: a self-contained
+package is a `dstmigrate` run and a small test harness; a library with
+its own I/O interfaces needs fakes and several hosts; one with its own
+I/O layer needs adapters and determinism work.
+[How hard will it be?](/guides/migrating#how-hard-will-it-be)
 
 ## Is the simulated disk and network trustworthy?
 

@@ -53,8 +53,14 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
-| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
+| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
 <!-- end generated -->
+
+**Why `Yield` and `Gosched` both exist.** In the real World both are
+`runtime.Gosched`. In a simulation time advances only when nothing can
+run: a spin waiting for a sleeping goroutine must wait for progress
+(`Yield`), while a loop doing its own work must not (`Gosched`). See
+[the scheduler](/internals/scheduler#atomics-and-spin-waits).
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
@@ -68,4 +74,4 @@ both read (`dstlint/internal/subst`).
 Map iteration order, libraries that wait on their own, raw blocking,
 package-level primitives, pooled World objects, finalizers, and spin
 loops on atomics: see [Step 3 of the migration
-guide](/guides/migrating#step-3-find-what-escaped).
+guide](/guides/migrating#step-3-find-and-fix-what-escaped).

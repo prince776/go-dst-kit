@@ -61,6 +61,13 @@ Two `go.mod` surprises before you start:
      another goroutine). A loop that makes its own progress wants
      `w.Gosched()`: name it with `-gosched`.
    - Dot imports of std packages it rewrites aren't rewritten.
+   - "F reads opts.World only when opts isn't nil": `-world-field`
+     couldn't see that the config pointer is non-nil before the World's
+     first use, so it guarded the read (a nil config gets the World the
+     code runs on). Check that's what a nil config should mean.
+   - "x stays a plain integer under sync/atomic calls": the variable
+     and its calls stay as they were; dstlint's `[atomic]` reports them.
+     Retype it to `dst.Int64` (etc.) by hand if the reason allows.
    - Every regeneration with a newer dstmigrate may renumber seeds.
 
 5. **Lint until clean.** `dstlint ./pkg` (`-scope` says which packages

@@ -28,7 +28,7 @@ run still fails with the same normalized failure signature:
 
 ### Dropping an event without moving the rest
 
-The nemesis numbers every turn of every fault class in firing order. A
+The fault injector numbers every turn of every fault class in firing order. A
 dropped event **keeps its turn and makes the same random draws**; only
 its effect is skipped. Every other event keeps its time and number, and
 the run is identical up to the first drop. A golden test pins that a
@@ -37,18 +37,14 @@ path dropping nothing runs exactly as before.
 Switching a class *off* shifts everything after, since an enabled class
 takes scheduling steps even with nothing to hit. Hence step 2.
 
-## What it gives on real systems
+## What it gives
 
-| Run | Fault events | Steps |
-|---|---|---|
-| a toy needing one crash | 10 → 1 | 12,198 → 6,771 |
-| raft bug 6.23 | 3 → 2 | unchanged |
-| memberlist seed 292 | 249 → 113 | went *up* |
-| rosedb finds | all needed | unchanged |
-
-It reliably shows **which few faults a failure needs**. It rarely
-**shortens the run**: phases and final checks fix a run's length, and
-once a fault is gone the system responds differently.
+On a toy that needs one crash, it cuts 10 fault events to 1 and the run
+from 12,198 steps to 6,771. On real systems it reliably shows **which
+few faults a failure needs**, and rarely **shortens the run**: phases
+and final checks fix a run's length, and once a fault is gone the system
+responds differently. The measurements are in the [case
+studies](/case-studies/#measurements).
 
 ## What's missing
 

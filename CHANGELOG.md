@@ -199,6 +199,21 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstmigrate `-world-field` no longer adds a nil dereference.** It
+  put `w := dst.Or(opts.World)` at the top of the function, above the
+  function's own `if opts == nil` check, so a documented
+  `Open(path, nil)` panicked in production after migration. The read
+  now goes after such a check (or before the first statement that
+  reads through `opts` anyway); where the function shows neither
+  before the World's first use, the read is guarded (`if opts != nil`)
+  and reported. Re-run dstmigrate or move the line by hand.
+- **dstmigrate retypes an atomic variable all or nothing.** A local
+  declared `n := int32(0)` had its atomic calls rewritten to methods
+  but kept its type, which didn't build. A variable declared with a
+  constant zero (`:=` or `var`) now becomes `var n dst.Int32`; one
+  given another value, or declared by a `:=` of several names, keeps
+  its type and its calls, reported (dstlint's `atomic` rule reports
+  the calls).
 - **dstlint checks every package that imports `dst`**, not only those
   marked `//dst:simulated`: a package one of whose non-test files
   imports `dst` is simulated code. `//dst:real` opts a package out, and
@@ -263,6 +278,17 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Simulated connections give up on data that is never
+  acknowledged**, as Linux's retransmission timer does with its default
+  `tcp_retries2` of 15: a connection with data written to a peer whose
+  host lost power or is frozen whole, or across a cut (either way),
+  fails with `ETIMEDOUT` 949.7s after the data was sent, keep-alive on
+  or off, where a `Read` without a deadline used to wait for ever; a
+  retransmission that reaches a host that rebooted resets the
+  connection. And an end that is over (reset, or timed out) now answers
+  data that still reaches it with a reset, where it used to drop it.
+  **Seeds' histories changed** wherever data went unacknowledged (the
+  timer's steps; 17 of the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and

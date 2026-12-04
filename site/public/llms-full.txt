@@ -36,11 +36,28 @@ interface, a test can swap in a simulation:
 A run is then a function of its seed. A thousand seeds explore a thousand
 histories, and a failing seed fails the same way every time you rerun it.
 
-This is deterministic simulation testing. FoundationDB was built on it,
-TigerBeetle made it central, and Antithesis sells it as a service.
-go-dst-kit brings it to ordinary Go.
+This is deterministic simulation testing (DST). FoundationDB was built
+on it ([Simulation and
+Testing](https://apple.github.io/foundationdb/testing.html); Will
+Wilson's talk [Testing Distributed Systems w/ Deterministic
+Simulation](https://www.youtube.com/watch?v=4fFDFbi3toc)). TigerBeetle
+runs its whole cluster in the [VOPR](https://docs.tigerbeetle.com/concepts/safety/)
+simulator, and [Antithesis](https://antithesis.com) offers it as a
+service, on a deterministic hypervisor. [Jepsen](https://jepsen.io) is
+the contrast: it tests a real deployment from outside, which finds bugs
+in the real stack, but a failure there doesn't replay. go-dst-kit brings
+DST to ordinary Go; [Related work](related-work.md) compares the
+approaches.
 
-## The catch in Go
+## Why it's hard in Go
+
+A simulator has to make every choice itself. In Go, the language makes
+some of them:
+
+- goroutines are scheduled by the runtime, which a test can't seed;
+- `select` picks among ready cases at random, by the spec;
+- map iteration order is randomized on purpose;
+- `time.Now`, timers, files and sockets follow the real machine.
 
 Goroutines, channels and `select` are part of the language, so a test
 can't intercept them. Instead, your code takes a `*dst.World` and uses
@@ -54,7 +71,8 @@ it for anything that waits or is nondeterministic:
 ```
 `dstmigrate` makes most of these substitutions for you. In production
 the World is the real standard library behind one branch; in tests it's
-the simulation.
+the simulation. Map order stays Go's: the determinism check reports a
+run that depends on it.
 
 ## What you get
 
@@ -63,24 +81,23 @@ the simulation.
 - **Failures you can debug.** Replay a seed with a log of every scheduling
   decision, message and fault. Adding prints or a debugger doesn't make
   the bug go away.
-- **Speed.** Waiting is free: raft's busiest test runs about 43× faster
-  than real time, pebble's about 170×
-  ([Performance](reference/performance.md)).
-- **Checks you can trust.** Each check is shown to catch a bug planted
-  for it, so a passing sweep means something.
+- **Speed.** Waiting is free: a ten-second timeout costs nothing. A test
+  runs tens to thousands of times faster than real time, depending on how
+  much it waits ([Performance](reference/performance.md)).
 
-## What it costs
+## Adoption cost
 
-- **A migration.** Your own code changes mechanically. Libraries that
-  start their own goroutines or do their own I/O need a fake
-  ([how hard it gets](guides/migrating.md#how-hard-will-it-be)).
-- **A harness.** You write the hosts, the workload and the checks. That's
-  real work, and it's where the value comes from.
+- **A migration. Your own code changes mechanically.** Libraries that
+  start their own goroutines or do their own I/O need a World option, an
+  adapter or a fake ([how hard it gets](guides/migrating.md#how-hard-will-it-be)).
+- **A test harness.** You write the hosts, the workload and the checks.
+  A system that must survive crashes needs a good test harness anyway;
+  here it runs under faults and schedules no ordinary test reaches.
 - **No escapes.** Anything that bypasses the World, such as a raw `go`
   statement or `time.Now`, is invisible to the simulation. A linter and a
   determinism check catch most of these.
 
-## When not to use it
+## Where DST is less valuable
 
 - **No concurrency or failure.** A parser has nothing to interleave or
   crash; use unit tests and fuzzing.
@@ -110,7 +127,7 @@ three bugs in twenty lines that look correct. The finished code is in
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-## The store
+## The program to test: a store
 
 A store appends notes to a file, one per line. When `Add` returns nil,
 the note must survive a crash.
@@ -323,9 +340,7 @@ choice, and **checks** say whether the program kept its promises.
 
 ## The World
 
-Your code uses a `*dst.World` for anything that waits or is
-nondeterministic, from goroutines and locks to the clock, files and the
-network. It can't tell which of two kinds it has.
+There are two kinds of World, and your code can't tell which it has:
 
 - **The real World** is the standard library: `w.Go(f)` is `go f()`,
   `w.FS()` is `os`. It costs about one branch per call
@@ -473,8 +488,10 @@ doesn't.
 The runner also reports deadlocks, leaks, panics, blocking outside the
 World ([Escapes](guides/escapes.md)) and nondeterminism.
 
-**A check that never fails proves nothing.** Plant its bug behind a
-test-only switch and show the check catches it:
+## Planting bugs
+
+A check that never fails proves nothing. To show one works, plant the
+bug it's for behind a test-only switch, and show the check catches it:
 
 ```go
 	if dstbugs.Bug("ack-before-fsync") {
@@ -517,7 +534,7 @@ rare interleavings. This chapter writes the first test and shows the
 seed deciding how goroutines interleave. The code is in
 [`examples/tutorial/ch1`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch1).
 
-## The store
+## The program to test: a store
 
 `Put` returns a version per key: 1 for the first write, one more for
 each after. Every write must get a version of its own.
@@ -1225,7 +1242,7 @@ faults:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 767ms (2607x), 2704374 steps
+    100 seeds from 1: 33m20s simulated in 1.164s (1718x), 2704442 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -1413,13 +1430,13 @@ It passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.239s (1614x), 4926290 steps
+    100 seeds from 1: 33m20s simulated in 1.894s (1056x), 4926816 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
           point index.add: fail                               30 seeds ( 30.0%)      401 times
           point index.add: fail-after                         27 seeds ( 27.0%)      294 times
           point index.add: slow                               28 seeds ( 28.0%)      630 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2261 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2271 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -1550,10 +1567,11 @@ moment stalls a client for 15 seconds, and for 150 if the host stays
 down.
 
 A read without a deadline can still hang for ever: with keep-alive
-turned off, against a peer that stays paused (its kernel answers every
-probe), or after a write to a host that had already lost power (with
-data unacknowledged the kernel sends no probes, and the retransmission
-timeout that would end it isn't simulated: see [Limits](limits.md)).
+turned off, or against a peer that stays paused (its kernel answers every
+probe). After a write to a host that had already lost power it waits
+for over 15 minutes: with data unacknowledged the kernel sends no
+probes, and its retransmission timer gives up only after 949.7s (see
+[Limits](limits.md)).
 
 ## Replay and a debugger
 
@@ -1568,9 +1586,9 @@ dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^Te
 `-dst.breakat=N` stops at the start of step N (a `runtime.Breakpoint`).
 The run is deterministic, so breakpoints and prints don't change it.
 
-Before calling it a bug, rule out the harness: a check that promises too
-much, or a workload no client would run. [When a seed
-fails](guides/debugging.md) has the checklist.
+A failure can also be the test's own: a check that promises too much,
+or a workload no client would run. [When a seed
+fails](guides/debugging.md#_5-is-it-the-system-or-the-test) has the checklist.
 
 ## What's missing
 
@@ -1659,8 +1677,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 11.355s (528x), 22288870 steps
-          a fork struck                                       74 seeds ( 24.7%)       89 times
+    300 seeds from 1: 1h40m0s simulated in 18.123s (331x), 22654082 steps
+          a fork struck                                       72 seeds ( 24.0%)       88 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -1668,9 +1686,8 @@ $ go test -run TestStore -v -dst.explore=300
 A fork that **struck** injected a fault right after forking. Still, a
 plain 300-seed sweep reached the same 249, in fewer steps: these bugs
 show up within a few seeds, and sweeps find those faster. Guidance
-pays on bugs rarer than one in 1,000 seeds: 1.8× to 17× faster on
-rosedb's rarest planted bugs, and raft bugs no 1,000-seed sweep reached
-([the measurements](guides/guided-exploration.md#when-it-pays)). Sweep
+pays on bugs rarer than about one in 1,000 seeds
+([when it pays](guides/guided-exploration.md#when-it-pays)). Sweep
 first; explore once the sweep goes quiet. See [Finding rare
 bugs](guides/guided-exploration.md).
 
@@ -1819,7 +1836,7 @@ complete code block compiles.
 | `adopt-dst` | the whole adoption, end to end: sizing, migration, first test, plants, CI; sends each step to its skill |
 | `migrate-package` | one package onto a World: dstmigrate, what it can't do, dstlint and its rules, what neither sees, production unchanged |
 | `write-sim-test` | a test: hosts, a workload like real clients, checks that state guarantees, faults a family at a time, seed counts |
-| `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of ours: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
+| `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of a built-in one: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
 | `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`, service hosts) |
 | `write-plant` | a planted bug that proves a check catches it, and only it; a candidate fix; validating a fix wide |
 | `review-sim-test` | whether a green sweep means anything: coverage, plants, vacuous passes, worker-process traps, budgets |
@@ -1958,14 +1975,9 @@ Yes. Everything that waits or is nondeterministic (goroutines, channels,
 keep their shape.
 
 `dstmigrate` does the substitutions; you give it the World's place in
-each type, and do what it lists. On upstream
-[go-diskqueue](https://github.com/nsqio/go-diskqueue) (726 lines) it
-made 57 changes to the queue and 166 to its tests, leaving the
-constructor's World (one struct literal; we added a `NewWorld`
-constructor by hand) and two `sync/atomic` counters in the tests that
-`dstlint` then flagged. The upstream tests gave the same result before
-and after. The harness, its workload and its checks are yours to write.
-[Migrating your code](guides/migrating.md)
+each type, and fix what it lists: each place it found no World. Your existing tests should pass unchanged on the real
+World afterwards. The test harness, its workload and its checks are
+yours to write. [Migrating your code](guides/migrating.md)
 
 ## How is this different from…
 
@@ -2039,13 +2051,11 @@ against 247ns. The exceptions: a `Timer` allocates once more, and
 
 ## How long does adoption take?
 
-We didn't record hours. What we have is the shape: a self-contained
-package (go-diskqueue) is a `dstmigrate` run and a small harness; a
-library with its own I/O interfaces (raft, rosedb) needs fakes and
-several hosts; one with its own I/O layer (pebble, memberlist) needs
-adapters and determinism work. yamux took one `dstmigrate` command and
-two hand edits. [How hard will it be?](guides/migrating.md#how-hard-will-it-be),
-[case studies](case-studies/index.md)
+It depends on the code's shape more than its size: a self-contained
+package is a `dstmigrate` run and a small test harness; a library with
+its own I/O interfaces needs fakes and several hosts; one with its own
+I/O layer needs adapters and determinism work.
+[How hard will it be?](guides/migrating.md#how-hard-will-it-be)
 
 ## Is the simulated disk and network trustworthy?
 
@@ -2083,26 +2093,25 @@ cycle with no break. [Compatibility](reference/compatibility.md)
 
 # Migrating your code
 
-You need this to test an existing Go service or library in simulation.
-Everything that waits or is nondeterministic moves onto a `*dst.World`;
-your goroutines and channels stay. A tool rewrites your own packages.
-Libraries with their own goroutines or I/O, and the harness, are on you.
+To test an existing Go service or library in simulation, its code must
+do everything that waits or is nondeterministic through a `*dst.World`.
+Your goroutines and channels keep their shape. `dstmigrate` rewrites
+your own packages; you handle the libraries that start goroutines or do
+I/O on their own, and you write the test harness.
 
 ## How hard will it be?
 
 Four levels, by the code's shape:
 
-| Level | Shape | What you write beyond `dstmigrate` | Adoptions |
-|---|---|---|---|
-| **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A harness: one host, a workload | go-diskqueue |
-| **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of them, several hosts, checks for the protocol's guarantees | rosedb, hashicorp/raft |
-| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails | `examples/systems/payments`, `examples/systems/hsm` |
-| **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs | cockroachdb/pebble, hashicorp/memberlist |
+| Level | Shape | What you write beyond `dstmigrate` |
+|---|---|---|
+| **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A test harness: one host, a workload |
+| **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of those interfaces, several hosts, checks for the protocol's guarantees |
+| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
+| **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs |
 
 The hardest dependency sets the level: a small service using a UDP
-library with its own goroutines is L4 for that part. See the
-[case studies](case-studies/index.md), [Substitutions](reference/substitutions.md)
-and [Tools](reference/tools.md).
+library with its own goroutines is L4 for that part.
 
 ## Step 1: give the code a World
 
@@ -2127,8 +2136,8 @@ In tests, `dsttest` gives each simulated process its own World.
 
 ### If you're a library
 
-Signatures like `yamux.Server(conn, cfg)` or `raft.NewRaft(conf, ...)`
-can't change. Add a World field to the options, with `dst.Or` for nil:
+A library's constructors usually can't change signature without
+breaking its callers. Add a World field to its options instead:
 
 ```go
 type Config struct {
@@ -2140,13 +2149,16 @@ type Config struct {
 
 func (c *Config) world() *dst.World { return dst.Or(c.World) }
 ```
-Existing callers keep working unchanged; a simulation sets the field.
-Read the World once, in the constructor: it mustn't change under a
-running instance.
+- **Callers that don't set the field keep working.** `dst.Or(nil)` is
+  the real World outside a simulation.
+- **A simulation sets the field.**
+- **Read it once, in the constructor,** and keep it: the World must not
+  change under a running instance.
 
-`dst.Or(nil)` is the real World in production and the calling process's
-in a simulation. There, a nil World is a field left unset or wiped by a
-struct assignment, so the sweep warns once per place:
+If a test forgets to set the field, `dst.Or(nil)` falls back to the
+World of the simulated goroutine that called it, so the run stays
+simulated. The sweep then warns once per place, since a field left unset
+(or wiped by a struct assignment) is usually a mistake:
 
 ```text
 dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(*Config).world) in 50 of 50 seeds (50 times): a World field left unset? (dst.Or)
@@ -2220,11 +2232,12 @@ Each case becomes a callback; a variable carries a `return` or `break`:
 ```
 Like Go's, `Select` picks at random among the ready cases (in a
 simulation, by the seed), runs `dst.Default(fn)` if none is ready and
-there is one, and otherwise waits. On the real World `Select` costs about 4× a native `select`
-(reflection). On hot paths with two or three cases and no default,
-`dst.Select2` and `dst.Select3` compile to a native one.
+there is one, and otherwise waits. On the real World `Select` costs
+about 4× a native `select` (reflection). On hot paths with two or three
+cases and no default, `dst.Select2` and `dst.Select3` compile to a
+native one.
 
-## Step 3: find what escaped
+## Step 3: find and fix what escaped
 
 dstmigrate marked each package it rewrote as simulated, with a comment
 in one of its files:
@@ -2237,16 +2250,15 @@ package store
 A package whose code imports `dst` is checked with or without it ([what
 dstlint checks](guides/escapes.md#dstlint)). Run the linter:
 
-
 ```text
 $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 …/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 
-Fix what it reports, or excuse a line with `//dst:ok` and a reason.
-
-On a large codebase, adopt one rule at a time. Each report ends with its
-rule's name, and `-only` runs just the rules you name:
+Each report names its World replacement: make it, or excuse the line
+with `//dst:ok` and a reason. On a large codebase, adopt one rule at a
+time. Each report ends with its rule's name, and `-only` runs just the
+rules you name:
 
 ```sh
 dstlint -only escape ./...                # first the escapes
@@ -2255,26 +2267,50 @@ dstlint -only escape,real-clock ./...     # then add a rule, in CI too
 
 Once the list is most of the rules, turn it around: plain `dstlint` with
 `-disable` for the few not yet clean.
-These escape the linter:
 
-- **Map iteration order** is random per process. Sort keys before acting
-  in order (sending to peers, picking "the first"). The determinism check
-  reports diverging seeds and the step.
-- **Libraries that wait on their own.** Use a World-based implementation
-  behind an interface, an adapter (`dsthttp`, `dstgrpc`), or a fake
-  ([Faking the services you call](guides/fakes.md)).
-- **Raw blocking** (a plain channel, a `sync.Mutex` someone waits on, real I/O)
-  stalls the simulator, which reports the stack after ten seconds of
-  wall time.
-- **Package-level primitives.** A global `dst.Mutex` or `Once` is shared
-  by a sweep's parallel seeds, so the World fails the run, naming it.
-  Make them per instance.
-- **Pools holding World objects** can hand a channel or timer to another
-  World. Keep the World in the object; remake the channel when it changes
-  hands.
-- **Finalizers** run when the collector decides. Keep outcomes off them.
-- **Spin loops on atomics** must call `w.Yield()`: the scheduler switches
-  only at World operations.
+### What the linter can't fix for you
+
+| Problem | How it shows | Fix |
+|---|---|---|
+| **Map iteration order** decides something (which peer first, the order of sends) | the determinism check reports the seed and the first differing step; `dstlint`'s `map-order` rule flags World operations in map order | sort the keys first |
+| **A library that waits on its own** (its own goroutines, sleeps or I/O) | a stall warning naming where it blocks, then the watchdog | a World option in the library, a World-backed implementation of its interface, an adapter (`dsthttp`, `dstgrpc`, `integration/x`), or a [fake](guides/fakes.md) |
+| **Raw blocking** in code dstmigrate didn't reach (a plain channel, a `sync.Mutex` someone waits on, real I/O) | a stall warning after 250ms of wall time, the watchdog after 10s | the World's version: `dst.Chan`, `dst.Mutex`, `w.FS()`, `w.Net()` |
+| **Package-level primitives and state** | see below | see below |
+| **A pool holding World objects** (a `*dst.Timer` in a `dst.Pool`) | `dstlint`'s `pooled-world-value`; the run fails using another World's object | where the World is known, `if dst.Simulated(w)` make a fresh one in `w`, otherwise take one from the pool |
+| **Finalizers and cleanups** that decide outcomes | `dstlint`'s `gc-timing` | keep outcomes off them; don't register them for objects made in a simulated World (`dst.Simulated(w)`) |
+| **A spin loop on an atomic** (waiting for another goroutine to set it) | the watchdog fails the run: the scheduler switches only at World operations, so the goroutine it waits for never runs | call `w.Yield()` in the loop ([Substitutions](reference/substitutions.md)) |
+
+[Escapes](guides/escapes.md) has more on each warning and failure.
+
+### Package-level primitives and state
+
+Every simulated host and process runs in one Go process, and a sweep
+runs several seeds at once. A package-level variable is shared by all
+of them, and kept across a process's restart.
+
+- **A package-level lock, WaitGroup, Once or Cond** (`dstlint`'s
+  `global-primitive`) is shared by the seeds running at once. One
+  simulation can't wake another's goroutines, so the World fails the
+  run as misuse, naming the primitive. Move it, with the state it
+  guards, into the instance that owns that state:
+
+  <<< @/snippets/migrating/globals.go#per-instance
+
+- **A package-level `sync.Once` for a one-time setup** that never waits
+  on anything and computes a value no simulation changes (a parsed
+  table, a compiled regexp): use `dst.OnceFunc`, `OnceValue` or
+  `OnceValues`, which work in a simulation even when made outside one.
+
+  <<< @/snippets/migrating/globals.go#once-value
+
+- **A package-level variable written after init** (`dstlint`'s
+  `global-mutable`): a restarted process sees what its dead incarnation
+  left, and every host sees every other's writes. Make it per process:
+  a field of a value built in the process's start function.
+- **A primitive you can't move** (in a dependency you don't control):
+  run the seeds one at a time (`Options.Parallel: 1`). A lock a killed
+  process held still never unlocks; fake the dependency if that
+  matters.
 
 ## Step 4: check production didn't change
 
@@ -2540,14 +2576,15 @@ service host; `fault.AnyService()` does.
 # Bringing your own filesystem or network
 
 You need this to run on, or simulate, a different filesystem or network.
-A host's disk and network are ordinary **devices**, `device/simdisk` and
-`device/simnet`, built only on the public `device` and `sim` packages.
-Yours can replace them in production, simulation or both.
+A host's disk and network are ordinary **devices**: the built-in ones,
+`device/simdisk` and `device/simnet`, use only the public `device` and
+`sim` packages, so yours can replace them in production, simulation or
+both.
 
 | You want | Use |
 |---|---|
 | Production code on your own filesystem or network | `realworld.Options{FS, Net}` |
-| Ours, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
+| The built-in disk, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
 | A different storage model in simulation (object store, network filesystem) | your own `device.Disk` |
 | A different network model | your own `device.Network` |
 | Something else on the host (an HSM, a sensor) | a named device: [Your own devices](guides/custom-devices.md) |
@@ -2565,9 +2602,9 @@ file or socket the library touches: `dst` helpers, `dsthttp`'s
 transport and listeners, `dstgrpc`'s clients. A nil field means plain
 `os` or `net`.
 
-## In simulation: wrap ours
+## In simulation: wrap the built-in disk
 
-To add to our disk's crash model and faults:
+To add to the built-in disk's crash model and faults:
 
 ```go
 		h.Host("db", start, dsttest.RootDisk(func(env sim.Env) device.Disk {
@@ -2575,7 +2612,8 @@ To add to our disk's crash model and faults:
 		}))
 ```
 `DefaultDisk(env)` is the host's usual disk, with this run's draws and
-faults. Your wrapper sees every call; crashes and faults stay ours. Give
+faults. Your wrapper sees every call; crashes and faults stay the
+built-in disk's. Give
 it an `Unwrap`:
 
 ```go
@@ -2595,10 +2633,17 @@ The dst helpers (`LockFile`, `Link`, `Fdatasync`) and faults
 (`disk.full`, `disk.stall`) find the inner disk through it. The contract
 test below catches a missing one.
 
-## In simulation: replace ours
+## In simulation: replace the built-in device
 
-For storage that behaves differently, write a device: a `dst.FS` plus
-three lifecycle calls.
+For storage or a network that behaves differently, write a device.
+
+| A device | Implements | Required lifecycle | Optional |
+|---|---|---|---|
+| a disk | `device.Disk`: a `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults` | `Crash` (power loss), `ProcessGone` (a process died) | `Restart`, `Pause`/`Resume`; `Filler` (`disk.full`), `Staller` (`disk.stall`), `Corrupter` (`disk.corrupt`), `OpenFileLister`, `Mounter` (a root disk holding mounts), `TimelineReporter`, `sim.Describer` (its draws on the failure report), `Releaser`; the rest are in package `device` |
+| a network | `device.Network` (the fabric: `Attach`, `Block`, `Heal`, `StopFaults`), whose `Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash` and `ProcessGone`) | on the `HostNet`, as a disk's | `Restart`, `Pause`/`Resume` on the `HostNet`; `LinkReporter`, `TimelineReporter`, `sim.Describer`, `Releaser` |
+
+Without an optional interface, the device never gets that fault or
+event. A disk's skeleton:
 
 ```go
 // FS is a simulated disk of your own. Beyond dst.FS (embedded here, so
@@ -2616,25 +2661,22 @@ func (f *FS) StopFaults()          {} // the fault phase ended: inject nothing m
 
 var _ device.Disk = (*FS)(nil)
 ```
-It gets a `sim.Env`:
+It gets a `sim.Env`, the same as a named device's ([what each method
+is for](guides/custom-devices.md#_2-write-the-fake)), and keeps the same
+rules:
 
-| From `Env` | For |
-|---|---|
-| `World()` | waiting, on the host's simulated World |
-| `After(d, fn)` | a cheap timer, run inside the simulation's step |
-| `Rand(label)`, `ConfigRand(label)` | seeded per-device streams, so two hosts' disks never correlate. `Rand` follows the run; `ConfigRand` is per-run properties (is this disk slow?) |
-| `Happens(f)`, `Has(f, key)`, `On(f)` | faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
-| `CrashSelf()` | power failing *inside* your call |
-| `Caller()` | the calling process ("db1/sidecar") |
-| `Logf`, `Mark`, `Misuse` | the event log; coverage markers (which also steer guided exploration); a hard failure when a caller does what the real system can't |
+- **Never block outside the simulation.** Wait with `env.World()` (its
+  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
+  lock that can block: one simulated goroutine runs at a time.
+- **Draw only from `Env`.** Other randomness breaks replay.
+- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
+  the test didn't enable the fault, or the fault phase is over.
 
-Optional interfaces let faults and the report reach it: `Filler` (full
-disk), `Staller` (stops answering), `Corrupter` (silent corruption),
-`OpenFileLister`, `Mounter` (a root disk holding mounts), `Describer`
-(its draws on the failure report), `Releaser` (empties it when the run
-ends, below). Without one, it never gets that fault.
+Escape detectors and determinism checks catch breaches of the first two.
 
-### A worked example: an object store as a filesystem
+## Worked examples
+
+### Example: an object store as a filesystem
 
 `examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
 
@@ -2727,7 +2769,7 @@ planted bugs):
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](guides/custom-faults.md)); otherwise none happen.
 
-### A worked example: a network of your own
+### Example: a network of your own
 
 `examples/systems/hubnet` replaces simnet: every host on one switch, connections
 that are byte streams and nothing else. It imports only `dst`, `device`,
@@ -2955,7 +2997,7 @@ var flaps = dsttest.Options{
 	FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second,
 }
 ```
-### Reaching your device from a test
+## Reaching your device from a test
 
 A check often needs the device itself: its counters, its state. Every
 host's World has two devices the test didn't name: `root`, the host's
@@ -2979,19 +3021,6 @@ have a device of its own named `root` or `net`.
 A fault of your own chooses among them with `fault.Devices[T]`: the
 network at each host is `HOST/net`, the root disk `HOST/disk`.
 
-## The rules a device must keep
-
-A device runs inside the simulation:
-
-- **Never block outside the simulation.** Wait with `env.World()` (its
-  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
-  lock that can block: one simulated goroutine runs at a time.
-- **Draw only from `Env`.** Other randomness breaks replay.
-- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
-  the test didn't enable the fault, or the fault phase is over.
-
-Escape detectors and determinism checks catch breaches of the first two.
-
 ## When a run ends
 
 Goroutines still blocked when a run ends stay parked for good: Go can't
@@ -3009,7 +3038,7 @@ simdisk and simnet release through the same interface.
 ## Prove it behaves
 
 A misbehaving filesystem makes every simulation on it lie.
-`device/devicetest` runs the contract our built-ins pass:
+`device/devicetest` runs the contract the built-in devices pass:
 
 ```go
 func TestMyDisk(t *testing.T) {
@@ -3185,8 +3214,8 @@ out.
 
 `h.Feature(name)` is on in half the seeds. Use it to drop an action, a
 pace or a client type; the rest then run more often. Some bugs show only
-without a behaviour that crowds them out: on go-diskqueue, lagging
-consumers hide one bug and expose another.
+without a behaviour that crowds them out: in a queue, consumers that
+lag can hide one bug and expose another.
 
 `Options.Features` pins features: `{"*": true}` pins them all on,
 `{"*": false, "x": true}` all off but x. A failing seed's report lists
@@ -3201,9 +3230,8 @@ feature: a bug needing two gets a quarter of the seeds.
 Each of these passed a real sweep with bugs in:
 
 - **Crashes with nothing slow.** Instant fakes let crashes land only
-  between requests. Pair `host.power-loss` with `points.latency`: one
-  service passed 1,000 crash-only seeds and failed most once calls were
-  slow.
+  between requests. Pair `host.power-loss` with `points.latency`, so
+  crashes also land while a request is in flight.
 - **A workload that skips writers.** A fix to two of three writers
   passes.
 - **Coverage nobody checked.** `h.Sometimes` what must happen (a payment
@@ -3232,10 +3260,13 @@ Next: [Checks that mean something](guides/checks.md).
 # Checks that mean something
 
 A simulation finds bugs only through its checks. A weak check misses
-bugs; a strong one invents them. In one round of the raft adoption, two
-of three new failures were checks promising more than raft does.
+bugs; one that promises more than the system does reports bugs that
+aren't there.
 
-## The four kinds
+## The kinds of check
+
+Four kinds, written with five calls (`Sometimes` and `Expect` work as a
+pair):
 
 ```go
 	h.Always("one leader per term", func() error { return nil })          // after every scheduling step
@@ -3244,9 +3275,19 @@ of three new failures were checks promising more than raft does.
 	h.Sometimes("leader changed")                                         // coverage: counted per seed...
 	h.Expect("leader changed")                                            // ...and required across the sweep
 ```
-**`Always`** sees every instant. It may read server fields without
-locks but must not use the World (no sleeps, channels or `dst.Mutex`).
-Keep it cheap.
+| Call | Runs | Use it for |
+|---|---|---|
+| `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
+| `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
+| `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
+| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+
+**`Always`** runs between steps, while no goroutine of the system runs,
+so it can read the system's fields without its locks. It must not use
+the World: a World operation from it that would wait, yield or start a
+goroutine (a sleep, a channel operation, a held `dst.Mutex`) fails the
+run as misuse, with the stack. Reading the clock and taking a free
+`dst.Mutex` are fine. It runs on every step, so keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
 its disk (`m.PowerOff()`, then `m.World().FS()`).
@@ -3256,6 +3297,45 @@ its disk (`m.PowerOff()`, then `m.World().FS()`).
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.
+
+## Black-box and white-box checks
+
+A check can look at the system from outside, as a client does, or from
+inside, at its state. A good test has both.
+
+| | Black-box | White-box |
+|---|---|---|
+| **Checks** | what clients observe: results, acknowledgements, the history of operations | internal invariants: one leader per term, a log's indexes increasing, a commit index that never goes back |
+| **How** | the workload records each operation and its outcome; `Final` (or `Failf`) checks them, with an oracle such as `check.Linearizable` | `Always` reads every replica's state on every step; `Final` reads it at the end |
+| **Finds** | violations of the system's guarantees, the bugs users see | a broken invariant at the step it breaks, before it reaches a client, or when no client would ever notice |
+| **Costs** | nothing tied to the implementation | it changes when the implementation does |
+
+Use black-box checks for the system's promises: they are what must
+hold. Add white-box checks for the invariants the code relies on: they
+fail closer to the cause, which makes a failing seed faster to debug.
+
+**White-box state.** The test builds the system in its host functions,
+so it can keep a pointer to each instance and read it in `Always`.
+Read only what is consistent at every scheduling point: a goroutine may
+be stopped mid-update, between two World operations, when `Always`
+runs. Something consistent only at the end belongs in `Final`.
+
+**Assertions in the code under test.** A panic in a simulated goroutine
+fails the run with its seed and stack, so the system's own assertions
+(`if term < r.term { panic(...) }`) are checks too, at no extra cost.
+`h.OnPanic` marks the panics that are a process stopping on purpose
+(fail-stop), which then crash the process instead.
+
+**Coverage from inside.** `h.Sometimes` records that a state was
+reached; `h.Expect` fails the sweep if no seed reached it. Call it from
+the workload, or from a hook your code exposes for tests.
+
+### Check what was recorded, not what you assume
+
+Other goroutines may run between a receive and its recording, so with
+two consumers the recorded order isn't the handoff order. Check each
+consumer's order and their union (no duplicates, nothing missing); check
+exact order only with one consumer.
 
 ## Write checks that stay true under faults
 
@@ -3275,21 +3355,12 @@ apply every check.
 
 ## Promise only what the system promises
 
-This is the hard part. In hashicorp/raft, "every leader holds every
-committed entry" failed on a candidate that won while paused and lacked
-entries committed in a *later* term. Leader Completeness covers only
-earlier terms. Elsewhere the harness itself lost a server for good and
-then promoted it; raft was right to stall.
-
-When a check fails, suspect the check and the harness first. Take the
-exact guarantee from the system's docs and the protocol's paper.
-
-## Check only what's observable
-
-Other goroutines may run between a receive and its recording, so with
-two consumers the recorded order isn't the handoff order. Check each
-consumer's order and their union (no duplicates, nothing missing); check
-exact order only with one consumer.
+This is the hard part. Take the exact guarantee from the system's docs
+and the protocol's paper, not from memory. Raft's Leader Completeness,
+for example, says a leader holds every entry committed in *earlier*
+terms; "every leader holds every committed entry" is stronger. It fails
+on a correct implementation when an old term's leader, paused while a
+later term commits entries, doesn't have them.
 
 ## Bounds that allow for the faults
 
@@ -3420,15 +3491,20 @@ Most faults need nothing from you:
 | A service you call fails, times out, is slow | `points`: its fake's fault points | one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
-| Your own code should take a rare legal path | `dst.Buggify` | the other path |
+| Your own code should take a rare legal path | `dst.Buggify` ([Buggify](guides/buggify.md)) | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults` (full list in
 [the fault model](reference/fault-model.md)).
 
-## A plain fake, and a wrapper that adds faults
+## Designing a fake with faults
 
-The fake is a correct in-memory client, usable in any test. A wrapper
-with the same interface adds faults:
+Build it in two layers:
+
+1. **A plain fake:** a correct in-memory client with the real one's
+   interface, usable in any test.
+2. **A wrapper that adds faults,** with the same interface: each method
+   is one `dst.Call`, named `service.operation`, around the fake's
+   method.
 
 ```go
 // Faulty wraps any Store with fault points.
@@ -3445,13 +3521,27 @@ func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string
 	})
 }
 ```
-## The three decisions
+The fake stays simple and correct; every failure comes from the
+wrapper, on the seed's schedule. In production, wrap the real client the
+same way: in the real World `dst.Call` just runs the operation.
+
+If an operation has effects in several steps (a debit, then a credit),
+mark each place it could stop with `dst.Step` ([half-done
+operations](guides/services.md#half-done-operations-dst-step)).
+
+## What a call can do
+
+Each call gets one of these, drawn from the seed:
 
 | Decision | The operation | The caller gets | Models |
 |---|---|---|---|
 | None | happens | the real result | normal |
 | Fail | doesn't happen | `Errors.Before` | refused (503, throttled), connection refused |
 | FailAfter | happens | `Errors.After` instead of the result | a timeout or reset after the service acted: the lost reply |
+| Stopped at a `dst.Step` | partly happens: the steps before the stop | `Errors.Before` (no reply at all if the stop crashed a service host) | a service that failed partway through the request |
+
+A call can stop at a `Step` only if its operation takes steps; a call
+chosen to stop that passes every step ends as FailAfter.
 
 Most bugs live in FailAfter: the write happened and the caller thinks it
 didn't. Blind retries write twice; reporting failure loses an
@@ -3507,28 +3597,15 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
+  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
   ensures the ambiguous case was reached.
 
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
-points latency (`Options.Points` with `Slow`). One service passed 1,000
-crash seeds, then failed most once its calls were slow.
+points latency (`Options.Points` with `Slow`): a service can pass a
+thousand crash seeds with instant calls and fail most once they're slow.
 :::
 
-## Buggify
-
-`dst.Buggify(w, name)`, after FoundationDB's BUGGIFY, takes a legal but
-rare path in your own code: a tiny buffer, an early flush, a spurious
-retry. It's active in about a quarter of seeds, then true on about a
-quarter of calls; in the real World it's always false.
-
-```go
-	batch := 64
-	if dst.Buggify(w, "tiny-batch") {
-		batch = 1
-	}
-```
 ## When a run ends
 
 Goroutines still blocked when a run ends stay parked for good: Go can't
@@ -3545,6 +3622,70 @@ The runner calls each function once, in order, when the run's result is
 complete, after the devices are released. No simulated goroutine runs
 again, so it needs no lock. Leave the fake safe to hold: nothing calls
 it afterwards. A run the watchdog aborted isn't released.
+
+Next: [Rare paths in your own code: Buggify](guides/buggify.md).
+
+---
+
+<!-- page: guides/buggify.md -->
+
+# Rare paths in your own code: Buggify
+
+Faults break things around your code: a crash, a cut link, a failed
+call. Some bugs need your own code to take a path that is legal but
+rare: a write split into many small pieces, a timeout that fires early,
+a retry sent twice. `dst.Buggify` makes those paths common in a
+simulation, after FoundationDB's `BUGGIFY`.
+
+## What it is
+
+`dst.Buggify(w, name)` is a named point in your code that returns true
+now and then in a simulation, and never in production:
+
+```go
+	batch := 64
+	if dst.Buggify(w, "tiny-batch") {
+		batch = 1
+	}
+```
+Here the code flushes one record at a time instead of 64 in some
+seeds. Both paths are correct; the rare one exercises the code that
+reads, merges and recovers partial batches.
+
+## When to use it
+
+Use it where the code *may* do something unusual and the rest of the
+system must cope:
+
+- **Sizes at their edge:** a batch of one, a buffer of a few bytes, a
+  short read or write.
+- **Timing at its edge:** a timeout or lease that expires early, a
+  flush or compaction started sooner.
+- **Choices a peer must tolerate:** a duplicate or spurious retry, an
+  answer from a lagging replica, a cache miss.
+
+Each path you buggify must be one production could legitimately take.
+A path that breaks the system's contract finds bugs that aren't there.
+
+## How it's controlled
+
+| | |
+|---|---|
+| **Enabled by** | `points` in `Options.Faults` (`dsttest.DefaultFaults()` has it), the same switch as fault points |
+| **Per seed** | each point is active in about a quarter of seeds, drawn from its own stream: adding a point leaves the others' draws unchanged |
+| **Per call** | an active point returns true on about a quarter of calls |
+| **When** | only during the fault phase; false in the recovery phase and always false in the real World |
+| **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
+| **Coverage** | each firing counts as `buggify NAME`, so `h.Expect("buggify tiny-batch")` fails a sweep that never took the path |
+
+## Buggify or an injected fault?
+
+| | Injected fault | Buggify |
+|---|---|---|
+| **What changes** | the world around the code: a crash, a lost reply, a disk error | the code's own choice, between two correct behaviours |
+| **Who decides** | the runner, or a fault point (`dst.Call`, `dst.Inject`) at a boundary | your code, at a `Buggify` point |
+| **What it tests** | that the code handles a failure | that the rest of the system handles a legal but rare behaviour |
+| **In production** | happens on its own | never: `Buggify` is false |
 
 Next: [Proving your checks work](guides/proving-checks.md).
 
@@ -3639,7 +3780,8 @@ branch:
 		n.setLast(i)
 	}
 ```
-A raft fix hit this: its condition read state through a lock.
+A condition that reads state through a lock is the common way to get
+this wrong.
 :::
 
 A test that shows the fix sweeps with the bug on, asserts the sweep
@@ -3653,16 +3795,16 @@ assertion between them holds.
 ## Validating a fix: hunt wide
 
 A fix that makes its seed pass has fixed *that* history. Hunt a
-thousand seeds or more, every known fix on. On raft, a correct fix made
-a long-removed server campaign forever in about one seed in a thousand;
-a 300-seed hunt missed it.
+thousand seeds or more, every known fix on: a fix that is right for its
+bug can break something else once in a thousand seeds, which a few
+hundred seeds miss.
 
 ## Run a control
 
 After any harness or library change, sweep with every known bug fixed
 or off. It should find nothing. Classify anything it finds before
-fixing: in the case studies, these were over-strong checks, impossible
-harness situations, and real mechanisms nobody had seen.
+fixing: a check that promises too much, a situation the test set up
+that can't happen, or a real bug nobody had seen.
 
 ## Measuring the sweep itself: dstbench
 
@@ -3682,10 +3824,10 @@ Next: [When a seed fails](guides/debugging.md).
 
 # When a seed fails
 
-A failing seed fails the same way every run, on any machine with the
-same CPU architecture. Read the report, ask `dst explain`, replay with
-the event log, then rule out the harness ([chapter
-6](tutorial/6-a-failing-seed.md) does this on one failure).
+A failing seed fails the same way every time you rerun it
+([when that holds across machines](reference/compatibility.md#determinism-and-replay)).
+Read the report, ask `dst explain`, then replay with the event log
+([chapter 6](tutorial/6-a-failing-seed.md) does this on one failure).
 
 ## 1. Read the report
 
@@ -3752,17 +3894,19 @@ waits on. For the rest, ask each host:
 		t.Log(g) // "raft.(*Raft).runLeader.func3: select", "replicate: dial n0:7000", ...
 	}
 ```
-On raft, a lagging follower's leader had re-dialed it 27,593 times in
-one run, sending the same snapshot forever.
+A goroutine waiting on the same thing in every sample (a dial, a lock,
+a reply) is where the liveness bug is.
 
-## 5. The system, or the harness?
+## 5. Is it the system or the test?
+
+A failure is a bug in the system under test or in the test. Before
+fixing the system, check the test:
 
 - **Does the check promise more than the system?** ([Promise only what
   the system promises](guides/checks.md#promise-only-what-the-system-promises).)
-- **Did the harness cause it?** A workload doing what no real client
-  would, or an operator racing the fault injector.
-- **Is the fault outside the contract?** Silent disk corruption is fair
-  only to a system that checksums its data.
+- **Does the workload do what no real client would?**
+- **Is the fault outside the system's contract?** Silent disk corruption
+  is fair only to a system that checksums its data.
 
 Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
@@ -3795,8 +3939,8 @@ Line 24 is the `w.GoNamed` in the map loop. Causes, most common first:
 3. **A goroutine the World didn't start**, where `dst.Current()` is the
    real World.
 4. **State shared between seeds**, such as a `sync.Pool`.
-5. **Memory reuse**: reading a released buffer. On pebble, two runs with
-   the same schedule and draws read different data.
+5. **Memory reuse**: reading a released buffer, whose contents depend
+   on what the process did before, not on the seed.
 6. **Something made per process**: keys generated at init, or crypto
    drawing a key-dependent number of random bytes.
 
@@ -3836,30 +3980,18 @@ works](internals/explorer.md)).
 
 | A bug a plain sweep finds... | Guided exploration |
 |---|---|
-| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a fresh-seed bug arrives later. On memberlist's five common planted bugs: 1,197 runs to first finds, against plain's 906. |
-| once in 1,000 seeds or less | **wins.** 1.8× to 17× faster on rosedb's rarest planted bugs, and found raft bugs no 1,000-seed sweep reached. |
-| never | **sometimes finds it.** Raft's bugs 6.21 and 6.22, and memberlist's revival of a node already detected as lost, were found only by guided runs. |
+| about once in 10 to 200 seeds | **ties or loses.** Half its runs are forks, so a bug any fresh seed can hit arrives later. |
+| once in 1,000 seeds or less | **wins**, often several times faster. |
+| never, in the sweeps you can afford | **sometimes finds it**, by forking again from a rare state a fork reached. |
 
 Run the sweep first; once it goes quiet, explore with the same setup.
-
-### What it can't reach
-
-Guidance makes rare states common, not rare *steps*:
-
-- **A state the workload caps.** A pebble bug needs 8,192 records
-  waiting in one log file, but the workload's largest memtable fills
-  first. Change the workload.
-- **A trigger one event wide.** The same bug needs *exactly* 8,192
-  entries and a sync before the next write. Progress can climb to the
-  edge, but nothing steers the last step.
-- **A marker drowned out.** A pebble near-miss marker was reached in 38
-  runs and never forked from: about 100 markers and thousands of
-  interleaving pairs shared its class. Make markers few and meaningful.
+The measurements behind this table are in the [case
+studies](case-studies/index.md#measurements).
 
 ## What it steers by
 
-A fork starts from a **feature** few runs reach. The best features come
-from you.
+A fork starts from a **feature**, something few runs reached. The best
+features come from you.
 
 **Markers** (`h.Sometimes`). The runner marks each injected fault
 ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
@@ -3869,32 +4001,53 @@ few percent of runs; one firing every run steers nothing.
 
 **Your system's log messages, as markers.** Wrap the logger so each
 template at Info and above becomes a `Sometimes`, with numbers and names
-made generic. "failed to restore snapshot" anchored two of raft's finds.
+made generic. An error path such as "failed to restore snapshot" is a
+good place to fork from.
 
 **Abstract states** (`h.State(func() uint64)`): a hash of a coarse view,
-such as roles, configurations and counts capped at a few. Too coarse
-saturates: rosedb's first state had 100 values, every run reached them
-all, and it steered nothing. A few hundred found its rarest bugs.
+such as roles, configurations and counts capped at a few. Aim for a few
+hundred distinct states: if every run reaches every state, none is rare
+and the states steer nothing.
 
 **Progress quantities** (`h.Progress(name, func() int64)`): a high-water
 mark of dangerous ground, such as the largest commit lag or segments
-written since the last merge. A fork starts at a new high. These
-anchored most finds on raft and rosedb.
+written since the last merge. A fork starts at each new high, so a
+lineage of forks can climb it.
 
 ::: tip A quantity has to be able to climb
-memberlist capped "concurrent sync handlers" at 128, so every run hit
-the cap and guidance did no better than plain. "Most refusals at one
-node" keeps climbing, and gave 33% more refusals per run than plain.
+A quantity with a cap every run reaches ("concurrent handlers", capped
+at 128) is a marker that always fires. Pick one with no ceiling in
+practice ("most refusals at one node").
 :::
 
-## Strikes
+## Strikes: a fault right after the fork
 
-Half of all forks **strike**: right after forking, the runner injects
-one fault of a class the seed has on (a crash, a partition, a pause, a
-lost server). Each hard bug measured was doomed by a well-timed fault,
-such as a crash that lost compaction's truncates. Most guided finds on
-raft and rosedb were strike forks; raft's 6.21 and memberlist's
-guided-only find were not.
+A **strike** is a fork that injects one fault right after it starts:
+within 10ms of simulated time, it fires one of the scheduled faults the
+seed already has on (a crash, a partition, a pause). Half of all forks
+strike (`Strike`, 0.5); a fork taken after the fault phase doesn't.
+
+Many hard bugs need a fault at one exact moment, such as a crash just
+after a compaction wrote its truncates. A plain run lands a fault there
+by luck. A strike puts one there on purpose, right at the rare state
+the fork resumed from. The other half of forks inject nothing, for bugs
+that need a rare state and no fault.
+
+In a report, `a fork struck` counts the runs that struck.
+
+## What it can't reach
+
+Guidance makes rare states common, not rare *steps*:
+
+- **A state the workload caps.** If a bug needs 8,192 records waiting
+  in one log file and the workload's buffer flushes at 4,096, no fork
+  gets there. Change the workload.
+- **A trigger one event wide.** A bug that needs *exactly* 8,192
+  entries and a sync before the next write: progress can climb to the
+  edge, but nothing steers the last step.
+- **A marker drowned out.** Forks are shared out among features, so one
+  marker among hundreds is rarely forked from. Make markers few and
+  meaningful.
 
 ## Measuring whether it worked
 
@@ -3904,14 +4057,13 @@ guided-only find were not.
 - **Replay every find without its bug.** It must pass with the plant
   off; otherwise it's a different failure.
 - **Run a guided control** (every bug fixed or off) after any harness
-  change. It finds harness mistakes sweeps miss: memberlist's found two
-  checks promising more than the system, and one real mechanism.
+  change. Forks reach states sweeps don't, so a control finds checks
+  that promise more than the system does.
 
 ## The knobs
 
-Each default was kept after measuring alternatives on several systems:
-
-They are `Options.Explore`, an `ExploreOptions`. `Runs` and `By` are
+They are `Options.Explore`, an `ExploreOptions`. Each default was kept
+after measuring alternatives on several systems. `Runs` and `By` are
 stable; the rest is the strategy's tuning, experimental: it may change
 in any release.
 
@@ -3920,7 +4072,7 @@ in any release.
 | `Runs` | `Seeds` | how many guided runs |
 | `By` | all | which features steer: `markers`, `order`, `pairs`, `states`, `progress` |
 | `Fresh` | 0.5 | share of runs that are fresh seeds |
-| `Strike` | 0.5 | share of forks that inject a fault |
+| `Strike` | 0.5 | share of forks that strike; negative for none |
 | `RootBudget` | 8 | barren forks of one root seed before it's dropped |
 | `Budget` | max(8, Runs/10) | forks from one feature |
 | `Batch` | 32 | runs per generation |
@@ -4029,10 +4181,11 @@ disk and network (an HSM, a second disk, a GPU, a sensor). That's a
 **named device**: the simulation gets a fake, production the real
 client, and the program finds it by name.
 
-The example is `examples/systems/hsm`, a signing service with an HSM fake of
-about 40 lines (`fake_test.go`).
+Three steps: declare it, write its fake, and make the fake hear what
+happens to its host. The example is `examples/systems/hsm`, a signing
+service with an HSM fake of about 40 lines (`fake_test.go`).
 
-## Declaring one
+## 1. Declare it
 
 In the test, use `dsttest.Device`:
 
@@ -4067,21 +4220,28 @@ A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))`.
 `fault.Devices`. To wrap the usual disk (with this run's faults), use
 `dsttest.DefaultDisk(env)`.
 
-## The fake: `sim.Env`
+## 2. Write the fake
 
-The fake's constructor gets a `sim.Env`:
+The fake's constructor gets a `sim.Env`, its line up to the simulation
+([how faults reach a component](guides/custom-faults.md#up-and-down-the-simulation-and-a-component)):
 
 | Method | For |
 |---|---|
-| `World()` | its own goroutines and timers, if any |
+| `World()` | waiting, sleeping and its own goroutines and timers, on its host's clock |
+| `Name()` | its name ("db1/hsm-a"), which namespaces its streams, markers and faults |
 | `Caller()` | the calling process ("db1", "db1/sidecar"): who owns a session or lock |
 | `After(d, fn)` | a callback after d of World time, within the step (no goroutine: only change state, wake waiters) |
-| `Now()` | true time since the run's start, for reports only; wait with `World()` |
-| `Rand(label)`, `ConfigRand(label)` | seeded randomness |
-| `Happens`, `Has`, `On` | the faults the run turned on |
+| `Elapsed()` | true time since the run's start, for reports only; wait with `World()` |
+| `Rand(label)`, `ConfigRand(label)` | seeded randomness: `Rand` follows the run (a fork reseeds it), `ConfigRand` is for properties fixed per run (is this device slow?) |
+| `Happens`, `Has`, `On` | the faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
 | `CrashSelf()` | lose the host's power mid-call (mid-write) |
-| `Mark`, `Logf`, `Verbose` | coverage markers, the event log |
+| `Mark`, `Logf`, `Verbose` | coverage markers (which also steer guided exploration), the event log |
 | `Misuse(msg)` | fail the run on what the real device can't do (a dead process's session used) |
+
+Keep three rules, or runs stop replaying: wait only through `World()`
+or `After` (no `go` statement, no lock that can block); draw randomness
+only from `Rand` and `ConfigRand`; inject faults only through
+`Happens`, `Has` and `On`.
 
 The HSM fake keys sessions by `env.Caller()`:
 
@@ -4097,7 +4257,7 @@ func (f *Fake) Open() (int, error) {
 	return f.next, nil
 }
 ```
-## The lifecycle
+## 3. Make it hear its host: the lifecycle
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
@@ -4136,9 +4296,11 @@ func (f *Fake) Crash() { clear(f.sessions) }
 So the planted bug, reusing a session ID across restarts, fails: after a
 kill, the ID belongs to no one.
 
-When the run ends, the runner calls `Release()` on a device that has
-one (`device.Releaser`). It empties the device for good, so goroutines
-left parked holding it keep a shell
+## When a run ends
+
+The runner calls `Release()` on a device that has one
+(`device.Releaser`). It empties the device for good, so goroutines left
+parked holding it keep only a shell
 ([When a run ends](guides/devices.md#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
@@ -4177,8 +4339,72 @@ Faults target a device by name or type: see
 # Your own faults
 
 The built-in faults (package `faults`) cover hosts, processes, links,
-disks, clocks and services. Declare your own the same way. `examples/systems/hsm`'s `hsm.fail` makes an HSM busy for a while, in
-12 lines (`fault_test.go`):
+disks, clocks and services. A test declares its own with the same API,
+for a component of its own: an HSM that goes busy, a queue that drops a
+message. First, how faults work; then how to write one.
+
+## How faults work
+
+### What a fault is
+
+A **fault** is a named thing that can go wrong, declared with package
+`fault`. Who decides it happens depends on its kind:
+
+| Kind | Declared with | Who decides it happens | How it reaches the component | Built-in examples |
+|---|---|---|---|---|
+| **Scheduled** | `fault.Scheduled` | the runner, at times drawn per seed, on a target it picks | the runner calls the fault's action on the target | `host.power-loss`, `link.cut`, `disk.full` |
+| **Per call** | `fault.PerCall` | the component, inside one of its own calls, at a rate drawn per seed | the component asks `env.Happens(f)` | `disk.errors.fsync`, `link.reset` |
+| **Property** | `fault.Property` | the seed, once per target, for the whole run | the component asks `env.Has(f, key)` | `link.slow`, `disk.slow` |
+
+The test decides which faults may happen (`Options.Faults`); each seed
+decides whether each one is on and how often (the swarm). Every fault
+gets the same treatment, built-in or yours: it fires only in the fault
+phase, each firing is a marker (`fault: NAME`) in the coverage table,
+and the failure report and timeline name it.
+
+### Up and down: the simulation and a component
+
+A component (a disk, the network, a named device like an HSM fake) and
+the simulation talk both ways, through package `sim`:
+
+```text
+              ┌────────────────────────────────────────────┐
+              │ the simulation: runner, fault injector,    │
+              │ scheduler                                  │
+              └───────┬───────────────────────────▲────────┘
+  down: the simulation│calls the component        │up: the component asks
+                      │                           │the simulation (sim.Env)
+  lifecycle events:   │ Crash, Restart,           │ Happens(f), Has(f, key), On(f)
+  sim.Crasher, ...    │ ProcessGone, Pause/Resume │ Rand, ConfigRand, After
+  scheduled faults:   │ act(target, injection)    │ CrashSelf, Mark, Logf
+              ┌───────▼───────────────────────────┴────────┐
+              │ a component: your device, its fake, a disk │
+              └────────────────────────────────────────────┘
+```
+
+- **Down.** The simulation calls the component when something happens
+  to its host, through optional interfaces it may implement:
+  `sim.Crasher` (power loss), `sim.Restarter` (power on),
+  `sim.ProcessWatcher` (a process died) and `sim.Pauser` (the host froze
+  or thawed). A scheduled fault also comes down: the runner calls your
+  fault's action with the component as its target.
+- **Up.** The component gets a `sim.Env` when it is made
+  (`dsttest.Device(name, func(env sim.Env) T)`). Through it the component
+  asks whether a per-call fault happens now (`Happens`), whether a
+  property holds for it (`Has`), or whether a fault is on at all this run
+  (`On`, to skip work). It also draws from the seed (`Rand`,
+  `ConfigRand`), cuts its host's power from inside a call (`CrashSelf`),
+  and reports (`Mark`, `Logf`).
+
+A callback that comes down runs within the simulation's step, so it
+must not block: it changes the component's state and may wake its
+waiters. [Your own devices](guides/custom-devices.md#_3-make-it-hear-its-host-the-lifecycle)
+lists the lifecycle in order.
+
+## A scheduled fault
+
+`examples/systems/hsm`'s `hsm.fail` makes an HSM busy for a while, in 12
+lines (`fault_test.go`):
 
 ```go
 // Fail is a test's own fault: an HSM busy for a while (failing over, a
@@ -4196,29 +4422,19 @@ Add it to the Mix:
 ```go
 		Faults: fault.Enable("process.terminate", "host.power-loss", "link.cut").With(Fail),
 ```
-Like a built-in, it's off in some seeds, its settings are drawn per seed
-(swarm testing), and the report's timeline and coverage name it.
+Its parts:
 
-## The parts
+| Part | Here | Choices |
+|---|---|---|
+| **Schedule** | `fault.Every(500ms, 2s)`: how often on average, drawn per seed | `fault.AtBoot()` fires as a host restarts |
+| **Target** | `fault.Devices[*Fake]("")`: any device of that type (or one by name) | `fault.DevicesAtRest[T](name)` (also on down hosts, for faults such as corruption), `fault.AnyHost()`, `fault.AnyProcess()`, `fault.AnyService()`, links; `.Where(pred)` narrows any of them; `d.Host().Spared()` is true for a `NeverCrash` host |
+| **Action** | sets `busy`, returns how to undo it | `inj.For(undo)` undoes after a duration from `fault.Lasting(lo, hi)`; `fault.Undo{}` for an instant fault such as corruption |
+| **Strength** | none | `fault.Size(lo, hi)` gives each injection a size (`inj.Size()`): a grace period, a clock step, a delay |
 
-- **Schedule.** `fault.Every(lo, hi)` draws per seed how often, on
-  average, it strikes in the fault phase; `fault.AtBoot()` strikes as a
-  host restarts.
-- **Target.** `fault.Devices[T](name)` (by name, or `""` for any),
-  `fault.DevicesAtRest[T](name)` (also on down hosts, for faults such as
-  corruption), `fault.AnyHost()`, `fault.AnyProcess()`,
-  `fault.AnyService()`, and links. `.Where(pred)` narrows any of them;
-  `d.Host().Spared()` is true for a `NeverCrash` host.
-- **Action.** Returns how to undo it: `inj.For(undo)` after a duration
-  from `fault.Lasting(lo, hi)`, or `fault.Undo{}` for an instant fault
-  such as corruption.
-- **Strength.** `fault.Size(lo, hi)` gives each injection a size
-  (`inj.Size()`): a grace period, a clock step, a delay.
+Reach your component through `fault.As[T](d.Value())`, not a type
+assertion: the device may be wrapped.
 
-Reach your fake through `fault.As[T](d.Value())`, not a type assertion:
-the device may be wrapped.
-
-## Overlapping injections
+### Overlapping injections
 
 One injection's undo must not end the effect of a second that hit the
 same target meanwhile. The built-ins make the second a no-op with no
@@ -4235,19 +4451,19 @@ the effect:
 		return inj.For(func() { f.busy = false })
 	},
 ```
-## Faults inside a call
+## A fault inside a call, or a property
 
 Errors, lost packets and torn writes strike within a call. Declare them
-with `fault.PerCall(name, fault.Chance(lo, hi))`; in the device's code,
-`env.Happens(f)` is true at the drawn rate, during the fault phase, in
-seeds where the fault is on. Properties of the world (is this link
-slow?) are `fault.Property`, asked with `env.Has(f, key)`.
+with `fault.PerCall(name, fault.Chance(lo, hi))`, and in the component's
+code ask `env.Happens(f)`: true at the drawn rate, during the fault
+phase, in seeds where the fault is on. A property of the world (is this
+link slow?) is `fault.Property`, asked with `env.Has(f, key)`.
 
 ## Proving it does something
 
 A fault that never reaches the code proves nothing. Plant the bug it
 should expose and check a sweep catches it, as the HSM example does,
-and that coverage shows it firing (`hsm.fail` in N seeds).
+and that coverage shows it firing (`fault: hsm.fail` in N seeds).
 
 ---
 
@@ -4275,7 +4491,7 @@ reports.
    │  FS: os, or yours    │          │  hosts and processes             │
    │  Net: net, or yours  │          │                                  │
    └──────────────────────┘          │  devices (package device):       │
-        production                   │   simdisk  ─┐ ours, built only   │
+        production                   │   simdisk  ─┐ built in, only     │
                                      │   simnet   ─┘ on the public API; │
                                      │   or yours  : wrap or replace    │
                                      └───────────────┬──────────────────┘
@@ -4406,7 +4622,12 @@ dst primitive has, with no allocation. In a simulation:
 - Code that uses no dst atomics schedules exactly as it did before they
   existed ([atomic-unchanged-elsewhere]).
 
-For loops without an atomic, two calls:
+For loops without an atomic, two calls. Both are `runtime.Gosched` in
+the real World; they differ in a simulation because time is virtual. A
+goroutine that only offers a turn stays runnable, and the clock never
+advances while one can run: a spin waiting for a sleeping goroutine
+needs `Yield`, which waits for progress; a loop doing its own work needs
+`Gosched`, which doesn't.
 
 | Loop | Call | In a simulation |
 |---|---|---|
@@ -4436,8 +4657,9 @@ demoted, so a polling loop can't starve what it waits for.
 ## Virtual time
 
 The clock moves only when **no goroutine can run**, straight to the next
-timer, so sleeping is free. On one core, raft's busiest test runs about
-43× faster than real time and the quickstart's store over 2,000×
+timer, so sleeping is free. How much faster than real time a test runs
+depends on how much it waits: the quickstart's store runs over 2,000×
+faster on one core, a busy five-node consensus test tens of times
 ([Performance](reference/performance.md)).
 
 Each host's clock adds an offset and a rate drift to true time, drawn per
@@ -4617,8 +4839,8 @@ with disk faults, that state is reachable.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose
-it. That pair found pebble bugs where the next process trusted data the
-dead one never synced.
+it. That pair catches a process that trusts data a killed predecessor
+never synced: the data reads back fine until the power goes.
 
 ## How disks fail while running
 
@@ -4723,8 +4945,20 @@ Connections behave like TCP:
   connection change nothing, so none is simulated and an idle
   connection holds no timer (a pending timer would hide a deadlock).
   With data unacknowledged the kernel sends no probes and leaves the
-  connection to its retransmission timer, which isn't modelled
-  ([keep-alive]). A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
+  connection to its retransmission timer ([keep-alive]). The
+  simulation keeps, for each direction, when the oldest unacknowledged
+  segment was first sent: a segment lost to a powered-off host, one
+  that arrived but whose ACK a cut stopped, or one held by a partition
+  or a freeze. When such a segment may stay unacknowledged (at the send,
+  the peer's power loss or freeze, a block, the sender's own resume) a
+  timer starts at the next retransmission on Linux's schedule (200ms,
+  then 200ms doubling to 120s, each rounded up as the kernel's timer
+  wheel at 1000Hz rounds it: a 120s timer fires after 122.88s). At each one, a peer that would answer
+  acknowledges (or, rebooted, resets) and the timer stops; else the
+  next is armed, and 949.7s after the first send the end fails with
+  `ETIMEDOUT`, sending nothing ([retransmission-timeout]). Again a
+  healthy connection holds no timer.
+  A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
   connects or is refused once the host is back, or fails with
   `ETIMEDOUT` after 127s.
 - A **killed** process's host stays up and its kernel closes the
@@ -4854,7 +5088,7 @@ caught within 50 schedules.
 file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
-the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+the OS's own, not the kit's ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
 writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
 `fs/rename`'s directory cases (onto an empty directory, onto itself, a
@@ -5034,7 +5268,7 @@ They hold the models to `os` and `net` on Linux and macOS as Go shows
 them, and to the fault rules in [the fault model](reference/fault-model.md).
 They don't model a particular file system's or kernel's timing, ext4's
 or your SSD's quirks, or real TCP's congestion control: test those on
-real infrastructure ([Why simulate?](start/why.md#when-not-to-use-it)).
+real infrastructure ([Why simulate?](start/why.md#where-dst-is-less-valuable)).
 
 ---
 
@@ -5202,11 +5436,23 @@ paths, so each replays on its own.
 A path replays exactly given **the same code**, yours and the library's.
 Change either and it explores a different history.
 
-Today it also needs **the same CPU architecture**. On arm64 the Go
-compiler may fuse a floating-point `x*y + z` into one instruction that
-rounds once, where amd64 rounds twice; the spec allows both. A few random
-draws use such arithmetic, so a seed can run slightly differently on a
-Mac and on Linux CI.
+**Across CPU architectures** (amd64 and arm64) a path usually replays,
+but it isn't promised:
+
+- **The kit's side is checked.** The determinism golden, 32 seeds of a
+  program that uses every facility of the World under every built-in
+  fault, must give the same histories on linux/amd64 and darwin/arm64,
+  and CI runs it on both. Where a draw multiplies and adds floats, the
+  kit writes the product as `float64(a*b)`, which the spec says rounds,
+  so arm64 can't fuse it into a multiply-add.
+- **Two things can still differ.** Some of the kit's draws use
+  `math.Pow`, `Exp` or `Log`, whose last bit can differ between
+  architectures; that rarely changes a run, but it can. And your own
+  code's floating-point arithmetic: on arm64 the compiler may fuse
+  `x*y + z` into one instruction that rounds once, where amd64 rounds
+  twice (the spec allows both). A decision taken on such a value (a
+  jittered backoff, a load threshold) can then go the other way. Write
+  `float64(x*y) + z` where it matters.
 
 So a seed is entropy, not a test case.
 
@@ -5344,10 +5590,10 @@ end another goroutine, so a halted goroutine stays parked, with its stack
 and everything it references, until its process exits.
 
 Unwinding instead (running the defers, as `runtime.Goexit` would) is
-wrong, not just unfaithful. On pebble, a killed goroutine's
-`defer pool.Put(buf)` put half-written buffers back into a process-wide
-pool, and later seeds in the same process picked them up: panics and
-nondeterminism in seeds that had done nothing wrong.
+wrong, not just unfaithful. A killed goroutine's `defer pool.Put(buf)`
+would put a half-written buffer back into a process-wide pool, and a
+later seed in the same process would pick it up: panics and
+nondeterminism in seeds that did nothing wrong.
 
 So a process that runs many seeds accumulates their halted goroutines.
 What they reference can still be emptied. Once a run's result is
@@ -5371,20 +5617,21 @@ connection. Retained heap per finished seed, in one process, from 40 to
 | Tutorial chapter 5 (replicated store) | 680 KB | 160 KB |
 | Tutorial chapter 7 | 700 KB | 165 KB |
 | Quickstart (disk) | 322 KB | 195 KB |
-| rosedb, `TestDSTCrashesFixed` (disk-heavy) | 28.6 MB | 1.8 MB |
-| hashicorp/raft, `TestDSTPhase3Sweep` (network-heavy) | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
+| A disk-heavy key-value store | 28.6 MB | 1.8 MB |
+| A network-heavy consensus library | 11.7 MB | 11.5 MB; 8.4 MB with an `OnRelease` hook |
 
 The release pays off where the kit holds the bulk, and does little where
-the program's parked goroutines pin their own buffers. In rosedb, 93% was
-the simulated disk's contents; what remains is rosedb's own WAL segment
-buffers, held by parked goroutines, and its test's model. In the
-tutorial it is mostly the test's own data and the `bufio` buffers on its
-connections. In raft it is raft's own: a 256 KB
-`bufio.Reader` per accepted connection, in the frame of a goroutine
-parked at the seed's end, and a 256 KB `bufio.Writer` per pooled
-connection; the kit's share was about 2%. Nothing can reach a buffer
-only a parked frame holds. The pool can be reached: a 10-line hook that
-empties the transport's pool took 3.3 MB a seed off:
+the program's parked goroutines pin their own buffers. In the key-value
+store, 93% was the simulated disk's contents; what remains is the
+store's own log buffers, held by parked goroutines, and its test's
+model. In the tutorial it is mostly the test's own data and the `bufio`
+buffers on its connections. In the consensus library it is the
+library's own: a 256 KB `bufio.Reader` per accepted connection, in the
+frame of a goroutine parked at the seed's end, and a 256 KB
+`bufio.Writer` per pooled connection; the kit's share was about 2%.
+Nothing can reach a buffer only a parked frame holds. The pool can be
+reached: a 10-line hook that empties the transport's pool took 3.3 MB a
+seed off:
 
 ```go
 	// Drop the pool's connections, and their buffers, when the run ends;
@@ -5463,10 +5710,10 @@ collector's stack scans and the stall watcher's goroutine profiles.
 
 As a rule of thumb, a worker runs about heap budget ÷ (retained per
 seed) seeds, or 4,000 ÷ (goroutines left parked per seed), whichever is
-fewer. raft retains 11.7 MB and leaves 98 goroutines parked per seed:
-`parked` binds at about 40 seeds (470 MB), and a 512 MiB heap share (16
-GB, 8 workers) at about 44. So a raft-like test replaces each worker
-about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
+fewer. The consensus library above retains 11.7 MB and leaves 98
+goroutines parked per seed: `parked` binds at about 40 seeds (470 MB),
+and a 512 MiB heap share (16 GB, 8 workers) at about 44. So a test like
+it replaces each worker about every 40 seeds, at about 9 ms each. Tutorial chapter 5 retains
 160 KB per seed and leaves about 24 parked: `parked` binds at about 170
 seeds, near 30 MB.
 
@@ -5544,12 +5791,12 @@ tools/measure-workers.sh 2000 workers
 tools/measure-workers.sh 2000 inprocess
 ```
 
-## What we chose not to do
+## What the kit doesn't do, and why
 
 - **Kill goroutines.** Go can't. Halting at the next World operation is
   as close as it gets; the process is the unit that can be freed.
 - **Unwind killed goroutines.** Their defers would run code a real crash
-  never runs, and leak state into later seeds (the pebble pools above).
+  never runs, and leak state into later seeds (the pools above).
 - **Free what only a parked frame holds.** A halted goroutine's stack
   is live to the garbage collector, and so is everything its locals
   point at. Only unwinding the goroutine would drop them, and unwinding
@@ -5634,13 +5881,16 @@ same runs on any machine and parallelism.
 
 ## Strikes
 
-Half the forks (`Explore.Strike`, 0.5) **strike**: they inject one fault,
-of a class the seed has on, within 10ms of the fork point. The nemesis
-wakes when the fork applies, so the parent's prefix stays exact.
+A **strike** is a fork that injects one fault right after the fork
+point. Half the forks strike (`Explore.Strike`, 0.5): within 10ms of
+simulated time after the fork, the fault injector fires one scheduled
+fault of a class the seed has on. The injector is woken only when the
+fork applies, so the fork's prefix stays exactly its parent's run
+([fork-strike-prefix]). A fork after the fault phase doesn't strike.
 
-In the hard bugs studied, a run was usually doomed by a fault at one
-moment, such as a crash just after compaction wrote its truncates. The
-root's schedule lands there by luck; a strike, on purpose.
+Hard bugs are often doomed by a fault at one moment, such as a crash
+just after compaction wrote its truncates. The root's schedule lands
+there by luck; a strike, on purpose.
 
 ## Budgets: not digging forever
 
@@ -5656,22 +5906,20 @@ Budgets stop forks sinking into one promising root:
 
 A fork costs a full run: the prefix is re-executed, not restored. With
 half the runs forks, bugs fresh seeds find often arrive about twice as
-late, so on common bugs it ties or loses.
-
-It buys reach. On raft it found two bugs no sweep did; on rosedb, the
-rarest planted bugs 1.8× to 17× sooner. On memberlist it found a lost
-node's revival that two 1,000-seed sweeps never reached, by forking twice
-from a rare cluster state.
+late, so on common bugs it ties or loses. It buys reach: bugs that need
+a rare state, and then a fault or an interleaving in it.
 
 ## Choosing the defaults
 
-Each default beat measured alternatives:
+Each default beat the alternatives measured on several real systems and
+five small ones:
 
-- **Fresh share 0.75** (raft, rosedb) helped bugs fresh seeds find and
-  cost the ones only forks found.
-- **Strike share 0.9** lost on both raft and rosedb, starving forks that
-  need *no* fault.
-- **Root budgets of 12 and 16** lost to 8 across five toy systems.
+- **Fresh share 0.75** helped bugs fresh seeds find and cost the ones
+  only forks found.
+- **Strike share 0.9** starved forks that need *no* fault.
+- **Root budgets of 12 and 16** lost to 8.
+
+The measurements are in the [case studies](case-studies/index.md#measurements).
 
 ---
 
@@ -5707,7 +5955,7 @@ run still fails with the same normalized failure signature:
 
 ### Dropping an event without moving the rest
 
-The nemesis numbers every turn of every fault class in firing order. A
+The fault injector numbers every turn of every fault class in firing order. A
 dropped event **keeps its turn and makes the same random draws**; only
 its effect is skipped. Every other event keeps its time and number, and
 the run is identical up to the first drop. A golden test pins that a
@@ -5716,18 +5964,14 @@ path dropping nothing runs exactly as before.
 Switching a class *off* shifts everything after, since an enabled class
 takes scheduling steps even with nothing to hit. Hence step 2.
 
-## What it gives on real systems
+## What it gives
 
-| Run | Fault events | Steps |
-|---|---|---|
-| a toy needing one crash | 10 → 1 | 12,198 → 6,771 |
-| raft bug 6.23 | 3 → 2 | unchanged |
-| memberlist seed 292 | 249 → 113 | went *up* |
-| rosedb finds | all needed | unchanged |
-
-It reliably shows **which few faults a failure needs**. It rarely
-**shortens the run**: phases and final checks fix a run's length, and
-once a fault is gone the system responds differently.
+On a toy that needs one crash, it cuts 10 fault events to 1 and the run
+from 12,198 steps to 6,771. On real systems it reliably shows **which
+few faults a failure needs**, and rarely **shortens the run**: phases
+and final checks fix a run's length, and once a fault is gone the system
+responds differently. The measurements are in the [case
+studies](case-studies/index.md#measurements).
 
 ## What's missing
 
@@ -5764,7 +6008,7 @@ documents every identifier, with runnable examples.
 | [`sim`](#device-and-sim-components) | what the simulation gives a component (a disk, a network, a named device), and the lifecycle calls it gets |
 | [`dsttest/check`](#check-oracles) | oracles: linearizability, crash-recovery prefixes, self-identifying values |
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
-| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
+| [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
@@ -5872,7 +6116,7 @@ callers pass none.
 
 **Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
 Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
-`DefaultNetwork` (ours, with the run's draws) are for wrapping.
+`DefaultNetwork` (the built-in devices, with the run's draws) are for wrapping.
 
 **Configuration:** [`Options`](reference/flags.md) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
@@ -5909,7 +6153,7 @@ seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
 ...) let faults and the report reach a device. `simdisk` and `simnet` are
-ours; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
+the built-in devices; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
 implementation.
 
 ## `check`: oracles
@@ -5998,8 +6242,14 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
 | `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
-| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call |
+| `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
 <!-- end generated -->
+
+**Why `Yield` and `Gosched` both exist.** In the real World both are
+`runtime.Gosched`. In a simulation time advances only when nothing can
+run: a spin waiting for a sleeping goroutine must wait for progress
+(`Yield`), while a loop doing its own work must not (`Gosched`). See
+[the scheduler](internals/scheduler.md#atomics-and-spin-waits).
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
@@ -6013,7 +6263,7 @@ both read (`dstlint/internal/subst`).
 Map iteration order, libraries that wait on their own, raw blocking,
 package-level primitives, pooled World objects, finalizers, and spin
 loops on atomics: see [Step 3 of the migration
-guide](guides/migrating.md#step-3-find-what-escaped).
+guide](guides/migrating.md#step-3-find-and-fix-what-escaped).
 
 ---
 
@@ -6022,89 +6272,174 @@ guide](guides/migrating.md#step-3-find-what-escaped).
 # The fault model
 
 ::: info
-This is the precise contract: what the simulator can do to your code, and what it promises not to do. For the ideas behind it, read [the simulated disk](internals/disk.md), [the simulated network](internals/network.md) and [faults and the swarm](internals/faults.md) first.
+The precise contract: what the simulator can do to your code, and what
+it promises not to do. For the ideas, read [the simulated
+disk](internals/disk.md), [the simulated network](internals/network.md) and
+[faults and the swarm](internals/faults.md) first.
 :::
 
 Every fault the model allows is one real systems produce, so a failure
 under it is a real bug, not a simulator artifact. Each rule is a tested
-law of the package named in its heading.
+law of the package named in its section's heading.
 
-## Scheduling (`dst`, `internal/sched`)
+## Every fault
 
-Simulated goroutines are real goroutines, but only one runs at a time. At
-each World operation (channel op, lock, sleep, I/O, `Select`) the seed may
-switch to another runnable goroutine. That includes `Lock` and `RLock`, so
-races between critical sections are explored, and every operation on
-dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so lock-free
-races between them are too. An atomic operation that finds no other
-goroutine runnable takes no step.
+A test enables faults by name in `Options.Faults` (none by default). A
+name enables its family: `disk.errors` is every `disk.errors.*`.
+**Default** marks the faults in `dsttest.DefaultFaults()`; the rest are
+opt-in, because they need a system built for them.
+
+| Fault | What it does | Default |
+|---|---|---|
+| `host.power-loss` | a host loses power: every process dies, the disk keeps only what was synced | yes |
+| `host.pause` | a whole host freezes, kernel included, then resumes | yes |
+| `host.slow` | some hosts stall for short spells now and then (a starved CPU) | yes |
+| `host.lose` | a host is gone for good, with its disk; only when `h.OnLoss` accepts it | |
+| `host.mass-restart` | most hosts go down at once (a power event, a fast rolling deploy) | |
+| `host.crash` | kills and power losses on one schedule | |
+| `process.kill` | one process dies (`kill -9`, OOM); the disk keeps everything written | |
+| `process.terminate` | one process gets SIGTERM, then a grace period | |
+| `process.pause` | one process freezes; its host still answers | |
+| `link.cut` | a partition between groups of hosts, one way in half the runs | yes |
+| `link.cut-one-way` | a one-way partition | |
+| `link.reset` | a connection is reset mid-stream | yes |
+| `link.heal-reset` | a connection across a partition is reset when it heals | yes |
+| `link.slow`, `link.lossy` | a link gets latency, or loses segments (TCP retransmits) and datagrams | yes |
+| `link.latency-spike` | the network's mean latency is 20× for the run | yes |
+| `link.udp-loss`, `link.udp-dup`, `link.udp-block` | datagrams lost, duplicated, or blocked while TCP flows | yes |
+| `disk.full` | the disk holds no more bytes until the faults stop | yes |
+| `disk.errors.*` | `fsync`, `write`, `read`, `meta` (directory operations), `no-space`, `dir-fsync`, `close` fail with EIO or ENOSPC | yes |
+| `disk.stall` | a disk stops answering for a while | yes |
+| `disk.slow` | a disk's fsyncs are 10 to 100× slower | yes |
+| `disk.torn`, `disk.holes`, `disk.dirs-unordered`, `disk.power-loss-in-io` | what a power loss does to a disk (below) | yes |
+| `disk.data-writeback` | a power loss on a file system that doesn't order data before size | |
+| `disk.corrupt` | a file is silently corrupted | |
+| `clock.step`, `clock.boot-step` | a host's wall clock steps, while running or at boot | |
+| `service.outage` | a whole faked service goes down | yes |
+| `points` | the fault points in your fakes and `dst.Buggify` | yes |
+| `points.latency` | fault points slow down but never fail (for a Mix without `points`) | |
+
+Families: `faults.PowerLossEffects()` (`disk.torn`,
+`disk.power-loss-in-io`, `disk.holes`, `disk.dirs-unordered`),
+`faults.Network()` (`link.reset`, `link.udp-loss`, `link.udp-dup`,
+`link.latency-spike`) and `faults.Gray()` (`link.slow`, `link.lossy`,
+`link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`,
+`disk.stall`).
+
+## How faults are drawn (`fault`, `dsttest`)
+
+- **The swarm.** Each enabled fault is off in a share of runs (a third
+  by default, `fault.OffShare`), and its rates are drawn per run from its
+  own stream (`fault/NAME`). So a sweep tries each fault alone, with
+  others, and not at all, and enabling one more fault moves no other
+  fault's draws.
+- **Three kinds.** *Scheduled* faults are injected from outside at
+  times the runner draws (power loss, kills, cuts, pauses, clock steps).
+  *Per-call* faults are asked for by a device inside its own calls (an
+  fsync error, a lost datagram). *Properties* are fixed per run and
+  target (a slow link, a slow disk).
+- **Phases.** Faults happen only in the fault phase. Then every pending
+  injection is undone: hosts come back up (except lost ones), cuts heal,
+  pauses end, disk errors stop, a full disk's cap lifts. Slow links and
+  disks stay slow. In the recovery phase no faults happen, and a system
+  that can't recover fails the seed.
+- **Heals are per injection.** Each injection's Undo runs on its own
+  timer (a cut heals after its own length).
+- **Shaping.** `Set(name, params...)` overrides a fault's settings
+  (`fault.Every`, `Lasting`, `Size`, `Level`, `Chance`, `OffShare`),
+  `Off(names...)` turns faults off, and `Limit(fault.MaxDown(n),
+  fault.MaxCut(n), fault.Cap(name, d))` bounds how bad things get at
+  once; a refused injection is logged as skipped.
+- **Composition.** `Together` runs parts at once; `Then` runs a part, a
+  delay, then another on the same targets; `Either` runs one schedule,
+  each turn one of two parts by a per-run share, as `host.crash` does.
+  `fault.Group(...).Subset` correlates on/off draws, as
+  `faults.GrayMild()` does.
+- **Reading it back.** `h.Timeline()` lists every down, paused, cut,
+  stalled, full, slow and lossy period with the fault that began it;
+  `h.Quiet(...)` the stretches where none touched the given hosts;
+  `h.Settings()`, `h.FaultOn`, `h.FaultSettings` and `h.FaultSummary`
+  the draws.
+
+Every built-in is declared with package `fault`'s public API, so a
+test's own fault gets the same machinery ([Your own
+faults](guides/custom-faults.md)).
+
+## Scheduling and time (`dst`, `internal/sched`)
+
+### Goroutines
+
+Simulated goroutines are real goroutines, but only one runs at a time.
+At each World operation (a channel operation, a lock, a sleep, I/O,
+`Select`, an operation on dst's typed atomics) the seed may switch to
+another runnable goroutine. So races between critical sections, and
+lock-free races between dst atomics, are explored. An atomic operation
+that finds no other goroutine runnable takes no step.
 
 Plain memory and `sync/atomic` accesses between World operations aren't
-interleaved. `-race` can't find those races either: each hand-off orders
-the steps, so it never sees two simulated goroutines run concurrently. For
-data races, run the ordinary tests under `-race` in the real World.
+interleaved, and `-race` can't see races between simulated goroutines
+(each hand-off orders the steps). Run the ordinary tests under `-race`
+in the real World for those.
 
-A loop that waits on a `sync/atomic` must call `w.Yield()`
-(`runtime.Gosched` in the real World). Yield returns once another
-goroutine has stepped or time has advanced, so the awaited goroutine and
-its timers run; a spin no one can end is a deadlock. A loop on a dst
-atomic needs no Yield: after 4 reads of it with nothing else happening it
-waits the same way, and a spin no one can end fails as a livelock.
+| A loop that waits for another goroutine on... | Needs |
+|---|---|
+| a `sync/atomic` | `w.Yield()` in the loop: it returns once another goroutine has stepped or time has advanced; a spin no one can end is a deadlock |
+| a dst atomic | nothing: after 4 reads with nothing else happening it waits the same way; a spin no one can end is a livelock failure |
 
 Half the seeds pick uniformly among runnable goroutines. The other half
 use PCT (probabilistic concurrency testing): random priorities, the
 highest runnable goroutine runs, and at 0 to 2 random steps the running
 one drops to the bottom, so one goroutine can starve for long stretches.
-A goroutine picked 100 times in a row while others wait
-is demoted, so a polling loop can't starve the one it waits for.
+A goroutine picked 100 times in a row while others wait is demoted, so a
+polling loop can't starve the one it waits for.
 
 Channels, `select`, locks, wait groups and contexts behave as Go
 specifies. The channel and select model is checked both ways against a
 brute-force enumeration of Go's semantics: every simulated outcome is
 legal, and some seed produces each legal one.
 
-**Time** is virtual. One true timeline advances only when no goroutine
-can run, straight to the next timer. Each host's clock is true time plus
-an offset and a rate drift (`Options.Clock`: default up to 10ms and 100ppm, a quarter
-of draws at the bounds), kept across restarts. The host's `Now`, sleeps,
-timers, and context and connection deadlines follow it. Network latency,
-disk speed, invariants and the test's own host use true time.
+`w.GOMAXPROCS()` and `w.NumCPU()` return the seed's draw on every host:
+GOMAXPROCS 1, 2, 4 or 8, NumCPU the same or double. This explores what
+code computes from them (shard counts, pool sizes); goroutines still run
+one at a time.
 
-**Clock steps** are opt-in (neither is in `DefaultFaults()`):
+### Time
 
-- `clock.step` steps a running host's wall clock, forward or back (an NTP
-  step).
-- `clock.boot-step` steps it at boot, mostly forward, before its code runs
-  (NTP's first sync, a VM restored from a snapshot).
+Time is virtual. One true timeline advances only when no goroutine can
+run, straight to the next timer. Each host's clock is true time plus an
+offset and a rate drift (`Options.Clock`: default up to 10ms and 100ppm,
+a quarter of draws at the bounds), kept across restarts. The host's
+`Now`, sleeps, timers, and context and connection deadlines follow it.
+Network latency, disk speed, invariants and the test's own host use true
+time.
 
-A step moves `w.Now` only. Timers, sleeps, context and connection
-deadlines, `w.Since` and `w.Until` stay on the local clock, as Go's
-monotonic reading does. So do deadlines built as `w.Now().Add(d)`: each
-`w.Now` time carries its era in its Location (named "UTC", offset 0). A
-time without its era is measured on the wall clock, as Go does without a
-monotonic reading: one from `t.UTC()` or `t.In`, a parsed or stored time,
-or another host's.
+### Clock steps
 
-Only `clock.boot-step` reaches a restarted node that trusts a wall-clock
-expiry it persisted before the crash: on the coordination example's
-plant, `clock.step` caught 0 of 1000 seeds. `clock.step` reaches a server
-that checks an expiry against the wall clock while it runs.
+| Fault | Steps | Models |
+|---|---|---|
+| `clock.step` | a running host's wall clock, forward or back | an NTP step |
+| `clock.boot-step` | the clock at boot, mostly forward, before the host's code runs | NTP's first sync, a VM restored from a snapshot |
 
-**The false positive.** Comparing two `w.Now()` values (`Sub`, `Before`,
-`After`, `Compare`, `Equal`) sees a step that production's monotonic
-readings hide, so the code passes in production and fails here. Stored
-values count too: `until := w.Now().Add(lease)`, later
-`w.Now().Before(until)`. Use `w.Since` and `w.Until`, which stay
-monotonic. `dstlint` reports a comparison when one side is a World's
-`Now` (the call, `Now().Add(d)`, or a local only ever set from one) and
-the other may carry a monotonic reading. It misses comparisons through an
-interface or between two stored values.
+A step moves `w.Now` only. Timers, sleeps, deadlines, `w.Since` and
+`w.Until` stay on the local clock, as Go's monotonic reading does, and
+so do deadlines built as `w.Now().Add(d)` (each `w.Now` time carries its
+era in its Location, named "UTC"). A time without its era (from
+`t.UTC()` or `t.In`, parsed, stored, or another host's) is measured on
+the wall clock, as Go does without a monotonic reading.
 
-The common miss is an app-level clock such as `type Clock interface{
-Mono() time.Time; Wall() time.Time }`, with both from `w.Now()` in
-production. With it, the correct coordination example failed 2 of 300
-seeds under `clock.step`. In tests, give it an adapter with Mono through
-`w.Since` and Wall from `w.Now()`:
+`clock.boot-step` is the one that reaches a node trusting a wall-clock
+expiry it persisted before a crash; `clock.step` reaches a server that
+checks an expiry against the wall clock while it runs.
+
+**A false positive to avoid.** Comparing two `w.Now()` values (`Sub`,
+`Before`, `After`, `Compare`, `Equal`), stored ones included, sees a step
+that production's monotonic readings hide: the code passes in production
+and fails here. Use `w.Since` and `w.Until`. `dstlint` reports such a
+comparison (rule `now-sub`) when one side is a World's `Now` and the
+other may carry a monotonic reading; it misses comparisons through an
+interface or between two stored values. An app-level clock
+(`Mono() time.Time; Wall() time.Time`, both from `w.Now()`) has the same
+problem; in tests, give it Mono through `w.Since`:
 
 ```go
 type testClock struct {
@@ -6115,37 +6450,22 @@ type testClock struct {
 func (c testClock) Mono() time.Time { return c.base.Add(c.w.Since(c.base)) }
 func (c testClock) Wall() time.Time { return c.w.Now() }
 ```
-Mono then follows the local clock across steps, as in production, and
-only Wall's readers see the steps.
+### What fails a run
 
-**Failures.** The run fails on:
+| Condition | Result |
+|---|---|
+| every goroutine blocked | failure: deadlock |
+| workload goroutines, or ones they started, never finishing | failure: deadlock, leak or lost liveness |
+| a panic in any goroutine | failure, with your stack |
+| a goroutine blocked outside the World, or computing, for 10s of wall time (50s under `-race`) | failure: the watchdog |
+| a goroutine started outside the World calling `Done`, `Err` or `Deadline` on a simulated context | failure |
+| a dead process's file, socket or listener used | failure |
+| a run exceeding its step or time limit | failure |
+| a World operation from a goroutine the World didn't start, or from an `Always` invariant | failure: misuse (checked on every operation: a few nanoseconds on amd64 and arm64, about 2µs elsewhere) |
+| a goroutine blocked outside the World for `StallWarn` (250ms) | warning, with where it waits (an escape; `-dst.strict` fails it) |
+| a goroutine busy computing for `BusyAfter` | warning only: it depends on the machine's speed |
 
-- every goroutine blocked (deadlock);
-- workload goroutines, or ones they started, never finishing (deadlock,
-  leak, or lost liveness);
-- a panic in any goroutine (with your stack);
-- a goroutine blocked outside the World, or computing on the CPU, for
-  10s of wall time (the watchdog; 50s under `-race`),
-  or for `StallWarn` (250ms) under `StrictEscapes`;
-- a goroutine started outside the World calling `Done`, `Err` or
-  `Deadline` on a simulated context;
-- use of a dead process's file, socket or listener;
-- a run exceeding its step or time limit;
-- a World operation from a goroutine the World didn't start, or from an
-  `Always` invariant (checked on every operation: a few nanoseconds on
-  amd64 and arm64, about 2µs elsewhere).
-
-**Warnings** pass the run, logged once per site in `Report.Stalls`:
-
-- a goroutine blocked outside the World for `StallWarn`, with what it
-  waits in and where (an escape: `-dst.strict` fails it);
-- a goroutine busy computing for `BusyAfter` (a slow step: never a
-  failure, since it depends on the machine's speed).
-
-`w.GOMAXPROCS()` and `w.NumCPU()` return the seed's draw on every host
-(in its swarm line): GOMAXPROCS 1, 2, 4 or 8, NumCPU the same or double.
-This explores what code computes from them (shard counts, pool sizes);
-goroutines still run one at a time.
+Warnings pass the run, logged once per site in `Report.Stalls`.
 
 ## Hosts and processes (`internal/simworld`)
 
@@ -6153,394 +6473,289 @@ A host (`h.Host`) has a clock, disks, named devices and a network
 address, and runs processes: its main one and any added with
 `h.Process(host, name, start)` ("db1/sidecar"). Processes share the
 clock, disks and address, and talk over loopback, which no link fault
-cuts. They fail apart: a kill or termination ends one (its disks release
-its files and locks; its sockets close as the kernel closes them) and
-`process.pause` freezes one, while a power loss ends them all and
-`host.pause` freezes them all, and the host's kernel with them: a frozen
-host answers nothing on the network (dials to it wait, what is sent to
-it arrives when it runs again, its peers' keep-alive probes go
-unanswered), where a host with one process paused answers as ever.
+cuts. They fail apart:
 
-A host is **down** while its main process isn't running or the host is
-frozen or lost. `MaxDown` and the rules below use this.
+| Event | What stops | The disk keeps | Its peers see | Back |
+|---|---|---|---|---|
+| **Kill** (`process.kill`) | one process | everything written, synced or not (a later power loss may lose the unsynced part) | what it sent, then EOF; their next write is reset; dials refused until it listens again | after a downtime |
+| **Termination** (`process.terminate`) | one process, after SIGTERM and a grace period | as a kill | as a kill | a downtime after the grace period |
+| **`w.Exit(code)`** | its process, as a kill | as a kill | as a kill | after a downtime |
+| **Power loss** (`host.power-loss`) | every process on the host | only what was synced | silence: dials and writes hang until their deadline; a reset after it restarts | after a downtime |
+| **Host pause** (`host.pause`) | nothing ends; the host and its kernel freeze | everything | silence until it resumes; then what was sent arrives | after 10ms to 2s |
+| **Process pause** (`process.pause`) | nothing ends; one process freezes | everything | the host still answers (its kernel runs) | after 10ms to 2s |
 
-Named devices (`dsttest.Device(name, mk)`, reached with
-`dst.Device[T](w, name)`; `realworld.Options.Devices` in production)
-belong to a host: an HSM, a second disk (`Mount` with `Named`), a sensor.
-Each hears of power losses, process deaths and power-ons (package `sim`),
-and a fault can target one by name (`fault.Devices[T]("hsm-a")`). The
-root disk and the network are devices too: `dst.Device[T](w, "root")`
-and `dst.Device[T](w, "net")` in any World of the run, and for a fault
-`HOST/disk` and `HOST/net`.
+A crash (kill or power loss) stops its goroutines wherever they are,
+with no deferred function run; their timers never fire again. A host is
+**down** while its main process isn't running or the host is frozen or
+lost; `MaxDown` counts these.
 
-A disk or device wrapper with an `Unwrap` keeps the wrapped one's
-capabilities: `dst.As` finds them through it, for the dst helpers
-(`LockFile`, `Fdatasync`, `Preallocate`, `FreeSpace`, `MmapRead`) and the
-faults (`disk.full`, `disk.stall`, `disk.corrupt`).
-
-**Crash** stops every goroutine on the host at once, wherever it is,
-without running deferred functions (as with `kill -9` or power loss). Its
-timers and tickers never fire again, and its open connections go silent.
-
-**At the end of the run** every goroutine that hasn't returned, crashed
-hosts' included, stays parked for good: it never runs again, nor do its
-deferred functions, as with a killed process. Its memory is reclaimed only
-when the test process ends (`sched.Parked` counts these, for a runner's
-worker budget).
-
-**Kill** (`process.kill`, `Host.Kill`) crashes one process (kill -9, a
-panic, the OOM killer) and leaves the host up. The disk keeps everything
-written, synced or not, though a later power loss may lose the unsynced
-part. The kernel closes the process's sockets: peers read what it had
-sent, then EOF, at once; their next write is reset; dials to its ports
-are refused until it listens again. (A power loss stays silent.)
-
-`host.crash` is one schedule of kills and power losses, mixed by a
+**`host.crash`** is one schedule of kills and power losses, mixed by a
 per-run share (a quarter of runs all kills, a quarter none). Enable it
-rather than `process.kill` and `host.power-loss`, whose two schedules
-take hosts down twice as often.
+rather than both `process.kill` and `host.power-loss`, whose two
+schedules take hosts down twice as often.
 
-**Termination** (`process.terminate`, opt-in) is a graceful stop: a
-rolling deploy, a scale-in, `systemctl stop`. The process gets SIGTERM,
-which code sees through `dst.NotifyContext(w, ctx, syscall.SIGTERM)`
-(`signal.NotifyContext` in the real World). It exits when its last
-goroutine returns or is killed when its grace period (fixed per run,
-100ms to 5s) ends, whichever is first, then goes down as after a kill.
-With no SIGTERM registration it dies at once, as a Go process does. It
-restarts a downtime after the grace period, and counts as down for
-`MaxDown` while it terminates.
-
-Termination reaches shutdown paths that kills and power loss never run: a
-consumer that commits its batch on SIGTERM before processing it
-(`examples/systems/consumer`) passes 300 seeds of `host.crash` and is caught by
-`process.terminate`.
+**Termination.** Code sees SIGTERM through `dst.NotifyContext(w, ctx,
+syscall.SIGTERM)` (`signal.NotifyContext` in the real World). The
+process exits when its last goroutine returns, or is killed when its
+grace period (fixed per run, 100ms to 5s) ends. With no SIGTERM
+registration it dies at once, as a Go process does. It counts as down
+while it terminates. Termination reaches shutdown paths that kills and
+power loss never run, such as a consumer that commits its batch on
+SIGTERM before processing it (`examples/systems/consumer`).
 
 **Restart** reruns the main process's start function on what the disk
-kept: a new incarnation with nothing in memory, a new pid (`w.Getpid`)
-and the host's starting environment again (`w.Getenv`, set with
-`dsttest.Env`).
+kept: nothing in memory, a new pid (`w.Getpid`), and the host's starting
+environment again (`w.Getenv`, set with `dsttest.Env`).
 
 **Exit.** A start function is an init, not `main`: returning doesn't end
-the process. Only `w.Exit(code)` (`os.Exit`'s substitute), a kill or a
-power loss does. `w.Exit` ends it as a kill does (no deferred function
-runs), and its supervisor restarts it after a downtime. The code is
-logged, counted (markers "process exited (code 0)" and "process exited
-(non-zero code)") and kept in `Process.LastExit`. An exit from the test's
-own goroutines fails the run.
+the process. Only `w.Exit(code)`, a kill or a power loss does. The code
+is logged, counted (markers "process exited (code 0)" and "process
+exited (non-zero code)") and kept in `Process.LastExit`. An exit from
+the test's own goroutines fails the run.
 
-**Mass restarts** (`host.mass-restart`, not in `DefaultFaults()`) take
-most hosts down at once. In two thirds of the seeds they come every 2 to
-8s on average, each taking half to all of the crashable hosts (all in a
-quarter of those seeds) within a window from an instant (a power event: a
-quarter of the seeds) to 10s (a fast rolling deploy). Each host returns
-after its own downtime (10ms to 3s on average). An event is kills or
-power loss, kills by a per-run share drawn as for `host.crash` (`Set` a
-`fault.Level` to fix it). A host already down when its turn comes counts
-as taken.
+**Mass restarts** (`host.mass-restart`). In two thirds of the seeds they
+come every 2 to 8s on average, each taking half to all of the crashable
+hosts (all in a quarter of those seeds) within a window from an instant
+(a quarter of the seeds) to 10s. Each host returns after its own
+downtime (10ms to 3s on average). An event is kills or power losses, by
+a per-run share as for `host.crash` (`Set` a `fault.Level` to fix it). A
+host already down counts as taken. Mass restarts draw from their own
+streams, so enabling them moves neither when other crashes and
+partitions happen nor which host a crash takes; pauses pick among hosts
+that are up, so they do move.
 
-Mass restarts draw from their own streams, and ordinary crashes pick as
-though the hosts a mass restart took were up. So enabling them moves
-neither when crashes and partitions happen nor which host a crash takes.
-Pauses (and slow hosts' stalls) pick among the hosts that are up, so a
-mass restart does change which host a pause takes, as ordinary crashes
-already do.
+**Named devices** (`dsttest.Device(name, mk)`, reached with
+`dst.Device[T](w, name)`; `realworld.Options.Devices` in production)
+belong to a host: an HSM, a second disk, a sensor. Each hears of power
+losses, process deaths and power-ons (package `sim`), and a fault can
+target one by name (`fault.Devices[T]("hsm-a")`). The root disk and the
+network are devices too: `dst.Device[T](w, "root")` and
+`dst.Device[T](w, "net")`, and for a fault `HOST/disk` and `HOST/net`.
+A wrapper with an `Unwrap` keeps the wrapped device's capabilities:
+`dst.As` finds them through it, for the dst helpers (`LockFile`,
+`Fdatasync`, `Preallocate`, `FreeSpace`, `MmapRead`) and the faults
+(`disk.full`, `disk.stall`, `disk.corrupt`).
 
-A host can also lose power inside an I/O call (below). During the fault
-phase it restarts after a downtime drawn like a crash's, as a supervisor
-would.
-
-**Pause** stops a host without crashing it, like SIGSTOP, a long GC pause
-or a VM stall. Its sleeps and timers return late, its clock keeps going,
-and data sent to it waits in its socket buffers. It resumes as if nothing
-happened, except that time has jumped. Pause lengths are drawn per seed,
-10ms to 2s.
+**At the end of the run** every goroutine that hasn't returned stays
+parked for good, as with a killed process; its memory is reclaimed only
+when the test process ends.
 
 ## Disk (`device/simdisk`)
 
-Live operations behave exactly like `os` (one contract suite runs against
-both). After a crash, the seed picks any outcome POSIX and real
-journaling filesystems allow:
+Live operations behave exactly like `os` (one contract suite runs
+against both). After a crash, the seed picks any outcome POSIX and real
+journaling file systems allow.
 
-- File data is durable only after the file's `Sync`. A file opened with
-  `O_SYNC` or `O_DSYNC` syncs on every write: durable once the write
-  returns, and power can fail inside it. If that sync fails, the write
-  returns EIO, yet its bytes are in the file and the offset is past them
-  (as on Linux); they are lost for good, as below.
-- Directory changes (create, mkdir, link, rename, remove) form one
+### What a power loss keeps
+
+- **File data** is durable only after the file's `Sync`. A file opened
+  with `O_SYNC` or `O_DSYNC` syncs on every write; power can fail inside
+  it. If that sync fails, the write returns EIO, yet its bytes are in
+  the file and the offset is past them (as on Linux); they are lost for
+  good, as below.
+- **Directory changes** (create, mkdir, link, rename, remove) form one
   ordered journal. A crash keeps a prefix of the unsynced ones, and a
   directory `Sync` (`dst.SyncDir`) makes it durable up to that
   directory's last change. A rename is atomic: the old file or the new,
   never neither. A hard link (`dst.Link`) is a second name for the same
   data, durable like a create.
-- Each seed picks a mode:
-  - **harsh** (like ext4 `data=writeback`, XFS): each file's unsynced
-    writes survive independently of other files', and a file's `Sync`
-    covers only its own data;
-  - **ordered** (like ext4's default `data=ordered`): writes reach the
-    disk in issue order, and any `Sync` commits everything before it.
-- In half the seeds with disk faults, a harsh (unordered) disk also drops
-  directory ordering (`disk.dirs-unordered`). A crash keeps each unsynced
-  change on its own, except that per name the survivors are a prefix of
-  its changes, a rename survives on both names or neither, and a
-  directory `Sync` makes only that directory's changes durable (with the
-  earlier changes to the names they touch). A file whose name is dropped
-  is gone with its data, even synced data. This is what a filesystem
-  without a metadata journal (ext2, ext4 with its journal off) may leave;
-  code safe here doesn't depend on journal ordering.
-- A file's first lost write may survive in part (torn).
-- In either mode, a crash may instead write a file's unsynced data back
-  out of order, by 4KB page (`disk.holes`: two thirds of the seeds with
-  disk faults draw a chance per crash and file), as ext4's default mode
-  and XFS do. Each page of what was durable holds its durable content or
-  its last written one, independently: a later overwrite can be there and
-  an earlier one not, and a page that didn't reach the disk shows older
-  content (in a reused or recycled file, old records). What the writes
-  appended is there up to a page boundary: never a later page without
-  the earlier ones, never zeros the program didn't write. Files with an
-  unsynced truncate keep the prefix rule.
-- `disk.data-writeback` (not in the default mix; enable it by name) is
-  the same crash on a file system that doesn't write data before the
-  size that covers it (ext4 mounted `data=writeback`, ext2): the file is
-  its durable or its written size, and a page the writes added can read
-  as zeros inside the size, before or after one that holds its data.
-- Power can fail inside a `Write`, `Sync` or directory operation.
-- A host can have **several disks** (`dsttest.Mount("wal")`), like a
-  server with its WAL on its own disk. Every name at or under the
+- **A kill loses nothing:** the page cache survives, so every completed
+  write and directory change is still visible, and still unsynced.
+- **Files opened before a crash** return `ESTALE`.
+
+Each seed picks a mode, and the power-loss faults add outcomes:
+
+| Mode or fault | After a power loss |
+|---|---|
+| **harsh** (like ext4 `data=writeback` journaling, XFS) | each file's unsynced writes survive independently of other files'; a file's `Sync` covers only its own data |
+| **ordered** (like ext4's default `data=ordered`) | writes reach the disk in issue order, and any `Sync` commits everything before it |
+| `disk.dirs-unordered` (half the seeds with disk faults, on a harsh disk) | each unsynced directory change survives on its own, except that per name the survivors are a prefix, and a rename survives on both names or neither; a directory `Sync` makes only that directory's changes durable. A file whose name is dropped is gone with its data, even synced data (ext2, ext4 without its journal) |
+| `disk.torn` | a file's first lost write may survive in part |
+| `disk.holes` (two thirds of the seeds with disk faults) | a file's unsynced data is written back out of order by 4KB page: each page holds its durable or its last written content, independently; appended data is there up to a page boundary, never a later page without the earlier ones, never zeros the program didn't write. Files with an unsynced truncate keep the prefix rule |
+| `disk.data-writeback` (opt-in) | as `disk.holes`, but the file is its durable or its written size, and a page the writes added can read as zeros inside the size (ext4 mounted `data=writeback`, ext2) |
+| `disk.power-loss-in-io` | power fails inside a `Write`, `Sync` or directory operation; the host restarts after a downtime, as a supervisor would |
+
+### Several disks, stalls, locks
+
+- **Several disks** (`dsttest.Mount("wal")`): every name at or under the
   directory is on that disk, which has the host's fault settings but its
   own random streams, so it loses, tears, fills and stalls on its own. A
   crash or kill reaches every disk. A rename or link across disks fails
-  with EXDEV, and removing or renaming a mount point with EBUSY, as on
+  with EXDEV; removing or renaming a mount point with EBUSY, as on
   Linux.
-- With gray failure on (`faults.Gray()`), half the seeds have **stalling
-  disks**: on a share of the hosts (all in a third of those seeds) a disk
-  stops answering every quarter to whole fault phase on average, for up
+- **Stalls** (`disk.stall`, with `faults.Gray()`, in half the seeds): on
+  a share of the hosts (all in a third of those seeds), a disk stops
+  answering every quarter to whole fault phase on average, each stall up
   to the fault phase (at most 30s; log-uniform from a tenth of that, at
-  most 100ms). Every operation that reaches it (open, read, write, sync,
-  directory operations) blocks until the stall ends, then proceeds. A
-  power loss ends a stall, a kill doesn't, and every stall ends by the end
-  of the fault phase. Disk-stall detectors and WAL failover exist for
-  this. Mild seeds keep stalls on (they draw from their own stream).
-- Files opened before a crash return `ESTALE`.
-- A kill loses nothing: the page cache survives, so every completed write
-  and directory change is still visible, and still unsynced.
-- Advisory locks (`dst.LockFile`) are exclusive, even within one process,
-  and a crash or kill releases them, as a `flock(2)` holder's death does.
-- `ReadDir` on an open directory returns entries in a seeded order, like
-  real filesystems; `FS.ReadDir` sorts, like `os.ReadDir`.
+  most 100ms). Every operation that reaches it blocks until the stall
+  ends. A power loss ends a stall, a kill doesn't, and every stall ends
+  by the end of the fault phase.
+- **Advisory locks** (`dst.LockFile`) are exclusive, even within one
+  process, and a crash or kill releases them, as a `flock(2)` holder's
+  death does.
+- **Directory order:** `ReadDir` on an open directory returns entries in
+  a seeded order, like real file systems; `FS.ReadDir` sorts, like
+  `os.ReadDir`.
 
-Disk errors (`disk.full` and the `disk.errors` family), as Linux reports
-them:
+### Errors
 
-- **A full disk stays full.** At a time drawn per seed a host's disk
-  fills, and until the faults stop it holds no more bytes than it did. A
-  write that doesn't fit writes what does and fails with ENOSPC (a short
-  write, as `os.File` reports it). Creating a file or directory fails
-  with ENOSPC while no byte is free. Removing or truncating files frees
-  space under the cap (`Remove` even while the file is open), so
-  compaction can make room. Nothing already written is lost. When the
-  faults stop the cap lifts (an operator added space), so a correct system
-  can recover.
-- **A failed fsync loses the data for good.** A `Sync` of a file with
-  unsynced writes may fail with EIO. Those writes never become durable
-  (they stay readable until a crash loses them), and the next `Sync`
-  succeeds: Linux marks the pages clean after a writeback error and
-  reports it once (PostgreSQL's "fsyncgate", 2018). Retrying the fsync is
-  the bug this catches. Instead, write the data again from a copy you
-  still hold or, for data a log can rebuild, crash and replay the log
-  (PostgreSQL's fix). Crashing doesn't save the log itself: after a
-  process restart the page cache still holds the failed pages, so the new
-  process reads records that may never reach the disk (a kill keeps them
-  readable here too), and a later power loss drops them.
-- **Writes and reads may fail with EIO**, doing nothing (no bytes, the
-  offset unmoved).
-- **Directory operations fail too, doing nothing.** A create (file or
-  directory), link, rename, remove, `Stat` or `ReadDir` may fail with
-  EIO, and a create or link with ENOSPC while bytes are free (a full
-  inode table). A directory `Sync` with pending changes may fail with EIO
-  and make none of them durable (they stay pending; a later `Sync` may
-  succeed). A `Close` may fail with EIO yet closes the file, as `close(2)`
-  releases the descriptor whatever it returns. These draw from their own
-  stream, so a seed's other draws don't change.
-- **Failing takes time.** An injected EIO returns after a per-seed
-  latency of 1ms to 1s (log-uniform: a disk retrying before it gives up);
-  an ENOSPC after 10µs. A retry loop without backoff is slow on an EIO
-  rather than free, and spins on a full disk.
-- **Rates** are drawn per seed, each kind off in a third of seeds: a disk
-  fills every 1 to 6s on average; fsyncs with data to write fail up to 5%
-  of the time; writes and reads up to 0.5%; directory operations, creates
-  finding no space and closes up to 0.5%; directory fsyncs up to 5%.
-  Hosts marked `NeverCrash()` are spared. Errors are `*fs.PathError`s
-  wrapping `syscall.ENOSPC` or `syscall.EIO`, as `os` returns them.
+As Linux reports them, as `*fs.PathError`s wrapping `syscall.ENOSPC` or
+`syscall.EIO`. Each kind is off in a third of seeds; hosts marked
+`NeverCrash()` are spared.
 
-A correct system may fail a request or stop a process on an error, but
-acknowledged data must stay durable and nothing unacknowledged may appear
-half-written. Startup steps that hit the disk should retry: the errors
-pass.
+| Fault | What happens | Rate when on |
+|---|---|---|
+| `disk.full` | the disk holds no more bytes than it does now. A write that doesn't fit writes what does and fails with ENOSPC (a short write); creating a file or directory fails while no byte is free. Removing or truncating frees space under the cap, so compaction can make room. Nothing written is lost; the cap lifts when the faults stop | a fill every 1 to 6s on average |
+| `disk.errors.fsync` | a `Sync` with unsynced writes fails with EIO. **Those writes never become durable** (readable until a crash), and the next `Sync` succeeds, as Linux reports a writeback error once (PostgreSQL's "fsyncgate", 2018) | up to 5% |
+| `disk.errors.write`, `.read` | EIO, doing nothing (no bytes, the offset unmoved) | up to 0.5% |
+| `disk.errors.meta` | a create, mkdir, link, rename, remove, `Stat` or `ReadDir` fails with EIO, doing nothing | up to 0.5% |
+| `disk.errors.no-space` | a create, mkdir or link fails with ENOSPC while bytes are free (a full inode table) | up to 0.5% |
+| `disk.errors.dir-fsync` | a directory `Sync` with pending changes fails with EIO and makes none durable (they stay pending) | up to 5% |
+| `disk.errors.close` | `Close` fails with EIO, yet closes the file, as `close(2)` does | up to 0.5% |
 
-**Silent corruption** (`disk.corrupt`, not in `DefaultFaults()`): during
-the fault phase, every quarter to whole phase on average (per seed), a
-crashable host's disk corrupts one file with no error. A byte flips (bit rot) or a page
-takes another page's content (a write that landed at the wrong offset).
-Reads see it, and it survives crashes. `Harness.OnCorrupt` is told of
-each (file, kind, offset), so a test can tell a write the system lost and
-reported (an error, a fail-stop) from one it let pass as good data. Turn
-it on only for systems that checksum their data.
+An injected EIO returns after a per-seed latency of 1ms to 1s (a disk
+retrying before it gives up), an ENOSPC after 10µs, so a retry loop
+without backoff is slow on an EIO and spins on a full disk.
 
-`OpenFile` fails, rather than ignoring the flag, for any flag the disk
-doesn't model (`O_DIRECT`, `O_NOFOLLOW`, `O_DIRECTORY`, `O_NONBLOCK`,
-`O_NOATIME`, ...), with an error wrapping `simdisk.ErrUnsupportedFlag`
-that names the bits. It models the access mode, `O_APPEND`, `O_CREATE`,
-`O_EXCL`, `O_TRUNC`, `O_SYNC` and `O_DSYNC`, and accepts `O_CLOEXEC` (and
-`O_LARGEFILE` on Linux), which `os` sets itself.
+**What a correct system does.** It may fail a request or stop a process
+on an error, but acknowledged data must stay durable and nothing
+unacknowledged may appear half-written. After a failed fsync, retrying
+the fsync is the bug: write the data again from a copy you still hold
+or, for data a log can rebuild, crash and replay the log. Crashing
+doesn't save the log itself: after a restart the page cache still holds
+the failed pages, so the new process reads records that may never reach
+the disk, and a later power loss drops them. Startup steps that hit the
+disk should retry: the errors pass.
 
-Not modelled yet: a failed fsync's pages being evicted (reads returning
-the old data).
+### Silent corruption
+
+`disk.corrupt` (opt-in): during the fault phase, every quarter to whole
+phase on average, a crashable host's disk corrupts one file with no
+error. A byte flips (bit rot), or a page takes another page's content (a
+write that landed at the wrong offset). Reads see it, and it survives
+crashes. `h.OnCorrupt` is told of each (file, kind, offset), so a test
+can tell data the system lost and reported from data it let pass as
+good. Turn it on only for systems that checksum their data.
+
+### What the disk doesn't model
+
+- `OpenFile` fails, rather than ignoring the flag, for flags the disk
+  doesn't model (`O_DIRECT`, `O_NOFOLLOW`, `O_DIRECTORY`, `O_NONBLOCK`,
+  `O_NOATIME`, ...), with an error wrapping `simdisk.ErrUnsupportedFlag`.
+  It models the access mode, `O_APPEND`, `O_CREATE`, `O_EXCL`,
+  `O_TRUNC`, `O_SYNC` and `O_DSYNC`, and accepts `O_CLOEXEC` (and
+  `O_LARGEFILE` on Linux).
+- A failed fsync's pages being evicted (reads returning the old data).
 
 ## Network (`device/simnet`)
 
+### TCP
+
 Connections are TCP-like streams (`net.Conn`) between hosts addressed by
-name. UDP is below.
+name.
 
 - Bytes arrive in order, exactly once, after a latency of a floor plus an
-  exponential tail (drawn per seed; with `link.latency-spike`, in a
-  quarter of the seeds, twenty times the mean).
-- A **partition** (symmetric or one way) stalls traffic: nothing is lost,
-  and healing delivers what was held. Dials into a partition wait until
-  it heals or their context expires.
+  exponential tail, drawn per seed (`link.latency-spike`: 20× the mean,
+  in a quarter of the seeds).
+- A **partition** (symmetric or one way) stalls traffic: nothing is
+  lost, and healing delivers what was held. Dials into a partition wait
+  until it heals or their context expires.
 - A crashed host is **silent**: dials and writes to it hang until their
-  deadline. A restarted host answers old connections with a **reset**. Keep-alive
-  is on, as Go sets it: a connection whose peer's host lost power, is
-  cut off or is frozen whole, with nothing unacknowledged, fails with
-  `ETIMEDOUT` 150s after the peer last answered.
-- A **reset** arrives in order and discards data the receiver hadn't read
-  (like TCP RST). Closing a connection with unread input sends one, as
-  Linux does. With network faults on, a seed may also reset connections
-  at random.
+  deadline. A restarted host answers old connections with a reset.
+  Keep-alive is on, as Go sets it: a connection whose peer lost power, is
+  cut off or is frozen, with nothing unacknowledged, fails with
+  `ETIMEDOUT` 150s after the peer last answered. One with data
+  unacknowledged fails with `ETIMEDOUT` 949.7s after the data was sent
+  (Linux's retransmission timeout).
+- A **reset** arrives in order and discards data the receiver hadn't
+  read (like TCP RST). Closing a connection with unread input sends one,
+  as Linux does. `link.reset` resets connections mid-stream.
 - Deadlines (`SetDeadline`, `DialContext`) follow the virtual clock.
 
-**UDP** (`w.Net().ListenPacket("udp", ...)`, or `Dial("udp", ...)` for a
-socket connected to one peer):
+### UDP
+
+`w.Net().ListenPacket("udp", ...)`, or `Dial("udp", ...)` for a socket
+connected to one peer.
 
 - Each datagram arrives whole or not at all, after its own latency, so
-  datagrams reorder. With network faults on, a seed loses up to 20% and
+  datagrams reorder. `link.udp-loss` loses up to 20%, `link.udp-dup`
   duplicates up to 5%.
-- With gray failure on (`faults.Gray()`), datagrams take their link's
-  behaviour: a slow link delays them, a lossy link loses them (UDP has no
-  retransmission). In a quarter of the seeds up to 30% of links **block
-  UDP** while TCP still flows (a firewall or security group). Losses and
-  blocks stop in the recovery phase; slow links stay slow.
-- A partition, a crashed host or an unbound port **drops** datagrams: UDP
-  never holds them. A paused host's socket keeps up to 256 for when it
-  resumes and drops the rest.
-- A crash closes the host's sockets; the restarted host can bind the same
-  ports.
-- Unlike a real kernel, a datagram to an unbound port draws no ICMP error
-  (a connected socket's next read doesn't fail with ECONNREFUSED), and
-  addresses are `host:port` names, not `*net.UDPAddr`: compare them with
+- A partition, a crashed host or an unbound port **drops** datagrams:
+  UDP never holds them. A paused host's socket keeps up to 256 for when
+  it resumes and drops the rest.
+- A crash closes the host's sockets; the restarted host can bind the
+  same ports.
+- Unlike a real kernel, a datagram to an unbound port draws no ICMP
+  error (a connected socket's next read doesn't fail with ECONNREFUSED).
+- Addresses are `host:port` names, not `*net.UDPAddr`: compare them with
   `String()`. A host named by an IP literal (`h.Host("10.0.0.1", ...)`)
-  has `*net.TCPAddr` and `*net.UDPAddr` addresses instead, for code that
-  stores IPs or type-asserts addresses.
+  has `*net.TCPAddr` and `*net.UDPAddr` addresses, for code that stores
+  IPs or type-asserts addresses.
+
+### Gray failure
+
+With `faults.Gray()`, links, hosts and disks degrade without failing:
+
+- `link.slow` adds latency to a link and `link.lossy` loses a share of
+  its segments (TCP retransmits, so the stream is delayed) and datagrams
+  (gone).
+- `link.udp-block`: in a quarter of the seeds up to 30% of links block
+  UDP while TCP still flows (a firewall or security group).
+- `link.heal-reset` resets a connection that was across a partition when
+  it heals.
+- `host.slow`, `disk.slow` and `disk.stall` (above) slow hosts and
+  disks.
+
+Losses and blocks stop in the recovery phase; slow links and disks stay
+slow, so a correct system's timeouts must outlast its slowest path.
 
 About a third of the runs are **mild** (`faults.GrayMild()`, a
-`fault.Group` with `Subset`): of the gray kinds on in the run (slow
-links, lossy links, resets at heal, slow hosts, slow disks, UDP blocks),
-only one or two stay on. So survivable gray failure is common, for checks
-that hold only inside an envelope of it. The group draws from its own
-stream. A test can group its own faults the same way (`Mix.Group`).
+`fault.Group` with `Subset`): of the gray kinds on in the run, only one
+or two stay on, so survivable gray failure is common. A test can group
+its own faults the same way (`Mix.Group`).
 
 Not modelled yet: bandwidth limits.
 
 ## Fault points (`dst.Inject`, `dst.Call`, `dst.Buggify`, `internal/points`)
 
-A fault point stands for one call to a service the simulation doesn't run
-(cloud storage, a managed database, a third-party API), placed in its
-fake or a wrapper around it ([writing a test](guides/fakes.md)). Each call
-gets one decision, after an injected latency (often zero) during which
-other goroutines run:
+A fault point stands for one call to a service the simulation doesn't
+run, placed in its fake or a wrapper around it ([Faking the services you
+call](guides/fakes.md)). Each call gets one decision, after an injected
+latency (often zero) during which other goroutines run:
 
 | Decision | The operation | The caller | Models |
 |---|---|---|---|
 | None | happens | gets the real result | normal |
 | Fail | does not happen | gets an error (`Errors.Before`) | refused (503, throttled), connection refused, request lost on the way |
 | FailAfter | happens; its effects stay | gets an error instead of the result (`Errors.After`) | timeout or reset after the service acted, lost reply |
+| Stop at a `dst.Step` | the steps before it happen | `Errors.Before`, or no reply if the stop crashed a service host | a service that failed partway |
 
-With `dst.Call`, injected latency ends early when the caller's context
-does. The caller gets the context's error, and the operation still
-happens unless the decision was Fail (a slow request the service received
-takes effect though the caller gave up). If the context is already done
-when the call starts, the request is never sent.
-
-A service the test runs as a fake on its own host (`h.Service`, named as
-its points' service: "bank" for "bank.transfer") is reached over the
-network: each `dst.Call` crosses to it and back. A cut holds the request
-(nothing happened yet) or the reply (it happened) until the path clears
-or the caller's context ends. A request arriving while the service is off
-(`service.outage` powers it off) or its process is dead is refused
-(`Errors.Before`). A slow link slows both ways. Host and process faults
-leave service hosts alone. The point's own decision applies too.
-
-- Decisions are a pure function of the seed. Each point's rates are drawn
-  per seed from a stream named after it: quiet in a third of seeds, else
-  failing 0.1% to 20% of calls (a random share of them after acting), and
-  in some seeds slowed by 1ms to 1s. Adding a point leaves the others'
-  decisions as they were; a quiet point changes nothing in the schedule.
-- A **service outage** fails every point of a service (`svc` in `svc.op`)
-  for a window, lengths log-uniform from 10ms to 3s.
+- **Rates** are drawn per seed, from a stream named after the point:
+  quiet in a third of seeds, else failing 0.1% to 20% of calls (a random
+  share of them after acting), and in some seeds slowed by 1ms to 1s.
+  Adding a point leaves the others' decisions as they were; a quiet point
+  changes nothing in the schedule.
+- **Context.** With `dst.Call`, injected latency ends early when the
+  caller's context does: the caller gets the context's error, and the
+  operation still happens unless the decision was Fail. If the context
+  is already done when the call starts, the request is never sent.
+- **Service hosts.** A fake on its own host (`h.Service`, named as its
+  points' service: "bank" for "bank.transfer") is reached over the
+  network: a cut holds the request (nothing happened yet) or the reply
+  (it happened). While the service is off (`service.outage`, outages of
+  10ms to 3s) or its process is dead, a request is refused
+  (`Errors.Before`). Host and process faults leave service hosts alone.
+- **Buggify.** `dst.Buggify(w, name)` is a point in your own code: true
+  now and then (about a quarter of seeds, then a quarter of calls), so
+  the code takes a legal but rare path ([Buggify](guides/buggify.md)).
 - Nothing fires outside the fault phase, or in the real World.
-- `dst.Buggify(w, name)` is a point in your own code: true now and then
-  (about a quarter of seeds, then a quarter of calls), so the code takes a
-  legal but rare path.
 
-## Faults (`fault`, `faults`)
+## Determinism (`dsttest`)
 
-A test enables faults by name in a `fault.Mix` (`Options.Faults`):
-`fault.Enable("host.crash", "link.cut").Enable(faults.Gray()...)`. A name
-enables its family ("disk.errors" is every `disk.errors.*`).
-`Options.Faults` defaults to none. `dsttest.DefaultFaults()` is a broad
-Mix to start from; it leaves out these opt-ins: `process.kill`,
-`process.terminate`, `process.pause`, `host.crash`, `host.mass-restart`,
-`host.lose`, `disk.corrupt`, `clock.step`, `clock.boot-step`,
-`link.cut-one-way` (`link.cut`'s own cuts are one way in half the runs)
-and `points.latency` (for a Mix without `points`).
-
-`Set(name, params...)` overrides a fault's settings (`fault.Every`,
-`Lasting`, `Size`, `Level`, `Chance`, `OffShare`), `Off(names...)` turns
-faults off, and `Limit(fault.MaxDown(n), fault.MaxCut(n), fault.Cap(name,
-d))` bounds how bad things get at once. A refused injection is logged as
-skipped.
-
-- **Kinds.** Scheduled faults are injected from outside at times the
-  runner draws (power loss, kills, cuts, pauses, clock steps). Per-call
-  faults are asked for by a device inside its own calls (an fsync error,
-  a lost datagram). Properties are fixed per run and target (a slow link,
-  a slow disk). Every built-in uses only package `fault`'s public API, so
-  a test's own fault gets the same machinery: `fault.Scheduled(name,
-  when, where, act, params...)`, `fault.PerCall`, `fault.Property`.
-- **Composition.** `Together` runs parts at once; `Then` runs a part, a
-  delay, then another on the same targets; `Either` runs one schedule,
-  each turn one of two parts by a per-run share, as `host.crash` does.
-  `fault.Group(...).Subset` correlates on/off draws across faults, as
-  `faults.GrayMild()` does.
-- **The swarm.** Each enabled fault is off in a share of runs (a third by
-  default, `OffShare`). Its settings are drawn per run from its own stream
-  ("fault/NAME"), so enabling one more fault moves no other fault's draws.
-- **Heals are per injection.** Each injection's Undo runs on its own timer
-  (a cut heals after its own length), and any Undo still pending runs at
-  the fault phase's end.
-- `h.Timeline()` lists every down, paused, cut, stalled, full, slow and
-  lossy period with the fault that began it, and `h.Quiet(...)` the
-  stretches where none touched the given hosts. `h.On`, `h.Rate`,
-  `h.Settings` and `h.FaultSettings` read the settings.
-
-## The runner (`dsttest`)
-
-- Fault rates are drawn per run, and some runs turn whole faults off
-  (swarm testing), so bugs that need a quiet system, or one fault alone,
-  are reached too.
-- During the recovery phase every host is up, the network is whole, and
-  no faults happen. A system that can't recover then fails the seed.
-- A run is decided by its seed alone. The runner checks this by running
-  seeds twice and comparing a fingerprint of every scheduling decision.
+A run is decided by its seed alone. The runner checks this by running
+seeds twice, in different processes, and comparing a fingerprint of
+every scheduling decision ([Determinism and
+replay](internals/determinism.md)).
 
 ---
 
@@ -6638,6 +6853,7 @@ The method's limit: `dm-log-writes` replays prefixes of the block writes in the 
 | `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
 | Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
 | Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power, is cut off or is frozen whole (`host.pause`) with `ETIMEDOUT`, 150s after the peer last answered (15s idle, 9 probes 15s apart); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a host with a paused process does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged). Not run against a real kernel |
+| Retransmission timeout | The kernel retransmitting data nobody acknowledges | End a connection with data its peer never acknowledges (its host lost power or is frozen whole, or a link is cut either way) with `ETIMEDOUT`, 949.7s after the data was first sent, keep-alive on or off; reset one whose peer rebooted, at the next retransmission (200ms, then 200ms doubling to 120s, after the send) | End a connection whose peer acknowledges in time (a host with a paused process does); end one sooner than the kernel's timer would | `TestRetransmissionTimeout` (S) | Verified: Linux v6.12 `include/net/tcp.h` (`TCP_RTO_MIN` 200ms, `TCP_RTO_MAX` 120s, `TCP_RETR2` 15), `Documentation/networking/ip-sysctl.rst` (15 gives "a hypothetical timeout of 924.6 seconds"), `tcp_timer.c` (`tcp_model_timeout`, `tcp_write_err`), `kernel/time/timer.c` (`calc_index`: the wheel rounds a timer up to its level's granularity, so each late 120s timeout fires after 122.88s). Measured 2026-12-04 on 7.0.0-1018-aws (HZ=1000, `tools/oracle/net/rto.sh`): with the peer's firewall dropping everything, retransmissions at 0.2s, 0.4s, 0.8s, 1.6s, 3.3s, 6.6s, 13.2s, 26.5s, 52.6s, 104.8s, 211.3s, then 122.9s apart to 825.7s, and `ETIMEDOUT` at 948.6s (the model: 949.7s, each step within 1.1s); then the next read EOF and the next write `EPIPE`. With the peer's interface down (same segment: ARP fails) the read ends with `EHOSTUNREACH` at 956.7s, which the simulation doesn't model. A peer with its process stopped never times out |
 | Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
 
 ## What the simulation lacks
@@ -6869,7 +7085,7 @@ Other flags and rewrites:
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
   owner to hold a World. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
-  (pebble's `failoverManager.init` calling `newStopper`). Names match in
+  (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
 - `-world-field 'Config.World'` threads a library's options: each
   function given a `*Config` (or `Config`) that needs a World starts
@@ -6877,7 +7093,15 @@ Other flags and rewrites:
 
   <<< @/snippets/tools/tools.go#or
 
-  and uses `w`, adding the field if the type lacks it.
+  and uses `w`, adding the field if the type lacks it. A config passed
+  by pointer is read only where the function shows it isn't nil, so
+  migration never adds a nil dereference: after an `if conf == nil`
+  that returns, panics or sets a default (`Open(path, nil)` keeps
+  working), or just before the first statement that reads through
+  `conf` anyway. Where nothing before the World's first use shows that,
+  the read is guarded (`w := dst.Or(nil); if conf != nil { w =
+  dst.Or(conf.World) }`) and reported: check that a nil config should
+  mean the World the code runs on.
 - With `-world 'T=$.w'`, a receiverless function given a `T`
   (`newStream(session *Session)`) uses that parameter's World
   (`session.w`), and a literal of `T` that leaves `w` unset gets the
@@ -7070,12 +7294,17 @@ result — when everything below is the same:
 - the Go release (the scheduler is the kit's, but its random streams are
   `math/rand/v2`'s PCG, whose derived methods Go may change, and map
   iteration and the standard library's behaviour are Go's);
-- GOARCH (the compiler fuses floating-point multiply-adds on arm64 and
-  not on amd64, so code that computes in floats can take another branch:
-  a seed found on a Mac may play differently on Linux CI).
+- GOARCH, for code whose decisions depend on floating-point values.
+  The kit's scheduling and draws are checked to give the same histories
+  on linux/amd64 and darwin/arm64 (the determinism golden). But on arm64
+  the compiler may fuse your code's `x*y + z` into one rounding where
+  amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
+  kit's draws use) can differ in their last bit. A seed that meets such
+  a difference plays differently on a Mac and on Linux CI
+  ([details](internals/determinism.md#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
-promised. A seed that found a bug is a starting point there, not a
+promised (across architectures it usually holds). A seed that found a bug is a starting point there, not a
 regression test: run the sweep again.
 
 The corpus (`testdata/dst`) records the Go release and kit version each
@@ -7234,16 +7463,6 @@ slower than at `OLD` (p<0.05), or allocates more. Against
 `snapshot/pre-redesign-2026-11-30` (before the components and faults
 redesign), d701da2 **passes**, every op within noise.
 
-While being built, the gate caught:
-
-- **`Once.Do` no longer inlining** (0.53ns → 2.12ns) after a new nil
-  check. The check now runs only when the function would, like
-  `sync.Once`'s panic.
-- **An order effect.** After `signal.NotifyContext` runs, later ops
-  measure slower (`Select` 285ns → 360ns), so its benchmarks are in a
-  file Go runs last. Sim benchmarks run first did the same, hence one
-  process per tier.
-
 ## Simulation speed
 
 Per operation (`Sim` benchmarks, one simulated host):
@@ -7267,8 +7486,9 @@ The simulated disk and network beat the real ones (no system calls);
 goroutines and channels are slower (each operation is a traced
 scheduling decision).
 
-Whole tests, seeds 1-20 one at a time (`-dst.seeds=20 -dst.parallel=1`),
-CPU time (user+sys) from `/usr/bin/time`:
+Whole tests of three open-source systems adopted for the [case
+studies](case-studies/index.md), seeds 1-20 one at a time (`-dst.seeds=20
+-dst.parallel=1`), CPU time (user+sys) from `/usr/bin/time`:
 
 | Test | Steps | Simulated | CPU | Steps per CPU-second |
 |---|---|---|---|---|
@@ -7486,6 +7706,21 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **dstmigrate `-world-field` no longer adds a nil dereference.** It
+  put `w := dst.Or(opts.World)` at the top of the function, above the
+  function's own `if opts == nil` check, so a documented
+  `Open(path, nil)` panicked in production after migration. The read
+  now goes after such a check (or before the first statement that
+  reads through `opts` anyway); where the function shows neither
+  before the World's first use, the read is guarded (`if opts != nil`)
+  and reported. Re-run dstmigrate or move the line by hand.
+- **dstmigrate retypes an atomic variable all or nothing.** A local
+  declared `n := int32(0)` had its atomic calls rewritten to methods
+  but kept its type, which didn't build. A variable declared with a
+  constant zero (`:=` or `var`) now becomes `var n dst.Int32`; one
+  given another value, or declared by a `:=` of several names, keeps
+  its type and its calls, reported (dstlint's `atomic` rule reports
+  the calls).
 - **dstlint checks every package that imports `dst`**, not only those
   marked `//dst:simulated`: a package one of whose non-test files
   imports `dst` is simulated code. `//dst:real` opts a package out, and
@@ -7550,6 +7785,17 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **Simulated connections give up on data that is never
+  acknowledged**, as Linux's retransmission timer does with its default
+  `tcp_retries2` of 15: a connection with data written to a peer whose
+  host lost power or is frozen whole, or across a cut (either way),
+  fails with `ETIMEDOUT` 949.7s after the data was sent, keep-alive on
+  or off, where a `Read` without a deadline used to wait for ever; a
+  retransmission that reaches a host that rebooted resets the
+  connection. And an end that is over (reset, or timed out) now answers
+  data that still reaches it with a reset, where it used to drop it.
+  **Seeds' histories changed** wherever data went unacknowledged (the
+  timer's steps; 17 of the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and
@@ -7712,6 +7958,80 @@ library now: kills that keep the page cache, file locks, gray failure,
 clock drift, disks that stall, several disks per host, out-of-order
 directory changes, and the first-difference report for nondeterminism.
 
+## Measurements
+
+Evidence from these adoptions behind claims the guides make in general
+terms.
+
+### Guided exploration against plain sweeps
+
+| Bugs | Result |
+|---|---|
+| memberlist, five common planted bugs (found in 10 to 200 seeds) | guided needed 1,197 runs to first finds, plain sweeps 906 |
+| rosedb, the rarest planted bugs (under one in 1,000 seeds) | guided found them 1.8× to 17× sooner |
+| raft 6.21 and 6.22; memberlist's revival of a node already detected as lost | found only by guided runs; memberlist's took two forks from a rare cluster state, where two 1,000-seed sweeps never reached it |
+
+- **Strikes.** Most guided finds on raft and rosedb were strike forks;
+  raft's 6.21 and memberlist's guided-only find were not.
+- **Features that steered.** Progress quantities anchored most finds on
+  raft and rosedb; the log message "failed to restore snapshot", as a
+  marker, anchored two of raft's.
+- **Features that didn't.** rosedb's first abstract state had 100
+  values, every run reached them all, and it steered nothing; a few
+  hundred found its rarest bugs. memberlist's "concurrent sync handlers"
+  was capped at 128, every run hit the cap, and guidance did no better
+  than plain; "most refusals at one node" kept climbing and gave 33% more
+  refusals per run. A pebble near-miss marker was reached in 38 runs and
+  never forked from: about 100 markers and thousands of interleaving
+  pairs shared its class.
+- **What it couldn't reach.** A pebble bug needs 8,192 records waiting
+  in one log file, but the workload's largest memtable fills first; and
+  it needs exactly 8,192 entries and a sync before the next write.
+- **Controls.** memberlist's guided control (every bug off) found two
+  checks promising more than the system, and one real mechanism.
+- **Defaults.** A fresh share of 0.75 (raft, rosedb) helped bugs fresh
+  seeds find and cost the ones only forks found; a strike share of 0.9
+  lost on both, starving forks that need no fault; root budgets of 12
+  and 16 lost to 8 across five small systems.
+
+### Shrinking
+
+| Run | Fault events | Steps |
+|---|---|---|
+| a small system needing one crash | 10 → 1 | 12,198 → 6,771 |
+| raft bug 6.23 | 3 → 2 | unchanged |
+| memberlist seed 292 | 249 → 113 | went *up* |
+| rosedb finds | all needed | unchanged |
+
+### Other lessons the guides generalize
+
+- **Over-strong checks.** In one round on raft, two of three new
+  failures were checks promising more than raft does: "every leader
+  holds every committed entry" failed on a candidate that won while
+  paused and lacked entries committed in a *later* term (Leader
+  Completeness covers only earlier terms). Elsewhere the harness itself
+  lost a server for good and then promoted it; raft was right to stall.
+- **Hunting wide.** On raft, a correct fix made a long-removed server
+  campaign forever in about one seed in a thousand; a 300-seed hunt
+  missed it.
+- **Fix switches.** A raft fix whose condition read state through a
+  lock changed every run, fix on or off.
+- **Unwinding killed goroutines.** On pebble, a killed goroutine's
+  `defer pool.Put(buf)` put half-written buffers back into a
+  process-wide pool, and later seeds picked them up.
+- **Workload features.** On go-diskqueue, lagging consumers hide one bug
+  and expose another.
+- **Migration size.** On upstream go-diskqueue (726 lines), `dstmigrate`
+  made 57 changes to the queue and 166 to its tests, leaving the
+  constructor's World and two `sync/atomic` counters in the tests that
+  `dstlint` then flagged; the upstream tests gave the same result before
+  and after. yamux took one `dstmigrate` command and two hand edits.
+- **Levels.** By [the migration guide's
+  levels](guides/migrating.md#how-hard-will-it-be): go-diskqueue is L1;
+  rosedb and hashicorp/raft L2; `examples/systems/payments` and
+  `examples/systems/hsm` L3; cockroachdb/pebble and hashicorp/memberlist
+  L4.
+
 ---
 
 <!-- page: case-studies/yamux.md -->
@@ -7823,7 +8143,7 @@ workaround.
 - A function given a `-world` type takes its World (added after this
   adoption); a one-case select with a default needs no World.
 - `dst.Pool` for pooled World-bound values; `Chan.Raw` for an exported
-  channel ([Migrating](guides/migrating.md#step-3-find-what-escaped)).
+  channel ([Migrating](guides/migrating.md#step-3-find-and-fix-what-escaped)).
 - A stall plant names the liveness check `dsttest.WorkloadFinishes`.
 
 ---
@@ -7912,11 +8232,20 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
   power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
-  without an answer; a probe that reaches a rebooted host draws a reset. Not
-  modelled: the retransmission timeout. A connection with data sent and
-  never acknowledged (written to a host that had already lost power)
-  waits for its deadline or the host's return, where Linux gives up
-  after about 15 minutes.
+  without an answer; a probe that reaches a rebooted host draws a reset.
+- **The retransmission timeout is Linux's default, at one schedule.** A
+  connection with data that is never acknowledged fails with
+  `ETIMEDOUT` 949.7s after the data was sent, as Linux with
+  `tcp_retries2` = 15, a 1000Hz kernel and a round trip far below 200ms
+  (948.6s measured on a real kernel, see the
+  [fault spec](reference/fault-spec.md)). Not modelled: a round trip long
+  enough to raise the retransmission timeout above its 200ms floor (a
+  real one gives up later), another `HZ` (250Hz gives about 935.6s), a
+  changed `tcp_retries2`, and `TCP_USER_TIMEOUT`. A powered-off peer on
+  the same Ethernet segment is silent here; on Linux the sender's ARP
+  then fails and the read ends with `EHOSTUNREACH` instead, at about the
+  same time (956.7s measured). The simulation's silence is a routed or
+  cloud network's, where nothing answers for a vanished host.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`
@@ -8097,7 +8426,7 @@ wall hours.
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
-| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `dsttest.Shrink` |
+| ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `shrink.Run` (`dsttest/shrink`) |
 
 ## Shrinking a failing run
 
@@ -8111,11 +8440,11 @@ Checked 2026-11-29.
 | Antithesis ([causality analysis](https://antithesis.com/blog/2026/causality_analysis/)) | nothing; it localizes | rewinds a failing timeline to earlier points, reruns each with fresh fault patterns, and plots the bug's probability over time: the jumps are the deciding moments. [Temporal shrinking](https://alperenkeles.com/posts/temporal-shrinking/) argues this is the shrinking that fits DST, where editing a seed's structure changes every later decision |
 | TigerBeetle VOPR, FoundationDB | no automatic minimizer found in their docs | seed (and commit) replay, then reading the trace |
 
-`dsttest.Shrink` is DEMi's first phase over the nemesis's fault events:
-it switches classes off, drops forks, ddmins the fault events (each
-keeps its turn and draws, so the later schedule stays put), and cuts the
-fault phase. On raft, rosedb and memberlist it finds the few events a
-failure needs but rarely shortens the run.
+`dsttest/shrink` is DEMi's first phase over the fault injector's
+events: it switches classes off, drops forks, ddmins the fault events
+(each keeps its turn and draws, so the later schedule stays put), and
+cuts the fault phase. On real systems it finds the few events a failure
+needs but rarely shortens the run.
 
 What it lacks:
 - **DEMi's "stay close to the original" replay.** After a drop the
@@ -8129,8 +8458,8 @@ What it lacks:
   a recorded sequence, so Hypothesis-style reduction and dropping
   operations don't apply yet.
 - **Localization.** Antithesis's analysis needs only forks along a
-  failing path, with a failure rate at each. `Explore` has both; raft's
-  and rosedb's write-ups measured the point of no return by hand.
+  failing path, with a failure rate at each. `Explore` has both, but
+  finding the point of no return is still done by hand.
 
 ---
 
@@ -13995,11 +14324,19 @@ Its model of TCP:
     nor a host frozen whole (a stopped virtual machine); a host with a paused
     process does (its kernel runs); a host that rebooted answers with a reset.
     So a Read from a peer that vanished fails 150s after it last answered,
-    without a deadline. While data is unacknowledged the kernel sends no probes
-    (its retransmission timer runs instead, giving up after about 15 minutes:
-    not modelled, such a connection waits). SetKeepAlive, SetKeepAlivePeriod
+    without a deadline. While data is unacknowledged the kernel sends no probes:
+    its retransmission timer runs instead. SetKeepAlive, SetKeepAlivePeriod
     and SetKeepAliveConfig change it. Probes a peer answers change nothing and
     aren't simulated.
+  - Data that is never acknowledged (its peer's host lost power or is frozen
+    whole, or a link is cut either way, ACKs included) is retransmitted on
+    Linux's schedule (tcp_retries2 = 15: after 200ms, then 200ms doubling
+    up to 120s, each timer late by the kernel's timer wheel at HZ=1000),
+    and the connection fails with ETIMEDOUT 949.7s after the data was first sent
+    (a real kernel: 948.6s), keep-alive on or off. A retransmission that reaches
+    a host that rebooted draws a reset. Retransmissions a peer acknowledges
+    change nothing and aren't simulated. A connection end that is over (reset,
+    or timed out) answers data that still reaches it with a reset.
   - A killed process's host stays up, and its kernel closes the process's
     sockets: what was written is still delivered, then a FIN (peers read EOF at
     once), or a reset where it left input unread; data sent to it afterwards
@@ -14102,7 +14439,17 @@ Verified:
     ECONNRESET then. SetKeepAlive(false), or SetKeepAliveConfig without Enable,
     turns it off; SetKeepAlivePeriod sets the idle time (whole seconds, rounded
     up), SetKeepAliveConfig all three (zero the default, negative unchanged).
-    A connection with data unacknowledged doesn't time out by keep-alive.
+    A connection with data unacknowledged doesn't time out by keep-alive
+    ([retransmission-timeout] ends it).
+  - [retransmission-timeout] A connection with data its peer never acknowledges
+    (the peer's host lost power or is frozen whole, or the link is cut either
+    way, before or after the data left) fails with ETIMEDOUT, a timeout
+    to net.Error, 949.688s after the data was first sent (retransmitAt),
+    whatever keep-alive is set to, as Linux with its default tcp_retries2 of 15;
+    unless the peer acknowledges first (a heal or a thaw in time; a host with a
+    paused process always does). A retransmission that reaches the peer's host
+    after it rebooted ends it with ECONNRESET then. Data that reaches an end
+    already over (its own keep-alive ended it) draws a reset.
   - [freeze-answers-nothing] A host frozen whole (host.pause) answers nothing: a
     dial to it doesn't connect (its SYN is retransmitted, and connects once the
     host runs again), what is written to it is held unacknowledged and arrives

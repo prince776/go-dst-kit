@@ -83,7 +83,7 @@ Other flags and rewrites:
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
   owner to hold a World. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
-  (pebble's `failoverManager.init` calling `newStopper`). Names match in
+  (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
 - `-world-field 'Config.World'` threads a library's options: each
   function given a `*Config` (or `Config`) that needs a World starts
@@ -91,7 +91,15 @@ Other flags and rewrites:
 
   <<< @/snippets/tools/tools.go#or
 
-  and uses `w`, adding the field if the type lacks it.
+  and uses `w`, adding the field if the type lacks it. A config passed
+  by pointer is read only where the function shows it isn't nil, so
+  migration never adds a nil dereference: after an `if conf == nil`
+  that returns, panics or sets a default (`Open(path, nil)` keeps
+  working), or just before the first statement that reads through
+  `conf` anyway. Where nothing before the World's first use shows that,
+  the read is guarded (`w := dst.Or(nil); if conf != nil { w =
+  dst.Or(conf.World) }`) and reported: check that a nil config should
+  mean the World the code runs on.
 - With `-world 'T=$.w'`, a receiverless function given a `T`
   (`newStream(session *Session)`) uses that parameter's World
   (`session.w`), and a literal of `T` that leaves `w` unset gets the

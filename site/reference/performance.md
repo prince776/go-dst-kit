@@ -61,16 +61,6 @@ slower than at `OLD` (p<0.05), or allocates more. Against
 `snapshot/pre-redesign-2026-11-30` (before the components and faults
 redesign), d701da2 **passes**, every op within noise.
 
-While being built, the gate caught:
-
-- **`Once.Do` no longer inlining** (0.53ns → 2.12ns) after a new nil
-  check. The check now runs only when the function would, like
-  `sync.Once`'s panic.
-- **An order effect.** After `signal.NotifyContext` runs, later ops
-  measure slower (`Select` 285ns → 360ns), so its benchmarks are in a
-  file Go runs last. Sim benchmarks run first did the same, hence one
-  process per tier.
-
 ## Simulation speed
 
 Per operation (`Sim` benchmarks, one simulated host):
@@ -94,8 +84,9 @@ The simulated disk and network beat the real ones (no system calls);
 goroutines and channels are slower (each operation is a traced
 scheduling decision).
 
-Whole tests, seeds 1-20 one at a time (`-dst.seeds=20 -dst.parallel=1`),
-CPU time (user+sys) from `/usr/bin/time`:
+Whole tests of three open-source systems adopted for the [case
+studies](/case-studies/), seeds 1-20 one at a time (`-dst.seeds=20
+-dst.parallel=1`), CPU time (user+sys) from `/usr/bin/time`:
 
 | Test | Steps | Simulated | CPU | Steps per CPU-second |
 |---|---|---|---|---|

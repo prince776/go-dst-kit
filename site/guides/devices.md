@@ -1,14 +1,15 @@
 # Bringing your own filesystem or network
 
 You need this to run on, or simulate, a different filesystem or network.
-A host's disk and network are ordinary **devices**, `device/simdisk` and
-`device/simnet`, built only on the public `device` and `sim` packages.
-Yours can replace them in production, simulation or both.
+A host's disk and network are ordinary **devices**: the built-in ones,
+`device/simdisk` and `device/simnet`, use only the public `device` and
+`sim` packages, so yours can replace them in production, simulation or
+both.
 
 | You want | Use |
 |---|---|
 | Production code on your own filesystem or network | `realworld.Options{FS, Net}` |
-| Ours, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
+| The built-in disk, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
 | A different storage model in simulation (object store, network filesystem) | your own `device.Disk` |
 | A different network model | your own `device.Network` |
 | Something else on the host (an HSM, a sensor) | a named device: [Your own devices](/guides/custom-devices) |
@@ -25,14 +26,15 @@ file or socket the library touches: `dst` helpers, `dsthttp`'s
 transport and listeners, `dstgrpc`'s clients. A nil field means plain
 `os` or `net`.
 
-## In simulation: wrap ours
+## In simulation: wrap the built-in disk
 
-To add to our disk's crash model and faults:
+To add to the built-in disk's crash model and faults:
 
 <<< @/snippets/devices/devices_test.go#wrap
 
 `DefaultDisk(env)` is the host's usual disk, with this run's draws and
-faults. Your wrapper sees every call; crashes and faults stay ours. Give
+faults. Your wrapper sees every call; crashes and faults stay the
+built-in disk's. Give
 it an `Unwrap`:
 
 <<< @/snippets/devices/disk.go#quota
@@ -41,32 +43,36 @@ The dst helpers (`LockFile`, `Link`, `Fdatasync`) and faults
 (`disk.full`, `disk.stall`) find the inner disk through it. The contract
 test below catches a missing one.
 
-## In simulation: replace ours
+## In simulation: replace the built-in device
 
-For storage that behaves differently, write a device: a `dst.FS` plus
-three lifecycle calls.
+For storage or a network that behaves differently, write a device.
+
+| A device | Implements | Required lifecycle | Optional |
+|---|---|---|---|
+| a disk | `device.Disk`: a `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults` | `Crash` (power loss), `ProcessGone` (a process died) | `Restart`, `Pause`/`Resume`; `Filler` (`disk.full`), `Staller` (`disk.stall`), `Corrupter` (`disk.corrupt`), `OpenFileLister`, `Mounter` (a root disk holding mounts), `TimelineReporter`, `sim.Describer` (its draws on the failure report), `Releaser`; the rest are in package `device` |
+| a network | `device.Network` (the fabric: `Attach`, `Block`, `Heal`, `StopFaults`), whose `Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash` and `ProcessGone`) | on the `HostNet`, as a disk's | `Restart`, `Pause`/`Resume` on the `HostNet`; `LinkReporter`, `TimelineReporter`, `sim.Describer`, `Releaser` |
+
+Without an optional interface, the device never gets that fault or
+event. A disk's skeleton:
 
 <<< @/snippets/devices/disk.go#skeleton
 
-It gets a `sim.Env`:
+It gets a `sim.Env`, the same as a named device's ([what each method
+is for](/guides/custom-devices#_2-write-the-fake)), and keeps the same
+rules:
 
-| From `Env` | For |
-|---|---|
-| `World()` | waiting, on the host's simulated World |
-| `After(d, fn)` | a cheap timer, run inside the simulation's step |
-| `Rand(label)`, `ConfigRand(label)` | seeded per-device streams, so two hosts' disks never correlate. `Rand` follows the run; `ConfigRand` is per-run properties (is this disk slow?) |
-| `Happens(f)`, `Has(f, key)`, `On(f)` | faults: a per-call fault now, a property, a fault on this run. Never true for a fault the test didn't enable |
-| `CrashSelf()` | power failing *inside* your call |
-| `Caller()` | the calling process ("db1/sidecar") |
-| `Logf`, `Mark`, `Misuse` | the event log; coverage markers (which also steer guided exploration); a hard failure when a caller does what the real system can't |
+- **Never block outside the simulation.** Wait with `env.World()` (its
+  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
+  lock that can block: one simulated goroutine runs at a time.
+- **Draw only from `Env`.** Other randomness breaks replay.
+- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
+  the test didn't enable the fault, or the fault phase is over.
 
-Optional interfaces let faults and the report reach it: `Filler` (full
-disk), `Staller` (stops answering), `Corrupter` (silent corruption),
-`OpenFileLister`, `Mounter` (a root disk holding mounts), `Describer`
-(its draws on the failure report), `Releaser` (empties it when the run
-ends, below). Without one, it never gets that fault.
+Escape detectors and determinism checks catch breaches of the first two.
 
-### A worked example: an object store as a filesystem
+## Worked examples
+
+### Example: an object store as a filesystem
 
 `examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
 
@@ -88,7 +94,7 @@ planted bugs):
 A test enables them with `Options.Faults.With(blobfs.Faults...)`
 ([Your own faults](/guides/custom-faults)); otherwise none happen.
 
-### A worked example: a network of your own
+### Example: a network of your own
 
 `examples/systems/hubnet` replaces simnet: every host on one switch, connections
 that are byte streams and nothing else. It imports only `dst`, `device`,
@@ -143,7 +149,7 @@ its fault with `Options.Faults.With(hubnet.Faults...)`:
 
 <<< @/../examples/systems/hubnet/hubnet_test.go#mount
 
-### Reaching your device from a test
+## Reaching your device from a test
 
 A check often needs the device itself: its counters, its state. Every
 host's World has two devices the test didn't name: `root`, the host's
@@ -162,19 +168,6 @@ have a device of its own named `root` or `net`.
 A fault of your own chooses among them with `fault.Devices[T]`: the
 network at each host is `HOST/net`, the root disk `HOST/disk`.
 
-## The rules a device must keep
-
-A device runs inside the simulation:
-
-- **Never block outside the simulation.** Wait with `env.World()` (its
-  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
-  lock that can block: one simulated goroutine runs at a time.
-- **Draw only from `Env`.** Other randomness breaks replay.
-- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
-  the test didn't enable the fault, or the fault phase is over.
-
-Escape detectors and determinism checks catch breaches of the first two.
-
 ## When a run ends
 
 Goroutines still blocked when a run ends stay parked for good: Go can't
@@ -192,7 +185,7 @@ simdisk and simnet release through the same interface.
 ## Prove it behaves
 
 A misbehaving filesystem makes every simulation on it lie.
-`device/devicetest` runs the contract our built-ins pass:
+`device/devicetest` runs the contract the built-in devices pass:
 
 <<< @/snippets/devices/devices_test.go#contract
 

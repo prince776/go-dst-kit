@@ -80,11 +80,20 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
   power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
-  without an answer; a probe that reaches a rebooted host draws a reset. Not
-  modelled: the retransmission timeout. A connection with data sent and
-  never acknowledged (written to a host that had already lost power)
-  waits for its deadline or the host's return, where Linux gives up
-  after about 15 minutes.
+  without an answer; a probe that reaches a rebooted host draws a reset.
+- **The retransmission timeout is Linux's default, at one schedule.** A
+  connection with data that is never acknowledged fails with
+  `ETIMEDOUT` 949.7s after the data was sent, as Linux with
+  `tcp_retries2` = 15, a 1000Hz kernel and a round trip far below 200ms
+  (948.6s measured on a real kernel, see the
+  [fault spec](/reference/fault-spec)). Not modelled: a round trip long
+  enough to raise the retransmission timeout above its 200ms floor (a
+  real one gives up later), another `HZ` (250Hz gives about 935.6s), a
+  changed `tcp_retries2`, and `TCP_USER_TIMEOUT`. A powered-off peer on
+  the same Ethernet segment is silent here; on Linux the sender's ARP
+  then fails and the read ends with `EHOSTUNREACH` instead, at about the
+  same time (956.7s measured). The simulation's silence is a routed or
+  cloud network's, where nothing answers for a vanished host.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`

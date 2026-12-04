@@ -9,6 +9,7 @@ import (
 
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -156,26 +157,273 @@ func (m *migrator) configParam(fd *ast.FuncDecl) string {
 	return ""
 }
 
-// worldFallback starts fd's body with the World from the config field
-// (expression from), through dst.Or: when it's nil, the World the code
+// worldFallback gives fd the World from the config field (expression
+// from, "opts.World"), through dst.Or: when it's nil, the World the code
 // runs on (the real one in production; inside a simulation the
-// process's, and the run reports the site). A marker statement
-// here, which spliceWorld writes out, so the body's comments stay where
-// they were and a blank line follows.
-func (m *migrator) worldFallback(fd *ast.FuncDecl, from string) {
-	mark := &ast.ExprStmt{X: &ast.CallExpr{Fun: &ast.Ident{Name: fallbackMarker, NamePos: fd.Body.Lbrace + 1}, Args: []ast.Expr{ast.NewIdent(from)}, Lparen: fd.Body.Lbrace + 1, Rparen: fd.Body.Lbrace + 1}}
-	fd.Body.List = append([]ast.Stmt{mark}, fd.Body.List...)
+// process's, and the run reports the site). A marker statement, which
+// spliceWorld writes out, so the body's comments stay where they were.
+//
+// Where it goes ([fallback-after-nil-check]): a config passed by value
+// is read at the top of the body. One passed by pointer is read where
+// the function itself shows the pointer isn't nil, and no earlier: just
+// before its first statement that reads through the pointer whatever
+// happens (the original would panic there too), or just after an `if
+// opts == nil` that returns, panics or sets it to a new value, whichever
+// comes first. When no such place precedes the function's first use of
+// the World, the read is guarded (`if opts != nil`) and reported.
+func (m *migrator) worldFallback(f *ast.File, fd *ast.FuncDecl, from string) {
+	name, _, _ := strings.Cut(from, ".")
+	at, marker := 0, fallbackMarker
+	if p := paramVar(m.info, fd, name); p != nil && isPointer(p.Type()) {
+		var proven bool
+		at, proven = m.nonNilPoint(fd, p)
+		switch {
+		case !proven:
+			marker = fallbackSafeMarker
+			m.warn(fd, m.funcName+" reads "+from+" only when "+name+" isn't nil (dst.Or(nil) otherwise): nothing before its first use of the World shows "+name+" is non-nil; check that is what a nil "+name+" should mean")
+		case at > 0:
+			marker = fallbackMidMarker
+		}
+	}
+	pos := fd.Body.Lbrace + 1
+	if at > 0 {
+		// After the statement before it, and after a comment that ends
+		// that statement's line.
+		pos = fd.Body.List[at-1].End()
+		line := m.fset.Position(pos).Line
+		for _, cg := range f.Comments {
+			if cg.Pos() >= pos && m.fset.Position(cg.Pos()).Line == line && cg.End() < fd.Body.Rbrace {
+				pos = cg.End()
+			}
+		}
+	}
+	mark := &ast.ExprStmt{X: &ast.CallExpr{Fun: &ast.Ident{Name: marker, NamePos: pos}, Args: []ast.Expr{ast.NewIdent(from)}, Lparen: pos, Rparen: pos}}
+	fd.Body.List = slices.Insert(fd.Body.List, at, ast.Stmt(mark))
 	m.need(dstPath)
 	m.changes++
+}
+
+// paramVar is fd's parameter called name.
+func paramVar(info *types.Info, fd *ast.FuncDecl, name string) *types.Var {
+	for _, f := range fd.Type.Params.List {
+		for _, n := range f.Names {
+			if n.Name == name {
+				v, _ := info.Defs[n].(*types.Var)
+				return v
+			}
+		}
+	}
+	return nil
+}
+
+// nonNilPoint is the index in fd's body a read through the pointer
+// parameter p goes before, and whether the function shows p isn't nil
+// there ([fallback-after-nil-check]). Unproven, the index is where a
+// guarded read goes: after the last `if p == nil { p = ... }` before
+// the first use of the World, so a default's World is still read.
+func (m *migrator) nonNilPoint(fd *ast.FuncDecl, p *types.Var) (at int, proven bool) {
+	for i, s := range fd.Body.List {
+		if m.surelyDerefs(s, p) {
+			return i, true
+		}
+		if usesWorld(s) {
+			break
+		}
+		switch m.nilGuard(s, p) {
+		case guardProves:
+			return i + 1, true
+		case guardDefaults:
+			at = i + 1
+		}
+	}
+	return at, false
+}
+
+const (
+	guardNone     = iota
+	guardDefaults // if p == nil { p = something }: non-nil only if something is
+	guardProves   // if p == nil { return / panic / p = &T{} / p = new(T) }
+)
+
+// nilGuard classifies s as a check of p against nil.
+func (m *migrator) nilGuard(s ast.Stmt, p *types.Var) int {
+	is, ok := s.(*ast.IfStmt)
+	if !ok || is.Init != nil || len(is.Body.List) == 0 {
+		return guardNone
+	}
+	// p == nil, or p == nil || more: the body runs whenever p is nil.
+	cond := ast.Unparen(is.Cond)
+	for {
+		b, ok := cond.(*ast.BinaryExpr)
+		if !ok || b.Op != token.LOR {
+			break
+		}
+		cond = ast.Unparen(b.X)
+	}
+	b, ok := cond.(*ast.BinaryExpr)
+	if !ok || b.Op != token.EQL {
+		return guardNone
+	}
+	x, y := ast.Unparen(b.X), ast.Unparen(b.Y)
+	if isNil(x) {
+		x, y = y, x
+	}
+	if id, ok := x.(*ast.Ident); !ok || m.info.Uses[id] != p || !isNil(y) {
+		return guardNone
+	}
+	switch last := is.Body.List[len(is.Body.List)-1].(type) {
+	case *ast.ReturnStmt:
+		return guardProves
+	case *ast.ExprStmt:
+		if c, ok := last.X.(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "panic" && m.info.Uses[id] == types.Universe.Lookup("panic") {
+				return guardProves
+			}
+		}
+	case *ast.AssignStmt:
+		if len(last.Lhs) != 1 || len(last.Rhs) != 1 || last.Tok != token.ASSIGN {
+			return guardNone
+		}
+		if id, ok := last.Lhs[0].(*ast.Ident); !ok || m.info.Uses[id] != p {
+			return guardNone
+		}
+		switch r := ast.Unparen(last.Rhs[0]).(type) {
+		case *ast.UnaryExpr:
+			if _, lit := ast.Unparen(r.X).(*ast.CompositeLit); lit && r.Op == token.AND {
+				return guardProves
+			}
+		case *ast.CallExpr:
+			if id, ok := r.Fun.(*ast.Ident); ok && id.Name == "new" && m.info.Uses[id] == types.Universe.Lookup("new") {
+				return guardProves
+			}
+		}
+		return guardDefaults
+	}
+	return guardNone
+}
+
+// surelyDerefs reports whether running s always reads through the
+// pointer p (a field of it, or *p) before anything else can leave s:
+// in the expressions s evaluates first, outside function literals and
+// the right side of && and ||. With p nil the original panics there.
+func (m *migrator) surelyDerefs(s ast.Stmt, p *types.Var) bool {
+	var first []ast.Node
+	add := func(es ...ast.Expr) {
+		for _, e := range es {
+			if e != nil {
+				first = append(first, e)
+			}
+		}
+	}
+	switch s := s.(type) {
+	case *ast.ExprStmt:
+		add(s.X)
+	case *ast.AssignStmt:
+		add(s.Rhs...)
+		add(s.Lhs...)
+	case *ast.DeclStmt:
+		if g, ok := s.Decl.(*ast.GenDecl); ok && g.Tok == token.VAR {
+			for _, sp := range g.Specs {
+				add(sp.(*ast.ValueSpec).Values...)
+			}
+		}
+	case *ast.ReturnStmt:
+		add(s.Results...)
+	case *ast.IncDecStmt:
+		add(s.X)
+	case *ast.SendStmt:
+		add(s.Chan, s.Value)
+	case *ast.IfStmt:
+		if s.Init != nil {
+			return m.surelyDerefs(s.Init, p)
+		}
+		add(s.Cond)
+	case *ast.SwitchStmt:
+		if s.Init != nil {
+			return m.surelyDerefs(s.Init, p)
+		}
+		add(s.Tag)
+	case *ast.ForStmt:
+		if s.Init != nil {
+			return m.surelyDerefs(s.Init, p)
+		}
+		add(s.Cond)
+	case *ast.RangeStmt:
+		add(s.X)
+	}
+	isP := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && m.info.Uses[id] == p
+	}
+	found := false
+	for _, n := range first {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.BinaryExpr:
+				if n.Op == token.LAND || n.Op == token.LOR {
+					found = found || m.surelyDerefsExpr(n.X, p)
+					return false
+				}
+			case *ast.StarExpr:
+				found = found || isP(n.X)
+			case *ast.SelectorExpr:
+				if sel := m.info.Selections[n]; sel != nil && sel.Kind() == types.FieldVal && isP(n.X) {
+					found = true
+				}
+			}
+			return !found
+		})
+	}
+	return found
+}
+
+func (m *migrator) surelyDerefsExpr(e ast.Expr, p *types.Var) bool {
+	return m.surelyDerefs(&ast.ExprStmt{X: e}, p)
+}
+
+// usesWorld reports whether s uses the function's World, w: the name
+// (not a field or a literal's key called w), a World field left to
+// spliceWorld, or a select, whose World the text pass writes.
+func usesWorld(s ast.Stmt) bool {
+	skip := map[*ast.Ident]bool{}
+	found := false
+	ast.Inspect(s, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			skip[n.Sel] = true
+		case *ast.KeyValueExpr:
+			if id, ok := n.Key.(*ast.Ident); ok {
+				skip[id] = true
+			}
+		case *ast.SelectStmt:
+			found = true
+		case *ast.Ident:
+			if (n.Name == "w" && !skip[n]) || strings.HasPrefix(n.Name, fillMarker) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 const (
 	paramMarker    = "__dstWorldParam"
 	fallbackMarker = "__dstWorldFallback"
-	fillMarker     = "__dstWorldFill"
-	fieldMarker    = "__dstWorldField"
-	ownMarker      = "__dstWorldOwn"
-	noElseMarker   = "__dstNoElse"
+	// fallbackMidMarker is the fallback below the top of the body (no
+	// blank line after); fallbackSafeMarker reads the field only when
+	// the config pointer isn't nil.
+	fallbackMidMarker  = "__dstWorldMidFallback"
+	fallbackSafeMarker = "__dstWorldSafeFallback"
+	fillMarker         = "__dstWorldFill"
+	fieldMarker        = "__dstWorldField"
+	ownMarker          = "__dstWorldOwn"
+	noElseMarker       = "__dstNoElse"
 )
 
 var (
@@ -185,7 +433,10 @@ var (
 	ownRE       = regexp.MustCompile(`(?m)^(\t+)` + ownMarker + `(\w+)\s+\*dst\.World\n`)
 	noElseRE    = regexp.MustCompile(`\} else \{\n\t*` + noElseMarker + `\(\)\n\t*\}`)
 	fallbackRE  = regexp.MustCompile(`(?m)^(\t+)` + fallbackMarker + `\((.*)\)\n`)
-	fillRE      = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
+	fallbackMid = regexp.MustCompile(`(?m)^(\t+)` + fallbackMidMarker + `\((.*)\)\n`)
+	// The marker follows the statement before it (or the body's brace).
+	fallbackSafe = regexp.MustCompile(`(?m)^(\t+)` + fallbackSafeMarker + `\((\w+)\.(.*)\)\n`)
+	fillRE       = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
 )
 
 // spliceWorld writes out the markers worldParam, worldFallback and
@@ -198,6 +449,8 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = ownRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Its constructors set it.\n${1}${2} *dst.World\n"))
 	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))
+	src = fallbackMid.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n"))
+	src = fallbackSafe.ReplaceAll(src, []byte("${1}w := dst.Or(nil)\n${1}if ${2} != nil {\n${1}\tw = dst.Or(${2}.${3})\n${1}}\n\n"))
 	for {
 		loc := fillRE.FindSubmatchIndex(src)
 		if loc == nil {

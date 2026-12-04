@@ -53,7 +53,8 @@ branch:
 
 <<< @/snippets/proving/switches.go#fix-first
 
-A raft fix hit this: its condition read state through a lock.
+A condition that reads state through a lock is the common way to get
+this wrong.
 :::
 
 A test that shows the fix sweeps with the bug on, asserts the sweep
@@ -67,16 +68,16 @@ assertion between them holds.
 ## Validating a fix: hunt wide
 
 A fix that makes its seed pass has fixed *that* history. Hunt a
-thousand seeds or more, every known fix on. On raft, a correct fix made
-a long-removed server campaign forever in about one seed in a thousand;
-a 300-seed hunt missed it.
+thousand seeds or more, every known fix on: a fix that is right for its
+bug can break something else once in a thousand seeds, which a few
+hundred seeds miss.
 
 ## Run a control
 
 After any harness or library change, sweep with every known bug fixed
 or off. It should find nothing. Classify anything it finds before
-fixing: in the case studies, these were over-strong checks, impossible
-harness situations, and real mechanisms nobody had seen.
+fixing: a check that promises too much, a situation the test set up
+that can't happen, or a real bug nobody had seen.
 
 ## Measuring the sweep itself: dstbench
 
