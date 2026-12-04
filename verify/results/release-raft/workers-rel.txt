@@ -1,0 +1,79 @@
+=== RUN   TestDSTPhase3Sweep
+    dst_phase3_test.go:263: 300 seeds from 1: 1h41m50.141s simulated in 8.197s (745x), 11584716 steps
+    dst_phase3_test.go:263: coverage (seeds that reached it, and times summed over seeds):
+          a ReadIndex read                                   251 seeds ( 83.7%)     5418 times
+          a close failed (EIO)                                63 seeds ( 21.0%)      107 times
+          a crash lost an unsynced create                     76 seeds ( 25.3%)      133 times
+          a crash lost an unsynced remove                     91 seeds ( 30.3%)      212 times
+          a crash lost an unsynced truncate                   28 seeds (  9.3%)       34 times
+          a crash lost an unsynced write                      50 seeds ( 16.7%)       67 times
+          a create found no space (ENOSPC)                     9 seeds (  3.0%)        9 times
+          a directory fsync failed (EIO)                      60 seeds ( 20.0%)       77 times
+          a directory operation failed (EIO)                  37 seeds ( 12.3%)       52 times
+          a host has a slow disk                             124 seeds ( 41.3%)      298 times
+          a leadership transfer failed                        44 seeds ( 14.7%)       68 times
+          a leadership transfer succeeded                     71 seeds ( 23.7%)      225 times
+          a link blocks UDP                                   65 seeds ( 21.7%)      366 times
+          a link is slow                                     131 seeds ( 43.7%)     1146 times
+          a lost server was removed                           17 seeds (  5.7%)       21 times
+          a member's raft was shut down                        3 seeds (  1.0%)       16 times
+          a membership change was refused                     35 seeds ( 11.7%)       58 times
+          a membership change's outcome is unknown            40 seeds ( 13.3%)       86 times
+          a node's startup failed on the disk                229 seeds ( 76.3%)    23932 times
+          a process died of a panic                          191 seeds ( 63.7%)      408 times
+          a read failed (EIO)                                 26 seeds (  8.7%)       31 times
+          a read through the log                             249 seeds ( 83.0%)     5009 times
+          a remote client followed a redirect                165 seeds ( 55.0%)     5474 times
+          a remote client retried                            300 seeds (100.0%)    24254 times
+          a remote client's operation succeeded              269 seeds ( 89.7%)     9012 times
+          a removed server was shut down                      24 seeds (  8.0%)       28 times
+          a retried command was deduplicated                 144 seeds ( 48.0%)     3111 times
+          a server forwarded a request to the leader         127 seeds ( 42.3%)     7197 times
+          a server was lost for good                          56 seeds ( 18.7%)       67 times
+          a snapshot was persisted                           145 seeds ( 48.3%)     1385 times
+          a write committed                                  267 seeds ( 89.0%)     9933 times
+          a write failed (EIO)                                69 seeds ( 23.0%)      123 times
+          a write found the disk full                        189 seeds ( 63.0%)    25465 times
+          an FSM was restored from a snapshot                115 seeds ( 38.3%)      416 times
+          an fsync failed (EIO)                              166 seeds ( 55.3%)      772 times
+          an unknown write never took effect                 289 seeds ( 96.3%)      289 times
+          connection reset at heal                            88 seeds ( 29.3%)      752 times
+          disk kept a directory change without an earlier one    12 seeds (  4.0%)       15 times
+          disk lost unsynced writes                          124 seeds ( 41.3%)      275 times
+          disk tore a write                                   10 seeds (  3.3%)       11 times
+          disk wrote a file back out of order (holes)         27 seeds (  9.0%)       35 times
+          fault: disk.errors.close                            63 seeds ( 21.0%)      109 times
+          fault: disk.errors.dir-fsync                        61 seeds ( 20.3%)       79 times
+          fault: disk.errors.fsync                           166 seeds ( 55.3%)      777 times
+          fault: disk.errors.meta                             38 seeds ( 12.7%)       54 times
+          fault: disk.errors.no-space                          9 seeds (  3.0%)        9 times
+          fault: disk.errors.read                             27 seeds (  9.0%)       32 times
+          fault: disk.errors.write                            70 seeds ( 23.3%)      126 times
+          fault: disk.full                                   194 seeds ( 64.7%)      624 times
+          fault: disk.holes                                   27 seeds (  9.0%)       35 times
+          fault: disk.power-loss-in-io                        86 seeds ( 28.7%)      144 times
+          fault: disk.stall                                  128 seeds ( 42.7%)      975 times
+          fault: disk.torn                                    17 seeds (  5.7%)       21 times
+          fault: host.crash                                  185 seeds ( 61.7%)      914 times
+          fault: host.lose                                    56 seeds ( 18.7%)       67 times
+          fault: host.pause                                  197 seeds ( 65.7%)     1040 times
+          fault: host.slow                                   109 seeds ( 36.3%)    29199 times
+          fault: link.cut                                    195 seeds ( 65.0%)     1136 times
+          fault: link.heal-reset                              88 seeds ( 29.3%)      752 times
+          fault: link.reset                                   86 seeds ( 28.7%)      164 times
+          host lost                                           69 seeds ( 23.0%)       90 times
+          host powered off                                   161 seeds ( 53.7%)      544 times
+          link lost a segment                                139 seeds ( 46.3%)     4466 times
+          membership: AddNonvoter                             59 seeds ( 19.7%)       82 times
+          membership: AddVoter                                53 seeds ( 17.7%)      106 times
+          membership: DemoteVoter                             18 seeds (  6.0%)       22 times
+          membership: RemoveServer                            34 seeds ( 11.3%)       62 times
+          near miss: a membership change asked before the leader committed its term    21 seeds (  7.0%)       37 times
+          raft config: TrailingLogs 0                         73 seeds ( 24.3%)       73 times
+          raft config: few trailing logs                     189 seeds ( 63.0%)      189 times
+          raft config: pre-vote off                          105 seeds ( 35.0%)      105 times
+          raft config: small append batches                  159 seeds ( 53.0%)      159 times
+          two membership changes at once                      62 seeds ( 20.7%)       80 times
+    dst_phase3_test.go:263: states: 335 distinct; progress (highest reached): largest commit lag 674, ms a Figure 8 window stayed open 3153, ms without a leader 13916, stress conditions at once 7, term spread 26
+--- PASS: TestDSTPhase3Sweep (8.21s)
+PASS

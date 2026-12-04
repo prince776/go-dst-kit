@@ -1,0 +1,28 @@
+--- ../raft/dst_cluster_test.go	2026-12-04 04:05:52
++++ dst_cluster_test.go	2026-12-04 04:08:14
+@@ -13,6 +13,7 @@
+ // memory outside the simulation (for now) and survive crashes whole.
+ 
+ import (
++	"bufio"
+ 	"fmt"
+ 	"io"
+ 	"os"
+@@ -334,6 +335,17 @@
+ 	}
+ 	trans := NewNetworkTransportWithConfig(&NetworkTransportConfig{Stream: stream, MaxPool: 3, Timeout: transTimeout,
+ 		Logger: hclog.NewNullLogger(), World: w})
++	c.h.OnRelease(func() { // measurement only: empty the pooled connections' buffers in place
++		for k, e := range trans.connPool {
++			for _, nc := range e {
++				if nc.w != nil {
++					*nc.w = bufio.Writer{}
++				}
++				nc.dec, nc.enc = nil, nil
++			}
++			delete(trans.connPool, k)
++		}
++	})
+ 	retain := 1
+ 	if c.knobs != nil && !c.spec.oneSnapshot {
+ 		retain = c.knobs.retain
