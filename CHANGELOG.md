@@ -64,7 +64,7 @@ release:
 | `dsttest.WithDisk(mk)` | `dsttest.RootDisk(mk)` |
 | `dsttest.WithMount(dir, mk)`, `Device(name, mk, MountAt(dir))`, `DeviceOption` | `dsttest.Mount(dir, dsttest.Disk(mk), dsttest.Named(name))` |
 | `Harness.Cut(from, to)` | the timeline: `Harness.Timeline()`, `Harness.Link(from, to)`, `Harness.Quiet(...)` |
-| `dsttest.Shrink`, `Shrunk` | package `experimental/shrink` |
+| `dsttest.Shrink`, `Shrunk` | package `dsttest/shrink` (experimental) |
 | `dst.Exit(w, code)` | `w.Exit(code)` |
 | `dst.Get[T](w)` | `dst.OnlyDevice[T](w)` |
 | `faults.X` variables (`faults.HostPowerLoss`, `faults.Gray`, ...) | functions: `faults.HostPowerLoss()`, `faults.Gray()` |

@@ -79,7 +79,7 @@ one run, sending the same snapshot forever.
 - **Is the fault outside the contract?** Silent disk corruption is fair
   only to a system that checksums its data.
 
-Then shrink it: `experimental/shrink` drops fault classes and events
+Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
 
 ## 6. A seed that runs differently twice

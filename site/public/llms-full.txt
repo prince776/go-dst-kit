@@ -3435,7 +3435,7 @@ one run, sending the same snapshot forever.
 - **Is the fault outside the contract?** Silent disk corruption is fair
   only to a system that checksums its data.
 
-Then shrink it: `experimental/shrink` drops fault classes and events
+Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
 
 ## 6. A seed that runs differently twice
@@ -5217,7 +5217,7 @@ Each default beat measured alternatives:
 # Shrinking (experimental)
 
 ::: warning Experimental
-Shrinking lives in `experimental/shrink`, outside the library's
+Shrinking lives in `dsttest/shrink`, outside the library's
 compatibility promise. It works and is tested, but it rarely makes real
 failures much smaller. It's here for those who want to experiment, and
 as a record of what was tried.
@@ -5303,7 +5303,7 @@ documents every identifier, with runnable examples.
 | [`dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; our two; the contract suites |
 | [`dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
-| [`experimental/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
+| [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `contrib/errgroup`, `contrib/rate`, `contrib/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
@@ -6504,7 +6504,7 @@ From v1.0.0, each package promises this:
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `contrib/...` (module `.../contrib`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
-| `experimental/shrink` | experimental | may change or go away in any release |
+| `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
 | `internal/...` | none | not importable |
@@ -6835,7 +6835,7 @@ release:
 | `dsttest.WithDisk(mk)` | `dsttest.RootDisk(mk)` |
 | `dsttest.WithMount(dir, mk)`, `Device(name, mk, MountAt(dir))`, `DeviceOption` | `dsttest.Mount(dir, dsttest.Disk(mk), dsttest.Named(name))` |
 | `Harness.Cut(from, to)` | the timeline: `Harness.Timeline()`, `Harness.Link(from, to)`, `Harness.Quiet(...)` |
-| `dsttest.Shrink`, `Shrunk` | package `experimental/shrink` |
+| `dsttest.Shrink`, `Shrunk` | package `dsttest/shrink` (experimental) |
 | `dst.Exit(w, code)` | `w.Exit(code)` |
 | `dst.Get[T](w)` | `dst.OnlyDevice[T](w)` |
 | `faults.X` variables (`faults.HostPowerLoss`, `faults.Gray`, ...) | functions: `faults.HostPowerLoss()`, `faults.Gray()` |
@@ -10339,7 +10339,7 @@ type Path struct {
 	// order, and skips the effect of those listed, drawing as it would
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
-	// "inject: fault event 3: crash"). experimental/shrink fills it in.
+	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
 	Drop []int
 }
     Path names a run: a root seed and, optionally, forks. The root seed decides
@@ -10610,7 +10610,7 @@ type Result struct {
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
 	// out), and FaultLog those events, in order: what a shrinker drops
-	// (experimental/shrink).
+	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed

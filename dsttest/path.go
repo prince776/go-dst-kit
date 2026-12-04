@@ -36,7 +36,7 @@ type Path struct {
 	// order, and skips the effect of those listed, drawing as it would
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
-	// "inject: fault event 3: crash"). experimental/shrink fills it in.
+	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
 	Drop []int
 }
 

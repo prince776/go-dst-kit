@@ -8,7 +8,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
-	"github.com/prince776/go-dst-kit/experimental/shrink"
+	"github.com/prince776/go-dst-kit/dsttest/shrink"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/faults"
 )
