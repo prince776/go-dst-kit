@@ -219,7 +219,16 @@ func TestSharedBetweenSimulationsIsMisuse(t *testing.T) {
 			wg.Done()
 		}, func(*dst.World, func() bool) { wg.Wait() }},
 		{"Cond", func(w *dst.World, release func() bool) {
-			w.Go(func() { cmu.Lock(); cond.Wait(); cmu.Unlock() })
+			// A Cond learns its simulation only when one of its goroutines
+			// waits: the holder says it holds only once its waiter has
+			// (the flag and the wait are one step, no scheduling point
+			// between), or the other simulation may wait first and see
+			// nothing shared.
+			var waiting atomic.Bool
+			w.Go(func() { cmu.Lock(); waiting.Store(true); cond.Wait(); cmu.Unlock() })
+			for !waiting.Load() {
+				w.Sleep(time.Microsecond)
+			}
 			for !release() {
 				w.Sleep(time.Microsecond)
 			}
