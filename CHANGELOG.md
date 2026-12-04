@@ -80,7 +80,7 @@ Goroutines still blocked when a run ends stay parked for good, and keep
 what they reference. Once a run's `Result` is complete, the runner now
 empties the run in place, so they keep shells: the scheduler's state,
 every device that implements the new `device.Releaser` (`Release()`;
-simdisk, simnet and `examples/blobfs` do), and every function the new
+simdisk, simnet and `examples/systems/blobfs` do), and every function the new
 `Harness.OnRelease(fn)` registered, for a test's fakes. A device or
 fake of your own that holds much data should implement or register one
 ([devices-released], [on-release-called]).
