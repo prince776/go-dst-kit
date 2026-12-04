@@ -172,6 +172,9 @@
 //     call's operand; otherwise it stays, its declaration and every
 //     call on it alike, reported with the reason. sync/atomic's types become dst's of the same name unless
 //     the package hands one to another package's function.
+//   - [flags-checked-first] A -test-world that isn't a Go expression is
+//     an error before any file is rewritten, not a panic partway
+//     through a package.
 //   - [fallback-after-nil-check] -world-field's read of the World from
 //     a config passed by pointer (w := dst.Or(opts.World)) never
 //     dereferences a nil the original didn't: it goes where the function
@@ -391,6 +394,11 @@ func main() {
 	for _, name := range strings.Split(*goschedFlag, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			gosched[name] = false // set once a function of that name is met
+		}
+	}
+	if tw, _ := worldImport(*testWorld); tw != "" {
+		if _, err := parseExpr(tw); err != nil {
+			fatal(fmt.Errorf("-test-world %q isn't a Go expression: %v", *testWorld, err))
 		}
 	}
 	threading := parseWorldThreading(*worldParamFlag, *worldFieldFlag)
@@ -1549,13 +1557,18 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 		}
 	case "path/filepath":
 		switch s.Sel.Name {
-		case "Walk", "WalkDir", "Glob":
+		case "Walk", "WalkDir", "Glob", "Abs":
 			if !m.realFS {
 				// filepath's own in the production World (dst.WalkDir).
 				n.Fun = sel(ast.NewIdent("dst"), s.Sel.Name)
 				n.Args = append([]ast.Expr{call(sel(m.w(), "FS"))}, n.Args...)
 				setPos(n, pos)
 				m.changes++
+			}
+		case "EvalSymlinks":
+			if !m.realFS {
+				e, _ := subst.Lookup("path/filepath", "", "EvalSymlinks")
+				m.warn(n, "filepath.EvalSymlinks has no World equivalent; kept, it still uses the real process's: "+e.Use)
 			}
 		}
 	case "io":
@@ -1652,7 +1665,7 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 // of another shape): used as values, they are reported ([func-values]).
 var valueOnly = map[string]map[string]bool{
 	"context":       {"WithCancel": true, "WithTimeout": true, "WithDeadline": true, "WithCancelCause": true, "WithTimeoutCause": true, "WithDeadlineCause": true, "AfterFunc": true},
-	"path/filepath": {"Walk": true, "WalkDir": true, "Glob": true},
+	"path/filepath": {"Walk": true, "WalkDir": true, "Glob": true, "Abs": true},
 	"io":            {"Pipe": true},
 	"net":           {"DialTimeout": true, "Pipe": true},
 	"net/http":      {"ListenAndServe": true, "Serve": true},
@@ -1834,7 +1847,8 @@ func (m *migrator) fileCall(n *ast.CallExpr, s *ast.SelectorExpr, pkg string) {
 		case "Lstat":
 			m.warn(n, "os.Lstat has no World equivalent; it still uses the real filesystem (w.FS().Stat would do where no symbolic link can be: the real World's Stat follows them)")
 		default:
-			m.warn(n, pkg+"."+name+" has no World equivalent; it still uses the real filesystem")
+			e, _ := subst.Lookup(pkg, "", name)
+			m.warn(n, pkg+"."+name+" has no World equivalent; kept, it still uses the real process's: "+e.Use)
 		}
 		return
 	default:

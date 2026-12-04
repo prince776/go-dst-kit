@@ -3,6 +3,7 @@ package dst
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -39,6 +40,22 @@ func (f *osFS) Truncate(name string, size int64) error {
 		return err
 	}
 	return os.Truncate(p, size)
+}
+
+// Getwd is os.Getwd unrooted; rooted, the root, "." (dst.Getwd).
+func (f *osFS) Getwd() (string, error) {
+	if f.dir == "" {
+		return os.Getwd()
+	}
+	return ".", nil
+}
+
+// Abs is filepath.Abs unrooted; rooted, the name cleaned (dst.Abs).
+func (f *osFS) Abs(name string) (string, error) {
+	if f.dir == "" {
+		return filepath.Abs(name)
+	}
+	return path.Clean(name), nil
 }
 
 // tempDir is the directory MkdirTemp and CreateTemp use: dir itself

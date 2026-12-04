@@ -52,7 +52,10 @@ variants, `AfterDone`.
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`.
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`; `Getwd`
+and `Abs` (`os.Getwd` and `filepath.Abs` in production; on a simulated
+disk the working directory is its root, `"."`, and `Abs` cleans a name
+without making it absolute).
 
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`;
 `DialTimeout`, `Pipe`, `NetPipe`.

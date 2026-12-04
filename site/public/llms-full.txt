@@ -2444,9 +2444,13 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 It checks **simulated code**: a package one of whose non-test files
 imports `dst`, or any of whose files has a `//dst:simulated` comment
 (`dstmigrate` writes one into each package it rewrites). A `_test.go`
-file is checked only when it imports a go-dst-kit package: a package's
-ordinary tests run in the real World. Two opt-outs, each a written-down
-decision:
+file is checked only when it imports a go-dst-kit package, and not when
+it builds the real World (imports `realworld`) without importing
+`dsttest`: that is the package's ordinary tests on the real World, as
+`dstmigrate -tests -test-world 'realworld.Default()'` writes them, and
+nothing simulated runs them. A helper that simulations call belongs in a
+test file that doesn't import `realworld`, where it is checked. Two
+opt-outs, each a written-down decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;
@@ -3290,10 +3294,16 @@ run as misuse, with the stack. Reading the clock and taking a free
 `dst.Mutex` are fine. It runs on every step, so keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.PowerOff()`, then `m.World().FS()`).
+its disk (`m.PowerOff()`, then `m.World().FS()`). A powered-off host's
+World gives only its disk, clock and randomness: starting a goroutine,
+a sleep or timer, or the network on it fails the run as misuse.
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](guides/proving-checks.md) match failures by name.
+**`FailCheck(name, err)`** is the named form, callable from any goroutine
+of the run, a host's own code included: a boot that finds its recovered
+state wrong fails the run as the check `name`, and a plant names it like
+an `Always` or `Final`.
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.
@@ -3842,7 +3852,10 @@ seed 2 failed: final check "every write applied once" failed: 975 writes acknowl
 ```
 
 Only cuts and resets here, so the bug is in handling a lost reply, not
-crash recovery. `trace:` is the run's fingerprint.
+crash recovery. A check that powers a host off to read its disk crashes
+it as a fault would, so the line says so even with no fault on: `faults:
+none; the test itself powered off db (its disk kept only what was
+durable)`. `trace:` is the run's fingerprint.
 
 `-dst.keepgoing` lists every failing seed, not just three. Group them by
 failed check and direction (more applied than acknowledged, or fewer);
@@ -4787,6 +4800,20 @@ A running host's disk passes `os`'s contract suite: reads see every
 completed write, renames are atomic, and errors are `*fs.PathError`s
 wrapping the same `syscall` errors. Only crashes differ.
 
+## Names are relative to the disk's root
+
+A host's processes name files as `os.Root` does: relative to the disk's
+root, never absolute, never climbing out with `..`. Every host has a
+tree of its own, so no absolute path of the test's machine can mean
+anything on it; such a name fails with `path escapes from parent`,
+which names the remedy. The root is the process's working directory:
+`dst.Getwd(w.FS())` is `"."`, and `dst.Abs(w.FS(), name)` is the name
+cleaned (`"data/../wal"` is `"wal"`), so a program that makes its paths
+absolute before joining and opening them reaches the same files. In
+production both are `os.Getwd` and `filepath.Abs`, unchanged. Code that
+branches on `filepath.IsAbs` of the result sees `false` in a simulation;
+`os.Chdir` has no World form (dstlint reports it).
+
 ## Two layers: the page cache and the platter
 
 Each file has a **written** state (the page cache, which reads see) and
@@ -5243,7 +5270,8 @@ determinism golden didn't move:
   `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
   `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
   `Readdirnames`); most have one fixed case in the contract suite.
-  `TestModelCoversTheSurface` lists each with its reason.
+  `TestModelCoversTheSurface` lists each with its reason. `Getwd` and
+  `Abs` touch no file; their own test pins them.
 - **Network**: the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers; `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported
@@ -6047,7 +6075,10 @@ variants, `AfterDone`.
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`.
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`; `Getwd`
+and `Abs` (`os.Getwd` and `filepath.Abs` in production; on a simulated
+disk the working directory is its root, `"."`, and `Abs` cleans a name
+without making it absolute).
 
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`;
 `DialTimeout`, `Pipe`, `NetPipe`.
@@ -6232,6 +6263,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `os.ReadFile`, `WriteFile`, `Create`, `Open` | `dst.ReadFile(w.FS(), ...)`, ... | `dst.SyncDir(fsys, dir)` to fsync a directory |
 | `os.Chmod`, `Chtimes`, `Truncate`, `MkdirTemp`, `CreateTemp`, `DirFS` | `dst.Chmod(w.FS(), ...)`, ... | os's own in production; simulated temporary names come from a counter, `MkdirTemp("", ...)` goes in `tmp`; modes and times aren't crash-modelled |
 | `filepath.Walk`, `WalkDir`, `Glob` | `dst.Walk(w.FS(), ...)`, ... | filepath's own in production (symbolic links as there) |
+| `os.Getwd`, `filepath.Abs` | `dst.Getwd(w.FS())`, `dst.Abs(w.FS(), name)` | os's and filepath's own in production; on a simulated disk the working directory is its root, `"."`, and `Abs` only cleans a name (an absolute one would escape the disk). `os.Chdir` stays, reported |
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
@@ -7073,12 +7105,16 @@ turns `clock.Now()` into `dstclock.Now(w)` and `m.Elapsed()` into
 Other flags and rewrites:
 
 - `-tests` also rewrites `_test.go` files. `-test-world` gives their
-  World expression, usually a real one:
-  `'realworld.New(realworld.Options{})'`, or a helper by import path,
-  `'example.com/app/internal/dstworld.Real()'`, imported where used.
+  World expression, written out at every use, usually the real one:
+  `'realworld.Default()'` (one World, made once), or a helper by import
+  path, `'example.com/app/internal/dstworld.Real()'`, imported where
+  used. dstlint leaves test files that build the real World without
+  importing `dsttest` unchecked: they are the package's ordinary tests.
 - `-real-fs 'peersjson.go,*_test.go'` leaves os file I/O alone in the
-  matching files (base-name patterns): tests' temporary directories,
-  operator tools.
+  matching files (base-name patterns): tests' temporary directories and
+  fixtures, operator tools. Tests that use files only to set up and
+  clean up want `-real-fs '*_test.go'`, or every `os.RemoveAll` becomes
+  a call on the test World's FS.
 - `-world-param 'randomTimeout,Store.snapshotName'` gives the named
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
@@ -7706,6 +7742,47 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **The faults line names a test's own power-off.** A failure whose
+  Final or check powered a host off reported `faults: none`, hiding
+  that the crash model had been applied; it now adds "the test itself
+  powered off HOST (its disk kept only what was durable)". A fault's
+  power-off isn't listed there.
+- **A powered-off host's World is for its disk only.** After
+  `m.PowerOff()` (or a kill, until the restart), `m.World().FS()` reads
+  what the crash kept and may write what the next boot reads, and
+  `Now` and `Rand` answer. `Go`, `GoNamed`, `Sleep`, every timer and
+  ticker, and `Net()` on it fail the run as misuse naming the host.
+  Before, a goroutine started there silently never ran, a timer
+  deadlocked the run, and `Listen` succeeded on a host that was off.
+- **`Harness.FailCheck(name, err)`** fails the run as the named check,
+  from any goroutine of the run, a host's boot code included, and
+  registers the name, so `Plants` matches a plant caught there as it
+  matches an `Always` or `Final`. The workaround through a named
+  `Always` is no longer needed.
+- **dstlint leaves real-World test files unchecked**: a `_test.go`
+  file that imports `realworld` and not `dsttest` is the package's
+  ordinary tests on the real World (what `dstmigrate -tests` writes), so
+  its `sync/atomic` calls and other escapes are no longer reported. A
+  file importing `dsttest`, or `dst` alone (a helper simulations call),
+  is checked as before. dstmigrate rejects a `-test-world` that isn't a
+  Go expression up front instead of panicking.
+- **`dsttest.Plants` says which checks failed a plant's seeds** when
+  none was the plant's own: "no seed of 8 failed by its own checks
+  [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known
+  base bugs" even for a plant declaring no KnownBase; known base bugs
+  are now mentioned only when some of the seeds are listed.
+- **`dst.Getwd(fsys)` and `dst.Abs(fsys, name)`** are `os.Getwd` and
+  `filepath.Abs` on the World's filesystem: os's and filepath's own in
+  production. On a simulated disk (or a rooted or supplied FS) the
+  working directory is the root, `"."`, and `Abs` cleans the name
+  without making it absolute, so a program that makes its paths
+  absolute (tidwall/wal's `Open`) reaches the same files instead of
+  failing every seed with "path escapes from parent". dstmigrate
+  rewrites `os.Getwd` and `filepath.Abs` to them; dstlint reports them,
+  and now also `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+  `UserCacheDir`, `UserConfigDir`, `os.Executable` and
+  `ioutil.ReadDir`, which dstlint didn't see. The "path escapes from parent" error names
+  the remedy.
 - **dstmigrate `-world-field` no longer adds a nil dereference.** It
   put `w := dst.Or(opts.World)` at the top of the function, above the
   function's own `if opts == nil` check, so a documented
@@ -8618,6 +8695,15 @@ var ErrStopped = errors.New("dst: the call stopped at this step")
 
 FUNCTIONS
 
+func Abs(fsys FS, name string) (string, error)
+    Abs is filepath.Abs on fsys: filepath's own on the real World's production
+    filesystem. On any other, names are relative to its root, the working
+    directory (Getwd), so the name made absolute is the name itself, cleaned:
+    Abs("data/../wal") is "wal", and a program that makes its paths absolute
+    before joining and opening them names the same files on a simulated disk.
+    filepath.IsAbs of the result is false there: code that branches on it
+    behaves differently in a simulation.
+
 func AfterDone(ctx context.Context, f func()) (stop func() bool)
     AfterDone is context.AfterFunc for a World: once ctx is done, f runs in its
     own goroutine (a goroutine of the context's World, for a simulated context),
@@ -8763,6 +8849,22 @@ func FileChmod(f File, mode fs.FileMode) error
 func FreeSpace(fsys FS) (free uint64, ok bool)
     FreeSpace reports the bytes free for writing on fsys (statfs(2)'s available
     blocks), ok false if fsys can't tell.
+
+func Getwd(fsys FS) (string, error)
+    Getwd is os.Getwd on fsys: os's own on the real World's production
+    filesystem (realworld with no Options.Dir or FS). Every other filesystem
+    (a simulated disk, one rooted at a Dir, one a program supplies) names files
+    relative to its root, and that root is the working directory: Getwd is ".",
+    the name of the root such a filesystem accepts. A simulated process has no
+    other working directory; os.Chdir has no World form.
+
+    Verified:
+      - [getwd-abs] On the real World's production filesystem Getwd and Abs
+        are os.Getwd and filepath.Abs, results and errors alike, also after a
+        Chdir. On any other, Getwd is "." and Abs(name) is path.Clean(name):
+        a relative name stays relative, so the filesystem reaches the file the
+        original name did (an absolute path from filepath.Abs escapes its root),
+        and an absolute or climbing name is still rejected.
 
 func Glob(fsys FS, pattern string) ([]string, error)
     Glob is filepath.Glob on fsys: filepath's own on a filesystem with a Glob
@@ -10562,6 +10664,15 @@ Verified:
     the setup doesn't register. A seed in the plant's KnownBase that fails by
     another check is reported, not a problem, and doesn't count as a catch;
     one that passes, or that the plant's checks catch, is reported as stale.
+  - [faults-line-says-test-power-off] A failure's report (and -dst.v's line for
+    a replayed seed) adds to its faults line "the test itself powered off HOST
+    (its disk kept only what was durable)" for each host the test's own code
+    powered off (a Final, a check, the workload); a power-off by a fault isn't
+    listed there.
+  - [fail-check-named] Harness.FailCheck(name, err), called from any
+    goroutine of the run (a host's boot code included), fails the run with an
+    *InvariantError named name, and name is registered: a plant whose Checks
+    name it is caught by it, and one naming another check is not.
 
 Depends on: dst, dstbugs, internal/simworld
 
@@ -10881,6 +10992,14 @@ func (h *Harness) Fail(err error)
     Fail fails the run with err (from workload goroutines that detect a
     violation).
 
+func (h *Harness) FailCheck(name string, err error)
+    FailCheck fails the run as the check name failing with err: an
+    *InvariantError of that name, which Plants matches like an Always or Final
+    check of the name, and the name counts as one the setup registers. It may
+    be called from any goroutine of the run: the workload's, a Final check's,
+    or a host's own code (a boot that finds its recovered state wrong). Only the
+    run's first failure is kept.
+
 func (h *Harness) Failf(format string, args ...any)
     Failf is Fail with a formatted error.
 
@@ -11165,6 +11284,23 @@ func (m *Host) PowerOff()
     PowerOff cuts the host's power now: every process dies, and its disks lose
     what they hadn't made durable. PowerOn boots it again.
 
+    While the host is down its World (m.World()) still gives its FS: a Final
+    check powers a host off and reads what its disk kept through m.World().FS(),
+    or writes there (a corrupted file) before PowerOn. Its clock and randomness
+    may be read too. Anything that would run or wait on the dead host fails
+    the run as misuse naming it: a goroutine (Go, GoNamed), Sleep, a timer or
+    ticker, and the network (Net). Give a library that needs a whole World the
+    host's World after PowerOn, from its boot.
+
+    Verified:
+      - [down-world-fs] On a powered-off (or killed) host's World, FS reads see
+        what the crash kept, FS writes land on the disk the next boot reads,
+        and Now and Rand answer; the run passes.
+      - [down-world-misuse] On it, Go, GoNamed, Sleep, NewTimer, After,
+        AfterFunc, NewTicker, Tick and Net each fail the run with a *MisuseError
+        naming the host, where before a goroutine silently never ran, a timer
+        deadlocked the run, and Listen succeeded.
+
 func (m *Host) PowerOn()
     PowerOn boots a powered-off host (not a lost one).
 
@@ -11257,7 +11393,8 @@ type InvariantError struct {
 	Name string
 	Err  error
 }
-    InvariantError is a broken Always invariant.
+    InvariantError is a broken Always invariant, or a check failed by
+    Harness.FailCheck.
 
 func (e *InvariantError) Error() string
 

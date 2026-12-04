@@ -18,7 +18,10 @@ seed 2 failed: final check "every write applied once" failed: 975 writes acknowl
 ```
 
 Only cuts and resets here, so the bug is in handling a lost reply, not
-crash recovery. `trace:` is the run's fingerprint.
+crash recovery. A check that powers a host off to read its disk crashes
+it as a fault would, so the line says so even with no fault on: `faults:
+none; the test itself powered off db (its disk kept only what was
+durable)`. `trace:` is the run's fingerprint.
 
 `-dst.keepgoing` lists every failing seed, not just three. Group them by
 failed check and direction (more applied than acknowledged, or fewer);

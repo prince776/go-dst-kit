@@ -35,7 +35,10 @@ func TestDeadRunsNothing(t *testing.T) {
 			if kill {
 				s.S.Kill(a.M)
 			}
-			aw.GoNamed("late", func() { ran = append(ran, "late") })
+			// Through the scheduler: the World reports a goroutine started on
+			// a dead host as misuse (dsttest's [down-world-misuse]).
+			s.S.Spawn(a.M, "late", func() { ran = append(ran, "late") })
+			s.S.Yield()
 			w.Sleep(time.Millisecond)
 			_ = tm
 			dst.MakeChan[int](w, 0).Recv() // ends the run in a deadlock

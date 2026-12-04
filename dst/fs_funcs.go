@@ -286,6 +286,43 @@ func walk(fsys FS, path string, info fs.FileInfo, fn filepath.WalkFunc) error {
 	return nil
 }
 
+// Getwd is os.Getwd on fsys: os's own on the real World's production
+// filesystem (realworld with no Options.Dir or FS). Every other
+// filesystem (a simulated disk, one rooted at a Dir, one a program
+// supplies) names files relative to its root, and that root is the
+// working directory: Getwd is ".", the name of the root such a
+// filesystem accepts. A simulated process has no other working
+// directory; os.Chdir has no World form.
+//
+// Verified:
+//   - [getwd-abs] On the real World's production filesystem Getwd and
+//     Abs are os.Getwd and filepath.Abs, results and errors alike, also
+//     after a Chdir. On any other, Getwd is "." and Abs(name) is
+//     path.Clean(name): a relative name stays relative, so the
+//     filesystem reaches the file the original name did (an absolute
+//     path from filepath.Abs escapes its root), and an absolute or
+//     climbing name is still rejected.
+func Getwd(fsys FS) (string, error) {
+	if g, ok := As[interface{ Getwd() (string, error) }](fsys); ok {
+		return g.Getwd()
+	}
+	return ".", nil
+}
+
+// Abs is filepath.Abs on fsys: filepath's own on the real World's
+// production filesystem. On any other, names are relative to its root,
+// the working directory (Getwd), so the name made absolute is the name
+// itself, cleaned: Abs("data/../wal") is "wal", and a program that makes
+// its paths absolute before joining and opening them names the same
+// files on a simulated disk. filepath.IsAbs of the result is false
+// there: code that branches on it behaves differently in a simulation.
+func Abs(fsys FS, name string) (string, error) {
+	if a, ok := As[interface{ Abs(string) (string, error) }](fsys); ok {
+		return a.Abs(name)
+	}
+	return path.Clean(name), nil
+}
+
 // Glob is filepath.Glob on fsys: filepath's own on a filesystem with a
 // Glob method (the real World's), else its algorithm over fsys's Stat
 // and ReadDir.

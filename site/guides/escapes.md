@@ -108,9 +108,13 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 It checks **simulated code**: a package one of whose non-test files
 imports `dst`, or any of whose files has a `//dst:simulated` comment
 (`dstmigrate` writes one into each package it rewrites). A `_test.go`
-file is checked only when it imports a go-dst-kit package: a package's
-ordinary tests run in the real World. Two opt-outs, each a written-down
-decision:
+file is checked only when it imports a go-dst-kit package, and not when
+it builds the real World (imports `realworld`) without importing
+`dsttest`: that is the package's ordinary tests on the real World, as
+`dstmigrate -tests -test-world 'realworld.Default()'` writes them, and
+nothing simulated runs them. A helper that simulations call belongs in a
+test file that doesn't import `realworld`, where it is checked. Two
+opt-outs, each a written-down decision:
 
 - `//dst:real` in any file of a package takes the whole package out, for
   one that imports `dst` only to wire up the real World;

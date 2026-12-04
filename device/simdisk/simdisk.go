@@ -747,7 +747,8 @@ func clean(name string) (string, error) {
 	}
 	c := path.Clean(name)
 	if path.IsAbs(c) || c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New("path escapes from parent")
+		// As os.Root says it, with the usual cause and its remedy.
+		return "", errors.New("path escapes from parent (names here are relative to the filesystem's root: make paths with dst.Abs and dst.Getwd, not filepath.Abs and os.Getwd)")
 	}
 	if c == "." {
 		return "/", nil

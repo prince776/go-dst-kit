@@ -98,13 +98,20 @@ type timelineState struct {
 
 // checkState are the test's checks and what they need.
 type checkState struct {
-	always   []named[func() error]
-	final    []named[func(w *dst.World) error]
-	expect   []string
-	notes    []Note
-	cover    map[string]int // every marker's count (coverage)
-	workload []*sched.Task  // the goroutines the test started (unfinished work)
-	rec      *recorder      // a failure bundle's rerun records (nil: none)
+	always []named[func() error]
+	final  []named[func(w *dst.World) error]
+	// failChecks are the names FailCheck was called with, in order.
+	failChecks []string
+	// downed are the hosts the test's own code powered off (Result's);
+	// injecting is set while a fault acts on a host, whose power-off
+	// isn't the test's.
+	downed    []string
+	injecting bool
+	expect    []string
+	notes     []Note
+	cover     map[string]int // every marker's count (coverage)
+	workload  []*sched.Task  // the goroutines the test started (unfinished work)
+	rec       *recorder      // a failure bundle's rerun records (nil: none)
 }
 
 // exploreState is what guided exploration reads of a run.
@@ -368,6 +375,19 @@ func (h *Harness) Fail(err error) {
 		h.rec.failing(h, "")
 	}
 	h.sim.S.Fail(err)
+}
+
+// FailCheck fails the run as the check name failing with err: an
+// *InvariantError of that name, which Plants matches like an Always or
+// Final check of the name, and the name counts as one the setup
+// registers. It may be called from any goroutine of the run: the
+// workload's, a Final check's, or a host's own code (a boot that finds
+// its recovered state wrong). Only the run's first failure is kept.
+func (h *Harness) FailCheck(name string, err error) {
+	if !slices.Contains(h.failChecks, name) {
+		h.failChecks = append(h.failChecks, name)
+	}
+	h.Fail(&InvariantError{Name: name, Err: err})
 }
 
 // Failf is Fail with a formatted error.

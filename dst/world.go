@@ -282,6 +282,7 @@ func (w *World) GoNamed(name string, fn func()) {
 		return
 	}
 	nilFunc(fn == nil, "World.GoNamed")
+	w.deadUse("start a goroutine")
 	w.s.Current()
 	w.s.Spawn(w.m, name, fn)
 	w.s.Yield()
@@ -358,6 +359,7 @@ func (w *World) Sleep(d time.Duration) {
 		time.Sleep(d)
 		return
 	}
+	w.deadUse("sleep")
 	if d <= 0 {
 		w.s.Sleep(d) // a scheduling point
 		return
@@ -434,7 +436,22 @@ func (w *World) Net() Net {
 	if w.net == nil {
 		panic("dst: this World has no network")
 	}
+	if w.s != nil {
+		w.deadUse("use the network")
+	}
 	return w.net
+}
+
+// deadUse fails the run as misuse when w is a dead host's World (powered
+// off, or its process killed and not yet restarted): of that World only
+// its FS (the disk as the crash left it), the clock and randomness may
+// be used, by the test or another host's goroutine ([dead-world-fs-only]).
+// A goroutine started there would never run, a timer never fire, and a
+// listener would serve a host that is off. Only in a simulation.
+func (w *World) deadUse(what string) {
+	if w.m != nil && w.m.Dead() && w.s.Owns() {
+		w.s.Misuse("tried to " + what + " on the World of " + w.m.Name + ", which is down (powered off or killed): only its FS may be used, to read or prepare what its disk holds; power it on (Host.PowerOn) and use the World its boot gets")
+	}
 }
 
 // Logf writes to w's simulation's event log (shown when replaying a seed

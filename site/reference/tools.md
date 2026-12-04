@@ -71,12 +71,16 @@ turns `clock.Now()` into `dstclock.Now(w)` and `m.Elapsed()` into
 Other flags and rewrites:
 
 - `-tests` also rewrites `_test.go` files. `-test-world` gives their
-  World expression, usually a real one:
-  `'realworld.New(realworld.Options{})'`, or a helper by import path,
-  `'example.com/app/internal/dstworld.Real()'`, imported where used.
+  World expression, written out at every use, usually the real one:
+  `'realworld.Default()'` (one World, made once), or a helper by import
+  path, `'example.com/app/internal/dstworld.Real()'`, imported where
+  used. dstlint leaves test files that build the real World without
+  importing `dsttest` unchecked: they are the package's ordinary tests.
 - `-real-fs 'peersjson.go,*_test.go'` leaves os file I/O alone in the
-  matching files (base-name patterns): tests' temporary directories,
-  operator tools.
+  matching files (base-name patterns): tests' temporary directories and
+  fixtures, operator tools. Tests that use files only to set up and
+  clean up want `-real-fs '*_test.go'`, or every `os.RemoveAll` becomes
+  a call on the test World's FS.
 - `-world-param 'randomTimeout,Store.snapshotName'` gives the named
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's

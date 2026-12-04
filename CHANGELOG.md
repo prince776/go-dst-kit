@@ -199,6 +199,47 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **The faults line names a test's own power-off.** A failure whose
+  Final or check powered a host off reported `faults: none`, hiding
+  that the crash model had been applied; it now adds "the test itself
+  powered off HOST (its disk kept only what was durable)". A fault's
+  power-off isn't listed there.
+- **A powered-off host's World is for its disk only.** After
+  `m.PowerOff()` (or a kill, until the restart), `m.World().FS()` reads
+  what the crash kept and may write what the next boot reads, and
+  `Now` and `Rand` answer. `Go`, `GoNamed`, `Sleep`, every timer and
+  ticker, and `Net()` on it fail the run as misuse naming the host.
+  Before, a goroutine started there silently never ran, a timer
+  deadlocked the run, and `Listen` succeeded on a host that was off.
+- **`Harness.FailCheck(name, err)`** fails the run as the named check,
+  from any goroutine of the run, a host's boot code included, and
+  registers the name, so `Plants` matches a plant caught there as it
+  matches an `Always` or `Final`. The workaround through a named
+  `Always` is no longer needed.
+- **dstlint leaves real-World test files unchecked**: a `_test.go`
+  file that imports `realworld` and not `dsttest` is the package's
+  ordinary tests on the real World (what `dstmigrate -tests` writes), so
+  its `sync/atomic` calls and other escapes are no longer reported. A
+  file importing `dsttest`, or `dst` alone (a helper simulations call),
+  is checked as before. dstmigrate rejects a `-test-world` that isn't a
+  Go expression up front instead of panicking.
+- **`dsttest.Plants` says which checks failed a plant's seeds** when
+  none was the plant's own: "no seed of 8 failed by its own checks
+  [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known
+  base bugs" even for a plant declaring no KnownBase; known base bugs
+  are now mentioned only when some of the seeds are listed.
+- **`dst.Getwd(fsys)` and `dst.Abs(fsys, name)`** are `os.Getwd` and
+  `filepath.Abs` on the World's filesystem: os's and filepath's own in
+  production. On a simulated disk (or a rooted or supplied FS) the
+  working directory is the root, `"."`, and `Abs` cleans the name
+  without making it absolute, so a program that makes its paths
+  absolute (tidwall/wal's `Open`) reaches the same files instead of
+  failing every seed with "path escapes from parent". dstmigrate
+  rewrites `os.Getwd` and `filepath.Abs` to them; dstlint reports them,
+  and now also `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+  `UserCacheDir`, `UserConfigDir`, `os.Executable` and
+  `ioutil.ReadDir`, which dstlint didn't see. The "path escapes from parent" error names
+  the remedy.
 - **dstmigrate `-world-field` no longer adds a nil dereference.** It
   put `w := dst.Or(opts.World)` at the top of the function, above the
   function's own `if opts == nil` check, so a documented
