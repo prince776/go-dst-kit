@@ -10,7 +10,7 @@ export default defineConfig({
   cleanUrls: true,
   // A Markdown copy of every page beside its HTML, for agents (llms.txt).
   buildEnd(site) {
-    execFileSync('python3', ['gen-llms.py', '--pages', site.outDir], { cwd: site.srcDir, stdio: 'inherit' })
+    execFileSync('go', ['run', './cmd/genllms', '--pages', site.outDir], { cwd: `${site.srcDir}/../tools`, stdio: 'inherit' })
   },
   lastUpdated: false,
   themeConfig: {

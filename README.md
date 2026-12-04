@@ -19,7 +19,7 @@ A notes store promises that a note survives a crash once `Add` returns
 nil. This test cuts the power at random moments and checks every
 acknowledged note after each restart:
 
-<!-- sample: snippets/readme/readme_test.go#test (check-samples.py keeps this copy in sync) -->
+<!-- sample: snippets/readme/readme_test.go#test (checksamples keeps this copy in sync) -->
 ```go
 func TestNotes(t *testing.T) {
 	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}

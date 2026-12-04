@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [integration/dstgrpc, integration/x, dstlint, examples]
+        module: [integration/dstgrpc, integration/x, dstlint, examples, tools]
         go: ["1.25.x", "stable"]
         # dstlint's floor is Go 1.26 (its x/tools reads the go command's
         # export data of the current releases): 1.26.x and stable. The
@@ -235,17 +235,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # The repository's own tools (module tools/), built once.
+      - working-directory: tools
+        run: go build -o "$RUNNER_TEMP/bin/" ./cmd/...
       # --record rewrites the recorded blocks that changed.
-      - run: python3 site/check-samples.py --recorded
+      - run: '"$RUNNER_TEMP/bin/checksamples" --recorded'
       # Every name a skill gives an agent exists; its complete blocks compile.
-      - run: python3 tools/check-skills.py
+      - run: '"$RUNNER_TEMP/bin/checkskills"'
       # tools/ci-gate.sh has a lane for every job here.
       - run: tools/ci-gate.sh --check
       # The laws' bookkeeping: every law declared once, each Verifies
       # marker naming a declared law.
-      - run: python3 tools/check-laws.py
+      - run: '"$RUNNER_TEMP/bin/checklaws"'
       # llms.txt and llms-full.txt are the site and godoc as they are now.
-      - run: python3 site/gen-llms.py --check
+      - run: '"$RUNNER_TEMP/bin/genllms" --check'
       - working-directory: site/snippets
         # The quickstart's early steps fail on purpose: compiled, not run.
         run: |
