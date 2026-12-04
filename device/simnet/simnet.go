@@ -350,16 +350,21 @@ func (h *host) left(deadline time.Time) time.Duration { return h.w.Until(deadlin
 
 // Attach connects host m to the network under its name; the dst.Net
 // it returns is the host's attachment.
-func (n *Network) Attach(m sim.Host) dst.Net {
+func (n *Network) Attach(m sim.Host) device.HostNet {
 	h := &host{n: n, name: m.Name(), m: m, w: m.World(), listeners: map[int]*listener{}, packets: map[int]*packetConn{}, nextPort: 40000}
 	n.hosts[m.Name()] = h
 	return h
 }
 
-// ProcessGone closes the sockets of process p (a kill), as the kernel
+// Crash and ProcessGone are device.HostNet's: the host's power loss and a
+// process's death, as every component of a host hears them.
+func (h *host) Crash()               { h.n.hostDown(h.name) }
+func (h *host) ProcessGone(p string) { h.n.processGone(p) }
+
+// processGone closes the sockets of process p (a kill), as the kernel
 // closes them: what it wrote is still sent, then a FIN; data arriving
 // later is answered with a reset; its ports are free.
-func (n *Network) ProcessGone(p string) {
+func (n *Network) processGone(p string) {
 	if n.deaths == nil {
 		n.deaths = map[string]int{}
 	}
@@ -391,13 +396,13 @@ func (n *Network) ProcessGone(p string) {
 	}
 }
 
-// HostDown closes a host's sockets at a power loss, sending nothing: its
+// hostDown closes a host's sockets at a power loss, sending nothing: its
 // peers hear silence, and nothing of this boot reaches the next. What a
 // partition holds of what it sent was never on the far side's wire: it
 // sat in the lost kernel's send queue, waiting to be retransmitted, and
 // is gone with it ([power-loss-drops-held]); what is on an uncut link is
 // on the wire, and still arrives.
-func (n *Network) HostDown(host string) {
+func (n *Network) hostDown(host string) {
 	n.prune()
 	h := n.hosts[host]
 	for _, d := range slices.Clone(n.dials) {
@@ -831,7 +836,7 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 // drops it too, and it is retransmitted on a timer, as TCP does, until
 // the host answers or synRetries run out ([syn-retransmits]). A dial
 // whose process dies, or whose host loses power, is dropped then
-// (ProcessGone, HostDown: [dial-dies-with-boot]).
+// (ProcessGone, Crash: [dial-dies-with-boot]).
 func (d *dial) send() {
 	n := d.h.n
 	d.lost = false

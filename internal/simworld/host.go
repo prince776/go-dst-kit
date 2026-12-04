@@ -177,7 +177,11 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	}
 	m.parts = append(m.parts, m.Comps...)
 	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
-	m.Net = s.Net.Attach(hostView{m})
+	// The host's attachment to the network is its last component: it
+	// hears each event after the others ([lifecycle-order]).
+	att := s.Net.Attach(hostView{m})
+	m.Net = att
+	m.parts = append(m.parts, Comp{Name: "net", Value: att})
 	p := m.newProcess(sm, name)
 	m.World = p.World
 	s.machines[name] = m
@@ -204,7 +208,7 @@ func (m *Machine) Boot() {
 
 // Crash cuts the host's power, in sim's lifecycle order: every process
 // and the devices' goroutines stop (none runs again), then each
-// component hears Crash, in name order, then the fabric HostDown; no
+// component hears Crash, in name order, the network attachment last; no
 // ProcessGone. A goroutine of the host calling it (a component's
 // CrashSelf) never returns: it stops last, being the one running.
 func (m *Machine) Crash() {
@@ -230,7 +234,6 @@ func (m *Machine) Crash() {
 			cr.Crash()
 		}
 	}
-	m.sim.Net.HostDown(m.Name)
 	if self != nil {
 		s.Crash(self)
 	}

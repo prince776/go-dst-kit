@@ -98,8 +98,13 @@ that are byte streams and nothing else. It imports only `dst`, `device`,
 - There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
 - A port can flap, resetting a connection at both ends (its own fault).
 
-A network is what the runner tells it: hosts attach, lose power and are
-cut off, processes die, the run ends.
+A network is two types. The `device.Network` is the fabric: hosts
+attach, links are cut and healed, the run ends. What `Attach` returns
+for a host is a `device.HostNet`: the host's `dst.Net`, and a component
+of the host like its disk, with a disk's lifecycle. It hears `Crash`
+when the host loses power and `ProcessGone` when one of its processes
+dies, after the host's other components; give it a `Restart` method
+(`sim.Restarter`) to hear power-ons too.
 
 <<< @/../examples/systems/hubnet/hubnet.go#lifecycle
 

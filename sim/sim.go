@@ -28,13 +28,18 @@
 //
 //	event           what happens, in order
 //	power loss      every process and the components' goroutines stop
-//	                (none runs again); Crash on each component; the
-//	                fabric's HostDown. No ProcessGone: Crash covers it.
+//	                (none runs again); Crash on each component. No
+//	                ProcessGone: Crash covers it.
 //	(downtime)
 //	power on        Restart on each component; then the processes boot
-//	kill            the process stops; ProcessGone(p) on each component,
-//	(or the end of  then the fabric's; no Crash
+//	kill            the process stops; ProcessGone(p) on each component;
+//	(or the end of  no Crash
 //	a termination)
+//
+// The host's attachment to the network (device.HostNet, what the fabric's
+// Attach returned for it) is one of its components, and hears each event
+// last, after the disks and devices: its sockets go when everything that
+// used them has.
 //
 // Each callback is called once per event, never twice for one; it runs
 // within the simulation's step, so it must not block (no waiting on the
@@ -45,7 +50,9 @@
 //     before any component hears Crash; components hear Crash, Restart
 //     and ProcessGone in name order, each once per event; a power loss
 //     sends no ProcessGone, a kill no Crash; the processes boot after
-//     every Restart.
+//     every Restart. The host's network attachment hears each of the
+//     three after every other component of the host, and no other
+//     host's.
 //
 // Depends on: dst, fault
 package sim

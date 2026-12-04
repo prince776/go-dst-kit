@@ -121,21 +121,23 @@ func New(env sim.Env, bugs Bugs) *Network {
 		latency: 100*time.Microsecond + time.Duration(env.ConfigRand("latency").Int64N(int64(2*time.Millisecond)))}
 }
 
-// Attach is device.Network's: the host's dst.Net.
-func (n *Network) Attach(h sim.Host) dst.Net {
+// Attach is device.Network's: the host's attachment, a device.HostNet.
+// It is a component of the host like its disk, and hears what a disk
+// hears: the host's power losses and its processes' deaths.
+func (n *Network) Attach(h sim.Host) device.HostNet {
 	x := &host{n: n, h: h, name: h.Name(), listeners: map[int]*listener{}, nextPort: 30000}
 	n.hosts[x.name] = x
 	return x
 }
 
-// HostDown is device.Network's: the host lost power. Its sockets say
-// nothing more (each end remembers the boot it was made in, so nothing
-// here needs to find them), its listeners are gone, and what a partition
-// held of its writes is dropped.
-func (n *Network) HostDown(name string) {
-	h := n.hosts[name]
+// Crash is sim.Crasher's: the host lost power. Its sockets say nothing
+// more (each end remembers the boot it was made in, so nothing here
+// needs to find them), its listeners are gone, and what a partition held
+// of its writes is dropped.
+func (h *host) Crash() {
+	n := h.n
 	for _, c := range n.conns {
-		if c.h == h && n.cut(name, c.peer.h.name) {
+		if c.h == h && n.cut(h.name, c.peer.h.name) {
 			c.peer.flight = nil
 		}
 	}
@@ -143,21 +145,19 @@ func (n *Network) HostDown(name string) {
 	n.forget()
 }
 
-// ProcessGone is device.Network's: a process died and its host didn't.
-// Its sockets close as a kernel closes them.
-func (n *Network) ProcessGone(p string) {
+// ProcessGone is sim.ProcessWatcher's: a process of the host died and
+// the host didn't. Its sockets close as a kernel closes them.
+func (h *host) ProcessGone(p string) {
+	n := h.n
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
-	n.deaths[p]++                                            // from here its sockets are a dead process's
-	for _, name := range slices.Sorted(maps.Keys(n.hosts)) { // in a fixed order: closing wakes waiters
-		h := n.hosts[name]
-		for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-			if l := h.listeners[port]; l.owner == p {
-				l.close()
-			}
+	n.deaths[p]++ // from here its sockets are a dead process's
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
 		}
 	}
 	n.forget()

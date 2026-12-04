@@ -150,7 +150,9 @@ faults](/reference/fault-model) and the families `faults.PowerLossEffects()`,
 
 [A simulated filesystem](/guides/devices) implements `device.Disk` (a
 `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults`); a network,
-`device.Network` (`Attach`, `HostDown`, `ProcessGone`, ...). Every
+`device.Network` (`Attach`, `Block`, `Heal`, `StopFaults`), whose
+`Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash`
+and `ProcessGone`, as a disk has). Every
 [component](/guides/custom-devices) gets a `sim.Env`: its host's World,
 seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,

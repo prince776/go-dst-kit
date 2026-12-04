@@ -55,11 +55,12 @@ The HSM fake keys sessions by `env.Caller()`:
 
 A device implements package `sim`'s interfaces to hear of power losses
 and process deaths. A host's components (disks included) are called **in
-name order**:
+name order**, and its attachment to the network (a `device.HostNet`,
+which hears the same calls) last:
 
 | Event | What happens |
 |---|---|
-| power loss | every process stops; `Crash()` on each component; then the network hears of it. No `ProcessGone` |
+| power loss | every process stops; `Crash()` on each component. No `ProcessGone` |
 | power on | `Restart()` on each component; then the processes boot |
 | kill (or the end of a termination) | `ProcessGone(p)` on each component; no `Crash` |
 

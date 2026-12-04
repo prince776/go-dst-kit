@@ -15,13 +15,11 @@ import (
 // trace), delegating device.Network alone, and gives what it wraps.
 type countingNet struct{ inner device.Network }
 
-func (c countingNet) Attach(h sim.Host) dst.Net { return c.inner.Attach(h) }
-func (c countingNet) HostDown(host string)      { c.inner.HostDown(host) }
-func (c countingNet) ProcessGone(p string)      { c.inner.ProcessGone(p) }
-func (c countingNet) Block(from, to string)     { c.inner.Block(from, to) }
-func (c countingNet) Heal()                     { c.inner.Heal() }
-func (c countingNet) StopFaults()               { c.inner.StopFaults() }
-func (c countingNet) Unwrap() any               { return c.inner }
+func (c countingNet) Attach(h sim.Host) device.HostNet { return c.inner.Attach(h) }
+func (c countingNet) Block(from, to string)            { c.inner.Block(from, to) }
+func (c countingNet) Heal()                            { c.inner.Heal() }
+func (c countingNet) StopFaults()                      { c.inner.StopFaults() }
+func (c countingNet) Unwrap() any                      { return c.inner }
 
 // Verifies: [latency-through-wrappers]
 // Fails if: a run whose network wraps the default one (Unwrap, no

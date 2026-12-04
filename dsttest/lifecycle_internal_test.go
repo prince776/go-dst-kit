@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/sim"
@@ -42,6 +43,37 @@ type plainWrap struct{ in *rec }
 
 func (w plainWrap) Unwrap() any { return w.in }
 
+// recNet is the default network whose attachment for host "h" records
+// the lifecycle calls it gets, as "net", and passes them on.
+type recNet struct {
+	device.Network
+	mk func(name string) *rec
+}
+
+func (n recNet) Attach(h sim.Host) device.HostNet {
+	a := n.Network.Attach(h)
+	if h.Name() != "h" {
+		return a
+	}
+	return recAtt{a, n.mk("net")}
+}
+
+type recAtt struct {
+	device.HostNet
+	rec *rec
+}
+
+func (a recAtt) Crash() {
+	a.rec.Crash()
+	a.HostNet.Crash()
+}
+
+func (a recAtt) ProcessGone(p string) {
+	a.rec.ProcessGone(p)
+	a.HostNet.ProcessGone(p)
+}
+func (a recAtt) Restart() { a.rec.Restart() }
+
 // Verifies: [lifecycle-order] [as-unwraps]
 // Fails if: a kill doesn't send ProcessGone to each component in name
 // order (whatever order they were made in), or sends Crash; a power loss
@@ -49,15 +81,19 @@ func (w plainWrap) Unwrap() any { return w.in }
 // name order; the power-on doesn't Restart each in name order before the
 // processes boot; a call is made twice; or a wrapper that implements
 // Crasher doesn't take the call alone (it reaches what it wraps), or one
-// that doesn't keeps it from what it wraps.
+// that doesn't keeps it from what it wraps; or the host's network
+// attachment doesn't hear each event once, after every other component of
+// the host (a Restart too, when it is a sim.Restarter), or hears another
+// host's.
 func TestLifecycleOrder(t *testing.T) {
 	var log []string
 	reached := false
-	res := runSeed(1, Options{Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
-		var host *Host
-		var side *Process
-		stopped := func() bool { return host.Processes()[0].Dead() && side.Dead() }
-		mk := func(name string) *rec { return &rec{name: name, log: &log, stopped: stopped} }
+	var host *Host
+	var side *Process
+	stopped := func() bool { return host.Processes()[0].Dead() && side.Dead() }
+	mk := func(name string) *rec { return &rec{name: name, log: &log, stopped: stopped} }
+	network := func(env sim.Env) device.Network { return recNet{DefaultNetwork(env), mk} }
+	res := runSeed(1, Options{Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, Network: network}, func(h *Harness) {
 		host = h.Host("h", func(w *dst.World) {
 			log = append(log, "boot h")
 			w.Sleep(time.Hour)
@@ -86,9 +122,9 @@ func TestLifecycleOrder(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 	want := []string{
-		"gone a h/side", "gone b h/side", "gone c h/side", "gone d h/side", "|",
-		"crash a", "crash b", "crash c's wrapper", "crash d", "|",
-		"restart a", "restart b", "restart c", "restart d", "boot h", "boot h/side",
+		"gone a h/side", "gone b h/side", "gone c h/side", "gone d h/side", "gone net h/side", "|",
+		"crash a", "crash b", "crash c's wrapper", "crash d", "crash net", "|",
+		"restart a", "restart b", "restart c", "restart d", "restart net", "boot h", "boot h/side",
 	}
 	if got := strings.Join(log, ", "); !reached || got != strings.Join(want, ", ") {
 		t.Fatalf("reached the end: %v\ngot  %s\nwant %s", reached, got, strings.Join(want, ", "))

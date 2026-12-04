@@ -127,18 +127,28 @@ type Corruption struct {
 	Size      int
 }
 
-// Network is the fabric connecting the hosts: each host's processes use
-// Attach's dst.Net.
-type Network interface {
-	// Attach connects a host under its name and returns its dst.Net,
-	// which its processes share. Called once per host, before it boots.
-	Attach(h sim.Host) dst.Net
-	// HostDown: the host lost power. Its sockets vanish, sending nothing,
+// HostNet is one host's attachment to the network: the processes'
+// Worlds use it as their dst.Net. It is to the network what a Disk is to
+// storage, a component of its host with the same lifecycle: it hears the
+// host's power losses (Crash) and its processes' deaths (ProcessGone),
+// and its power-ons if it is a sim.Restarter, after the host's other
+// components each time ([lifecycle-order]).
+type HostNet interface {
+	dst.Net
+	// Crash: the host lost power. Its sockets vanish, sending nothing,
 	// and nothing of this boot reaches the next.
-	HostDown(host string)
+	sim.Crasher
 	// ProcessGone: a process died and its host didn't. Its sockets close
 	// as the kernel closes them: what it wrote is sent, then a FIN.
 	sim.ProcessWatcher
+}
+
+// Network is the fabric connecting the hosts: each host's processes use
+// what Attach returns for it.
+type Network interface {
+	// Attach connects a host under its name and returns its attachment,
+	// which its processes share. Called once per host, before it boots.
+	Attach(h sim.Host) HostNet
 	// Block stops traffic from one host to another (one way), until
 	// Heal; Heal removes every block (held traffic flows again).
 	Block(from, to string)
