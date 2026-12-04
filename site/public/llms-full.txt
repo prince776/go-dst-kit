@@ -1817,21 +1817,16 @@ that every complete code block in it compiles.
 | `debug-failure` | from a failing seed to its first wrong event: the records, `dst explain`, `dst trace`, the replay |
 | `triage-seed` | bug or test? Fix it and keep it fixed, never by weakening the test |
 
-In Claude Code, install them as a plugin:
-
-```sh
-claude plugin marketplace add prince776/go-dst-kit
-claude plugin install go-dst-kit@go-dst-kit
-```
-
-They load as `/go-dst-kit:debug-failure` and so on, and update with the
-repository. To pin them to your module's kit version, copy them into the
-project:
+The skills are in the repository's `skills/` folder. Copy them into your
+project, at your module's kit version:
 
 ```sh
 mkdir -p .claude/skills
 cp -r "$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)"/skills/* .claude/skills/
 ```
+
+That path is where Claude Code reads project skills; use your agent's
+own folder if it differs.
 
 Each skill is a `SKILL.md` with `name` and `description` front matter,
 so other agents that read that format can use them. For an agent that
