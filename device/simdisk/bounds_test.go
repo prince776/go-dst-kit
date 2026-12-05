@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -31,9 +32,11 @@ type durable struct {
 	fsynced bool
 	synced  []bool
 	sizes   []int
-	// nameDurable: a directory fsync came after this name's last create,
-	// so the name must be there. goneDurable: one came after its last
-	// remove, so it must not.
+	// nameDurable: an fsync that covers the name came after its last
+	// create (its directory's; or, unless fsync is strict, the file's
+	// own), so the name must be there if the directories above it are.
+	// goneDurable: a directory fsync came after its last remove, so it
+	// must not.
 	nameDurable, goneDurable, everCreated bool
 }
 
@@ -76,10 +79,12 @@ func (d *durable) didFsync() {
 
 // check says how what a crash left of the name (data, or missing) is
 // outside the bounds, or "".
-func (d *durable) check(name string, data []byte, missing bool) string {
+// linked says the name itself must be there: nameDurable, and every
+// directory above it durable too.
+func (d *durable) check(name string, data []byte, missing, linked bool) string {
 	switch {
-	case missing && d.exists && d.nameDurable:
-		return fmt.Sprintf("%s is gone: it was created and its directory fsynced, and never removed since", name)
+	case missing && d.exists && linked:
+		return fmt.Sprintf("%s is gone: an fsync covered its name and the directories above it, and it was never removed since", name)
 	case !missing && !d.everCreated:
 		return fmt.Sprintf("%s exists: the program never created it", name)
 	case !missing && !d.exists && d.goneDurable:
@@ -95,7 +100,7 @@ func (d *durable) check(name string, data []byte, missing bool) string {
 	// The exact bounds hold for the file the program last had under this
 	// name, when the name itself can't be another file's: created, its
 	// directory fsynced, not removed since.
-	if !d.exists || !d.nameDurable || !d.fsynced {
+	if !d.exists || !linked || !d.fsynced {
 		return ""
 	}
 	lo, hi := d.sizes[0], d.sizes[0]
@@ -113,30 +118,60 @@ func (d *durable) check(name string, data []byte, missing bool) string {
 	return ""
 }
 
-// Verifies: [crash-within-bounds]
-// Fails if: for any of 300 seeds per mode (ordered and harsh, with torn
-// writes, holes, a data=writeback file system, unordered directory changes and power lost inside I/O
-// all on), after 40 random operations on three names (create, write at
-// an offset, append, truncate, fsync, remove, directory fsync, each
-// write its own byte) and a crash, repeated three times over: a name the
-// program made durable is gone, one it never made (or durably removed)
-// is there; a file holds a byte no write ever put at that offset (a torn
-// write or a hole reaching outside its write, another file's data); or a
-// byte its last fsync covered and nothing touched since has changed, or
-// its size is outside what it has been since that fsync. Against
-// vacuity: crashes must lose unsynced data, keep fsynced data to compare,
-// and drop and keep names, 50 times each.
+// Verifies: [crash-within-bounds] [fsync-keeps-path]
+// Fails if: for any of 300 seeds per mode (ordered and harsh, each with
+// fsync as it is by default and strict; with torn writes at pages and at
+// any byte, holes, a data=writeback file system, unordered directory
+// changes and power lost inside I/O all on), after 40 random operations
+// on three names, one at the top, one in a directory and one in a
+// directory inside it, the directories made when first needed and never
+// fsynced unless the dice say so (create, write at an offset, append,
+// truncate, fsync, remove, an fsync of one of the three directories,
+// each write its own byte) and a crash, repeated three times over: a
+// name an fsync covered is gone (by default: the file's own fsync, or
+// its directory's, whatever was fsynced above it; with disk.fsync-strict:
+// its directory's, and every directory above fsynced in its parent), one
+// the program never made (or durably removed) is there; a file holds a
+// byte no write ever put at that offset (a torn write or a hole reaching
+// outside its write, another file's data); or a byte its last fsync
+// covered and nothing touched since has changed, or its size is outside
+// what it has been since that fsync. Against vacuity: crashes must lose
+// unsynced data, keep fsynced data to compare, drop and keep names, and
+// hold a name inside a directory to its fsync, 50 times each.
 func TestCrashWithinBounds(t *testing.T) {
-	for _, ordered := range []bool{true, false} {
+	for _, v := range []struct{ ordered, strict bool }{{true, false}, {false, false}, {true, true}, {false, true}} {
+		ordered, strict := v.ordered, v.strict
+		mode := modeName(ordered)
+		if strict {
+			mode += ", fsync-strict"
+		}
 		seen := map[string]int{}
 		for seed := uint64(1); seed <= 300; seed++ {
-			opts := testOpts{Ordered: ordered, TornWriteProb: 0.3, HoleProb: 0.3, WritebackProb: 0.2, UnorderedDirs: true, IOCrashProb: 0.01, PageSize: 4}
+			opts := testOpts{Ordered: ordered, StrictFsync: strict, TornWriteProb: 0.3, TornBytesProb: 0.15, HoleProb: 0.3, WritebackProb: 0.2, UnorderedDirs: true, IOCrashProb: 0.01, PageSize: 4}
 			sim := newSim(seed, opts)
 			disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
-			names := []string{"a", "b", "c"}
+			names := []string{"a", "p/b", "p/q/c"}
+			dirs := []string{".", "p", "p/q"}
 			state := map[string]*durable{}
 			for _, n := range names {
 				state[n] = &durable{}
+			}
+			// dirDurable: the directory's own entry is durable (the top
+			// always is). above lists the directories over a path.
+			dirDurable := map[string]bool{".": true}
+			above := func(p string) (out []string) {
+				for d := path.Dir(p); d != "."; d = path.Dir(d) {
+					out = append(out, d)
+				}
+				return out
+			}
+			linked := func(name string) bool {
+				for _, d := range above(name) {
+					if !dirDurable[d] {
+						return false
+					}
+				}
+				return state[name].nameDurable
 			}
 			var failure string
 			res := sim.Run(func(w *dst.World) {
@@ -151,6 +186,9 @@ func TestCrashWithinBounds(t *testing.T) {
 						d := state[name]
 						switch k := r.IntN(10); {
 						case k < 4: // write (creating), at an offset or appending
+							if fsys.MkdirAll(path.Dir(name), 0o755) != nil {
+								continue
+							}
 							f, err := fsys.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o644)
 							if err != nil {
 								continue
@@ -176,6 +214,14 @@ func TestCrashWithinBounds(t *testing.T) {
 								// returned to a real program.)
 								if f.Sync() == nil && !disk.Down() {
 									d.didFsync()
+									if !strict {
+										// The file's name and what is above it go
+										// with it ([fsync-keeps-path]).
+										d.nameDurable = true
+										for _, x := range above(name) {
+											dirDurable[x] = true
+										}
+									}
 								}
 								f.Close()
 							}
@@ -184,9 +230,25 @@ func TestCrashWithinBounds(t *testing.T) {
 								d.exists, d.nameDurable, d.goneDurable, d.fsynced = false, false, false, false
 							}
 						case k < 10:
-							if dst.SyncDir(fsys, ".") == nil && !disk.Down() {
-								for _, x := range state {
-									x.nameDurable, x.goneDurable = x.exists, !x.exists
+							dir := dirs[r.IntN(len(dirs))]
+							if dst.SyncDir(fsys, dir) == nil && !disk.Down() {
+								for n, x := range state {
+									if path.Dir(n) == dir {
+										x.nameDurable, x.goneDurable = x.exists, !x.exists
+									}
+								}
+								for _, sub := range dirs[1:] {
+									if path.Dir(sub) == dir {
+										if _, err := fsys.Stat(sub); err == nil {
+											dirDurable[sub] = true
+										}
+									}
+								}
+								if !strict {
+									dirDurable[dir] = true
+									for _, x := range above(dir) {
+										dirDurable[x] = true
+									}
 								}
 							}
 						}
@@ -204,7 +266,8 @@ func TestCrashWithinBounds(t *testing.T) {
 							failure = fmt.Sprintf("crash %d: reading %s: %v", round+1, name, err)
 							return
 						}
-						if why := d.check(name, data, missing); why != "" {
+						must := linked(name)
+						if why := d.check(name, data, missing, must); why != "" {
 							failure = fmt.Sprintf("crash %d: %s", round+1, why)
 							return
 						}
@@ -214,10 +277,13 @@ func TestCrashWithinBounds(t *testing.T) {
 						case !missing && d.exists && !d.nameDurable:
 							seen["an unsynced name kept"]++
 						}
+						if must && d.exists && name != "a" {
+							seen["a name inside a directory held to its fsync"]++
+						}
 						if !missing && d.exists && string(data) != string(d.content) {
 							seen["unsynced data lost"]++
 						}
-						if !missing && d.exists && d.nameDurable && d.fsynced {
+						if !missing && d.exists && must && d.fsynced {
 							seen["fsynced data compared"]++
 						}
 						// What is there now is what the program has.
@@ -234,18 +300,23 @@ func TestCrashWithinBounds(t *testing.T) {
 							d.sizes = []int{len(data)}
 						}
 					}
+					// A directory that is there now is durable.
+					for _, sub := range dirs[1:] {
+						_, err := fsys.Stat(sub)
+						dirDurable[sub] = err == nil
+					}
 				}
 			})
 			if res.Err != nil {
-				t.Fatalf("%s, seed %d: %v", modeName(ordered), seed, res.Err)
+				t.Fatalf("%s, seed %d: %v", mode, seed, res.Err)
 			}
 			if failure != "" {
-				t.Fatalf("%s, seed %d: %s", modeName(ordered), seed, failure)
+				t.Fatalf("%s, seed %d: %s", mode, seed, failure)
 			}
 		}
-		for _, what := range []string{"a name dropped", "an unsynced name kept", "unsynced data lost", "fsynced data compared"} {
+		for _, what := range []string{"a name dropped", "an unsynced name kept", "unsynced data lost", "fsynced data compared", "a name inside a directory held to its fsync"} {
 			if seen[what] < 50 {
-				t.Errorf("%s: %q happened %d times in 300 seeds; want 50 or more", modeName(ordered), what, seen[what])
+				t.Errorf("%s: %q happened %d times in 300 seeds; want 50 or more", mode, what, seen[what])
 			}
 		}
 	}

@@ -372,8 +372,22 @@ var diskStall fault.Fault = &rhythm[fault.Device]{
 func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 
 // DiskTorn makes the first write a crash loses survive in part (a torn
-// write), per crash and file.
+// write), per crash and file, as a file system tears one: of the part of
+// the write that overwrites bytes the file already had, a prefix cut at
+// a page boundary; never part of what the write appends. On the crash
+// oracle's file systems (tools/oracle/crash, torn.py; Linux 7.0,
+// 2026-12-05) a 4 MiB overwrite was left new up to a page boundary on
+// ext4 and XFS and never inside a page, and an append of 2 MiB or 48 MiB
+// was never left in part on ext4, XFS or Btrfs.
 func DiskTorn() *fault.CallFault { return diskTorn }
+
+// DiskTornBytes tears the first write a crash loses at any byte, an
+// append included: a device that tears a block, which no file system
+// does by itself and the crash oracle can't see (it works above the
+// block layer). Not part of [PowerLossEffects]: enable it, or
+// [StrictPOSIX], for code that must survive such a device. It replaces
+// [DiskTorn] for the write it tears.
+func DiskTornBytes() *fault.CallFault { return diskTornBytes }
 
 // DiskHoles writes a file's unsynced pages back out of order at a crash,
 // once per crash and file, as ext4's data=ordered and XFS may: each page
@@ -421,6 +435,7 @@ func DiskErrorsClose() *fault.CallFault { return diskErrorsClose }
 var (
 	diskPowerLossInIO  = fault.PerCall("disk.power-loss-in-io", fault.Chance(0, 0.002), fault.AvoidsSpared())
 	diskTorn           = fault.PerCall("disk.torn", fault.Chance(0, 1))
+	diskTornBytes      = fault.PerCall("disk.torn-bytes", fault.Chance(0, 1))
 	diskHoles          = fault.PerCall("disk.holes", fault.Chance(0, 1))
 	diskDataWriteback  = fault.PerCall("disk.data-writeback", fault.Chance(0, 1))
 	diskErrorsFsync    = fault.PerCall("disk.errors.fsync", fault.Chance(0, 0.05), fault.AvoidsSpared())
@@ -435,14 +450,33 @@ var (
 // Properties a disk asks about, once per disk.
 
 // DiskDirsUnordered makes a disk's directory changes survive a crash per
-// name, not as one journal.
+// name, not as one journal: a file system without a journal. On the
+// crash oracle (tools/oracle/crash, dirs.py; Linux 7.0, 2026-12-05) ext4
+// without a journal kept a later unsynced create and lost earlier ones
+// in other directories; ext4 in four journalled modes and XFS never
+// did, and Btrfs only kept an fsynced file's name ahead of earlier
+// changes, which every disk here does. Not part of [PowerLossEffects]:
+// enable it, or [StrictPOSIX], for code that must survive ext2 or ext4
+// without a journal.
 func DiskDirsUnordered() *fault.PropertyFault { return diskDirsUnordered }
+
+// DiskFsyncStrict makes a disk's fsync cover only what it names, which
+// is all POSIX promises: a file's fsync its data and not its name, a
+// directory's fsync its own entries and not the creation of the
+// directories above it. Without it an fsync also makes durable the
+// file's name and every directory on the path that isn't durable yet,
+// as every file system the crash oracle ran on did (ext4 in four modes,
+// XFS, Btrfs, ext4 without a journal, ext2: tools/oracle/crash, nest.py;
+// Linux 7.0, 2026-12-05). Not part of [PowerLossEffects]: enable it, or
+// [StrictPOSIX], to find a missing directory fsync.
+func DiskFsyncStrict() *fault.PropertyFault { return diskFsyncStrict }
 
 // DiskSlow makes a disk's fsyncs 10 to 100 times slower.
 func DiskSlow() *fault.PropertyFault { return diskSlow }
 
 var (
 	diskDirsUnordered = fault.Property("disk.dirs-unordered", fault.Chance(1, 1), fault.OffShare(0.5))
+	diskFsyncStrict   = fault.Property("disk.fsync-strict", fault.Chance(1, 1))
 	diskSlow          = fault.Property("disk.slow", fault.Chance(0, 0.4), fault.Level(10, 100))
 )
 
@@ -471,9 +505,9 @@ func All() []fault.Fault {
 	return []fault.Fault{
 		hostPowerLoss, processKill, processTerminate, linkCut, linkCutOneWay, hostPause, serviceOutage, hostLose, hostMassRestart,
 		hostSlow, diskFull, diskCorrupt, diskStall,
-		diskPowerLossInIO, diskTorn, diskHoles, diskDataWriteback,
+		diskPowerLossInIO, diskTorn, diskTornBytes, diskHoles, diskDataWriteback,
 		diskErrorsFsync, diskErrorsWrite, diskErrorsRead, diskErrorsMeta, diskErrorsNoSpace, diskErrorsDirFsync, diskErrorsClose,
-		diskDirsUnordered, diskSlow,
+		diskDirsUnordered, diskFsyncStrict, diskSlow,
 		linkReset, linkUDPLoss, linkUDPDup, linkHealReset,
 		linkSlow, linkLossy, linkUDPBlock, linkLatencySpike,
 		pointsLatency, clockStep, clockBootStep, hostCrash, processPause,
@@ -501,11 +535,28 @@ func Gray() []string {
 	return []string{"link.slow", "link.lossy", "link.heal-reset", "link.udp-block", "host.slow", "disk.slow", "disk.stall"}
 }
 
-// PowerLossEffects is what a power loss does to a disk: torn writes, power lost
-// inside an I/O call, pages and directory changes written back out of
-// order.
+// PowerLossEffects is what a power loss does to a disk under a default
+// Linux file system (ext4, XFS, Btrfs): writes torn at a page boundary,
+// power lost inside an I/O call, a file's pages written back out of
+// order. Each was seen on a real file system by the crash oracle
+// (tools/oracle/crash). What POSIX also allows and those file systems
+// don't do is [StrictPOSIX].
 func PowerLossEffects() []string {
-	return []string{"disk.torn", "disk.power-loss-in-io", "disk.holes", "disk.dirs-unordered"}
+	return []string{"disk.torn", "disk.power-loss-in-io", "disk.holes"}
+}
+
+// StrictPOSIX is what POSIX allows a crash to do and no default Linux
+// file system did on the crash oracle: an fsync that covers only what
+// it names (disk.fsync-strict: a file's fsync doesn't keep its name, a
+// directory's doesn't keep the directories above it), directory changes
+// that survive independently (disk.dirs-unordered: a file system without
+// a journal) and a write torn at any byte (disk.torn-bytes: a device
+// that tears a block). Enable it with [PowerLossEffects] to find
+// portability bugs, a missing directory fsync first among them:
+//
+//	fault.Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)
+func StrictPOSIX() []string {
+	return []string{"disk.fsync-strict", "disk.dirs-unordered", "disk.torn-bytes"}
 }
 
 // Network is the network's own faults: connection resets, datagrams lost

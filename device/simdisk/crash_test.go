@@ -183,15 +183,23 @@ type model struct {
 	holes    bool // files may be written back out of order (disk.holes)
 	anyOrder bool // and as data=writeback does (disk.data-writeback)
 	dirs     bool // harsh mode: directory changes survive per name (UnorderedDirs)
-	live     map[string]*obj
-	liveData map[*obj]string
-	durNS    map[string]*obj
-	meta     []mop   // harsh mode
-	all      []entry // ordered mode
+	// strict: a Sync covers only what it names (disk.fsync-strict); else
+	// a file's Sync also keeps its names ([fsync-keeps-path]).
+	strict bool
+	// tornBytes: a torn write is cut at any byte (disk.torn-bytes); else
+	// at a page boundary of what it overwrites ([torn-at-pages]). page is
+	// the disk's page size.
+	tornBytes bool
+	page      int
+	live      map[string]*obj
+	liveData  map[*obj]string
+	durNS     map[string]*obj
+	meta      []mop   // harsh mode
+	all       []entry // ordered mode
 }
 
 func newModel(ordered bool) *model {
-	return &model{ordered: ordered, live: map[string]*obj{}, liveData: map[*obj]string{}, durNS: map[string]*obj{}}
+	return &model{ordered: ordered, page: 4096, live: map[string]*obj{}, liveData: map[*obj]string{}, durNS: map[string]*obj{}}
 }
 
 func applyMeta(ns map[string]*obj, m mop) {
@@ -302,6 +310,40 @@ func (m *model) do(o fop) {
 			x.durable = d.apply(x.durable)
 		}
 		x.pending = nil
+		if m.strict {
+			return
+		}
+		// The file's names go with it: the changes that gave it one, and
+		// every earlier change to a name one of those touches (a name's
+		// changes stay in order). The directories here are durable from
+		// the start; fresh ones are TestFsyncKeepsPath's.
+		covered := map[int]bool{}
+		names := map[string]bool{}
+		for changed := true; changed; {
+			changed = false
+			for i := len(m.meta) - 1; i >= 0; i-- {
+				c := m.meta[i]
+				if covered[i] {
+					continue
+				}
+				if !((c.k == kCreate || c.k == kRename) && c.o == x) && !slices.ContainsFunc(c.names(), func(n string) bool { return names[n] }) {
+					continue
+				}
+				covered[i], changed = true, true
+				for _, n := range c.names() {
+					names[n] = true
+				}
+			}
+		}
+		var rest []mop
+		for i, c := range m.meta {
+			if covered[i] {
+				applyMeta(m.durNS, c)
+			} else {
+				rest = append(rest, c)
+			}
+		}
+		m.meta = rest
 	case kSyncDir:
 		if m.ordered {
 			m.commitAll()
@@ -365,14 +407,22 @@ func render(ns map[string]*obj, content func(*obj) string) string {
 	return strings.Join(parts, ";")
 }
 
-// tornVariants lists what a write d may leave if it is torn: a strict,
-// non-empty prefix of its data.
-func tornVariants(s string, d dop) []string {
+// tornVariants lists what a write d to a file holding s may leave if it
+// is torn. With disk.torn-bytes: a strict, non-empty prefix of its data.
+// Else, as a file system tears: of the bytes of s it overwrites, a
+// prefix that ends at a page boundary, or all of them if it also
+// appends; nothing of what it appends.
+func (m *model) tornVariants(s string, d dop) []string {
 	var out []string
 	if !d.write || len(d.data) < 2 {
 		return nil
 	}
 	for n := 1; n < len(d.data); n++ {
+		end := d.off + n // the cut, as an offset in the file
+		wholeOverwrite := end == len(s) && d.off+len(d.data) > len(s)
+		if !m.tornBytes && !(end < len(s) && end%m.page == 0) && !wholeOverwrite {
+			continue
+		}
 		out = append(out, dop{write: true, off: d.off, data: d.data[:n]}.apply(s))
 	}
 	return out
@@ -483,7 +533,7 @@ func (m *model) legal() map[string]bool {
 			choices := func(o *obj) []string {
 				opts := []string{get(o)}
 				if k < len(m.all) && m.all[k].data && m.all[k].o == o {
-					opts = append(opts, tornVariants(get(o), m.all[k].d)...)
+					opts = append(opts, m.tornVariants(get(o), m.all[k].d)...)
 				}
 				opts = append(opts, m.holeVariantsOf(o.durable, pending[o])...)
 				return opts
@@ -538,7 +588,7 @@ func (m *model) legal() map[string]bool {
 			for j := 0; j <= len(o.pending); j++ {
 				opts := []string{s}
 				if j < len(o.pending) {
-					opts = append(opts, tornVariants(s, o.pending[j])...)
+					opts = append(opts, m.tornVariants(s, o.pending[j])...)
 				}
 				for _, v := range opts {
 					next := maps.Clone(acc)
@@ -611,6 +661,7 @@ func playDiskMounts(t *testing.T, ops []fop, seed uint64, opts testOpts, mounts 
 	m := newModel(ordered)
 	m.holes, m.anyOrder = opts.HoleProb > 0, opts.WritebackProb > 0
 	m.dirs = opts.UnorderedDirs && !ordered
+	m.strict, m.tornBytes, m.page = opts.StrictFsync, opts.TornBytesProb > 0, testPage
 	opts.TornWriteProb, opts.PageSize = 0.5, testPage
 	var failure error
 	all := []testOpts{opts}
@@ -785,7 +836,9 @@ func testCrashHoles(t *testing.T, opts testOpts, what string) {
 // others' prefixes and tears; in ordered mode, before the next crash's.
 func bystanders(t *testing.T, seed uint64, opts testOpts) (h, files, names [2]string) {
 	t.Helper()
-	opts.TornWriteProb, opts.PageSize = 0.5, testPage
+	// (Tears at any byte, so the other files take many forms: a tear's
+	// length is drawn from the stream holes must not move.)
+	opts.TornWriteProb, opts.TornBytesProb, opts.PageSize = 0.5, 0.5, testPage
 	sim := newSim(seed, opts)
 	disk := sim.AddMachine("disk", simworld.MachineOptions{Disk: opts.disk()})
 	res := sim.Run(func(*dst.World) {
@@ -1038,24 +1091,41 @@ func modeName(ordered bool) string {
 	return "harsh"
 }
 
-// Verifies: [crash-is-legal], [sync-is-durable], [behaves-like-os], [link-is-a-dir-change]
+// Verifies: [crash-is-legal], [sync-is-durable], [behaves-like-os], [link-is-a-dir-change], [fsync-keeps-path], [torn-at-pages]
 // Fails if: a crash leaves a state the rules don't allow (including losing
-// synced data or names, or keeping a link whose directory wasn't synced
-// where the model doesn't, or a link's data the file's own rules lost), in
+// synced data or names, a name of a file whose Sync returned (or, with
+// disk.fsync-strict, keeping one the model doesn't), a link whose
+// directory wasn't synced where the model doesn't keep it, a link's data
+// the file's own rules lost, or a write torn anywhere but at a page
+// boundary of what it overwrote, unless disk.torn-bytes is on), in
 // either mode.
 func TestCrashIsLegal(t *testing.T) {
-	for _, ordered := range []bool{false, true} {
+	for _, v := range crashVariants {
 		r := rand.New(rand.NewPCG(42, 1))
 		for i := range shortOr(400, 2000) {
 			ops := gen(r, 1+r.IntN(10))
 			for s := range uint64(3) {
-				got, legal := play(t, ops, uint64(i)*8+s, ordered)
+				got, legal := playDisk(t, ops, uint64(i)*8+s, v.opts)
 				if !legal[got] {
-					t.Fatalf("%s: after %v and a crash, %q isn't legal; legal:\n  %s", modeName(ordered), ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
+					t.Fatalf("%s: after %v and a crash, %q isn't legal; legal:\n  %s", v.name, ops, got, strings.Join(slices.Sorted(maps.Keys(legal)), "\n  "))
 				}
 			}
 		}
 	}
+}
+
+// crashVariants are the disks TestCrashIsLegal and TestCrashExplores
+// hold to the model: each mode as it is by default, and with the faults
+// that give an fsync and a tear their strict-POSIX meaning.
+var crashVariants = []struct {
+	name string
+	opts testOpts
+}{
+	{"harsh", testOpts{}},
+	{"ordered", testOpts{Ordered: true}},
+	{"harsh, fsync-strict", testOpts{StrictFsync: true}},
+	{"harsh, torn-bytes", testOpts{TornBytesProb: 0.5}},
+	{"ordered, torn-bytes", testOpts{Ordered: true, TornBytesProb: 0.5}},
 }
 
 // Verifies: [crash-explores], [link-is-a-dir-change]
@@ -1063,12 +1133,12 @@ func TestCrashIsLegal(t *testing.T) {
 // among them: at least 10 explored sequences make one): a fake kinder
 // than a real disk passes the test above and fails this one.
 func TestCrashExplores(t *testing.T) {
-	for _, ordered := range []bool{false, true} {
+	for _, v := range crashVariants {
 		r := rand.New(rand.NewPCG(7, 1))
 		checked, withLink := 0, 0
 		for range 300 {
 			ops := gen(r, 1+r.IntN(5))
-			_, legal := play(t, ops, 0, ordered)
+			_, legal := playDisk(t, ops, 0, v.opts)
 			if len(legal) > 16 {
 				continue
 			}
@@ -1078,20 +1148,20 @@ func TestCrashExplores(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			for s := uint64(1); s <= 3000 && len(seen) < len(legal); s++ {
-				got, _ := play(t, ops, s, ordered)
+				got, _ := playDisk(t, ops, s, v.opts)
 				seen[got] = true
 			}
 			for o := range legal {
 				if !seen[o] {
-					t.Fatalf("%s: after %v, legal state %q never happened in 3000 seeds (saw %v)", modeName(ordered), ops, o, slices.Sorted(maps.Keys(seen)))
+					t.Fatalf("%s: after %v, legal state %q never happened in 3000 seeds (saw %v)", v.name, ops, o, slices.Sorted(maps.Keys(seen)))
 				}
 			}
 		}
 		if checked < 100 {
-			t.Fatalf("%s: only %d sequences small enough to explore", modeName(ordered), checked)
+			t.Fatalf("%s: only %d sequences small enough to explore", v.name, checked)
 		}
 		if withLink < 10 {
-			t.Fatalf("%s: only %d explored sequences have a link", modeName(ordered), withLink)
+			t.Fatalf("%s: only %d explored sequences have a link", v.name, withLink)
 		}
 	}
 }

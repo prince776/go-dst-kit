@@ -326,14 +326,18 @@ type Disk struct {
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
 	dirs      *rand.Rand // unordered directory changes' decisions only
-	corrupt   *rand.Rand // Corrupt's choices only
-	root      *inode
-	gen       int // incremented by each crash; older handles are stale
-	nextIno   int
-	seq       uint64
-	pending   []*op              // unsynced operations in issue order
-	locks     map[*inode]lockRec // advisory locks (LockFile) held
-	lockN     int
+	// strictFsync: an fsync covers only what it names
+	// (faults.DiskFsyncStrict()): not a file's name, nor the creation of
+	// the directories above what it covers.
+	strictFsync bool
+	corrupt     *rand.Rand // Corrupt's choices only
+	root        *inode
+	gen         int // incremented by each crash; older handles are stale
+	nextIno     int
+	seq         uint64
+	pending     []*op              // unsynced operations in issue order
+	locks       map[*inode]lockRec // advisory locks (LockFile) held
+	lockN       int
 	// The package's tests' view of a crash, beside its markers: how many
 	// unsynced operations were lost and whether a write was torn; each
 	// kind lost ("write", "truncate", "create", "remove", "rename"), once
@@ -526,6 +530,9 @@ func New(env sim.Env, opts Options) *Disk {
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
 		f.unordered = true
+	}
+	if _, ok := env.Has(faults.DiskFsyncStrict(), ""); ok {
+		f.strictFsync = true
 	}
 	if inj, ok := env.Has(faults.DiskSlow(), ""); ok {
 		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
@@ -1325,6 +1332,12 @@ func (f *Disk) sync(x *inode) error {
 	if unordered {
 		covered = f.dirSyncCovers(x, last)
 	}
+	// What is above x: its name (a file's) and the creation of the
+	// directories on its path that aren't durable yet ([fsync-keeps-path]).
+	var path map[int]bool
+	if !f.strictFsync && !f.opts.Ordered {
+		path = f.pathOf(x)
+	}
 	var keep []*op
 	for i, o := range f.pending {
 		durable := false
@@ -1332,11 +1345,11 @@ func (f *Disk) sync(x *inode) error {
 		case f.opts.Ordered:
 			durable = true // a journal commit: everything issued so far
 		case unordered:
-			durable = covered[i] // x's changes and, per name, what came before them
+			durable = covered[i] || path[i] // x's changes and, per name, what came before them
 		case x.dir:
-			durable = !o.isData() && i <= last // the journal up to x's last change
+			durable = !o.isData() && i <= last || path[i] // the journal up to x's last change
 		default:
-			durable = o.isData() && o.ino == x
+			durable = o.isData() && o.ino == x || path[i]
 		}
 		if durable {
 			f.makeDurable(o)
@@ -1366,6 +1379,40 @@ func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 		covered[i] = true
 		for _, d := range o.dents() {
 			names[d] = true
+		}
+	}
+	return covered
+}
+
+// pathOf is what a Sync of x makes durable above x, by index in
+// f.pending: the changes that gave x its names (a create, a link, a
+// rename) and those that made each directory on the way to them, as far
+// up as one isn't durable yet; and, so that each name's durable changes
+// stay a prefix of its changes, every earlier change to a name any of
+// these touches, with what is above those. Every file system the crash
+// oracle ran on does at least this (tools/oracle/crash, nest.py):
+// after fsync of a file in a directory made just before, neither the
+// file's name nor the directory was ever lost.
+func (f *Disk) pathOf(x *inode) map[int]bool {
+	covered := map[int]bool{}
+	want := map[*inode]bool{x: true} // inodes whose names must be durable
+	names := map[dent]bool{}
+	for changed := true; changed; {
+		changed = false
+		for i := len(f.pending) - 1; i >= 0; i-- {
+			o := f.pending[i]
+			if o.isData() || covered[i] {
+				continue
+			}
+			gives := (o.kind == opCreate || o.kind == opRename) && want[o.ino]
+			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+				continue
+			}
+			covered[i], changed = true, true
+			for _, d := range o.dents() {
+				names[d] = true
+				want[d.dir] = true
+			}
 		}
 	}
 	return covered
@@ -1528,11 +1575,27 @@ func (f *Disk) Crash() {
 	var lostOps []*op // for the log: what was lost
 	var tornOps []*op // the writes torn, one per file at most
 	tear := func(o *op) {
-		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn()) {
-			n := 1 + f.rng.IntN(len(o.data)-1)
-			o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
-			tornOps = append(tornOps, o)
+		if o.kind != opWrite || len(o.data) < 2 {
+			return
 		}
+		// Both faults are asked either way, so neither moves the other's
+		// draws.
+		pages, bytes := f.env.Happens(faults.DiskTorn()), f.env.Happens(faults.DiskTornBytes())
+		var n int
+		switch {
+		case bytes:
+			n = 1 + f.rng.IntN(len(o.data)-1) // a device that tears a block: any byte
+		case pages:
+			cuts := tornCuts(f.pageSize(), len(o.ino.durable), o.off, len(o.data))
+			if len(cuts) == 0 {
+				return // within one page, or all appended: whole or not at all
+			}
+			n = cuts[f.rng.IntN(len(cuts))]
+		default:
+			return
+		}
+		o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
+		tornOps = append(tornOps, o)
 	}
 	// holes writes a file's unsynced writes (ops) back out of order: it
 	// holds, page by page, base or what the writes would leave. That
@@ -1743,6 +1806,23 @@ func (f *Disk) Crash() {
 			f.onDirsUnordered()
 		}
 	}
+}
+
+// tornCuts lists how many bytes of a write of n bytes at off, to a file
+// of size bytes, a file system may leave when a crash tears it
+// (disk.torn): of the part that overwrites what the file had, a prefix
+// cut at a page boundary, or all of that part when the write goes on
+// past the file's end; never part of what it appends ([torn-at-pages]).
+func tornCuts(page, size int, off int64, n int) []int {
+	end := min(int(off)+n, size) // where the overwritten part ends
+	var cuts []int
+	for b := (int(off)/page + 1) * page; b < end; b += page {
+		cuts = append(cuts, b-int(off))
+	}
+	if end > int(off) && end < int(off)+n {
+		cuts = append(cuts, end-int(off))
+	}
+	return cuts
 }
 
 func (f *Disk) pageSize() int {
