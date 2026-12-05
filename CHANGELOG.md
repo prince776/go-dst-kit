@@ -210,6 +210,13 @@ page, `site/reference/compatibility.md`, is the one copy.
   literal whose World is set later only in a branch, loop, closure or
   defer is reported, with how to fix or excuse it. Code linted clean
   before may get new `[unset-world]` reports.
+- **dstlint's new `real-world` rule** reports `realworld.Default` and
+  `realworld.New` in a simulated package's non-test code: a fallback like
+  `if w == nil { w = realworld.Default() }` runs that code on the real
+  clock, disk and network inside a simulation, unreported. Fall back with
+  `dst.Or(w)` (or `dst.Current()`), or leave the World nil. `main` of
+  package `main`, test files and `//dst:real` packages aren't reported.
+  Code linted clean before may get new `[real-world]` reports.
 - **dstlint has two new rules**: `atomic` reports `sync/atomic` in
   simulated code (dst's typed atomics take a scheduling point at each
   operation), and `step-result` reports a `dst.Step` whose error is

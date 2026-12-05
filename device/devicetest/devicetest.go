@@ -195,7 +195,7 @@ func realCheck(c Check, opts realworld.Options) (skipped string, err error) {
 				done <- fmt.Errorf("%v", r)
 			}
 		}()
-		skipped = runCheck(c, realworld.New(opts))
+		skipped = runCheck(c, realworld.New(opts)) //dst:ok real-world: the suite's real-World run, never inside a simulation
 		done <- nil
 	}()
 	return skipped, <-done

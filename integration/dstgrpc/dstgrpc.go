@@ -663,7 +663,7 @@ func simTarget(target string) (string, error) {
 // osNet reports whether w is a real World on the operating system's
 // network: its network is the one realworld.Default has.
 func osNet(w *dst.World) bool {
-	return !dst.Simulated(w) && w.Net() == realworld.Default().Net()
+	return !dst.Simulated(w) && w.Net() == realworld.Default().Net() //dst:ok real-world: compares networks, runs nothing on it
 }
 
 // ownNet is, for a real World with a network of the program's own

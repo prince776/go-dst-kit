@@ -28,7 +28,7 @@ Pass the World like a logger: into constructors, kept in a field.
 
 In `main`, the World is real:
 
-<<< @/snippets/migrating/server.go#main
+<<< @/snippets/migrating/cmd/server/main.go#main
 
 In tests, `dsttest` gives each simulated process its own World.
 
@@ -57,7 +57,10 @@ dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(
 ::: warning Don't fall back to `realworld.Default()`
 `if w == nil { w = realworld.Default() }` is fine in production, but in a
 simulation it silently runs the *real* World: real sleeps, real files,
-nondeterminism, no report.
+nondeterminism, no report. Fall back with `dst.Or(w)` instead, or leave
+the World nil. dstlint reports it as `real-world`: every
+`realworld.Default` or `realworld.New` in simulated code outside `main`
+of package `main`.
 :::
 
 ::: tip The last resort: `dst.Current()`

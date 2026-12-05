@@ -19,7 +19,7 @@ randomness) stays closed: it makes a run a function of its seed.
 
 ## In production
 
-<<< @/snippets/devices/disk.go#production
+<<< @/snippets/devices/cmd/production/main.go#production
 
 `w.FS()` and `w.Net()` are then exactly what you gave, and so is every
 file or socket the library touches: `dst` helpers, `dsthttp`'s
