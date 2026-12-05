@@ -246,7 +246,10 @@ func (t hostT) Pause() bool {
 
 func (t hostT) Resume() {
 	m := t.m
-	if m.frozen && !m.lost && !m.Dead() {
+	// (Whether or not its main process lived through the freeze: a
+	// termination's grace period may end inside one. A host that lost
+	// power in it isn't frozen any more: its power-on ends that.)
+	if m.frozen && !m.lost && !m.m.Down() {
 		m.h.Logf("inject: resume %s", m.Name())
 		m.Resume()
 	}

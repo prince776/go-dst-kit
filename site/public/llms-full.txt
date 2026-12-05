@@ -8232,6 +8232,15 @@ page, `site/reference/compatibility.md`, is the one copy.
   data that still reaches it with a reset, where it used to drop it.
   **Seeds' histories changed** wherever data went unacknowledged (the
   timer's steps; 17 of the 32 seeds of the kit's determinism golden).
+- **A freeze now ends even if the host's main process died inside it.**
+  A termination begun before a `host.pause` could kill the process
+  during the freeze; the pause's end then skipped the thaw, and the
+  host stayed frozen to the network for the rest of the run, so the
+  restarted process could reach nothing (the nightly sweep found it in
+  `examples/systems/consumer`, 49 of 31,000 seeds). The thaw now always
+  comes, and a main process started again inside a freeze is held by it
+  like any other. **Seeds' histories changed** where that happened (4 of
+  the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and
@@ -10920,7 +10929,10 @@ Verified:
     them: its thaw resumes only those it paused (one a process.pause holds
     stays paused until that ends), a process's own pause, kill or termination
     is refused while the host is frozen, and a process restarted then starts
-    frozen.
+    frozen, the main one included. A freeze ends when its thaw comes, whether or
+    not the main process lived through it (a termination begun before the freeze
+    can kill it inside): the host's devices hear the thaw, and the process
+    started again afterwards runs and reaches the network.
   - [cut-owners] A cut link stays cut while anything holds it: a fault's heal
     doesn't lift the test's own Partition of the same link (Harness.Heal ends
     every cut).
