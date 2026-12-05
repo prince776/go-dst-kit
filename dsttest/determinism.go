@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -30,44 +31,30 @@ func (d Divergence) String() string {
 }
 
 // firstDifference describes the first step at which two step logs differ
-// (names: their sites' names, from the processes they ran in).
+// (names: their sites' names, from the processes they ran in), as
+// bundle.FirstDifference does for two bundles.
 func firstDifference(a, b []sched.StepRecord, names map[uint64]string) string {
-	siteOr := func(site uint64) string {
+	text, same := bundle.FirstDifference(bundleSteps(a, names), bundleSteps(b, names))
+	if same {
+		return fmt.Sprintf("  the runs agree for all %d steps", len(a))
+	}
+	return text
+}
+
+// bundleSteps is a step log as a bundle holds it, its sites named from
+// names, else this process's names.
+func bundleSteps(log []sched.StepRecord, names map[uint64]string) []bundle.Step {
+	name := func(site uint64) string {
 		if n := names[site]; n != "" {
 			return n
 		}
 		return siteOr(site)
 	}
-	n := min(len(a), len(b))
-	i := 0
-	for i < n && a[i] == b[i] {
-		i++
+	out := make([]bundle.Step, len(log))
+	for i, r := range log {
+		out[i] = bundle.Step{Time: int64(r.Now), Goroutine: r.Task, Resume: name(r.Resume), Handoff: name(r.Handoff), Hash: r.Hash, Streams: r.Streams, Woke: r.Woke, On: r.On}
 	}
-	if i == n {
-		return fmt.Sprintf("  the runs agree for %d steps; one then ends (%d vs %d steps)", n, len(a), len(b))
-	}
-	side := func(name string, l []sched.StepRecord) string {
-		r := l[i]
-		prev := "the run's start"
-		if i > 0 {
-			prev = fmt.Sprintf("%s, from %s to %s", l[i-1].Task, siteOr(l[i-1].Resume), siteOr(r.Handoff))
-		}
-		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, r.Now, r.Task, siteOr(r.Resume), prev)
-	}
-	var what []string
-	if a[i].Hash != b[i].Hash {
-		what = append(what, "the scheduling decisions")
-	}
-	if a[i].Task != b[i].Task || a[i].Resume != b[i].Resume || a[i].Handoff != b[i].Handoff {
-		what = append(what, "the code that ran")
-	}
-	if a[i].Streams != b[i].Streams {
-		what = append(what, "the random draws")
-	}
-	if a[i].Now != b[i].Now {
-		what = append(what, "the time")
-	}
-	return fmt.Sprintf("  first difference at step %d, in %s (the code just before it decided something the seed didn't):\n%s\n%s", i+1, strings.Join(what, ", "), side("A", a), side("B", b))
+	return out
 }
 
 func siteOr(site uint64) string {

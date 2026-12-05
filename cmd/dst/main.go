@@ -28,6 +28,11 @@
 //     bundle's summary of goroutines lists it under the test's own host.
 //   - [diff-first-divergence] diff names the first event two bundles
 //     differ at, with its step; a bundle and itself are the same run.
+//   - [diff-shows-the-step] diff of two bundles whose runs were scheduled
+//     differently names the first step they differ at (each run's
+//     goroutine and code there, and the steps before it), even when every
+//     logged event is the same; it never calls them the same. A bundle
+//     with no step log (before dst-bundle/2.1) is said to have none.
 //   - [dst-replay-checks] replay runs the bundle's replay command and
 //     reports whether it reproduced the bundle's fingerprint.
 //   - [dst-exit-codes] dst, dst help and COMMAND -h print usage and exit

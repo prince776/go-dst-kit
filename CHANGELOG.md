@@ -150,6 +150,17 @@ page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
 
+- **A nondeterministic seed's report** says where its runs first
+  differed in `Sweep` (logged) and `Plants`, as in `Run`, and names the
+  lock or channel a goroutine handed off at and the goroutines it woke,
+  so a map ranged over shows at the range, not where its effect is seen.
+  Its four pinpointing reruns write bundles; two that played differently
+  are kept as `A` and `B` for `dst diff`.
+- **`dst diff` compares steps.** Bundles are `dst-bundle/2.1` and hold
+  every step (`steps.tsv.gz`); `diff` names the first step two runs
+  differ at even when every logged event agrees, and says when a bundle
+  has no step log.
+
 - **A worker's default heap budget** (`-dst.budget`'s `heap`) is a
   quarter of physical memory divided among the workers, from 128 MiB to
   1 GiB (was 1 GiB each): 8 workers on a 16 GB machine now get 512 MiB

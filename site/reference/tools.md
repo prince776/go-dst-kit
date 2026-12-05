@@ -37,10 +37,19 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-goroutine G` | trace | only goroutines whose name contains G |
 | `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
 | `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence (default 3) |
+| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
 | `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
+
+`dst diff` compares the runs' steps first: a bundle (from
+`dst-bundle/2.1`) holds every step, with the goroutine, the code it ran
+between handoffs, the lock or channel it handed off at, the goroutines
+it woke, and the hashes the fingerprint and the random streams are made
+of. Two bundles whose fingerprints differ always differ at a step, and
+`diff` names it, though every logged event may agree
+([diff-shows-the-step]). An older bundle has no step log, and `diff`
+says so.
 
 In v1 the bundle's format and the command's output are experimental;
 that a bundle is written, and its replay command, are stable.

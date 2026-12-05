@@ -83,7 +83,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
 			}
 			for _, n := range rep.Nondeterministic {
-				t.Errorf("seed %d is nondeterministic", n.Seed)
+				t.Errorf("%v", n) // where the runs differed, as Run says ([nondeterminism-located])
 			}
 			for _, n := range rep.NeverHappened {
 				t.Errorf("never happened: %s", n)
@@ -171,7 +171,7 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 		problems = append(problems, fmt.Sprintf("%s%s: no seed of %d failed%s", p.Bug, why, rep.Runs, failedOtherwise(p, rep)))
 	}
 	for _, n := range rep.Nondeterministic {
-		problems = append(problems, fmt.Sprintf("%s: seed %d is nondeterministic", p.Bug, n.Seed))
+		problems = append(problems, fmt.Sprintf("%s: %v", p.Bug, n)) // as Run says ([nondeterminism-located])
 	}
 	return problems
 }

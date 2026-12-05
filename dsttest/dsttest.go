@@ -334,6 +334,18 @@
 //     goroutines it left parked for good keep only shells, their stacks,
 //     and what their own frames hold; a run the watchdog aborted is left
 //     whole (its last goroutine may still be running).
+//   - [nondeterminism-located] Run, Sweep and Plants report a
+//     nondeterministic seed alike (Run and Plants as a failure, Sweep in
+//     its log, the test judging the report): with where its runs first
+//     differed when reruns recording every step played differently
+//     (the step; what differed there: the scheduler's decisions, the code
+//     that ran, the lock or channel it waited at, the goroutines woken
+//     before it, the draws, the time; and each run's goroutine and code).
+//   - [nondeterministic-bundles] A nondeterministic seed's reruns write
+//     their bundles (bundles on): two runs that played differently are
+//     kept, as A and B beside the seed's bundle directory, and the report
+//     names them for dst diff; the others are removed, and all of them
+//     when every rerun played the same (nothing to compare).
 //   - [devices-released] Once a run's Result is complete, the runner
 //     calls Release, once, on every device that is a device.Releaser:
 //     each host's disks, mounts and named devices, the test's own
