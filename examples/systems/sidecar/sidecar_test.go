@@ -50,8 +50,11 @@ func harness(bugs sidecar.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
+// The recovery phase is 5s: a dial begun while the host was off connects at
+// one of its SYN's retransmissions (1s apart), not at the moment the power
+// returns: a workload's last dial was seen to connect 2.04s into recovery.
 func opts(faults fault.Mix) dsttest.Options {
-	return dsttest.Options{Seeds: 300, Faults: faults, FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}
+	return dsttest.Options{Seeds: 300, Faults: faults, FaultPhase: 5 * time.Second, RecoveryPhase: 5 * time.Second}
 }
 
 // Verifies: [locks-released]
