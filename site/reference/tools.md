@@ -179,12 +179,11 @@ checked yet; the runner's determinism check catches it.
 Rewrites a module written against v0.2.x to v0.3.0's names, in place:
 the import paths and `//dst:ok` comments as text, then every other
 mechanical rename where the old name no longer type-checks. It lists
-what it couldn't do, with hints. It lives in the kit repository's
-`tools` module; [Upgrading from v0.2.x](/guides/upgrading) has how to
-build it, the order to upgrade in, and everything it rewrites.
+what it couldn't do, with hints. [Upgrading from v0.2.x](/guides/upgrading)
+has the order to upgrade in and everything it rewrites.
 
 ```sh
-dstupgrade [-tags dstbugs] [packages]
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest -tags dstbugs ./...
 ```
 
 `-tags` adds build tags whose files are rewritten too (the files with

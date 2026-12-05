@@ -2364,13 +2364,12 @@ and v0.3.0.
    used `.../contrib`, require
    `go get github.com/prince776/go-dst-kit/integration/x`.
 
-3. **Run `dstupgrade`** in your module. It is in the kit repository's
-   `tools` module, so build it from a clone of the release you're
-   upgrading to:
+3. **Run `dstupgrade`** in your module. It ships with `dstlint` and
+   `dstmigrate`, in the kit's `dstlint` module, and needs Go 1.26 or
+   later to install:
 
    ```sh
-   git clone --depth 1 --branch v0.3.0 https://github.com/prince776/go-dst-kit /tmp/go-dst-kit
-   (cd /tmp/go-dst-kit/tools && go build -o "$(go env GOPATH)/bin/dstupgrade" ./cmd/dstupgrade)
+   go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest
    cd your-module
    dstupgrade -tags dstbugs ./...
    go mod tidy
@@ -7424,12 +7423,11 @@ checked yet; the runner's determinism check catches it.
 Rewrites a module written against v0.2.x to v0.3.0's names, in place:
 the import paths and `//dst:ok` comments as text, then every other
 mechanical rename where the old name no longer type-checks. It lists
-what it couldn't do, with hints. It lives in the kit repository's
-`tools` module; [Upgrading from v0.2.x](guides/upgrading.md) has how to
-build it, the order to upgrade in, and everything it rewrites.
+what it couldn't do, with hints. [Upgrading from v0.2.x](guides/upgrading.md)
+has the order to upgrade in and everything it rewrites.
 
 ```sh
-dstupgrade [-tags dstbugs] [packages]
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest -tags dstbugs ./...
 ```
 
 `-tags` adds build tags whose files are rewritten too (the files with
@@ -7865,7 +7863,8 @@ fake of your own that holds much data should implement or register one
 From the pre-release API review: old name, then what replaces it. To
 upgrade code written against v0.2.x, follow the site's guide,
 `site/guides/upgrading.md` (/guides/upgrading): the order to work in,
-and `tools/cmd/dstupgrade`, which does every mechanical row here and in
+and `dstupgrade` (`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`,
+beside `dstmigrate`), which does every mechanical row here and in
 the two tables above from types, and lists what is left. Each moved
 package's row has a `sed` for its import lines.
 

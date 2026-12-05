@@ -8,6 +8,7 @@ description: Move one Go package onto a go-dst-kit World - dstmigrate for the me
 This skill is for a package's first move onto a World. Code already on
 the kit that needs to go from v0.2.x to v0.3.0 is an upgrade instead:
 the site page `guides/upgrading` gives the order, and `dstupgrade`
+(`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`)
 does the renames.
 
 Everything in the package that waits or is nondeterministic (goroutines,

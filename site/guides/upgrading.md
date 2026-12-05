@@ -28,13 +28,12 @@ and v0.3.0.
    used `.../contrib`, require
    `go get github.com/prince776/go-dst-kit/integration/x`.
 
-3. **Run `dstupgrade`** in your module. It is in the kit repository's
-   `tools` module, so build it from a clone of the release you're
-   upgrading to:
+3. **Run `dstupgrade`** in your module. It ships with `dstlint` and
+   `dstmigrate`, in the kit's `dstlint` module, and needs Go 1.26 or
+   later to install:
 
    ```sh
-   git clone --depth 1 --branch v0.3.0 https://github.com/prince776/go-dst-kit /tmp/go-dst-kit
-   (cd /tmp/go-dst-kit/tools && go build -o "$(go env GOPATH)/bin/dstupgrade" ./cmd/dstupgrade)
+   go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest
    cd your-module
    dstupgrade -tags dstbugs ./...
    go mod tidy

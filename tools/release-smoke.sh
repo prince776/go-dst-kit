@@ -2,7 +2,7 @@
 # release-smoke.sh VERSION: after the release's tags are pushed, what a
 # user outside the repository gets at VERSION (RELEASING.md's last step).
 # In a fresh module with no replace and no workspace, it requires the four
-# modules at VERSION from the proxy, installs dst, dstlint and dstmigrate
+# modules at VERSION from the proxy, installs dst, dstlint, dstmigrate and dstupgrade
 # with go install ...@VERSION, and builds, tests and lints the quickstart's
 # store (taken from site/snippets/quickstart/notes). Needs Go 1.26 or later
 # (dstlint's floor). Not run in CI: it needs the tags.
@@ -39,7 +39,7 @@ import (
 EOF
 
 go get "$kit@$v" "$kit/integration/dstgrpc@$v" "$kit/dstlint@$v" "$kit/integration/x@$v"
-for tool in cmd/dst dstlint/cmd/dstlint dstlint/cmd/dstmigrate; do
+for tool in cmd/dst dstlint/cmd/dstlint dstlint/cmd/dstmigrate dstlint/cmd/dstupgrade; do
 	go install "$kit/$tool@$v"
 done
 go mod tidy

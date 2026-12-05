@@ -5,11 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/prince776/go-dst-kit/tools/internal/repo"
 )
 
-// Checks: every rewrite, on a module written against the old API
+// Verifies: [upgrade-every-row] [upgrade-kit-names-only] [upgrade-idempotent]
+// Every rewrite, on a module written against the old API
 // (testdata/old), gives testdata/want, which type-checks against the kit
 // as it is; the system's own Crash and Restart, and a fault.Process's
 // Restart, stay; a second run changes nothing.
@@ -17,10 +16,11 @@ import (
 // isn't idempotent; or the kit changes a name the fixture uses (update
 // both files and the CHANGELOG row).
 func TestUpgrade(t *testing.T) {
-	root, err := repo.Root()
+	here, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
 	}
+	root := filepath.Join(here, "..", "..", "..")
 	dir := t.TempDir()
 	old, err := os.ReadFile("testdata/old/old_test.go")
 	if err != nil {
@@ -67,7 +67,8 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
-// Checks: each moved import path maps to its new one, a subpackage of a
+// Verifies: [upgrade-paths]
+// Each moved import path maps to its new one, a subpackage of a
 // moved prefix too, and nothing else moves.
 // Fails if: a CHANGELOG path row is missing or wrong.
 func TestMovePath(t *testing.T) {
@@ -91,7 +92,8 @@ func TestMovePath(t *testing.T) {
 	}
 }
 
-// Checks: a leftover use of a name gone without a replacement gets its
+// Verifies: [upgrade-leftovers]
+// A leftover use of a name gone without a replacement gets its
 // hint, and an unrelated error none.
 // Fails if: a hint's pattern stops matching the compiler's message.
 func TestHint(t *testing.T) {
