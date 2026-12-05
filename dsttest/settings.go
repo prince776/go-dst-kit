@@ -22,7 +22,7 @@ import (
 //	link.cut link.reset link.udp-loss link.udp-dup link.latency-spike
 //	link.slow link.lossy link.heal-reset link.udp-block
 //	disk.full disk.errors.* disk.stall disk.slow
-//	disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered
+//	disk.torn disk.power-loss-in-io disk.holes
 //	service.outage
 //
 // Left out, to enable by name: host.lose (only a system that replaces

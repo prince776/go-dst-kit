@@ -224,7 +224,7 @@ func ExampleDefaultFaults() {
 	_, _ = all, narrow
 	fmt.Println(faults.PowerLossEffects())
 	// Output:
-	// [disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered]
+	// [disk.torn disk.power-loss-in-io disk.holes]
 }
 
 // Waiting says what each of a host's goroutines is blocked on: the first

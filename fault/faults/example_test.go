@@ -16,7 +16,7 @@ func ExampleGray() {
 	fmt.Println(m.Enables("disk.stall"), m.Enables("disk.torn"))
 	// Output:
 	// gray: [link.slow link.lossy link.heal-reset link.udp-block host.slow disk.slow disk.stall]
-	// disk: [disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered]
+	// disk: [disk.torn disk.power-loss-in-io disk.holes]
 	// network: [link.reset link.udp-loss link.udp-dup link.latency-spike]
 	// true false
 }
