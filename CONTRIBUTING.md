@@ -38,10 +38,10 @@ lane. The docs job runs `--check` and fails on a job without one.
 - **Push and pull request:**
   - The core module runs without `-race` on Go 1.25.x (every test, full).
   - It runs with `-race -short` on the latest Go.
-  - It runs on macOS arm64, without `-race`, on the latest Go.
   - The other modules run with `-race` (integration/dstgrpc, integration/x, dstlint).
   - The examples run without it, except `escapes` and `workerpool`.
 - **Nightly**, and by hand from the Actions tab (Run workflow):
+  - The core module runs on macOS arm64, without `-race`, on the latest Go. It is not on push because GitHub's macOS runners are often unavailable; on a Mac, `tools/ci-gate.sh macos` runs the same lane.
   - every core test in full under `-race`;
   - every example under `-race`;
   - the long example sweeps from random seeds.

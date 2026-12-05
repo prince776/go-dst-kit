@@ -60,7 +60,10 @@ jobs:
   macos:
     # The core on macOS arm64, the latest Go, without -race: what Linux
     # amd64 never runs (internal/goid's arm64 assembly, simdisk's and
-    # fscaps' darwin files, the non-Linux file lock).
+    # fscaps' darwin files, the non-Linux file lock). Nightly or by hand,
+    # not on push: a push run was cancelled whenever no macOS runner came
+    # free within about 15 minutes, which made green commits look red.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
