@@ -1,9 +1,8 @@
 // Command dstupgrade is an internal tool for the kit's own forks and
-// pre-release users: it rewrites a module written against go-dst-kit v0.2.x
-// (or a main between v0.2.0 and v0.3.0) to the v0.3.0 API: the renames in
-// the CHANGELOG's tables and RENAMES.md (beside this file) that a
-// program can do. It works from types, not
-// text, so a rename touches only the kit's own names: a Crash method of
+// pre-release users: it rewrites a module written against go-dst-kit
+// v0.2.x (or a main between v0.2.0 and v0.3.0) to the v0.3.0 API: the
+// renames in the CHANGELOG's tables and in RENAMES.md (beside this file)
+// that a program can do. It works from types, not text, so a rename touches only the kit's own names: a Crash method of
 // your own, or a device's, is left alone.
 //
 // Run it in the module to upgrade, after `go get` of the new kit, with
@@ -21,19 +20,8 @@
 // Exit status: 0 if everything type-checks, 1 if problems are left, 2 on
 // a usage or load error.
 //
-// Verified:
-//   - [upgrade-every-row] Every mechanical row of the CHANGELOG's rename
-//     tables is rewritten, and code using only old names comes out
-//     type-checking against the kit as it is.
-//   - [upgrade-kit-names-only] A rename applies only to a kit name, and
-//     only where the old name no longer type-checks: a method of the
-//     system's own named Crash or Restart, or fault.Process's Restart,
-//     stays.
-//   - [upgrade-idempotent] A second run on the result changes nothing.
-//   - [upgrade-paths] Each moved import path, a subpackage of a moved
-//     prefix too, maps to its new path, and no other path moves.
-//   - [upgrade-leftovers] A use of a kit name gone without a one-for-one
-//     replacement is listed with its hint.
+// It is the repository's own tool, for upgrading our adopter forks, and
+// isn't published: build it here, cd tools && go build ./cmd/dstupgrade.
 package main
 
 import (

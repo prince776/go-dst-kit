@@ -162,7 +162,9 @@ Reports escapes in simulated code (a package whose non-test files
 import `dst`, or marked `//dst:simulated`; [the rule](/guides/escapes#dstlint)):
 standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
-and every `dst.Current`. `-scope` says which packages it checked and
+the real World made outside `main` (`real-world`: a fallback to
+`realworld.Default()` runs a simulation's code on the real OS; use
+`dst.Or(w)` or leave the World nil), and every `dst.Current`. `-scope` says which packages it checked and
 why.
 
 ```sh

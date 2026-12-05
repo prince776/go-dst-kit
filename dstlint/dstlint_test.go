@@ -258,3 +258,16 @@ func TestSetupState(t *testing.T) {
 func TestAtomicAndStepResult(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "atomics", "stepresult")
 }
+
+// Verifies: [flags-real-world], [respects-ok], [respects-opt-in]
+// Fails if: realworld.Default or realworld.New in a simulated package's
+// non-test file goes unreported (a nil World's fallback, a plain call, a
+// function value, a func main outside package main, a helper of package
+// main, an excuse naming another rule); or one is reported that is fine:
+// dst.Or or dst.Current as the fallback, a line excused with //dst:ok
+// real-world (trailing or alone above), main of package main (and a
+// closure in it), a _test.go file (even a simulation test's), or a
+// //dst:real package.
+func TestRealWorld(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "realworlduse", "realworldmain", "realworldreal")
+}

@@ -148,7 +148,13 @@ primitives, `sync/atomic` (rule `atomic`, because dst's typed atomics
 are explored), context timers, global randomness, and the entry points
 of os, net, net/http and gRPC, each with its World replacement
 ([Substitutions](/reference/substitutions) is the same table). It also
-reports a `dst.Step` whose error is thrown away (rule `step-result`).
+reports:
+
+- A `dst.Step` whose error is thrown away (rule `step-result`).
+- A `realworld.Default` or `realworld.New` outside `main` of package
+  `main` (rule `real-world`). Falling back to the real World runs the
+  code outside the simulation. Use `dst.Or(w)`, or leave the World nil.
+
 Two rules target the escapes on this page:
 
 - A `go` statement whose function captures a context or a Done channel,

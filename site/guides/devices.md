@@ -23,7 +23,7 @@ function of its seed.
 Your `main` passes your own filesystem or network when it creates the
 real World:
 
-<<< @/snippets/devices/disk.go#production
+<<< @/snippets/devices/cmd/production/main.go#production
 
 `w.FS()` and `w.Net()` then return exactly what you gave. So does every
 file or socket the kit itself touches, such as the `dst` helpers,

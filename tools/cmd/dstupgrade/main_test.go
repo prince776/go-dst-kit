@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// Verifies: [upgrade-every-row] [upgrade-kit-names-only] [upgrade-idempotent]
-// Every rewrite, on a module written against the old API
+// Checks: every rewrite, on a module written against the old API
 // (testdata/old), gives testdata/want, which type-checks against the kit
 // as it is; the system's own Crash and Restart, and a fault.Process's
 // Restart, stay; a second run changes nothing.
@@ -67,8 +66,7 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
-// Verifies: [upgrade-paths]
-// Each moved import path maps to its new one, a subpackage of a
+// Checks: each moved import path maps to its new one, a subpackage of a
 // moved prefix too, and nothing else moves.
 // Fails if: a CHANGELOG path row is missing or wrong.
 func TestMovePath(t *testing.T) {
@@ -92,8 +90,7 @@ func TestMovePath(t *testing.T) {
 	}
 }
 
-// Verifies: [upgrade-leftovers]
-// A leftover use of a name gone without a replacement gets its
+// Checks: a leftover use of a name gone without a replacement gets its
 // hint, and an unrelated error none.
 // Fails if: a hint's pattern stops matching the compiler's message.
 func TestHint(t *testing.T) {

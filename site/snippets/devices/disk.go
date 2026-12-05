@@ -5,16 +5,8 @@ package devices
 import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/realworld"
 	"github.com/prince776/go-dst-kit/sim"
 )
-
-func production(companyFS dst.FS, myNet dst.Net) *dst.World {
-	// #region production
-	w := realworld.New(realworld.Options{FS: companyFS, Net: myNet})
-	// #endregion production
-	return w
-}
 
 // #region quota
 // quota is a disk with a size limit, on top of another.
@@ -48,5 +40,3 @@ func (f *FS) StopFaults()          {} // the fault phase ended: inject nothing m
 var _ device.Disk = (*FS)(nil)
 
 // #endregion skeleton
-
-var _ = production

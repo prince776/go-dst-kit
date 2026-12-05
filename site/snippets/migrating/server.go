@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
-	"github.com/prince776/go-dst-kit/realworld"
 )
 
 type Config struct{}
@@ -23,15 +22,6 @@ type Server struct {
 func NewServer(w *dst.World, cfg Config) *Server { return &Server{w: w} }
 
 // #endregion server
-
-func main() {
-	var cfg Config
-	// #region main
-	w := realworld.New(realworld.Options{}) // w.FS() is the os package
-	srv := NewServer(w, cfg)
-	// #endregion main
-	_ = srv
-}
 
 type Msg struct{}
 
@@ -52,4 +42,4 @@ func loop(ctx context.Context, w *dst.World, in dst.Chan[Msg]) error {
 	return nil
 }
 
-var _, _ = main, loop
+var _ = loop

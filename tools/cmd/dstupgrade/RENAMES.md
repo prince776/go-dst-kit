@@ -1,21 +1,19 @@
 # Renames from v0.2.x to v0.3.0
 
-Internal: this is the record `dstupgrade` works from, for the kit's own
-forks and pre-release users of v0.2.x. It was moved here verbatim from
-the CHANGELOG, whose v0.3.0 entry describes the first public release.
-The CHANGELOG's "Package `dst`" and "Package `dsttest`" sections hold the
+Internal: the record `dstupgrade` works from, for the kit's own forks
+and pre-release users of v0.2.x. It was moved here verbatim from the
+CHANGELOG, whose v0.3.0 entry describes the first public release. The
+CHANGELOG's "Package `dst`" and "Package `dsttest`" sections hold the
 other tables `dstupgrade` rewrites. The upgrading guide the section
-mentions, `site/guides/upgrading.md`, was removed from the site; it is in
-the git history.
+mentions, `site/guides/upgrading.md`, was removed from the site; it is
+in the git history.
 
 ### Renamed and removed in v0.3.0
 
 From the pre-release API review: old name, then what replaces it. To
 upgrade code written against v0.2.x, follow the site's guide,
 `site/guides/upgrading.md` (/guides/upgrading): the order to work in,
-and `dstupgrade` (`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`,
-beside `dstmigrate`), which does every mechanical row here and in
-the two tables above from types, and lists what is left. Each moved
+the renames grouped, and what has no one-for-one replacement. Each moved
 package's row has a `sed` for its import lines.
 
 | Was | Now |

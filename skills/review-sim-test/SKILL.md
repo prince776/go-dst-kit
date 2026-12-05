@@ -61,9 +61,9 @@ the question, not with a guess.
      flags) leak. They stay set for every later test in the same
      `go test` run. A worker inherits the test process's environment
      when it starts, so the workers of later tests get them too. The
-     symptom is order-dependent: one adopter's fixes, switched on by
-     one test, were off for the next. Set them with `t.Setenv` in the
-     test body before the sweep. It is undone when the test ends, and
+     symptom is order-dependent: a test passes alone and fails after
+     another test that set a switch (or the reverse). Set them with
+     `t.Setenv` in the test body before the sweep. It is undone when the test ends, and
      the sweep's own workers still see it, because they inherit it and
      rerun the body. A switch the system reads through
      `w.Getenv` belongs on the host instead: `dsttest.Env("K=v")`.

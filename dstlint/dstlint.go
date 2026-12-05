@@ -46,6 +46,8 @@
 //     declared outside it, a write a sweep's worker process keeps
 //   - run-order: in a _test.go file, a run inside a range over a map,
 //     whose order a sweep's worker can't match
+//   - real-world: realworld.Default or New outside main, which in a
+//     simulation silently runs the real World
 //
 // A line is excused with a comment giving the reason, at the end of the
 // line, or alone on the line above:
@@ -240,6 +242,15 @@
 //     is in. Not reported: a run in a range over a slice, one in a
 //     subtest run per map entry, and runs or stops decided by an earlier
 //     run's report (a worker's earlier calls return the test's reports).
+//   - [flags-real-world] In an opted-in package's non-test files, every
+//     use of realworld.Default or realworld.New (a call or a function
+//     value) is reported, with dst.Or(w), dst.Current() or a nil World as
+//     the fix: falling back to the real World (if w == nil { w =
+//     realworld.Default() }) is right in production, but in a simulation
+//     runs that code on the real clock, disk and network, unreported. Not
+//     reported: the function main of package main (the entry point, where
+//     the real World is made and passed down), a _test.go file (a test
+//     picks its World on purpose), a //dst:real package.
 //   - [flags-hidden-order] In an opted-in package, maphash.MakeSeed,
 //     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of
 //     uintptr(unsafe.Pointer(...)) are reported; an equality of addresses
@@ -283,7 +294,7 @@ const (
 // rules lists every rule's name.
 var rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
 	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder,
-	ruleAtomic, ruleStepResult}
+	ruleAtomic, ruleStepResult, ruleRealWorld}
 
 // Rules is every rule's name, as reports, //dst:ok and -disable write it.
 func Rules() []string { return slices.Clone(rules) }
@@ -407,6 +418,7 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		if simulated {
 			unsetWorld(pass, f, setters, report(ruleUnsetWorld))
+			realWorldUses(pass, f, report(ruleRealWorld))
 			sharedPrimitives(pass, f, report(ruleShared))
 			for name, at := range globals {
 				if name.Pos() >= f.Pos() && name.Pos() < f.End() {

@@ -29,7 +29,7 @@ a field. Here is a server in your production code:
 
 In `main`, you create the real World and pass it in:
 
-<<< @/snippets/migrating/server.go#main
+<<< @/snippets/migrating/cmd/server/main.go#main
 
 In tests, `dsttest` gives each simulated process its own World.
 
@@ -59,7 +59,10 @@ dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(
 ::: warning Don't fall back to `realworld.Default()`
 `if w == nil { w = realworld.Default() }` is fine in production. In a
 simulation, though, it silently runs the *real* World, with real
-sleeps, real files and nondeterminism, and nothing reports it.
+sleeps, real files and nondeterminism, and nothing reports it. Fall back
+with `dst.Or(w)` instead, or leave the World nil. dstlint reports the
+real World made in simulated code as `real-world`: every
+`realworld.Default` or `realworld.New` outside `main` of package `main`.
 :::
 
 ::: tip The last resort: `dst.Current()`
