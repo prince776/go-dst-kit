@@ -358,6 +358,15 @@ func (r *runner) handle(body []byte) []byte {
 	switch q.Want {
 	case wantSteps:
 		o.recordSteps = true
+		if q.BundleDir != "" { // a nondeterministic seed's run: its bundle, whatever it did
+			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir)
+			rr.R = res
+			if err != nil {
+				rr.Bundle = err.Error()
+			}
+			rr.Steps, rr.Sites = rr.R.stepLog, siteNames(rr.R.stepLog)
+			return encodeResult(rr)
+		}
 	case wantBundle:
 		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir)
 		rr.R = res
@@ -391,20 +400,22 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 	type kind struct {
 		what string // "run", "rerun", "pin"
 		of   int    // the path's index
+		dir  string // a pin's bundle ("" if bundles are off)
 	}
 	var kinds []kind
 	reqs := make([]request, len(paths))
 	for i, p := range paths {
 		reqs[i] = request{Path: p.String(), Pairs: pairs}
-		kinds = append(kinds, kind{"run", i})
+		kinds = append(kinds, kind{"run", i, ""})
 	}
 	pins := map[int][]Result{}
+	pinDirs := map[int][]string{}
 	r.run(reqs, func(i int, rr resultRecord, worker int) ([]followUp, bool) {
 		k := kinds[i]
 		var more []followUp
 		add := func(f followUp, what string) {
 			more = append(more, f)
-			kinds = append(kinds, kind{what, k.of})
+			kinds = append(kinds, kind{what, k.of, f.BundleDir})
 		}
 		res := rr.R
 		switch k.what {
@@ -417,14 +428,21 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 		case "rerun":
 			if d := compare(results[k.of], res); d != nil {
 				divs[k.of] = d
-				for range tries {
-					add(followUp{request{Path: res.Path.String(), Pairs: pairs, Want: wantSteps}, false}, "pin")
+				base := nondetDir(r.t.Name(), res.Path)
+				for n := range tries {
+					q := request{Path: res.Path.String(), Pairs: pairs, Want: wantSteps}
+					if base != "" { // each pin writes its bundle ([nondeterministic-bundles])
+						q.BundleDir, q.Test = filepath.Join(base, fmt.Sprintf("run%d", n+1)), r.t.Name()
+					}
+					add(followUp{q, false}, "pin")
 				}
 			}
 		case "pin":
 			pins[k.of] = append(pins[k.of], res)
+			pinDirs[k.of] = append(pinDirs[k.of], k.dir)
 			if len(pins[k.of]) == tries {
-				divs[k.of].At = pinpointOf(pins[k.of])
+				at, a, b := pinpoint(pins[k.of])
+				divs[k.of].At = at + keepPinBundles(nondetDir(r.t.Name(), res.Path), pinDirs[k.of], a, b)
 			}
 		}
 		return more, false
@@ -485,6 +503,13 @@ func (r *runner) reached(names []string) []int64 {
 // recorded every step) and a later one that played differently differ
 // ("" if they all agreed).
 func pinpointOf(runs []Result) string {
+	at, _, _ := pinpoint(runs)
+	return at
+}
+
+// pinpoint is pinpointOf, and the indices of the two runs it compared
+// (0 and -1 if they all agreed).
+func pinpoint(runs []Result) (string, int, int) {
 	names := map[uint64]string{}
 	for _, r := range runs {
 		for k, v := range r.sites {
@@ -492,10 +517,60 @@ func pinpointOf(runs []Result) string {
 		}
 	}
 	first := runs[0]
-	for _, r := range runs[1:] {
+	for i, r := range runs[1:] {
 		if r.Fingerprint != first.Fingerprint || outcome(r) != outcome(first) {
-			return firstDifference(first.stepLog, r.stepLog, names)
+			return firstDifference(first.stepLog, r.stepLog, names), 0, i + 1
 		}
+	}
+	return "", 0, -1
+}
+
+// nondetDir is where a nondeterministic seed's runs' bundles go: beside
+// its failure bundle's directory ("" if bundles are off).
+func nondetDir(test string, p Path) string {
+	dir := bundleDir(test, p)
+	if dir == "" {
+		return ""
+	}
+	return dir + "-nondeterministic"
+}
+
+// keepPinBundles keeps the bundles of the pin runs a and b (indices into
+// dirs) as base/A and base/B, removes the others, and says where they
+// are: two runs of one seed that played differently, for dst diff
+// ([nondeterministic-bundles]). With b < 0 (every rerun agreed: nothing
+// to compare) it keeps none. It is "" when it kept none.
+func keepPinBundles(base string, dirs []string, a, b int) string {
+	if base == "" {
+		return ""
+	}
+	if b < 0 {
+		for _, d := range dirs {
+			os.RemoveAll(d)
+		}
+		os.Remove(base)
+		return ""
+	}
+	keep := func(i int, name string) string {
+		if i < 0 || i >= len(dirs) || dirs[i] == "" {
+			return ""
+		}
+		if _, err := os.Stat(filepath.Join(dirs[i], "manifest.json")); err != nil {
+			return ""
+		}
+		to := filepath.Join(base, name)
+		os.RemoveAll(to)
+		if os.Rename(dirs[i], to) != nil {
+			return ""
+		}
+		return to
+	}
+	ba, bb := keep(a, "A"), keep(b, "B")
+	for _, d := range dirs {
+		os.RemoveAll(d)
+	}
+	if ba != "" && bb != "" {
+		return fmt.Sprintf("\n  bundles of two runs that played differently: dst diff %s %s", ba, bb)
 	}
 	return ""
 }

@@ -501,7 +501,11 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if r.skip {
 		return r.replayed()
 	}
-	return r.done(r.sweep())
+	rep := r.sweep()
+	for _, d := range rep.Nondeterministic {
+		t.Logf("%v", d) // the test judges the report; where the runs differed, as Run says ([nondeterminism-located])
+	}
+	return r.done(rep)
 }
 
 func (r *runner) sweep() Report {

@@ -10,6 +10,14 @@
 //
 // Verified:
 //   - [one-at-a-time] At most one task runs at any moment.
+//   - [steps-name-objects] In a run recording its steps, each step's
+//     record names the lock or channel the handoff before it waited at
+//     (numbered in the order the run first met it, kept in the object)
+//     and the goroutines made runnable since the step before, in order;
+//     runs that met the same objects in the same order number them
+//     alike, so two runs that took the same code's locks on different
+//     objects (a map's order) differ at that step. Other runs record
+//     nothing of it, and no record changes a decision.
 //   - [run-outlives-watcher] Run returns only once its watcher (the
 //     stall and watchdog goroutine) has stopped: after Run, nothing but
 //     the run's own parked goroutines holds its Tasks, so Release can
@@ -127,6 +135,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,6 +225,14 @@ type StepRecord struct {
 	// runs whose code drew differently are told apart at the step, even
 	// where the fingerprint (which folds in decisions, not draws) agrees.
 	Streams uint64
+	// Woke are the goroutines made runnable since the step before, in
+	// order, space-separated ("+" before one started): two runs that
+	// woke the same goroutines in another order (a map's order) differ
+	// here, at the step after the one that woke them.
+	Woke string
+	// On is the object the handoff before the step was at (YieldOn's:
+	// "dst.Mutex#3", numbered as the run first met it), "" if none.
+	On string
 }
 
 // streamsHash hashes every stream's state, in creation order.
@@ -289,6 +306,11 @@ type Scheduler struct {
 	firstAt      map[string]uint64 // the step of each marker's first Mark
 	pairs        map[uint64]uint64 // interleaving pair -> the step it first ran
 	stepLog      []StepRecord      // every step, with Options.RecordSteps
+	woke         []string          // with RecordSteps: the goroutines made runnable since the last step
+	serial       uint32            // this run's, for ObjID
+	objs         uint32            // with RecordSteps: the objects YieldOn has numbered
+	pendingOn    string            // with RecordSteps: the object of the YieldOn under way
+	lastOn       string            // with RecordSteps: the object of lastSite's handoff ("" if none)
 	lastSite     uint64            // the site the last task handed off at
 	now          time.Duration
 	events       eventHeap
@@ -751,7 +773,7 @@ func New(opts Options) *Scheduler {
 	if opts.BusyAfter == 0 {
 		opts.BusyAfter = 2 * time.Second
 	}
-	s := &Scheduler{
+	s := &Scheduler{serial: serials.Add(1),
 		epoch:   1, // a task's spinEpoch 0 is "no count"
 		opts:    opts,
 		handoff: make(chan struct{}),
@@ -1113,6 +1135,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	}
 	t.wake = make(chan struct{})
 	s.runnable = append(s.runnable, t)
+	s.noteWoke("+", t)
 	s.Logf("spawn %s", t)
 	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
@@ -1155,7 +1178,7 @@ func (t *Task) main(fn func(), labels context.Context) {
 		}
 		t.state = finished
 		if t.s.opts.Pairs && !t.internal() {
-			t.s.lastSite = siteFinished
+			t.s.lastSite, t.s.lastOn = siteFinished, ""
 		}
 		if m := t.Machine; m != nil && m.onDrain != nil && !t.killed && !m.dead && len(m.Live()) == 0 {
 			fn := m.onDrain
@@ -1631,6 +1654,33 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 // seed may run another first. It reports whether the caller is the run's
 // task: false only to a goroutine of no run, whose operation (the one
 // the Yield begins) must then do nothing ([foreign-caller-survives]).
+// YieldOn is Yield at an operation on an object (a lock, a channel)
+// whose ObjID is id, kind naming its type: in a run that records its
+// steps, the step's record names the object, numbered in the order the
+// run first met it, so two runs that took the same code's locks on
+// different objects (a map's order) differ at that step. Other runs
+// only Yield.
+func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
+	if s.opts.RecordSteps && s.Current() != nil {
+		v := id.v.Load()
+		if v>>32 != uint64(s.serial) { // first met in this run
+			s.objs++
+			v = uint64(s.serial)<<32 | uint64(s.objs)
+			id.v.Store(v)
+		}
+		s.pendingOn = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
+	}
+	return s.Yield()
+}
+
+// ObjID is an object's number in the run that records its steps
+// (YieldOn): kept in the object, so it lives and dies with it, and a run
+// numbers what it meets in the order it meets it.
+type ObjID struct{ v atomic.Uint64 }
+
+// serials numbers schedulers, for ObjID: an object's number is its run's.
+var serials atomic.Uint32
+
 func (s *Scheduler) Yield() bool {
 	t := s.Current()
 	if t == nil {
@@ -1691,6 +1741,18 @@ func (s *Scheduler) Ready(t *Task) {
 	}
 	t.state = runnable
 	s.runnable = append(s.runnable, t)
+	s.noteWoke("", t)
+}
+
+// noteWoke records, in a run that records its steps, that t became
+// runnable (started, with how "+"): the next step's record carries what
+// the steps and callbacks before it woke, in order, so a different order
+// (a map ranged over, waking goroutines) shows where it happens, not
+// where its effect is seen.
+func (s *Scheduler) noteWoke(how string, t *Task) {
+	if s.opts.RecordSteps {
+		s.woke = append(s.woke, how+t.String())
+	}
 }
 
 // ParkOn parks the current task on a wait queue keyed by key (usually a
@@ -1978,7 +2040,8 @@ func (s *Scheduler) Run(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash()})
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: strings.Join(s.woke, " "), On: s.lastOn})
+				s.woke = s.woke[:0]
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)
@@ -2302,7 +2365,7 @@ func (s *Scheduler) Release() bool {
 	s.tasks, s.runnable, s.cur, s.spinners, s.lastStepper, s.lastPick = nil, nil, nil, nil, nil, nil
 	s.events, s.machines, s.queues, s.locals, s.streams = nil, nil, nil, nil, nil
 	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
-	s.nilWorlds, s.drops, s.eligible, s.permBuf = nil, nil, nil, nil
+	s.nilWorlds, s.drops, s.eligible, s.permBuf, s.woke = nil, nil, nil, nil, nil
 	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
 	s.running.Store(nil)
 	return true

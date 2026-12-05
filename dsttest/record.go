@@ -21,7 +21,7 @@ type want int
 
 const (
 	wantResult want = iota
-	wantSteps       // the step log too (pinpoint)
+	wantSteps       // the step log too (pinpoint); with a BundleDir, the run's bundle too, whatever its fingerprint
 	wantBundle      // a bundle, written to the request's directory
 )
 

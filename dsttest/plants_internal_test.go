@@ -13,7 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 )
 
-// Verifies: [plants-caught-by-their-checks]
+// Verifies: [plants-caught-by-their-checks], [nondeterminism-located] (Plants)
 // Fails if: plantProblems accepts a plant's sweep that a check other than
 // its own failed (another Always, another Final, a plain error such as a
 // deadlock or a panic, a check name only mentioned in a message), that
@@ -25,7 +25,8 @@ import (
 // When no failure is the plant's, the summary names the checks that
 // failed the seeds instead, and mentions known base bugs only when some
 // seeds are in KnownBase (it used to say "all known base bugs" for a plant
-// declaring none, caught by another check).
+// declaring none, caught by another check). A nondeterministic seed's
+// problem says where its runs first differed, as Run does.
 // And (TestKnownBaseNotes) known seeds are reported as known when they
 // fail by another check and as stale otherwise.
 func TestPlantProblems(t *testing.T) {
@@ -70,6 +71,7 @@ func TestPlantProblems(t *testing.T) {
 			`(2 failed: 1 by "C1", 1 a known base bug)`},
 		{"an unknown seed by another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("logs match"), inv("C1")), reached, `seed 2 failed, but not by`},
 		{"nondeterministic", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7}}}, reached, `seed 7 is nondeterministic`},
+		{"nondeterministic, located", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7, At: "  first difference at step 3, in the object it waited at"}}}, reached, `first difference at step 3, in the object it waited at`},
 	} {
 		got := plantProblems(c.p, c.rep, reg, before[:len(c.after)], c.after)
 		switch {

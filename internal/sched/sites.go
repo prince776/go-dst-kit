@@ -27,8 +27,9 @@ func (s *Scheduler) noteSite(t *Task) {
 	}
 	t.site = callerSite()
 	if !t.internal() {
-		s.lastSite = t.site
+		s.lastSite, s.lastOn = t.site, s.pendingOn
 	}
+	s.pendingOn = ""
 }
 
 // siteCache maps a program counter to its site (0: only library frames

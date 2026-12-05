@@ -111,7 +111,7 @@ func (c Chan[T]) TrySend(v T) bool {
 	switch {
 	case c.sim != nil:
 		c.sendable("send on")
-		if !c.sim.Sched().Yield() {
+		if !c.sim.Sched().YieldOn("chan", c.sim.ObjID()) {
 			return false // a goroutine of no run ([foreign-caller-survives])
 		}
 		return c.sim.TrySend(v)
@@ -134,7 +134,7 @@ func (c Chan[T]) TrySend(v T) bool {
 func (c Chan[T]) TryRecv() (v T, ok, received bool) {
 	switch {
 	case c.sim != nil:
-		if !c.sim.Sched().Yield() {
+		if !c.sim.Sched().YieldOn("chan", c.sim.ObjID()) {
 			return v, false, false // a goroutine of no run ([foreign-caller-survives])
 		}
 		return c.sim.TryRecv()

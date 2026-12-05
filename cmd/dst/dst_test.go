@@ -274,6 +274,62 @@ func TestDiffFirstDivergence(t *testing.T) {
 	}
 }
 
+// Verifies: [diff-shows-the-step]
+// Two bundles of the same run but for one step's handoff site (a copy
+// with step k changed, its fingerprint too, every event the same): diff
+// names step k+1 (1-based) and both runs' code there, and the steps
+// before it. With the step logs removed, it says the bundles hold none
+// rather than that the events are the same. Fails if diff calls the
+// runs the same, names another step, or doesn't say which side ran what.
+func TestDiffShowsTheStep(t *testing.T) {
+	a := bundleFor(t, "TestFixtureCounter", counter)
+	ba, err := bundle.Read(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ba.Steps) < 10 || uint64(len(ba.Steps)) != ba.Manifest.Steps {
+		t.Fatalf("the bundle holds %d steps, its run took %d: every step should be in it", len(ba.Steps), ba.Manifest.Steps)
+	}
+	k := len(ba.Steps) / 2
+	bb := *ba
+	bb.Steps = append([]bundle.Step(nil), ba.Steps...)
+	bb.Steps[k].Handoff = "example.com/elsewhere.f:1"
+	bb.Manifest.Fingerprint = "0000000000000001"
+	b := filepath.Join(t.TempDir(), "b")
+	if err := bundle.Write(b, &bb, nil); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"diff", a, b}, &out, &out); code != 1 {
+		t.Fatalf("diff of differently scheduled runs: exit %d, want 1\n%s", code, out.String())
+	}
+	for _, want := range []string{fmt.Sprintf("first difference at step %d, in the code that ran", k+1), "run B at", "to example.com/elsewhere.f:1", "the steps before it", "the runs differ in their steps"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("diff says:\n%s\nwant %q", out.String(), want)
+		}
+	}
+	if strings.Contains(out.String(), "the bundles are the same run") {
+		t.Errorf("diff calls differently scheduled runs the same:\n%s", out.String())
+	}
+	// Without step logs (an older bundle): it says so.
+	c := filepath.Join(t.TempDir(), "c")
+	bc := bb
+	bc.Steps = nil
+	if err := bundle.Write(c, &bc, nil); err != nil {
+		t.Fatal(err)
+	}
+	ac := filepath.Join(t.TempDir(), "a")
+	bac := *ba
+	bac.Steps = nil
+	if err := bundle.Write(ac, &bac, nil); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := run([]string{"diff", ac, c}, &out, &out); code != 1 || !strings.Contains(out.String(), "holds no step log") {
+		t.Errorf("bundles without step logs, fingerprints apart: exit %d\n%s", code, out.String())
+	}
+}
+
 // Verifies: [dst-exit-codes]
 // Fails if: dst alone doesn't exit 2 with the usage; dst help, dst -h,
 // dst help diff or diff -h don't exit 0 with the usage (diff's naming its
