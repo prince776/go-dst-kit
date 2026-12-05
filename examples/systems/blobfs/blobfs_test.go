@@ -120,7 +120,9 @@ func TestSyncedSurvives(t *testing.T) {
 	o.Seeds = 100
 	dsttest.Run(t, o, func(h *dsttest.Harness) {
 		logOn(blobfs.Bugs{}, false)(h)
-		h.Expect(blobfs.MarkUploadFailed, blobfs.MarkLostUpload, blobfs.MarkLostOnCrash, blobfs.MarkSlow)
+		for _, m := range []string{blobfs.MarkUploadFailed, blobfs.MarkLostUpload, blobfs.MarkLostOnCrash, blobfs.MarkSlow} {
+			h.Sometimes(m) // the device marks them
+		}
 	})
 }
 

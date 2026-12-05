@@ -54,7 +54,7 @@ saying "here, continue with this new seed":
 
 ```text
 17                                   a plain seed
-17/"leader elected"#2:99             after the 2nd Sometimes("leader elected"), continue with seed 99
+17/"leader elected"#2:99             after the 2nd "leader elected" marker, continue with seed 99
 9014/@3783:6272193282253205629!      at step 3783, continue with that seed, and strike (inject a fault)
 13725~3,7                            seed 13725 with fault events 3 and 7 left out
 ```

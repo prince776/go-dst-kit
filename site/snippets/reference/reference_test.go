@@ -40,8 +40,8 @@ func checks(h *dsttest.Harness, c int) {
 	h.Always("one leader per term", func() error { return nil })          // after every scheduling step
 	h.Final("replicas converge", func(w *dst.World) error { return nil }) // once, at the end
 	h.Failf("client %d read a stale value", c)                            // inline, from anywhere
-	h.Sometimes("leader changed")                                         // coverage: counted per seed...
-	h.Expect("leader changed")                                            // ...and required across the sweep
+	changed := h.Sometimes("leader changed")                              // in setup: required across the sweep...
+	changed()                                                             // ...and marked where it happens, counted per seed
 	// #endregion checks
 }
 

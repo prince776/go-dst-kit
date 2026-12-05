@@ -165,12 +165,12 @@ type Result struct {
 	// What exploration and the determinism check read; they cross the
 	// worker pipe in a runRecord.
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
-	expect      []string // the setup's Expect names
+	expect      []string // the names the setup declared with Sometimes
 	// forked is how many of Path's forks the run reached (a fork whose
 	// anchor never came leaves the rest unapplied).
 	forked    int
 	forkSteps []uint64 // the step each reached fork was applied at
-	// firstMarks is the step at which each Sometimes marker was first
+	// firstMarks is the step at which each marker was first
 	// reached: where an explorer forks to go further from there.
 	firstMarks map[string]uint64
 	// firstPairs is the step at which each interleaving pair first ran
@@ -260,7 +260,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.maxCut = max(n, 0)
 	}
 	hooks := &devenv.Hooks{
-		Mark:   func(marker string) { h.Sometimes(marker) },
+		Mark:   func(marker string) { h.Mark(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
 		PowerLoss: func(host, fault string) bool {
 			m := h.hostNamed(host)
@@ -364,7 +364,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	})
 	// Fault-point firings count as coverage, but aren't markers: they
 	// look rare (the swarm turns points off) and forking from them rarely
-	// leads anywhere; exploration guides on the test's own Sometimes.
+	// leads anywhere; exploration guides on the test's own markers.
 	h.faults = h.sim.Faults
 	strikes := make([]bool, len(h.path.Forks))
 	for i, f := range h.path.Forks {
@@ -401,6 +401,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		// faults themselves start when setup returns.
 		h.phase = Faulty
 		setup(h)
+		h.setupDone = true
 		h.points.SetActive(true)
 		h.inject.Run(w.Sleep)
 		h.points.SetActive(false) // and every outage with it

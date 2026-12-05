@@ -48,8 +48,9 @@ func Once(lo, hi time.Duration) Schedule { return Schedule{kind: schedOnce, lo: 
 // (its target is that host; the chooser filters it).
 func AtBoot() Schedule { return Schedule{kind: schedAtBoot} }
 
-// After fires just after each time the Sometimes marker is reached
-// during the fault phase.
+// After fires just after each time the marker is reached during the
+// fault phase: a Sometimes marker called, a Harness.Mark, or a name the
+// runner records.
 func After(marker string) Schedule { return Schedule{kind: schedAfter, marker: marker} }
 
 // Burst makes each turn n injections, spread uniformly within the window

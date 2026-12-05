@@ -107,7 +107,8 @@ type checkState struct {
 	// isn't the test's.
 	downed    []string
 	injecting bool
-	expect    []string
+	expect    []string // the names Sometimes declared
+	setupDone bool     // setup has returned: Sometimes may no longer declare
 	notes     []Note
 	cover     map[string]int // every marker's count (coverage)
 	workload  []*sched.Task  // the goroutines the test started (unfinished work)
@@ -209,7 +210,7 @@ func (h *Harness) panicked(t *sched.Task, v any) bool {
 	}
 	m := h.hosts[i]
 	h.Logf("a panic killed the process of %s: %v", m.Name(), v)
-	h.Sometimes("a process died of a panic")
+	h.Mark("a process died of a panic")
 	down := h.settings.RestartDelay
 	h.sim.S.SpawnRoot(h.test.M, "restart after a panic", func() {
 		h.test.World.Sleep(down)
@@ -332,10 +333,6 @@ func (h *Harness) Progress(name string, fn func() int64) {
 // clock it may be read between steps (in Always, State and Progress).
 func (h *Harness) Elapsed() time.Duration { return h.sim.S.Now() }
 
-// Expect declares behaviours that must happen in at least one seed of the
-// sweep; otherwise the sweep fails (the test never exercised them).
-func (h *Harness) Expect(names ...string) { h.expect = append(h.expect, names...) }
-
 // Note records an observation of this run under key, for the test to read
 // once the sweep is done: Report.Notes (every run's, in seed order),
 // NotesOf, Result.Notes. It is how a setup reports what it saw: the run
@@ -399,7 +396,7 @@ func (h *Harness) Logf(format string, args ...any) { h.sim.S.Logf(format, args..
 // Partition cuts the network between two groups of hosts (by name; the
 // test's host is "test").
 func (h *Harness) Partition(a, b []string) {
-	h.Sometimes("network partitioned")
+	h.Mark("network partitioned")
 	for _, x := range a {
 		for _, y := range b {
 			h.block(x, y)

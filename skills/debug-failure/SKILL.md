@@ -16,7 +16,8 @@ noticed later. Pages named below are under `$KIT/site/`, where
    `"outcome"`, `"failure"` (`"kind"`, `"check"`, `"message"`),
    `"replay"`, `"features"`, `"coverage"` and, for the first failing seed,
    `"bundle"`. The `{"kind":"summary",...}` line ends each `Run` call;
-   its `"never_happened"` lists `h.Expect`ed markers no seed reached.
+   its `"never_happened"` lists the behaviours `h.Sometimes`
+   declared that no seed reached.
    Check `"schema"` is 2. Add `-dst.keepgoing` to get every failing seed,
    not just the first.
 

@@ -93,6 +93,7 @@ first: until then nothing else type-checks.
   - `h.Summary` → `h.FaultSummary`.
   - `h.Rate(n)` → `h.FaultSettings(n).Rate`.
   - `FaultState.Settings` → `Summary`.
+  - `h.Expect(a, b)` → `h.Sometimes(a)` and `h.Sometimes(b)`.
 - **Host power words:**
   - `Host.Crash` and `Restart` → `PowerOff` and `PowerOn`.
   - `fault.Host.Freeze` and `Thaw` → `Pause` and `Resume`.
@@ -128,6 +129,13 @@ Rename only the kit's names, where the old one no longer compiles: a
 
 These have no one-for-one replacement.
 
+- **`h.Sometimes(name)` where the behaviour happened** still compiles,
+  but `Sometimes` now declares a requirement, in setup, and returns the
+  marker to call where it happens. Called during the run, it panics,
+  naming the behaviour. Move it to setup and call its marker in its
+  place: `retried := h.Sometimes("retried")` in setup, `retried()` where
+  `h.Sometimes("retried")` was. A behaviour that need not happen in every
+  sweep is counted with `h.Mark(name)`, which may be called anywhere.
 - **`Result.Via` and `Result.FirstStates`** are unexported now, along
   with `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`,
   `FirstPairs` and `FirstProgress`; they belong to exploration and the
@@ -182,7 +190,7 @@ These have no one-for-one replacement.
 - **`-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `Run` alone.**
   `Sweep`, `Explore` and `Plants` run the `Options` they were given, so
   `-dst.seeds=5` no longer shortens them.
-- **A small `-dst.seeds` fails `h.Expect`.** A quick run to check the
+- **A small `-dst.seeds` fails `h.Sometimes`.** A quick run to check the
   port reaches fewer markers. "no seed ever reached ..." with no failing
   seed is a reach failure, not a bug. For a marker that a fraction `p`
   of seeds reach, about `3/p` seeds reach it at least once 95% of the

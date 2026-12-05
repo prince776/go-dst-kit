@@ -252,6 +252,23 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 		}
 		r.f.add(edit{r.off(c.Pos()), r.off(c.Lparen) + 1, text})
 	}
+	// h.Expect(a, b) is h.Sometimes(a) and h.Sometimes(b): Sometimes
+	// declares a requirement (in setup, where Expect was called).
+	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Expect" && unresolved(r, s) && len(c.Args) > 0 && len(stack) > 0 {
+		_, isStmt := stack[len(stack)-1].(*ast.ExprStmt)
+		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" && isStmt {
+			x := r.src(s.X)
+			if c.Ellipsis != token.NoPos {
+				r.f.add(edit{r.off(c.Pos()), r.off(c.Args[0].Pos()), "for _, name := range "})
+				r.f.add(edit{r.off(c.Args[0].End()), r.off(c.End()), " {\n" + x + ".Sometimes(name)\n}"})
+			} else {
+				r.replace(s.Sel, "Sometimes")
+				for i := 1; i < len(c.Args); i++ {
+					r.f.add(edit{r.off(c.Args[i-1].End()), r.off(c.Args[i].Pos()), ")\n" + x + ".Sometimes("})
+				}
+			}
+		}
+	}
 	// h.Rate(name) is h.FaultSettings(name).Rate.
 	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Rate" && unresolved(r, s) {
 		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" {

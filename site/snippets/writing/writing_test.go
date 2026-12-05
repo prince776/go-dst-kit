@@ -67,10 +67,12 @@ var _ = phases
 // #region test
 func TestKV(t *testing.T) {
 	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
-		servers := map[string]*kv.Server{} // the current incarnation of each
+		servers := map[string]*kv.Server{}             // the current incarnation of each
+		leaderChanged := h.Sometimes("leader changed") // some seed must see one, or the sweep fails
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
 			h.Host(name, func(w *dst.World) {
 				s := kv.Start(w, name, peers(name)) // recovers from w.FS()
+				s.OnLeaderChange = leaderChanged
 				servers[name] = s
 				s.Serve()
 			})
@@ -83,7 +85,6 @@ func TestKV(t *testing.T) {
 		h.Final("linearizable", func(*dst.World) error {
 			return check.Linearizable(check.KVModel(), hist.Ops(), check.Options{}).Err()
 		})
-		h.Expect("leader changed")
 	})
 }
 

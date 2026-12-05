@@ -28,6 +28,7 @@ func work(w *dst.World, failRate int) func(context.Context, int) (int, error) {
 
 func harness(bugs workerpool.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		mapFailed, mapSucceeded := h.Sometimes("map failed"), h.Sometimes("map succeeded")
 		for c := range 3 {
 			h.Go(func(w *dst.World) {
 				for range 5 {
@@ -42,7 +43,7 @@ func harness(bugs workerpool.Bugs) func(h *dsttest.Harness) {
 						if !strings.HasSuffix(err.Error(), "failed") {
 							h.Failf("unexpected error %v", err)
 						}
-						h.Sometimes("map failed")
+						mapFailed()
 						continue
 					}
 					if len(out) != n {
@@ -55,11 +56,10 @@ func harness(bugs workerpool.Bugs) func(h *dsttest.Harness) {
 							return
 						}
 					}
-					h.Sometimes("map succeeded")
+					mapSucceeded()
 				}
 			})
 		}
-		h.Expect("map failed", "map succeeded")
 	}
 }
 

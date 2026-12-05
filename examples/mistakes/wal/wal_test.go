@@ -20,12 +20,23 @@ import (
 // harness runs a machine that appends records forever and checks, at each
 // boot and after a final crash, that every acknowledged record is there,
 // in order, with nothing else in between.
-func harness(bugs wal.Bugs) func(h *dsttest.Harness) { return harnessWith(bugs, true) }
+func harness(bugs wal.Bugs) func(h *dsttest.Harness) { return harnessWith(bugs, true, false) }
 
 // harnessWith is harness; expectTorn says the sweep must recover a torn
-// tail in some seed (it can't without disk.torn-bytes).
-func harnessWith(bugs wal.Bugs, expectTorn bool) func(h *dsttest.Harness) {
+// tail in some seed (it can't without disk.torn-bytes), and diskErrors
+// that some seed must fail an append and fail to open the log (it can't
+// without disk.full and disk.errors).
+func harnessWith(bugs wal.Bugs, expectTorn, diskErrors bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		// A behaviour the sweep can't reach is counted, not required.
+		marker := func(name string, required bool) func() {
+			if required {
+				return h.Sometimes(name)
+			}
+			return func() { h.Mark(name) }
+		}
+		openFailed, appendFailed := marker("opening the log failed", diskErrors), marker("an append failed", diskErrors)
+		tornTail := marker("recovered a torn tail", expectTorn)
 		var acked []string // acknowledged records, in order
 		var written []string
 		boots := 0
@@ -63,11 +74,11 @@ func harnessWith(bugs wal.Bugs, expectTorn bool) func(h *dsttest.Harness) {
 				if err == nil {
 					break
 				}
-				h.Sometimes("opening the log failed")
+				openFailed()
 				w.Sleep(50 * time.Millisecond)
 			}
 			if l.TornTail {
-				h.Sometimes("recovered a torn tail")
+				tornTail()
 			}
 			if err := check(l.Records()); err != nil {
 				h.Failf("boot %d: %v", boots, err)
@@ -82,7 +93,7 @@ func harnessWith(bugs wal.Bugs, expectTorn bool) func(h *dsttest.Harness) {
 				if _, err := l.Append([]byte(rec)); err != nil {
 					// A failed Append's record never appears.
 					written = written[:len(written)-1]
-					h.Sometimes("an append failed")
+					appendFailed()
 					w.Sleep(time.Duration(1+w.Rand().IntN(30)) * time.Millisecond)
 					continue
 				}
@@ -98,9 +109,6 @@ func harnessWith(bugs wal.Bugs, expectTorn bool) func(h *dsttest.Harness) {
 			}
 			return check(got)
 		})
-		if expectTorn {
-			h.Expect("recovered a torn tail")
-		}
 	}
 }
 
@@ -167,7 +175,7 @@ func TestStrictPOSIXBugsNeedIt(t *testing.T) {
 		o := opts
 		o.Seeds, o.DeterminismChecks = 100, -1
 		o.Faults = fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)
-		rep := dsttest.Sweep(t, o, harnessWith(bugs, false))
+		rep := dsttest.Sweep(t, o, harnessWith(bugs, false, false))
 		if len(rep.Failed) > 0 {
 			t.Fatalf("%s failed without StrictPOSIX: seed %d: %v", name, rep.Failed[0].Seed, rep.Failed[0].Err)
 		}
@@ -188,10 +196,7 @@ var diskErrors = func() dsttest.Options {
 // and fsyncs, writes and reads fail; or NoRepairAfterError, which appends
 // after a failed one, isn't caught.
 func TestWALDiskErrors(t *testing.T) {
-	dsttest.Run(t, diskErrors, func(h *dsttest.Harness) {
-		harness(wal.Bugs{})(h)
-		h.Expect("an append failed")
-	})
+	dsttest.Run(t, diskErrors, harnessWith(wal.Bugs{}, true, true))
 	o := diskErrors
 	o.DeterminismChecks = -1
 	rep := dsttest.Sweep(t, o, harness(wal.Bugs{NoRepairAfterError: true}))

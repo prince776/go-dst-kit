@@ -160,7 +160,8 @@ type Triggered interface {
 }
 
 // Event is what fires a Triggered injector: a host restarting (Boot), or
-// a Sometimes marker being reached.
+// a marker being reached (a Sometimes marker called, Harness.Mark, or one
+// the runner records).
 type Event struct {
 	Boot   bool
 	Marker string

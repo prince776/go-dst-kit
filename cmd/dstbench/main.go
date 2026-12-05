@@ -6,7 +6,7 @@
 // cell with `go test -tags <tag> -dst.keepgoing -dst.json=...` and reports,
 // per cell, the failure rate per seed (with a 95% Wilson interval), the
 // seeds and CPU time to the first failure, and how often the bug's
-// precondition was reached (a Sometimes marker, when the config names
+// precondition was reached (a marker, when the config names
 // one). A baseline runs the sweeps with no bug: it must not fail.
 //
 // The benchmark is a floor for judging changes to exploration, not a
@@ -66,7 +66,7 @@ type config struct {
 type bug struct {
 	Name    string   `json:"name"`
 	Tests   []string `json:"tests"`             // the sweeps to run it under
-	Reached string   `json:"reached,omitempty"` // a Sometimes marker for its precondition
+	Reached string   `json:"reached,omitempty"` // a marker for its precondition
 	HeldOut bool     `json:"held_out,omitempty"`
 	Note    string   `json:"note,omitempty"`
 }

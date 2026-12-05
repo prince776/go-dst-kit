@@ -278,22 +278,11 @@ func TestRecoveryPhase(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("host powered off", "fault: link.cut")
+		h.Sometimes("host powered off")
+		h.Sometimes("fault: link.cut")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
-	}
-}
-
-// Verifies: [expected-coverage]
-// Fails if: a behaviour that never happened isn't reported.
-func TestExpectedCoverage(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 5}, func(h *dsttest.Harness) {
-		h.Expect("this never happens", "this does")
-		h.Sometimes("this does")
-	})
-	if len(rep.NeverHappened) != 1 || rep.NeverHappened[0] != "this never happens" {
-		t.Fatalf("NeverHappened = %v", rep.NeverHappened)
 	}
 }
 
@@ -676,7 +665,7 @@ func TestPausesExplore(t *testing.T) {
 			}
 			return nil
 		})
-		h.Expect("fault: host.pause")
+		h.Sometimes("fault: host.pause")
 	})
 	if !rep.OK() {
 		t.Fatalf("%+v %v %v", rep.Failed, rep.Nondeterministic, rep.NeverHappened)
@@ -763,7 +752,7 @@ func TestOutagesExplore(t *testing.T) {
 					w.Sleep(time.Millisecond)
 				}
 			}, dsttest.NeverCrash())
-			h.Expect("fault: service.outage")
+			h.Sometimes("fault: service.outage")
 		})
 	if !rep.OK() {
 		t.Fatalf("%+v %v", rep.Failed, rep.NeverHappened)
@@ -1987,12 +1976,13 @@ func TestMountOption(t *testing.T) {
 // or the sums stop being sums.
 func TestCoverageSeeds(t *testing.T) {
 	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 20, FaultPhase: time.Millisecond, RecoveryPhase: time.Millisecond}, func(h *dsttest.Harness) {
+		every, odd := h.Sometimes("every seed"), h.Sometimes("odd seeds")
 		for range 3 {
-			h.Sometimes("every seed")
+			every()
 		}
 		if h.Seed()%2 == 1 {
 			for range 5 {
-				h.Sometimes("odd seeds")
+				odd()
 			}
 		}
 	})

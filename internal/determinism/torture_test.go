@@ -59,12 +59,13 @@ func torture(bug string) func(h *dsttest.Harness) {
 		for _, name := range hosts {
 			h.Host(name, node(h, d, name, bug))
 		}
+		stepFailed, clientAnswered := h.Sometimes("a step failed"), h.Sometimes("a client got an answer")
 		// A second process on a: a kill takes it alone.
 		h.Process(h.Hosts()[0], "sidecar", func(w *dst.World) {
 			for n := uint64(0); ; n++ {
 				if err := dst.Step(w, "sidecar.step"); err != nil {
 					d.mix("sidecar step failed", n)
-					h.Sometimes("a step failed")
+					stepFailed()
 				}
 				if dst.WriteFile(w.FS(), "side", fmt.Appendf(nil, "%d", n), 0o644) == nil {
 					d.mix("sidecar wrote", n)
@@ -81,7 +82,7 @@ func torture(bug string) func(h *dsttest.Harness) {
 					reply := call(w, to, fmt.Sprintf("client %d call %d", c, n))
 					d.mix("client "+to+" "+reply, uint64(n))
 					if reply != "" {
-						h.Sometimes("a client got an answer")
+						clientAnswered()
 					}
 					w.Sleep(time.Duration(1+w.Rand().IntN(30)) * time.Millisecond)
 				}
@@ -123,6 +124,19 @@ func call(w *dst.World, to, line string) string {
 
 // node is one host's program.
 func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.World) {
+	var (
+		bootedWithLog      = h.Sometimes("a host booted with a log")
+		bootedWithSnapshot = h.Sometimes("a host booted with a snapshot")
+		unsyncedSurvived   = h.Sometimes("an unsynced name survived a crash")
+		lineRefused        = h.Sometimes("a line was refused: the channel was full")
+		selectTimedOut     = h.Sometimes("a select timed out")
+		fsyncFailed        = h.Sometimes("an fsync failed")
+		snapshotRenamed    = h.Sometimes("a snapshot was renamed into place")
+		datagramArrived    = h.Sometimes("a datagram arrived")
+		afterFuncRan       = h.Sometimes("an AfterFunc ran")
+		pointFailed        = h.Sometimes("a fault point failed")
+		hostAnswered       = h.Sometimes("a host got an answer")
+	)
 	return func(w *dst.World) {
 		fsys := w.FS()
 		// What the last incarnation left: the log (maybe torn), the
@@ -131,10 +145,10 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 		snap, _ := dst.ReadFile(fsys, "snap")
 		d.mix(name+" boots with log", uint64(len(logged)))
 		if len(logged) > 0 {
-			h.Sometimes("a host booted with a log")
+			bootedWithLog()
 		}
 		if len(snap) > 0 {
-			h.Sometimes("a host booted with a snapshot")
+			bootedWithSnapshot()
 		}
 		d.mix(name+" boots with snap "+string(snap), uint64(w.Now().UnixNano()))
 		// Names never synced: which survived is the disk's to decide.
@@ -142,7 +156,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 			for _, e := range entries {
 				d.mix(name+" boots with the name "+e.Name(), 0)
 				if strings.HasPrefix(e.Name(), "scratch") {
-					h.Sometimes("an unsynced name survived a crash")
+					unsyncedSurvived()
 				}
 			}
 		}
@@ -187,7 +201,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 						took := false
 						dst.Select(w,
 							dst.OnSend(lines, strings.TrimSpace(line), func() { took = true }),
-							dst.Default(func() { h.Sometimes("a line was refused: the channel was full") }),
+							dst.Default(func() { lineRefused() }),
 						)
 						fmt.Fprintf(conn, "%s took=%v ops=%d\n", name, took, ops.Add(1))
 					})
@@ -204,7 +218,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 						mu.Unlock()
 						arrived.Signal()
 					}),
-					dst.OnRecv(w.After(40*time.Millisecond), func(time.Time, bool) { ops.Add(1); h.Sometimes("a select timed out") }),
+					dst.OnRecv(w.After(40*time.Millisecond), func(time.Time, bool) { ops.Add(1); selectTimedOut() }),
 					dst.OnDone(ctx, func() {}),
 				)
 				if ctx.Err() != nil {
@@ -234,7 +248,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 				if n%3 == 0 {
 					if err := log.Sync(); err != nil {
 						d.mix(name+" fsync failed", n)
-						h.Sometimes("an fsync failed")
+						fsyncFailed()
 					}
 				}
 				if n%5 == 0 {
@@ -247,7 +261,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 					}
 					d.mix(fmt.Sprint(name, " snapshot ", err == nil), n)
 					if err == nil {
-						h.Sometimes("a snapshot was renamed into place")
+						snapshotRenamed()
 					}
 				}
 			}
@@ -268,7 +282,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 					heard[from.String()] = v
 					rw.Unlock()
 					d.mix(name+" heard "+from.String(), v)
-					h.Sometimes("a datagram arrived")
+					datagramArrived()
 				}
 			})
 		}
@@ -285,7 +299,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 			}
 		})
 		w.AfterFunc(time.Duration(10+w.Rand().IntN(40))*time.Millisecond, func() {
-			once.Do(func() { flag.Store(true); h.Sometimes("an AfterFunc ran") })
+			once.Do(func() { flag.Store(true); afterFuncRan() })
 		})
 		for {
 			turn, _ := tick.Recv()
@@ -324,7 +338,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 					wg.Go(w, func() {
 						if err := dst.Do(w, name+".op", func() error { w.Sleep(time.Duration(w.Rand().IntN(3)) * time.Millisecond); return nil }); err != nil {
 							d.mix(name+" op failed", uint64(i))
-							h.Sometimes("a fault point failed")
+							pointFailed()
 						}
 						ops.Add(1)
 					})
@@ -336,7 +350,7 @@ func node(h *dsttest.Harness, d *digest, name string, bug string) func(w *dst.Wo
 				reply := call(w, to, fmt.Sprintf("%s turn %d", name, turn))
 				d.mix(name+" asked "+to+": "+reply, uint64(w.Since(time.Unix(0, 0))))
 				if reply != "" {
-					h.Sometimes("a host got an answer")
+					hostAnswered()
 				}
 			}
 		}

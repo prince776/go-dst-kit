@@ -165,7 +165,7 @@ var flaps = dsttest.Options{
 func TestCounter(t *testing.T) {
 	dsttest.Run(t, flaps, func(h *dsttest.Harness) {
 		counter(false, false)(h)
-		h.Expect(hubnet.MarkFlap)
+		h.Sometimes(hubnet.MarkFlap)
 	})
 }
 

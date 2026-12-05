@@ -18,8 +18,8 @@ the question, not with a guess.
 ## Gather evidence first
 
 1. Run the sweep with records: `go test -run TestX -dst.json=FILE`.
-   From the summary, note `"never_happened"` (`h.Expect`ed markers no
-   seed reached); from the seed records, `"coverage"` (marker counts per
+   From the summary, note `"never_happened"` (behaviours `h.Sometimes`
+   declared that no seed reached); from the seed records, `"coverage"` (marker counts per
    seed) and `"features"`.
 2. Run the plants, if any: `go test -tags dstbugs -run TestPlantsName`.
    Note plants not reached, caught by the wrong check, or not caught.
@@ -75,7 +75,7 @@ the question, not with a guess.
    off as a test (`dsttest.RunSeed` replays only until the code changes).
    Fakes that hold much are emptied with `h.OnRelease`.
    A quick check (a small `-dst.seeds`) needs enough seeds for every
-   `h.Expect`ed marker.
+   behaviour `h.Sometimes` declared.
    - **Reach failure:** "no seed ever reached "X": the sweep never
      tested it", with no failing seed. Too few seeds were run; it isn't
      a bug.

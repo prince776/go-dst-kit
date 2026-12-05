@@ -71,7 +71,7 @@ type Report struct {
 	// at least once: sums hide thin coverage (531 torn writes can be 18%
 	// of the seeds).
 	CoverageSeeds map[string]int
-	NeverHappened []string         // Expect-ed behaviours no seed reached
+	NeverHappened []string         // behaviours Sometimes declared that no seed reached
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)

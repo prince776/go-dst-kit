@@ -53,10 +53,11 @@ func TestModel(t *testing.T) {
 		// #region checks
 		h.Always("one leader per term", func() error { return nil }) // after every scheduling step
 		h.Final("replicas converge", func(w *dst.World) error { return nil })
-		h.Go(func(w *dst.World) { // a client, on the test's own host, which never fails
-			h.Sometimes("leader changed")
+		changed := h.Sometimes("leader changed") // some seed must get there, or the sweep fails
+		// a client, on the test's own host, which never fails
+		h.Go(func(w *dst.World) {
+			changed() // it got there: counted in this seed
 		})
-		h.Expect("leader changed") // fail the sweep if no seed ever got there
 		// #endregion checks
 	})
 }

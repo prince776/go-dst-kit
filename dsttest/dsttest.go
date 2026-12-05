@@ -180,8 +180,15 @@
 //     exponential around the run's Settings.SelfCrashRestart (from a
 //     stream of its own), unless it is already back up, as a supervisor would; it
 //     doesn't stay down for the rest of the phase.
-//   - [expected-coverage] A sweep fails if an Expect-ed behaviour never
-//     happened in any seed.
+//   - [expected-coverage] A sweep fails if a behaviour Sometimes declared
+//     never happened in any seed: no seed called its marker or recorded
+//     the name (a fault, a host's event). One call of the marker in one
+//     seed meets it. A single run (-dst.seed, RunSeed) never fails for it.
+//     Mark counts a name (Count, Report.Coverage), at any time, without
+//     requiring it.
+//   - [sometimes-in-setup] Sometimes called once setup has returned
+//     panics, naming the behaviour: a requirement declared only where it
+//     happens could never fail.
 //   - [finds-planted-bugs] Known-bad systems (a WAL without fsync, a pool
 //     that deadlocks) fail within the default number of seeds.
 //   - [workload-finishes] Workload goroutines still running when recovery

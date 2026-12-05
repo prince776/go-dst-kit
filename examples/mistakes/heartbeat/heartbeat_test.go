@@ -18,6 +18,7 @@ var leaveAfter = map[string]time.Duration{"w0": 1500 * time.Millisecond, "w1": 3
 
 func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		sawLeave, crashedSuspected, heardTrusted := h.Sometimes("monitor saw a worker leave"), h.Sometimes("a crashed worker suspected"), h.Sometimes("a worker heard from is trusted")
 		now := func() time.Time { return h.World().Now() } // true time
 		var mon *heartbeat.Monitor
 		var monRunning time.Time // since when the monitor has run unpaused
@@ -28,7 +29,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 					h.Failf("zombie: the monitor saw %s leave, then active again", name)
 				}
 				if to == heartbeat.Leaving {
-					h.Sometimes("monitor saw a worker leave")
+					sawLeave()
 				}
 			}
 			mon, monRunning = m, now()
@@ -92,7 +93,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 					if !mon.Suspected(name) {
 						return fmt.Errorf("%s has been down for %v, the monitor running for %v, and it isn't suspected", name, t.Sub(downSince[name]), t.Sub(monRunning))
 					}
-					h.Sometimes("a crashed worker suspected")
+					crashedSuspected()
 				}
 			}
 			return nil
@@ -125,7 +126,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 				if mon.Suspected(name) {
 					return fmt.Errorf("%s is suspected though a heartbeat it sent %v ago (the worst delay is %v) reached the monitor", name, t.Sub(s), delay(name))
 				}
-				h.Sometimes("a worker heard from is trusted")
+				heardTrusted()
 			}
 			return nil
 		})
@@ -142,7 +143,6 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("monitor saw a worker leave", "a crashed worker suspected", "a worker heard from is trusted")
 	}
 }
 

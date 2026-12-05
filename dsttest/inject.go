@@ -9,7 +9,7 @@ import (
 type injEnv struct{ h *Harness }
 
 func (e injEnv) Logf(format string, args ...any) { e.h.Logf(format, args...) }
-func (e injEnv) Mark(marker string)              { e.h.Sometimes(marker) }
+func (e injEnv) Mark(marker string)              { e.h.Mark(marker) }
 
 // System: the run's; a boot's narrows it to the booting host.
 func (e injEnv) System(boot fault.Host) fault.System {

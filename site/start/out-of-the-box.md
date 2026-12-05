@@ -61,7 +61,7 @@ and exact semantics. Your own faults plug into the same machinery
 
 ## Detectors
 
-You write the checks: `Always`, `Final`, `Expect`, `Sometimes`, and the
+You write the checks: `Always`, `Final`, `Sometimes`, and the
 `check` package's history checkers ([Checks that mean
 something](/guides/checks)). The detectors below fail a seed on their
 own, with the evidence.

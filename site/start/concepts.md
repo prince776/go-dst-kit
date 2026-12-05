@@ -127,7 +127,7 @@ doesn't.
 | `h.Always(name, fn)` | after every step | safety invariants, even mid-operation |
 | `h.Final(name, fn)` | once, after the workload and faults end | end state: replicas converged, history linearizable |
 | `h.Failf(...)` | anywhere | checks the workload makes inline |
-| `h.Sometimes(name)` + `h.Expect(names...)` | counted across the sweep | coverage: fail if something never happened |
+| `h.Sometimes(name)` | in setup; its marker where it happens | coverage: fail the sweep if no seed got there |
 
 The runner also reports deadlocks, leaks, panics, blocking outside the
 World ([Escapes](/guides/escapes)) and nondeterminism.
@@ -152,7 +152,7 @@ dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      servi
                           │      ▲ faults: power, kills, cuts, disk errors, outages
                           │      └ workload: your clients, on the test's host
                           ▼
-                 checks: Always / Final / Expect / the runner's own
+                 checks: Always / Final / Sometimes / the runner's own
                           │
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```

@@ -481,17 +481,18 @@ doesn't.
 ```go
 		h.Always("one leader per term", func() error { return nil }) // after every scheduling step
 		h.Final("replicas converge", func(w *dst.World) error { return nil })
-		h.Go(func(w *dst.World) { // a client, on the test's own host, which never fails
-			h.Sometimes("leader changed")
+		changed := h.Sometimes("leader changed") // some seed must get there, or the sweep fails
+		// a client, on the test's own host, which never fails
+		h.Go(func(w *dst.World) {
+			changed() // it got there: counted in this seed
 		})
-		h.Expect("leader changed") // fail the sweep if no seed ever got there
 ```
 | Check | Runs | For |
 |---|---|---|
 | `h.Always(name, fn)` | after every step | safety invariants, even mid-operation |
 | `h.Final(name, fn)` | once, after the workload and faults end | end state: replicas converged, history linearizable |
 | `h.Failf(...)` | anywhere | checks the workload makes inline |
-| `h.Sometimes(name)` + `h.Expect(names...)` | counted across the sweep | coverage: fail if something never happened |
+| `h.Sometimes(name)` | in setup; its marker where it happens | coverage: fail the sweep if no seed got there |
 
 The runner also reports deadlocks, leaks, panics, blocking outside the
 World ([Escapes](guides/escapes.md)) and nondeterminism.
@@ -522,7 +523,7 @@ dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      servi
                           │      ▲ faults: power, kills, cuts, disk errors, outages
                           │      └ workload: your clients, on the test's host
                           ▼
-                 checks: Always / Final / Expect / the runner's own
+                 checks: Always / Final / Sometimes / the runner's own
                           │
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```
@@ -1669,7 +1670,7 @@ several unlikely things in a row. Guided exploration notices when a run
 reaches something rare, and continues from there many times.
 
 It steers by the runner's fault markers and yours: rare situations
-(`h.Sometimes`), a coarse state hash (`h.State`), and progress
+(`h.Mark`), a coarse state hash (`h.State`), and progress
 quantities whose high-water mark shows how deep a run got. Here, writes
 waiting on the index climb while it's down, and the store already
 exports that gauge:
@@ -1784,7 +1785,7 @@ and exact semantics. Your own faults plug into the same machinery
 
 ## Detectors
 
-You write the checks: `Always`, `Final`, `Expect`, `Sometimes`, and the
+You write the checks: `Always`, `Final`, `Sometimes`, and the
 `check` package's history checkers ([Checks that mean
 something](guides/checks.md)). The detectors below fail a seed on their
 own, with the evidence.
@@ -2447,6 +2448,7 @@ first: until then nothing else type-checks.
   - `h.Summary` → `h.FaultSummary`.
   - `h.Rate(n)` → `h.FaultSettings(n).Rate`.
   - `FaultState.Settings` → `Summary`.
+  - `h.Expect(a, b)` → `h.Sometimes(a)` and `h.Sometimes(b)`.
 - **Host power words:**
   - `Host.Crash` and `Restart` → `PowerOff` and `PowerOn`.
   - `fault.Host.Freeze` and `Thaw` → `Pause` and `Resume`.
@@ -2482,6 +2484,13 @@ Rename only the kit's names, where the old one no longer compiles: a
 
 These have no one-for-one replacement.
 
+- **`h.Sometimes(name)` where the behaviour happened** still compiles,
+  but `Sometimes` now declares a requirement, in setup, and returns the
+  marker to call where it happens. Called during the run, it panics,
+  naming the behaviour. Move it to setup and call its marker in its
+  place: `retried := h.Sometimes("retried")` in setup, `retried()` where
+  `h.Sometimes("retried")` was. A behaviour that need not happen in every
+  sweep is counted with `h.Mark(name)`, which may be called anywhere.
 - **`Result.Via` and `Result.FirstStates`** are unexported now, along
   with `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`,
   `FirstPairs` and `FirstProgress`; they belong to exploration and the
@@ -2536,7 +2545,7 @@ These have no one-for-one replacement.
 - **`-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `Run` alone.**
   `Sweep`, `Explore` and `Plants` run the `Options` they were given, so
   `-dst.seeds=5` no longer shortens them.
-- **A small `-dst.seeds` fails `h.Expect`.** A quick run to check the
+- **A small `-dst.seeds` fails `h.Sometimes`.** A quick run to check the
   port reaches fewer markers. "no seed ever reached ..." with no failing
   seed is a reach failure, not a bug. For a marker that a fraction `p`
   of seeds reach, about `3/p` seeds reach it at least once 95% of the
@@ -3290,10 +3299,12 @@ the advice behind it, for a three-node key-value service:
 ```go
 func TestKV(t *testing.T) {
 	dsttest.Run(t, dsttest.Options{Seeds: 300, Faults: dsttest.DefaultFaults()}, func(h *dsttest.Harness) {
-		servers := map[string]*kv.Server{} // the current incarnation of each
+		servers := map[string]*kv.Server{}             // the current incarnation of each
+		leaderChanged := h.Sometimes("leader changed") // some seed must see one, or the sweep fails
 		for _, name := range []string{"kv1", "kv2", "kv3"} {
 			h.Host(name, func(w *dst.World) {
 				s := kv.Start(w, name, peers(name)) // recovers from w.FS()
+				s.OnLeaderChange = leaderChanged
 				servers[name] = s
 				s.Serve()
 			})
@@ -3306,7 +3317,6 @@ func TestKV(t *testing.T) {
 		h.Final("linearizable", func(*dst.World) error {
 			return check.Linearizable(check.KVModel(), hist.Ops(), check.Options{}).Err()
 		})
-		h.Expect("leader changed")
 	})
 }
 ```
@@ -3453,8 +3463,9 @@ Each of these passed a real sweep with bugs in:
   crashes also land while a request is in flight.
 - **A workload that skips writers.** A fix to two of three writers
   passes.
-- **Coverage nobody checked.** `h.Sometimes` what must happen (a payment
-  credited, a crash mid-request) and `h.Expect` it.
+- **Coverage nobody checked.** Declare what must happen (a payment
+  credited, a crash mid-request) with `h.Sometimes` and call its marker
+  where it does.
 - **Assertions on what the setup wrote.** Seeds run in workers, so
   `runs++` on a test-function variable changes the worker's copy. Use
   `h.Note(key, value)` and read the report (`dsttest.NotesOf`,
@@ -3484,22 +3495,21 @@ aren't there.
 
 ## The kinds of check
 
-Four kinds, written with five calls (`Sometimes` and `Expect` work as a
-pair):
+Four kinds, written with four calls:
 
 ```go
 	h.Always("one leader per term", func() error { return nil })          // after every scheduling step
 	h.Final("replicas converge", func(w *dst.World) error { return nil }) // once, at the end
 	h.Failf("client %d read a stale value", c)                            // inline, from anywhere
-	h.Sometimes("leader changed")                                         // coverage: counted per seed...
-	h.Expect("leader changed")                                            // ...and required across the sweep
+	changed := h.Sometimes("leader changed")                              // in setup: required across the sweep...
+	changed()                                                             // ...and marked where it happens, counted per seed
 ```
 | Call | Runs | Use it for |
 |---|---|---|
 | `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
 | `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
 | `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
-| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+| `h.Sometimes(name)`, in setup; the marker it returns, where it happens | counted per seed, required across the sweep | coverage: something that must happen in some seed |
 
 **`Always`** runs between steps, while no goroutine of the system runs,
 so it can read the system's fields without its locks. It must not use
@@ -3520,8 +3530,16 @@ of the run, a host's own code included: a boot that finds its recovered
 state wrong fails the run as the check `name`, and a plant names it like
 an `Always` or `Final`.
 
-**`Sometimes`** and **`Expect`** stop a workload that quietly stops
-writing, or a fault that never fires, from passing forever.
+**`Sometimes`** stops a workload that quietly stops writing, or a fault
+that never fires, from passing forever. Called in setup, it declares
+that at least one seed of the sweep must reach the behaviour, and
+returns its marker: call that where the behaviour happens, and each
+call counts it in the seed's coverage. At the end of the sweep, if no
+seed failed, `Run` fails the test with `no seed ever reached "leader
+changed"` for each declared behaviour no seed reached. Replaying one
+seed (`-dst.seed`) never fails for it. A name the runner records needs
+no marker call: `h.Sometimes("fault: link.cut")` requires that a link
+cut fired. `h.Mark(name)` counts a behaviour without requiring it.
 
 ## Black-box and white-box checks
 
@@ -3551,9 +3569,9 @@ fails the run with its seed and stack, so the system's own assertions
 `h.OnPanic` marks the panics that are a process stopping on purpose
 (fail-stop), which then crash the process instead.
 
-**Coverage from inside.** `h.Sometimes` records that a state was
-reached; `h.Expect` fails the sweep if no seed reached it. Call it from
-the workload, or from a hook your code exposes for tests.
+**Coverage from inside.** `h.Sometimes` declares a state some seed must
+reach; call its marker from the workload, or from a hook your code
+exposes for tests.
 
 ### Check what was recorded, not what you assume
 
@@ -3822,9 +3840,13 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
-  ensures the ambiguous case was reached.
+  `: slow`, `: stopped` or `: outage`. Declaring one with `h.Sometimes`
+  in setup fails a sweep in which no seed reached it; the runner counts
+  the firings, so the marker it returns goes unused:
 
+```go
+	h.Sometimes("point objstore.put: fail-after") // some seed must lose a put's reply
+```
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
 points latency (`Options.Points` with `Slow`): a service can pass a
@@ -3901,8 +3923,14 @@ A path that breaks the system's contract finds bugs that aren't there.
 | **Per call** | an active point returns true on about a quarter of calls |
 | **When** | only during the fault phase; false in the recovery phase and always false in the real World |
 | **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
-| **Coverage** | each firing counts as `buggify NAME`, so `h.Expect("buggify tiny-batch")` fails a sweep that never took the path |
+| **Coverage** | each firing counts as `buggify NAME`, so `h.Sometimes("buggify tiny-batch")` fails a sweep that never took the path |
 
+To require a path, declare it in setup; the runner counts its firings,
+so the marker `Sometimes` returns goes unused:
+
+```go
+	h.Sometimes("buggify tiny-batch") // some seed must take the path
+```
 ## Buggify or an injected fault?
 
 | | Injected fault | Buggify |
@@ -4250,14 +4278,14 @@ studies](case-studies/index.md#measurements).
 A fork starts from a **feature**, something few runs reached. The best
 features come from you.
 
-**Markers** (`h.Sometimes`). The runner marks each injected fault
+**Markers** (`h.Mark`, and `h.Sometimes`'s markers). The runner marks each injected fault
 ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
 truncate"). Add one per rare, tricky situation: a merge finished but not
 installed, a membership change in flight. Aim for markers that fire in a
 few percent of runs; one firing every run steers nothing.
 
 **Your system's log messages, as markers.** Wrap the logger so each
-template at Info and above becomes a `Sometimes`, with numbers and names
+template at Info and above becomes an `h.Mark`, with numbers and names
 made generic. An error path such as "failed to restore snapshot" is a
 good place to fork from.
 
@@ -5736,7 +5764,7 @@ saying "here, continue with this new seed":
 
 ```text
 17                                   a plain seed
-17/"leader elected"#2:99             after the 2nd Sometimes("leader elected"), continue with seed 99
+17/"leader elected"#2:99             after the 2nd "leader elected" marker, continue with seed 99
 9014/@3783:6272193282253205629!      at step 3783, continue with that seed, and strike (inject a fault)
 13725~3,7                            seed 13725 with fault events 3 and 7 left out
 ```
@@ -6160,7 +6188,7 @@ anchor:
 
 | Feature (`Explore.By`) | What it is | Forks resume |
 |---|---|---|
-| `markers` | a `Sometimes` marker reached | after its first hit (stable as code changes) |
+| `markers` | a marker reached (`Sometimes`, `Mark`, the runner's) | after its first hit (stable as code changes) |
 | `order` | two markers first reached in order, a then b | after b's first hit |
 | `states` | an abstract state the test reports (`h.State`) | after the step that first reached it |
 | `progress` | a new high-water level of a progress quantity (`h.Progress`) | after the step that first set it |
@@ -6418,8 +6446,8 @@ callers pass none.
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Fail`, `Failf` |
-| coverage | `Sometimes`, `Expect`, `Count` |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf` |
+| coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `On`, `Rate` |
 | driving faults by hand | `Partition`, `Heal` |
@@ -7315,12 +7343,12 @@ it doesn't know. With `-`, pick out the lines that start with
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
-| `coverage`, `features`, `nil_worlds` | its `Sometimes` counts, feature settings and `dst.Or` sites |
+| `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
-outcome as `a` and `b`), `never_happened` (`Expect`-ed markers no run
-reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
+outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
+declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
 [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
 and `dsttest.SummaryRecord`.
 
@@ -7647,7 +7675,7 @@ the API. From v1.0.0:
 | Corpus entries (`testdata/dst`) | each carries `"version"`; a release reads every earlier version, and an entry from a newer one fails the test saying to update go-dst-kit or delete it. An entry may stop replaying exactly (see Determinism and replay), never stop loading |
 | Failure bundles | experimental: the format (`"format": "dst-bundle/2.x"`) adds fields within a major; a new major is a new `dst`, which refuses the old bundles saying so. That a failing seed writes a bundle, and the bundle's replay command, are stable |
 | `cmd/dst` | stable: its command names, flags and exit codes (0 done, 1 failed or different, 2 a usage error); its output's text is experimental, `explain -json`'s fields follow the `-dst.json` rule |
-| Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Expect` can name; a renamed one is in the release notes |
+| Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Sometimes` can name; a renamed one is in the release notes |
 | `//dst:ok` comments, rule names, `-disable`, `-only` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
 | `//dst:simulated`, `//dst:real` | stable with `dstlint` v1.0.0 |
 | `dstmigrate`'s flags | experimental (see Packages) |
@@ -8003,12 +8031,13 @@ package's row has a `sed` for its import lines.
 | a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
+| `Harness.Expect(names...)` | `Harness.Sometimes(name)` for each name, in setup (`dstupgrade` rewrites it) |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
 | `FaultState.Settings` (a string) | `FaultState.Summary`; `Settings` now means only the run's non-fault settings (`Harness.Settings`, `Result.Settings`) |
 | `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |
 | `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
 | `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
-| marker `host crashed` | `host powered off` (`h.Expect` names it) |
+| marker `host crashed` | `host powered off` (`h.Sometimes` names it) |
 | event log `inject: freeze NAME`, `inject: thaw NAME` | `inject: pause NAME`, `inject: resume NAME` |
 | `link.cut`'s summary "a split of the nodes" | "a split of the hosts" |
 | `-dst.json` field `trace`; `"schema": 1` | `fingerprint`; `"schema": 2` (a reader of schema 1 must be updated) |
@@ -8045,6 +8074,11 @@ page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
 
+- **`h.Sometimes(name)`** now declares, in setup, that some seed of the
+  sweep must reach name, and returns the marker to call where it
+  happens (`elected := h.Sometimes("leader elected")`, then `elected()`);
+  called after setup it panics, naming the behaviour. `h.Mark(name)`
+  counts a behaviour without requiring it.
 - **A nondeterministic seed's report** says where its runs first
   differed in `Sweep` (logged) and `Plants`, as in `Run`, and names the
   lock or channel a goroutine handed off at and the goroutines it woke,
@@ -8613,7 +8647,7 @@ reads the echo within a deadline. Two checks:
 - `every echo is exact`: no completed stream came back different.
 - `with no faults, every stream completes` (fault-free seeds only).
 
-`h.Expect` requires some stream past the window to be echoed. 50 seeds
+`h.Sometimes` requires some stream past the window to be echoed. 50 seeds
 with resets and latency spikes take under a second.
 
 The plants (`dsttest.Plants`, `go test -tags dstbugs`) are `dstbugs.Bug`
@@ -8965,7 +8999,7 @@ wall hours.
 | adversarial but legal disk | FoundationDB, TigerBeetle | `simfs` |
 | crashes inside I/O calls | ALICE, CrashMonkey, gosim's syscall layer | power loss inside I/O |
 | determinism self-check | S2, gosim | runs seeds twice, compares fingerprints |
-| always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes`, `h.Expect` |
+| always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes` |
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |
@@ -10809,8 +10843,14 @@ Verified:
     Settings.SelfCrashRestart (from a stream of its own), unless it is already
     back up, as a supervisor would; it doesn't stay down for the rest of the
     phase.
-  - [expected-coverage] A sweep fails if an Expect-ed behaviour never happened
-    in any seed.
+  - [expected-coverage] A sweep fails if a behaviour Sometimes declared never
+    happened in any seed: no seed called its marker or recorded the name (a
+    fault, a host's event). One call of the marker in one seed meets it.
+    A single run (-dst.seed, RunSeed) never fails for it. Mark counts a name
+    (Count, Report.Coverage), at any time, without requiring it.
+  - [sometimes-in-setup] Sometimes called once setup has returned panics,
+    naming the behaviour: a requirement declared only where it happens could
+    never fail.
   - [finds-planted-bugs] Known-bad systems (a WAL without fsync, a pool that
     deadlocks) fail within the default number of seeds.
   - [workload-finishes] Workload goroutines still running when recovery
@@ -11379,7 +11419,7 @@ type ExploreOptions struct {
 	// explore instead of sweeping Seeds (-dst.explore sets it); Explore
 	// runs Seeds when it is 0.
 	Runs int
-	// By is what guided runs steer by: "markers" (Sometimes), "order"
+	// By is what guided runs steer by: "markers" (Sometimes and Mark), "order"
 	// (pairs of markers in the order runs first reached them), "pairs"
 	// (interleaving pairs: the code sites where one goroutine handed off
 	// and the next resumed), "states" (abstract states: Harness.State) and
@@ -11441,9 +11481,9 @@ type Fork struct {
 	// (Legolas: faults aimed at states). Only within the fault phase.
 	Strike bool `json:"strike,omitempty"`
 }
-    Fork continues a run with fresh randomness from Seed: just after the
-    Nth time the Sometimes marker Marker is reached, or, with no Marker,
-    at scheduler step Step.
+    Fork continues a run with fresh randomness from Seed: just after the Nth
+    time the marker Marker is reached, or, with no Marker, at scheduler step
+    Step.
 
 type Harness struct {
 	// Has unexported fields.
@@ -11458,16 +11498,12 @@ func (h *Harness) Always(name string, fn func() error)
     use the World. Keep it cheap.
 
 func (h *Harness) Count(name string) int
-    Count is how many times the behaviour name (a Sometimes marker, a fault or
-    point the runner recorded) has happened so far in this run.
+    Count is how many times the behaviour name (a Sometimes marker called, or a
+    fault, point or event the runner recorded) has happened so far in this run.
 
 func (h *Harness) Elapsed() time.Duration
     Elapsed is the simulated time since the run started. Unlike the World's
     clock it may be read between steps (in Always, State and Progress).
-
-func (h *Harness) Expect(names ...string)
-    Expect declares behaviours that must happen in at least one seed of the
-    sweep; otherwise the sweep fails (the test never exercised them).
 
 func (h *Harness) Fail(err error)
     Fail fails the run with err (from workload goroutines that detect a
@@ -11547,6 +11583,16 @@ func (h *Harness) Link(from, to string) LinkInfo
 
 func (h *Harness) Logf(format string, args ...any)
     Logf writes to the event log.
+
+func (h *Harness) Mark(name string)
+    Mark counts the behaviour name in this run without requiring it: Count and
+    the coverage table see it, and the runner can act on it as on a Sometimes
+    marker (a fork's marker, fault.After, exploration by "markers"). It is for
+    a behaviour a sweep may rightly never reach: a rare situation to steer
+    exploration towards, a log message's template (a name made at run time),
+    a behaviour required only in some sweeps. It may be called from anywhere at
+    any time, as a component's sim.Env.Mark can. A behaviour that must happen is
+    declared with Sometimes, whose marker is a Mark of its name.
 
 func (h *Harness) Note(key string, value any)
     Note records an observation of this run under key, for the test to read
@@ -11662,8 +11708,43 @@ func (h *Harness) Settings() Settings
     Settings are the run's settings that aren't faults (the scheduler, the
     start, the network's and disks' constant behaviour).
 
-func (h *Harness) Sometimes(name string)
-    Sometimes records that a behaviour happened in this run (coverage).
+func (h *Harness) Sometimes(name string) func()
+    Sometimes declares that the behaviour name must happen in at least one seed
+    of the sweep, and returns its marker, the function to call where it happens:
+
+        elected := h.Sometimes("leader elected") // in setup
+        ...
+        elected() // in the workload or the system, when it happens
+
+    Each call of the marker counts the behaviour in this run (Count,
+    the coverage table) and is a point the runner can act on: a fork's marker
+    (Path), a fault scheduled fault.After it, exploration by "markers". To count
+    a behaviour without requiring it, call Mark.
+
+    Call Sometimes in setup itself: called once setup has returned (from a
+    goroutine, a host's start function, a check) it panics, as a behaviour
+    declared only where it happens would never be required.
+
+    The name may also be one the runner records: "fault: NAME" for each
+    injection of a fault, "point NAME: OUTCOME" for a fault point's outcomes
+    (fail, fail-after, slow, stopped, outage), "buggify NAME" for a Buggify
+    point's firings, a host's or process's events ("host powered off", "process
+    killed") and a component's sim.Env.Mark. Declaring one requires a seed of
+    the sweep to reach it; the runner counts it, so the marker goes unused:
+
+        h.Sometimes("fault: host.power-loss")         // a power loss was injected
+        h.Sometimes("point objstore.put: fail-after") // a put's reply was lost
+        h.Sometimes("buggify tiny-batch")             // the path was taken
+
+    The requirement is checked once, at the end of a sweep, and only if no seed
+    failed (a failing seed is the report). Run then fails the test with
+
+        no seed ever reached "leader elected": the sweep never tested it
+
+    for each declared name no seed reached; Sweep, Explore and Plants list them
+    in Report.NeverHappened, which makes Report.OK false. A single run checks
+    nothing: Run replaying one seed or path (-dst.seed, -dst.path), RunSeed and
+    RunPath never fail for a behaviour the run didn't reach.
 
 func (h *Harness) State(fn func() uint64)
     State registers an abstract state of the system under test: fn reduces what
@@ -12053,7 +12134,7 @@ type Path struct {
     Its text form, accepted by -dst.path:
 
         17                          the seed alone
-        17/"leader elected"#2:99    then, just after the 2nd Sometimes("leader elected"), seed 99
+        17/"leader elected"#2:99    then, just after the 2nd call of the "leader elected" marker, seed 99
         17/@4821:99                 then, from step 4821, seed 99
         17/@4821:99!                the same, and a fault injected there (Fork.Strike)
         17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
@@ -12192,7 +12273,7 @@ type Report struct {
 	// at least once: sums hide thin coverage (531 torn writes can be 18%
 	// of the seeds).
 	CoverageSeeds map[string]int
-	NeverHappened []string         // Expect-ed behaviours no seed reached
+	NeverHappened []string         // behaviours Sometimes declared that no seed reached
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)
@@ -12213,8 +12294,8 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report
     checkpoints the same way; AFL keeps inputs that reach new coverage).
 
     What counts as rare is a feature of a run, by Explore.By:
-      - "markers": a Sometimes marker reached. Forks go just after its first hit
-        (a marker anchor: stable as code changes).
+      - "markers": a marker reached (Sometimes, Mark). Forks go just after its
+        first hit (a marker anchor: stable as code changes).
       - "order": two markers first reached one after the other, a then b.
         Forks go just after b's first hit.
       - "states": an abstract state the test reports (Harness.State), such as a
@@ -12366,8 +12447,8 @@ type SeedRecord struct {
 	Steps       uint64 `json:"steps"`
 	SimNS       int64  `json:"sim_ns"`  // simulated time
 	WallNS      int64  `json:"wall_ns"` // real time
-	// Coverage counts the run's Sometimes markers; Features is its
-	// feature settings.
+	// Coverage counts the run's markers (Sometimes, Mark, the runner's);
+	// Features is its feature settings.
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
@@ -12450,7 +12531,7 @@ type SummaryRecord struct {
 	Failures         int              `json:"failures"`
 	OK               bool             `json:"ok"`
 	Nondeterministic []JSONDivergence `json:"nondeterministic,omitempty"`
-	NeverHappened    []string         `json:"never_happened,omitempty"` // Expect-ed markers no run reached
+	NeverHappened    []string         `json:"never_happened,omitempty"` // Sometimes-declared names no run reached
 	Steps            uint64           `json:"steps"`
 	SimNS            int64            `json:"sim_ns"`
 	WallNS           int64            `json:"wall_ns"`
@@ -13178,8 +13259,9 @@ type Event struct {
 	Boot   bool
 	Marker string
 }
-    Event is what fires a Triggered injector: a host restarting (Boot), or a
-    Sometimes marker being reached.
+    Event is what fires a Triggered injector: a host restarting (Boot),
+    or a marker being reached (a Sometimes marker called, Harness.Mark, or one
+    the runner records).
 
 type Fault interface {
 	// Name is the fault's dotted name, unique in a run.
@@ -13562,8 +13644,9 @@ type Schedule struct {
     replace a declaration's.
 
 func After(marker string) Schedule
-    After fires just after each time the Sometimes marker is reached during the
-    fault phase.
+    After fires just after each time the marker is reached during the fault
+    phase: a Sometimes marker called, a Harness.Mark, or a name the runner
+    records.
 
 func AtBoot() Schedule
     AtBoot fires on a host each time it restarts during the fault phase (its

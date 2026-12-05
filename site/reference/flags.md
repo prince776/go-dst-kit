@@ -69,12 +69,12 @@ it doesn't know. With `-`, pick out the lines that start with
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
-| `coverage`, `features`, `nil_worlds` | its `Sometimes` counts, feature settings and `dst.Or` sites |
+| `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
-outcome as `a` and `b`), `never_happened` (`Expect`-ed markers no run
-reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
+outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
+declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
 [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
 and `dsttest.SummaryRecord`.
 

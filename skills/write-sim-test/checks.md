@@ -11,7 +11,7 @@ goes wrong without it.
 | `h.Final(name, fn)` | once, after the workload finished | yes | durable state, convergence ("acknowledged writes survive") |
 | `h.FailCheck(name, err)` | from anywhere, inline (host code too) | yes | a boot judging its recovery, a client noticing something impossible; named, so a plant can name it |
 | `h.Failf` / `h.Fail` | from anywhere, inline | yes | the same, unnamed: no plant can be matched to it |
-| `h.Sometimes` + `h.Expect` | counted per seed, required across the sweep | n/a | coverage: the sweep must reach it |
+| `h.Sometimes(name)` in setup; its marker where it happens | counted per seed, required across the sweep | n/a | coverage: the sweep must reach it |
 
 A Final check can power a host off (`m.PowerOff()`) and read what its
 disk kept through `m.World().FS()`, to judge durable state rather than
@@ -53,7 +53,7 @@ call, state what must hold *when it fails*:
 
 - the operation's effect is absent (a failed append's record never
   appears) or, for an ambiguous error, may or may not be there;
-- the system recovers once the fault ends (retry the open, `h.Sometimes`
+- the system recovers once the fault ends (retry the open, `h.Mark`
   that it failed);
 - what was acknowledged before is still there.
 

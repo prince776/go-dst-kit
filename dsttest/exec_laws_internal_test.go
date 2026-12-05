@@ -40,6 +40,7 @@ func rich(h *Harness) {
 	fast := h.Feature("fast")
 	h.State(func() uint64 { return uint64(count % 5) })
 	h.Progress("count", func() int64 { return int64(count) })
+	tens := h.Sometimes("tens")
 	for _, name := range []string{"a", "b"} {
 		h.Host(name, func(w *dst.World) {
 			for range 30 {
@@ -50,12 +51,11 @@ func rich(h *Harness) {
 				w.Sleep(d)
 				count++
 				if count%10 == 0 {
-					h.Sometimes("tens")
+					tens()
 				}
 			}
 		})
 	}
-	h.Expect("tens")
 	h.Always("not 47 on a seed divisible by 3", func() error {
 		if count == 47 && h.Seed()%3 == 0 {
 			return fmt.Errorf("count is 47")
@@ -551,7 +551,7 @@ func TestNoSeedInCoordinator(t *testing.T) {
 
 // A test's earlier Run calls return their reports in a worker serving a
 // later one, without failing the test again or running a seed there, so
-// the test reaches the later one (even with a check: Expect). Fails if
+// the test reaches the later one (even with a check: Sometimes). Fails if
 // the second call's seeds don't run, in workers, or either call fails
 // the test.
 func TestEarlierCallsSkipInWorkers(t *testing.T) {
@@ -560,8 +560,7 @@ func TestEarlierCallsSkipInWorkers(t *testing.T) {
 	opts := Options{Seeds: 4, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond}
 	expecting := func(h *Harness) {
 		breakSetup(h)
-		h.Expect("never in an empty report")
-		h.Sometimes("never in an empty report")
+		h.Sometimes("never in an empty report")()
 	}
 	Run(t, opts, notIn(expecting))
 	if second := Run(t, opts, notIn(breakSetup)); second.Runs != 4 {

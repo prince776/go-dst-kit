@@ -134,8 +134,9 @@ Each of these passed a real sweep with bugs in:
   crashes also land while a request is in flight.
 - **A workload that skips writers.** A fix to two of three writers
   passes.
-- **Coverage nobody checked.** `h.Sometimes` what must happen (a payment
-  credited, a crash mid-request) and `h.Expect` it.
+- **Coverage nobody checked.** Declare what must happen (a payment
+  credited, a crash mid-request) with `h.Sometimes` and call its marker
+  where it does.
 - **Assertions on what the setup wrote.** Seeds run in workers, so
   `runs++` on a test-function variable changes the worker's copy. Use
   `h.Note(key, value)` and read the report (`dsttest.NotesOf`,

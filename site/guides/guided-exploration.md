@@ -32,14 +32,14 @@ studies](/case-studies/#measurements).
 A fork starts from a **feature**, something few runs reached. The best
 features come from you.
 
-**Markers** (`h.Sometimes`). The runner marks each injected fault
+**Markers** (`h.Mark`, and `h.Sometimes`'s markers). The runner marks each injected fault
 ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
 truncate"). Add one per rare, tricky situation: a merge finished but not
 installed, a membership change in flight. Aim for markers that fire in a
 few percent of runs; one firing every run steers nothing.
 
 **Your system's log messages, as markers.** Wrap the logger so each
-template at Info and above becomes a `Sometimes`, with numbers and names
+template at Info and above becomes an `h.Mark`, with numbers and names
 made generic. An error path such as "failed to restore snapshot" is a
 good place to fork from.
 
