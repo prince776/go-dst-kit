@@ -173,8 +173,8 @@ with its faults and a command that replays it.
   state, such as "every replica has the same data" or "the history of
   operations is linearizable".
 - **`h.Fail(err)`** and **`h.Failf(format, ...)`** fail the run where
-  they are called, like `t.Errorf` in an ordinary test. The run stops
-  and its seed is reported. Use them for checks the workload makes
+  they are called, much like `t.Fatalf` in an ordinary test. The run
+  stops at its next step, and its seed is reported. Use them for checks the workload makes
   inline, for example when a read returns a value no write produced.
 - **`h.Sometimes(name)`** checks coverage, not correctness. You call it
   in the test's setup, as in `elected := h.Sometimes("leader elected")`,

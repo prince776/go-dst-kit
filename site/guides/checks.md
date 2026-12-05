@@ -35,8 +35,9 @@ powered-off host's World gives only its disk, clock and randomness.
 Starting a goroutine, sleeping, setting a timer or using the network on
 it fails the run as misuse.
 
-**`Fail` and `Failf`** fail the run immediately, like `t.Errorf` in an
-ordinary test, as in `if broken { h.Failf(...) }`. Use them for checks
+**`Fail` and `Failf`** fail the run immediately, as in `if broken {
+h.Failf(...) }`. They are like `t.Fatalf` in an ordinary test: the run
+stops at its next scheduling step, and the seed is reported. Use them for checks
 the workload makes inline. Prefer the named form, **`FailCheck(name,
 err)`**, because [planted-bug proofs](/guides/proving-checks) match
 failures by name. It can be called from any goroutine of the run,
