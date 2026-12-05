@@ -93,9 +93,7 @@ fake of your own that holds much data should implement or register one
 From the pre-release API review: old name, then what replaces it. To
 upgrade code written against v0.2.x, follow the site's guide,
 `site/guides/upgrading.md` (/guides/upgrading): the order to work in,
-and `dstupgrade` (`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`,
-beside `dstmigrate`), which does every mechanical row here and in
-the two tables above from types, and lists what is left. Each moved
+the renames grouped, and what has no one-for-one replacement. Each moved
 package's row has a `sed` for its import lines.
 
 | Was | Now |
