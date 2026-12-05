@@ -147,7 +147,7 @@ classified by `IsDeadlock` and `Signature`.
 and `Either` compose them; choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick targets. `faults` holds [the built-in
 faults](/reference/fault-model) and the families `faults.PowerLossEffects()`,
-`faults.Network()` and `faults.Gray()`.
+`faults.StrictPOSIX()`, `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 

@@ -13,6 +13,15 @@
 //     journal: a crash keeps a prefix of the unsynced ones, and a Sync of
 //     a directory makes the journal durable up to that directory's last
 //     change. A rename is atomic.
+//   - A Sync also keeps what is above what it covers: a file's Sync its
+//     names (the create, link or rename that gave it one), and any Sync
+//     the creation of every directory on the path that isn't durable
+//     yet, with each earlier change to those same names (so one name's
+//     changes stay in order). Every file system the crash oracle ran on
+//     does this, ext2 and ext4 without a journal included
+//     (tools/oracle/crash, nest.py). With disk.fsync-strict a Sync covers
+//     only what it names, which is all POSIX promises: a file's Sync its
+//     data, a directory's its own entries.
 //   - By default each file's unsynced writes survive independently of other
 //     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
 //     own data only. With Ordered, everything is one queue in issue order
@@ -26,11 +35,16 @@
 //     neither. A directory Sync makes durable that directory's earlier
 //     changes, with every earlier change to the names they touch, but no
 //     other directory's. A file whose name is dropped is gone with its
-//     data, even if its data was synced. (XFS's delayed logging and ext4
-//     without a journal commit between changes behave this way under
-//     load.)
+//     data, even if its data was synced. (A file system without a
+//     journal: on the crash oracle ext4 without one kept a later
+//     unsynced create and lost earlier ones in other directories; ext4
+//     with a journal and XFS never did.)
 //   - The first lost write of a file may survive in part (torn:
-//     disk.torn).
+//     disk.torn), as a file system tears a write: of the bytes it
+//     overwrites, a prefix that ends at a page boundary, or all of them
+//     if it also appends; nothing of what it appends. With
+//     disk.torn-bytes the prefix ends at any byte, appended ones
+//     included: a device that tears a block.
 //   - With disk.holes, in either mode, a file's unsynced writes may instead
 //     reach the disk out of order, page by page, as ext4's data=ordered
 //     and XFS allow: after a crash each page of what was durable holds
@@ -141,11 +155,13 @@
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
 //     above allow, in either mode.
 //   - [crash-within-bounds] Whatever the mode and the crash faults on
-//     (torn writes, holes, a data=writeback file system, unordered
-//     directory changes, power lost inside I/O), a crash stays inside
-//     POSIX's promises as a program
-//     can check them from its own operations alone: a name created and
-//     its directory fsynced is there; one never created, or removed and
+//     (writes torn at pages or at any byte, holes, a data=writeback file
+//     system, unordered directory changes, a strict fsync, power lost
+//     inside I/O), a crash stays inside what a program can check from its
+//     own operations alone, in nested directories too: a name an fsync
+//     covered is there (its directory's, with the directories above
+//     fsynced in theirs; or, unless fsync is strict, the file's own or
+//     its directory's alone); one never created, or removed and
 //     its directory fsynced, is not; no file holds a byte that no write
 //     put at that offset (zero apart); and a byte the file's last fsync
 //     covered, untouched since, is unchanged, the file's size one it has
@@ -153,6 +169,22 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [fsync-keeps-path] Unless disk.fsync-strict is on, a completed Sync
+//     of a file makes its names durable, and a completed Sync of a file
+//     or a directory makes durable the creation of every directory
+//     above what it covers, in either mode and with disk.dirs-unordered:
+//     a file fsynced inside directories made just before and never
+//     fsynced survives every crash, by its name, with its data. Each
+//     name's durable changes stay a prefix of its changes. With
+//     disk.fsync-strict a Sync covers only what it names, and such a
+//     file's name, or a directory above it, may be gone.
+//   - [torn-at-pages] With disk.torn, the first lost write of a file is
+//     left, if in part, as a prefix of the bytes it overwrites that ends
+//     at a page boundary, or as all of those bytes when it also appends,
+//     and never with part of what it appends; each such state happens
+//     for some seed. A write inside one page, and one that only appends,
+//     is whole or absent. With disk.torn-bytes the cut may be at any
+//     byte, appended ones included.
 //   - [holes-ordered] With Ordered and disk.holes, a crash may write a
 //     file's unsynced pages back out of order (a later one there, an
 //     earlier one not), but what a Sync made durable and no write has

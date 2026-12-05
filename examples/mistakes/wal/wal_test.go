@@ -20,7 +20,11 @@ import (
 // harness runs a machine that appends records forever and checks, at each
 // boot and after a final crash, that every acknowledged record is there,
 // in order, with nothing else in between.
-func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
+func harness(bugs wal.Bugs) func(h *dsttest.Harness) { return harnessWith(bugs, true) }
+
+// harnessWith is harness; expectTorn says the sweep must recover a torn
+// tail in some seed (it can't without disk.torn-bytes).
+func harnessWith(bugs wal.Bugs, expectTorn bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		var acked []string // acknowledged records, in order
 		var written []string
@@ -94,13 +98,20 @@ func harness(bugs wal.Bugs) func(h *dsttest.Harness) {
 			}
 			return check(got)
 		})
-		h.Expect("recovered a torn tail")
+		if expectTorn {
+			h.Expect("recovered a torn tail")
+		}
 	}
 }
 
 var opts = dsttest.Options{
-	Seeds:         300,
-	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...),
+	Seeds: 300,
+	// StrictPOSIX: a log must also survive what POSIX allows and a
+	// default Linux file system doesn't do. NoDirSync needs its
+	// disk.fsync-strict (elsewhere the file's own fsync keeps its name)
+	// and NoTruncateTornTail its disk.torn-bytes (a record torn inside
+	// a page).
+	Faults:        fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...),
 	FaultPhase:    5 * time.Second,
 	RecoveryPhase: time.Second,
 }
@@ -139,6 +150,23 @@ func TestPlantedBugs(t *testing.T) {
 			}
 			t.Logf("caught at seed %d: %v", rep.Failed[0].Seed, err)
 		})
+	}
+}
+
+// NoDirSync and NoTruncateTornTail are portability bugs: on a default
+// Linux file system a file's fsync keeps its name and a record inside a
+// page isn't torn, so with the default power-loss faults alone the
+// plants pass (a control: with faults.StrictPOSIX() these seeds catch
+// both, TestPlantedBugs).
+func TestStrictPOSIXBugsNeedIt(t *testing.T) {
+	for name, bugs := range map[string]wal.Bugs{"NoDirSync": {NoDirSync: true}, "NoTruncateTornTail": {NoTruncateTornTail: true}} {
+		o := opts
+		o.Seeds, o.DeterminismChecks = 100, -1
+		o.Faults = fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)
+		rep := dsttest.Sweep(t, o, harnessWith(bugs, false))
+		if len(rep.Failed) > 0 {
+			t.Fatalf("%s failed without StrictPOSIX: seed %d: %v", name, rep.Failed[0].Seed, rep.Failed[0].Err)
+		}
 	}
 }
 

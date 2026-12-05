@@ -40,8 +40,9 @@ record instead, because a real disk can return garbage, not only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (torn
-writes, holes, power loss inside I/O, directory changes out of order).
+It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (writes
+torn at a page boundary, holes, power loss inside I/O: what ext4, XFS
+and Btrfs do; `faults.StrictPOSIX()` adds what POSIX also allows).
 Power loss never hits the test's own host, so the workload's record
 survives.
 

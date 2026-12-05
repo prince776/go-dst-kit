@@ -40,7 +40,8 @@ opt-in, because they need a system built for them.
 | `disk.errors.*` | `fsync`, `write`, `read`, `meta` (directory operations), `no-space`, `dir-fsync`, `close` fail with EIO or ENOSPC | yes |
 | `disk.stall` | a disk stops answering for a while | yes |
 | `disk.slow` | a disk's fsyncs are 10 to 100× slower | yes |
-| `disk.torn`, `disk.holes`, `disk.dirs-unordered`, `disk.power-loss-in-io` | what a power loss does to a disk (below) | yes |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io` | what a power loss does to a disk under a default Linux file system (below) | yes |
+| `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` | what POSIX also allows a power loss to do, and those file systems don't (below) | |
 | `disk.data-writeback` | a power loss on a file system that doesn't order data before size | |
 | `disk.corrupt` | a file is silently corrupted | |
 | `clock.step`, `clock.boot-step` | a host's wall clock steps, while running or at boot | |
@@ -49,7 +50,8 @@ opt-in, because they need a system built for them.
 | `points.latency` | fault points slow down but never fail (for a Mix without `points`) | |
 
 Families: `faults.PowerLossEffects()` (`disk.torn`,
-`disk.power-loss-in-io`, `disk.holes`, `disk.dirs-unordered`),
+`disk.power-loss-in-io`, `disk.holes`), `faults.StrictPOSIX()`
+(`disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes`),
 `faults.Network()` (`link.reset`, `link.udp-loss`, `link.udp-dup`,
 `link.latency-spike`) and `faults.Gray()` (`link.slow`, `link.lossy`,
 `link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`,
@@ -281,6 +283,12 @@ journaling file systems allow.
   directory's last change. A rename is atomic: the old file or the new,
   never neither. A hard link (`dst.Link`) is a second name for the same
   data, durable like a create.
+- **An `fsync` keeps the path to what it covers.** A file's `Sync` also
+  makes its name durable, and any `Sync` the creation of every
+  directory above that isn't durable yet: a file fsynced inside a
+  directory made a moment ago is there after a crash, though nobody
+  fsynced a directory. Every file system the crash oracle ran on does
+  this. With `disk.fsync-strict` an `fsync` covers only what it names.
 - **A kill loses nothing:** the page cache survives, so every completed
   write and directory change is still visible, and still unsynced.
 - **Files opened before a crash** return `ESTALE`.
@@ -291,11 +299,27 @@ Each seed picks a mode, and the power-loss faults add outcomes:
 |---|---|
 | **harsh** (like ext4 `data=writeback` journaling, XFS) | each file's unsynced writes survive independently of other files'; a file's `Sync` covers only its own data |
 | **ordered** (like ext4's default `data=ordered`) | writes reach the disk in issue order, and any `Sync` commits everything before it |
-| `disk.dirs-unordered` (half the seeds with disk faults, on a harsh disk) | each unsynced directory change survives on its own, except that per name the survivors are a prefix, and a rename survives on both names or neither; a directory `Sync` makes only that directory's changes durable. A file whose name is dropped is gone with its data, even synced data (ext2, ext4 without its journal) |
-| `disk.torn` | a file's first lost write may survive in part |
+| `disk.torn` | a file's first lost write may survive in part, as a file system tears one: of the bytes it overwrites, up to a 4KB page boundary; nothing of what it appends |
 | `disk.holes` (two thirds of the seeds with disk faults) | a file's unsynced data is written back out of order by 4KB page: each page holds its durable or its last written content, independently; appended data is there up to a page boundary, never a later page without the earlier ones, never zeros the program didn't write. Files with an unsynced truncate keep the prefix rule |
 | `disk.data-writeback` (opt-in) | as `disk.holes`, but the file is its durable or its written size, and a page the writes added can read as zeros inside the size (ext4 mounted `data=writeback`, ext2) |
 | `disk.power-loss-in-io` | power fails inside a `Write`, `Sync` or directory operation; the host restarts after a downtime, as a supervisor would |
+| `disk.fsync-strict` (opt-in, `faults.StrictPOSIX()`) | an `fsync` covers only what it names: a file's its data, not its name; a directory's its own entries, not the directories above it |
+| `disk.dirs-unordered` (opt-in, `faults.StrictPOSIX()`, on a harsh disk) | each unsynced directory change survives on its own, except that per name the survivors are a prefix, and a rename survives on both names or neither; a directory `Sync` makes only that directory's changes durable (a file system without a journal: ext2, ext4 without one) |
+| `disk.torn-bytes` (opt-in, `faults.StrictPOSIX()`) | a file's first lost write may survive up to any byte, an append included (a device that tears a block) |
+
+#### Which profile do I need?
+
+| You want to know that your code | Enable |
+|---|---|
+| survives a power loss on Linux with ext4, XFS or Btrfs | `host.power-loss` and `faults.PowerLossEffects()` |
+| is also portable: fsyncs the directory after creating or renaming a file, and detects a record torn anywhere | add `faults.StrictPOSIX()` |
+| survives ext4 mounted `data=writeback` | add `disk.data-writeback` |
+
+The default profile is what the [crash oracle](/reference/fault-spec#the-crash-oracle)
+saw real file systems do. `faults.StrictPOSIX()` is what POSIX lets a
+file system do and none of them did: a missing directory fsync, the
+classic portability bug, is found only with it. A failure report names
+the faults that were on, so it says which profile found it.
 
 ### Several disks, stalls, locks
 

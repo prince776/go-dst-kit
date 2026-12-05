@@ -32,8 +32,12 @@ checks that every acknowledged note is there.
   memory of what the store promised.
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
-  what was synced, maybe tearing the last write or keeping a later
-  page without an earlier one (`faults.PowerLossEffects()`).
+  what was synced, maybe keeping a later page without an earlier one
+  (`faults.PowerLossEffects()`: what a power loss does under ext4, XFS
+  or Btrfs). `faults.StrictPOSIX()` adds what POSIX also allows and
+  those file systems don't do: an fsync that keeps a file's data but
+  not its name, a write torn at any byte. Two of the three bugs below
+  need it.
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 
@@ -87,9 +91,11 @@ directory too.**
 
 <<< @/snippets/quickstart/syncdir/notes.go#open
 
-A real filesystem commits the directory within seconds, so only a crash
-in that window shows the bug. The simulated disk crashes there whenever
-the seed says so.
+On ext4, XFS and Btrfs the file's own `fsync` happens to keep its name
+too, so there this never shows. POSIX doesn't promise it, and code that
+relies on it breaks on the file system that doesn't. That is what
+`faults.StrictPOSIX()` is for: without it the simulated disk behaves
+like those file systems and this test passes.
 
 ## And again
 
@@ -99,8 +105,9 @@ seed 11 failed: after a restart: note 63 should be "note 63", the file has "note
 ```
 
 Now a note is wrong. Power failed mid-write: only the first bytes of
-the line reached the disk (a *torn write*). The next boot appended right
-after the fragment. **Bug three: before appending, cut the file back to its last
+the line reached the disk (a *torn write*; inside a page it takes a
+device that tears a block, which is `faults.StrictPOSIX()` again). The
+next boot appended right after the fragment. **Bug three: before appending, cut the file back to its last
 complete line.**
 
 <<< @/snippets/quickstart/notes/notes.go#truncate
