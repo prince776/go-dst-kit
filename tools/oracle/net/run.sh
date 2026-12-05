@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The network oracle: each case of netcase (tools/oracle/net/netcase) run
+# The network oracle: each case of netcase (internal/netoracle/netcase) run
 # on simnet and on the real kernel, side by side. The real side is two
 # network namespaces per case joined by a bridge: the client in a, the
 # server in b. The faults the cases ask for are, on the kernel:
@@ -26,7 +26,7 @@ out=${1:-$(mktemp -d)}
 shift || true
 mkdir -p "$out"
 bin="$out/netcase"
-(cd "$here/../../.." && go build -o "$bin" ./tools/oracle/net/netcase)
+(cd "$here/../../.." && go build -o "$bin" ./internal/netoracle/netcase)
 mapfile -t all < <("$bin" list | cut -f1)
 want=("$@")
 [ ${#want[@]} -gt 0 ] || want=("${all[@]}")
