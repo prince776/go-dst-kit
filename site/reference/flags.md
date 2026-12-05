@@ -78,7 +78,6 @@ reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
 [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
 and `dsttest.SummaryRecord`.
 
-Flags removed or renamed since v0.2.0 are in the [changelog](/reference/changelog).
 
 ## Options
 

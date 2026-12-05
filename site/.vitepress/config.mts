@@ -51,7 +51,6 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Migrating your code', link: '/guides/migrating' },
-          { text: 'Upgrading from v0.2.x', link: '/guides/upgrading' },
           { text: 'Escapes', link: '/guides/escapes' },
           { text: "Services you don't run", link: '/guides/services' },
           { text: 'Your own filesystem or network', link: '/guides/devices' },

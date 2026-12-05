@@ -132,8 +132,8 @@ users at the new path.
    temporary module and with Go 1.26 or later, that
    `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`,
    `.../cmd/dstmigrate@latest` and `.../cmd/dstupgrade@latest` install
-   this version. The tag ships all three: the upgrading guide installs
-   `dstupgrade` that way.
+   this version. The tag ships all three (`dstupgrade` is internal, for
+   our own forks: `dstlint/cmd/dstupgrade/RENAMES.md`).
 4. **`integration/x/v0.3.0`.** Set its require to
    `github.com/prince776/go-dst-kit v0.3.0`, run `go mod tidy` with the
    replace commented out (it fetches root v0.3.0 from the proxy), put

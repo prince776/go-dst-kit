@@ -11,7 +11,7 @@ import (
 )
 
 // The rewrites, each a row of the CHANGELOG's "Package dst", "Package
-// dsttest" and "Renamed and removed in v0.3.0" tables. Each applies only
+// dsttest" tables and RENAMES.md's "Renamed and removed in v0.3.0". Each applies only
 // where the old name no longer type-checks against the new kit.
 
 // pkgRenames: package-level names, by the package's path under the kit.
