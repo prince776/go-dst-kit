@@ -90,8 +90,11 @@ record its clients' history:
 
 Next to the history, keep the checks that don't need one: acknowledged
 writes survive, every member applied the same sequence, and every member
-catches up once faults stop. A ReadIndex that skips the barrier commit
-is a good bug to plant, because only the linearizability check sees it.
+catches up once faults stop. To prove the linearizability check, plant
+a bug in a read path, such as a ReadIndex that skips the barrier commit.
+A stale read like that breaks no other check, so only the history shows
+it. The examples in this repository don't include such a plant. It is a
+suggestion for your own test.
 
 ## How long a run lasts
 
