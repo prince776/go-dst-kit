@@ -3,6 +3,7 @@ package simnet_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -87,8 +88,8 @@ func TestSocketMethods(t *testing.T) {
 				return
 			}
 			w.Sleep(200 * time.Millisecond) // the client has written and closed
-			n, err = c.Read(buf)
-			check(n == 0 && errors.Is(err, syscall.ECONNRESET), "a Read after the peer's Close with SetLinger(0)", n, err)
+			all, err := io.ReadAll(c)
+			check(string(all) == "never read" && errors.Is(err, syscall.ECONNRESET), "reading after the peer's Close with SetLinger(0): want what it wrote, then a reset", string(all), err)
 			check(dst.SetReadBuffer(pa, 4096) == nil && dst.SetWriteBuffer(pa, 4096) == nil, "buffer sizes on an open socket")
 			pa.Close()
 			check(dst.SetReadBuffer(pa, 4096) != nil, "SetReadBuffer on a closed socket succeeded")

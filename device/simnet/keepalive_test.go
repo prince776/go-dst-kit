@@ -45,7 +45,7 @@ func thaw(m *simworld.Machine) {
 // Verifies: [keep-alive] [freeze-answers-nothing]
 // Fails if: a Read blocked on a connection whose peer's host lost power,
 // or was cut off (both ways, or either way alone), with nothing sent
-// since the peer last answered, doesn't fail with ETIMEDOUT 150s after it
+// since the peer last answered, doesn't fail with ETIMEDOUT 153.6s after it
 // last heard from the peer, to 100ms (Go's defaults: probes after 15s idle
 // and every 15s, 9 unanswered); or doesn't when the peer's host is frozen
 // whole for longer than that (and resumed after or never), or does when
@@ -58,70 +58,77 @@ func thaw(m *simworld.Machine) {
 // doesn't end the Read with ECONNRESET at that probe's time; or a
 // connection with unacknowledged data in flight to a dead host times out
 // by keep-alive (the kernel leaves it to retransmission); or the error
-// isn't a timeout to net.Error; or a later Read or Write succeeds.
+// isn't a timeout to net.Error; or it is reported more than once: a
+// later Read must say EOF and a later Write EPIPE.
 func TestKeepAlive(t *testing.T) {
+	// A kernel timer fires late by its timer wheel's granularity: one of
+	// 15s after 15.36s, 30s after 30.208s, 5s after 5.12s, 3s after
+	// 3.008s, 2s after 2.048s. Go's defaults (15s idle, 9 probes 15s
+	// apart) give up after 10 of them.
+	const probe = 15360 * time.Millisecond
+	const timedOut = 10 * probe
 	cut := func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 		sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 	}
 	off := func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { srv.Crash() }
 	cases := []keepAliveCase{
-		{name: "power off", then: off, want: syscall.ETIMEDOUT, after: 150 * time.Second},
-		{name: "partition", then: cut, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		{name: "power off", then: off, want: syscall.ETIMEDOUT, after: timedOut},
+		{name: "partition", then: cut, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "cut towards the peer only", then: func(_ *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Block("main", "srv")
-		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		}, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "cut from the peer only", then: func(_ *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Block("srv", "main")
-		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		}, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "a paused process", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { srv.Pause() }},
 		{name: "frozen whole", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) { freeze(srv) },
-			want: syscall.ETIMEDOUT, after: 150 * time.Second},
+			want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "frozen, with data written into the freeze", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, c net.Conn) {
 			freeze(srv)
 			c.Write([]byte("held, unacknowledged")) // no probes while it is: the retransmission timer's case
 		}},
 		{name: "frozen for 100s", then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) {
 			freeze(srv)
-			w.Sleep(100 * time.Second) // the probes at 15s..105s go unanswered; the one at 120s is answered
+			w.Sleep(100 * time.Second) // the probes to 92.16s go unanswered; the one at 107.52s is answered
 			thaw(srv)
 		}},
 		{name: "frozen for 200s", then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) {
 			freeze(srv)
 			w.Sleep(200 * time.Second)
 			thaw(srv)
-		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		}, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "healed before the last probe", then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
-			w.Sleep(130 * time.Second) // 8 probes unanswered (at 15s..120s); the ninth, at 135s, is answered
+			w.Sleep(130 * time.Second) // 8 probes unanswered (to 122.88s); the ninth, at 138.24s, is answered
 			sim.SimNet().Heal()
 		}},
 		{name: "healed after the last probe", then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, _ net.Conn) {
 			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 			w.Sleep(140 * time.Second) // all 9 unanswered: nothing is sent again before the timer gives up
 			sim.SimNet().Heal()
-		}, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		}, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "keep-alive off", set: func(c net.Conn) error { return dst.SetKeepAlive(c, false) }, then: off},
 		{name: "config without Enable", set: func(c net.Conn) error { return dst.SetKeepAliveConfig(c, net.KeepAliveConfig{}) }, then: off},
 		{name: "off, then on again", set: func(c net.Conn) error {
 			return errors.Join(dst.SetKeepAlive(c, false), dst.SetKeepAlive(c, true))
-		}, then: off, want: syscall.ETIMEDOUT, after: 150 * time.Second},
+		}, then: off, want: syscall.ETIMEDOUT, after: timedOut},
 		{name: "period 30s", set: func(c net.Conn) error { return dst.SetKeepAlivePeriod(c, 30*time.Second) },
-			then: off, want: syscall.ETIMEDOUT, after: 30*time.Second + 9*15*time.Second},
+			then: off, want: syscall.ETIMEDOUT, after: 30208*time.Millisecond + 9*probe},
 		{name: "period rounds up to a second", set: func(c net.Conn) error { return dst.SetKeepAlivePeriod(c, 2500*time.Millisecond) },
-			then: off, want: syscall.ETIMEDOUT, after: 3*time.Second + 9*15*time.Second},
+			then: off, want: syscall.ETIMEDOUT, after: 3008*time.Millisecond + 9*probe},
 		{name: "config 5s, 2s, 3 probes", set: func(c net.Conn) error {
 			return dst.SetKeepAliveConfig(c, net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 2 * time.Second, Count: 3})
-		}, then: off, want: syscall.ETIMEDOUT, after: 11 * time.Second},
+		}, then: off, want: syscall.ETIMEDOUT, after: 5120*time.Millisecond + 3*2048*time.Millisecond},
 		{name: "config zero and negative", set: func(c net.Conn) error {
 			// 5s, 2s, 3; then Idle unchanged (negative), Interval and Count the defaults (zero).
 			return errors.Join(dst.SetKeepAliveConfig(c, net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 2 * time.Second, Count: 3}),
 				dst.SetKeepAliveConfig(c, net.KeepAliveConfig{Enable: true, Idle: -1}))
-		}, then: off, want: syscall.ETIMEDOUT, after: 5*time.Second + 9*15*time.Second},
+		}, then: off, want: syscall.ETIMEDOUT, after: 5120*time.Millisecond + 9*probe},
 		{name: "rebooted", then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, _ net.Conn) {
 			srv.Crash()
 			w.Sleep(20 * time.Second) // the probe at 15s goes unanswered; the one at 30s finds the new boot
 			srv.Restart()
-		}, want: syscall.ECONNRESET, after: 30 * time.Second},
+		}, want: syscall.ECONNRESET, after: 2 * probe},
 		{name: "unacknowledged data", then: func(_ *dst.World, _ *simworld.Sim, srv *simworld.Machine, c net.Conn) {
 			srv.Crash()
 			c.Write([]byte("into the void"))
@@ -196,11 +203,12 @@ func TestKeepAlive(t *testing.T) {
 					if tc.want == syscall.ETIMEDOUT && (!errors.As(got, &ne) || !ne.Timeout()) {
 						failure = fmt.Sprintf("%v isn't a timeout to net.Error", got)
 					}
-					if _, err := c.Read(make([]byte, 1)); !errors.Is(err, tc.want) {
-						failure = fmt.Sprintf("a later Read: %v, want %v", err, tc.want)
+					// The kernel reports the error once ([error-once]).
+					if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+						failure = fmt.Sprintf("a later Read: %v, want EOF", err)
 					}
-					if _, err := c.Write([]byte("x")); !errors.Is(err, tc.want) {
-						failure = fmt.Sprintf("a later Write: %v, want %v", err, tc.want)
+					if _, err := c.Write([]byte("x")); !errors.Is(err, syscall.EPIPE) {
+						failure = fmt.Sprintf("a later Write: %v, want EPIPE", err)
 					}
 				}
 				c.Close()
