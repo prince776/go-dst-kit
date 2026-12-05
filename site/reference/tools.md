@@ -174,6 +174,24 @@ reported whatever the flags.
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
 checked yet; the runner's determinism check catches it.
 
+## dstupgrade
+
+Rewrites a module written against v0.2.x to v0.3.0's names, in place:
+the import paths and `//dst:ok` comments as text, then every other
+mechanical rename where the old name no longer type-checks. It lists
+what it couldn't do, with hints. It lives in the kit repository's
+`tools` module; [Upgrading from v0.2.x](/guides/upgrading) has how to
+build it, the order to upgrade in, and everything it rewrites.
+
+```sh
+dstupgrade [-tags dstbugs] [packages]
+```
+
+`-tags` adds build tags whose files are rewritten too (the files with
+no tags always are). It exits 0 when everything type-checks, 1 when
+problems are left, 2 on a usage or load error. A second run on the
+result changes nothing.
+
 ## dstbench
 
 Measures how often sweeps find known bugs. `dstbench.json` lists

@@ -5,6 +5,11 @@ description: Move one Go package onto a go-dst-kit World - dstmigrate for the me
 
 # Migrate one package
 
+This skill is for a package's first move onto a World. Code already on
+the kit that needs to go from v0.2.x to v0.3.0 is an upgrade instead:
+the site page `guides/upgrading` gives the order, and `dstupgrade`
+does the renames.
+
 Everything in the package that waits or is nondeterministic (goroutines,
 channels, select, time, locks someone waits on, files, the network,
 randomness) moves onto a `*dst.World`; its logic stays. In production the
@@ -120,6 +125,7 @@ Two `go.mod` surprises before you start:
 
 ## Read when
 
+- Upgrading code already on the kit from v0.2.x: `$KIT/site/guides/upgrading.md` (/guides/upgrading)
 - Levels of difficulty, threading the World, libraries: `$KIT/site/guides/migrating.md` (/guides/migrating)
 - Every substitution and its notes: `$KIT/site/reference/substitutions.md` (/reference/substitutions)
 - dstmigrate's flags and rewrites, dstlint's rules: `$KIT/site/reference/tools.md` (/reference/tools#dstmigrate)
