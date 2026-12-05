@@ -75,7 +75,7 @@ on disk. **Bug one: `Add` never calls `Sync`.**
 
 <!-- recorded: site/snippets/quickstart/sync | go test -run TestStore -->
 ```text
-seed 1 failed: after a restart: 318 notes acknowledged, only 0 on disk
+seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
 ```
 
 Still every note lost. The replay says:
@@ -117,7 +117,7 @@ complete line.**
 <!-- recorded: site/snippets/quickstart/notes -->
 ```text
 $ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 533ms (3756x), 3501459 steps
+    100 seeds from 1: 33m20s simulated in 845ms (2368x), 3501526 steps
 --- PASS: TestStore (0.92s)
 ```
 
