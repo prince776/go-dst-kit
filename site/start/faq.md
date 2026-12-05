@@ -119,12 +119,19 @@ have three options:
    This tests your code down to the connection: partitions, resets and
    timeouts between your code and the database are simulated, and the
    real driver handles them. It needs two things:
-   - A driver that accepts a custom dialer, so you can pass
-     `w.Net().Dial`. pgx has `pgconn.Config.DialFunc`, and
-     go-sql-driver/mysql has `Config.DialFunc` (use it with
-     `mysql.NewConnector` and `sql.OpenDB`). The driver must also not
-     start goroutines or timers of its own outside the World, or those
-     escape ([Escapes](/guides/escapes) shows how to find them).
+   - A driver that runs on the World. A custom dialer is the first
+     step: pass `w.Net().Dial` as pgx's `pgconn.Config.DialFunc` or
+     go-sql-driver/mysql's `Config.DialFunc` (with `mysql.NewConnector`
+     and `sql.OpenDB`), and the driver's bytes cross the simulated
+     network. A dialer alone is not enough, though. Most drivers also
+     start goroutines and timers of their own (pgx's `pgconn`, for
+     example, has a goroutine that watches the context and a background
+     reader), and those still run on the real runtime and escape the
+     simulation. So you also migrate the driver itself: fork it, point
+     your module at the fork with a `replace` directive, and run
+     `dstmigrate` on it. Only a driver with no concurrency or timing of
+     its own works with the dialer alone. [Escapes](/guides/escapes)
+     shows how to find what still escapes.
    - A server written in Go that runs on the World. For MySQL,
      [go-mysql-server](https://github.com/dolthub/go-mysql-server) is a
      Go SQL engine that speaks the MySQL wire protocol and has an
