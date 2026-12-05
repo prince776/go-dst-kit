@@ -5,9 +5,9 @@ Deterministic simulation testing for ordinary Go.
 Distributed and storage systems usually fail in the gap between two
 steps, for example:
 
-- a crash after a write but before its fsync;
-- a partition during a leader change;
-- a retry that lands after its request timed out.
+- A crash after a write but before its fsync.
+- A partition during a leader change.
+- A retry that lands after its request timed out.
 
 Ordinary tests rarely reach these, and can't repeat them when they do.
 go-dst-kit runs a whole cluster in one process under crashes, power

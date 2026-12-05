@@ -1,44 +1,55 @@
 # Checks that mean something
 
 A simulation finds bugs only through its checks. A weak check misses
-bugs; one that promises more than the system does reports bugs that
+bugs. A check that promises more than the system does reports bugs that
 aren't there.
 
 ## The kinds of check
 
-Four kinds, written with five calls (`Sometimes` and `Expect` work as a
-pair):
+There are four kinds of check. This is how each one is declared in a
+test's setup function:
 
 <<< @/snippets/reference/reference_test.go#checks
 
-| Call | Runs | Use it for |
+| Call | When it runs | Use it for |
 |---|---|---|
 | `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
 | `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
-| `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
-| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+| `h.Fail(err)`, `h.Failf(...)` | where your code calls it | a check the workload or the system makes inline |
+| `h.Sometimes(name)` | declared in setup, marked where it happens | coverage: something that must happen in at least one seed |
 
-**`Always`** runs between steps, while no goroutine of the system runs,
-so it can read the system's fields without its locks. It must not use
-the World: a World operation from it that would wait, yield or start a
-goroutine (a sleep, a channel operation, a held `dst.Mutex`) fails the
-run as misuse, with the stack. Reading the clock and taking a free
-`dst.Mutex` are fine. It runs on every step, so keep it cheap.
+**`Always`** is an invariant. It runs after every scheduling step (each
+time a goroutine reaches a World operation and the scheduler picks who
+runs next). It runs while no goroutine of the system is running, so it
+can read the system's fields without taking their locks. It must not
+use the World: a World operation from it that would wait, yield or start
+a goroutine (a sleep, a channel operation, a `dst.Mutex` someone holds)
+fails the run as misuse, with the stack. Reading the clock and taking a
+free `dst.Mutex` are fine. It runs on every step, so keep it cheap. If
+it returns an error, the run fails at that step.
 
-**`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.PowerOff()`, then `m.World().FS()`). A powered-off host's
-World gives only its disk, clock and randomness: starting a goroutine,
-a sleep or timer, or the network on it fails the run as misuse.
+**`Final`** runs once, after the fault and recovery phases. It may use
+the World, for example to query the servers, or to cut a host's power
+and read its disk (`m.PowerOff()`, then `m.World().FS()`). A
+powered-off host's World gives only its disk, clock and randomness.
+Starting a goroutine, sleeping, setting a timer or using the network on
+it fails the run as misuse.
 
-**`Failf`** is for the workload's inline checks. Prefer a named check:
-[planted-bug proofs](/guides/proving-checks) match failures by name.
-**`FailCheck(name, err)`** is the named form, callable from any goroutine
-of the run, a host's own code included: a boot that finds its recovered
-state wrong fails the run as the check `name`, and a plant names it like
-an `Always` or `Final`.
+**`Fail` and `Failf`** fail the run immediately, like `t.Errorf` in an
+ordinary test, as in `if broken { h.Failf(...) }`. Use them for checks
+the workload makes inline. Prefer the named form, **`FailCheck(name,
+err)`**, because [planted-bug proofs](/guides/proving-checks) match
+failures by name. It can be called from any goroutine of the run,
+including the system's own code: a host that boots and finds its
+recovered state wrong can fail the run as the check `name`, and a plant
+can name that check like an `Always` or a `Final`.
 
-**`Sometimes`** and **`Expect`** stop a workload that quietly stops
-writing, or a fault that never fires, from passing forever.
+**`Sometimes`** checks coverage, not correctness. `h.Sometimes(name)`
+declares in the setup function that something must happen in at least
+one seed of the sweep, and returns a function that you call where it
+happens. If no seed calls it, the sweep fails. This stops a workload
+that quietly stops writing, or a fault that never fires, from passing
+for ever.
 
 ## Black-box and white-box checks
 

@@ -1,154 +1,180 @@
 # Designing the workload
 
-A simulation finds bugs only in what the workload makes the system do.
-The [tutorial](/tutorial/1-a-store-on-a-host) builds one test; this is
-the advice behind it, for a three-node key-value service:
+The **workload** is the code in your test that plays the system's
+clients. A simulation finds bugs only in what the workload makes the
+system do. The [tutorial](/tutorial/1-a-store-on-a-host) builds one test
+step by step. This page gives the advice behind it, using a test of a
+three-node key-value service as the example:
 
 <<< @/snippets/writing/writing_test.go#test
 
 ## Where each piece lives
 
-The setup function runs once per seed, and seeds run in parallel (in
-worker processes, by default). Create everything a run uses inside it;
-anything outside is shared between seeds.
+The setup function (the function you pass to `dsttest.Run`) runs once
+per seed. Seeds run in parallel, in worker processes by default. Create
+everything a run uses inside the setup function, because anything
+outside it is shared between seeds.
 
 - **Servers go on hosts.** `h.Host(name, start)` runs `start` as the
-  host's `main`, again after every restart, on what the disk kept. Hold
-  the current incarnation, as `servers[name]` does. `h.Process` adds a
-  process that can die on its own.
+  host's main function, and runs it again after every restart, on what
+  the disk kept. Keep a pointer to the current incarnation, as
+  `servers[name]` does above. `h.Process` adds a process that can die on
+  its own.
 - **Clients are the workload.** `h.Go` starts them on the test's own
-  host, which never fails. One still blocked at the end of the run fails
-  the seed as stuck, with what it waits on, and so does any goroutine it
-  started. A loop meant to run forever (a background poller) goes on
-  `h.World().Go` instead.
+  host, which never fails. A client goroutine that is still blocked at
+  the end of the run fails the seed as stuck, and so does any goroutine
+  it started. The report says what each one was waiting on. A loop
+  meant to run forever, such as a background poller, should be started
+  with `h.World().Go` instead.
 - **Fakes and the model go outside every host,** in the setup function,
   so they survive every crash ([Faking the services you
   call](/guides/fakes)).
 
 ## What the clients should do
 
-- **Do what real clients do:** retry the same request after an error or
-  timeout, expect the same answer to a resend, renew an expired
-  credential. Doing less misses bugs; doing more reports false ones.
-- **Call every writer of shared state,** often. Lost updates and double
-  counting need two writers in the same window.
+- **Do what real clients do.** Retry the same request after an error
+  or a timeout, expect the same answer to a resent request, and renew
+  an expired credential. A workload that does less misses bugs, and one
+  that does more reports bugs that can't happen.
+- **Call every writer of shared state, often.** Lost updates and double
+  counting need two writers active at the same time.
 - **Run several clients per identity,** like one user on two devices,
-  to slip past a per-user lock or cache.
-- **Cover every kind of answer:** not found, refused, quota exceeded;
-  sizes near chunk and page boundaries; misuse a real client can send (a
-  replay, a stale version), checked to be refused.
-- **Draw data from `w.Rand()`,** so seeds vary the data too.
-- **Keep going for the whole fault phase.** Repetition reaches a crash
-  during recovery from a crash.
+  to get past a per-user lock or cache.
+- **Cover every kind of answer.** For example:
+  - not found, refused, or quota exceeded;
+  - sizes near chunk and page boundaries;
+  - misuse that a real client can send, such as a replayed request or a
+    stale version, checked to be refused.
+- **Draw data from `w.Rand()`,** so that seeds vary the data too.
+- **Keep going for the whole fault phase.** Repetition is what reaches
+  a crash during recovery from an earlier crash.
 
-Clients also record what each was told, and what it sent *before*
-sending it, since a request with a lost reply may still take effect.
-For linearizability, `check.History` records each call and outcome on
-the World's clock:
+Clients also record what each of them was told. They record what they
+send *before* sending it, because a request whose reply was lost may
+still take effect. To check linearizability, `check.History` records
+each call and its outcome on the World's clock. The client code in the
+test looks like this:
 
 <<< @/snippets/writing/writing_test.go#record
 
-The `Abandon` case matters most: the checker lets a timed-out write
-take effect later. [Checks that mean something](/guides/checks) covers
-the rest of the model.
+The `Abandon` case matters most. It tells the checker that a write
+which timed out may still take effect later. [Checks that mean
+something](/guides/checks) covers the rest of the model.
 
 ### A consensus library: put a service on it
 
-To check a replicated log (Raft, Paxos) for linearizability, put a small
-key-value service on it, as an application would, and record its
-clients' history:
+To check a replicated log (Raft, Paxos) for linearizability, build a
+small key-value service on it in the test, as an application would, and
+record its clients' history:
 
 - **The state machine** applies commands `{ID, Key, Value, Get}` to a
-  map. A command whose ID it has already applied (a client's retry,
-  appended to the log again) is answered from its first application, as
-  Raft's client sessions do, so a retry can't show as a write applied
-  twice. It also checks the log: each index once, in increasing order
-  (`h.Always`).
+  map. A client's retry can be appended to the log again, so a command
+  whose ID was already applied is answered from its first application,
+  as Raft's client sessions do. A retry then can't show up as a write
+  applied twice. The state machine also checks the log with `h.Always`:
+  each index is applied once, in increasing order.
 - **Writes** go through the log and wait for the result.
-- **Reads** go through the log too, or by ReadIndex (Raft paper §6.4):
-  once per term, commit an entry of that term (a barrier); then, per read, take the
-  commit index, confirm leadership with a quorum, wait until the state
-  machine has applied that far, and read locally. Record both read
-  paths: ReadIndex is where stale reads hide.
-- **Outcomes:** an operation that never entered the log (not the
-  leader, an enqueue timeout) is `Fail`; a read with no answer is `Fail`
-  too, since it changed nothing, which spares the checker an operation
-  it would have to try at every point; a write with no answer is
-  `Abandon`.
+- **Reads** also go through the log, or use ReadIndex (Raft paper §6.4).
+  With ReadIndex, the leader first commits an entry of its current term
+  (a barrier), once per term. Then, for each read, it takes the commit
+  index, confirms its leadership with a quorum, waits until the state
+  machine has applied that far, and reads locally. Record both read
+  paths, because ReadIndex is where stale reads hide.
+- **Outcomes:**
+  - An operation that never entered the log (the node was not the
+    leader, or the enqueue timed out) is `Fail`.
+  - A read with no answer is `Fail` too, since it changed nothing. This
+    spares the checker an operation it would have to try at every
+    point.
+  - A write with no answer is `Abandon`.
 
-Beside the history, keep the checks that don't need one: acknowledged
-writes survive, every member applied the same sequence, every member
-catches up once faults stop. Plant a ReadIndex without the commit for
-the linearizability check alone: the other checks don't see it.
+Next to the history, keep the checks that don't need one: acknowledged
+writes survive, every member applied the same sequence, and every member
+catches up once faults stop. A ReadIndex that skips the barrier commit
+is a good bug to plant, because only the linearizability check sees it.
 
 ## How long a run lasts
 
-Each seed runs a fault phase (`FaultPhase`, default 10 simulated
-seconds), a recovery phase (`RecoveryPhase`, default 10 seconds) with
-every host up and no faults, then the final checks.
+Each seed runs in three parts:
 
-Liveness bugs show in recovery. A workload goroutine still running at
-its end gets one more phase: **slow** if it finishes then (the phase is
-too short), **stuck** if not (a deadlock, a leak, lost liveness). A
-fixed amount of work should stop starting operations when faults end:
+1. A fault phase (`FaultPhase`, 10 simulated seconds by default).
+2. A recovery phase (`RecoveryPhase`, 10 seconds by default), with every
+   host up and no faults.
+3. The final checks.
+
+Liveness bugs show in the recovery phase. A workload goroutine that is
+still running at the end of it gets one more phase. If it finishes
+then, the run reports it as **slow**, which means the phase is too
+short. If it doesn't finish, the run reports it as **stuck**, which
+points to a deadlock, a leak or lost liveness. A workload that does a
+fixed amount of work should stop starting operations when the faults
+end:
 
 <<< @/snippets/writing/writing_test.go#phase
 
-Keep seeds a few simulated seconds long so failures replay fast.
-Coverage comes from seeds (hundreds per push, thousands at night), and
-the runner varies the faults per seed, from one crash to many. For a
-window too narrow for random crashes, such as between copying a file and
-deleting its source, add a `dst.Buggify` or fault point.
+Keep each seed a few simulated seconds long, so that failures replay
+fast. Coverage comes from the number of seeds (hundreds on each push,
+thousands at night), and the runner varies the faults per seed, from one
+crash to many. Some windows are too narrow for random crashes to hit,
+such as the moment between copying a file and deleting its source. For
+those, add a [`dst.Buggify`](/guides/buggify) or a fault point.
 
 ## Faults: start with none
 
-`Options.Faults` defaults to none: find concurrency bugs first, with
-exact checks. Then add power loss and disk crash behaviour
-(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`), then the
-rest, relaxing checks only where the contract does.
-`dsttest.DefaultFaults()` is a broad mix a typical system should
-survive; [the fault model](/reference/fault-model) lists what it leaves
-out.
+`Options.Faults` is empty by default. Find the concurrency bugs first,
+with exact checks. Then add power loss and its effects on the disk
+(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`),
+and then the other faults. Relax a check only where the system's
+contract allows it. `dsttest.DefaultFaults()` is a broad mix that a
+typical system should survive, and [the fault
+model](/reference/fault-model) lists what it leaves out.
 
 ## Leaving parts out: features
 
-`h.Feature(name)` is on in half the seeds. Use it to drop an action, a
-pace or a client type; the rest then run more often. Some bugs show only
-without a behaviour that crowds them out: in a queue, consumers that
-lag can hide one bug and expose another.
+`h.Feature(name)` returns true in half the seeds. Use it to leave out an
+action, a pace or a type of client, so that the rest of the workload
+runs more often. Some bugs show only without a behaviour that crowds
+them out. In a queue, for example, consumers that lag can hide one bug
+and expose another.
 
-`Options.Features` pins features: `{"*": true}` pins them all on,
-`{"*": false, "x": true}` all off but x. A failing seed's report lists
-its features, and `dstbench` shows features that change a bug's rate
-threefold either way. Keep one
-sweep of the original workload as a floor, since features trade the
-easy bugs' rate for the hard ones'. Don't put a rare trigger behind a
-feature: a bug needing two gets a quarter of the seeds.
+`Options.Features` pins features. `{"*": true}` turns them all on, and
+`{"*": false, "x": true}` turns them all off except `x`. A failing
+seed's report lists its features, and `dstbench` shows the features
+that change a bug's rate threefold either way.
+
+Features make easy bugs rarer in exchange for making hard ones more
+common, so keep one sweep of the original workload as a baseline. Don't
+put a rare trigger behind a feature: a bug that needs two features gets
+only a quarter of the seeds.
 
 ## Sweeps that pass for the wrong reason
 
-Each of these passed a real sweep with bugs in:
+Each of these lets a sweep pass while a bug is present:
 
-- **Crashes with nothing slow.** Instant fakes let crashes land only
+- **Crashes with nothing slow.** With instant fakes, crashes land only
   between requests. Pair `host.power-loss` with `points.latency`, so
-  crashes also land while a request is in flight.
-- **A workload that skips writers.** A fix to two of three writers
-  passes.
-- **Coverage nobody checked.** `h.Sometimes` what must happen (a payment
-  credited, a crash mid-request) and `h.Expect` it.
-- **Assertions on what the setup wrote.** Seeds run in workers, so
-  `runs++` on a test-function variable changes the worker's copy. Use
-  `h.Note(key, value)` and read the report (`dsttest.NotesOf`,
-  `dsttest.SumNotes`).
-- **Runs in a map's order.** A worker finds its sweep by test name and
-  the order of `Run`, `Sweep`, `Explore` and `Plants` calls, and gets
-  the earlier calls' reports, so asserting between sweeps is fine.
-  Don't order or choose the calls by what differs per process: a map's
-  order, the time, randomness.
-- **Inputs that change per process.** Keys generated at test start, or
-  crypto drawing a key-dependent number of random bytes, break replay.
-  Load fixed keys from testdata.
-- **Dates.** Half the seeds start at a random instant in 2030, half just
-  before a midnight, month or year end. `Options.Start` pins the start.
+  that crashes also land while a request is in flight.
+- **A workload that skips some writers.** A fix that covers two of
+  three writers then passes.
+- **Coverage nobody checked.** Declare what must happen, such as a
+  payment credited or a crash in the middle of a request, with
+  `h.Sometimes`, and call the function it returns where it happens. The
+  sweep then fails if no seed got there.
+- **Assertions on variables the setup function writes.** Seeds run in
+  worker processes, so `runs++` on a variable of the test function
+  changes only the worker's copy. Use `h.Note(key, value)` and read the
+  report (`dsttest.NotesOf`, `dsttest.SumNotes`).
+- **Sweeps started in a map's order.** A worker finds its sweep by the
+  test's name and the order of its `Run`, `Sweep`, `Explore` and
+  `Plants` calls, and gets the reports of the earlier calls. Asserting
+  between sweeps is fine. Don't order or choose the calls by anything
+  that differs between processes, such as a map's order, the time or
+  randomness.
+- **Inputs that change per process.** Keys generated when the test
+  starts, or crypto code that draws a key-dependent number of random
+  bytes, break replay. Load fixed keys from `testdata`.
+- **Dates.** Half the seeds start at a random instant in 2030, and half
+  start just before the end of a day, a month or a year.
+  `Options.Start` pins the start time.
 
 Next: [Checks that mean something](/guides/checks).

@@ -1,16 +1,21 @@
 # Your own faults
 
 The built-in faults (package `faults`) cover hosts, processes, links,
-disks, clocks and services. A test declares its own with the same API,
-for a component of its own: an HSM that goes busy, a queue that drops a
-message. First, how faults work; then how to write one.
+disks, clocks and services. A test can declare its own faults with the
+same API, for a component of its own. For example:
+
+- an HSM that goes busy for a while;
+- a queue that drops a message.
+
+This page first explains how faults work, then shows how to write one.
 
 ## How faults work
 
 ### What a fault is
 
 A **fault** is a named thing that can go wrong, declared with package
-`fault`. Who decides it happens depends on its kind:
+`fault`. There are three kinds, and they differ in who decides that the
+fault happens:
 
 | Kind | Declared with | Who decides it happens | How it reaches the component | Built-in examples |
 |---|---|---|---|---|
@@ -18,16 +23,21 @@ A **fault** is a named thing that can go wrong, declared with package
 | **Per call** | `fault.PerCall` | the component, inside one of its own calls, at a rate drawn per seed | the component asks `env.Happens(f)` | `disk.errors.fsync`, `link.reset` |
 | **Property** | `fault.Property` | the seed, once per target, for the whole run | the component asks `env.Has(f, key)` | `link.slow`, `disk.slow` |
 
-The test decides which faults may happen (`Options.Faults`); each seed
-decides whether each one is on and how often (the swarm). Every fault
-gets the same treatment, built-in or yours: it fires only in the fault
-phase, each firing is a marker (`fault: NAME`) in the coverage table,
-and the failure report and timeline name it.
+The test decides which faults may happen (`Options.Faults`). Each seed
+then decides whether each fault is on, and how often it fires (this is
+the swarm). Built-in faults and yours are treated the same way:
+
+- A fault fires only in the fault phase.
+- Each firing is counted as a marker, `fault: NAME`, in the coverage
+  table.
+- The failure report and the timeline name it.
 
 ### Up and down: the simulation and a component
 
-A component (a disk, the network, a named device like an HSM fake) and
-the simulation talk both ways, through package `sim`:
+A *component* is anything the simulation drives on a host: a disk, the
+network, or a named device such as a fake HSM. A component and the
+simulation talk to each other in both directions, through package
+`sim`:
 
 ```text
               ┌────────────────────────────────────────────┐
@@ -58,23 +68,25 @@ the simulation talk both ways, through package `sim`:
   `ConfigRand`), cuts its host's power from inside a call (`CrashSelf`),
   and reports (`Mark`, `Logf`).
 
-A callback that comes down runs within the simulation's step, so it
-must not block: it changes the component's state and may wake its
-waiters. [Your own devices](/guides/custom-devices#_3-make-it-hear-its-host-the-lifecycle)
+A callback that comes down runs inside the simulation's current step,
+so it must not block. It should only change the component's state, and
+it may wake goroutines waiting on the component. [Your own devices](/guides/custom-devices#_3-make-it-hear-its-host-the-lifecycle)
 lists the lifecycle in order.
 
 ## A scheduled fault
 
-`examples/systems/hsm`'s `hsm.fail` makes an HSM busy for a while, in 12
-lines (`fault_test.go`):
+The HSM example declares a scheduled fault, `hsm.fail`, that makes its
+fake HSM busy for a while. It takes 12 lines, in the example's test file
+`examples/systems/hsm/fault_test.go`:
 
 <<< @/../examples/systems/hsm/fault_test.go#fail
 
-Add it to the Mix:
+The test then enables it next to the built-in faults, in its
+`Options.Faults` mix:
 
 <<< @/snippets/customdevices/devices_test.go#enable
 
-Its parts:
+A scheduled fault has these parts:
 
 | Part | Here | Choices |
 |---|---|---|
@@ -83,28 +95,35 @@ Its parts:
 | **Action** | sets `busy`, returns how to undo it | `inj.For(undo)` undoes after a duration from `fault.Lasting(lo, hi)`; `fault.Undo{}` for an instant fault such as corruption |
 | **Strength** | none | `fault.Size(lo, hi)` gives each injection a size (`inj.Size()`): a grace period, a clock step, a delay |
 
-Reach your component through `fault.As[T](d.Value())`, not a type
-assertion: the device may be wrapped.
+In the action, reach your component through `fault.As[T](d.Value())`
+rather than a type assertion, because the device may be wrapped.
 
 ### Overlapping injections
 
-One injection's undo must not end the effect of a second that hit the
-same target meanwhile. The built-ins make the second a no-op with no
-undo (a link already cut, a host already off). Do the same, or count
-the effect:
+Two injections can hit the same target at overlapping times. The first
+one's undo must not end the effect of the second. The built-in faults
+make the second injection do nothing and return no undo, for example
+when a link is already cut or a host is already off. Do the same, or
+count how many injections are active, as this fault does:
 
 <<< @/snippets/customdevices/devices_test.go#overlap
 
 ## A fault inside a call, or a property
 
-Errors, lost packets and torn writes strike within a call. Declare them
-with `fault.PerCall(name, fault.Chance(lo, hi))`, and in the component's
-code ask `env.Happens(f)`: true at the drawn rate, during the fault
-phase, in seeds where the fault is on. A property of the world (is this
-link slow?) is `fault.Property`, asked with `env.Has(f, key)`.
+Errors, lost packets and torn writes happen inside a call. Declare such
+a fault with `fault.PerCall(name, fault.Chance(lo, hi))`. In the
+component's code, ask `env.Happens(f)`. It returns true at the rate the
+seed drew, during the fault phase, in seeds where the fault is on.
+
+A fault that is a lasting property, such as "this link is slow", is
+declared with `fault.Property` and asked with `env.Has(f, key)`.
 
 ## Proving it does something
 
-A fault that never reaches the code proves nothing. Plant the bug it
-should expose and check a sweep catches it, as the HSM example does,
-and that coverage shows it firing (`fault: hsm.fail` in N seeds).
+A new fault is only useful if it actually reaches your code and exposes
+the bugs it is meant for. To check this:
+
+- Plant the bug the fault should expose, and check that a sweep catches
+  it, as the HSM example does.
+- Check the coverage table, which shows how many seeds the fault fired
+  in (`fault: hsm.fail` in N seeds).

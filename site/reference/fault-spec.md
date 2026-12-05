@@ -108,11 +108,11 @@ These are completeness gaps: a program that uses one cannot do so in a simulatio
 
 **Network**: the socket methods of `*net.TCPConn`, `*net.UDPConn` and `*net.TCPListener` are reached through `dst` helpers of the same name. [Limits](/limits) lists which are accepted with no effect and which are not supported (`AcceptTCP`, `File`, `SyscallConn`, the `Msg` forms, `MultipathTCP`). `device/simnet/surface_test.go` fails if a method of those types is unaccounted for. Six are compared with nothing but the simulation's own tests: `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
 
-**Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (the script leaves it out because real TCP's answer depends on timing).
+**Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (left out because real TCP's answer depends on timing).
 
 ## How independent the references are
 
 - `internal/fsmodel` was written from POSIX and the `os` package and is held to the operating system by test. It is independent of the disk in fact.
 - The durability reference in `TestCrashWithinBounds` knows only what a program can observe of its own operations. It shares no code or vocabulary with the disk.
-- `TestCrashIsLegal`'s reference model was written beside the disk and uses its terms (pending operations, pages, modes). It checks that the disk does what its author meant, which is weaker than checking that the author was right. A second exact model written only from this page would close that; `TestCrashWithinBounds` is the first step and checks bounds, not the exact set of legal states.
-- Nothing yet compares a crash on the simulated disk with a crash on a real file system. See the proposals in the validation plan.
+- `TestCrashIsLegal`'s reference model was written beside the disk and uses its terms (pending operations, pages, modes). It checks that the disk does what its author meant, which is weaker than checking that the author was right. `TestCrashWithinBounds` checks the disk against bounds written independently, but it checks bounds, not the exact set of legal states.
+- Crashes on real file systems are compared with the simulated disk by shape, not state by state. The [crash oracle](#the-crash-oracle) records which shapes real file systems leave after a crash, and each disk fault above is held to the shapes it saw. No test replays the same workload on both a real file system and the simulated disk and compares the trees they leave.
