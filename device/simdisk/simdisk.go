@@ -13,6 +13,15 @@
 //     journal: a crash keeps a prefix of the unsynced ones, and a Sync of
 //     a directory makes the journal durable up to that directory's last
 //     change. A rename is atomic.
+//   - A Sync also keeps what is above what it covers: a file's Sync its
+//     names (the create, link or rename that gave it one), and any Sync
+//     the creation of every directory on the path that isn't durable
+//     yet, with each earlier change to those same names (so one name's
+//     changes stay in order). Every file system the crash oracle ran on
+//     does this, ext2 and ext4 without a journal included
+//     (tools/oracle/crash, nest.py). With disk.fsync-strict a Sync covers
+//     only what it names, which is all POSIX promises: a file's Sync its
+//     data, a directory's its own entries.
 //   - By default each file's unsynced writes survive independently of other
 //     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
 //     own data only. With Ordered, everything is one queue in issue order
@@ -26,11 +35,16 @@
 //     neither. A directory Sync makes durable that directory's earlier
 //     changes, with every earlier change to the names they touch, but no
 //     other directory's. A file whose name is dropped is gone with its
-//     data, even if its data was synced. (XFS's delayed logging and ext4
-//     without a journal commit between changes behave this way under
-//     load.)
+//     data, even if its data was synced. (A file system without a
+//     journal: on the crash oracle ext4 without one kept a later
+//     unsynced create and lost earlier ones in other directories; ext4
+//     with a journal and XFS never did.)
 //   - The first lost write of a file may survive in part (torn:
-//     disk.torn).
+//     disk.torn), as a file system tears a write: of the bytes it
+//     overwrites, a prefix that ends at a page boundary, or all of them
+//     if it also appends; nothing of what it appends. With
+//     disk.torn-bytes the prefix ends at any byte, appended ones
+//     included: a device that tears a block.
 //   - With disk.holes, in either mode, a file's unsynced writes may instead
 //     reach the disk out of order, page by page, as ext4's data=ordered
 //     and XFS allow: after a crash each page of what was durable holds
@@ -141,11 +155,13 @@
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
 //     above allow, in either mode.
 //   - [crash-within-bounds] Whatever the mode and the crash faults on
-//     (torn writes, holes, a data=writeback file system, unordered
-//     directory changes, power lost inside I/O), a crash stays inside
-//     POSIX's promises as a program
-//     can check them from its own operations alone: a name created and
-//     its directory fsynced is there; one never created, or removed and
+//     (writes torn at pages or at any byte, holes, a data=writeback file
+//     system, unordered directory changes, a strict fsync, power lost
+//     inside I/O), a crash stays inside what a program can check from its
+//     own operations alone, in nested directories too: a name an fsync
+//     covered is there (its directory's, with the directories above
+//     fsynced in theirs; or, unless fsync is strict, the file's own or
+//     its directory's alone); one never created, or removed and
 //     its directory fsynced, is not; no file holds a byte that no write
 //     put at that offset (zero apart); and a byte the file's last fsync
 //     covered, untouched since, is unchanged, the file's size one it has
@@ -153,6 +169,22 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [fsync-keeps-path] Unless disk.fsync-strict is on, a completed Sync
+//     of a file makes its names durable, and a completed Sync of a file
+//     or a directory makes durable the creation of every directory
+//     above what it covers, in either mode and with disk.dirs-unordered:
+//     a file fsynced inside directories made just before and never
+//     fsynced survives every crash, by its name, with its data. Each
+//     name's durable changes stay a prefix of its changes. With
+//     disk.fsync-strict a Sync covers only what it names, and such a
+//     file's name, or a directory above it, may be gone.
+//   - [torn-at-pages] With disk.torn, the first lost write of a file is
+//     left, if in part, as a prefix of the bytes it overwrites that ends
+//     at a page boundary, or as all of those bytes when it also appends,
+//     and never with part of what it appends; each such state happens
+//     for some seed. A write inside one page, and one that only appends,
+//     is whole or absent. With disk.torn-bytes the cut may be at any
+//     byte, appended ones included.
 //   - [holes-ordered] With Ordered and disk.holes, a crash may write a
 //     file's unsynced pages back out of order (a later one there, an
 //     earlier one not), but what a Sync made durable and no write has
@@ -326,14 +358,18 @@ type Disk struct {
 	// (faults.DiskDirsUnordered(), on an unordered disk).
 	unordered bool
 	dirs      *rand.Rand // unordered directory changes' decisions only
-	corrupt   *rand.Rand // Corrupt's choices only
-	root      *inode
-	gen       int // incremented by each crash; older handles are stale
-	nextIno   int
-	seq       uint64
-	pending   []*op              // unsynced operations in issue order
-	locks     map[*inode]lockRec // advisory locks (LockFile) held
-	lockN     int
+	// strictFsync: an fsync covers only what it names
+	// (faults.DiskFsyncStrict()): not a file's name, nor the creation of
+	// the directories above what it covers.
+	strictFsync bool
+	corrupt     *rand.Rand // Corrupt's choices only
+	root        *inode
+	gen         int // incremented by each crash; older handles are stale
+	nextIno     int
+	seq         uint64
+	pending     []*op              // unsynced operations in issue order
+	locks       map[*inode]lockRec // advisory locks (LockFile) held
+	lockN       int
 	// The package's tests' view of a crash, beside its markers: how many
 	// unsynced operations were lost and whether a write was torn; each
 	// kind lost ("write", "truncate", "create", "remove", "rename"), once
@@ -526,6 +562,9 @@ func New(env sim.Env, opts Options) *Disk {
 	f.root = f.newInode(true, fs.ModeDir|0o755)
 	if _, ok := env.Has(faults.DiskDirsUnordered(), ""); ok && !opts.Ordered {
 		f.unordered = true
+	}
+	if _, ok := env.Has(faults.DiskFsyncStrict(), ""); ok {
+		f.strictFsync = true
 	}
 	if inj, ok := env.Has(faults.DiskSlow(), ""); ok {
 		f.opts.SyncLatency = time.Duration(float64(max(f.opts.SyncLatency, time.Millisecond)) * inj.Level())
@@ -1326,6 +1365,12 @@ func (f *Disk) sync(x *inode) error {
 	if unordered {
 		covered = f.dirSyncCovers(x, last)
 	}
+	// What is above x: its name (a file's) and the creation of the
+	// directories on its path that aren't durable yet ([fsync-keeps-path]).
+	var path map[int]bool
+	if !f.strictFsync && !f.opts.Ordered {
+		path = f.pathOf(x)
+	}
 	var keep []*op
 	for i, o := range f.pending {
 		durable := false
@@ -1333,11 +1378,11 @@ func (f *Disk) sync(x *inode) error {
 		case f.opts.Ordered:
 			durable = true // a journal commit: everything issued so far
 		case unordered:
-			durable = covered[i] // x's changes and, per name, what came before them
+			durable = covered[i] || path[i] // x's changes and, per name, what came before them
 		case x.dir:
-			durable = !o.isData() && i <= last // the journal up to x's last change
+			durable = !o.isData() && i <= last || path[i] // the journal up to x's last change
 		default:
-			durable = o.isData() && o.ino == x
+			durable = o.isData() && o.ino == x || path[i]
 		}
 		if durable {
 			f.makeDurable(o)
@@ -1367,6 +1412,40 @@ func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 		covered[i] = true
 		for _, d := range o.dents() {
 			names[d] = true
+		}
+	}
+	return covered
+}
+
+// pathOf is what a Sync of x makes durable above x, by index in
+// f.pending: the changes that gave x its names (a create, a link, a
+// rename) and those that made each directory on the way to them, as far
+// up as one isn't durable yet; and, so that each name's durable changes
+// stay a prefix of its changes, every earlier change to a name any of
+// these touches, with what is above those. Every file system the crash
+// oracle ran on does at least this (tools/oracle/crash, nest.py):
+// after fsync of a file in a directory made just before, neither the
+// file's name nor the directory was ever lost.
+func (f *Disk) pathOf(x *inode) map[int]bool {
+	covered := map[int]bool{}
+	want := map[*inode]bool{x: true} // inodes whose names must be durable
+	names := map[dent]bool{}
+	for changed := true; changed; {
+		changed = false
+		for i := len(f.pending) - 1; i >= 0; i-- {
+			o := f.pending[i]
+			if o.isData() || covered[i] {
+				continue
+			}
+			gives := (o.kind == opCreate || o.kind == opRename) && want[o.ino]
+			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+				continue
+			}
+			covered[i], changed = true, true
+			for _, d := range o.dents() {
+				names[d] = true
+				want[d.dir] = true
+			}
 		}
 	}
 	return covered
@@ -1529,11 +1608,27 @@ func (f *Disk) Crash() {
 	var lostOps []*op // for the log: what was lost
 	var tornOps []*op // the writes torn, one per file at most
 	tear := func(o *op) {
-		if o.kind == opWrite && len(o.data) > 1 && f.env.Happens(faults.DiskTorn()) {
-			n := 1 + f.rng.IntN(len(o.data)-1)
-			o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
-			tornOps = append(tornOps, o)
+		if o.kind != opWrite || len(o.data) < 2 {
+			return
 		}
+		// Both faults are asked either way, so neither moves the other's
+		// draws.
+		pages, bytes := f.env.Happens(faults.DiskTorn()), f.env.Happens(faults.DiskTornBytes())
+		var n int
+		switch {
+		case bytes:
+			n = 1 + f.rng.IntN(len(o.data)-1) // a device that tears a block: any byte
+		case pages:
+			cuts := tornCuts(f.pageSize(), len(o.ino.durable), o.off, len(o.data))
+			if len(cuts) == 0 {
+				return // within one page, or all appended: whole or not at all
+			}
+			n = cuts[f.rng.IntN(len(cuts))]
+		default:
+			return
+		}
+		o.ino.durable = writeAt(o.ino.durable, o.off, o.data[:n])
+		tornOps = append(tornOps, o)
 	}
 	// holes writes a file's unsynced writes (ops) back out of order: it
 	// holds, page by page, base or what the writes would leave. That
@@ -1744,6 +1839,23 @@ func (f *Disk) Crash() {
 			f.onDirsUnordered()
 		}
 	}
+}
+
+// tornCuts lists how many bytes of a write of n bytes at off, to a file
+// of size bytes, a file system may leave when a crash tears it
+// (disk.torn): of the part that overwrites what the file had, a prefix
+// cut at a page boundary, or all of that part when the write goes on
+// past the file's end; never part of what it appends ([torn-at-pages]).
+func tornCuts(page, size int, off int64, n int) []int {
+	end := min(int(off)+n, size) // where the overwritten part ends
+	var cuts []int
+	for b := (int(off)/page + 1) * page; b < end; b += page {
+		cuts = append(cuts, b-int(off))
+	}
+	if end > int(off) && end < int(off)+n {
+		cuts = append(cuts, end-int(off))
+	}
+	return cuts
 }
 
 func (f *Disk) pageSize() int {

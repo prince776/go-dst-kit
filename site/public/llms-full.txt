@@ -159,7 +159,7 @@ checks that every acknowledged note is there.
 
 ```go
 func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // lives in the test, so it survives the host's crashes
 
@@ -198,8 +198,12 @@ func TestStore(t *testing.T) {
   memory of what the store promised.
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
-  what was synced, maybe tearing the last write or keeping a later
-  page without an earlier one (`faults.PowerLossEffects()`).
+  what was synced, maybe keeping a later page without an earlier one
+  (`faults.PowerLossEffects()`: what a power loss does under ext4, XFS
+  or Btrfs). `faults.StrictPOSIX()` adds what POSIX also allows and
+  those file systems don't do: an fsync that keeps a file's data but
+  not its name, a write torn at any byte. Two of the three bugs below
+  need it.
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 
@@ -212,7 +216,8 @@ $ go test -run TestStore
     seed 1 failed: after a restart: 637 notes acknowledged, only 0 on disk
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+                disk.torn-bytes (rate 85.7%);
+                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -241,14 +246,14 @@ func (s *Store) Add(note string) error {
 
 <!-- recorded: site/snippets/quickstart/sync | go test -run TestStore -->
 ```text
-seed 1 failed: after a restart: 318 notes acknowledged, only 0 on disk
+seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
 ```
 
 Still every note lost. The replay says:
 
-<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=1 -dst.v -->
+<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=2 -dst.v -->
 ```text
-319.139215ms disk db/root lost: notes.log (1 write); directory: create notes.log
+42.539452ms disk db/root lost: directory: create notes.log
 ```
 
 The data was synced, but the file's name lives in its directory, and
@@ -270,20 +275,23 @@ func Open(w *dst.World, name string) (*Store, error) {
 	return &Store{f: f}, nil
 }
 ```
-A real filesystem commits the directory within seconds, so only a crash
-in that window shows the bug. The simulated disk crashes there whenever
-the seed says so.
+On ext4, XFS and Btrfs the file's own `fsync` happens to keep its name
+too, so there this never shows. POSIX doesn't promise it, and code that
+relies on it breaks on the file system that doesn't. That is what
+`faults.StrictPOSIX()` is for: without it the simulated disk behaves
+like those file systems and this test passes.
 
 ## And again
 
 <!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
 ```text
-seed 11 failed: after a restart: note 63 should be "note 63", the file has "note 6note 63"
+seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
 ```
 
 Now a note is wrong. Power failed mid-write: only the first bytes of
-the line reached the disk (a *torn write*). The next boot appended right
-after the fragment. **Bug three: before appending, cut the file back to its last
+the line reached the disk (a *torn write*; inside a page it takes a
+device that tears a block, which is `faults.StrictPOSIX()` again). The
+next boot appended right after the fragment. **Bug three: before appending, cut the file back to its last
 complete line.**
 
 ```go
@@ -304,7 +312,7 @@ complete line.**
 
 ```text
 $ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 533ms (3756x), 3501459 steps
+    100 seeds from 1: 33m20s simulated in 845ms (2368x), 3501526 steps
 --- PASS: TestStore (0.92s)
 ```
 
@@ -1043,20 +1051,20 @@ record instead, because a real disk can return garbage, not only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (torn
-writes, holes, power loss inside I/O, directory changes out of order).
+It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (writes
+torn at a page boundary, holes, power loss inside I/O: what ext4, XFS
+and Btrfs do; `faults.StrictPOSIX()` adds what POSIX also allows).
 Power loss never hits the test's own host, so the workload's record
 survives.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 571ms (3501x), 1587208 steps
+    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       48 times
+          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)        9 times
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       32 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
@@ -1064,7 +1072,7 @@ $ go test -run TestStore -v
 --- PASS: TestStore (1.28s)
 ```
 
-229 power losses, 68 losing an unsynced write, and every acknowledged
+227 power losses, 50 crashes losing an unsynced write, and every acknowledged
 write applied once. Lines like "a crash lost an unsynced write" are the
 runner's markers: they show which situations the sweep reached.
 
@@ -1242,7 +1250,7 @@ faults:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 989ms (2022x), 2500793 steps
+    100 seeds from 1: 33m20s simulated in 999ms (2002x), 2499960 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -1430,7 +1438,7 @@ It passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.614s (1239x), 4547304 steps
+    100 seeds from 1: 33m20s simulated in 1.641s (1219x), 4547284 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
           point index.add: fail                               29 seeds ( 29.0%)      370 times
@@ -1683,8 +1691,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 14.415s (416x), 20278840 steps
-          a fork struck                                       63 seeds ( 21.0%)       72 times
+    300 seeds from 1: 1h40m0s simulated in 14.931s (402x), 20844739 steps
+          a fork struck                                       66 seeds ( 22.0%)       78 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -1745,7 +1753,8 @@ covers quiet runs and stormy ones ([Faults and the swarm](internals/faults.md)).
 
 | Fault | What happens | What it catches |
 |---|---|---|
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, writes a file's pages back out of order (a later overwrite without an earlier one), lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io` (`faults.PowerLossEffects()`) | a power loss as ext4, XFS and Btrfs take it: a multi-page overwrite left new up to a page boundary, a file's pages written back out of order (a later overwrite without an earlier one), power lost inside an I/O call | missing fsyncs, a recycled log showing old records, recovery that assumes an overwrite is all or nothing |
+| `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` (`faults.StrictPOSIX()`, opt-in) | what POSIX also allows: an fsync that keeps a file's data and loses its name, directory changes that survive out of order, a write torn at any byte | missing directory fsyncs, appending after a record torn mid-line: portability bugs that a default Linux file system hides |
 | `disk.errors.*` (`read`, `write`, `fsync`, `dir-fsync`, `meta`, `close`, `no-space`) | an I/O call fails with EIO or ENOSPC | untested error paths; retrying an fsync whose data is gone |
 | `disk.full` | the disk accepts nothing more until faults stop | full-disk handling and recovery |
 | `disk.slow`, `disk.stall` | fsyncs slow down; the disk stops answering for a spell | timeouts and health checks around storage |
@@ -5070,7 +5079,22 @@ Each seed picks a mode:
 
 On top of either:
 
-- **Torn writes:** a file's first lost write may survive in part.
+- **Torn writes:** a file's first lost write may survive in part, the
+  way a file system tears one: of the bytes it overwrites, up to a page
+  boundary, and nothing of what it appends. On the crash oracle a 4 MiB
+  overwrite was left new up to a page boundary on ext4 and XFS, never
+  inside a page, and an append was never left in part. A tear at any
+  byte is `disk.torn-bytes`, a device that tears a block.
+- **An fsync keeps the path:** when a `Sync` makes something durable,
+  the disk also makes durable the directory changes that gave it its
+  place: a file's own name, and the creation of each directory above
+  that isn't durable yet, with every earlier change to those same names
+  (`pathOf`). So a later change can be durable while an earlier one in
+  another directory is still pending, which is what Btrfs does and is
+  the one way the directory journal stops being a prefix. No file
+  system the oracle ran on, ext2 and ext4 without a journal included,
+  ever lost a fresh directory above something fsynced. `disk.fsync-strict`
+  turns it off: POSIX's minimum.
 - **Holes:** in some seeds a crash writes a file's unsynced pages back
   out of order, as ext4's `data=ordered` and XFS do. A page of what was
   durable holds its old or its new content, each on its own, so a later
@@ -5094,10 +5118,14 @@ another file) with earlier in-place overwrites still unwritten. Only
 newly allocated data is written before the commit that names it. With
 `disk.holes`, which the default mix draws in two thirds of the seeds
 with disk faults, that state is reachable.
-- **Directory ordering:** a crash normally keeps a prefix of the unsynced
-  directory changes. In half the seeds with disk faults, changes survive
-  independently (still a prefix per name) and a directory `Sync` covers
-  only its directory, like XFS's delayed logging under load.
+- **Directory ordering:** a crash keeps a prefix of the unsynced
+  directory changes, as a journal does (ext4 and XFS on the oracle).
+  With `disk.dirs-unordered`, off unless a test enables it, changes
+  survive independently (still a prefix per name) and a directory `Sync`
+  covers only its directory: a file system without a journal. The
+  oracle saw ext4 without one keep a later create and lose earlier
+  ones, and also lose a whole fsynced file to `e2fsck`, which nothing
+  here models.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose
@@ -5576,8 +5604,8 @@ by default (`fault.OffShare`). A sweep visits one fault class alone, two
 together, all at once, and none. Every failure prints its draws:
 
 ```text
-faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%);
-        disk.torn (rate 72.5%); host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+faults: disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
+        host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
 settings: sched uniform, start 2030-06-20T23:59:59.016723994Z, GOMAXPROCS 8, NumCPU 16,
           net latency 50µs+765µs, disk{ordered false, fsync 4µs}
 ```
@@ -5629,6 +5657,7 @@ timeouts must outlast them.
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
 | `host.power-loss`, `faults.PowerLossEffects()` | anything that persists |
+| `faults.StrictPOSIX()` | persistence that must be portable beyond ext4, XFS and Btrfs: a missing directory fsync and a record torn mid-line are found only with it |
 | `disk.errors`, `disk.full` | persistence that must survive a full or failing disk |
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
@@ -6432,7 +6461,7 @@ classified by `IsDeadlock` and `Signature`.
 and `Either` compose them; choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick targets. `faults` holds [the built-in
 faults](reference/fault-model.md) and the families `faults.PowerLossEffects()`,
-`faults.Network()` and `faults.Gray()`.
+`faults.StrictPOSIX()`, `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 
@@ -6605,7 +6634,8 @@ opt-in, because they need a system built for them.
 | `disk.errors.*` | `fsync`, `write`, `read`, `meta` (directory operations), `no-space`, `dir-fsync`, `close` fail with EIO or ENOSPC | yes |
 | `disk.stall` | a disk stops answering for a while | yes |
 | `disk.slow` | a disk's fsyncs are 10 to 100× slower | yes |
-| `disk.torn`, `disk.holes`, `disk.dirs-unordered`, `disk.power-loss-in-io` | what a power loss does to a disk (below) | yes |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io` | what a power loss does to a disk under a default Linux file system (below) | yes |
+| `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` | what POSIX also allows a power loss to do, and those file systems don't (below) | |
 | `disk.data-writeback` | a power loss on a file system that doesn't order data before size | |
 | `disk.corrupt` | a file is silently corrupted | |
 | `clock.step`, `clock.boot-step` | a host's wall clock steps, while running or at boot | |
@@ -6614,7 +6644,8 @@ opt-in, because they need a system built for them.
 | `points.latency` | fault points slow down but never fail (for a Mix without `points`) | |
 
 Families: `faults.PowerLossEffects()` (`disk.torn`,
-`disk.power-loss-in-io`, `disk.holes`, `disk.dirs-unordered`),
+`disk.power-loss-in-io`, `disk.holes`), `faults.StrictPOSIX()`
+(`disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes`),
 `faults.Network()` (`link.reset`, `link.udp-loss`, `link.udp-dup`,
 `link.latency-spike`) and `faults.Gray()` (`link.slow`, `link.lossy`,
 `link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`,
@@ -6853,6 +6884,12 @@ journaling file systems allow.
   directory's last change. A rename is atomic: the old file or the new,
   never neither. A hard link (`dst.Link`) is a second name for the same
   data, durable like a create.
+- **An `fsync` keeps the path to what it covers.** A file's `Sync` also
+  makes its name durable, and any `Sync` the creation of every
+  directory above that isn't durable yet: a file fsynced inside a
+  directory made a moment ago is there after a crash, though nobody
+  fsynced a directory. Every file system the crash oracle ran on does
+  this. With `disk.fsync-strict` an `fsync` covers only what it names.
 - **A kill loses nothing:** the page cache survives, so every completed
   write and directory change is still visible, and still unsynced.
 - **Files opened before a crash** return `ESTALE`.
@@ -6863,11 +6900,27 @@ Each seed picks a mode, and the power-loss faults add outcomes:
 |---|---|
 | **harsh** (like ext4 `data=writeback` journaling, XFS) | each file's unsynced writes survive independently of other files'; a file's `Sync` covers only its own data |
 | **ordered** (like ext4's default `data=ordered`) | writes reach the disk in issue order, and any `Sync` commits everything before it |
-| `disk.dirs-unordered` (half the seeds with disk faults, on a harsh disk) | each unsynced directory change survives on its own, except that per name the survivors are a prefix, and a rename survives on both names or neither; a directory `Sync` makes only that directory's changes durable. A file whose name is dropped is gone with its data, even synced data (ext2, ext4 without its journal) |
-| `disk.torn` | a file's first lost write may survive in part |
+| `disk.torn` | a file's first lost write may survive in part, as a file system tears one: of the bytes it overwrites, up to a 4KB page boundary; nothing of what it appends |
 | `disk.holes` (two thirds of the seeds with disk faults) | a file's unsynced data is written back out of order by 4KB page: each page holds its durable or its last written content, independently; appended data is there up to a page boundary, never a later page without the earlier ones, never zeros the program didn't write. Files with an unsynced truncate keep the prefix rule |
 | `disk.data-writeback` (opt-in) | as `disk.holes`, but the file is its durable or its written size, and a page the writes added can read as zeros inside the size (ext4 mounted `data=writeback`, ext2) |
 | `disk.power-loss-in-io` | power fails inside a `Write`, `Sync` or directory operation; the host restarts after a downtime, as a supervisor would |
+| `disk.fsync-strict` (opt-in, `faults.StrictPOSIX()`) | an `fsync` covers only what it names: a file's its data, not its name; a directory's its own entries, not the directories above it |
+| `disk.dirs-unordered` (opt-in, `faults.StrictPOSIX()`, on a harsh disk) | each unsynced directory change survives on its own, except that per name the survivors are a prefix, and a rename survives on both names or neither; a directory `Sync` makes only that directory's changes durable (a file system without a journal: ext2, ext4 without one) |
+| `disk.torn-bytes` (opt-in, `faults.StrictPOSIX()`) | a file's first lost write may survive up to any byte, an append included (a device that tears a block) |
+
+#### Which profile do I need?
+
+| You want to know that your code | Enable |
+|---|---|
+| survives a power loss on Linux with ext4, XFS or Btrfs | `host.power-loss` and `faults.PowerLossEffects()` |
+| is also portable: fsyncs the directory after creating or renaming a file, and detects a record torn anywhere | add `faults.StrictPOSIX()` |
+| survives ext4 mounted `data=writeback` | add `disk.data-writeback` |
+
+The default profile is what the [crash oracle](reference/fault-spec.md#the-crash-oracle)
+saw real file systems do. `faults.StrictPOSIX()` is what POSIX lets a
+file system do and none of them did: a missing directory fsync, the
+classic portability bug, is found only with it. A failure report names
+the faults that were on, so it says which profile found it.
 
 ### Several disks, stalls, locks
 
@@ -6957,6 +7010,13 @@ name.
   stays stalled for up to about as long again, at most 123s. A dial
   into a partition connects at its SYN's next retransmission after the
   heal, or fails with `ETIMEDOUT` after 132.5s.
+- So a test's **recovery phase** has to cover a retransmission: seconds,
+  not milliseconds. A dial begun while its target was powered off or cut
+  off connects at one of its SYN's retransmissions (1s apart for the
+  first four), and held data arrives at its sender's next one. A
+  workload that is still dialing when the phase ends fails the run as
+  "workload goroutines too slow". The sidecar example
+  (`examples/systems/sidecar`) uses 5s for that reason.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a reset.
   Keep-alive is on, as Go sets it: a connection whose peer lost power, is
@@ -7108,12 +7168,14 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 | Fault | Real event | May | Must never | Checked by | Evidence |
 |---|---|---|---|---|---|
-| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, or a name a completed directory `fsync` covered; leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C) | Verified: [POSIX `fsync`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) (a completed `fsync` is durable only where `_POSIX_SYNCHRONIZED_IO` is defined, and the promise that data is "recorded on the disk" is in its rationale, not its normative text); [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (writes to different files persist out of order on most file systems) |
+| Crash (power loss), harsh mode | Power cut with dirty pages in the cache | Lose any unsynced write, truncate or directory change; keep a later one and lose an earlier one across files | Lose data a completed `fsync` covered, a name a completed directory `fsync` covered, the name of a file whose own `fsync` completed, or a directory above any of those, however recently made (all three unless `disk.fsync-strict` is on); leave a byte no write put at that offset; bring back a name durably removed | `TestCrashWithinBounds` (S), `TestCrashIsLegal` (S), `TestCrashExplores` (C), `TestFsyncKeepsPath` | Verified by the [crash oracle](#the-crash-oracle), runs of 2026-12-05 on Linux 7.0.0-1018-aws and 7.0.0-1020-azure, which agreed (workload `nest`): on ext4 in four modes, XFS, Btrfs, ext4 without a journal and ext2, after an `fsync` of a file or of a directory inside directories made just before and never fsynced, neither the file's name nor a directory above it was lost at any crash point after the `fsync` returned (2 to 112 points per scenario and configuration). Verified: [POSIX `fsync`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) (a completed `fsync` is durable only where `_POSIX_SYNCHRONIZED_IO` is defined, and the promise that data is "recorded on the disk" is in its rationale, not its normative text); [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (writes to different files persist out of order on most file systems) |
 | Crash, ordered mode | The same, on a file system with an ordered journal | Lose a suffix of the operations | Keep a later operation without an earlier one (except a file's own pages with `disk.holes`, below) | `TestCrashIsLegal` (S) | Verified: [ext4 `data=ordered`](https://docs.kernel.org/admin-guide/ext4.html) (data is written out before its metadata is committed) |
-| `disk.torn` | A write partly on the platter when power went | Leave a prefix of the first lost write of a file | Change a byte outside that write's range; tear a synced write | `TestCrashWithinBounds` (S) | Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (no file system they tested makes a multi-block append atomic; a prefix may persist) |
+| `disk.torn` | A write of several pages in place, part of it written back when power went | Leave, of the bytes the first lost write of a file overwrites, a prefix that ends at a page boundary, or all of them when the write also appends | Cut inside a page; leave part of what the write appends; change a byte outside that write's range; tear a synced write | `TestTornAtPages` (S, C), `TestCrashIsLegal` (S), `TestCrashWithinBounds` (S) | Verified by the [crash oracle](#the-crash-oracle), runs of 2026-12-05 on Linux 7.0.0-1018-aws and 7.0.0-1020-azure, which agreed (workload `torn`): a 4 MiB overwrite and a 16-page overwrite of a fragmented file were left new up to a page boundary on ext4 (four modes), XFS and ext4 without a journal, at 10 to 22 crash points per run, and never on Btrfs; nothing was torn inside a page at any of about 1,500 points; a 2 MiB and a 48 MiB append were never left in part on ext4 `data=ordered`, XFS or Btrfs (the size moved in one step). Not shown: a journal commit landing inside a slow writeback of a large append, which these runs didn't provoke |
+| `disk.torn-bytes` (off unless a test enables it; in `faults.StrictPOSIX()`) | A device that tears a block: a write partly on the platter | Leave a prefix of the first lost write of a file cut at any byte, an append included | Change a byte outside that write's range; tear a synced write | `TestTornAtPages`, `TestCrashIsLegal` (S), `TestCrashExplores` (C), `TestCrashWithinBounds` (S) | None from the oracle, which works above the block layer and so can't see a tear inside a block. Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (no file system they tested makes a multi-block append atomic; a prefix may persist) |
+| `disk.fsync-strict` (off unless a test enables it; in `faults.StrictPOSIX()`) | An `fsync` that does only what POSIX promises | Lose the name of a file whose own `fsync` completed (its directory's didn't), and a directory above what an `fsync` covered that was never fsynced in its parent | Lose data a completed `fsync` covered, or a name a completed `fsync` of its directory covered when every directory above is durable | `TestFsyncKeepsPath` (each of the oracle's seven scenarios is lost in some seed with it and `disk.dirs-unordered`), `TestCrashIsLegal` (S), `TestCrashExplores` (C), `TestCrashWithinBounds` (S) | None: no file system in the oracle does this (the row above). It is what [POSIX `fsync`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fsync.html) allows, and what [`fsync(2)`](https://man7.org/linux/man-pages/man2/fsync.2.html) warns of ("does not necessarily ensure that the entry in the directory containing the file has also reached disk") |
 | `disk.holes` | Writeback out of order on a file system that writes data before the size that covers it (ext4 `data=ordered`, XFS) | Leave each page of what was durable with its old or its new content, independently; keep what the writes appended up to a page boundary | Leave an appended page without the ones before it, or a size past the data that reached the disk (zeros the program never wrote); touch a durable page no write has touched since its `fsync`, another file's data, or a directory change | `TestHolesOrderedKeepSynced` (S), `TestCrashHoles` (S, C), `TestCrashWithinBounds` (S), `TestHolesOncePerFile` | Verified by the [crash oracle](#the-crash-oracle), run of 2026-12-04 on Linux 7.0.0-1020-azure: ext4 (`data=ordered`) and XFS both recovered to a later overwrite without an earlier one, and on no default configuration to an appended page that was missing, zero, or ahead of an earlier one. Verified: [Pillai et al., OSDI 2014](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) (Table 1: overwrites are not ordered on ext4 and XFS; "successive appends to the same file are persisted in order") |
 | `disk.data-writeback` (off unless a test enables it) | The same crash on a file system that doesn't order data before the size (ext4 `data=writeback`, ext2) | Leave the file at its durable or its written size, each page its durable content, its written content or, past the durable end, zeros | Leave a byte that is none of those; touch another file or a directory change | `TestCrashDataWriteback` (S, C), `TestHolesOrderedKeepSynced`, `TestCrashWithinBounds` (S) | Partly. The same oracle run saw one shape: on ext4 `data=writeback,nodelalloc`, a size covering appended pages that read as zeros (with delayed allocation, the default, it did not). The fault also allows a mix of zero and written pages inside the appended range, which this run didn't see; [Pillai et al.](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai) report it for the writeback modes (Table 1: appends to one file not persisted in order on ext2, ext3 and ext4 in writeback mode) |
-| `disk.dirs-unordered` | Directory changes journalled per directory, not as one log | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | None |
+| `disk.dirs-unordered` (off unless a test enables it; in `faults.StrictPOSIX()`) | A file system without a journal (ext2, ext4 without one): directory blocks reach the disk one by one | Keep a later directory change and drop an earlier one | Break one name's own order of changes; split a rename; let one directory's `fsync` cover another's entries | the `[dirs-unordered]` tests (S), `TestDirsOwnStream` | Verified by the [crash oracle](#the-crash-oracle), runs of 2026-12-05 on Linux 7.0.0-1018-aws and 7.0.0-1020-azure, which agreed (workload `dirs`, seven changes across three directories): ext4 without a journal kept a later unsynced create and lost four earlier changes in other directories (12 and 16 crash points); ext4 in four journalled modes and XFS never kept a later change without an earlier one (52 to 84 points each); Btrfs and ext2 only kept a name an `fsync` covered ahead of earlier unsynced changes, which every disk here does (the first row). A rename was never split. The same runs saw ext4 without a journal lose, after `e2fsck`, a whole file whose first page had been fsynced (its extent block never reached the disk): a file system without a journal can do more than this fault does, and nothing here models that |
 | `disk.power-loss-in-io` | Power lost inside a system call | Lose power partway through an operation; the host restarts | Return a successful sync to the program as durable when power was lost inside it | `TestIOPowerLossRestarts`, `TestCrashWithinBounds` | None |
 | `disk.errors.fsync` | Writeback error reported once by `fsync` | Fail with `EIO`; the file's then-unsynced writes are never durable though a later `fsync` succeeds | Affect another file, or writes made after the failing call started | `TestFsyncErrorForgets` (S) | Verified: [Rebello et al., USENIX ATC 2020](https://www.usenix.org/conference/atc20/presentation/rebello) (ext4, XFS and Btrfs mark the pages clean after a failed `fsync`, and PostgreSQL's retried `fsync` succeeded without writing the data). Recalled: the name "fsyncgate" |
 | `disk.errors.write`, `.read` | Media error | Fail with `EIO` after a delay | Transfer a byte or move an offset | `TestIOErrorDoesNothing`, `TestLinearizable` with injected errors (S) | None |
@@ -7124,22 +7186,27 @@ Two rules are the `os` package's on every platform, not POSIX's: `os.Rename` ref
 
 ### The crash oracle
 
-`tools/oracle/crash` runs a small workload of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate.
+`tools/oracle/crash` runs workloads of unsynced writes on real file systems mounted over `dm-log-writes`, replays the recorded block writes to every point, mounts what a crash there would leave (after `e2fsck` on a file system without a journal) and classifies the tree. It is run by hand (the `oracle` workflow), as evidence for the rows above, not as a gate. Its results are in `tools/oracle/crash/results`.
 
-The run of 2026-12-04, Linux 7.0.0-1020-azure, 8 to 56 crash points per configuration and way of running the workload:
+The runs of 2026-12-05, Linux 7.0.0-1018-aws and 7.0.0-1020-azure (the same shapes on both), four workloads, 2 to 131 crash points per configuration and way of running:
 
-| Shape after a crash | ext4 `data=ordered` | ext4 `data=writeback` | ext4 `nodelalloc` | ext4 `data=writeback,nodelalloc` | XFS | Btrfs |
-|---|---|---|---|---|---|---|
-| A later overwrite on disk, an earlier one not | yes | yes | yes | yes | yes | no |
-| A size covering appended pages that read as zeros | no | no | no | yes | no | no |
-| A later appended page there, an earlier one not | no | no | no | no | no | no |
-| Part of one three-page write | no | no | no | no | no | no |
-| A later directory change kept, an earlier one lost | no | no | no | no | no | no |
-| Data covered by an `fsync` lost | no | no | no | no | no | no |
+| Shape after a crash | ext4 `data=ordered` | ext4 `data=writeback` | ext4 `nodelalloc` | ext4 `data=writeback,nodelalloc` | XFS | Btrfs | ext4, no journal | ext2 |
+|---|---|---|---|---|---|---|---|---|
+| A later overwrite on disk, an earlier one not | yes | yes | yes | yes | yes | no | yes | no |
+| A size covering appended pages that read as zeros | no | no | no | yes | no | no | yes | yes |
+| A later appended page there, an earlier one not | no | no | no | no | no | no | yes | no |
+| One overwrite of many pages new up to a page boundary | yes | yes | yes | yes | yes | no | yes | no |
+| One write torn inside a page | no | no | no | no | no | no | no | no |
+| One append partly inside the file's size, as data | no | no | no | no | no | no | no | no |
+| A later unsynced directory change kept, an earlier one lost | no | no | no | no | no | no | yes | no |
+| An fsynced file's name kept, an earlier unsynced change lost | no | no | no | no | no | yes | yes | yes |
+| A fresh directory above something fsynced lost | no | no | no | no | no | no | no | no |
+| The name of a file fsynced on its own lost | no | no | no | no | no | no | no | no |
+| Data covered by an `fsync` lost | no | no | no | no | no | no | yes | no |
 
-The overwrite shape needed writeback asked for out of order (`sync_file_range`); the zero pages needed a journal commit before writeback (an `fsync` of another file). A "no" means this workload didn't produce it, not that the file system can't: the three-page write always went down as one block write, and the create, rename and second create were always committed together, so the rows for `disk.torn` and `disk.dirs-unordered` take no evidence from this run.
+The out-of-order overwrites needed writeback asked for out of order (`sync_file_range`); the zero pages needed a journal commit before writeback (an `fsync` of another file). A "no" means these workloads didn't produce it, not that the file system can't. ext2's rows are thin: its driver wrote little back within a run (2 to 12 crash points).
 
-The method's limit: `dm-log-writes` replays prefixes of the block writes in the order the file system submitted them. It shows what the file system orders. It doesn't show what a drive that reorders or drops unflushed writes in its cache would add.
+The method's limit: `dm-log-writes` replays prefixes of the block writes in the order the file system submitted them. It shows what the file system orders. It doesn't show what a drive that reorders or drops unflushed writes in its cache, or tears a block, would add.
 
 ## Network faults
 
@@ -8165,6 +8232,33 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **The default disk faults are what real file systems do; what POSIX
+  also allows is `faults.StrictPOSIX()`.** The crash oracle
+  (`tools/oracle/crash`) ran on ext4 in four modes, XFS, Btrfs, ext4
+  without a journal and ext2, on two kernels, and three defaults
+  changed to what it saw. Each old behaviour is still there as a fault
+  of its own, off unless enabled, and
+  `fault.Enable(faults.StrictPOSIX()...)` turns all three on. **A test
+  that relied on the old defaults to find a missing directory fsync or
+  a record torn mid-line must add it**: those are portability bugs,
+  which a default Linux file system hides.
+  - **An fsync keeps the path to what it covers.** A file's `Sync` now
+    also makes the file's name durable, and any `Sync` the creation of
+    every directory above that wasn't durable yet. No file system in
+    the oracle ever lost either. The old behaviour (an fsync covers
+    only what it names) is the new fault `disk.fsync-strict`.
+  - **`disk.torn` tears as a file system does:** of the bytes a write
+    overwrites, a prefix that ends at a page boundary; never part of
+    what it appends. The old tear at any byte, appends included, is the
+    new fault `disk.torn-bytes` (a device that tears a block).
+  - **`disk.dirs-unordered` is no longer in `faults.PowerLossEffects()`
+    or `dsttest.DefaultFaults()`.** Only ext4 without a journal did what
+    it does; it is documented as a file system without a journal.
+
+  **Seeds' histories changed** for runs with these faults on (5 of the
+  32 seeds of the kit's determinism golden). In the kit's own examples
+  the quickstart and `examples/mistakes/wal` now enable
+  `faults.StrictPOSIX()`, because two of their planted bugs need it.
 - **The simulated network follows a real kernel in seven more places**,
   each found by running the same scenarios on simnet and on Linux (the
   new network oracle, `tools/oracle/net`). What a test may see change:
@@ -11110,7 +11204,7 @@ func DefaultFaults() fault.Mix
         link.cut link.reset link.udp-loss link.udp-dup link.latency-spike
         link.slow link.lossy link.heal-reset link.udp-block
         disk.full disk.errors.* disk.stall disk.slow
-        disk.torn disk.power-loss-in-io disk.holes disk.dirs-unordered
+        disk.torn disk.power-loss-in-io disk.holes
         service.outage
 
     Left out, to enable by name: host.lose (only a system that replaces lost
@@ -13687,7 +13781,13 @@ func DiskDataWriteback() *fault.CallFault
 
 func DiskDirsUnordered() *fault.PropertyFault
     DiskDirsUnordered makes a disk's directory changes survive a crash per name,
-    not as one journal.
+    not as one journal: a file system without a journal. On the crash oracle
+    (tools/oracle/crash, dirs.py; Linux 7.0, 2026-12-05) ext4 without a journal
+    kept a later unsynced create and lost earlier ones in other directories;
+    ext4 in four journalled modes and XFS never did, and Btrfs only kept an
+    fsynced file's name ahead of earlier changes, which every disk here does.
+    Not part of PowerLossEffects: enable it, or StrictPOSIX, for code that must
+    survive ext2 or ext4 without a journal.
 
 func DiskErrorsClose() *fault.CallFault
     DiskErrorsClose fails a Close with EIO; the file is closed anyway,
@@ -13716,6 +13816,17 @@ func DiskErrorsRead() *fault.CallFault
 func DiskErrorsWrite() *fault.CallFault
     DiskErrorsWrite fails a write with EIO, writing nothing.
 
+func DiskFsyncStrict() *fault.PropertyFault
+    DiskFsyncStrict makes a disk's fsync cover only what it names, which is all
+    POSIX promises: a file's fsync its data and not its name, a directory's
+    fsync its own entries and not the creation of the directories above it.
+    Without it an fsync also makes durable the file's name and every directory
+    on the path that isn't durable yet, as every file system the crash oracle
+    ran on did (ext4 in four modes, XFS, Btrfs, ext4 without a journal,
+    ext2: tools/oracle/crash, nest.py; Linux 7.0, 2026-12-05). Not part of
+    PowerLossEffects: enable it, or StrictPOSIX, to find a missing directory
+    fsync.
+
 func DiskFull() *fault.ScheduledFault
     DiskFull fills a disk: it holds no more than it does now until the faults
     stop.
@@ -13742,7 +13853,19 @@ func DiskStall() fault.Fault
 
 func DiskTorn() *fault.CallFault
     DiskTorn makes the first write a crash loses survive in part (a torn write),
-    per crash and file.
+    per crash and file, as a file system tears one: of the part of the write
+    that overwrites bytes the file already had, a prefix cut at a page boundary;
+    never part of what the write appends. On the crash oracle's file systems
+    (tools/oracle/crash, torn.py; Linux 7.0, 2026-12-05) a 4 MiB overwrite was
+    left new up to a page boundary on ext4 and XFS and never inside a page, and
+    an append of 2 MiB or 48 MiB was never left in part on ext4, XFS or Btrfs.
+
+func DiskTornBytes() *fault.CallFault
+    DiskTornBytes tears the first write a crash loses at any byte, an append
+    included: a device that tears a block, which no file system does by itself
+    and the crash oracle can't see (it works above the block layer). Not part of
+    PowerLossEffects: enable it, or StrictPOSIX, for code that must survive such
+    a device. It replaces DiskTorn for the write it tears.
 
 func Gray() []string
     Gray is gray failure: slow or flaky rather than down. In a third of runs
@@ -13834,9 +13957,11 @@ func PointsLatency() *fault.CallFault
     test doesn't enable: so crashes land between a request's steps.
 
 func PowerLossEffects() []string
-    PowerLossEffects is what a power loss does to a disk: torn writes, power
-    lost inside an I/O call, pages and directory changes written back out of
-    order.
+    PowerLossEffects is what a power loss does to a disk under a default Linux
+    file system (ext4, XFS, Btrfs): writes torn at a page boundary, power lost
+    inside an I/O call, a file's pages written back out of order. Each was seen
+    on a real file system by the crash oracle (tools/oracle/crash). What POSIX
+    also allows and those file systems don't do is StrictPOSIX.
 
 func ProcessKill() *fault.ScheduledFault
     ProcessKill kills a process (kill -9, a panic, the OOM killer): the host
@@ -13859,6 +13984,18 @@ func ProcessTerminate() *fault.ScheduledFault
 func ServiceOutage() *fault.ScheduledFault
     ServiceOutage takes a whole service down: every point of it fails until it
     is back.
+
+func StrictPOSIX() []string
+    StrictPOSIX is what POSIX allows a crash to do and no default Linux file
+    system did on the crash oracle: an fsync that covers only what it names
+    (disk.fsync-strict: a file's fsync doesn't keep its name, a directory's
+    doesn't keep the directories above it), directory changes that survive
+    independently (disk.dirs-unordered: a file system without a journal) and
+    a write torn at any byte (disk.torn-bytes: a device that tears a block).
+    Enable it with PowerLossEffects to find portability bugs, a missing
+    directory fsync first among them:
+
+        fault.Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)
 ```
 
 ## package github.com/prince776/go-dst-kit/realworld
@@ -14430,6 +14567,14 @@ real journaling filesystems allow, chosen by the seed:
     journal: a crash keeps a prefix of the unsynced ones, and a Sync of a
     directory makes the journal durable up to that directory's last change.
     A rename is atomic.
+  - A Sync also keeps what is above what it covers: a file's Sync its names
+    (the create, link or rename that gave it one), and any Sync the creation
+    of every directory on the path that isn't durable yet, with each earlier
+    change to those same names (so one name's changes stay in order). Every file
+    system the crash oracle ran on does this, ext2 and ext4 without a journal
+    included (tools/oracle/crash, nest.py). With disk.fsync-strict a Sync covers
+    only what it names, which is all POSIX promises: a file's Sync its data,
+    a directory's its own entries.
   - By default each file's unsynced writes survive independently of other
     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
     own data only. With Ordered, everything is one queue in issue order and any
@@ -14437,14 +14582,20 @@ real journaling filesystems allow, chosen by the seed:
     data=ordered.
   - With disk.dirs-unordered (not in Ordered mode), directory changes are
     not one journal: at a crash each unsynced change survives on its own,
-    but per name the surviving changes are a prefix of that name's changes (once
-    one is dropped, every later change to the name is dropped too), and a rename
-    survives on both its names or on neither. A directory Sync makes durable
-    that directory's earlier changes, with every earlier change to the names
-    they touch, but no other directory's. A file whose name is dropped is gone
-    with its data, even if its data was synced. (XFS's delayed logging and ext4
-    without a journal commit between changes behave this way under load.)
-  - The first lost write of a file may survive in part (torn: disk.torn).
+    but per name the surviving changes are a prefix of that name's changes
+    (once one is dropped, every later change to the name is dropped too),
+    and a rename survives on both its names or on neither. A directory Sync
+    makes durable that directory's earlier changes, with every earlier change to
+    the names they touch, but no other directory's. A file whose name is dropped
+    is gone with its data, even if its data was synced. (A file system without
+    a journal: on the crash oracle ext4 without one kept a later unsynced create
+    and lost earlier ones in other directories; ext4 with a journal and XFS
+    never did.)
+  - The first lost write of a file may survive in part (torn: disk.torn),
+    as a file system tears a write: of the bytes it overwrites, a prefix that
+    ends at a page boundary, or all of them if it also appends; nothing of what
+    it appends. With disk.torn-bytes the prefix ends at any byte, appended ones
+    included: a device that tears a block.
   - With disk.holes, in either mode, a file's unsynced writes may instead reach
     the disk out of order, page by page, as ext4's data=ordered and XFS allow:
     after a crash each page of what was durable holds either its durable content
@@ -14538,17 +14689,34 @@ Verified:
     failed operation did nothing.
   - [crash-is-legal] After a crash, the disk is in a state the rules above
     allow, in either mode.
-  - [crash-within-bounds] Whatever the mode and the crash faults on (torn
-    writes, holes, a data=writeback file system, unordered directory changes,
-    power lost inside I/O), a crash stays inside POSIX's promises as a program
-    can check them from its own operations alone: a name created and its
-    directory fsynced is there; one never created, or removed and its directory
-    fsynced, is not; no file holds a byte that no write put at that offset
-    (zero apart); and a byte the file's last fsync covered, untouched since,
-    is unchanged, the file's size one it has had since that fsync.
+  - [crash-within-bounds] Whatever the mode and the crash faults on (writes
+    torn at pages or at any byte, holes, a data=writeback file system,
+    unordered directory changes, a strict fsync, power lost inside I/O), a crash
+    stays inside what a program can check from its own operations alone, in
+    nested directories too: a name an fsync covered is there (its directory's,
+    with the directories above fsynced in theirs; or, unless fsync is strict,
+    the file's own or its directory's alone); one never created, or removed
+    and its directory fsynced, is not; no file holds a byte that no write put
+    at that offset (zero apart); and a byte the file's last fsync covered,
+    untouched since, is unchanged, the file's size one it has had since that
+    fsync.
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
+  - [fsync-keeps-path] Unless disk.fsync-strict is on, a completed Sync of a
+    file makes its names durable, and a completed Sync of a file or a directory
+    makes durable the creation of every directory above what it covers, in
+    either mode and with disk.dirs-unordered: a file fsynced inside directories
+    made just before and never fsynced survives every crash, by its name,
+    with its data. Each name's durable changes stay a prefix of its changes.
+    With disk.fsync-strict a Sync covers only what it names, and such a file's
+    name, or a directory above it, may be gone.
+  - [torn-at-pages] With disk.torn, the first lost write of a file is left,
+    if in part, as a prefix of the bytes it overwrites that ends at a page
+    boundary, or as all of those bytes when it also appends, and never
+    with part of what it appends; each such state happens for some seed.
+    A write inside one page, and one that only appends, is whole or absent.
+    With disk.torn-bytes the cut may be at any byte, appended ones included.
   - [holes-ordered] With Ordered and disk.holes, a crash may write a file's
     unsynced pages back out of order (a later one there, an earlier one not),
     but what a Sync made durable and no write has touched since stays, in every

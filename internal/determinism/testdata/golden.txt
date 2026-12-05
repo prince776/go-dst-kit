@@ -1,14 +1,14 @@
 # The torture program's history per seed (internal/determinism). Re-record: go test ./internal/determinism -update
 seed 1: trace 7e75f6f6aeab144c steps 3890 time 1.3s digest cfd028e196f8a3bf
-seed 2: trace deb624cb03e3d7b9 steps 3241 time 1.3s digest 813d773d16130b23
+seed 2: trace b57f61451e32dcd5 steps 3204 time 1.3s digest 4669c8ed3cce5fd7
 seed 3: trace 740339ba5c9c6603 steps 3852 time 1.3s digest a4e9738c448bfe43
 seed 4: trace 17dc3edd408df233 steps 7017 time 1.3s digest e25cca9b96a7e7b4
 seed 5: trace 39d08a05589c1117 steps 5508 time 1.3s digest f9d90531f7cbbecf
 seed 6: trace 1b4c653da9754d73 steps 8737 time 1.3s digest 7ac251a4952d0f95
-seed 7: trace 68c06e97f97d8f3a steps 5024 time 1.3s digest 938cc90365c22b3b
+seed 7: trace 840d2875863bef55 steps 4998 time 1.3s digest 3665a752977d2932
 seed 8: trace 404a7a17bb9d11b3 steps 8998 time 1.3s digest 4cf5db79dc27ebee
 seed 9: trace 91a5be76e1a46b09 steps 4215 time 1.3s digest 43c0025e0582bf72
-seed 10: trace 0f089745f1ed8fe6 steps 4742 time 1.3s digest dc780727d08d29b4
+seed 10: trace 7aaa115401c85547 steps 4832 time 1.3s digest ffa85ba6ddd7934a
 seed 11: trace 5c0c3e0659cef49d steps 7407 time 1.3s digest 29576765981e0e29
 seed 12: trace f7ded432b3f4afc0 steps 4283 time 1.3s digest 3965bd80ab27b045
 seed 13: trace 93ff890fdace5074 steps 4783 time 1.3s digest d16d1b025550677c
@@ -17,7 +17,7 @@ seed 15: trace 802b4fbee36aff43 steps 2366 time 1.3s digest 596f374f5d961cde
 seed 16: trace 46acde485310f38f steps 4591 time 1.3s digest f466c012bddb9855
 seed 17: trace fb952b31e5756230 steps 8136 time 1.3s digest baa19058d02a99cc
 seed 18: trace f849327af0716c6d steps 3672 time 1.3s digest eedc20f12efea98b
-seed 19: trace 96eb9953d4166655 steps 3263 time 1.3s digest 8e41a496c06a7607
+seed 19: trace 58ccb4295ba8c7c3 steps 3263 time 1.3s digest b951fc5f892719b2
 seed 20: trace 01d34843a6040b9f steps 6422 time 1.3s digest 633c7c48aab7bebe
 seed 21: trace cc7ed77a7fe7220f steps 2724 time 1.3s digest 2600bc462e77dc78
 seed 22: trace d9e5f79c43abab91 steps 4957 time 1.3s digest bf180b000773a5d6
@@ -30,4 +30,4 @@ seed 28: trace ade919766d0aab93 steps 8706 time 1.3s digest afe79896d7a3195a
 seed 29: trace 94abb2d7dc6bd592 steps 7713 time 1.3s digest 2f6d5950952ede90
 seed 30: trace d165db3bdd69ad9b steps 6355 time 1.3s digest 247353d14ca9341d
 seed 31: trace eb914cb6f80d077e steps 9785 time 1.3s digest 34f1a68008c4b447
-seed 32: trace 761d47c24018d8aa steps 4774 time 1.3s digest 42f614fed54fb3b6
+seed 32: trace c1ae4f6b1d782288 steps 4673 time 1.3s digest a4af856e1416f6be

@@ -46,7 +46,22 @@ Each seed picks a mode:
 
 On top of either:
 
-- **Torn writes:** a file's first lost write may survive in part.
+- **Torn writes:** a file's first lost write may survive in part, the
+  way a file system tears one: of the bytes it overwrites, up to a page
+  boundary, and nothing of what it appends. On the crash oracle a 4 MiB
+  overwrite was left new up to a page boundary on ext4 and XFS, never
+  inside a page, and an append was never left in part. A tear at any
+  byte is `disk.torn-bytes`, a device that tears a block.
+- **An fsync keeps the path:** when a `Sync` makes something durable,
+  the disk also makes durable the directory changes that gave it its
+  place: a file's own name, and the creation of each directory above
+  that isn't durable yet, with every earlier change to those same names
+  (`pathOf`). So a later change can be durable while an earlier one in
+  another directory is still pending, which is what Btrfs does and is
+  the one way the directory journal stops being a prefix. No file
+  system the oracle ran on, ext2 and ext4 without a journal included,
+  ever lost a fresh directory above something fsynced. `disk.fsync-strict`
+  turns it off: POSIX's minimum.
 - **Holes:** in some seeds a crash writes a file's unsynced pages back
   out of order, as ext4's `data=ordered` and XFS do. A page of what was
   durable holds its old or its new content, each on its own, so a later
@@ -70,10 +85,14 @@ another file) with earlier in-place overwrites still unwritten. Only
 newly allocated data is written before the commit that names it. With
 `disk.holes`, which the default mix draws in two thirds of the seeds
 with disk faults, that state is reachable.
-- **Directory ordering:** a crash normally keeps a prefix of the unsynced
-  directory changes. In half the seeds with disk faults, changes survive
-  independently (still a prefix per name) and a directory `Sync` covers
-  only its directory, like XFS's delayed logging under load.
+- **Directory ordering:** a crash keeps a prefix of the unsynced
+  directory changes, as a journal does (ext4 and XFS on the oracle).
+  With `disk.dirs-unordered`, off unless a test enables it, changes
+  survive independently (still a prefix per name) and a directory `Sync`
+  covers only its directory: a file system without a journal. The
+  oracle saw ext4 without one keep a later create and lose earlier
+  ones, and also lose a whole fsynced file to `e2fsck`, which nothing
+  here models.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose

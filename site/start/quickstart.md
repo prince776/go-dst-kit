@@ -32,8 +32,12 @@ checks that every acknowledged note is there.
   memory of what the store promised.
 - **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
   power can fail mid-call (`points.latency`), and the disk keeps only
-  what was synced, maybe tearing the last write or keeping a later
-  page without an earlier one (`faults.PowerLossEffects()`).
+  what was synced, maybe keeping a later page without an earlier one
+  (`faults.PowerLossEffects()`: what a power loss does under ext4, XFS
+  or Btrfs). `faults.StrictPOSIX()` adds what POSIX also allows and
+  those file systems don't do: an fsync that keeps a file's data but
+  not its name, a write torn at any byte. Two of the three bugs below
+  need it.
 - **`Seeds: 100`** runs a hundred histories, each seed deciding when
   power fails, which unsynced writes survive, and every other choice.
 
@@ -47,7 +51,8 @@ $ go test -run TestStore
     seed 1 failed: after a restart: 637 notes acknowledged, only 0 on disk
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+                disk.torn-bytes (rate 85.7%);
+                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -71,14 +76,14 @@ on disk. **Bug one: `Add` never calls `Sync`.**
 
 <!-- recorded: site/snippets/quickstart/sync | go test -run TestStore -->
 ```text
-seed 1 failed: after a restart: 318 notes acknowledged, only 0 on disk
+seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
 ```
 
 Still every note lost. The replay says:
 
-<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=1 -dst.v -->
+<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=2 -dst.v -->
 ```text
-319.139215ms disk db/root lost: notes.log (1 write); directory: create notes.log
+42.539452ms disk db/root lost: directory: create notes.log
 ```
 
 The data was synced, but the file's name lives in its directory, and
@@ -87,20 +92,23 @@ directory too.**
 
 <<< @/snippets/quickstart/syncdir/notes.go#open
 
-A real filesystem commits the directory within seconds, so only a crash
-in that window shows the bug. The simulated disk crashes there whenever
-the seed says so.
+On ext4, XFS and Btrfs the file's own `fsync` happens to keep its name
+too, so there this never shows. POSIX doesn't promise it, and code that
+relies on it breaks on the file system that doesn't. That is what
+`faults.StrictPOSIX()` is for: without it the simulated disk behaves
+like those file systems and this test passes.
 
 ## And again
 
 <!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
 ```text
-seed 11 failed: after a restart: note 63 should be "note 63", the file has "note 6note 63"
+seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
 ```
 
 Now a note is wrong. Power failed mid-write: only the first bytes of
-the line reached the disk (a *torn write*). The next boot appended right
-after the fragment. **Bug three: before appending, cut the file back to its last
+the line reached the disk (a *torn write*; inside a page it takes a
+device that tears a block, which is `faults.StrictPOSIX()` again). The
+next boot appended right after the fragment. **Bug three: before appending, cut the file back to its last
 complete line.**
 
 <<< @/snippets/quickstart/notes/notes.go#truncate
@@ -110,7 +118,7 @@ complete line.**
 <!-- recorded: site/snippets/quickstart/notes -->
 ```text
 $ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 533ms (3756x), 3501459 steps
+    100 seeds from 1: 33m20s simulated in 845ms (2368x), 3501526 steps
 --- PASS: TestStore (0.92s)
 ```
 

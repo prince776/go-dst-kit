@@ -343,6 +343,33 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **The default disk faults are what real file systems do; what POSIX
+  also allows is `faults.StrictPOSIX()`.** The crash oracle
+  (`tools/oracle/crash`) ran on ext4 in four modes, XFS, Btrfs, ext4
+  without a journal and ext2, on two kernels, and three defaults
+  changed to what it saw. Each old behaviour is still there as a fault
+  of its own, off unless enabled, and
+  `fault.Enable(faults.StrictPOSIX()...)` turns all three on. **A test
+  that relied on the old defaults to find a missing directory fsync or
+  a record torn mid-line must add it**: those are portability bugs,
+  which a default Linux file system hides.
+  - **An fsync keeps the path to what it covers.** A file's `Sync` now
+    also makes the file's name durable, and any `Sync` the creation of
+    every directory above that wasn't durable yet. No file system in
+    the oracle ever lost either. The old behaviour (an fsync covers
+    only what it names) is the new fault `disk.fsync-strict`.
+  - **`disk.torn` tears as a file system does:** of the bytes a write
+    overwrites, a prefix that ends at a page boundary; never part of
+    what it appends. The old tear at any byte, appends included, is the
+    new fault `disk.torn-bytes` (a device that tears a block).
+  - **`disk.dirs-unordered` is no longer in `faults.PowerLossEffects()`
+    or `dsttest.DefaultFaults()`.** Only ext4 without a journal did what
+    it does; it is documented as a file system without a journal.
+
+  **Seeds' histories changed** for runs with these faults on (5 of the
+  32 seeds of the kit's determinism golden). In the kit's own examples
+  the quickstart and `examples/mistakes/wal` now enable
+  `faults.StrictPOSIX()`, because two of their planted bugs need it.
 - **The simulated network follows a real kernel in seven more places**,
   each found by running the same scenarios on simnet and on Linux (the
   new network oracle, `tools/oracle/net`). What a test may see change:

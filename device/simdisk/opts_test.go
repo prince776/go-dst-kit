@@ -22,6 +22,8 @@ type testOpts struct {
 	NoSpaceLatency time.Duration
 
 	TornWriteProb, IOCrashProb, HoleProb                       float64
+	TornBytesProb                                              float64 // disk.torn-bytes
+	StrictFsync                                                bool    // disk.fsync-strict
 	WritebackProb                                              float64 // disk.data-writeback
 	UnorderedDirs                                              bool
 	SyncErrProb, WriteErrProb, ReadErrProb                     float64
@@ -36,7 +38,7 @@ func (o testOpts) disk() simdisk.Options {
 // rates are o's per-call faults and their rates.
 func (o testOpts) rates() map[*fault.CallFault]float64 {
 	return map[*fault.CallFault]float64{
-		faults.DiskTorn(): o.TornWriteProb, faults.DiskPowerLossInIO(): o.IOCrashProb, faults.DiskHoles(): o.HoleProb, faults.DiskDataWriteback(): o.WritebackProb,
+		faults.DiskTorn(): o.TornWriteProb, faults.DiskTornBytes(): o.TornBytesProb, faults.DiskPowerLossInIO(): o.IOCrashProb, faults.DiskHoles(): o.HoleProb, faults.DiskDataWriteback(): o.WritebackProb,
 		faults.DiskErrorsFsync(): o.SyncErrProb, faults.DiskErrorsWrite(): o.WriteErrProb, faults.DiskErrorsRead(): o.ReadErrProb,
 		faults.DiskErrorsMeta(): o.MetaErrProb, faults.DiskErrorsNoSpace(): o.MetaNoSpaceProb,
 		faults.DiskErrorsDirFsync(): o.DirSyncErrProb, faults.DiskErrorsClose(): o.CloseErrProb,
@@ -48,12 +50,13 @@ func (o testOpts) rates() map[*fault.CallFault]float64 {
 func mix(opts ...testOpts) fault.Mix {
 	var m fault.Mix
 	rate := map[*fault.CallFault]float64{}
-	dirs := false
+	dirs, strict := false, false
 	for _, o := range opts {
 		for f, p := range o.rates() {
 			rate[f] = max(rate[f], p)
 		}
 		dirs = dirs || o.UnorderedDirs
+		strict = strict || o.StrictFsync
 	}
 	for _, f := range faults.All() {
 		c, ok := f.(*fault.CallFault)
@@ -64,6 +67,9 @@ func mix(opts ...testOpts) fault.Mix {
 	}
 	if dirs {
 		m = m.Enable(faults.DiskDirsUnordered().Name()).Set(faults.DiskDirsUnordered().Name(), fault.Chance(1, 1), fault.OffShare(0))
+	}
+	if strict {
+		m = m.Enable(faults.DiskFsyncStrict().Name()).Set(faults.DiskFsyncStrict().Name(), fault.Chance(1, 1), fault.OffShare(0))
 	}
 	return m
 }

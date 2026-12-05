@@ -40,21 +40,21 @@ record instead, because a real disk can return garbage, not only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (torn
-writes, holes, power loss inside I/O, directory changes out of order).
+It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (writes
+torn at a page boundary, holes, power loss inside I/O: what ext4, XFS
+and Btrfs do; `faults.StrictPOSIX()` adds what POSIX also allows).
 Power loss never hits the test's own host, so the workload's record
 survives.
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 571ms (3501x), 1587208 steps
+    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       48 times
+          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)        9 times
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       32 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
@@ -62,7 +62,7 @@ $ go test -run TestStore -v
 --- PASS: TestStore (1.28s)
 ```
 
-229 power losses, 68 losing an unsynced write, and every acknowledged
+227 power losses, 50 crashes losing an unsynced write, and every acknowledged
 write applied once. Lines like "a crash lost an unsynced write" are the
 runner's markers: they show which situations the sweep reached.
 

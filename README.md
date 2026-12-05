@@ -55,7 +55,7 @@ $ go test -run TestNotes
 --- FAIL: TestNotes (0.23s)
     8 seeds from 1: 19.193s simulated in 223ms (86x), 22518 steps
     seed 1 failed: after a restart: 637 notes acknowledged, 0 on disk
-        faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%); host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+        faults: disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%); host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
         replay: go test -run '^TestNotes$' -v ./ -dst.seed=1 -dst.v
 ```
 

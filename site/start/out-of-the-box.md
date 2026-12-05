@@ -30,7 +30,8 @@ covers quiet runs and stormy ones ([Faults and the swarm](/internals/faults)).
 
 | Fault | What happens | What it catches |
 |---|---|---|
-| `disk.torn`, `disk.holes`, `disk.power-loss-in-io`, `disk.dirs-unordered` (`faults.PowerLossEffects()`) | a power loss tears the last write, writes a file's pages back out of order (a later overwrite without an earlier one), lands inside an I/O call, or keeps a file's data but loses its name | missing fsyncs and directory fsyncs, appending after a torn record |
+| `disk.torn`, `disk.holes`, `disk.power-loss-in-io` (`faults.PowerLossEffects()`) | a power loss as ext4, XFS and Btrfs take it: a multi-page overwrite left new up to a page boundary, a file's pages written back out of order (a later overwrite without an earlier one), power lost inside an I/O call | missing fsyncs, a recycled log showing old records, recovery that assumes an overwrite is all or nothing |
+| `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` (`faults.StrictPOSIX()`, opt-in) | what POSIX also allows: an fsync that keeps a file's data and loses its name, directory changes that survive out of order, a write torn at any byte | missing directory fsyncs, appending after a record torn mid-line: portability bugs that a default Linux file system hides |
 | `disk.errors.*` (`read`, `write`, `fsync`, `dir-fsync`, `meta`, `close`, `no-space`) | an I/O call fails with EIO or ENOSPC | untested error paths; retrying an fsync whose data is gone |
 | `disk.full` | the disk accepts nothing more until faults stop | full-disk handling and recovery |
 | `disk.slow`, `disk.stall` | fsyncs slow down; the disk stops answering for a spell | timeouts and health checks around storage |

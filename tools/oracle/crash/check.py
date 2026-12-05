@@ -31,8 +31,8 @@ def read(name):
     try:
         with open(f"{d}/{name}", "rb") as f:
             return f.read()
-    except FileNotFoundError:
-        return None
+    except OSError:
+        return None  # not there, or unreadable (a damaged file on a file system without a journal)
 
 
 ow, ap, tw = read("ow"), read("ap"), read("tw")

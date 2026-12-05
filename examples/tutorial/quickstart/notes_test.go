@@ -51,7 +51,12 @@ func notesTest(bugs notes.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
+// A power loss, with what it does to a disk under a default Linux file
+// system (PowerLossEffects) and what POSIX also allows (StrictPOSIX: a
+// file's fsync that doesn't keep its name, a write torn at any byte),
+// which the missing directory fsync and the missing truncate need.
+var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").
+	Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
 
 // Verifies: [acked-survive]
 // Fails if: the correct store loses an acknowledged note.
