@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"os/signal"
+
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // NotifyContext is signal.NotifyContext for a World: a copy of parent
@@ -19,9 +21,13 @@ import (
 // on SIGTERM without signal.Notify ([notify-context]).
 func NotifyContext(w *World, parent context.Context, sigs ...os.Signal) (ctx context.Context, stop context.CancelFunc) {
 	if w.s == nil {
-		return signal.NotifyContext(parent, sigs...)
+		ctx, stop := signal.NotifyContext(parent, sigs...)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "NotifyContext")
+		}
+		return ctx, stop
 	}
-	c := newSimCtx(w, parent)
+	c := newSimCtx(w, parent, "NotifyContext")
 	unregister := w.m.Notify(sigs, func(os.Signal) { c.cancel(context.Canceled, nil) })
 	return c, func() {
 		unregister()

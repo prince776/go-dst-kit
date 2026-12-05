@@ -372,6 +372,7 @@ type Scheduler struct {
 	halted    chan struct{}
 	queues    map[any][]*Task
 	nilWorlds map[string]int // NoteNilWorld's sites, and how often each fell back
+	nilCtx    map[string]bool // the sites of nilWorlds that were dst.FromContext's
 	ids       int
 	stopped   bool
 	pids      pidState // Pid's draws

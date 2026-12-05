@@ -33,9 +33,13 @@ import (
 //     read of the context after the run don't (tested in dsttest).
 func WithCancel(w *World, parent context.Context) (context.Context, context.CancelFunc) {
 	if w.s == nil {
-		return context.WithCancel(parent)
+		ctx, cancel := context.WithCancel(parent)
+		if sched.Active() { // no Value walk in production
+			ctx = realClaim(w, parent, ctx, "WithCancel")
+		}
+		return ctx, cancel
 	}
-	c := newSimCtx(w, parent)
+	c := newSimCtx(w, parent, "WithCancel")
 	return c, func() { c.cancel(context.Canceled, nil) }
 }
 
@@ -43,9 +47,13 @@ func WithCancel(w *World, parent context.Context) (context.Context, context.Canc
 // its cause, which context.Cause returns (Canceled for a nil cause).
 func WithCancelCause(w *World, parent context.Context) (context.Context, context.CancelCauseFunc) {
 	if w.s == nil {
-		return context.WithCancelCause(parent)
+		ctx, cancel := context.WithCancelCause(parent)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "WithCancelCause")
+		}
+		return ctx, cancel
 	}
-	c := newSimCtx(w, parent)
+	c := newSimCtx(w, parent, "WithCancelCause")
 	return c, func(cause error) { c.cancel(context.Canceled, cause) }
 }
 
@@ -53,41 +61,57 @@ func WithCancelCause(w *World, parent context.Context) (context.Context, context
 // World's clock.
 func WithTimeout(w *World, parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	if w.s == nil {
-		return context.WithTimeout(parent, d)
+		ctx, cancel := context.WithTimeout(parent, d)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "WithTimeout")
+		}
+		return ctx, cancel
 	}
-	return withDeadline(w, parent, w.Now().Add(d), nil)
+	return withDeadline(w, parent, w.Now().Add(d), nil, "WithTimeout")
 }
 
 // WithTimeoutCause is context.WithTimeoutCause for a World: when the
 // timeout expires, context.Cause returns cause.
 func WithTimeoutCause(w *World, parent context.Context, d time.Duration, cause error) (context.Context, context.CancelFunc) {
 	if w.s == nil {
-		return context.WithTimeoutCause(parent, d, cause)
+		ctx, cancel := context.WithTimeoutCause(parent, d, cause)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "WithTimeoutCause")
+		}
+		return ctx, cancel
 	}
-	return withDeadline(w, parent, w.Now().Add(d), cause)
+	return withDeadline(w, parent, w.Now().Add(d), cause, "WithTimeoutCause")
 }
 
 // WithDeadline is context.WithDeadline for a World.
 func WithDeadline(w *World, parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
 	if w.s == nil {
-		return context.WithDeadline(parent, deadline)
+		ctx, cancel := context.WithDeadline(parent, deadline)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "WithDeadline")
+		}
+		return ctx, cancel
 	}
-	return withDeadline(w, parent, deadline, nil)
+	return withDeadline(w, parent, deadline, nil, "WithDeadline")
 }
 
 // WithDeadlineCause is context.WithDeadlineCause for a World: when the
 // deadline passes, context.Cause returns cause.
 func WithDeadlineCause(w *World, parent context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
 	if w.s == nil {
-		return context.WithDeadlineCause(parent, deadline, cause)
+		ctx, cancel := context.WithDeadlineCause(parent, deadline, cause)
+		if sched.Active() {
+			ctx = realClaim(w, parent, ctx, "WithDeadlineCause")
+		}
+		return ctx, cancel
 	}
-	return withDeadline(w, parent, deadline, cause)
+	return withDeadline(w, parent, deadline, cause, "WithDeadlineCause")
 }
 
 // withDeadline is a simulated WithDeadlineCause (a nil cause: the
 // deadline's own error).
-func withDeadline(w *World, parent context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
-	c := newSimCtx(w, parent)
+func withDeadline(w *World, parent context.Context, deadline time.Time, cause error, api string) (context.Context, context.CancelFunc) {
+	c := newSimCtx(w, parent, api)
 	cancel := func() { c.cancel(context.Canceled, nil) }
 	if pd, ok := parent.Deadline(); ok && w.local(pd) <= w.local(deadline) {
 		return c, cancel // the parent's earlier deadline cancels us
@@ -153,10 +177,11 @@ type simCtx struct {
 	unlink      func() bool
 }
 
-func newSimCtx(w *World, parent context.Context) *simCtx {
+func newSimCtx(w *World, parent context.Context, api string) *simCtx {
 	if parent == nil {
 		panic("cannot create context from nil parent")
 	}
+	claimCheck(w, parent, api) // the new context carries w ([ctx-helper-world-wins])
 	c := &simCtx{parent: parent, w: w, sig: sched.NewChan[struct{}](w.s, 0)}
 	c.inner, c.innerCancel = context.WithCancelCause(context.Background())
 	c.link()
@@ -212,8 +237,11 @@ func (c *simCtx) Err() error {
 }
 
 func (c *simCtx) Value(key any) any {
-	if key == (simCtxKey{}) {
+	switch key {
+	case simCtxKey{}:
 		return c
+	case worldKey{}:
+		return c.w // its World, whatever its parent carries ([ctx-carries-world])
 	}
 	if v := c.inner.Value(key); v != nil {
 		return v // the context package's own lookup of its cancel context

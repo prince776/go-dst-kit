@@ -249,7 +249,7 @@ func Or(w *World) *World {
 	}
 	if t := sched.CurrentTask(); t != nil {
 		if sw, ok := t.Machine.World.(*World); ok {
-			t.Sched().NoteNilWorld()
+			t.Sched().NoteNilWorld(false)
 			return sw
 		}
 	}

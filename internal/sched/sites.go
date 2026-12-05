@@ -174,31 +174,42 @@ func pairKey(a, b uint64) uint64 {
 }
 
 // NoteNilWorld records that a nil World fell back to the calling task's
-// (dst.Or), at the first frame outside go-dst-kit: "file.go:LINE
+// (dst.Or; dst.FromContext with fromCtx, when the context carried no
+// World), at the first frame outside go-dst-kit: "file.go:LINE
 // (pkg.Func)". It is a record only: no step, no draw, nothing in the
 // fingerprint.
-func (s *Scheduler) NoteNilWorld() {
+func (s *Scheduler) NoteNilWorld(fromCtx bool) {
 	site := nilWorldSite()
 	if s.nilWorlds == nil {
 		s.nilWorlds = map[string]int{}
 	}
 	if s.nilWorlds[site] == 0 {
-		s.Logf("a nil World fell back to its process's World at %s", site)
+		if fromCtx {
+			if s.nilCtx == nil {
+				s.nilCtx = map[string]bool{}
+			}
+			s.nilCtx[site] = true
+			s.Logf("a context with no World (dst.FromContext) fell back to its process's World at %s", site)
+		} else {
+			s.Logf("a nil World fell back to its process's World at %s", site)
+		}
 	}
 	s.nilWorlds[site]++
 }
 
-// NilWorldSite is a site where a nil World fell back, and how often.
+// NilWorldSite is a site where a nil World fell back, and how often;
+// Context: the site is a dst.FromContext whose context carried no World.
 type NilWorldSite struct {
-	Site  string
-	Times int
+	Site    string
+	Times   int
+	Context bool
 }
 
 // NilWorlds lists NoteNilWorld's sites, sorted.
 func (s *Scheduler) NilWorlds() []NilWorldSite {
 	var out []NilWorldSite
 	for _, k := range slices.Sorted(maps.Keys(s.nilWorlds)) {
-		out = append(out, NilWorldSite{k, s.nilWorlds[k]})
+		out = append(out, NilWorldSite{k, s.nilWorlds[k], s.nilCtx[k]})
 	}
 	return out
 }
