@@ -32,7 +32,12 @@ func newOSFS(dir string) *osFS {
 
 // errEscapes is what a rooted FS returns for an absolute name or one
 // that leaves the root, as a simulated disk does.
-var errEscapes = errors.New("path escapes from parent")
+var errEscapes = errors.New(escapesText)
+
+// escapesText names the remedy: the name most often comes from
+// filepath.Abs or os.Getwd, which give the test process's directory.
+// The simulated disk says the same.
+const escapesText = "path escapes from parent (names here are relative to the filesystem's root: make paths with dst.Abs and dst.Getwd, not filepath.Abs and os.Getwd)"
 
 // path is the operating system's name for name: name itself when
 // unrooted; under the root, after the simulated disk's check, when

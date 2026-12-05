@@ -94,12 +94,17 @@ result — when everything below is the same:
 - the Go release (the scheduler is the kit's, but its random streams are
   `math/rand/v2`'s PCG, whose derived methods Go may change, and map
   iteration and the standard library's behaviour are Go's);
-- GOARCH (the compiler fuses floating-point multiply-adds on arm64 and
-  not on amd64, so code that computes in floats can take another branch:
-  a seed found on a Mac may play differently on Linux CI).
+- GOARCH, for code whose decisions depend on floating-point values.
+  The kit's scheduling and draws are checked to give the same histories
+  on linux/amd64 and darwin/arm64 (the determinism golden). But on arm64
+  the compiler may fuse your code's `x*y + z` into one rounding where
+  amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
+  kit's draws use) can differ in their last bit. A seed that meets such
+  a difference plays differently on a Mac and on Linux CI
+  ([details](/internals/determinism#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
-promised. A seed that found a bug is a starting point there, not a
+promised (across architectures it usually holds). A seed that found a bug is a starting point there, not a
 regression test: run the sweep again.
 
 The corpus (`testdata/dst`) records the Go release and kit version each

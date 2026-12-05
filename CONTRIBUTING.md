@@ -2,9 +2,13 @@
 
 ## The test loop
 
-Three tiers, each a step up from the last:
+Three tiers, each a step up from the last. The repository's tools are a
+Go module of their own, `tools/`; install the ones you run by hand once,
+and again when they change:
 
-1. **After every edit**, run `tools/test-fast.py`. It tests the packages
+    (cd tools && go install ./cmd/...)    # testfast, checklaws, ... into $(go env GOPATH)/bin
+
+1. **After every edit**, run `testfast`. It tests the packages
    your change touches, without `-race` and with `-short` (the reduced
    forms, below): those with a changed file (since the merge base with
    `origin/main`, uncommitted changes included) and every package of the
@@ -12,7 +16,7 @@ Three tiers, each a step up from the last:
    `dsttest/` or `internal/sched/` takes 41 to 49 seconds on a loaded
    8-core Mac (73 to 80 with `--full`). Pass `-- -run X` for one test,
    and `--list` to see the packages.
-2. **Before pushing**, run `tools/test-fast.py --race`: the same packages
+2. **Before pushing**, run `testfast --race`: the same packages
    under the race detector.
 3. **The hand-in check is the branch's CI run.** Push the branch; CI runs
    on every push (about 5 minutes once its caches are warm). The CI run is
@@ -34,10 +38,10 @@ lane. The docs job runs `--check` and fails on a job without one.
 - **Push and pull request:**
   - The core module runs without `-race` on Go 1.25.x (every test, full).
   - It runs with `-race -short` on the latest Go.
-  - It runs on macOS arm64, without `-race`, on the latest Go.
   - The other modules run with `-race` (integration/dstgrpc, integration/x, dstlint).
   - The examples run without it, except `escapes` and `workerpool`.
 - **Nightly**, and by hand from the Actions tab (Run workflow):
+  - The core module runs on macOS arm64, without `-race`, on the latest Go. It is not on push because GitHub's macOS runners are often unavailable; on a Mac, `tools/ci-gate.sh macos` runs the same lane.
   - every core test in full under `-race`;
   - every example under `-race`;
   - the long example sweeps from random seeds.
@@ -59,5 +63,5 @@ record the hand-break in the commit.
 ## Laws and tests
 
 Each law in a package's documentation has a test marked `// Verifies:
-[law]` with a `// Fails if:` line. `python3 tools/check-laws.py` checks
+[law]` with a `// Fails if:` line. `checklaws` (from `tools/`) checks
 this bookkeeping, and CI runs it.

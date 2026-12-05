@@ -23,7 +23,8 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 ## Guides: adopting
 
-- [Migrating your code](guides/migrating.md): You need this to test an existing Go service or library in simulation.
+- [Migrating your code](guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
+- [Upgrading from v0.2.x](guides/upgrading.md): v0.3.0 renames and moves much of v0.2.x's API.
 - [Escapes](guides/escapes.md): You need this when a seed doesn't replay, a run warns of a real-time wait, or you're auditing a migration.
 - [Services you don't run](guides/services.md): A service you don't run (a bank's API, a cloud table, a managed queue) is a fake in a test, called through `dst.Call`.
 - [Your own filesystem or network](guides/devices.md): You need this to run on, or simulate, a different filesystem or network.
@@ -33,11 +34,12 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Designing the workload](guides/workload.md): A simulation finds bugs only in what the workload makes the system do.
 - [Checks that mean something](guides/checks.md): A simulation finds bugs only through its checks.
 - [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake**.
+- [Rare paths: Buggify](guides/buggify.md): Faults break things around your code: a crash, a cut link, a failed call.
 - [Proving your checks work](guides/proving-checks.md): A pass can mean a correct system or checks that can't see the bug.
 
 ## Guides: finding bugs
 
-- [When a seed fails](guides/debugging.md): A failing seed fails the same way every run, on any machine with the same CPU architecture.
+- [When a seed fails](guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
 - [Finding rare bugs](guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
 - [Running in CI](guides/ci.md): A simulation test is an ordinary Go test.
 

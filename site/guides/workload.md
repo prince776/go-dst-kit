@@ -114,8 +114,8 @@ out.
 
 `h.Feature(name)` is on in half the seeds. Use it to drop an action, a
 pace or a client type; the rest then run more often. Some bugs show only
-without a behaviour that crowds them out: on go-diskqueue, lagging
-consumers hide one bug and expose another.
+without a behaviour that crowds them out: in a queue, consumers that
+lag can hide one bug and expose another.
 
 `Options.Features` pins features: `{"*": true}` pins them all on,
 `{"*": false, "x": true}` all off but x. A failing seed's report lists
@@ -130,9 +130,8 @@ feature: a bug needing two gets a quarter of the seeds.
 Each of these passed a real sweep with bugs in:
 
 - **Crashes with nothing slow.** Instant fakes let crashes land only
-  between requests. Pair `host.power-loss` with `points.latency`: one
-  service passed 1,000 crash-only seeds and failed most once calls were
-  slow.
+  between requests. Pair `host.power-loss` with `points.latency`, so
+  crashes also land while a request is in flight.
 - **A workload that skips writers.** A fix to two of three writers
   passes.
 - **Coverage nobody checked.** `h.Sometimes` what must happen (a payment

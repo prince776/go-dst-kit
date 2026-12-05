@@ -226,8 +226,9 @@ func TestMigrateFSMore(t *testing.T) {
 		}
 	}
 	for _, l := range strings.Split(warnings, "\n") {
-		// os.Symlink sets the program up (symbolic links are still to come).
-		if (strings.Contains(l, "no World equivalent") || strings.Contains(l, "isn't part of dst.File")) && !strings.Contains(l, "os.Symlink") {
+		// os.Symlink sets the program up (symbolic links are still to
+		// come); os.TempDir checks where MkdirTemp put its directory.
+		if (strings.Contains(l, "no World equivalent") || strings.Contains(l, "isn't part of dst.File")) && !strings.Contains(l, "os.Symlink") && !strings.Contains(l, "os.TempDir") {
 			t.Errorf("reported: %s", l)
 		}
 	}
@@ -731,6 +732,68 @@ func TestMigrateWorldFieldNilCheck(t *testing.T) {
 	}
 	if n := strings.Count(warnings, "only when opts isn't nil"); n != 2 {
 		t.Errorf("%d guarded reads reported, want 2:\n%s", n, warnings)
+	}
+}
+
+// Verifies: [inexact-is-kept]
+// os.Getwd and filepath.Abs become dst.Getwd and dst.Abs on the World's
+// FS, and the program prints the same before and after on the real
+// World; filepath.EvalSymlinks, os.TempDir, os.UserHomeDir and
+// os.Executable, which have no exact World form, are kept and reported
+// with their remedy.
+// Fails if: Getwd or Abs is left (invisible to both tools, it fails in
+// every simulated seed with "path escapes from parent"), rewritten
+// inexactly (the output differs), or one of the four is rewritten or goes
+// unreported.
+func TestMigrateCwd(t *testing.T) {
+	want, got, migrated, warnings := beforeAndAfter(t, "cwd")
+	if !strings.Contains(want, "abs under wd: true") {
+		t.Fatalf("the original program printed %q", want)
+	}
+	for _, re := range []string{`wd, err := dst\.Getwd\(__w\.FS\(\)\)`, `abs, err := dst\.Abs\(__w\.FS\(\), dir\)`,
+		`filepath\.EvalSymlinks\(dir\)`, `os\.TempDir\(\)`, `os\.UserHomeDir\(\)`, `os\.Executable\(\)`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+	for _, w := range []string{"filepath.EvalSymlinks has no World equivalent; kept", "os.TempDir has no World equivalent; kept, it still uses the real process's: dst.MkdirTemp",
+		"os.UserHomeDir has no World equivalent", "os.Executable has no World equivalent"} {
+		if !strings.Contains(warnings, w) {
+			t.Errorf("not reported: %q in\n%s", w, warnings)
+		}
+	}
+	if got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+}
+
+// Verifies: [flags-checked-first]
+// A -test-world that isn't a Go expression is an error before anything
+// is rewritten, not a panic halfway through the package.
+// Fails if: dstmigrate panics or rewrites the file (it panicked in the
+// test file before the check).
+func TestMigrateBadTestWorld(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/bad\n\ngo 1.25.0\n"), 0o644)
+	src := "package p\n\nimport \"time\"\n\nfunc F() { time.Sleep(0) }\n"
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644)
+	// A test file, where the -test-world expression is written.
+	os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestF(t *testing.T) { time.Sleep(0) }\n"), 0o644)
+	_, here, _, _ := runtime.Caller(0)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-tests", "-test-world", "realworld.New(realworld.Options{)", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err == nil || strings.Contains(string(out), "panic") || !strings.Contains(string(out), "isn't a Go expression") {
+		t.Errorf("want a plain error naming the expression, got %v:\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "p.go")); string(got) != src {
+		t.Errorf("the file was rewritten:\n%s", got)
 	}
 }
 

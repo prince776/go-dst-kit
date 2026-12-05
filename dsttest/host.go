@@ -334,7 +334,28 @@ func (m *Host) Dead() bool { return m.h.sim.S.Reads() && m.m.Dead() } // [foreig
 
 // PowerOff cuts the host's power now: every process dies, and its disks
 // lose what they hadn't made durable. PowerOn boots it again.
+//
+// While the host is down its World (m.World()) still gives its FS: a
+// Final check powers a host off and reads what its disk kept through
+// m.World().FS(), or writes there (a corrupted file) before PowerOn. Its
+// clock and randomness may be read too. Anything that would run or wait
+// on the dead host fails the run as misuse naming it: a goroutine (Go,
+// GoNamed), Sleep, a timer or ticker, and the network (Net). Give a
+// library that needs a whole World the host's World after PowerOn, from
+// its boot.
+//
+// Verified:
+//   - [down-world-fs] On a powered-off (or killed) host's World, FS
+//     reads see what the crash kept, FS writes land on the disk the next
+//     boot reads, and Now and Rand answer; the run passes.
+//   - [down-world-misuse] On it, Go, GoNamed, Sleep, NewTimer, After,
+//     AfterFunc, NewTicker, Tick and Net each fail the run with a
+//     *MisuseError naming the host, where before a goroutine silently
+//     never ran, a timer deadlocked the run, and Listen succeeded.
 func (m *Host) PowerOff() {
+	if !m.m.Dead() && !m.h.injecting && !slices.Contains(m.h.downed, m.Name()) {
+		m.h.downed = append(m.h.downed, m.Name())
+	}
 	if !m.m.Dead() {
 		m.h.Sometimes("host powered off")
 		m.m.Crash()
@@ -422,9 +443,18 @@ func (m *Host) Paused() bool {
 // PowerOn boots a powered-off host (not a lost one).
 func (m *Host) PowerOn() {
 	if m.m.Dead() && !m.lost {
-		m.frozen, m.held = false, nil // a power loss ended the freeze
-		boot := m.m.Down()            // powered off: this is a boot, not a process restart
+		boot := m.m.Down() // powered off: this is a boot, not a process restart
+		if boot {
+			m.frozen, m.held = false, nil // a power loss ended the freeze
+		}
 		m.m.Restart()
+		if !boot && m.frozen {
+			// The main process, killed, starts again on a host still
+			// frozen: held by the freeze like any other
+			// ([host-pause-holds]).
+			m.h.sim.S.Pause(m.procs[0].p.M)
+			m.held = append(m.held, m.procs[0])
+		}
 		// fault.AtBoot means a host boot, a power-on: not a killed process
 		// started again on a host that stayed up ([at-boot-is-power-on]).
 		if boot && m.h.inject != nil {

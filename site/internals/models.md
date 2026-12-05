@@ -48,7 +48,7 @@ caught within 50 schedules.
 file-system checks and 8 network checks, each run against the simulated
 device and against the real `os` and `net` (`internal/worldtest`'s
 `TestFSContract` and `TestNetContract`), so the expected behaviour is
-the OS's own, not ours ([behaves-like-os], [behaves-like-net]). Among
+the OS's own, not the kit's ([behaves-like-os], [behaves-like-net]). Among
 them: `fs/concurrent-writes` and `net/concurrent-writes` (goroutines
 writing at once), `net/half-close` (`CloseWrite`, `CloseRead`), and
 `fs/rename`'s directory cases (onto an empty directory, onto itself, a
@@ -203,24 +203,31 @@ determinism golden didn't move:
   `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
   `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
   `Readdirnames`); most have one fixed case in the contract suite.
-  `TestModelCoversTheSurface` lists each with its reason.
+  `TestModelCoversTheSurface` lists each with its reason. `Getwd` and
+  `Abs` touch no file; their own test pins them.
 - **Network**: the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers; `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported
   ([Limits](/limits)). 6 methods the simulation has are compared with
   nothing but its own tests (`SetDeadline`, `SetWriteDeadline`,
-  `LocalAddr`, `RemoteAddr`), and keep-alive is held to the kernel's
-  source, not to a running kernel. `TestNetSurfaceAccountedFor` lists
+  `LocalAddr`, `RemoteAddr`). `TestNetSurfaceAccountedFor` lists
   each.
 
 Work under way closes these gaps. The
 [fault specification](/reference/fault-spec#what-the-simulation-lacks)
 lists them in full.
 
-**Layer 4, a proposal.** Nothing yet compares a crash of the simulated
-disk with a crash of a real file system, or the simulated network's
-faults with a real network's. Real-crash and real-network oracles are
-proposed, not built.
+**Layer 4: the oracles.** Two jobs run by hand (the `oracle` workflow)
+compare the simulation with real systems, and their results are cited
+row by row in the [fault specification](/reference/fault-spec). The
+crash oracle (`tools/oracle/crash`) replays a real file system's block
+writes to every crash point. The network oracle (`tools/oracle/net`)
+runs one program, written against `*dst.World`, on the simulated
+network and between two network namespaces on a real kernel, with
+partitions, silence, kills and reboots made by the firewall and
+signals, and compares what the client saw and when. Each difference it
+found was either fixed in the simulation or is listed in
+[Limits](/limits).
 
 ## What the checks don't promise
 
@@ -228,4 +235,4 @@ They hold the models to `os` and `net` on Linux and macOS as Go shows
 them, and to the fault rules in [the fault model](/reference/fault-model).
 They don't model a particular file system's or kernel's timing, ext4's
 or your SSD's quirks, or real TCP's congestion control: test those on
-real infrastructure ([Why simulate?](/start/why#when-not-to-use-it)).
+real infrastructure ([Why simulate?](/start/why#where-dst-is-less-valuable)).

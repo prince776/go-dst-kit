@@ -68,11 +68,23 @@ paths, so each replays on its own.
 A path replays exactly given **the same code**, yours and the library's.
 Change either and it explores a different history.
 
-Today it also needs **the same CPU architecture**. On arm64 the Go
-compiler may fuse a floating-point `x*y + z` into one instruction that
-rounds once, where amd64 rounds twice; the spec allows both. A few random
-draws use such arithmetic, so a seed can run slightly differently on a
-Mac and on Linux CI.
+**Across CPU architectures** (amd64 and arm64) a path usually replays,
+but it isn't promised:
+
+- **The kit's side is checked.** The determinism golden, 32 seeds of a
+  program that uses every facility of the World under every built-in
+  fault, must give the same histories on linux/amd64 and darwin/arm64,
+  and CI runs it on both. Where a draw multiplies and adds floats, the
+  kit writes the product as `float64(a*b)`, which the spec says rounds,
+  so arm64 can't fuse it into a multiply-add.
+- **Two things can still differ.** Some of the kit's draws use
+  `math.Pow`, `Exp` or `Log`, whose last bit can differ between
+  architectures; that rarely changes a run, but it can. And your own
+  code's floating-point arithmetic: on arm64 the compiler may fuse
+  `x*y + z` into one instruction that rounds once, where amd64 rounds
+  twice (the spec allows both). A decision taken on such a value (a
+  jittered backoff, a load threshold) can then go the other way. Write
+  `float64(x*y) + z` where it matters.
 
 So a seed is entropy, not a test case.
 
@@ -88,10 +100,15 @@ seed's path once with a recorder and writes a directory
 | `events.jsonl` | every logged line and fault event, with its step, host and process; the failure last |
 | `timeline.json`, `index.html` | the run's timeline, and a page of it |
 | `stacks.txt` | the run's goroutines when it failed (at most 500) |
+| `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
 
 A passing sweep records nothing; a failing one pays one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint,
-or no bundle is written and the test says why ([bundle-replays]). The
+or no bundle is written and the test says why ([bundle-replays]). A
+**nondeterministic** seed is rerun four more times recording every
+step, each writing a bundle; two runs that played differently are kept
+as `A` and `B` beside the seed's bundle directory, for `dst diff`
+([nondeterministic-bundles]). The
 format is experimental: a reader accepts any `dst-bundle/2.x` and
 refuses another major ([bundle-format]).
 

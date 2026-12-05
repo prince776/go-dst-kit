@@ -79,12 +79,45 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   on by default with Go's settings (15s idle, a probe every 15s, 9
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
-  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
-  without an answer; a probe that reaches a rebooted host draws a reset. Not
-  modelled: the retransmission timeout. A connection with data sent and
-  never acknowledged (written to a host that had already lost power)
-  waits for its deadline or the host's return, where Linux gives up
-  after about 15 minutes.
+  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 153.6s
+  without an answer; a probe that reaches a rebooted host draws a reset.
+- **The retransmission timeout is Linux's default, at one schedule.** A
+  connection with data that is never acknowledged fails with
+  `ETIMEDOUT` 949.7s after the data was sent, as Linux with
+  `tcp_retries2` = 15, a 1000Hz kernel and a round trip far below 200ms
+  (948.6s measured on a real kernel, see the
+  [fault spec](/reference/fault-spec)). Not modelled: a round trip long
+  enough to raise the retransmission timeout above its 200ms floor (a
+  real one gives up later), another `HZ` (250Hz gives about 935.6s), a
+  changed `tcp_retries2`, and `TCP_USER_TIMEOUT`. A powered-off peer on
+  the same Ethernet segment is silent here; on Linux the sender's ARP
+  then fails and the read ends with `EHOSTUNREACH` instead, at about the
+  same time (956.7s measured). The simulation's silence is a routed or
+  cloud network's, where nothing answers for a vanished host.
+- **Where the simulated TCP still differs from a kernel's.** The network
+  oracle (`tools/oracle/net`) runs the same scenarios on the simulation
+  and on Linux; these differences are known and left:
+  - A peer that receives a sender's retransmissions hears from it each
+    time, so on Linux its own keep-alive doesn't run until the sender
+    gives up. Here an end cut off from its peer's answers times out by
+    keep-alive on its own schedule, whatever the peer retransmits. (Not
+    measured.)
+  - A reset sent into a partition is lost on a real network: the other
+    end learns of it at its next packet. Here the reset is held and
+    arrives when the partition heals. (Not measured.)
+  - A host frozen whole can't be made on a real kernel by the oracle.
+    That what was sent to it arrives at the sender's next
+    retransmission after it thaws is by analogy with a partition.
+  - Timers are a 1000Hz kernel's with a round trip far below 200ms. A
+    kernel's timer fires up to one step of its timer wheel later than
+    the simulation's (about 4s on a 64s timer), so a real dial to a
+    silent host fails after 132.9s to 135.3s where the simulation says
+    132.5s, and a dial into a partition healed at 20s connects at 35.9s
+    to 36.1s where the simulation says 34.8s.
+  - Only Linux's defaults: `tcp_retries2`, `tcp_syn_retries`,
+    `tcp_syn_linear_timeouts` (kernels before v6.5 retransmit a SYN
+    after 1s, 2s, 4s and give up after 127s) and `TCP_USER_TIMEOUT`
+    can't be set.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`

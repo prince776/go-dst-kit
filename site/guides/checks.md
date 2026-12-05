@@ -1,25 +1,83 @@
 # Checks that mean something
 
 A simulation finds bugs only through its checks. A weak check misses
-bugs; a strong one invents them. In one round of the raft adoption, two
-of three new failures were checks promising more than raft does.
+bugs; one that promises more than the system does reports bugs that
+aren't there.
 
-## The four kinds
+## The kinds of check
+
+Four kinds, written with five calls (`Sometimes` and `Expect` work as a
+pair):
 
 <<< @/snippets/reference/reference_test.go#checks
 
-**`Always`** sees every instant. It may read server fields without
-locks but must not use the World (no sleeps, channels or `dst.Mutex`).
-Keep it cheap.
+| Call | Runs | Use it for |
+|---|---|---|
+| `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
+| `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
+| `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
+| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+
+**`Always`** runs between steps, while no goroutine of the system runs,
+so it can read the system's fields without its locks. It must not use
+the World: a World operation from it that would wait, yield or start a
+goroutine (a sleep, a channel operation, a held `dst.Mutex`) fails the
+run as misuse, with the stack. Reading the clock and taking a free
+`dst.Mutex` are fine. It runs on every step, so keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.PowerOff()`, then `m.World().FS()`).
+its disk (`m.PowerOff()`, then `m.World().FS()`). A powered-off host's
+World gives only its disk, clock and randomness: starting a goroutine,
+a sleep or timer, or the network on it fails the run as misuse.
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](/guides/proving-checks) match failures by name.
+**`FailCheck(name, err)`** is the named form, callable from any goroutine
+of the run, a host's own code included: a boot that finds its recovered
+state wrong fails the run as the check `name`, and a plant names it like
+an `Always` or `Final`.
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.
+
+## Black-box and white-box checks
+
+A check can look at the system from outside, as a client does, or from
+inside, at its state. A good test has both.
+
+| | Black-box | White-box |
+|---|---|---|
+| **Checks** | what clients observe: results, acknowledgements, the history of operations | internal invariants: one leader per term, a log's indexes increasing, a commit index that never goes back |
+| **How** | the workload records each operation and its outcome; `Final` (or `Failf`) checks them, with an oracle such as `check.Linearizable` | `Always` reads every replica's state on every step; `Final` reads it at the end |
+| **Finds** | violations of the system's guarantees, the bugs users see | a broken invariant at the step it breaks, before it reaches a client, or when no client would ever notice |
+| **Costs** | nothing tied to the implementation | it changes when the implementation does |
+
+Use black-box checks for the system's promises: they are what must
+hold. Add white-box checks for the invariants the code relies on: they
+fail closer to the cause, which makes a failing seed faster to debug.
+
+**White-box state.** The test builds the system in its host functions,
+so it can keep a pointer to each instance and read it in `Always`.
+Read only what is consistent at every scheduling point: a goroutine may
+be stopped mid-update, between two World operations, when `Always`
+runs. Something consistent only at the end belongs in `Final`.
+
+**Assertions in the code under test.** A panic in a simulated goroutine
+fails the run with its seed and stack, so the system's own assertions
+(`if term < r.term { panic(...) }`) are checks too, at no extra cost.
+`h.OnPanic` marks the panics that are a process stopping on purpose
+(fail-stop), which then crash the process instead.
+
+**Coverage from inside.** `h.Sometimes` records that a state was
+reached; `h.Expect` fails the sweep if no seed reached it. Call it from
+the workload, or from a hook your code exposes for tests.
+
+### Check what was recorded, not what you assume
+
+Other goroutines may run between a receive and its recording, so with
+two consumers the recorded order isn't the handoff order. Check each
+consumer's order and their union (no duplicates, nothing missing); check
+exact order only with one consumer.
 
 ## Write checks that stay true under faults
 
@@ -39,21 +97,12 @@ apply every check.
 
 ## Promise only what the system promises
 
-This is the hard part. In hashicorp/raft, "every leader holds every
-committed entry" failed on a candidate that won while paused and lacked
-entries committed in a *later* term. Leader Completeness covers only
-earlier terms. Elsewhere the harness itself lost a server for good and
-then promoted it; raft was right to stall.
-
-When a check fails, suspect the check and the harness first. Take the
-exact guarantee from the system's docs and the protocol's paper.
-
-## Check only what's observable
-
-Other goroutines may run between a receive and its recording, so with
-two consumers the recorded order isn't the handoff order. Check each
-consumer's order and their union (no duplicates, nothing missing); check
-exact order only with one consumer.
+This is the hard part. Take the exact guarantee from the system's docs
+and the protocol's paper, not from memory. Raft's Leader Completeness,
+for example, says a leader holds every entry committed in *earlier*
+terms; "every leader holds every committed entry" is stronger. It fails
+on a correct implementation when an old term's leader, paused while a
+later term commits entries, doesn't have them.
 
 ## Bounds that allow for the faults
 

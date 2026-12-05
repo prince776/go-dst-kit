@@ -6,6 +6,9 @@
 //   - events.jsonl: one Event per line, in step order.
 //   - timeline.json: the run's timeline entries.
 //   - stacks.txt: the goroutines when the run failed.
+//   - steps.tsv.gz: one Step per line, every step of the run (2.1 on;
+//     absent in an older bundle): what the fingerprint hashes, so two
+//     bundles whose fingerprints differ differ at a step.
 //   - index.html: the timeline as a page (internal/bundle's HTML).
 //
 // The format is experimental. A reader accepts any "dst-bundle/2.x"
@@ -16,22 +19,31 @@
 // Verified:
 //   - [bundle-format] Read refuses another format major (ErrFormat) and
 //     reads a later 2.x with fields it doesn't know.
+//   - [steps-locate-difference] Two step logs that differ anywhere
+//     (the scheduler's decisions, the code that ran, the random draws or
+//     the time at a step, or their lengths) are reported as differing
+//     at the first such step, never as the same.
 //
 // Depends on: std only
 package bundle
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Format is the format this package writes.
-const Format = "dst-bundle/2.0"
+const Format = "dst-bundle/2.1"
 
 // major is the format family a reader accepts.
 const major = "dst-bundle/2."
@@ -142,6 +154,26 @@ type Bundle struct {
 	Events   []Event
 	Timeline []Entry
 	Stacks   string
+	Steps    []Step // nil in a bundle written before 2.1
+}
+
+// Step is one step of a run, the Nth in its log: when it ran, the
+// goroutine that took it and the site it resumed at, the site the
+// goroutine before it handed off at and the object it was at there (a
+// lock or channel, "dst.Mutex#3", numbered as the run first met it; ""
+// if none), the goroutines made runnable since
+// the step before (in order, space-separated, "+" before one started),
+// and hashes of the scheduler's decisions (the fingerprint so far) and
+// of every random stream's state.
+type Step struct {
+	Time      int64 // sim_ns
+	Goroutine string
+	Resume    string
+	Handoff   string
+	On        string
+	Woke      string
+	Hash      uint64
+	Streams   uint64
 }
 
 // Write writes b to dir (created), with html as index.html when not nil.
@@ -176,6 +208,11 @@ func Write(dir string, b *Bundle, html []byte) error {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "stacks.txt"), []byte(b.Stacks), 0o644); err != nil {
 		return err
+	}
+	if b.Steps != nil {
+		if err := writeSteps(filepath.Join(dir, "steps.tsv.gz"), b.Steps); err != nil {
+			return err
+		}
 	}
 	if html != nil {
 		return os.WriteFile(filepath.Join(dir, "index.html"), html, 0o644)
@@ -224,7 +261,117 @@ func Read(dir string) (*Bundle, error) {
 	if st, err := os.ReadFile(filepath.Join(dir, "stacks.txt")); err == nil {
 		b.Stacks = string(st)
 	}
+	if z, err := os.ReadFile(filepath.Join(dir, "steps.tsv.gz")); err == nil {
+		if b.Steps, err = readSteps(z); err != nil {
+			return nil, fmt.Errorf("bundle: %s: steps.tsv.gz: %v", dir, err)
+		}
+	}
 	return b, nil
+}
+
+// writeSteps writes steps to file, gzipped, a tab-separated line each:
+// sim_ns, goroutine, resume site, handoff site, hash, streams (hex),
+// the goroutines woken, the handoff's object.
+func writeSteps(file string, steps []Step) error {
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	w := bufio.NewWriter(z)
+	clean := strings.NewReplacer("\t", " ", "\n", " ")
+	for _, s := range steps {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%x\t%x\t%s\t%s\n", s.Time, clean.Replace(s.Goroutine), clean.Replace(s.Resume), clean.Replace(s.Handoff), s.Hash, s.Streams, clean.Replace(s.Woke), clean.Replace(s.On))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(file, buf.Bytes(), 0o644)
+}
+
+func readSteps(data []byte) ([]Step, error) {
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(z, 1<<34))
+	if err != nil {
+		return nil, err
+	}
+	steps := []Step{}
+	for n, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 8 {
+			return nil, fmt.Errorf("line %d: %d fields, want 8", n+1, len(f))
+		}
+		t, e1 := strconv.ParseInt(f[0], 10, 64)
+		h, e2 := strconv.ParseUint(f[4], 16, 64)
+		st, e3 := strconv.ParseUint(f[5], 16, 64)
+		if err := errors.Join(e1, e2, e3); err != nil {
+			return nil, fmt.Errorf("line %d: %v", n+1, err)
+		}
+		steps = append(steps, Step{Time: t, Goroutine: f[1], Resume: f[2], Handoff: f[3], Hash: h, Streams: st, Woke: f[6], On: f[7]})
+	}
+	return steps, nil
+}
+
+// FirstDifference describes the first step at which step logs a and b
+// differ, as the runner reports a nondeterministic seed: the step, what
+// differs there (the scheduler's decisions, the code that ran, the
+// random draws, the time, the goroutines woken before it), and in each
+// run the goroutine that took it and the code that ran just before it
+// (the goroutine before, from the site it resumed at to the site it
+// handed off at, and what it woke). same is true, and the text empty,
+// only if the logs are equal ([steps-locate-difference]).
+func FirstDifference(a, b []Step) (text string, same bool) {
+	n := min(len(a), len(b))
+	i := 0
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	if i == n {
+		if len(a) == len(b) {
+			return "", true
+		}
+		return fmt.Sprintf("  the runs agree for %d steps; one then ends (%d vs %d steps)", n, len(a), len(b)), false
+	}
+	side := func(name string, l []Step) string {
+		r := l[i]
+		prev := "the run's start"
+		if i > 0 {
+			prev = fmt.Sprintf("%s, from %s to %s", l[i-1].Goroutine, l[i-1].Resume, r.Handoff)
+			if r.On != "" {
+				prev += " (on " + r.On + ")"
+			}
+		}
+		if r.Woke != "" {
+			prev += ", waking " + r.Woke
+		}
+		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, time.Duration(r.Time), r.Goroutine, r.Resume, prev)
+	}
+	var what []string
+	if a[i].Hash != b[i].Hash {
+		what = append(what, "the scheduling decisions")
+	}
+	if a[i].Goroutine != b[i].Goroutine || a[i].Resume != b[i].Resume || a[i].Handoff != b[i].Handoff {
+		what = append(what, "the code that ran")
+	}
+	if a[i].On != b[i].On {
+		what = append(what, "the object it waited at (another lock or channel at the same code: a map's order?)")
+	}
+	if a[i].Woke != b[i].Woke {
+		what = append(what, "the goroutines woken before it (or their order)")
+	}
+	if a[i].Streams != b[i].Streams {
+		what = append(what, "the random draws")
+	}
+	if a[i].Time != b[i].Time {
+		what = append(what, "the time")
+	}
+	return fmt.Sprintf("  first difference at step %d, in %s (the code just before it decided something the seed didn't):\n%s\n%s", i+1, strings.Join(what, ", "), side("A", a), side("B", b)), false
 }
 
 // Kind classifies a runner log line by its prefix (the message without

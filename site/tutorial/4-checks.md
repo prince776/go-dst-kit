@@ -36,7 +36,7 @@ faults:
 <!-- recorded: examples/tutorial/ch4 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 767ms (2607x), 2704374 steps
+    100 seeds from 1: 33m20s simulated in 989ms (2022x), 2500793 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -49,7 +49,7 @@ away:
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):
-    238 operations; the longest valid order found places 5 of them.
+    111 operations; the longest valid order found places 5 of them.
     No valid order can place this one before it returned:
       client 2  [12.842077ms, 15.757982ms]  get("x") -> <none>
     Operations (by call time; * = placed in that order):

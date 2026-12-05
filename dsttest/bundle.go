@@ -240,13 +240,14 @@ func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (s
 }
 
 // bundleAt reruns path with a recorder and, if the rerun reproduces the
-// run whose fingerprint was fp, writes its bundle in dir. It returns the
-// rerun's Result, and why there is no bundle.
+// run whose fingerprint was fp (any run, with fp 0: a nondeterministic
+// seed's), writes its bundle in dir. It returns the rerun's Result, and
+// why there is no bundle.
 func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string) (Result, error) {
 	rec := newRecorder()
 	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
 	rr := runPathRec(path, opts, setup, nil, rec)
-	if rr.Fingerprint != fp {
+	if fp != 0 && rr.Fingerprint != fp {
 		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
 	}
 	b := buildBundle(test, rr, rec)
@@ -318,7 +319,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	default:
 		stacks = "the run failed outside a check (the runner's own report):\n" + errString(r.Err) + "\n"
 	}
-	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks}
+	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil)}
 }
 
 func errString(err error) string {

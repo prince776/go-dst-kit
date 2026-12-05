@@ -1,25 +1,24 @@
 # Migrating your code
 
-You need this to test an existing Go service or library in simulation.
-Everything that waits or is nondeterministic moves onto a `*dst.World`;
-your goroutines and channels stay. A tool rewrites your own packages.
-Libraries with their own goroutines or I/O, and the harness, are on you.
+To test an existing Go service or library in simulation, its code must
+do everything that waits or is nondeterministic through a `*dst.World`.
+Your goroutines and channels keep their shape. `dstmigrate` rewrites
+your own packages; you handle the libraries that start goroutines or do
+I/O on their own, and you write the test harness.
 
 ## How hard will it be?
 
 Four levels, by the code's shape:
 
-| Level | Shape | What you write beyond `dstmigrate` | Adoptions |
-|---|---|---|---|
-| **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A harness: one host, a workload | go-diskqueue |
-| **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of them, several hosts, checks for the protocol's guarantees | rosedb, hashicorp/raft |
-| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails | `examples/systems/payments`, `examples/systems/hsm` |
-| **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs | cockroachdb/pebble, hashicorp/memberlist |
+| Level | Shape | What you write beyond `dstmigrate` |
+|---|---|---|
+| **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A test harness: one host, a workload |
+| **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of those interfaces, several hosts, checks for the protocol's guarantees |
+| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
+| **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs |
 
 The hardest dependency sets the level: a small service using a UDP
-library with its own goroutines is L4 for that part. See the
-[case studies](/case-studies/), [Substitutions](/reference/substitutions)
-and [Tools](/reference/tools).
+library with its own goroutines is L4 for that part.
 
 ## Step 1: give the code a World
 
@@ -35,18 +34,21 @@ In tests, `dsttest` gives each simulated process its own World.
 
 ### If you're a library
 
-Signatures like `yamux.Server(conn, cfg)` or `raft.NewRaft(conf, ...)`
-can't change. Add a World field to the options, with `dst.Or` for nil:
+A library's constructors usually can't change signature without
+breaking its callers. Add a World field to its options instead:
 
 <<< @/snippets/migrating/lib/lib.go#config
 
-Existing callers keep working unchanged; a simulation sets the field.
-Read the World once, in the constructor: it mustn't change under a
-running instance.
+- **Callers that don't set the field keep working.** `dst.Or(nil)` is
+  the real World outside a simulation.
+- **A simulation sets the field.**
+- **Read it once, in the constructor,** and keep it: the World must not
+  change under a running instance.
 
-`dst.Or(nil)` is the real World in production and the calling process's
-in a simulation. There, a nil World is a field left unset or wiped by a
-struct assignment, so the sweep warns once per place:
+If a test forgets to set the field, `dst.Or(nil)` falls back to the
+World of the simulated goroutine that called it, so the run stays
+simulated. The sweep then warns once per place, since a field left unset
+(or wiped by a struct assignment) is usually a mistake:
 
 ```text
 dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(*Config).world) in 50 of 50 seeds (50 times): a World field left unset? (dst.Or)
@@ -111,11 +113,12 @@ Each case becomes a callback; a variable carries a `return` or `break`:
 
 Like Go's, `Select` picks at random among the ready cases (in a
 simulation, by the seed), runs `dst.Default(fn)` if none is ready and
-there is one, and otherwise waits. On the real World `Select` costs about 4× a native `select`
-(reflection). On hot paths with two or three cases and no default,
-`dst.Select2` and `dst.Select3` compile to a native one.
+there is one, and otherwise waits. On the real World `Select` costs
+about 4× a native `select` (reflection). On hot paths with two or three
+cases and no default, `dst.Select2` and `dst.Select3` compile to a
+native one.
 
-## Step 3: find what escaped
+## Step 3: find and fix what escaped
 
 dstmigrate marked each package it rewrote as simulated, with a comment
 in one of its files:
@@ -125,16 +128,15 @@ in one of its files:
 A package whose code imports `dst` is checked with or without it ([what
 dstlint checks](/guides/escapes#dstlint)). Run the linter:
 
-
 ```text
 $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 …/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 
-Fix what it reports, or excuse a line with `//dst:ok` and a reason.
-
-On a large codebase, adopt one rule at a time. Each report ends with its
-rule's name, and `-only` runs just the rules you name:
+Each report names its World replacement: make it, or excuse the line
+with `//dst:ok` and a reason. On a large codebase, adopt one rule at a
+time. Each report ends with its rule's name, and `-only` runs just the
+rules you name:
 
 ```sh
 dstlint -only escape ./...                # first the escapes
@@ -143,26 +145,50 @@ dstlint -only escape,real-clock ./...     # then add a rule, in CI too
 
 Once the list is most of the rules, turn it around: plain `dstlint` with
 `-disable` for the few not yet clean.
-These escape the linter:
 
-- **Map iteration order** is random per process. Sort keys before acting
-  in order (sending to peers, picking "the first"). The determinism check
-  reports diverging seeds and the step.
-- **Libraries that wait on their own.** Use a World-based implementation
-  behind an interface, an adapter (`dsthttp`, `dstgrpc`), or a fake
-  ([Faking the services you call](/guides/fakes)).
-- **Raw blocking** (a plain channel, a `sync.Mutex` someone waits on, real I/O)
-  stalls the simulator, which reports the stack after ten seconds of
-  wall time.
-- **Package-level primitives.** A global `dst.Mutex` or `Once` is shared
-  by a sweep's parallel seeds, so the World fails the run, naming it.
-  Make them per instance.
-- **Pools holding World objects** can hand a channel or timer to another
-  World. Keep the World in the object; remake the channel when it changes
-  hands.
-- **Finalizers** run when the collector decides. Keep outcomes off them.
-- **Spin loops on atomics** must call `w.Yield()`: the scheduler switches
-  only at World operations.
+### What the linter can't fix for you
+
+| Problem | How it shows | Fix |
+|---|---|---|
+| **Map iteration order** decides something (which peer first, the order of sends) | the determinism check reports the seed and the first differing step; `dstlint`'s `map-order` rule flags World operations in map order | sort the keys first |
+| **A library that waits on its own** (its own goroutines, sleeps or I/O) | a stall warning naming where it blocks, then the watchdog | a World option in the library, a World-backed implementation of its interface, an adapter (`dsthttp`, `dstgrpc`, `integration/x`), or a [fake](/guides/fakes) |
+| **Raw blocking** in code dstmigrate didn't reach (a plain channel, a `sync.Mutex` someone waits on, real I/O) | a stall warning after 250ms of wall time, the watchdog after 10s | the World's version: `dst.Chan`, `dst.Mutex`, `w.FS()`, `w.Net()` |
+| **Package-level primitives and state** | see below | see below |
+| **A pool holding World objects** (a `*dst.Timer` in a `dst.Pool`) | `dstlint`'s `pooled-world-value`; the run fails using another World's object | where the World is known, `if dst.Simulated(w)` make a fresh one in `w`, otherwise take one from the pool |
+| **Finalizers and cleanups** that decide outcomes | `dstlint`'s `gc-timing` | keep outcomes off them; don't register them for objects made in a simulated World (`dst.Simulated(w)`) |
+| **A spin loop on an atomic** (waiting for another goroutine to set it) | the watchdog fails the run: the scheduler switches only at World operations, so the goroutine it waits for never runs | call `w.Yield()` in the loop ([Substitutions](/reference/substitutions)) |
+
+[Escapes](/guides/escapes) has more on each warning and failure.
+
+### Package-level primitives and state
+
+Every simulated host and process runs in one Go process, and a sweep
+runs several seeds at once. A package-level variable is shared by all
+of them, and kept across a process's restart.
+
+- **A package-level lock, WaitGroup, Once or Cond** (`dstlint`'s
+  `global-primitive`) is shared by the seeds running at once. One
+  simulation can't wake another's goroutines, so the World fails the
+  run as misuse, naming the primitive. Move it, with the state it
+  guards, into the instance that owns that state:
+
+  <<< @/snippets/migrating/globals.go#per-instance
+
+- **A package-level `sync.Once` for a one-time setup** that never waits
+  on anything and computes a value no simulation changes (a parsed
+  table, a compiled regexp): use `dst.OnceFunc`, `OnceValue` or
+  `OnceValues`, which work in a simulation even when made outside one.
+
+  <<< @/snippets/migrating/globals.go#once-value
+
+- **A package-level variable written after init** (`dstlint`'s
+  `global-mutable`): a restarted process sees what its dead incarnation
+  left, and every host sees every other's writes. Make it per process:
+  a field of a value built in the process's start function.
+- **A primitive you can't move** (in a dependency you don't control):
+  run the seeds one at a time (`Options.Parallel: 1`). A lock a killed
+  process held still never unlocks; fake the dependency if that
+  matters.
 
 ## Step 4: check production didn't change
 

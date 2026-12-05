@@ -57,10 +57,33 @@ the question, not with a guess.
    between processes. An error of the test's own crosses as text, so
    `errors.Is` against a sentinel on a `Result.Err` fails: compare
    `Result.Kind` or the message.
+   - **Switches set with `os.Setenv`** (fix or bug switches, feature
+     flags) leak. They stay set for every later test in the same
+     `go test` run. A worker inherits the test process's environment
+     when it starts, so the workers of later tests get them too. The
+     symptom is order-dependent: one adopter's fixes, switched on by
+     one test, were off for the next. Set them with `t.Setenv` in the
+     test body before the sweep. It is undone when the test ends, and
+     the sweep's own workers still see it, because they inherit it and
+     rerun the body. A switch the system reads through
+     `w.Getenv` belongs on the host instead: `dsttest.Env("K=v")`.
+     A finding: any `os.Setenv` in a simulation test, or one in a setup
+     function that some runs set and others don't (it lingers in that
+     worker for its later seeds).
 7. **Seeds and budgets.** `Options.Seeds` sized for every push; a
    nightly line with `-dst.first=random`; no pinned passing seed passed
    off as a test (`dsttest.RunSeed` replays only until the code changes).
    Fakes that hold much are emptied with `h.OnRelease`.
+   A quick check (a small `-dst.seeds`) needs enough seeds for every
+   `h.Expect`ed marker.
+   - **Reach failure:** "no seed ever reached "X": the sweep never
+     tested it", with no failing seed. Too few seeds were run; it isn't
+     a bug.
+   - **Real failure:** it names a seed and a check.
+   - **Sizing:** from `-dst.json`'s per-seed `"coverage"`, take the
+     fraction `p` of seeds that reach the rarest expected marker. About
+     `3/p` seeds reach it at least once 95% of the time; fewer make the
+     quick check flaky, not cheaper.
 8. **Determinism.** `Options.DeterminismChecks` not turned off; fixed
    keys loaded from testdata, not generated at test start.
 

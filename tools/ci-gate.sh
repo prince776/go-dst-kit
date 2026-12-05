@@ -76,7 +76,7 @@ library() {
 
 modules() {
 	local m v vs
-	for m in integration/dstgrpc integration/x dstlint examples; do
+	for m in integration/dstgrpc integration/x dstlint examples tools; do
 		case $m in
 		dstlint) vs="$G26 $GS" ;;
 		examples) vs="$G" ;;
@@ -111,11 +111,12 @@ lint_examples() {
 
 docs() {
 	export GOTOOLCHAIN=$G
-	step "docs: samples" python3 site/check-samples.py --recorded
-	step "docs: skills" python3 tools/check-skills.py
+	step "docs: tools" bash -c "cd tools && go build -o $T/bin/ ./cmd/..."
+	step "docs: samples" $T/bin/checksamples --recorded
+	step "docs: skills" $T/bin/checkskills
 	step "docs: lanes match ci.yml" "$0" --check
-	step "docs: laws" python3 tools/check-laws.py
-	step "docs: llms" python3 site/gen-llms.py --check
+	step "docs: laws" $T/bin/checklaws
+	step "docs: llms" $T/bin/genllms --check
 	step "docs: snippets" bash -c 'cd site/snippets && test -z "$(gofmt -l .)" && go vet ./... && go vet -tags dstbugs ./...'
 	step "docs: snippets' tests" bash -c 'cd site/snippets && go test -count=1 $(go list ./... | grep -vxF "$(sed -n "s#^\([a-z][^ ]*\).*#github.com/prince776/go-dst-kit/site/snippets/\1#p" fails-by-design.txt)")'
 	step "docs: build" bash -c 'cd site && npm ci --no-audit --no-fund >/dev/null && npx vitepress build >/dev/null'

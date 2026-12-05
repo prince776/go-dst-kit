@@ -11,6 +11,20 @@ A running host's disk passes `os`'s contract suite: reads see every
 completed write, renames are atomic, and errors are `*fs.PathError`s
 wrapping the same `syscall` errors. Only crashes differ.
 
+## Names are relative to the disk's root
+
+A host's processes name files as `os.Root` does: relative to the disk's
+root, never absolute, never climbing out with `..`. Every host has a
+tree of its own, so no absolute path of the test's machine can mean
+anything on it; such a name fails with `path escapes from parent`,
+which names the remedy. The root is the process's working directory:
+`dst.Getwd(w.FS())` is `"."`, and `dst.Abs(w.FS(), name)` is the name
+cleaned (`"data/../wal"` is `"wal"`), so a program that makes its paths
+absolute before joining and opening them reaches the same files. In
+production both are `os.Getwd` and `filepath.Abs`, unchanged. Code that
+branches on `filepath.IsAbs` of the result sees `false` in a simulation;
+`os.Chdir` has no World form (dstlint reports it).
+
 ## Two layers: the page cache and the platter
 
 Each file has a **written** state (the page cache, which reads see) and
@@ -63,8 +77,8 @@ with disk faults, that state is reachable.
 - **Power loss inside an I/O call:** mid-`Write`, mid-`Sync`, mid-rename.
 
 A **kill** keeps the page cache, but a later power loss may still lose
-it. That pair found pebble bugs where the next process trusted data the
-dead one never synced.
+it. That pair catches a process that trusts data a killed predecessor
+never synced: the data reads back fine until the power goes.
 
 ## How disks fail while running
 

@@ -1,6 +1,7 @@
-# The real-crash oracle (tools/oracle/crash): what real file systems leave after
-# a crash, for the shapes the simulated disk's crash faults produce. Run
-# by hand; it is evidence for the fault specification, not a gate.
+# The oracles (tools/oracle): what real file systems leave after a crash
+# (crash), and what a real kernel's TCP does where simnet models it
+# (net). Run by hand; they are evidence for the fault specification,
+# not a gate.
 name: oracle
 on:
   workflow_dispatch:
@@ -17,3 +18,27 @@ jobs:
         with:
           name: oracle-crash
           path: ${{ runner.temp }}/oracle
+  # The network oracle (tools/oracle/net): the cases of netcase on simnet
+  # and on this kernel, between network namespaces, with the kernel's
+  # timers as shipped (the retransmission timeout takes 16 minutes); and
+  # the socket scripts, which hold simnet and this kernel's loopback to
+  # one model.
+  net:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test ./device/simnet -run TestNetIsTheModel -count=1 -v | tail -20
+      - run: sudo env "PATH=$PATH" tools/oracle/net/run.sh "$RUNNER_TEMP/oracle-net"
+      - run: cat "$RUNNER_TEMP/oracle-net/result.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-net
+          path: |
+            ${{ runner.temp }}/oracle-net/*.sim
+            ${{ runner.temp }}/oracle-net/*.kernel
+            ${{ runner.temp }}/oracle-net/*.err
+            ${{ runner.temp }}/oracle-net/result.md

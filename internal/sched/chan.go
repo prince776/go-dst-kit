@@ -15,6 +15,7 @@ import "fmt"
 //     closed channel and a negative buffer size panic as Go's runtime
 //     does: with a runtime.Error carrying the runtime's message.
 type Chan[T any] struct {
+	obj    ObjID // its number in a run recording its steps (YieldOn)
 	s      *Scheduler
 	id     int
 	size   int
@@ -62,6 +63,9 @@ func NewChan[T any](s *Scheduler, size int) *Chan[T] {
 	}
 	return &Chan[T]{s: s, id: s.NextID(), size: size}
 }
+
+// ObjID is c's number in a run recording its steps (YieldOn).
+func (c *Chan[T]) ObjID() *ObjID { return &c.obj }
 
 func (c *Chan[T]) String() string { return fmt.Sprintf("chan#%d", c.id) }
 
@@ -155,7 +159,7 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 // Send is c <- v from the current task.
 func (c *Chan[T]) Send(v T) {
 	s := c.s
-	if !s.Yield() {
+	if !s.YieldOn("chan", &c.obj) {
 		return // a goroutine of no run: dropped ([foreign-caller-survives])
 	}
 	if c.TrySend(v) {
@@ -172,7 +176,7 @@ func (c *Chan[T]) Send(v T) {
 // Recv is <-c from the current task.
 func (c *Chan[T]) Recv() (T, bool) {
 	s := c.s
-	if !s.Yield() {
+	if !s.YieldOn("chan", &c.obj) {
 		var zero T
 		return zero, false // a goroutine of no run ([foreign-caller-survives])
 	}
@@ -187,7 +191,7 @@ func (c *Chan[T]) Recv() (T, bool) {
 
 // Close is close(c) from the current task.
 func (c *Chan[T]) Close() {
-	if c.s.Yield() {
+	if c.s.YieldOn("chan", &c.obj) {
 		c.CloseNow()
 	}
 }

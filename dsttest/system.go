@@ -215,7 +215,9 @@ func (t hostT) PowerOff() bool {
 	}
 	m.h.inject.Acted()
 	m.h.Logf("inject: power off %s", m.Name())
+	m.h.injecting = true
 	m.PowerOff()
+	m.h.injecting = false
 	m.h.tagHost(m)
 	return true
 }
@@ -244,7 +246,10 @@ func (t hostT) Pause() bool {
 
 func (t hostT) Resume() {
 	m := t.m
-	if m.frozen && !m.lost && !m.Dead() {
+	// (Whether or not its main process lived through the freeze: a
+	// termination's grace period may end inside one. A host that lost
+	// power in it isn't frozen any more: its power-on ends that.)
+	if m.frozen && !m.lost && !m.m.Down() {
 		m.h.Logf("inject: resume %s", m.Name())
 		m.Resume()
 	}
@@ -258,7 +263,9 @@ func (t hostT) Lose() bool {
 	}
 	m.h.inject.Acted()
 	m.h.Logf("inject: lose %s for good", m.Name())
+	m.h.injecting = true
 	m.Lose()
+	m.h.injecting = false
 	m.h.tagHost(m)
 	if m.h.lost != nil {
 		m.h.lost(m)

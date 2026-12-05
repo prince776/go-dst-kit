@@ -136,6 +136,18 @@ type FaultState struct {
 // their settings, then how many are off ("12 off").
 func (r Result) FaultsLine() string { return faultsLine(r.Faults) }
 
+// faultsReport is the report's faults line for r: faultsLine, and,
+// when the test's own code powered hosts off, that it did, since their
+// disks then lost what they hadn't made durable though no fault was on
+// ([faults-line-says-test-power-off]).
+func faultsReport(r Result) string {
+	line := faultsLine(r.Faults)
+	if len(r.downed) > 0 {
+		line += "; the test itself powered off " + strings.Join(r.downed, ", ") + " (its disk kept only what was durable)"
+	}
+	return line
+}
+
 // faultsLine is the report's line of a run's faults: the ones on, with
 // their settings, then how many are off ("12 off").
 func faultsLine(fs []FaultState) string {

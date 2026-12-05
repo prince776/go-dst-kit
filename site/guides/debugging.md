@@ -1,9 +1,9 @@
 # When a seed fails
 
-A failing seed fails the same way every run, on any machine with the
-same CPU architecture. Read the report, ask `dst explain`, replay with
-the event log, then rule out the harness ([chapter
-6](/tutorial/6-a-failing-seed) does this on one failure).
+A failing seed fails the same way every time you rerun it
+([when that holds across machines](/reference/compatibility#determinism-and-replay)).
+Read the report, ask `dst explain`, then replay with the event log
+([chapter 6](/tutorial/6-a-failing-seed) does this on one failure).
 
 ## 1. Read the report
 
@@ -18,7 +18,10 @@ seed 2 failed: final check "every write applied once" failed: 975 writes acknowl
 ```
 
 Only cuts and resets here, so the bug is in handling a lost reply, not
-crash recovery. `trace:` is the run's fingerprint.
+crash recovery. A check that powers a host off to read its disk crashes
+it as a fault would, so the line says so even with no fault on: `faults:
+none; the test itself powered off db (its disk kept only what was
+durable)`. `trace:` is the run's fingerprint.
 
 `-dst.keepgoing` lists every failing seed, not just three. Group them by
 failed check and direction (more applied than acknowledged, or fewer);
@@ -40,7 +43,7 @@ and fault timeline. `dst` reads it
 |---|---|
 | `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events, and where in your code to look first |
 | `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time |
-| `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug), and the first diverging event |
+| `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR -at STEP` | the `dlv` command that stops at that step (`-dst.breakat`) |
 | `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
@@ -67,17 +70,19 @@ waits on. For the rest, ask each host:
 
 <<< @/snippets/reference/reference_test.go#waiting
 
-On raft, a lagging follower's leader had re-dialed it 27,593 times in
-one run, sending the same snapshot forever.
+A goroutine waiting on the same thing in every sample (a dial, a lock,
+a reply) is where the liveness bug is.
 
-## 5. The system, or the harness?
+## 5. Is it the system or the test?
+
+A failure is a bug in the system under test or in the test. Before
+fixing the system, check the test:
 
 - **Does the check promise more than the system?** ([Promise only what
   the system promises](/guides/checks#promise-only-what-the-system-promises).)
-- **Did the harness cause it?** A workload doing what no real client
-  would, or an operator racing the fault injector.
-- **Is the fault outside the contract?** Silent disk corruption is fair
-  only to a system that checksums its data.
+- **Does the workload do what no real client would?**
+- **Is the fault outside the system's contract?** Silent disk corruption
+  is fair only to a system that checksums its data.
 
 Then shrink it: `dsttest/shrink` drops fault classes and events
 while the run still fails the same way.
@@ -91,13 +96,42 @@ outside the World decided behaviour, here map iteration order:
 <<< @/snippets/debugging/nondet_test.go#nondet
 
 ```text
-seed 5 is nondeterministic: runs diverged by step ~0 (pass vs pass). Something outside the World decides behaviour: a raw goroutine, time.Now, math/rand, map iteration order, a pointer used as a key, or something made per process (the rerun runs in another process: the environment, files, keys or maps made at init).
-      first difference at step 3, in the code that ran (the code just before it decided something the seed didn't):
-        run A at 0s: ran app/sync a#2 (resuming at go sync a); before it: app/app.main#1, from go app.main to github.com/prince776/go-dst-kit/site/snippets/debugging.TestNondeterministic.func1.1:24
-        run B at 0s: ran app/sync b#2 (resuming at go sync b); before it: app/app.main#1, from go app.main to github.com/prince776/go-dst-kit/site/snippets/debugging.TestNondeterministic.func1.1:24
+seed 4 is nondeterministic: runs diverged by step ~0 (pass vs pass). Something outside the World decides behaviour: ...
+      first difference at step 3, in the code that ran, the goroutines woken before it (or their order) (the code just before it decided something the seed didn't):
+        run A at 0s: ran app/sync a#2 (resuming at go sync a); before it: app/app.main#1, from go app.main to github.com/prince776/go-dst-kit/site/snippets/debugging.TestNondeterministic.func1.1:24, waking +app/sync a#2
+        run B at 0s: ran app/sync c#2 (resuming at go sync c); before it: app/app.main#1, from go app.main to github.com/prince776/go-dst-kit/site/snippets/debugging.TestNondeterministic.func1.1:24, waking +app/sync c#2
+      bundles of two runs that played differently: dst diff /tmp/dst-bundles/.../4-nondeterministic/A /tmp/dst-bundles/.../4-nondeterministic/B
 ```
 
-Line 24 is the `w.GoNamed` in the map loop. Causes, most common first:
+The runner reran the seed four times recording every step and compared
+them ([nondeterminism-located]). The first difference is the step after
+the one that decided differently. Each side shows what the goroutine
+before it did: from where it resumed, to where it handed off, the lock
+or channel it handed off at (`on dst.Mutex#3`, numbered in the order the
+run first met it), and the goroutines it woke or started (`+` for
+started). Here line 24 started `sync a` in one run and `sync c` in the
+other.
+
+A lock taken on another object at the same line is the mark of a map
+ranged over: two runs lock the same code's mutexes in a different
+order, and the report names that line and both mutexes, not a later
+line where a goroutine saw the result. On hashicorp/yamux, a
+`Session.Close` that ranged over its streams calling `forceClose` showed
+up as `from Session.Close:356 to Stream.forceClose:447 (on
+dst.Mutex#17)` in one run and `#36` in the other.
+
+`Run`, `Sweep` (in its log) and `Plants` say the same. Bundles of two
+runs that differ are kept beside the seed's bundle, as `A` and `B`, so a
+seed whose reruns flap still has some ([nondeterministic-bundles]).
+`dst diff A B` prints the same first difference and the steps before it
+([diff-shows-the-step]).
+
+Run `dstlint` on the code you simulate, dependencies included: its
+`map-order` rule reports a map range whose body reaches a World
+operation, even through the package's own functions. It reports yamux's
+`Close` loop above.
+
+Causes, most common first:
 
 1. **Map iteration order.** Sort the keys.
 2. **A real clock or randomness**: a missed `time.Now` or `math/rand`,
@@ -105,8 +139,8 @@ Line 24 is the `w.GoNamed` in the map loop. Causes, most common first:
 3. **A goroutine the World didn't start**, where `dst.Current()` is the
    real World.
 4. **State shared between seeds**, such as a `sync.Pool`.
-5. **Memory reuse**: reading a released buffer. On pebble, two runs with
-   the same schedule and draws read different data.
+5. **Memory reuse**: reading a released buffer, whose contents depend
+   on what the process did before, not on the seed.
 6. **Something made per process**: keys generated at init, or crypto
    drawing a key-dependent number of random bytes.
 

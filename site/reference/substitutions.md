@@ -43,6 +43,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `os.ReadFile`, `WriteFile`, `Create`, `Open` | `dst.ReadFile(w.FS(), ...)`, ... | `dst.SyncDir(fsys, dir)` to fsync a directory |
 | `os.Chmod`, `Chtimes`, `Truncate`, `MkdirTemp`, `CreateTemp`, `DirFS` | `dst.Chmod(w.FS(), ...)`, ... | os's own in production; simulated temporary names come from a counter, `MkdirTemp("", ...)` goes in `tmp`; modes and times aren't crash-modelled |
 | `filepath.Walk`, `WalkDir`, `Glob` | `dst.Walk(w.FS(), ...)`, ... | filepath's own in production (symbolic links as there) |
+| `os.Getwd`, `filepath.Abs` | `dst.Getwd(w.FS())`, `dst.Abs(w.FS(), name)` | os's and filepath's own in production; on a simulated disk the working directory is its root, `"."`, and `Abs` only cleans a name (an absolute one would escape the disk). `os.Chdir` stays, reported |
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
@@ -56,6 +57,12 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
 <!-- end generated -->
 
+**Why `Yield` and `Gosched` both exist.** In the real World both are
+`runtime.Gosched`. In a simulation time advances only when nothing can
+run: a spin waiting for a sleeping goroutine must wait for progress
+(`Yield`), while a loop doing its own work must not (`Gosched`). See
+[the scheduler](/internals/scheduler#atomics-and-spin-waits).
+
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
 switches goroutines between its operations, so dstlint reports it
@@ -68,4 +75,4 @@ both read (`dstlint/internal/subst`).
 Map iteration order, libraries that wait on their own, raw blocking,
 package-level primitives, pooled World objects, finalizers, and spin
 loops on atomics: see [Step 3 of the migration
-guide](/guides/migrating#step-3-find-what-escaped).
+guide](/guides/migrating#step-3-find-and-fix-what-escaped).

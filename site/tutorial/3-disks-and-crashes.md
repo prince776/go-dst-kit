@@ -48,17 +48,17 @@ survives.
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 462ms (4328x), 1762620 steps
+    100 seeds from 1: 33m20s simulated in 571ms (3501x), 1587208 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      37 seeds ( 37.0%)       57 times
+          a crash lost an unsynced write                      36 seeds ( 36.0%)       48 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)       10 times
-          disk wrote a file back out of order (holes)         25 seeds ( 25.0%)       42 times
+          disk tore a write                                    8 seeds (  8.0%)        9 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       32 times
           ...
-          fault: host.power-loss                              63 seeds ( 63.0%)      229 times
+          fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
-          host powered off                                    63 seeds ( 63.0%)      229 times
+          host powered off                                    63 seeds ( 63.0%)      227 times
 --- PASS: TestStore (1.28s)
 ```
 
@@ -74,24 +74,24 @@ but a restart forgets which requests it has seen.
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ KV_PLANT=IDsNotLogged go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 393 writes acknowledged, the store applied 394
+seed 7 failed: final check "every write applied once" failed: 121 writes acknowledged, the store applied 122
 ```
 
 The replay shows the crashes:
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
-$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=2 -dst.v
-546.754333ms inject: power off kv
-546.754333ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0, directory changes out of order=false
-598.494122ms restart kv (incarnation 1)
+$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=7 -dst.v
+204.715605ms inject: power off kv
+204.715605ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0
+418.078713ms restart kv (incarnation 1)
 ...
-3.856127712s disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
-...
-8.558753481s disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
+5.062601191s inject: power off kv
+5.062601191s disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0
 ```
 
-One power loss left a synced record whose reply never went out. Its
+No crash lost a write. One power loss left a synced record whose reply
+never went out. Its
 client retried once `kv` was back, and with no id in the log the store
 applied the retry as a new write. What makes a retry safe must survive
 the crash too.

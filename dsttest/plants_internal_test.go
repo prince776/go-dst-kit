@@ -7,9 +7,13 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
 )
 
-// Verifies: [plants-caught-by-their-checks]
+// Verifies: [plants-caught-by-their-checks], [nondeterminism-located] (Plants)
 // Fails if: plantProblems accepts a plant's sweep that a check other than
 // its own failed (another Always, another Final, a plain error such as a
 // deadlock or a panic, a check name only mentioned in a message), that
@@ -18,6 +22,11 @@ import (
 // are known base bugs, or that has an unknown seed failing by another
 // check beside a known one; or if it rejects a sweep its checks caught,
 // the failures wrapped or not, or one whose other failures are all known.
+// When no failure is the plant's, the summary names the checks that
+// failed the seeds instead, and mentions known base bugs only when some
+// seeds are in KnownBase (it used to say "all known base bugs" for a plant
+// declaring none, caught by another check). A nondeterministic seed's
+// problem says where its runs first differed, as Run does.
 // And (TestKnownBaseNotes) known seeds are reported as known when they
 // fail by another check and as stale otherwise.
 func TestPlantProblems(t *testing.T) {
@@ -56,8 +65,13 @@ func TestPlantProblems(t *testing.T) {
 		{"a stall isn't another check", p, failed(&StuckError{Stuck: []string{"x"}}), reached, `seed 1 failed, but not by`},
 		{"known base bug, another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{2: "F8"}}, failed(inv("logs match"), inv("C1")), reached, ""},
 		{"only known base bugs failed", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("C1")), reached, `no seed of 10 failed by its own checks`},
+		{"only other checks, no known base", p, failed(inv("C1"), fin("C1"), errors.New("panic: boom")), reached,
+			`no seed of 10 failed by its own checks ["logs match" "converged"] (3 failed: 2 by "C1", 1 by a panic or another error)`},
+		{"known and other", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("C1"), inv("C1")), reached,
+			`(2 failed: 1 by "C1", 1 a known base bug)`},
 		{"an unknown seed by another check", Plant{Bug: p.Bug, Checks: p.Checks, KnownBase: map[uint64]string{1: "F8"}}, failed(inv("logs match"), inv("C1")), reached, `seed 2 failed, but not by`},
 		{"nondeterministic", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7}}}, reached, `seed 7 is nondeterministic`},
+		{"nondeterministic, located", p, Report{Runs: 10, Failed: failed(inv("logs match")).Failed, Nondeterministic: []Divergence{{Seed: 7, At: "  first difference at step 3, in the object it waited at"}}}, reached, `first difference at step 3, in the object it waited at`},
 	} {
 		got := plantProblems(c.p, c.rep, reg, before[:len(c.after)], c.after)
 		switch {
@@ -66,6 +80,10 @@ func TestPlantProblems(t *testing.T) {
 		case c.want != "" && !strings.Contains(strings.Join(got, "\n"), c.want):
 			t.Errorf("%s: problems %q, want one containing %q", c.name, got, c.want)
 		}
+	}
+	// A plant declaring no known base bugs: the summary doesn't mention them.
+	if got := strings.Join(plantProblems(p, failed(inv("C1")), reg, before, reached), "\n"); strings.Contains(got, "known base") {
+		t.Errorf("no KnownBase declared, but the problems say %q", got)
 	}
 }
 
@@ -146,5 +164,42 @@ func TestKnownBaseNotes(t *testing.T) {
 	}
 	if strings.Contains(got, "99") {
 		t.Errorf("a seed the sweep didn't run is reported:\n%s", got)
+	}
+}
+
+// Verifies: [fail-check-named]
+// Fails if: a FailCheck from a host's boot code doesn't fail the run as
+// an *InvariantError of its name, its name isn't registered (Plants
+// would say the setup doesn't register it), a plant naming it isn't
+// counted as caught, or a plant naming another check is.
+func TestFailCheckNamed(t *testing.T) {
+	setup := func(h *Harness) {
+		h.Always("logs match", func() error { return nil })
+		h.Host("db", func(w *dst.World) {
+			w.Sleep(time.Millisecond)
+			h.FailCheck("recovery keeps acked writes", errors.New("boot 1: record 7 lost"))
+			w.Sleep(time.Hour)
+		})
+	}
+	res := runSeed(1, Options{Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, setup, nil)
+	var inv *InvariantError
+	if !errors.As(res.Err, &inv) || inv.Name != "recovery keeps acked writes" || !strings.Contains(res.Err.Error(), "record 7 lost") {
+		t.Fatalf("the run failed with %v, want the named check's InvariantError", res.Err)
+	}
+	rep := Report{Runs: 1, Failed: []Result{res}, Results: []Result{res}}
+	registered := map[string]bool{}
+	for _, c := range res.checks {
+		registered[c] = true
+	}
+	if !registered["recovery keeps acked writes"] || !registered["logs match"] {
+		t.Fatalf("registered checks %v, want the Always and the FailCheck name", res.checks)
+	}
+	caught := Plant{Bug: "drop-acked", Checks: []string{"recovery keeps acked writes"}}
+	if got := plantProblems(caught, rep, registered, []int64{0}, []int64{1}); len(got) > 0 {
+		t.Errorf("a plant caught through FailCheck: problems %q, want none", got)
+	}
+	other := Plant{Bug: "drop-acked", Checks: []string{"logs match"}}
+	if got := strings.Join(plantProblems(other, rep, registered, []int64{0}, []int64{1}), "\n"); !strings.Contains(got, `failed, but not by ["logs match"]`) {
+		t.Errorf("a plant naming another check: problems %q, want the seed reported", got)
 	}
 }
