@@ -1,50 +1,61 @@
 # 3. Disks and crashes
 
-This chapter logs writes to disk, replays the log on restart, and turns
-on power loss, which keeps only what was synced and can tear the write
-in flight. The request ids go in the log too, and you'll see why. The code is in
+This chapter makes the KV store durable. It logs each write to disk,
+replays the log on restart, and turns on power loss. A power loss keeps
+only what was synced, and can tear a write that was in progress. The
+request ids go in the log too, and you'll see why. The code is in
 [`examples/tutorial/ch3`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch3).
 
-## Writing the log
+## Writing the log (WAL)
 
-Each write appends and syncs a record, `id key value version`, before
-applying it or answering:
+The store keeps a write-ahead log (WAL): before it applies a write or
+answers the client, it appends a record of the write to a file and syncs
+it. Each record is one line, `id key value version`:
 
 <<< @/../examples/tutorial/ch3/kv.go#put
 
-`s.log` is a `dst.File` from `w.FS()`, an `*os.File` in production. An
-acknowledged write is synced, so a crash can't lose it.
+`s.log` is a `dst.File` that the store opened with `w.FS()`. In
+production it is an `*os.File`. An acknowledged write has been synced,
+so a crash can't lose it.
 
 ## Replaying it
 
-On restart the main process runs again, and `Open` rebuilds the store
-from the log:
+After a restart, the host's main function runs again, and `Open`
+rebuilds the store from the log:
 
 <<< @/../examples/tutorial/ch3/kv.go#open
 
-As in the [Quickstart](/start/quickstart), the directory is synced and
-the log's end may be torn. Replay cuts the log at the first
-record that doesn't parse or whose version isn't the key's next. Nothing
-after it was synced, so no client was told of it.
+As in the [Quickstart](/start/quickstart), the store syncs the log's
+directory, and the end of the log may be torn. Replay cuts the log at
+the first record that doesn't parse, or whose version isn't the key's
+next one. Nothing after that point was synced, so no client was told
+about it.
 
-Replay also stops at a record with a zero byte in it. On a file system
-that lets a file's size reach the disk before its data (ext4 mounted
-`data=writeback`; the `disk.data-writeback` fault, which a test enables
-by name), a page that never landed reads as zeros inside the file. A
-sweep with that shape found a gap in the checks above: a record spanning
-two pages kept only its second page, so it read back as
-`\0\0\0\036 x c0-w263 420`: four fields and the right next version,
-with a garbage id. Replay applied it, the client retried under its real
-id, and the write was applied twice. A real log uses a checksum per
-record instead, because a real disk can return garbage, not only zeros.
+Replay also stops at a record that contains a zero byte. Some file
+systems can let a file's size reach the disk before its data, for
+example ext4 mounted with `data=writeback` (the `disk.data-writeback`
+fault, which a test enables by name). A page whose data never reached
+the disk then reads as zeros inside the file. A record that spans two
+pages can keep only its second half and read back as
+`\0\0\0\036 x c0-w263 420`. That has four fields and the right next
+version, but a garbage id, and replaying it would apply the write twice
+once the client retried under its real id. A production log should use
+a checksum per record instead, because a real disk can return garbage,
+not only zeros.
 
 ## The test
 
-It's chapter 2's test plus `host.power-loss` and `faults.PowerLossEffects()` (writes
-torn at a page boundary, holes, power loss inside I/O: what ext4, XFS
-and Btrfs do; `faults.StrictPOSIX()` adds what POSIX also allows).
-Power loss never hits the test's own host, so the workload's record
-survives.
+The test is chapter 2's test with two more kinds of fault:
+
+- `host.power-loss` cuts the power of the `kv` host.
+- `faults.PowerLossEffects()` decides what a power loss does to data
+  that was not yet synced. It can lose it, tear an overwrite at a page
+  boundary, or write a file's pages back out of order. It never touches
+  synced data. The [quickstart](/start/quickstart#what-a-power-loss-does-to-the-disk)
+  describes these effects.
+
+Power loss never hits the test's own host, so the workload's record of
+what the clients were told survives.
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
@@ -62,14 +73,16 @@ $ go test -run TestStore -v
 --- PASS: TestStore (1.28s)
 ```
 
-227 power losses, 50 crashes losing an unsynced write, and every acknowledged
-write applied once. Lines like "a crash lost an unsynced write" are the
-runner's markers: they show which situations the sweep reached.
+The sweep had 227 power losses, and 50 crashes that lost an unsynced
+write, and every acknowledged write was applied exactly once. Lines such
+as "a crash lost an unsynced write" are the runner's coverage markers.
+They show which situations the sweep reached.
 
 ## Breaking it
 
-Log each value but not its request id (`IDsNotLogged`). Writes survive,
-but a restart forgets which requests it has seen.
+Plant the bug `IDsNotLogged`, which logs each value but not its request
+id. Writes still survive a crash, but after a restart the store forgets
+which requests it has already seen.
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
@@ -77,7 +90,7 @@ $ KV_PLANT=IDsNotLogged go test -run TestPlanted -v
 seed 7 failed: final check "every write applied once" failed: 121 writes acknowledged, the store applied 122
 ```
 
-The replay shows the crashes:
+Replaying the seed with `-dst.v` shows the crashes:
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
@@ -90,14 +103,14 @@ $ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=7 -dst.v
 5.062601191s disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0
 ```
 
-No crash lost a write. One power loss left a synced record whose reply
-never went out. Its
-client retried once `kv` was back, and with no id in the log the store
-applied the retry as a new write. What makes a retry safe must survive
-the crash too.
+No crash lost a write. One power loss came after a record was synced but
+before its reply went out. The client retried once `kv` was back, and
+since the log had no id for the write, the store applied the retry as a
+new write. Whatever makes a retry safe must survive a crash too.
 
 ## What's missing
 
-Clients also read, and want the latest acknowledged write, which gets
-hard with a second copy. [Chapter 4](/tutorial/4-checks) adds a replica
-and checks the clients' history for linearizability.
+Clients also read, and expect the latest acknowledged write. That gets
+harder once there is a second copy of the data. [Chapter
+4](/tutorial/4-checks) adds a replica and checks the clients' history for
+linearizability.

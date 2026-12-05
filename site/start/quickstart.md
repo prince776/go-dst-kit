@@ -1,45 +1,72 @@
 # Quickstart
 
-In ten minutes you'll test a tiny store and watch the simulation find
-three bugs in twenty lines that look correct. The finished code is in
+In ten minutes you'll test a tiny note store and watch the simulation
+find three bugs in twenty lines of code that look correct. The finished code is in
 [`examples/tutorial/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/quickstart).
+
+Add the module to your project:
 
 ```sh
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-## The program to test: a store
+## The program to test: a note store
 
-A store appends notes to a file, one per line. When `Add` returns nil,
-the note must survive a crash.
+The store appends notes to a file, one per line. Its promise is simple:
+when `Add` returns nil, the note survives a crash. This is the store's
+production code:
 
 <<< @/snippets/quickstart/nosync/notes.go#store
 
-Where you'd write `os.OpenFile`, the store calls `w.FS()` on its
-`*dst.World`: the `os` package in production, a simulated disk in a
-test.
+Where you would write `os.OpenFile`, the store calls `w.FS().OpenFile` on
+its `*dst.World`. In production, `w.FS()` is the `os` package itself. In
+a test, it is a simulated disk.
 
 ## The test
 
-The test adds notes until the host loses power, and after every restart
-checks that every acknowledged note is there.
+The test runs the store on a simulated host. It adds notes until the
+host loses power, and after every restart it checks that every
+acknowledged note is still in the file. It lives in an ordinary
+`_test.go` file next to the store:
 
 <<< @/snippets/quickstart/nosync/notes_test.go#test
 
-- **`h.Host`** declares a host. Its function runs at boot and after
-  every restart, on a disk that kept only what was durable.
-- **`acked`** lives outside the host, so it survives crashes: the test's
-  memory of what the store promised.
-- **`Faults`**: hosts lose power (`host.power-loss`), I/O takes time so
-  power can fail mid-call (`points.latency`), and the disk keeps only
-  what was synced, maybe keeping a later page without an earlier one
-  (`faults.PowerLossEffects()`: what a power loss does under ext4, XFS
-  or Btrfs). `faults.StrictPOSIX()` adds what POSIX also allows and
-  those file systems don't do: an fsync that keeps a file's data but
-  not its name, a write torn at any byte. Two of the three bugs below
-  need it.
-- **`Seeds: 100`** runs a hundred histories, each seed deciding when
-  power fails, which unsynced writes survive, and every other choice.
+- **`h.Host`** declares a host, a simulated machine with its own disk.
+  Its function is the host's main function. It runs at boot and again
+  after every restart, on a disk that kept only what was durable.
+- **`acked`** lives in the test, outside the host, so it survives the
+  host's crashes. It is the test's record of what the store promised.
+- **`Seeds: 100`** runs a hundred different histories. Each seed decides
+  when power fails, which unsynced writes survive, and every other
+  choice.
+- **`Faults`** lists what may go wrong. `host.power-loss` cuts the host's
+  power. `points.latency` makes I/O calls take time, so power can fail in
+  the middle of one. `faults.PowerLossEffects()` decides what a power
+  loss does to the disk, and `faults.StrictPOSIX()` adds a few more
+  effects. Both are described below.
+
+### What a power loss does to the disk
+
+These faults only ever change data that was not yet synced. Once `Sync`
+(`fsync`) returns, the data it covered is never lost or changed. A
+power loss can do the following to unsynced data:
+
+- Lose any write, truncation or new file name that was not synced. A
+  later write can survive while an earlier one is lost.
+- Tear an overwrite: when power fails while a write of several pages is
+  being written back, the file keeps the new data up to a page boundary
+  and the old data after it.
+- Lose part of what was appended to a file after its last sync.
+
+These are what `faults.PowerLossEffects()` enables, and each was
+observed on real file systems (ext4 and XFS) by crash tests that cut
+power at every point of a real workload. `faults.StrictPOSIX()` adds
+three effects that POSIX allows but those file systems didn't show: a
+file's `fsync` that keeps its data but not its name, directory changes
+that survive out of order, and a write torn in the middle of a page. Code that relies on what one
+file system happens to do breaks on another, and these find that. The
+[fault specification](/reference/fault-spec) lists each fault, what it
+may and may never do, and the evidence for it.
 
 ## Run it
 
@@ -67,8 +94,8 @@ $ go test -run '^TestStore$' -dst.seed=1 -dst.v
 893.266818ms restart db (incarnation 1)
 ```
 
-Nothing was synced: `Write` returns once data is in the page cache, not
-on disk. **Bug one: `Add` never calls `Sync`.**
+Nothing was synced. `Write` returns once the data is in the operating
+system's page cache, before it is on disk. **Bug one: `Add` never calls `Sync`.**
 
 <<< @/snippets/quickstart/sync/notes.go#add
 
@@ -92,11 +119,11 @@ directory too.**
 
 <<< @/snippets/quickstart/syncdir/notes.go#open
 
-On ext4, XFS and Btrfs the file's own `fsync` happens to keep its name
-too, so there this never shows. POSIX doesn't promise it, and code that
-relies on it breaks on the file system that doesn't. That is what
-`faults.StrictPOSIX()` is for: without it the simulated disk behaves
-like those file systems and this test passes.
+On ext4, XFS and Btrfs, a file's own `fsync` happens to keep its name
+too, so this bug never shows there. POSIX doesn't promise it, so code
+that relies on it breaks on a file system that doesn't do it. Finding
+this kind of bug is what `faults.StrictPOSIX()` is for. Without it, the
+simulated disk behaves like those file systems and this run passes.
 
 ## And again
 
@@ -105,11 +132,12 @@ like those file systems and this test passes.
 seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
 ```
 
-Now a note is wrong. Power failed mid-write: only the first bytes of
-the line reached the disk (a *torn write*; inside a page it takes a
-device that tears a block, which is `faults.StrictPOSIX()` again). The
-next boot appended right after the fragment. **Bug three: before appending, cut the file back to its last
-complete line.**
+Now a note is wrong. Power failed in the middle of a write, and only the
+first bytes of the line reached the disk. This is a *torn write*. A tear
+inside a page takes a storage device that tears a block, which is one of
+the `faults.StrictPOSIX()` effects. The next boot appended its notes
+right after the fragment. **Bug three: before appending, cut the file
+back to its last complete line.**
 
 <<< @/snippets/quickstart/notes/notes.go#truncate
 
@@ -122,21 +150,21 @@ $ go test -v -run TestStore
 --- PASS: TestStore (0.92s)
 ```
 
-Over half an hour of simulated power failures in under a second. A
-pass means these hundred sampled histories kept every acknowledged
-note, not that none could lose one.
+That is over half an hour of simulated power failures in under a second.
+A pass means that these hundred sampled histories kept every
+acknowledged note. It doesn't prove that no history could lose one.
 
 ## What just happened
 
-Three classic storage bugs, invisible to a test that never cuts power
-at the wrong moment. The test stated the promise; the simulation
-supplied the histories.
+You found three classic storage bugs that a test which never cuts power
+at the wrong moment can't see. The test stated the store's promise, and
+the simulation supplied the histories that broke it.
 
 ## Where next
 
 - [The mental model](/start/concepts): hosts, processes, devices,
   services and faults.
-- [The tutorial](/tutorial/1-a-store-on-a-host): a replicated store in
-  seven steps, from hosts to CI.
+- [The tutorial](/tutorial/1-a-store-on-a-host): a replicated KV
+  store in seven steps.
 - [Migrating your code](/guides/migrating): bring an existing project
   onto a World.

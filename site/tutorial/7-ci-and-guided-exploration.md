@@ -1,17 +1,17 @@
 # 7. CI and guided exploration
 
-The test is finished. This chapter sets how it runs: a fast budget on
-every push, a wide one nightly, and guided exploration once the nightly
-sweep goes quiet. The code is in
+The test is finished. This chapter decides how it runs in your CI: a
+small number of seeds on every push, many more every night, and guided
+exploration once the nightly sweeps stop finding bugs. The code is in
 [`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
 
 ## Every push
 
-Leave `Seeds` unset:
+Leave `Seeds` unset in the test's options:
 
 <<< @/../examples/tutorial/ch7/kv_test.go#opts
 
-The default is 100 seeds, or 10 under `go test -short`:
+The default is then 100 seeds, or 10 under `go test -short`:
 
 <!-- recorded: examples/tutorial/ch7 -->
 ```text
@@ -20,18 +20,20 @@ $ go test -short -run TestStore -v
 --- PASS: TestStore (0.88s)
 ```
 
-A push always runs seeds 1 to 100, so a failure means the change broke
-something, and its replay line reproduces it anywhere.
+Every push runs the same seeds, 1 to 100. A failure therefore means the
+change broke something, and its replay line reproduces it on any
+machine.
 
-The planted-bug tests run too, so a change that blinds a check fails CI.
-They keep their own seeds: `-dst.seeds` and `-dst.first` reach `Run`
-alone.
-[Proving your checks work](/guides/proving-checks) keeps plants out of
-production with a build tag.
+The planted-bug tests from chapter 1 run on every push too, so a change
+that stops a check from catching its bug fails the build. They always
+run their own seeds, because `-dst.seeds` and `-dst.first` change only
+sweeps started by `dsttest.Run`. [Proving your checks
+work](/guides/proving-checks) shows how to keep the planted bugs out of
+production builds with a build tag.
 
 ## Every night
 
-Nightly, run a fresh range:
+Every night, run a larger range of fresh seeds:
 
 ```text
 $ go test -run TestStore -v -dst.seeds=200 -dst.first=random
@@ -39,29 +41,34 @@ $ go test -run TestStore -v -dst.seeds=200 -dst.first=random
 --- PASS: TestStore (8.80s)
 ```
 
-`-dst.first=random` prints the first seed, and failures name theirs, so
-they reproduce. Set `-dst.seeds` to what the night affords: most bugs in
-the [field notes](/case-studies/) were found by volume. `-dst.save`
-keeps failing paths in `testdata/dst/` for later runs to replay first
-([Running in CI](/guides/ci)).
+`-dst.first=random` picks a random first seed and prints it, and each
+failure names its own seed, so every failure reproduces. Set
+`-dst.seeds` to as many as the night has time for, because many bugs are
+found only by volume. `-dst.save` keeps the paths of failing runs in
+`testdata/dst/`, and later runs replay those first ([Running in
+CI](/guides/ci)).
 
 ## Guided exploration
 
-A sweep finds common bugs fast but rarely reaches a state that needs
-several unlikely things in a row. Guided exploration notices when a run
-reaches something rare, and continues from there many times.
+A sweep finds common bugs fast, but it rarely reaches a state that needs
+several unlikely things to happen in a row. Guided exploration notices
+when a run reaches something rare, and continues from that point many
+times.
 
-It steers by the runner's fault markers and yours: rare situations
-(`h.Sometimes`), a coarse state hash (`h.State`), and progress
-quantities whose high-water mark shows how deep a run got. Here, writes
-waiting on the index climb while it's down, and the store already
-exports that gauge:
+It steers by markers: the runner's own fault markers, and the ones you
+add. You can mark rare situations with `h.Sometimes`, give a coarse hash
+of the state with `h.State`, and report progress quantities, whose
+highest value shows how deep a run got. Here, the number of writes
+waiting on the index climbs while the index is down, and the store
+already exports that number as a gauge:
 
 <<< @/../examples/tutorial/ch7/kv.go#gauge
 
+The test reports the gauge to the runner as a progress quantity:
+
 <<< @/../examples/tutorial/ch7/kv_test.go#progress
 
-`-dst.explore=N` runs N guided runs in place of the sweep:
+`-dst.explore=N` makes N guided runs instead of a sweep:
 
 <!-- recorded: examples/tutorial/ch7 -->
 ```text
@@ -72,22 +79,24 @@ $ go test -run TestStore -v -dst.explore=300
 --- PASS: TestStore (13.74s)
 ```
 
-A fork that **struck** injected a fault right after forking. Still, a
-plain 300-seed sweep reached the same 249, in fewer steps: these bugs
-show up within a few seeds, and sweeps find those faster. Guidance
-pays on bugs rarer than about one in 1,000 seeds
-([when it pays](/guides/guided-exploration#when-it-pays)). Sweep
-first; explore once the sweep goes quiet. See [Finding rare
+A fork that **struck** injected a fault right after forking. Even so, a
+plain 300-seed sweep reached the same 249, in fewer steps. The bugs in
+this test show up within a few seeds, and sweeps find bugs like that
+faster. Guided exploration pays off on bugs rarer than about one in
+1,000 seeds ([when it pays](/guides/guided-exploration#when-it-pays)).
+Sweep first, and explore once the sweeps stop finding bugs. See [Finding rare
 bugs](/guides/guided-exploration).
 
 ## Where next
 
 That's the tutorial. The guides go deeper:
 
-- adopting the kit on existing code: [Migrating your code](/guides/migrating);
-- writing tests that find bugs: [Designing the workload](/guides/workload)
-  and [Checks that mean something](/guides/checks);
-- understanding a failure: [When a seed fails](/guides/debugging).
+- To adopt the kit in existing code, read [Migrating your
+  code](/guides/migrating).
+- To write tests that find bugs, read [Designing the
+  workload](/guides/workload) and [Checks that mean
+  something](/guides/checks).
+- To understand a failure, read [When a seed fails](/guides/debugging).
 
 [What you get out of the box](/start/out-of-the-box) lists every fault,
 detector and tool.
