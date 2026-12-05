@@ -15,8 +15,8 @@ by default (`fault.OffShare`). A sweep visits one fault class alone, two
 together, all at once, and none. Every failure prints its draws:
 
 ```text
-faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%);
-        disk.torn (rate 72.5%); host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+faults: disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
+        host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
 settings: sched uniform, start 2030-06-20T23:59:59.016723994Z, GOMAXPROCS 8, NumCPU 16,
           net latency 50µs+765µs, disk{ordered false, fsync 4µs}
 ```
@@ -68,6 +68,7 @@ timeouts must outlast them.
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
 | `host.power-loss`, `faults.PowerLossEffects()` | anything that persists |
+| `faults.StrictPOSIX()` | persistence that must be portable beyond ext4, XFS and Btrfs: a missing directory fsync and a record torn mid-line are found only with it |
 | `disk.errors`, `disk.full` | persistence that must survive a full or failing disk |
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |

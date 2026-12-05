@@ -216,7 +216,8 @@ $ go test -run TestStore
     seed 1 failed: after a restart: 637 notes acknowledged, only 0 on disk
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+                disk.torn-bytes (rate 85.7%);
+                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -245,14 +246,14 @@ func (s *Store) Add(note string) error {
 
 <!-- recorded: site/snippets/quickstart/sync | go test -run TestStore -->
 ```text
-seed 1 failed: after a restart: 318 notes acknowledged, only 0 on disk
+seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
 ```
 
 Still every note lost. The replay says:
 
-<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=1 -dst.v -->
+<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=2 -dst.v -->
 ```text
-319.139215ms disk db/root lost: notes.log (1 write); directory: create notes.log
+42.539452ms disk db/root lost: directory: create notes.log
 ```
 
 The data was synced, but the file's name lives in its directory, and
@@ -284,7 +285,7 @@ like those file systems and this test passes.
 
 <!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
 ```text
-seed 11 failed: after a restart: note 63 should be "note 63", the file has "note 6note 63"
+seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
 ```
 
 Now a note is wrong. Power failed mid-write: only the first bytes of
@@ -311,7 +312,7 @@ complete line.**
 
 ```text
 $ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 533ms (3756x), 3501459 steps
+    100 seeds from 1: 33m20s simulated in 845ms (2368x), 3501526 steps
 --- PASS: TestStore (0.92s)
 ```
 
@@ -1058,13 +1059,12 @@ survives.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 571ms (3501x), 1587208 steps
+    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       48 times
+          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)        9 times
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       32 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
@@ -1072,7 +1072,7 @@ $ go test -run TestStore -v
 --- PASS: TestStore (1.28s)
 ```
 
-229 power losses, 68 losing an unsynced write, and every acknowledged
+227 power losses, 50 crashes losing an unsynced write, and every acknowledged
 write applied once. Lines like "a crash lost an unsynced write" are the
 runner's markers: they show which situations the sweep reached.
 
@@ -1250,7 +1250,7 @@ faults:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 989ms (2022x), 2500793 steps
+    100 seeds from 1: 33m20s simulated in 999ms (2002x), 2499960 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -1438,7 +1438,7 @@ It passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.614s (1239x), 4547304 steps
+    100 seeds from 1: 33m20s simulated in 1.641s (1219x), 4547284 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
           point index.add: fail                               29 seeds ( 29.0%)      370 times
@@ -1691,8 +1691,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 14.415s (416x), 20278840 steps
-          a fork struck                                       63 seeds ( 21.0%)       72 times
+    300 seeds from 1: 1h40m0s simulated in 14.931s (402x), 20844739 steps
+          a fork struck                                       66 seeds ( 22.0%)       78 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -5614,8 +5614,8 @@ by default (`fault.OffShare`). A sweep visits one fault class alone, two
 together, all at once, and none. Every failure prints its draws:
 
 ```text
-faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%);
-        disk.torn (rate 72.5%); host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+faults: disk.holes (rate 98%); disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
+        host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
 settings: sched uniform, start 2030-06-20T23:59:59.016723994Z, GOMAXPROCS 8, NumCPU 16,
           net latency 50µs+765µs, disk{ordered false, fsync 4µs}
 ```
@@ -5667,6 +5667,7 @@ timeouts must outlast them.
 |---|---|
 | nothing | first: concurrency bugs, with exact checks |
 | `host.power-loss`, `faults.PowerLossEffects()` | anything that persists |
+| `faults.StrictPOSIX()` | persistence that must be portable beyond ext4, XFS and Btrfs: a missing directory fsync and a record torn mid-line are found only with it |
 | `disk.errors`, `disk.full` | persistence that must survive a full or failing disk |
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
