@@ -7453,6 +7453,13 @@ name.
   stays stalled for up to about as long again, at most 123s. A dial
   into a partition connects at its SYN's next retransmission after the
   heal, or fails with `ETIMEDOUT` after 132.5s.
+- So a test's **recovery phase** has to cover a retransmission: seconds,
+  not milliseconds. A dial begun while its target was powered off or cut
+  off connects at one of its SYN's retransmissions (1s apart for the
+  first four), and held data arrives at its sender's next one. A
+  workload that is still dialing when the phase ends fails the run as
+  "workload goroutines too slow". The sidecar example
+  (`examples/systems/sidecar`) uses 5s for that reason.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a reset.
   Keep-alive is on, as Go sets it: a connection whose peer lost power, is
