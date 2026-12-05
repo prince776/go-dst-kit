@@ -58,7 +58,7 @@ func sign(w *dst.World, msg []byte) ([]byte, error) {
 func pay(ctx context.Context, w *dst.World, bank Bank, order string) error {
 	// #region call
 	_, err := dst.Call(w, ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
-		dst.Errors{Before: func() error { return ErrUnavailable }}, // the error a refused call returns
+		dst.Errors{Before: func() error { return ErrUnavailable }},           // the error a refused call returns
 		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) }) // the call itself
 	// #endregion call
 	return err

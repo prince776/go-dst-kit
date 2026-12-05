@@ -46,7 +46,7 @@ func TestModel(t *testing.T) {
 		// #endregion device
 
 		// #region service
-		bank := &FakeBank{} // the fake, created outside any host so its ledger outlives an outage
+		bank := &FakeBank{}                                          // the fake, created outside any host so its ledger outlives an outage
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) }) // the service host for "bank.*" calls; its process only stays up
 		h.Host("shop", func(w *dst.World) {
 			pay(context.Background(), w, bank, "order-1") // the program under test, given the fake
