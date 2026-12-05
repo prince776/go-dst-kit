@@ -5,8 +5,7 @@ v0.3.0 renames and moves much of v0.2.x's API. The changelog's tables
 [Package `dsttest`](/reference/changelog#package-dsttest),
 [Renamed and removed in v0.3.0](/reference/changelog#renamed-and-removed-in-v0-3-0))
 list every name with what replaces it, and they are the guide. Most rows
-are mechanical: `dstupgrade` does those, working from types rather than
-text. This page gives the order to work in and the changes that need
+are mechanical renames. This page gives the order to work in and the changes that need
 you. It applies as well to code written against a main between v0.2.0
 and v0.3.0.
 
@@ -28,24 +27,13 @@ and v0.3.0.
    used `.../contrib`, require
    `go get github.com/prince776/go-dst-kit/integration/x`.
 
-3. **Run `dstupgrade`** in your module. It ships with `dstlint` and
-   `dstmigrate`, in the kit's `dstlint` module, and needs Go 1.26 or
-   later to install:
+3. **Rename.** Work through [The renames](#the-renames) below. Start
+   with the import paths, where each moved package's changelog row has
+   a `sed`, then let the compiler find the rest (build with
+   `go vet -tags dstbugs ./...` too, so files behind build tags are
+   covered). Run `go mod tidy`, and review `git diff`.
 
-   ```sh
-   go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest
-   cd your-module
-   dstupgrade -tags dstbugs ./...
-   go mod tidy
-   git diff
-   ```
-
-   `-tags` names build tags whose files it should rewrite too:
-   `dstbugs` for planted bugs, plus any of your own. It prints each
-   problem left, with a hint where the kit's name has no one-for-one
-   replacement, and exits 1 while any remain.
-
-4. **Fix what's left**, from [What needs you](#what-needs-you) below.
+4. **Fix the rest**, from [What needs you](#what-needs-you) below.
 
 5. **Update dstlint and dstmigrate.** They now need Go 1.26
    (`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`,
@@ -68,10 +56,10 @@ and v0.3.0.
 7. **Run the tests**, with enough seeds: see
    [When the tests run](#when-the-tests-run).
 
-## What `dstupgrade` rewrites
+## The renames
 
-Every mechanical row of the three tables. It moves the import paths
-first, which is a text change: until then the packages can't load.
+The mechanical rows of the three tables, grouped. Move the import paths
+first: until then nothing else type-checks.
 
 - **Import paths:**
   - `faults` → `fault/faults`
@@ -84,8 +72,7 @@ first, which is a text change: until then the packages can't load.
 
   The package names are unchanged, so only the import lines change.
 - **`dst`:**
-  - `dst.Call(ctx, w, ...)` → `dst.Call(w, ctx, ...)`, swapped only
-    where the World is the second argument.
+  - `dst.Call(ctx, w, ...)` → `dst.Call(w, ctx, ...)`: the World first.
   - `w.Buggify`, `w.Logf`, `w.Simulated()` → `dst.Buggify(w, ...)`,
     `dst.Logf(w, ...)`, `dst.Simulated(w)`. This covers
     `dst.Current().Simulated()`.
@@ -115,11 +102,11 @@ first, which is a text change: until then the packages can't load.
   - `Explore: 50` → `Explore: dsttest.ExploreOptions{Runs: 50}`.
   - `o.ExploreStrike` → `o.Explore.Strike`.
   - `ExploreBy: "markers,states"` → `By: []string{"markers", "states"}`.
-    An `ExploreBy` that isn't a literal becomes `strings.Split(s, ",")`.
-  - `StrictIdentity` is deleted.
+    An `ExploreBy` that isn't a literal: `strings.Split(s, ",")`.
+  - Delete `StrictIdentity`.
 - **`t` first:** `dsttest.Sweep`, `dsttest.Explore` and `shrink.Run`
-  now take the enclosing function's `*testing.T`, `B`, `F` or
-  `testing.TB` as their first argument.
+  now take the test's `*testing.T` (or `B`, `F`, `testing.TB`) as their
+  first argument.
 - **Others:**
   - `faults.Disk()` → `faults.PowerLossEffects()`.
   - `faults.Network`, `faults.Gray` and the other families → calls.
@@ -127,21 +114,19 @@ first, which is a text change: until then the packages can't load.
   - `simdisk.FS` → `simdisk.Disk`.
   - `sim.Env.Now()` → `Elapsed()`.
   - `simnet.ErrTimeout` → `os.ErrDeadlineExceeded`.
-  - In `//dst:ok` comments, the renamed rules get their new names.
+  - In `//dst:ok` comments, give the renamed rules their new names.
   - `//dst:ok Note: why` → `//dst:ok: Note: why`. It used to excuse
     every rule; left as it was, it would now read as a rule named
     `Note`.
 
-A rename applies only where the old name no longer type-checks against
-the new kit. So a `Crash` or `Restart` method of your own stays, and so
-does `fault.Process`'s `Restart`. Comments and strings stay as they
-were, apart from the marker and the `//dst:ok` comments above. A
-second run changes nothing.
+Rename only the kit's names, where the old one no longer compiles: a
+`Crash` or `Restart` method of your own stays, and so does
+`fault.Process`'s `Restart`. A blind text replace of `.Crash()` or
+`.Restart()` gets these wrong.
 
 ## What needs you
 
-These have no one-for-one replacement; `dstupgrade` prints each one it
-finds with a hint.
+These have no one-for-one replacement.
 
 - **`Result.Via` and `Result.FirstStates`** are unexported now, along
   with `Checkpoints`, `Expect`, `Forked`, `ForkSteps`, `FirstMarks`,
@@ -174,8 +159,7 @@ finds with a hint.
     run by `devicetest.FS`, `Net`, `RealFS`, `RealNet` and
     `NetLifecycle`.
 - **A wrapper of your own around `dst.Call`** that takes `(ctx, w)`:
-  `dstupgrade` swaps only direct calls of `dst.Call`, so swap the
-  arguments inside your wrapper yourself.
+  swap the arguments inside it, as well as at the direct calls.
 - **`err == simnet.ErrTimeout`** becomes `err == os.ErrDeadlineExceeded`,
   which misses a wrapped error: use `errors.Is`.
 

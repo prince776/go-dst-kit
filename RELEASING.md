@@ -130,10 +130,8 @@ users at the new path.
    fail, or lint by old rules, for anyone outside the repository. Tag
    before announcing, and after pushing the tag check, from an empty
    temporary module and with Go 1.26 or later, that
-   `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`,
-   `.../cmd/dstmigrate@latest` and `.../cmd/dstupgrade@latest` install
-   this version. The tag ships all three: the upgrading guide installs
-   `dstupgrade` that way.
+   `go install github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest`
+   and `.../cmd/dstmigrate@latest` install this version.
 4. **`integration/x/v0.3.0`.** Set its require to
    `github.com/prince776/go-dst-kit v0.3.0`, run `go mod tidy` with the
    replace commented out (it fetches root v0.3.0 from the proxy), put
@@ -146,7 +144,7 @@ before the next step, since each later step fetches the earlier ones.
 5. **Smoke.** After the last tag, run `tools/release-smoke.sh v0.3.0`
    with Go 1.26 or later. In an empty temporary module, with no replace
    and no workspace, it requires the four modules at that version from
-   the proxy, installs `dst`, `dstlint`, `dstmigrate` and `dstupgrade` with
+   the proxy, installs `dst`, `dstlint` and `dstmigrate` with
    `go install …@v0.3.0`, and builds, tests and lints the quickstart's
    store. It must print `release smoke v0.3.0: ok`.
 

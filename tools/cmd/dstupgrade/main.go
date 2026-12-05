@@ -19,19 +19,8 @@
 // Exit status: 0 if everything type-checks, 1 if problems are left, 2 on
 // a usage or load error.
 //
-// Verified:
-//   - [upgrade-every-row] Every mechanical row of the CHANGELOG's rename
-//     tables is rewritten, and code using only old names comes out
-//     type-checking against the kit as it is.
-//   - [upgrade-kit-names-only] A rename applies only to a kit name, and
-//     only where the old name no longer type-checks: a method of the
-//     system's own named Crash or Restart, or fault.Process's Restart,
-//     stays.
-//   - [upgrade-idempotent] A second run on the result changes nothing.
-//   - [upgrade-paths] Each moved import path, a subpackage of a moved
-//     prefix too, maps to its new path, and no other path moves.
-//   - [upgrade-leftovers] A use of a kit name gone without a one-for-one
-//     replacement is listed with its hint.
+// It is the repository's own tool, for upgrading our adopter forks, and
+// isn't published: build it here, cd tools && go build ./cmd/dstupgrade.
 package main
 
 import (
