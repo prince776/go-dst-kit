@@ -52,7 +52,7 @@ several unlikely things in a row. Guided exploration notices when a run
 reaches something rare, and continues from there many times.
 
 It steers by the runner's fault markers and yours: rare situations
-(`h.Sometimes`), a coarse state hash (`h.State`), and progress
+(`h.Mark`), a coarse state hash (`h.State`), and progress
 quantities whose high-water mark shows how deep a run got. Here, writes
 waiting on the index climb while it's down, and the store already
 exports that gauge:

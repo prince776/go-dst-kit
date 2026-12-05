@@ -116,12 +116,13 @@ package's row has a `sed` for its import lines.
 | a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
+| `Harness.Expect(names...)` | `Harness.Sometimes(name)` for each name, in setup (`dstupgrade` rewrites it) |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
 | `FaultState.Settings` (a string) | `FaultState.Summary`; `Settings` now means only the run's non-fault settings (`Harness.Settings`, `Result.Settings`) |
 | `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |
 | `dsttest.Host.Crash`, `Host.Restart` | `Host.PowerOff`, `Host.PowerOn` (as `fault.Host` says it); "kill" stays a process's word |
 | `fault.Host.Freeze`, `Thaw` | `Pause`, `Resume` |
-| marker `host crashed` | `host powered off` (`h.Expect` names it) |
+| marker `host crashed` | `host powered off` (`h.Sometimes` names it) |
 | event log `inject: freeze NAME`, `inject: thaw NAME` | `inject: pause NAME`, `inject: resume NAME` |
 | `link.cut`'s summary "a split of the nodes" | "a split of the hosts" |
 | `-dst.json` field `trace`; `"schema": 1` | `fingerprint`; `"schema": 2` (a reader of schema 1 must be updated) |
@@ -158,6 +159,11 @@ page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
 
+- **`h.Sometimes(name)`** now declares, in setup, that some seed of the
+  sweep must reach name, and returns the marker to call where it
+  happens (`elected := h.Sometimes("leader elected")`, then `elected()`);
+  called after setup it panics, naming the behaviour. `h.Mark(name)`
+  counts a behaviour without requiring it.
 - **A nondeterministic seed's report** says where its runs first
   differed in `Sweep` (logged) and `Plants`, as in `Run`, and names the
   lock or channel a goroutine handed off at and the goroutines it woke,

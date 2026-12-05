@@ -114,7 +114,7 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
+  `: slow`, `: stopped` or `: outage`, so `h.Sometimes("point objstore.put: fail-after")`
   ensures the ambiguous case was reached.
 
 ::: warning Crashes need something slow

@@ -6,8 +6,7 @@ aren't there.
 
 ## The kinds of check
 
-Four kinds, written with five calls (`Sometimes` and `Expect` work as a
-pair):
+Four kinds, written with four calls:
 
 <<< @/snippets/reference/reference_test.go#checks
 
@@ -16,7 +15,7 @@ pair):
 | `h.Always(name, fn)` | after every scheduling step | invariants that hold at every instant |
 | `h.Final(name, fn)` | once, after the recovery phase | the end state: replicas converged, the history linearizable |
 | `h.Failf(...)` | wherever the workload calls it | a check the workload makes inline |
-| `h.Sometimes(name)` + `h.Expect(names...)` | counted per seed, required across the sweep | coverage: something that must happen in some seed |
+| `h.Sometimes(name)`, in setup; the marker it returns, where it happens | counted per seed, required across the sweep | coverage: something that must happen in some seed |
 
 **`Always`** runs between steps, while no goroutine of the system runs,
 so it can read the system's fields without its locks. It must not use
@@ -37,8 +36,16 @@ of the run, a host's own code included: a boot that finds its recovered
 state wrong fails the run as the check `name`, and a plant names it like
 an `Always` or `Final`.
 
-**`Sometimes`** and **`Expect`** stop a workload that quietly stops
-writing, or a fault that never fires, from passing forever.
+**`Sometimes`** stops a workload that quietly stops writing, or a fault
+that never fires, from passing forever. Called in setup, it declares
+that at least one seed of the sweep must reach the behaviour, and
+returns its marker: call that where the behaviour happens, and each
+call counts it in the seed's coverage. At the end of the sweep, if no
+seed failed, `Run` fails the test with `no seed ever reached "leader
+changed"` for each declared behaviour no seed reached. Replaying one
+seed (`-dst.seed`) never fails for it. A name the runner records needs
+no marker call: `h.Sometimes("fault: link.cut")` requires that a link
+cut fired. `h.Mark(name)` counts a behaviour without requiring it.
 
 ## Black-box and white-box checks
 
@@ -68,9 +75,9 @@ fails the run with its seed and stack, so the system's own assertions
 `h.OnPanic` marks the panics that are a process stopping on purpose
 (fail-stop), which then crash the process instead.
 
-**Coverage from inside.** `h.Sometimes` records that a state was
-reached; `h.Expect` fails the sweep if no seed reached it. Call it from
-the workload, or from a hook your code exposes for tests.
+**Coverage from inside.** `h.Sometimes` declares a state some seed must
+reach; call its marker from the workload, or from a hook your code
+exposes for tests.
 
 ### Check what was recorded, not what you assume
 

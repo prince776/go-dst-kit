@@ -24,7 +24,7 @@ anchor:
 
 | Feature (`Explore.By`) | What it is | Forks resume |
 |---|---|---|
-| `markers` | a `Sometimes` marker reached | after its first hit (stable as code changes) |
+| `markers` | a marker reached (`Sometimes`, `Mark`, the runner's) | after its first hit (stable as code changes) |
 | `order` | two markers first reached in order, a then b | after b's first hit |
 | `states` | an abstract state the test reports (`h.State`) | after the step that first reached it |
 | `progress` | a new high-water level of a progress quantity (`h.Progress`) | after the step that first set it |

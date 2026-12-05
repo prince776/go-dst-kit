@@ -104,8 +104,8 @@ callers pass none.
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Fail`, `Failf` |
-| coverage | `Sometimes`, `Expect`, `Count` |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf` |
+| coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `On`, `Rate` |
 | driving faults by hand | `Partition`, `Heal` |

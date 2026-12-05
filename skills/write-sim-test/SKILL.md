@@ -33,19 +33,19 @@ func TestStore(t *testing.T) {
 			h.Host(name, func(w *dst.World) { serve(w, name) }) // runs again after each restart
 		}
 		acked := map[string]string{} // the model: outside every host, so it survives crashes
+		writeAcked := h.Sometimes("write acked") // a sweep where no write succeeds tested nothing
 		for c := range 2 {
 			h.Go(func(w *dst.World) { // clients, on the test's own host, which never fails
 				for i := 0; h.Phase() == dsttest.Faulty; i++ {
 					k, v := fmt.Sprint("k", w.Rand().IntN(8)), fmt.Sprint(c, "-", i)
 					if put(w, k, v) == nil {
 						acked[k] = v
-						h.Sometimes("write acked")
+						writeAcked()
 					}
 					w.Sleep(10 * time.Millisecond)
 				}
 			})
 		}
-		h.Expect("write acked") // a sweep where no write succeeds tested nothing
 		h.Final("acknowledged writes survive", func(w *dst.World) error { return readBack(w, acked) })
 	})
 }
@@ -75,7 +75,8 @@ changes (`examples/mistakes/wal` is the worked example; read its
 - A Final powers the host off and reads what its disk kept:
   `m.PowerOff()`, then the library's read function on `m.World().FS()`.
 - Opening can fail for a while under disk faults: retry as a service
-  retries its startup, and `h.Sometimes` it.
+  retries its startup, and count it with `h.Mark` (or require it with
+  `h.Sometimes` if the sweep must reach it).
 
 ## Steps
 
@@ -144,8 +145,9 @@ changes (`examples/mistakes/wal` is the worked example; read its
    - For linearizability record a `check.History` and use
      `check.Linearizable`; mark a timed-out write `Abandon`, not `Fail`.
      For crash recovery of an ordered log, `check.Prefix`.
-   - Pair each `h.Sometimes` with `h.Expect`, so a sweep that never
-     reached it fails instead of passing.
+   - Declare what must happen with `h.Sometimes` in setup and call its
+     marker where it happens, so a sweep that never reached it fails
+     instead of passing.
 
 4. **Add faults one family at a time.** `Options.Faults` defaults to
    none. Enable one family (`host.power-loss`, then `link.cut`, then

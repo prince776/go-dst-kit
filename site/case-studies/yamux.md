@@ -56,7 +56,7 @@ reads the echo within a deadline. Two checks:
 - `every echo is exact`: no completed stream came back different.
 - `with no faults, every stream completes` (fault-free seeds only).
 
-`h.Expect` requires some stream past the window to be echoed. 50 seeds
+`h.Sometimes` requires some stream past the window to be echoed. 50 seeds
 with resets and latency spikes take under a second.
 
 The plants (`dsttest.Plants`, `go test -tags dstbugs`) are `dstbugs.Bug`

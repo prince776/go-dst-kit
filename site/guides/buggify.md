@@ -41,7 +41,7 @@ A path that breaks the system's contract finds bugs that aren't there.
 | **Per call** | an active point returns true on about a quarter of calls |
 | **When** | only during the fault phase; false in the recovery phase and always false in the real World |
 | **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
-| **Coverage** | each firing counts as `buggify NAME`, so `h.Expect("buggify tiny-batch")` fails a sweep that never took the path |
+| **Coverage** | each firing counts as `buggify NAME`, so `h.Sometimes("buggify tiny-batch")` fails a sweep that never took the path |
 
 ## Buggify or an injected fault?
 

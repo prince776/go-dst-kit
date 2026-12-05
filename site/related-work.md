@@ -144,7 +144,7 @@ wall hours.
 | adversarial but legal disk | FoundationDB, TigerBeetle | `simfs` |
 | crashes inside I/O calls | ALICE, CrashMonkey, gosim's syscall layer | power loss inside I/O |
 | determinism self-check | S2, gosim | runs seeds twice, compares fingerprints |
-| always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes`, `h.Expect` |
+| always/sometimes assertions | Antithesis | `h.Always`, `h.Sometimes` |
 | linearizability of client histories | Jepsen/Knossos, porcupine | `check.Linearizable` |
 | static check for escapes | Temporal's `workflowcheck` | `dstlint` |
 | sometimes-assertions as checkpoints to fork from | Antithesis | `dsttest.Explore` |

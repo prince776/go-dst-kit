@@ -104,7 +104,7 @@ func (f Faulty) Transfer(ctx context.Context, from, to string, n int) error {
 
 8. **Check they fired.** Each firing counts as a marker (`point NAME:
    fail`, `: fail-after`, `: slow`, `: outage`), so
-   `h.Expect("point bank.transfer: fail-after")` fails a sweep that never
+   `h.Sometimes("point bank.transfer: fail-after")` fails a sweep that never
    reached the ambiguous case.
 
 9. **Free it at the run's end.** A goroutine still blocked when a run
