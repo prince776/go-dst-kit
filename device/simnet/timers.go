@@ -435,6 +435,19 @@ func wheel(d time.Duration) time.Duration {
 	return time.Duration((ticks>>shift+1)<<shift) * time.Millisecond
 }
 
+// nextAfter is the next firing of a schedule (retransmitAt) after waited:
+// the first entry at or past it, or def if none is left. nextRetransmission
+// uses at >= waited (a retransmission due now fires now); armRetransmit
+// starts its timer strictly after (at > waited).
+func nextAfter(schedule []time.Duration, waited, def time.Duration, atOrPast bool) time.Duration {
+	for _, at := range schedule {
+		if atOrPast && at >= waited || !atOrPast && at > waited {
+			return at
+		}
+	}
+	return def
+}
+
 // unacknowledged reports whether anything this direction sent is
 // unacknowledged, and when the oldest of it was first transmitted.
 func (p *pipe) unacknowledged() (since time.Duration, owed bool) {
@@ -461,13 +474,7 @@ func (e *endpoint) armRetransmit() {
 		return
 	}
 	waited := e.n.env.Elapsed() - since
-	next := retransmitGiveUp
-	for _, at := range retransmitAt {
-		if at > waited {
-			next = at
-			break
-		}
-	}
+	next := nextAfter(retransmitAt, waited, retransmitGiveUp, false)
 	e.rtArmed = true
 	e.n.env.After(max(next-waited, 0), e.retransmit)
 }

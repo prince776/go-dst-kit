@@ -444,10 +444,8 @@ func (p *pipe) pump() {
 func (p *pipe) nextRetransmission() (time.Duration, bool) {
 	since := p.segs[0].sent
 	waited := p.n.env.Elapsed() - since
-	for _, at := range retransmitAt {
-		if at >= waited {
-			return since + at, true
-		}
+	if at := nextAfter(retransmitAt, waited, 0, true); at >= waited {
+		return since + at, true
 	}
 	return 0, false
 }
