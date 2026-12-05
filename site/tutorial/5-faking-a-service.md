@@ -79,7 +79,7 @@ $ go test -run TestStore -v
 ## Breaking it
 
 `NewKeyOnRefused` treats a refusal as "nothing happened" and retries
-under a fresh key. Seed 1 fails:
+under a fresh key. Seed 2 fails:
 
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
@@ -92,7 +92,7 @@ replay shows the write arriving twice:
 
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
-$ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=1 -dst.v
+$ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 2.495978224s mirror c0-35: attempt 1 as c0-35: index: request refused
 2.515977316s mirror c0-35: attempt 2 as c0-35-1: <nil>
  8.96891748s mirror c0-35: attempt 1 as c0-35: <nil>

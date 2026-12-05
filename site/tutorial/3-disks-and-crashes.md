@@ -81,7 +81,7 @@ The replay shows the crashes:
 
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
-$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=2 -dst.v
+$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=7 -dst.v
 546.754333ms inject: power off kv
 546.754333ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0, directory changes out of order=false
 598.494122ms restart kv (incarnation 1)
