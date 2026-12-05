@@ -36,7 +36,7 @@ day-to-day testing: `CONTRIBUTING.md`.
 | `dsttest/check/` | linearizability checker, KV model, World-timed History |
 | `integration/dsthttp/` | net/http over the World (core module) |
 | `integration/dstgrpc/` | gRPC over the World (own module: grpc v1.84.0, the last for Go 1.25) |
-| `integration/x/` | errgroup, rate, dstslog (own module: x/sync, x/time; experimental, outside the stability promise) |
+| `integration/x/` | errgroup, semaphore, rate, dstslog (own module: x/sync, x/time; experimental, outside the stability promise) |
 | `dstlint/` | the linter and `dstmigrate` (own module: x/tools, Go 1.26); one substitution table in `dstlint/internal/subst` drives both and the site's table |
 | `cmd/dst/`, `cmd/dstbench/` | the CLI for bundles (explain, trace, diff, replay, timeline); the benchmark tool |
 | `tools/oracle/crash/` | a manually run job that crashes real file systems and records what they can do |

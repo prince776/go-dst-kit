@@ -16,7 +16,7 @@ documents every identifier, with runnable examples.
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](/internals/shrinking) | shrinking a failing run; no compatibility promise |
-| `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
+| `integration/x/errgroup`, `integration/x/semaphore`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `semaphore.Weighted`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
 [Compatibility](/reference/compatibility).

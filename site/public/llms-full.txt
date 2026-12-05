@@ -6273,7 +6273,7 @@ documents every identifier, with runnable examples.
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
 | [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
-| `integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
+| `integration/x/errgroup`, `integration/x/semaphore`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `semaphore.Weighted`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
 [Compatibility](reference/compatibility.md).
@@ -7831,6 +7831,13 @@ reference.
 
 A World's methods are now only what standard-library code does; the
 kit's own helpers are `dst` functions.
+
+### Module `integration/x`
+
+New: `integration/x/semaphore`, `golang.org/x/sync/semaphore` for a
+World: `semaphore.NewWeighted(w, n)` in place of
+`semaphore.NewWeighted(n)`. A simulated `Acquire` waits on the World;
+x/sync's own waits on its mutex and channels, outside the simulation.
 
 ### Package `dsttest`
 
