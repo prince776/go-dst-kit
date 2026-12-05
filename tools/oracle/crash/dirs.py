@@ -29,8 +29,7 @@ data where it has any.
   dir-reorder         a later change there, an earlier one not
   dir-reorder-fsync   ... where the later one is y or w, made durable by
                       an fsync that wasn't of the earlier one's directory
-  dir-rename-split    x both in d1 and in d3, or neither while a later
-                      change is there
+  dir-rename-split    x both in d1 and in d3
   dir-data-lost       a name there whose fsynced data isn't (y, after
                       its fsync)
   synced-lost         d1, d2 or d3 gone
@@ -102,7 +101,7 @@ def check(d):
             shapes.add("dir-reorder")
             if later in ("y", "w"):
                 shapes.add("dir-reorder-fsync")
-    if inx and moved or (not inx and not moved and any(seq[1:])):
+    if inx and moved:
         shapes.add("dir-rename-split")
     data = []
     for name in ("d1/x", "d2/y", "d3/z", "d3/x2", "d1/w", "d2/v"):

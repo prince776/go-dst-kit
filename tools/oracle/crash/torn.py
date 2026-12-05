@@ -14,6 +14,8 @@ prep makes the durable starting state (everything fsynced):
         another file (each fsynced), so its blocks are not contiguous;
         run overwrites it with one 16-page write of 'F'.
   grow  1 page of 'g'; run appends 512 pages of 'G' in one write.
+  huge  1 page of 'h'; run appends 12288 pages (48 MiB) of 'H' in one
+        write: more than writeback takes in one pass.
 
 natural leaves writeback to the flusher; range asks for writeback of the
 second half of big and grow first (sync_file_range); commit fsyncs
@@ -26,11 +28,13 @@ the tree: each file as runs of one letter per 4K page ("t*600W*424";
 
   torn-overwrite           big or frag is new in part (old and new pages)
   torn-overwrite-not-prefix  ... and the new pages aren't a prefix
-  torn-append              grow's size covers part of the appended pages
-  torn-append-not-data     inside grow's size a page that isn't 'G'
+  torn-append              grow's or huge's size covers part of the
+                           appended pages
+  torn-append-not-data     inside that size a page that isn't the
+                           append's data
   torn-in-page             a page holding old and new bytes (a tear
                            inside a page: below the file system's unit)
-  torn-append-mid-page     grow's size isn't a whole number of pages
+  torn-append-mid-page     that size isn't a whole number of pages
   synced-lost              something fsynced before the workload changed
 """
 import ctypes, os, sys, time
@@ -39,7 +43,7 @@ PAGE = 4096
 libc = ctypes.CDLL("libc.so.6", use_errno=True)
 libc.sync_file_range.argtypes = [ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_uint]
 SYNC_FILE_RANGE_WRITE = 2
-BIG, FRAG, GROW = 1024, 16, 512
+BIG, FRAG, GROW, HUGE = 1024, 16, 512, 12288
 
 
 def fsync_path(path):
@@ -63,6 +67,7 @@ def start_writeback(fd, page, pages):
 def prep(d):
     durable(f"{d}/big", b"t" * BIG * PAGE)
     durable(f"{d}/grow", b"g" * PAGE)
+    durable(f"{d}/huge", b"h" * PAGE)
     frag = os.open(f"{d}/frag", os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
     filler = os.open(f"{d}/filler", os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
     for _ in range(FRAG):
@@ -83,6 +88,9 @@ def run(d, mode, settle):
     os.pwrite(big, b"W" * BIG * PAGE, 0)
     os.pwrite(frag, b"F" * FRAG * PAGE, 0)
     os.write(grow, b"G" * GROW * PAGE)
+    huge = os.open(f"{d}/huge", os.O_WRONLY | os.O_APPEND)
+    if os.write(huge, b"H" * HUGE * PAGE) != HUGE * PAGE:
+        raise SystemExit("torn.py: the 48 MiB append was a short write")
     if mode == "commit":
         fd = os.open(f"{d}/other", os.O_WRONLY)
         os.write(fd, b"+")
@@ -94,7 +102,7 @@ def run(d, mode, settle):
         start_writeback(frag, FRAG // 2, FRAG // 2)
         time.sleep(1)
     time.sleep(settle)
-    for fd in (big, frag, grow):
+    for fd in (big, frag, grow, huge):
         os.close(fd)
 
 
@@ -149,18 +157,19 @@ def check(d):
             shapes.add("torn-overwrite")
             if isnew != sorted(isnew, reverse=True):
                 shapes.add("torn-overwrite-not-prefix")
-    data = read(d, "grow")
-    if data is None or len(data) < PAGE or data[:PAGE] != b"g" * PAGE:
-        shapes.add("synced-lost")
-        tree.append("grow=" + ("-" if data is None else runs(pages(data))))
-    else:
+    for name, old, new, n in (("grow", "g", "G", GROW), ("huge", "h", "H", HUGE)):
+        data = read(d, name)
+        if data is None or len(data) < PAGE or data[:PAGE] != old.encode() * PAGE:
+            shapes.add("synced-lost")
+            tree.append(f"{name}=" + ("-" if data is None else runs(pages(data))))
+            continue
         p = pages(data)
-        tree.append(f"grow={runs(p)}")
+        tree.append(f"{name}={runs(p)}")
         if len(data) % PAGE:
             shapes.add("torn-append-mid-page")
-        if PAGE < len(data) < (1 + GROW) * PAGE:
+        if PAGE < len(data) < (1 + n) * PAGE:
             shapes.add("torn-append")
-        if any(c != "G" for c in p[1:]):
+        if any(c != new for c in p[1:]):
             shapes.add("torn-append-not-data")
             if "?" in p[1:]:
                 shapes.add("torn-in-page")

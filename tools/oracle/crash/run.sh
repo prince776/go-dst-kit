@@ -17,6 +17,10 @@
 #          file, appended (torn.py; natural, range, commit)
 #   dirs   directory changes across three directories, some made durable
 #          by a file's or a directory's fsync (dirs.py; natural, commit)
+#   nest   an fsync of a file or a directory inside directories made
+#          just before and never fsynced (nest.py; natural). Its crash
+#          points are every block write, and a scenario counts as lost
+#          only at points after its fsync returned (a mark in the log).
 #
 # ORACLE_WORKLOADS picks some ("torn dirs"); ORACLE_CONFIGS some file
 # system configurations by name.
@@ -39,6 +43,7 @@ mkdir -p "$out" "$work" /mnt/oracle /mnt/oracle-check
 modprobe dm_log_writes
 
 if [ ! -x "$work/replay-log" ]; then
+  rm -rf "$work/xfstests"
   git clone -q --depth 1 https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git "$work/xfstests" ||
     git clone -q --depth 1 https://github.com/kdave/xfstests.git "$work/xfstests"
   gcc -O1 -o "$work/replay-log" "$work/xfstests/src/log-writes/replay-log.c" "$work/xfstests/src/log-writes/log-writes.c" -I"$work/xfstests/src/log-writes"
@@ -49,7 +54,9 @@ replay="$work/replay-log"
 # "commit" mode, where a journal commit must come first.
 flusher() { echo "$1" > /proc/sys/vm/dirty_writeback_centisecs; echo "$1" > /proc/sys/vm/dirty_expire_centisecs; }
 
-# name | mkfs command | mount options
+# name | mkfs command | mount options | check before mounting after a crash
+# (a file system without a journal is repaired by e2fsck at boot, not by
+# a replay at mount)
 settle=${ORACLE_SETTLE:-35}
 all_configs=(
   "ext4-ordered|mkfs.ext4 -q -F|"
@@ -58,14 +65,16 @@ all_configs=(
   "ext4-writeback-nodelalloc|mkfs.ext4 -q -F|data=writeback,nodelalloc"
   "xfs|mkfs.xfs -q -f|"
   "btrfs|mkfs.btrfs -q -f|"
+  "ext4-nojournal|mkfs.ext4 -q -F -O ^has_journal||e2fsck -fy"
+  "ext2|mkfs.ext2 -q -F||e2fsck -fy"
 )
 
 configs=()
 for c in "${all_configs[@]}"; do
   if [ -z "${ORACLE_CONFIGS:-}" ] || [[ " $ORACLE_CONFIGS " == *" ${c%%|*} "* ]]; then configs+=("$c"); fi
 done
-workloads=${ORACLE_WORKLOADS:-pages torn dirs}
-modes() { case $1 in pages|torn) echo natural range commit ;; dirs) echo natural commit ;; esac; }
+workloads=${ORACLE_WORKLOADS:-pages torn dirs nest}
+modes() { case $1 in pages|torn) echo natural range commit ;; dirs) echo natural commit ;; nest) echo natural ;; esac; }
 prog() { case $1 in pages) echo "$here/workload.py" ;; *) echo "$here/$1.py" ;; esac; }
 classify() {
   case $1 in pages) python3 "$here/check.py" "$2" ;; *) python3 "$here/$1.py" check "$2" ;; esac
@@ -81,7 +90,7 @@ trap cleanup EXIT
 
 : > "$out/points.tsv"
 for config in "${configs[@]}"; do
-  IFS='|' read -r name mkfs opts <<< "$config"
+  IFS='|' read -r name mkfs opts fsck <<< "$config"
   for wl in $workloads; do
   for mode in $(modes "$wl"); do
     cleanup
@@ -93,13 +102,15 @@ for config in "${configs[@]}"; do
     sectors=$(blockdev --getsz "$data")
     dmsetup create oracle-log --table "0 $sectors log-writes $data $log"
     mount ${opts:+-o "$opts"} /dev/mapper/oracle-log /mnt/oracle
+    echo "$name: mounted as $(findmnt -n -o FSTYPE,OPTIONS /mnt/oracle)"
     if [ "$mode" = commit ]; then flusher 700; else flusher 100; fi
     python3 "$(prog "$wl")" prep /mnt/oracle "$mode"
     # The page cache forgets the files, so the workload's one-page
     # writes are one-page folios, written back one by one.
     sync; echo 3 > /proc/sys/vm/drop_caches
     dmsetup message oracle-log 0 mark prep
-    python3 "$(prog "$wl")" run /mnt/oracle "$mode" "$settle"
+    if [ "$wl" = nest ]; then python3 "$(prog "$wl")" run /mnt/oracle; sleep 2
+    else python3 "$(prog "$wl")" run /mnt/oracle "$mode" "$settle"; fi
     dmsetup message oracle-log 0 mark end
     umount /mnt/oracle
     dmsetup remove oracle-log
@@ -114,6 +125,12 @@ for config in "${configs[@]}"; do
     rdev=$(losetup -f --show "$work/replay.img")
     "$replay" --log "$log" --replay "$rdev" --limit "$first" > /dev/null
     step=$(( (last - first) / 600 + 1 ))   # at most about 600 crash points
+    declare -A synced=()
+    if [ "$wl" = nest ]; then
+      for sc in a b c d e f g; do
+        synced[$sc]=$("$replay" --log "$log" --find --end-mark "nest-$sc" | awk -F@ '{print $1}' | tr -dc 0-9)
+      done
+    fi
     for ((n = first; n <= last; n += step)); do
       if (( n > first )); then
         "$replay" --log "$log" --replay "$rdev" --start-entry $((n - step)) --limit "$step" > /dev/null
@@ -121,6 +138,10 @@ for config in "${configs[@]}"; do
       sync
       cp --sparse=always "$work/replay.img" "$work/crash.img"
       cdev=$(losetup -f --show "$work/crash.img")
+      NEST_DONE=""
+      for sc in "${!synced[@]}"; do if (( synced[$sc] <= n )); then NEST_DONE+=" $sc"; fi; done
+      export NEST_DONE
+      if [ -n "$fsck" ]; then $fsck "$cdev" > "$work/fsck.out" 2>&1 || true; fi
       if mount ${opts:+-o "$opts"} "$cdev" /mnt/oracle-check 2> "$work/mount.err"; then
         IFS=$'\t' read -r shapes tree < <(classify "$wl" /mnt/oracle-check)
         umount /mnt/oracle-check
@@ -143,6 +164,7 @@ order = {
     "pages": ["(some overwrites)", "(some appends)", "(names)", "overwrite-reorder", "append-hole", "append-not-data", "append-not-prefix", "write-torn", "dir-reorder", "dir-rename-split", "synced-lost"],
     "torn": ["torn-overwrite", "torn-overwrite-not-prefix", "torn-append", "torn-append-not-data", "torn-in-page", "torn-append-mid-page", "synced-lost"],
     "dirs": ["dir-reorder", "dir-reorder-fsync", "dir-rename-split", "dir-data-lost", "synced-lost"],
+    "nest": [f"(synced:{s})" for s in "abcdefg"] + [f"lost:{s}" for s in "abcdefg"],
 }
 for wl in order:
     mine = [r for r in rows if r[1] == wl]
