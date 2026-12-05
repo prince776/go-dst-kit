@@ -142,7 +142,10 @@ func rel(dir, line string) string { return strings.TrimPrefix(line, dir+string(f
 
 func load(dir string, patterns []string, tags string) ([]*packages.Package, error) {
 	cfg := &packages.Config{
-		Mode:  packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
+		// NeedDeps type-checks the dependencies from source too: export
+		// data is the toolchain's, in a format an older x/tools can't
+		// read (Go 1.27's is version 5), and this must work on any Go.
+		Mode:  packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
 		Dir:   dir,
 		Tests: true,
 		Fset:  token.NewFileSet(),
