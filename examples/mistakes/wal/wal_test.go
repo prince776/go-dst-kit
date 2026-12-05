@@ -159,7 +159,11 @@ func TestPlantedBugs(t *testing.T) {
 // plants pass (a control: with faults.StrictPOSIX() these seeds catch
 // both, TestPlantedBugs).
 func TestStrictPOSIXBugsNeedIt(t *testing.T) {
-	for name, bugs := range map[string]wal.Bugs{"NoDirSync": {NoDirSync: true}, "NoTruncateTornTail": {NoTruncateTornTail: true}} {
+	for _, c := range []struct {
+		name string
+		bugs wal.Bugs
+	}{{"NoDirSync", wal.Bugs{NoDirSync: true}}, {"NoTruncateTornTail", wal.Bugs{NoTruncateTornTail: true}}} {
+		name, bugs := c.name, c.bugs
 		o := opts
 		o.Seeds, o.DeterminismChecks = 100, -1
 		o.Faults = fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)
