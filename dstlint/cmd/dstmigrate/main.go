@@ -201,10 +201,19 @@
 //     the program behaves the same, deferred functions skipped by Exit
 //     included. log.Fatal and its kin stay (dstlint reports them):
 //     rewriting them would change what is logged.
+//   - [loads-or-says-why] A run that loads nothing, or whose packages
+//     every one fails to load because the tool's Go is older than the
+//     module's ("package requires newer Go version", "go.mod requires
+//     go >= ...": go list answers a too-new go directive with no
+//     packages and no error, so the run would otherwise change nothing
+//     and exit 0), exits non-zero, naming the cause and the fix (build
+//     the tool with the project's toolchain). dstlint's pre-check says
+//     the same before its checker fails the run.
 package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -229,6 +238,7 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/imports"
 
+	"github.com/prince776/go-dst-kit/dstlint/internal/loadfail"
 	"github.com/prince776/go-dst-kit/dstlint/internal/subst"
 )
 
@@ -414,6 +424,12 @@ func main() {
 	}
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo, Tests: *tests}
 	pkgs, err := packages.Load(cfg, flag.Args()...)
+	// A load that found nothing, or failed only because the tool's Go is
+	// older than the module's, must not read as a quiet pass
+	// ([loads-or-says-why]).
+	if why := loadfail.Check(err, pkgs, flag.Args()); why != "" {
+		fatal(errors.New(why))
+	}
 	if err != nil {
 		fatal(err)
 	}

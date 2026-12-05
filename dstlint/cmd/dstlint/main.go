@@ -17,11 +17,18 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"github.com/prince776/go-dst-kit/dstlint"
+	"github.com/prince776/go-dst-kit/dstlint/internal/loadfail"
 )
 
 func main() {
 	if pats, tags, tests := args(os.Args[1:]); len(pats) > 0 {
-		if n, err := inScope(pats, tags, tests); err == nil && n == 0 {
+		n, pkgs, err := inScope(pats, tags, tests)
+		// A load that found nothing, or failed only because the tool's Go
+		// is older than the module's, must not read as a quiet pass
+		// ([loads-or-says-why]); the checker below fails the run too.
+		if why := loadfail.Check(err, pkgs, pats); why != "" {
+			fmt.Fprintln(os.Stderr, "dstlint: "+why)
+		} else if n == 0 {
 			fmt.Fprintf(os.Stderr, "dstlint: none of these packages is simulated code, so nothing was checked: "+
 				"a package is when one of its non-test files imports %s, or a file of it has a //dst:simulated comment\n", dstPath)
 		}
@@ -64,14 +71,16 @@ func args(a []string) (pats []string, tags string, tests bool) {
 var marker = regexp.MustCompile(`(?m)^\s*//dst:(simulated|real)\s*$`)
 
 // inScope counts the packages that are simulated code (dstlint.InScope).
-func inScope(pats []string, tags string, tests bool) (int, error) {
+// Its packages go to loadfail.Check, which says when a load silently
+// found nothing ([loads-or-says-why]).
+func inScope(pats []string, tags string, tests bool) (int, []*packages.Package, error) {
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedImports, Tests: tests}
 	if tags != "" {
 		cfg.BuildFlags = []string{"-tags=" + tags}
 	}
 	pkgs, err := packages.Load(cfg, pats...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	n := 0
 	for _, p := range pkgs {
@@ -79,7 +88,7 @@ func inScope(pats []string, tags string, tests bool) (int, error) {
 		for _, f := range p.GoFiles {
 			src, err := os.ReadFile(f)
 			if err != nil {
-				return 0, err
+				return 0, nil, err
 			}
 			for _, m := range marker.FindAllSubmatch(src, -1) {
 				real = real || string(m[1]) == "real"
@@ -93,5 +102,5 @@ func inScope(pats []string, tags string, tests bool) (int, error) {
 			n++
 		}
 	}
-	return n, nil
+	return n, pkgs, nil
 }
