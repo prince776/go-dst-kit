@@ -43,6 +43,11 @@ A path that breaks the system's contract finds bugs that aren't there.
 | **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
 | **Coverage** | each firing counts as `buggify NAME`, so `h.Sometimes("buggify tiny-batch")` fails a sweep that never took the path |
 
+To require a path, declare it in setup; the runner counts its firings,
+so the marker `Sometimes` returns goes unused:
+
+<<< @/snippets/fakes/require.go#require-buggify
+
 ## Buggify or an injected fault?
 
 | | Injected fault | Buggify |

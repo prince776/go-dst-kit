@@ -125,13 +125,17 @@ func (h *Harness) Feature(name string) bool {
 // goroutine, a host's start function, a check) it panics, as a behaviour
 // declared only where it happens would never be required.
 //
-// The name may also be one the runner records, whose marker needn't be
-// called: "fault: NAME" for each injection of a fault ("fault:
-// host.power-loss"), "point NAME: OUTCOME" for a fault point's
-// ("point objstore.put: fail-after"), "buggify NAME", a host's or
-// process's events ("host powered off", "process killed") and a
-// component's sim.Env.Mark. Declaring one requires a seed of the sweep to
-// reach it, as for the test's own.
+// The name may also be one the runner records: "fault: NAME" for each
+// injection of a fault, "point NAME: OUTCOME" for a fault point's
+// outcomes (fail, fail-after, slow, stopped, outage), "buggify NAME" for
+// a Buggify point's firings, a host's or process's events ("host powered
+// off", "process killed") and a component's sim.Env.Mark. Declaring one
+// requires a seed of the sweep to reach it; the runner counts it, so the
+// marker goes unused:
+//
+//	h.Sometimes("fault: host.power-loss")         // a power loss was injected
+//	h.Sometimes("point objstore.put: fail-after") // a put's reply was lost
+//	h.Sometimes("buggify tiny-batch")             // the path was taken
 //
 // The requirement is checked once, at the end of a sweep, and only if no
 // seed failed (a failing seed is the report). Run then fails the test

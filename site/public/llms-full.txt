@@ -3850,9 +3850,13 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow`, `: stopped` or `: outage`, so `h.Sometimes("point objstore.put: fail-after")`
-  ensures the ambiguous case was reached.
+  `: slow`, `: stopped` or `: outage`. Declaring one with `h.Sometimes`
+  in setup fails a sweep in which no seed reached it; the runner counts
+  the firings, so the marker it returns goes unused:
 
+```go
+	h.Sometimes("point objstore.put: fail-after") // some seed must lose a put's reply
+```
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
 points latency (`Options.Points` with `Slow`): a service can pass a
@@ -3931,6 +3935,12 @@ A path that breaks the system's contract finds bugs that aren't there.
 | **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
 | **Coverage** | each firing counts as `buggify NAME`, so `h.Sometimes("buggify tiny-batch")` fails a sweep that never took the path |
 
+To require a path, declare it in setup; the runner counts its firings,
+so the marker `Sometimes` returns goes unused:
+
+```go
+	h.Sometimes("buggify tiny-batch") // some seed must take the path
+```
 ## Buggify or an injected fault?
 
 | | Injected fault | Buggify |
@@ -11735,12 +11745,16 @@ func (h *Harness) Sometimes(name string) func()
     goroutine, a host's start function, a check) it panics, as a behaviour
     declared only where it happens would never be required.
 
-    The name may also be one the runner records, whose marker needn't be called:
-    "fault: NAME" for each injection of a fault ("fault: host.power-loss"),
-    "point NAME: OUTCOME" for a fault point's ("point objstore.put:
-    fail-after"), "buggify NAME", a host's or process's events ("host powered
-    off", "process killed") and a component's sim.Env.Mark. Declaring one
-    requires a seed of the sweep to reach it, as for the test's own.
+    The name may also be one the runner records: "fault: NAME" for each
+    injection of a fault, "point NAME: OUTCOME" for a fault point's outcomes
+    (fail, fail-after, slow, stopped, outage), "buggify NAME" for a Buggify
+    point's firings, a host's or process's events ("host powered off", "process
+    killed") and a component's sim.Env.Mark. Declaring one requires a seed of
+    the sweep to reach it; the runner counts it, so the marker goes unused:
+
+        h.Sometimes("fault: host.power-loss")         // a power loss was injected
+        h.Sometimes("point objstore.put: fail-after") // a put's reply was lost
+        h.Sometimes("buggify tiny-batch")             // the path was taken
 
     The requirement is checked once, at the end of a sweep, and only if no seed
     failed (a failing seed is the report). Run then fails the test with

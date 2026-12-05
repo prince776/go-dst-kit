@@ -1,11 +1,14 @@
 package dsttest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // required declares three behaviours: one nothing reaches, one whose
@@ -81,5 +84,79 @@ func TestSometimesOnlyInSetup(t *testing.T) {
 	}
 	if ok := RunSeed(1, opts, func(h *Harness) { h.Sometimes("declared in setup")() }, nil); ok.Err != nil {
 		t.Fatalf("Sometimes in setup: %v", ok.Err)
+	}
+}
+
+// Verifies: [expected-coverage]
+// Each kind of name the runner records is required by declaring it, its
+// marker unused: a fault's injection, a fault point's outcome, a Buggify
+// point's firing, a host's event, a component's sim.Env.Mark.
+// Fails if: a sweep that reached one reports it never happened, or one
+// that didn't (the fault off, the point or Buggify silenced, no
+// power-off, no Mark) passes.
+func TestSometimesRequiresRunnerMarkers(t *testing.T) {
+	type kind struct {
+		name string
+		opts func(on bool) Options
+	}
+	base := Options{Seeds: 3, FaultPhase: 2 * time.Second, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1, inProcess: true}
+	points := func(name string, p Point) func(on bool) Options {
+		return func(on bool) Options {
+			o := base
+			o.Faults = fault.Enable(fault.Points)
+			if !on {
+				p = Point{} // silenced
+			}
+			o.Points = map[string]Point{name: p}
+			return o
+		}
+	}
+	kinds := []kind{
+		{"fault: host.pause", func(on bool) Options {
+			o := base
+			if on {
+				o.Faults = fault.Enable("host.pause").Set("host.pause", fault.OffShare(0))
+			}
+			return o
+		}},
+		{"point svc.op: fail", points("svc.op", Point{Fail: 1})},
+		{"buggify svc.knob", points("svc.knob", Point{Fire: 1})},
+		{"host powered off", nil},
+		{"component ready", nil},
+	}
+	for _, k := range kinds {
+		for _, on := range []bool{true, false} {
+			o := base
+			if k.opts != nil {
+				o = k.opts(on)
+			}
+			rep := Sweep(t, o, func(h *Harness) {
+				h.Sometimes(k.name) // the runner records it: no marker call
+				m := h.Host("m", func(w *dst.World) {
+					for h.Phase() == Faulty {
+						dst.Inject(w, "svc.op")
+						dst.Buggify(w, "svc.knob")
+						w.Sleep(time.Millisecond)
+					}
+				}, Device("part", func(env sim.Env) int {
+					if on && k.name == "component ready" {
+						env.Mark("component ready")
+					}
+					return 0
+				}))
+				h.Go(func(w *dst.World) {
+					if on && k.name == "host powered off" {
+						m.PowerOff()
+						m.PowerOn()
+					}
+				})
+			})
+			if len(rep.Failed) > 0 {
+				t.Fatalf("%s (on %v): %v", k.name, on, rep.Failed[0].Err)
+			}
+			if never := slices.Contains(rep.NeverHappened, k.name); never == on {
+				t.Errorf("%s, reached %v: NeverHappened %q", k.name, on, rep.NeverHappened)
+			}
+		}
 	}
 }

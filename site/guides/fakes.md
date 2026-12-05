@@ -114,8 +114,11 @@ documented failure modes:
   `{"objstore.": {}}` silences the object store,
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
 - **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow`, `: stopped` or `: outage`, so `h.Sometimes("point objstore.put: fail-after")`
-  ensures the ambiguous case was reached.
+  `: slow`, `: stopped` or `: outage`. Declaring one with `h.Sometimes`
+  in setup fails a sweep in which no seed reached it; the runner counts
+  the firings, so the marker it returns goes unused:
+
+<<< @/snippets/fakes/require.go#require-point
 
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
