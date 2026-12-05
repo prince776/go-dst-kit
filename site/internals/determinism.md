@@ -1,7 +1,7 @@
 # Determinism and replay
 
 A failure you can't reproduce is a flake you can't debug, so everything
-depends on replay.
+in the kit depends on replay.
 
 ## Where nondeterminism comes from, and where it goes
 
@@ -14,43 +14,45 @@ A simulated World controls every source but one:
 | `w.Rand()`, `w.MathRand()` | per-process streams seeded from the run's seed |
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
-| map iteration order | **not controlled.** Sort keys if order decides behaviour |
+| map iteration order | **not controlled.** Sort the keys if order decides behaviour |
 
-Anything that bypasses the World (a raw goroutine, `time.Now`,
-`math/rand`, real I/O) is out of its control.
+Anything that bypasses the World, such as a raw goroutine, `time.Now`,
+`math/rand` or real I/O, is out of its control.
 
 ## Checking determinism
 
-The **first few seeds** of a sweep (`Options.DeterminismChecks`, default
-5) and **every failing seed** run twice, and the runner compares their
-[fingerprints](/internals/scheduler#the-fingerprint), hashes of every
-decision checkpointed every 1,000 steps. The second run is in **another
-process**, which also catches inputs that differ per process, like keys
-generated at test start.
+The **first few seeds** of a sweep (`Options.DeterminismChecks`, 5 by
+default) and **every failing seed** run twice. The runner compares the
+two runs' [fingerprints](/internals/scheduler#the-fingerprint), which
+are hashes of every decision, checkpointed every 1,000 steps. The second
+run is in **another process**, which also catches inputs that differ per
+process, such as keys generated when the test starts.
 
 ## Locating a divergence
 
-Checkpoints narrow a divergence to 1,000 steps. The runner then reruns
-the seed up to four times with **step recording**: per step, the
-fingerprint, the goroutine that ran, the code site it resumed at, the
-site where the previous one handed off, and every random stream's state.
-Recording costs a stack walk per step and changes no decision.
+Checkpoints narrow a divergence down to 1,000 steps. The runner then
+reruns the seed up to four times with **step recording**. For each step
+it records the fingerprint, the goroutine that ran, the code site where
+that goroutine resumed, the site where the previous goroutine handed
+off, and the state of every random stream. Recording costs a stack walk
+per step and changes no decision.
 
-It reports the first differing step, with each run's goroutine and code
-sites around it, and what differs:
+The runner reports the first step that differs, with each run's
+goroutine and code sites around it, and what differs:
 
-- **the scheduling decisions:** a different goroutine ran, or a timer
-  fired at a different time;
-- **the code that ran:** the same goroutine took a different path;
-- **the random draws:** a different number of values was drawn;
-- **the time.**
+- **The scheduling decisions:** a different goroutine ran, or a timer
+  fired at a different time.
+- **The code that ran:** the same goroutine took a different path.
+- **The random draws:** a different number of values was drawn.
+- **The time.**
 
-The code that ran just before decided something the seed didn't.
+The code that ran just before that step decided something the seed
+didn't.
 
 ## Paths
 
-A failing run is reported as a **path**: a seed plus any forks, each
-saying "here, continue with this new seed":
+A failing run is reported as a **path**: a seed, plus any forks. Each
+fork says "at this point, continue with this new seed":
 
 ```text
 17                                   a plain seed
@@ -59,39 +61,39 @@ saying "here, continue with this new seed":
 13725~3,7                            seed 13725 with fault events 3 and 7 left out
 ```
 
-A fork reseeds every stream of choices by label, so the run replays
-exactly up to it and is new after. Guided exploration builds its runs as
-paths, so each replays on its own.
+A fork reseeds every stream of choices by its label, so the run replays
+exactly up to the fork and is new after it. Guided exploration builds
+its runs as paths, so each of them replays on its own.
 
 ## What replay promises, and what it doesn't
 
-A path replays exactly given **the same code**, yours and the library's.
-Change either and it explores a different history.
+A path replays exactly given **the same code**, both yours and the
+library's. If either changes, the path explores a different history.
 
-**Across CPU architectures** (amd64 and arm64) a path usually replays,
-but it isn't promised:
+**Across CPU architectures** (amd64 and arm64), a path usually replays,
+but this isn't promised:
 
-- **The kit's side is checked.** The determinism golden, 32 seeds of a
-  program that uses every facility of the World under every built-in
-  fault, must give the same histories on linux/amd64 and darwin/arm64,
-  and CI runs it on both. Where a draw multiplies and adds floats, the
-  kit writes the product as `float64(a*b)`, which the spec says rounds,
-  so arm64 can't fuse it into a multiply-add.
-- **Two things can still differ.** Some of the kit's draws use
+- **The kit's side is checked.** The determinism golden (below), 32
+  seeds of a program that uses every facility of the World under every
+  built-in fault, must give the same histories on linux/amd64 and
+  darwin/arm64, and the kit is tested on both. Where a draw multiplies
+  and adds floats, the kit writes the product as `float64(a*b)`, which
+  the Go spec says rounds, so arm64 can't fuse it into a multiply-add.
+- **Two things can still differ.** First, some of the kit's draws use
   `math.Pow`, `Exp` or `Log`, whose last bit can differ between
-  architectures; that rarely changes a run, but it can. And your own
-  code's floating-point arithmetic: on arm64 the compiler may fuse
-  `x*y + z` into one instruction that rounds once, where amd64 rounds
-  twice (the spec allows both). A decision taken on such a value (a
-  jittered backoff, a load threshold) can then go the other way. Write
-  `float64(x*y) + z` where it matters.
+  architectures. That rarely changes a run, but it can. Second, your
+  own code's floating-point arithmetic can differ. On arm64 the compiler
+  may fuse `x*y + z` into one instruction that rounds once, where amd64
+  rounds twice, and the spec allows both. A decision based on such a
+  value, such as a jittered backoff or a load threshold, can then go the
+  other way. Write `float64(x*y) + z` where it matters.
 
-So a seed is entropy, not a test case.
+So treat a seed as a source of randomness, not as a test case.
 
 ## Bundles
 
-A sweep's first failing seed gets a **bundle**: the run reruns that
-seed's path once with a recorder and writes a directory
+A sweep's first failing seed gets a **bundle**. The runner reruns that
+seed's path once with a recorder, and writes a directory
 ([bundle-complete]):
 
 | File | Holds |
@@ -102,67 +104,74 @@ seed's path once with a recorder and writes a directory
 | `stacks.txt` | the run's goroutines when it failed (at most 500) |
 | `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
 
-A passing sweep records nothing; a failing one pays one rerun
-([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint,
-or no bundle is written and the test says why ([bundle-replays]). A
-**nondeterministic** seed is rerun four more times recording every
-step, each writing a bundle; two runs that played differently are kept
-as `A` and `B` beside the seed's bundle directory, for `dst diff`
-([nondeterministic-bundles]). The
-format is experimental: a reader accepts any `dst-bundle/2.x` and
-refuses another major ([bundle-format]).
+A passing sweep records nothing, and a failing one pays for one rerun
+([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint.
+If it doesn't, no bundle is written and the test says why
+([bundle-replays]).
+
+A **nondeterministic** seed is rerun four more times, recording every
+step, and each rerun writes a bundle. Two runs that played differently
+are kept as `A` and `B` beside the seed's bundle directory, for `dst
+diff` ([nondeterministic-bundles]).
+
+The bundle format is experimental. A reader accepts any
+`dst-bundle/2.x` and refuses another major version ([bundle-format]).
 
 **Replay** doesn't play the recording back. `dst replay BUNDLE` runs the
-bundle's replay command, the test with `-dst.seed` or `-dst.path`, which
-runs the same path again from the start, and compares the fingerprint it
-prints with the bundle's: equal is the same run, step for step
-(`replayed: fingerprint …, as the bundle's`); different means the code,
-the kit, Go or the platform changed, and it warns which of the last
-three differ before it runs.
+bundle's replay command, which is the test with `-dst.seed` or
+`-dst.path`, and so runs the same path again from the start. It then
+compares the fingerprint the test prints with the bundle's. Equal
+fingerprints mean the same run, step for step (`replayed: fingerprint
+…, as the bundle's`). Different ones mean that the code, the kit, Go or
+the platform changed, and before it runs, `dst replay` warns which of
+the last three differ.
 
 ## The corpus
 
 `-dst.save` stores each failing path under `testdata/dst/<test>`, with
-its fingerprint, why it was kept, the date, and the Go release and kit
-version that saved it. `Run` replays the corpus before sweeping
-(`-dst.corpus`, on by default), each entry reported as:
+its fingerprint, the reason it was kept, the date, and the Go release
+and kit version that saved it. `Run` replays this corpus before
+sweeping (`-dst.corpus`, on by default), and reports each entry as one
+of these:
 
-- **fails, an exact replay**: the same run fails again;
-- **fails, drifted**: the code changed (or Go or the kit, named) and
-  the path ran differently, but still fails: a real failure of the
-  current code;
-- **passes, drifted**: proves nothing about the bug it was kept for;
-  `-dst.save` refreshes it;
-- **passes, an exact replay**: the same run now passes, so only the
-  checks changed: was the bug fixed in the checks alone?
+- **fails, an exact replay:** the same run fails again.
+- **fails, drifted:** the code changed (or Go or the kit, which the
+  report names), and the path ran differently, but it still fails. This
+  is a real failure of the current code.
+- **passes, drifted:** the path ran differently and passed, which says
+  nothing about the bug it was kept for. `-dst.save` refreshes it.
+- **passes, an exact replay:** the same run now passes, so only the
+  checks changed. Check whether the bug was "fixed" only in the checks.
 
 The fingerprint hashes scheduling decisions and events, not the values
 the code draws, so a run whose schedule doesn't depend on its data can
-change without drifting. In practice data feeds back into scheduling (a
-retry, a branch that sends) and the drift shows. Either way a saved path
-is a head start, not a regression test: when a sweep finds a bug, also
-write a plain test of the code that was wrong.
+change without drifting. In practice, data feeds back into scheduling,
+for example through a retry or a branch that sends a message, and the
+drift shows. Either way, a saved path is a head start, not a regression
+test. When a sweep finds a bug, also write a plain test of the code that
+was wrong.
 
-An entry carries its format's version; one from a newer kit is refused,
-saying to update or delete it ([corpus-entry-versioned]).
+Each entry records the version of its format. An entry from a newer kit
+is refused, with a message to update or delete it
+([corpus-entry-versioned]).
 
 ## The golden: seeds stay the same runs
 
 `internal/determinism` runs a program that uses every facility of the
-World at once (goroutines, channels, timers, files, sockets, random
-streams) under every built-in fault, and records each of 32 seeds'
-history: the trace's fingerprint (the schedule), its steps and simulated
-time, and a digest of every value the program read
-([one-history-per-seed]). CI compares them with the record in every
-lane: in one process at several GOMAXPROCS values, in workers, with and
-without `-race`, on each Go release and platform it tests. Its negative
-cases plant a decision from the real clock, from a map's order and from
-the process's global generator, and the comparison must tell.
+World at once (goroutines, channels, timers, files, sockets and random
+streams) under every built-in fault. For each of 32 seeds, it records
+the history: the trace's fingerprint (the schedule), the number of steps
+and the simulated time, and a digest of every value the program read
+([one-history-per-seed]). The kit's tests compare these with the record
+in every configuration the kit is tested in: in one process at several
+GOMAXPROCS values, in worker processes, with and without `-race`, and on
+each supported Go release and platform. As negative cases, the test
+plants a decision taken from the real clock, from a map's order, and
+from the process's global random generator, and the comparison must
+catch each one.
 
-For users this is a promise about kit releases: a seed of your test is
-the same run on the next release unless the CHANGELOG says seeds moved.
-When the golden fails in one lane only, the kit lost determinism there,
-a bug. When it fails in every lane the same way, a kit change moved
-seeds: existing seeds in every user's tests are now other runs, and a
-seed that failed before may not replay. Such a change re-records the
-golden and says so in the CHANGELOG.
+For users, this is a promise about kit releases: a seed of your test is
+the same run on the next release, unless the CHANGELOG says that seeds
+moved. A change that moves seeds re-records the golden and says so in
+the CHANGELOG. After such a change, existing seeds in your tests are
+different runs, and a seed that failed before may not replay.

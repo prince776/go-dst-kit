@@ -1,8 +1,8 @@
 # Flags and options
 
 A test that calls `dsttest.Run` takes `-dst` flags after the package
-(`go test ./store -run TestStore -dst.seed=7 -dst.v`). Most override an
-`Options` field for one invocation; the rest are for debugging.
+(`go test ./store -run TestStore -dst.seed=7 -dst.v`). Most of them override an `Options` field for one invocation, and the rest
+are for debugging.
 `go test -args -help` lists them, and a test fails if this page and the
 registered flags disagree.
 
@@ -17,12 +17,13 @@ registered flags disagree.
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
-`-dst.seeds`, `-dst.first` and `-dst.keepgoing` shape `dsttest.Run`,
-the test's sweep. `Sweep`, `Explore` and `Plants` run the `Options` they
-were given: a planted bug or a measurement means the numbers it set.
-When a flag is set, each of those says once in `-v` output that it kept
-its own. `-dst.seed` and `-dst.path` replay through `Run` alone;
-`dsttest.RunPath` replays a path a `Sweep` reported. `-dst.explore` and
+`-dst.seeds`, `-dst.first` and `-dst.keepgoing` change only the sweep
+that `dsttest.Run` starts. `Sweep`, `Explore` and `Plants` run the
+`Options` they were given, because a planted-bug test or a measurement
+means the numbers it set. When one of these flags is set, each of them
+says once in `-v` output that it kept its own. `-dst.seed` and
+`-dst.path` replay only through `Run`. To replay a path that a `Sweep`
+reported, use `dsttest.RunPath`. `-dst.explore` and
 `-dst.exploreby` reach `Run`, `Explore` and `Plants`.
 
 ## What a run reports
@@ -88,9 +89,9 @@ and [algorithm](/internals/explorer) have their own pages.
 
 ## Faults
 
-`Options.Faults` is a `fault.Mix`: `fault.Enable(names...)`, where a name
-enables its family (`disk.errors` is every `disk.errors.*`).
-`dsttest.DefaultFaults()` is a broad mix to start from. [Out of the
-box](/start/out-of-the-box) lists each built-in fault and what it
-catches; [the fault model](/reference/fault-model) says what each does
-and which `DefaultFaults()` leaves out.
+`Options.Faults` is a `fault.Mix`, made with `fault.Enable(names...)`.
+A name enables its whole family: `disk.errors` enables every
+`disk.errors.*` fault. `dsttest.DefaultFaults()` is a broad mix to start
+from. [Out of the box](/start/out-of-the-box) lists each built-in fault
+and what it catches, and [the fault model](/reference/fault-model) says
+what each one does and which ones `DefaultFaults()` leaves out.

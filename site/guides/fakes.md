@@ -1,13 +1,14 @@
 # Faking the services you call
 
 A service the simulation can't run, such as an object store, a managed
-database or a payments API, becomes a **fake**. A fake that always
-succeeds tests nothing: it must fail the way the real one does, on the
-seed's schedule.
+database or a payments API, becomes a **fake** in your tests: an
+ordinary Go type, written by you, with the same interface as the real
+client. A fake that always succeeds tests very little. It must also fail
+the way the real service does, at times the seed chooses.
 
 ## Which tool for which fault
 
-Most faults need nothing from you:
+Most faults need nothing from you beyond enabling them:
 
 | What goes wrong | Enable | You write |
 |---|---|---|
@@ -23,8 +24,8 @@ Most faults need nothing from you:
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
 | Your own code should take a rare legal path | `dst.Buggify` ([Buggify](/guides/buggify)) | the other path |
 
-Enable them with `fault.Enable(...)` in `Options.Faults` (full list in
-[the fault model](/reference/fault-model)).
+Enable them with `fault.Enable(...)` in `Options.Faults`. [The fault
+model](/reference/fault-model) has the full list.
 
 ## Designing a fake with faults
 
@@ -32,23 +33,27 @@ Build it in two layers:
 
 1. **A plain fake:** a correct in-memory client with the real one's
    interface, usable in any test.
-2. **A wrapper that adds faults,** with the same interface: each method
-   is one `dst.Call`, named `service.operation`, around the fake's
-   method.
+2. **A wrapper that adds faults,** with the same interface. Each of its
+   methods is one `dst.Call` around the fake's method, named
+   `service.operation`.
+
+Here is such a wrapper for an object store. It is production code: your
+program uses it around whichever client it is given.
 
 <<< @/snippets/fakes/faulty.go#wrapper
 
-The fake stays simple and correct; every failure comes from the
-wrapper, on the seed's schedule. In production, wrap the real client the
-same way: in the real World `dst.Call` just runs the operation.
+The fake stays simple and correct, and every failure comes from the
+wrapper, at times the seed chooses. In production, the same wrapper
+holds the real client. With the real World, `dst.Call` just runs the
+operation.
 
-If an operation has effects in several steps (a debit, then a credit),
-mark each place it could stop with `dst.Step` ([half-done
+If an operation has effects in several steps, such as a debit and then
+a credit, mark each place where it could stop with `dst.Step` ([half-done
 operations](/guides/services#half-done-operations-dst-step)).
 
 ## What a call can do
 
-Each call gets one of these, drawn from the seed:
+Each call gets one of these decisions, drawn from the seed:
 
 | Decision | The operation | The caller gets | Models |
 |---|---|---|---|
@@ -57,34 +62,36 @@ Each call gets one of these, drawn from the seed:
 | FailAfter | happens | `Errors.After` instead of the result | a timeout or reset after the service acted: the lost reply |
 | Stopped at a `dst.Step` | partly happens: the steps before the stop | `Errors.Before` (no reply at all if the stop crashed a service host) | a service that failed partway through the request |
 
-A call can stop at a `Step` only if its operation takes steps; a call
+A call can stop at a `Step` only if its operation has steps. A call
 chosen to stop that passes every step ends as FailAfter.
 
-Most bugs live in FailAfter: the write happened and the caller thinks it
-didn't. Blind retries write twice; reporting failure loses an
-acknowledgement.
+Most bugs live in FailAfter, where the write happened but the caller
+thinks it didn't. A blind retry then writes twice, and reporting a
+failure to the user loses an acknowledged write.
 
 Injected latency waits on the caller's context. If the context ends
-first, `Call` returns its error, but the operation still happens unless
-the decision was Fail. A context already done means the request is
-never sent. So the fake should act like a server that has the request,
-not give up because the caller's context is done.
+first, `Call` returns the context's error, but the operation still
+happens unless the decision was Fail. If the context has already ended
+when the call starts, the request is never sent. The fake should
+therefore act like a server that has received the request, and not give
+up because the caller's context is done.
 
-If you already write wrappers with pre- and post-call error hooks, Fail
-is the pre-call error and FailAfter the post-call one; the runner
-chooses them from the seed, so a failure replays, rates vary per seed
-and each firing is counted. `dst.Do` is `Call` for an operation that
-returns only an error and takes no context: both faults return
-`dst.ErrInjected`.
+If you already write wrappers with error hooks before and after the
+call, Fail is the error before the call and FailAfter the one after it.
+The difference is that the runner chooses them from the seed, so a
+failure replays, the rates vary per seed, and each firing is counted.
+`dst.Do` is `Call` for an operation that returns only an error and takes
+no context. Both of its faults return `dst.ErrInjected`.
 
 ## Choosing the errors
 
 Return what your real client returns. Map "definitely not done" (a 503
-before processing, a failed precondition) to Fail and "don't know" (a
-timeout) to FailAfter. If your client can't tell them apart, use one
-error for both, so your code treats every error as possibly applied.
+before processing, a failed precondition) to Fail, and "don't know" (a
+timeout) to FailAfter. If your real client can't tell them apart, use
+one error for both, so that your code treats every error as possibly
+applied.
 
-- **A read** has no side effects: use one error for both.
+- **A read** has no side effects, so use one error for both.
 - **A write** is where FailAfter matters.
 - **A read with side effects** (a consuming queue receive, a lease
   renewal) is a write.
@@ -92,9 +99,9 @@ error for both, so your code treats every error as possibly applied.
 
 ## Model the answers too
 
-`dst.Call` can't make a service *answer* with an error, and an error
-response is easy to save as an answer. Model (with `dst.Inject`) the
-documented failure modes:
+`dst.Call` can't make a service *answer* with an error response, and an
+error response is easy to mistake for a real answer and save. Model the
+documented failure modes in the fake with `dst.Inject`. At least:
 
 | Service | Model at least |
 |---|---|
@@ -105,36 +112,42 @@ documented failure modes:
 
 ## Rates, names and coverage
 
-- **Names** are `service.operation`. `service.outage` with a service
-  host (`h.Service`) takes the whole service down for a while.
-- **Rates** are drawn per seed: quiet in a third of seeds, otherwise
-  0.1% to 20% of calls fail (a random share after acting), sometimes
-  slowed by 1ms to 1s. Adding a point leaves the others' draws unchanged.
-- **Overrides:** `Options.Points` sets points by name prefix:
-  `{"objstore.": {}}` silences the object store,
-  `{"objstore.put": {FailAfter: 0.1}}` loses 10% of put replies.
-- **Coverage:** firings count as `point NAME: fail`, `: fail-after`,
-  `: slow`, `: stopped` or `: outage`, so `h.Expect("point objstore.put: fail-after")`
-  ensures the ambiguous case was reached.
+- **Names** are `service.operation`. `service.outage`, with a service
+  host (`h.Service`), takes the whole service down for a while.
+- **Rates** are drawn per seed. A point is quiet in a third of the
+  seeds. In the others, 0.1% to 20% of its calls fail (a random share of
+  them after acting), and calls are sometimes slowed by 1ms to 1s.
+  Adding a point leaves the other points' draws unchanged.
+- **Overrides:** `Options.Points` sets points by name prefix. For
+  example, `{"objstore.": {}}` silences the object store, and
+  `{"objstore.put": {FailAfter: 0.1}}` loses 10% of the replies to
+  `put`.
+- **Coverage:** firings are counted as `point NAME: fail`,
+  `: fail-after`, `: slow`, `: stopped` or `: outage`. You can require
+  that the ambiguous case, `point objstore.put: fail-after`, is reached
+  in some seed, like any other coverage marker ([the kinds of
+  check](/guides/checks#the-kinds-of-check)).
 
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
-points latency (`Options.Points` with `Slow`): a service can pass a
-thousand crash seeds with instant calls and fail most once they're slow.
+points latency (`Options.Points` with `Slow`). A service can pass a
+thousand crash seeds with instant calls and fail most of them once the
+calls are slow.
 :::
 
 ## When a run ends
 
-Goroutines still blocked when a run ends stay parked for good: Go can't
-stop a goroutine. One that holds your fake keeps everything the fake
-holds, for every seed the worker runs. Empty the fake with
-`h.OnRelease`:
+Goroutines that are still blocked when a run ends stay parked for good,
+because Go can't stop a goroutine. One that holds your fake keeps
+everything the fake holds in memory, for every seed the worker runs.
+Empty the fake with `h.OnRelease` in the setup function:
 
 <<< @/snippets/fakes/release.go#release
 
-The runner calls each function once, in order, when the run's result is
-complete, after the devices are released. No simulated goroutine runs
-again, so it needs no lock. Leave the fake safe to hold: nothing calls
-it afterwards. A run the watchdog aborted isn't released.
+The runner calls each such function once, in order, when the run's
+result is complete and after the devices are released. No simulated
+goroutine runs again, so the function needs no lock. Leave the fake in a
+state that is safe to hold, though nothing calls it afterwards. A run
+that the watchdog aborted isn't released.
 
 Next: [Rare paths in your own code: Buggify](/guides/buggify).

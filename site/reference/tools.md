@@ -6,7 +6,8 @@ core.
 
 ## dst
 
-Reads a failing seed's bundle: events, stacks, fault timeline. [When a
+`dst` reads a failing seed's bundle: its events, goroutine stacks and
+fault timeline. [When a
 seed fails](/guides/debugging#_2-ask-the-bundle) says what each command
 is for.
 
@@ -42,8 +43,8 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
 
-`dst diff` compares the runs' steps first: a bundle (from
-`dst-bundle/2.1`) holds every step, with the goroutine, the code it ran
+`dst diff` compares the runs' steps first. A bundle (from
+`dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
 between handoffs, the lock or channel it handed off at, the goroutines
 it woke, and the hashes the fingerprint and the random streams are made
 of. Two bundles whose fingerprints differ always differ at a step, and
@@ -51,8 +52,9 @@ of. Two bundles whose fingerprints differ always differ at a step, and
 ([diff-shows-the-step]). An older bundle has no step log, and `diff`
 says so.
 
-In v1 the bundle's format and the command's output are experimental;
-that a bundle is written, and its replay command, are stable.
+The bundle's format and the command's output are experimental. That a
+failing seed writes a bundle, and the bundle's replay command, are
+stable.
 
 ## dstmigrate
 
@@ -149,9 +151,9 @@ Other flags and rewrites:
   names are rewritten only when qualified, so import it by name first.
 - `-n` prints the rewritten files instead of writing them.
 
-Any change to dstmigrate's output, including a newer version, may
-renumber seeds: a seed replays only with the tool and library version
-it was found with. After regenerating, find them again with a sweep.
+Any change to dstmigrate's output, including one from a newer version,
+may renumber seeds. A seed replays only with the tool and library
+version it was found with. After regenerating, find them again with a sweep.
 
 
 ## dstlint
@@ -180,8 +182,9 @@ An unknown name is an error that lists the rules, and so does
 `dstlint -help`. A broken `//dst:ok` (no reason, an unknown rule) is
 reported whatever the flags.
 
-Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
-checked yet; the runner's determinism check catches it.
+Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
+World operations made in map iteration order, and the runner's
+determinism check catches the rest.
 
 ## dstbench
 

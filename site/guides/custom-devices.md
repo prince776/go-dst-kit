@@ -1,46 +1,55 @@
 # Your own devices
 
-You need this when a program uses something on its host besides the
-disk and network (an HSM, a second disk, a GPU, a sensor). That's a
-**named device**: the simulation gets a fake, production the real
-client, and the program finds it by name.
+Read this page when your program uses something on its host besides the
+disk and the network, for example:
 
-Three steps: declare it, write its fake, and make the fake hear what
-happens to its host. The example is `examples/systems/hsm`, a signing
-service with an HSM fake of about 40 lines (`fake_test.go`).
+- a hardware security module (HSM);
+- a second disk;
+- a GPU or a sensor.
+
+Each of these is a **named device**. In a simulation the program gets a
+fake, and in production it gets the real client. Either way, the
+program finds the device by name through its World.
+
+There are three steps: declare the device, write its fake, and make the
+fake hear what happens to its host. The example is `examples/systems/hsm`,
+a signing service with an HSM fake of about 40 lines, in its
+`fake_test.go`.
 
 ## 1. Declare it
 
-In the test, use `dsttest.Device`:
+In the test, attach the fake to a host with `dsttest.Device`:
 
 <<< @/snippets/customdevices/devices_test.go#host
 
-In production, give the real World the real client:
+In production, your `main` gives the real World the real client:
 
 <<< @/snippets/customdevices/devices_test.go#production
 
-The program finds it either way:
+The program's code finds the device the same way in both cases:
 
 <<< @/snippets/customdevices/devices_test.go#lookup
 
-Two devices are there without being named: `root`, the host's root
-disk, and `net`, the run's network (a test's handle on them; code under
-test uses `w.FS()` and `w.Net()`). `Devices[T]` and `OnlyDevice[T]`
-count them when they are a `T`.
+Two devices are present without being named: `root`, the host's root
+disk, and `net`, the run's network. They give a test a handle on these
+devices. Code under test uses `w.FS()` and `w.Net()` instead.
+`Devices[T]` and `OnlyDevice[T]` include them when they are a `T`.
 
-If it's optional in production, use `LookupDevice`: `Device` panics on
-a `realworld.Named` without it. All of a host's processes see its
-devices.
+If the device is optional in production, look it up with
+`LookupDevice`. `Device` panics when the real World's `realworld.Named`
+doesn't have it. All of a host's processes see the host's devices.
 
 A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))`.
-`dsttest.Named(name)` also names it, for `dst.Device` and
-`fault.Devices`. To wrap the usual disk (with this run's faults), use
+`dsttest.Named(name)` also gives it a name, for `dst.Device` and
+`fault.Devices`. To wrap the usual disk with this run's faults, use
 `dsttest.DefaultDisk(env)`.
 
 ## 2. Write the fake
 
-The fake's constructor gets a `sim.Env`, its line up to the simulation
-([how faults reach a component](/guides/custom-faults#up-and-down-the-simulation-and-a-component)):
+The fake's constructor gets a `sim.Env`, which is how the fake talks to
+the simulation ([how faults reach a
+component](/guides/custom-faults#up-and-down-the-simulation-and-a-component)).
+Its methods:
 
 | Method | For |
 |---|---|
@@ -55,21 +64,24 @@ The fake's constructor gets a `sim.Env`, its line up to the simulation
 | `Mark`, `Logf`, `Verbose` | coverage markers (which also steer guided exploration), the event log |
 | `Misuse(msg)` | fail the run on what the real device can't do (a dead process's session used) |
 
-Keep three rules, or runs stop replaying: wait only through `World()`
-or `After` (no `go` statement, no lock that can block); draw randomness
-only from `Rand` and `ConfigRand`; inject faults only through
-`Happens`, `Has` and `On`.
+Follow three rules, or runs stop replaying:
 
-The HSM fake keys sessions by `env.Caller()`:
+- Wait only through `World()` or `After`. Don't use a `go` statement or
+  a lock that can block.
+- Draw randomness only from `Rand` and `ConfigRand`.
+- Inject faults only through `Happens`, `Has` and `On`.
+
+The HSM fake keys its sessions by `env.Caller()`, the process that
+opened them:
 
 <<< @/../examples/systems/hsm/fake_test.go#open
 
 ## 3. Make it hear its host: the lifecycle
 
-A device implements package `sim`'s interfaces to hear of power losses
-and process deaths. A host's components (disks included) are called **in
-name order**, and its attachment to the network (a `device.HostNet`,
-which hears the same calls) last:
+A device implements package `sim`'s interfaces to hear about power
+losses and process deaths. A host's components, disks included, are
+called **in name order**. The host's attachment to the network (a
+`device.HostNet`, which hears the same calls) is called last:
 
 | Event | What happens |
 |---|---|
@@ -79,41 +91,45 @@ which hears the same calls) last:
 | freeze (`host.pause`: the whole host, kernel included) | every process stops running; `Pause()` on each component that is a `sim.Pauser` |
 | thaw | `Resume()` on each; then the processes run on. A power loss during a freeze sends `Crash` and no `Resume` |
 
-`Crash` and `ProcessGone` are required of a disk and of a network
-attachment; `Restart`, `Pause` and `Resume` are optional, for any
-component. A paused *process* (`process.pause`) is no event: its kernel
-runs. Package `sim`'s doc has the whole table, with what each event
-means in a kernel.
+A disk and a network attachment must implement `Crash` and
+`ProcessGone`. `Restart`, `Pause` and `Resume` are optional, for any
+component. A paused *process* (`process.pause`) is not an event for
+devices, because its host's kernel keeps running. Package `sim`'s
+documentation has the whole table, with what each event means in a
+kernel.
 
-Each runs once per event, within the step: no blocking, only state
-changes and waking waiters. The HSM, like a real one, drops a dead
-process's sessions, and all of them at a power loss:
+Each method runs once per event, inside the current step. It must not
+block, and should only change state and wake waiters. Like a real HSM,
+the fake drops a dead process's sessions, and drops all of them at a
+power loss:
 
 <<< @/../examples/systems/hsm/fake_test.go#lifecycle
 
-So the planted bug, reusing a session ID across restarts, fails: after a
-kill, the ID belongs to no one.
+So the planted bug, which reuses a session ID across restarts, fails:
+after a kill, the ID belongs to no one.
 
 ## When a run ends
 
-The runner calls `Release()` on a device that has one
-(`device.Releaser`). It empties the device for good, so goroutines left
-parked holding it keep only a shell
+At the end of a run, the runner calls `Release()` on each device that
+has one (`device.Releaser`). It empties the device for good, so
+goroutines left parked holding the device keep only an empty shell
 ([When a run ends](/guides/devices#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
 
-A wrapper (logging, metrics, encryption) with `Unwrap() any` keeps what
-it wraps: faults and helpers use `dst.As[T]`, which looks through it.
-The example's wal disk logger has only `OpenFile` and `Unwrap`, and
+A wrapper, such as one for logging, metrics or encryption, keeps the
+abilities of what it wraps if it has an `Unwrap() any` method. Faults
+and helpers use `dst.As[T]`, which looks through it. In the example, a
+logging wrapper of its `wal` disk has only `OpenFile` and `Unwrap`, and
 `LockFile` and `disk.stall` still work:
 
 <<< @/../examples/systems/hsm/hsm_test.go#logged
 
-As with `errors.As`, the **outermost** implementation wins: a wrapper
-with its own `Crash` or `Stall` gets the call and must pass it inward.
+As with `errors.As`, the **outermost** implementation wins. A wrapper
+with its own `Crash` or `Stall` method gets the call, and must pass it
+on to what it wraps.
 
 ## Faults on your device
 
-Faults target a device by name or type: see
-[your own faults](./custom-faults).
+Faults target a device by its name or its type. See [Your own
+faults](/guides/custom-faults).

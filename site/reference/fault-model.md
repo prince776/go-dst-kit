@@ -1,15 +1,17 @@
 # The fault model
 
 ::: info
-The precise contract: what the simulator can do to your code, and what
-it promises not to do. For the ideas, read [the simulated
+This page is the precise contract: what the simulator can do to your
+code, and what it promises not to do. For the ideas, read [the simulated
 disk](/internals/disk), [the simulated network](/internals/network) and
 [faults and the swarm](/internals/faults) first.
 :::
 
-Every fault the model allows is one real systems produce, so a failure
-under it is a real bug, not a simulator artifact. Each rule is a tested
-law of the package named in its section's heading.
+Every fault the model allows is one that real systems produce, so a
+failure under it is a real bug, not a simulator artifact. The [fault
+specification](/reference/fault-spec) gives the real-system evidence for
+each fault. Each rule on this page is a tested law of the package named
+in its section's heading.
 
 ## Every fault
 
@@ -79,18 +81,19 @@ Families: `faults.PowerLossEffects()` (`disk.torn`,
 - **Shaping.** `Set(name, params...)` overrides a fault's settings
   (`fault.Every`, `Lasting`, `Size`, `Level`, `Chance`, `OffShare`),
   `Off(names...)` turns faults off, and `Limit(fault.MaxDown(n),
-  fault.MaxCut(n), fault.Cap(name, d))` bounds how bad things get at
-  once; a refused injection is logged as skipped.
-- **Composition.** `Together` runs parts at once; `Then` runs a part, a
-  delay, then another on the same targets; `Either` runs one schedule,
-  each turn one of two parts by a per-run share, as `host.crash` does.
+  fault.MaxCut(n), fault.Cap(name, d))` bounds how bad things get at once. An injection refused by a limit is
+  logged as skipped.
+- **Composition.** `Together` runs parts at once. `Then` runs a part,
+  waits, then runs another on the same targets. `Either` runs one
+  schedule, and each turn runs one of two parts, chosen by a per-run
+  share, as `host.crash` does.
   `fault.Group(...).Subset` correlates on/off draws, as
   `faults.GrayMild()` does.
 - **Reading it back.** `h.Timeline()` lists every down, paused, cut,
-  stalled, full, slow and lossy period with the fault that began it;
-  `h.Quiet(...)` the stretches where none touched the given hosts;
+  stalled, full, slow and lossy period with the fault that began it.
+  `h.Quiet(...)` lists the stretches where none touched the given hosts.
   `h.Settings()`, `h.FaultOn`, `h.FaultSettings` and `h.FaultSummary`
-  the draws.
+  return the run's draws.
 
 Every built-in is declared with package `fault`'s public API, so a
 test's own fault gets the same machinery ([Your own
@@ -273,10 +276,10 @@ journaling file systems allow.
 ### What a power loss keeps
 
 - **File data** is durable only after the file's `Sync`. A file opened
-  with `O_SYNC` or `O_DSYNC` syncs on every write; power can fail inside
-  it. If that sync fails, the write returns EIO, yet its bytes are in
-  the file and the offset is past them (as on Linux); they are lost for
-  good, as below.
+  with `O_SYNC` or `O_DSYNC` syncs on every write, and power can fail
+  inside that sync. If the sync fails, the write returns EIO, yet its
+  bytes are in the file and the offset is past them, as on Linux. Those
+  bytes are then never made durable (see `disk.errors.fsync`).
 - **Directory changes** (create, mkdir, link, rename, remove) form one
   ordered journal. A crash keeps a prefix of the unsynced ones, and a
   directory `Sync` (`dst.SyncDir`) makes it durable up to that
@@ -284,12 +287,12 @@ journaling file systems allow.
   never neither. A hard link (`dst.Link`) is a second name for the same
   data, durable like a create.
 - **An `fsync` keeps the path to what it covers.** A file's `Sync` also
-  makes its name durable, and any `Sync` the creation of every
-  directory above that isn't durable yet: a file fsynced inside a
-  directory made a moment ago is there after a crash, though nobody
-  fsynced a directory. Every file system the crash oracle ran on does
-  this. With `disk.fsync-strict` an `fsync` covers only what it names.
-- **A kill loses nothing:** the page cache survives, so every completed
+  makes its name durable, and any `Sync` makes durable the creation of
+  every directory above it that isn't durable yet. So a file fsynced
+  inside a directory made a moment ago is there after a crash, though
+  nobody fsynced a directory. Every file system the crash oracle ran on
+  does this. With `disk.fsync-strict` an `fsync` covers only what it names.
+- **A kill loses nothing.** The page cache survives, so every completed
   write and directory change is still visible, and still unsynced.
 - **Files opened before a crash** return `ESTALE`.
 

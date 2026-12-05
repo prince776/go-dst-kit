@@ -63,118 +63,133 @@ inside, at its state. A good test has both.
 | **Finds** | violations of the system's guarantees, the bugs users see | a broken invariant at the step it breaks, before it reaches a client, or when no client would ever notice |
 | **Costs** | nothing tied to the implementation | it changes when the implementation does |
 
-Use black-box checks for the system's promises: they are what must
-hold. Add white-box checks for the invariants the code relies on: they
-fail closer to the cause, which makes a failing seed faster to debug.
+Use black-box checks for the system's promises, because those are what
+must hold. Add white-box checks for the invariants the code relies on.
+They fail closer to the cause, which makes a failing seed faster to
+debug.
 
 **White-box state.** The test builds the system in its host functions,
-so it can keep a pointer to each instance and read it in `Always`.
-Read only what is consistent at every scheduling point: a goroutine may
-be stopped mid-update, between two World operations, when `Always`
-runs. Something consistent only at the end belongs in `Final`.
+so it can keep a pointer to each instance and read it in `Always`. Read
+only what is consistent at every scheduling point. When `Always` runs, a
+goroutine may be stopped in the middle of an update, between two World
+operations. Something that is consistent only at the end belongs in
+`Final`.
 
 **Assertions in the code under test.** A panic in a simulated goroutine
-fails the run with its seed and stack, so the system's own assertions
-(`if term < r.term { panic(...) }`) are checks too, at no extra cost.
-`h.OnPanic` marks the panics that are a process stopping on purpose
-(fail-stop), which then crash the process instead.
+fails the run with its seed and stack. The system's own assertions, such
+as `if term < r.term { panic(...) }`, are therefore checks too, at no
+extra cost. `h.OnPanic` marks the panics that mean a process stops on
+purpose (fail-stop). Those crash the process instead of failing the run.
 
-**Coverage from inside.** `h.Sometimes` records that a state was
-reached; `h.Expect` fails the sweep if no seed reached it. Call it from
-the workload, or from a hook your code exposes for tests.
+**Coverage from inside.** `h.Sometimes` can also mark a state the system
+reaches internally. Call its function from the workload, or from a hook
+your code exposes for tests.
 
 ### Check what was recorded, not what you assume
 
-Other goroutines may run between a receive and its recording, so with
-two consumers the recorded order isn't the handoff order. Check each
-consumer's order and their union (no duplicates, nothing missing); check
-exact order only with one consumer.
+Other goroutines may run between a receive and its recording. With two
+consumers, the recorded order is therefore not the order in which items
+were handed off. Check each consumer's order, and check their union for
+duplicates and missing items. Check the exact order only when there is
+one consumer.
 
 ## Write checks that stay true under faults
 
-"After GC, the deleted items are gone" holds only if GC finished. Split
-every check in two:
+A check such as "after GC, the deleted items are gone" holds only if GC
+finished. Split every check in two:
 
-- **Always true** (`Always`), even mid-operation or after a crash: no
-  acknowledged data lost, no dangling reference, at most one leader per
-  term.
-- **True once an operation completes**: reclaimed items gone, counts
-  match. Check these when the system's *durable record* says it
-  completed, not on a call's result: a call can fail after completing
-  (a lost reply) or return before it's durable.
+- **Always true,** even in the middle of an operation or after a crash.
+  Examples: no acknowledged data is lost, no reference dangles, there is
+  at most one leader per term. Use `Always` for these.
+- **True once an operation completes,** such as reclaimed items being
+  gone, or counts matching. Check these when the system's *durable
+  record* says the operation completed, not on a call's result. A call
+  can fail after it completed (its reply was lost), or return before its
+  effect is durable.
 
-Everything completes in the quiet recovery phase, so a final pass can
+Everything completes in the quiet recovery phase, so a `Final` check can
 apply every check.
 
 ## Promise only what the system promises
 
-This is the hard part. Take the exact guarantee from the system's docs
-and the protocol's paper, not from memory. Raft's Leader Completeness,
-for example, says a leader holds every entry committed in *earlier*
-terms; "every leader holds every committed entry" is stronger. It fails
-on a correct implementation when an old term's leader, paused while a
-later term commits entries, doesn't have them.
+This is the hard part. Take the exact guarantee from the system's
+documentation and the protocol's paper, not from memory. For example,
+Raft's Leader Completeness property says that a leader holds every entry
+committed in *earlier* terms. "Every leader holds every committed entry"
+is stronger, and it fails on a correct implementation: a leader of an
+old term that was paused while a later term committed entries doesn't
+have them.
 
 ## Bounds that allow for the faults
 
-A fixed liveness bound ("a leader within two seconds of a crash") is too
-tight under faults or too loose to catch slow recovery. The runner
-records what the faults did:
+A fixed liveness bound, such as "a leader within two seconds of a
+crash", is either too tight under faults or too loose to catch slow
+recovery. Instead, base the bound on what the faults did. The runner
+records it:
 
 | Ask | For |
 |---|---|
-| `h.Timeline()` | every stretch something misbehaved (host down or paused; link cut, slow or lossy; disk stalled, full or slow), with its fault |
-| `.For("db1")`, `.Of(dsttest.Down, dsttest.Paused)`, `.Without(dsttest.Slow)` | narrow to targets, kinds or faults |
+| `h.Timeline()` | every stretch of time in which something misbehaved (a host down or paused, a link cut, slow or lossy, a disk stalled, full or slow), with its fault |
+| `.For("db1")`, `.Of(dsttest.Down, dsttest.Paused)`, `.Without(dsttest.Slow)` | narrow it to targets, kinds or faults |
 | `h.Quiet(hosts...)` | stretches where none of that touched those hosts |
-| `h.Link(from, to)` | added latency and loss this run |
+| `h.Link(from, to)` | the latency and loss added in this run |
+
+For example, a liveness check in the test can allow for the time a
+leader was paused:
 
 <<< @/snippets/reference/reference_test.go#quiet
 
-"Two seconds plus however long the leader was paused" fails only on
-real slowness. `Intervals()` turns a timeline into its stretches:
-`Covered(from, to)` is how long they cover of a window, overlaps counted
-once, and `Overlaps(from, to)` is whether any meets it.
+A bound like "two seconds plus however long the leader was paused" fails
+only on real slowness. `Intervals()` turns a timeline into its
+stretches. `Covered(from, to)` says how much of a window they cover,
+counting overlaps once, and `Overlaps(from, to)` says whether any of
+them meets the window:
 
 <<< @/snippets/reference/reference_test.go#covered
 
-The timeline is in true time, so a check that windows it takes its
-times from `h.Now()`, never from a host's `w.Now()`: each host's clock
-has its own offset and rate.
+The timeline is in true time. A check that compares times with it takes
+them from `h.Now()`, never from a host's `w.Now()`, because each host's
+clock has its own offset and rate.
 
 ## Oracles in the `check` package
 
 - **`check.Linearizable`** checks a `check.History` against a model
-  (`check.KVModel` for key-value stores). An `Abandon`ed write may take
-  effect at any later point.
-- **`check.Prefix`** checks crash recovery of an ordered commit log: the
-  state must follow some first writes, including every durable one.
-- **`check.Value`** makes values identify their write (key, id, size),
-  so a wrong-key, short or altered value is corruption, not a stale read.
-  `check.DecodeValue` reads the id back, or says how the value is wrong.
+  (`check.KVModel` for key-value stores). A write marked with `Abandon`
+  may take effect at any later point.
+- **`check.Prefix`** checks the crash recovery of an ordered commit
+  log. The recovered state must be the state after some first writes,
+  including every durable one.
+- **`check.Value`** makes each value identify its write (key, id and
+  size). A value with the wrong key, cut short or altered is then
+  reported as corruption, not as a stale read. `check.DecodeValue` reads
+  the id back, or says how the value is wrong.
 
 ### Recovery as a prefix of the writes
 
-A store with a write-ahead log promises that after a crash its state is
-the state after some first writes, and at least the durable ones.
-Record each write as the workload makes it; after each restart, ask
-which prefix the recovered state is:
+A store with a write-ahead log promises that after a crash, its state is
+the state after some first writes, and at least after the durable ones.
+The workload records each write as it makes it. After each restart, the
+test asks which prefix the recovered state is:
 
 <<< @/snippets/reference/prefix_test.go#prefix
 
-Invoke the writes in the order the store commits them: concurrent
-writes go in the order of the sequence numbers the store gave them. For
-reads, `m.Now()` stamps a read's start and `m.Window(since)` is the
-range of prefixes it may have seen.
+Invoke the writes in the order the store commits them. Concurrent writes
+go in the order of the sequence numbers the store gave them. For reads,
+`m.Now()` stamps the start of a read, and `m.Window(since)` is the range
+of prefixes the read may have seen.
 
 ## The runner's own checks
 
-- **Deadlock:** every goroutine blocked, with what each waits for.
-- **Leak or lost liveness:** workload goroutines unfinished when
-  recovery ends.
-- **Panics**, with your stack.
-- **Blocking outside the World:** a goroutine holding the baton for ten
-  seconds of wall time.
-- **Nondeterminism:** two runs of a seed differ, with the first
-  differing step.
+The runner fails a run on its own for:
+
+- **Deadlock:** every goroutine is blocked. The report says what each
+  one waits for.
+- **Leaks and lost liveness:** workload goroutines are unfinished when
+  the recovery phase ends.
+- **Panics,** with your stack.
+- **Blocking outside the World:** a goroutine kept running for ten
+  seconds of wall time without reaching a World operation.
+- **Nondeterminism:** two runs of the same seed differ. The report gives
+  the first step where they differ.
 
 Next: [Proving your checks work](/guides/proving-checks).

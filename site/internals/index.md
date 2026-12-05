@@ -1,8 +1,8 @@
 # How it works
 
-How one seed decides every choice the World makes ([Limits](/limits)
-covers what bypasses it). Optional reading, but it explains the failure
-reports.
+These pages explain how one seed decides every choice the World makes.
+[Limits](/limits) covers what bypasses the World. You don't need them to
+use the kit, but they explain what the failure reports say.
 
 ## The layers
 
@@ -37,41 +37,45 @@ reports.
 ## One World, two implementations
 
 `dst.World` is a concrete type, not an interface. Each operation
-branches once: real calls the standard library, simulated hands off.
-That branch is the whole production cost; allocations match the
-standard library, and uncontended locks are within noise of `sync`'s.
+branches once. In the real World it calls the standard library, and in a
+simulated World it hands control to the scheduler. That branch is the
+whole production cost. Allocations match the standard library's, and
+uncontended locks are within noise of `sync`'s.
 
 A **contract suite** (`internal/worldtest`) holds the simulated disk
-and network to `os` and `net` for every live operation. They differ only
-where reality may: what survives a crash, timing, which goroutine runs
-first.
+and network to `os` and `net` for every operation they support. The two
+Worlds differ only where reality itself may differ: what survives a
+crash, timing, and which goroutine runs first.
 
 ## What's closed, and what's pluggable
 
 The scheduler, time, goroutines, channels, locks and randomness are
-closed: they make a run a function of its seed, and an interface call
-on these hot paths would cost production.
+closed. They are what make a run a function of its seed, and an
+interface call on these hot paths would cost production time.
 
 `dst.FS` and `dst.Net` are interfaces. Each host's disk and network are
-**devices**, `device/simdisk` and `device/simnet`, built only on the
-public `device` and `sim` packages (a test enforces it). Tests can wrap
-or replace them; production can plug in its own through
+**devices**: `device/simdisk` and `device/simnet`, built only on the
+public `device` and `sim` packages (a test enforces this). Tests can wrap
+or replace them, and production can plug in its own through
 `realworld.Options` ([Bringing your own filesystem or
 network](/guides/devices)).
 
 ## A run, start to finish
 
-1. **The swarm draws** the seed's fault settings: which enabled faults
-   are on, power-loss rate, disk write ordering, link loss, uniform or
-   PCT scheduling. Each fault has its own stream, so enabling one moves
-   no others.
+1. **The swarm draws** the seed's settings: which of the enabled faults
+   are on, the power-loss rate, the disk's write ordering, link loss,
+   and uniform or PCT scheduling. Each fault draws from its own random
+   stream, so enabling one fault doesn't change the draws of the
+   others.
 2. **Setup** declares hosts, processes, services, workload and checks.
-3. **The scheduler** runs one goroutine at a time, advancing virtual time
-   when all are blocked, with the `Always` checks after every step.
-4. **Scheduled faults** strike at drawn times in the fault phase: power
-   losses, kills, cuts, pauses, outages, lost hosts. The disk, network
-   and fault points inject theirs inline.
-5. **Recovery**: faults stop, every host is up, and the system must finish.
+3. **The scheduler** runs one goroutine at a time and runs the `Always`
+   checks after every step. When all goroutines are blocked, it
+   advances virtual time.
+4. **Scheduled faults** strike at drawn times during the fault phase:
+   power losses, kills, cuts, pauses, outages and lost hosts. The disk,
+   the network and the fault points inject their own faults inline.
+5. **Recovery:** faults stop, every host is up, and the system must
+   finish its work.
 6. **Final checks** run. The result carries the seed, the draws, a
    fingerprint of every decision, and coverage counts.
 
@@ -84,7 +88,7 @@ network](/guides/devices)).
 - [The simulated network](/internals/network): streams, datagrams, gray
   failure.
 - [How the models are checked](/internals/models): the disk and network
-  against the OS and a reference model, and what that found.
+  against the operating system, a reference model, and real systems.
 - [Faults and the swarm](/internals/faults): each seed's fault mix.
 - [Determinism and replay](/internals/determinism): fingerprints, paths,
   catching nondeterminism.

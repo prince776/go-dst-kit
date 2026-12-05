@@ -1,26 +1,32 @@
 # Rare paths in your own code: Buggify
 
-Faults break things around your code: a crash, a cut link, a failed
-call. Some bugs need your own code to take a path that is legal but
-rare: a write split into many small pieces, a timeout that fires early,
-a retry sent twice. `dst.Buggify` makes those paths common in a
-simulation, after FoundationDB's `BUGGIFY`.
+Faults break things around your code, such as a crash, a cut link or a
+failed call. Some bugs need your own code to take a path that is legal
+but rare, for example:
+
+- a write split into many small pieces;
+- a timeout that fires early;
+- a retry sent twice.
+
+`dst.Buggify` makes those paths common in a simulation. It is modelled
+on FoundationDB's `BUGGIFY`.
 
 ## What it is
 
-`dst.Buggify(w, name)` is a named point in your code that returns true
-now and then in a simulation, and never in production:
+`dst.Buggify(w, name)` is a named point in your production code. It
+returns true now and then in a simulation, and never in production.
+Here it is in a writer that batches records:
 
 <<< @/snippets/fakes/faulty.go#buggify
 
-Here the code flushes one record at a time instead of 64 in some
-seeds. Both paths are correct; the rare one exercises the code that
-reads, merges and recovers partial batches.
+In some seeds, the code flushes one record at a time instead of 64.
+Both paths are correct, and the rare one exercises the code that reads,
+merges and recovers partial batches.
 
 ## When to use it
 
 Use it where the code *may* do something unusual and the rest of the
-system must cope:
+system must cope with it:
 
 - **Sizes at their edge:** a batch of one, a buffer of a few bytes, a
   short read or write.
@@ -29,19 +35,20 @@ system must cope:
 - **Choices a peer must tolerate:** a duplicate or spurious retry, an
   answer from a lagging replica, a cache miss.
 
-Each path you buggify must be one production could legitimately take.
-A path that breaks the system's contract finds bugs that aren't there.
+Each path you buggify must be one that production could legitimately
+take. A path that breaks the system's contract finds bugs that can't
+happen.
 
 ## How it's controlled
 
 | | |
 |---|---|
-| **Enabled by** | `points` in `Options.Faults` (`dsttest.DefaultFaults()` has it), the same switch as fault points |
-| **Per seed** | each point is active in about a quarter of seeds, drawn from its own stream: adding a point leaves the others' draws unchanged |
-| **Per call** | an active point returns true on about a quarter of calls |
-| **When** | only during the fault phase; false in the recovery phase and always false in the real World |
-| **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed; `{}` silences it |
-| **Coverage** | each firing counts as `buggify NAME`, so `h.Expect("buggify tiny-batch")` fails a sweep that never took the path |
+| **Enabled by** | `points` in `Options.Faults`, the same switch as fault points. `dsttest.DefaultFaults()` includes it. |
+| **Per seed** | Each point is active in about a quarter of the seeds. The choice is drawn from the point's own random stream, so adding a point leaves the other points' draws unchanged. |
+| **Per call** | An active point returns true on about a quarter of its calls. |
+| **When** | Only during the fault phase. It returns false in the recovery phase, and always false with the real World. |
+| **Forced** | `Options.Points{"tiny-batch": {Fire: 1}}` makes it fire on every call in every seed, and `{}` silences it. |
+| **Coverage** | Each firing is counted as the marker `buggify NAME`, so you can require that some seed took the path ([the kinds of check](/guides/checks#the-kinds-of-check)). |
 
 ## Buggify or an injected fault?
 

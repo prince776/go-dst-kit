@@ -1,6 +1,7 @@
 # Performance
 
-What production pays for a World, and how fast a simulation runs.
+This page measures what production code pays for using a World, and how
+fast a simulation runs.
 
 Measured on **an Apple M1 (darwin/arm64), Go 1.25.0, at commit
 d701da2**, with `GOMAXPROCS=4`. To rerun:
@@ -56,10 +57,10 @@ The exceptions:
 
 ## The gate: production didn't get slower
 
-`tools/perf.sh -ref OLD` fails if any real-World op is more than 5%
-slower than at `OLD` (p<0.05), or allocates more. Against
-`snapshot/pre-redesign-2026-11-30` (before the components and faults
-redesign), d701da2 **passes**, every op within noise.
+`tools/perf.sh -ref OLD` fails if any real-World operation is more than
+5% slower than at `OLD` (p<0.05), or allocates more. Measured against
+the code before v0.3.0's hosts-and-faults design, d701da2 **passes**,
+with every operation within noise.
 
 ## Simulation speed
 
@@ -80,9 +81,9 @@ Per operation (`Sim` benchmarks, one simulated host):
 | HTTP request | 36.7µs | 244 |
 | `rand` Uint64 | 4.49ns | 0 |
 
-The simulated disk and network beat the real ones (no system calls);
-goroutines and channels are slower (each operation is a traced
-scheduling decision).
+The simulated disk and network are faster than the real ones, because
+they make no system calls. Goroutines and channels are slower, because
+each operation is a traced scheduling decision.
 
 Whole tests of three open-source systems adopted for the [case
 studies](/case-studies/), seeds 1-20 one at a time (`-dst.seeds=20
@@ -94,7 +95,7 @@ studies](/case-studies/), seeds 1-20 one at a time (`-dst.seeds=20
 | cockroachdb/pebble `TestDSTW1` (`-tags dstbugs`) | 430,993 | 7m20s | 3.01s | 143,000 |
 | hashicorp/memberlist `TestDSTSmoke` (`-tags dstbugs`) | 9,643,599 | 23m20s | 49.1s | 197,000 |
 
-A step is one scheduling decision; its cost is the code between
-decisions. Pebble does more per step (compactions, block encoding) and
+A step is one scheduling decision, and its cost is the code that runs
+between two decisions. Pebble does more per step (compactions, block encoding) and
 takes fewer. Seeds run in parallel by default (`-dst.parallel`,
 GOMAXPROCS), so a sweep's wall time is about CPU time over cores.

@@ -1,12 +1,12 @@
 # Compatibility
 
-What go-dst-kit promises before v1, what it will promise from v1.0.0,
-and what it doesn't.
+This page says what go-dst-kit promises before v1, what it will promise
+from v1.0.0, and what it doesn't promise.
 
 ## Before v1: the 0.x policy
 
-v0.3.0 is the first public release; v0.1.0 and v0.2.x were pre-release,
-and v0.3.0 retracts them. Until v1.0.0, every module (the root,
+v0.3.0 is the first public release. Earlier tags were internal
+pre-releases, and v0.3.0 retracts them. Until v1.0.0, every module (the root,
 `integration/dstgrpc`, `dstlint`, `integration/x`) follows the same
 policy:
 
@@ -15,14 +15,14 @@ policy:
 - The CHANGELOG lists every breaking change, each removed or renamed
   name with what replaces it.
 - The laws hold as described below, except that a minor release may
-  retire or weaken one; the release notes say so.
+  retire or weaken one. The release notes say so when it does.
 
 ## The bar for v1
 
 v1.0.0 comes when both of these hold:
 
-- at least three adoptions by people outside the project;
-- a full minor release cycle has passed with no breaking change.
+- At least three projects outside this one have adopted the kit.
+- A full minor release cycle has passed with no breaking change.
 
 ## Packages
 
@@ -65,7 +65,7 @@ the API. From v1.0.0:
 | Corpus entries (`testdata/dst`) | each carries `"version"`; a release reads every earlier version, and an entry from a newer one fails the test saying to update go-dst-kit or delete it. An entry may stop replaying exactly (see Determinism and replay), never stop loading |
 | Failure bundles | experimental: the format (`"format": "dst-bundle/2.x"`) adds fields within a major; a new major is a new `dst`, which refuses the old bundles saying so. That a failing seed writes a bundle, and the bundle's replay command, are stable |
 | `cmd/dst` | stable: its command names, flags and exit codes (0 done, 1 failed or different, 2 a usage error); its output's text is experimental, `explain -json`'s fields follow the `-dst.json` rule |
-| Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names `h.Expect` can name; a renamed one is in the release notes |
+| Markers the kit reports (`host powered off`, `fault: NAME`, ...) | stable as names a coverage check can name; a renamed one is in the release notes |
 | `//dst:ok` comments, rule names, `-disable`, `-only` | stable with `dstlint` v1.0.0: `//dst:ok why`, `//dst:ok rule[,rule]: why` and `//dst:ok: why`, and the rule names listed above; a renamed rule is reported by its old name with the new one for a minor release |
 | `//dst:simulated`, `//dst:real` | stable with `dstlint` v1.0.0 |
 | `dstmigrate`'s flags | experimental (see Packages) |
@@ -77,8 +77,9 @@ and the CHANGELOG lists each change.
 
 The package docs list each package's laws: the `Verified:` statements,
 each with a test that fails if it stops holding. They are the behavioural
-contract. From v1, a release can add laws; it doesn't retire or weaken
-one except to fix a bug in the law itself, and the release notes say so.
+contract. From v1, a release can add laws. It doesn't retire or weaken one, except
+to fix a bug in the law itself, and the release notes say so when it
+does.
 
 Behaviour no law states (how many steps a scenario takes, which seed
 finds a given bug, the order of log lines, the text of error messages)
@@ -99,13 +100,14 @@ result — when everything below is the same:
   on linux/amd64 and darwin/arm64 (the determinism golden). But on arm64
   the compiler may fuse your code's `x*y + z` into one rounding where
   amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
-  kit's draws use) can differ in their last bit. A seed that meets such
-  a difference plays differently on a Mac and on Linux CI
+  kit's draws use) can differ in their last bit. A seed that meets such a difference plays differently on a Mac and on a
+  Linux machine
   ([details](/internals/determinism#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
-promised (across architectures it usually holds). A seed that found a bug is a starting point there, not a
-regression test: run the sweep again.
+promised, though across architectures it usually holds. After such a
+change, a seed that found a bug is a starting point, not a regression
+test. Run the sweep again.
 
 The corpus (`testdata/dst`) records the Go release and kit version each
 entry was saved with. When an entry drifts and either differs, the
@@ -120,14 +122,14 @@ three tiers. The real World is always the first: it *is* the standard
 library.
 
 - **API-equivalent**: the same calls, types and results as the standard
-  library; code can't tell the difference.
+  library. Code can't tell the difference.
 - **Behaviourally equivalent, for the documented cases**: it behaves as
-  the real thing does in every case a law or a contract suite states
-  (and only those are promised); the cases are listed in the package
-  docs and [the fault model](/reference/fault-model).
-- **Deliberately abstracted**: a model, chosen to reach bugs, not to
-  emulate. Its rules are documented; production differs from them on
-  purpose (usually by being kinder).
+  the real thing does in every case that a law or a contract suite
+  states, and only those cases are promised. They are listed in the
+  package docs and in [the fault model](/reference/fault-model).
+- **Deliberately abstracted**: a model, chosen to reach bugs rather than
+  to emulate. Its rules are documented, and production differs from them
+  on purpose, usually by being kinder.
 
 | Facility (simulated World) | Tier | What that means |
 |---|---|---|
@@ -151,7 +153,7 @@ library.
 | Device | Tier | What that means |
 |---|---|---|
 | `simdisk`: files, directories, renames, links, locks | behavioural | `devicetest.FS` runs the same suite against it and (`RealFS`) against `os` |
-| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear the last write, write a file's pages back out of order, or apply directory changes out of order (each a fault). Not modelled: a failed fsync's pages being evicted |
+| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear an overwrite at a page boundary, write a file's pages back out of order, or apply directory changes out of order (each a fault, held to the [fault specification](/reference/fault-spec)). A completed fsync's data is never lost or changed. Not modelled: a failed fsync's pages being evicted |
 | `simdisk`: errors and timing | abstracted | ENOSPC and EIO as Linux reports them, from faults; fsync latency drawn per seed |
 | `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
@@ -163,35 +165,42 @@ library.
 ## Platforms
 
 Sweeps run their seeds in worker processes on Linux, macOS and the other
-Unixes. On Windows (where a child process can't be handed extra pipes)
-they run in the test's own process: the results are the same, but a seed
-that ends the process ends the test, and the goroutines runs leave
-parked accumulate until it ends.
+Unixes. On Windows, where a child process can't be handed extra pipes,
+they run in the test's own process. The results are the same, but a
+seed that ends the process ends the test, and the goroutines that runs
+leave parked accumulate until the test ends.
 
-Where CI tests the core: Linux amd64 on 1.25.x and the latest stable
-(under `-race` on the latest), with the portable goroutine-identity path
-and 386 too; macOS arm64 on the latest stable, without `-race`. Windows
-is vetted (`GOOS=windows go vet`), not tested.
+The core is tested on:
+
+- Linux amd64, on Go 1.25.x and on the latest stable release (under
+  `-race` on the latest), with the portable goroutine-identity path, and
+  on 386;
+- macOS arm64, on the latest stable release, without `-race`.
+
+Windows is vetted (`GOOS=windows go vet`), not tested.
 
 ## Go releases
 
-The current and the previous stable Go release, with Go 1.25 as the
-floor: CI tests 1.25.x and the latest stable. When a Go release ends a
+The kit supports the current and the previous stable Go release, with Go
+1.25 as the floor. It is tested on 1.25.x and on the latest stable
+release. When a Go release ends a
 version's support, the next minor release of the kit may raise the floor.
 
-`dstlint` and `dstmigrate` (module `.../dstlint`) need Go 1.26 or later:
-they read the go command's export data through x/tools, whose versions
-that read Go 1.27's need Go 1.26 to build. CI tests them on 1.26.x and
-the latest stable. They lint and migrate code whose go.mod says 1.25.
+`dstlint` and `dstmigrate` (module `.../dstlint`) need Go 1.26 or later.
+They read the go command's export data through x/tools, and the x/tools
+versions that read Go 1.27's export data need Go 1.26 to build. They are
+tested on 1.26.x and on the latest stable release, and they lint and
+migrate code whose go.mod says 1.25.
 
 The kit reads goroutine identity from the runtime's internals (the g
-pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both
-paths are tested in CI (the arm64 assembly on macOS, on the latest release; amd64 and the portable path on every supported release), so a Go release that
-breaks either is known before the kit claims support for it.
+pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both paths are tested: the arm64 assembly on macOS on the latest release,
+and amd64 and the portable path on every supported release. A Go
+release that breaks either is therefore known before the kit claims
+support for it.
 
 ## Modules and tags
 
 The repository holds four modules: the root, `integration/dstgrpc`,
 `integration/x` and `dstlint`. Each is versioned on its own (tags
 `v0.3.0`, `integration/dstgrpc/v…`, `integration/x/v…`, `dstlint/v…`),
-and all four start at v0.3.0; [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
+and all four start at v0.3.0. [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
