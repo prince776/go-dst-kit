@@ -17,7 +17,9 @@
 # All cases run at once; the longest (the retransmission timeout) takes
 # about 16 minutes. Kernel timers are as shipped. Run as root with Go on
 # PATH. Output: per case, simnet's lines and the kernel's, and whether
-# they agree (the same events, each within 1s or 3% of the other's time).
+# they agree (the same events, each within 1.5s or 3% of the other's
+# time: a kernel timer fires up to a step of its timer wheel late, which
+# adds up to about a second over a dial's first retransmissions).
 #
 #   sudo PATH=$PATH tools/oracle/net/run.sh [outdir] [case ...]
 set -euo pipefail
@@ -124,7 +126,7 @@ print("|---|---|---|---|")
 for c in cases:
     s, k = lines(f"{out}/{c}.sim"), lines(f"{out}/{c}.kernel")
     same = len(s) == len(k) and all(
-        a[1] == b[1] and (a[0] is None) == (b[0] is None) and (a[0] is None or abs(a[0] - b[0]) <= max(1.0, 0.03 * max(a[0], b[0])))
+        a[1] == b[1] and (a[0] is None) == (b[0] is None) and (a[0] is None or abs(a[0] - b[0]) <= max(1.5, 0.03 * max(a[0], b[0])))
         for a, b in zip(s, k))
     fmt = lambda rows: "<br>".join((f"{t:.1f}s " if t is not None else "") + w for t, w in rows) or "(nothing)"
     print(f"| {c} | {fmt(s)} | {fmt(k)} | {'yes' if same else '**no**'} |")

@@ -112,7 +112,8 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
     kernel's timer fires up to one step of its timer wheel later than
     the simulation's (about 4s on a 64s timer), so a real dial to a
     silent host fails after 132.9s to 135.3s where the simulation says
-    132.5s.
+    132.5s, and a dial into a partition healed at 20s connects at 35.9s
+    to 36.1s where the simulation says 34.8s.
   - Only Linux's defaults: `tcp_retries2`, `tcp_syn_retries`,
     `tcp_syn_linear_timeouts` (kernels before v6.5 retransmit a SYN
     after 1s, 2s, 4s and give up after 127s) and `TCP_USER_TIMEOUT`
