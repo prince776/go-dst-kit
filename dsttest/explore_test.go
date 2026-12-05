@@ -24,10 +24,10 @@ func twoRare(h *dsttest.Harness) {
 		for round := range 120 {
 			switch round {
 			case 10:
-				h.Sometimes("started")
+				h.Mark("started")
 				if w.Rand().IntN(100) == 0 {
 					a = true
-					h.Sometimes("A happened")
+					h.Mark("A happened")
 				}
 			case 100:
 				if a && w.Rand().IntN(10) == 0 {
@@ -417,10 +417,10 @@ func shallowAndDeep(h *dsttest.Harness) {
 			case 5:
 				doomed = w.Rand().IntN(4) == 0
 			case 10:
-				h.Sometimes("started")
+				h.Mark("started")
 				if w.Rand().IntN(100) == 0 {
 					a = true
-					h.Sometimes("A happened")
+					h.Mark("A happened")
 				}
 			case 90:
 				if doomed {
@@ -479,7 +479,7 @@ func crashInA(h *dsttest.Harness) {
 		for round := 0; ; round++ {
 			if boots == 1 && round == 10 && w.Rand().IntN(50) == 0 {
 				inA = true
-				h.Sometimes("entered A")
+				h.Mark("entered A")
 				w.Sleep(30 * time.Millisecond)
 				inA = false
 			}
@@ -532,7 +532,7 @@ func lateDoomed(h *dsttest.Harness) {
 		hasA, rA := w.Rand().IntN(30) == 0, w.Rand().IntN(110)
 		for round := range 125 {
 			if hasA && round == rA {
-				h.Sometimes("A")
+				h.Mark("A")
 			}
 			if hasA && round == rA+90 && w.Rand().IntN(4) == 0 {
 				h.Fail(errors.New("A, then 90 rounds, then B"))
@@ -708,7 +708,7 @@ func TestStrikeAfterFaultPhaseIsInert(t *testing.T) {
 			}
 			if !late {
 				late = true
-				h.Sometimes("recovery started")
+				h.Mark("recovery started")
 			}
 			w.Sleep(250 * time.Millisecond)
 			done = true
@@ -901,9 +901,9 @@ func TestViaReadable(t *testing.T) {
 				a, b = b, a
 			}
 			w.Sleep(time.Millisecond)
-			h.Sometimes(a)
+			h.Mark(a)
 			w.Sleep(time.Millisecond)
-			h.Sometimes(b)
+			h.Mark(b)
 		})
 	})
 	form := regexp.MustCompile(`^(m:.+|o:.+ then .+|p:[0-9a-f]+|s:[0-9a-f]+|g:.+ at level [0-9]+)$`)

@@ -145,8 +145,9 @@ type Env interface {
 	// (fault.MaxDown): then it returns, and the call goes on as if the
 	// power had held.
 	CrashSelf()
-	// Mark counts a behaviour for coverage (it can be Expected, and
-	// guided exploration forks from it); Logf writes to the event log.
+	// Mark counts a behaviour for coverage (a test requires it with
+	// Harness.Sometimes, and guided exploration forks from it); Logf
+	// writes to the event log.
 	Mark(marker string)
 	Logf(format string, args ...any)
 	// Misuse fails the run (a hard failure, with the caller's stack)

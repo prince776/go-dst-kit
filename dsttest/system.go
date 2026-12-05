@@ -324,7 +324,7 @@ func (t procT) Terminate(grace time.Duration) bool {
 		return true
 	}
 	m.h.Logf("inject: terminate %s, grace %v", p.Name(), grace)
-	m.h.Sometimes("process terminated")
+	m.h.Mark("process terminated")
 	inc := sm.Incarnation
 	p.term = inc + 1
 	c, _ := m.h.inject.Cause() // its end is the termination's
@@ -515,7 +515,7 @@ func (s svcT) PowerOn() {
 func (h *Harness) report(m *Host, name string, v any) {
 	if c, ok := v.(device.Corruption); ok {
 		h.Logf("inject: silent corruption on %s: %s at %d of %s (%d bytes)", m.Name(), c.Kind, c.Off, c.File, c.Size)
-		h.Sometimes("silent corruption (" + c.Kind + ")")
+		h.Mark("silent corruption (" + c.Kind + ")")
 		if h.onCorrupt != nil {
 			h.onCorrupt(m, Corruption(c))
 		}

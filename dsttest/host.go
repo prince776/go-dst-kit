@@ -357,7 +357,7 @@ func (m *Host) PowerOff() {
 		m.h.downed = append(m.h.downed, m.Name())
 	}
 	if !m.m.Dead() {
-		m.h.Sometimes("host powered off")
+		m.h.Mark("host powered off")
 		m.m.Crash()
 	}
 }
@@ -366,7 +366,7 @@ func (m *Host) PowerOff() {
 // up, so its disk keeps everything written (synced or not).
 func (m *Host) Kill() {
 	if !m.m.Dead() {
-		m.h.Sometimes("process killed")
+		m.h.Mark("process killed")
 		m.m.Kill()
 	}
 }
@@ -402,7 +402,7 @@ func (m *Host) Killed() bool { return m.m.M.Killed() }
 // one restarted while the host is frozen starts frozen ([host-pause-holds]).
 func (m *Host) Pause() {
 	if !m.m.Dead() && !m.frozen {
-		m.h.Sometimes("host paused")
+		m.h.Mark("host paused")
 		m.freeze()
 	}
 }
@@ -472,7 +472,7 @@ func (m *Host) Lose() {
 	}
 	m.PowerOff()
 	m.lost = true
-	m.h.Sometimes("host lost")
+	m.h.Mark("host lost")
 }
 
 // Lost reports whether the host was lost for good.

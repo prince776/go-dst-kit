@@ -30,7 +30,7 @@ import (
 
 // Hooks are the runner's side of an Env: nil fields do nothing.
 type Hooks struct {
-	// Mark counts a marker (dsttest's Sometimes).
+	// Mark counts a marker (dsttest's Harness.Mark).
 	Mark func(marker string)
 	// Faults is the run's faults (nil: none).
 	Faults *injector.Faults

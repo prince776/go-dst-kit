@@ -340,7 +340,7 @@ func TestStrikeFiresAnyScheduledFault(t *testing.T) {
 				h.Go(func(w *dst.World) {
 					w.Sleep(200 * time.Millisecond)
 					forkAt = h.Elapsed()
-					h.Sometimes("half way")
+					h.Mark("half way")
 				})
 			}, nil)
 			if r.Err != nil {

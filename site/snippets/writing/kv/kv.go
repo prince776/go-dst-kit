@@ -5,7 +5,12 @@ package kv
 
 import "github.com/prince776/go-dst-kit/dst"
 
-type Server struct{ w *dst.World }
+type Server struct {
+	w *dst.World
+	// OnLeaderChange, if set, is called when the replica becomes leader
+	// in place of another.
+	OnLeaderChange func()
+}
 
 // Start recovers a replica from w.FS().
 func Start(w *dst.World, name string, peers []string) *Server { return &Server{w: w} }

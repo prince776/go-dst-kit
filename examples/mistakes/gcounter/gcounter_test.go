@@ -20,6 +20,7 @@ func addr(name string) string { return name + ":7000" }
 
 func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		outcomeUnknown := h.Sometimes("increment outcome unknown")
 		for _, name := range names {
 			var peers []string
 			for _, p := range names {
@@ -32,7 +33,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 				// An I/O error reading the state is transient: retry, as a
 				// service retries its startup. Anything else is a failure.
 				for errors.Is(err, syscall.EIO) {
-					h.Sometimes("reading the state failed")
+					h.Mark("reading the state failed") // rare (a seed in hundreds): counted, not required
 					w.Sleep(50 * time.Millisecond)
 					n, err = gcounter.Start(w, name, peers, bugs)
 				}
@@ -57,7 +58,7 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 					if gcounter.Inc(w, addr(names[w.Rand().IntN(len(names))])) {
 						acked++
 					} else {
-						h.Sometimes("increment outcome unknown")
+						outcomeUnknown()
 					}
 					w.Sleep(time.Duration(w.Rand().IntN(200)) * time.Millisecond)
 				}
@@ -88,7 +89,6 @@ func harness(bugs gcounter.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("increment outcome unknown")
 	}
 }
 

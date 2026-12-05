@@ -48,9 +48,9 @@ func (h *Harness) supervise(p *Process) {
 		p.exit, p.exited = code, true
 		h.Logf("supervisor: %s exited with code %d", p.Name(), code)
 		if code == 0 {
-			h.Sometimes("process exited (code 0)")
+			h.Mark("process exited (code 0)")
 		} else {
-			h.Sometimes("process exited (non-zero code)")
+			h.Mark("process exited (non-zero code)")
 		}
 		if h.exitRand == nil {
 			h.exitRand = h.sim.S.Rand("supervisor/exit")
@@ -106,7 +106,7 @@ func (p *Process) Dead() bool { return p.h.sim.S.Reads() && p.p.M.Dead() } // [f
 // them. Other processes on the host carry on.
 func (p *Process) Kill() {
 	if !p.Dead() {
-		p.h.Sometimes("process killed")
+		p.h.Mark("process killed")
 		p.p.Kill()
 	}
 }
@@ -126,7 +126,7 @@ func (p *Process) Restart() {
 // Pause freezes the process alone (SIGSTOP, a GC pause); Resume thaws it.
 func (p *Process) Pause() {
 	if !p.Dead() && !p.Paused() {
-		p.h.Sometimes("process paused")
+		p.h.Mark("process paused")
 		p.h.sim.S.Pause(p.p.M)
 	}
 }

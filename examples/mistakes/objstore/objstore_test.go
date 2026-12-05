@@ -15,6 +15,7 @@ import (
 
 func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		outcomeUnknown := h.Sometimes("an append's outcome is unknown")
 		svc := objstore.NewService() // the cloud service: outside every machine
 		outcomes := map[string]objstore.Outcome{}
 		for _, name := range []string{"c0", "c1", "c2"} {
@@ -28,7 +29,7 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 					o := log.Append(id)
 					outcomes[id] = o
 					if o == objstore.Unknown {
-						h.Sometimes("an append's outcome is unknown")
+						outcomeUnknown()
 					}
 					w.Sleep(20 * time.Millisecond) // every append rereads the whole log
 				}
@@ -63,7 +64,8 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("point objstore.put: fail-after", "fault: service.outage")
+		h.Sometimes("point objstore.put: fail-after")
+		h.Sometimes("fault: service.outage")
 	}
 }
 

@@ -943,7 +943,7 @@ func (s *Scheduler) fork(seed uint64) {
 	}
 }
 
-// Mark records that the marker name was reached (a Sometimes): it anchors
+// Mark records that the marker name was reached (a marker): it anchors
 // forks, and its first step is reported by FirstMarks.
 func (s *Scheduler) Mark(name string) {
 	s.marks[name]++

@@ -20,10 +20,12 @@ var parts = []string{"p1:4000", "p2:4000"}
 
 func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		startupFailed, unknown := h.Sometimes("a startup failed on the disk"), h.Sometimes("transfer outcome unknown")
+		decided := map[string]func(){"commit": h.Sometimes("transfer committed"), "abort": h.Sometimes("transfer aborted")}
 		h.Host("coord", func(w *dst.World) {
 			c, err := twophase.StartCoordinator(w, parts, bugs)
 			for transient(err) { // a full disk or an I/O error: retry the startup
-				h.Sometimes("a startup failed on the disk")
+				startupFailed()
 				w.Sleep(50 * time.Millisecond)
 				c, err = twophase.StartCoordinator(w, parts, bugs)
 			}
@@ -43,7 +45,7 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 			machines = append(machines, h.Host(name, func(w *dst.World) {
 				p, err := twophase.StartParticipant(w, "coord:4000", bugs)
 				for transient(err) {
-					h.Sometimes("a startup failed on the disk")
+					startupFailed()
 					w.Sleep(50 * time.Millisecond)
 					p, err = twophase.StartParticipant(w, "coord:4000", bugs)
 				}
@@ -71,10 +73,10 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 					from := w.Rand().IntN(2)
 					tx, d, err := twophase.Transfer(w, "coord:4000", from, 1-from, int64(1+w.Rand().IntN(40)))
 					if err != nil {
-						h.Sometimes("transfer outcome unknown")
+						unknown()
 					} else {
 						told[tx] = d
-						h.Sometimes(map[string]string{"commit": "transfer committed", "abort": "transfer aborted"}[d])
+						decided[d]()
 					}
 					w.Sleep(time.Duration(w.Rand().IntN(100)) * time.Millisecond)
 				}
@@ -122,7 +124,6 @@ func harness(bugs twophase.Bugs) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("transfer committed", "transfer aborted", "transfer outcome unknown")
 	}
 }
 

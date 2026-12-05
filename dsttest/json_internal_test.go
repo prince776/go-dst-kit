@@ -19,8 +19,9 @@ import (
 func TestSweepResultsAndJSON(t *testing.T) {
 	opts := Options{Seeds: 12, FirstSeed: 40, KeepGoing: true, FaultPhase: 10_000_000, RecoveryPhase: 10_000_000}
 	rep := Sweep(t, opts, func(h *Harness) {
+		ran := h.Sometimes("ran")
 		h.Host("m", func(w *dst.World) {
-			h.Sometimes("ran")
+			ran()
 			if h.Seed()%2 == 0 {
 				dst.Or(nil) // a nil World: in nil_worlds
 			}

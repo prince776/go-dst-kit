@@ -23,7 +23,7 @@ import (
 // Its text form, accepted by -dst.path:
 //
 //	17                          the seed alone
-//	17/"leader elected"#2:99    then, just after the 2nd Sometimes("leader elected"), seed 99
+//	17/"leader elected"#2:99    then, just after the 2nd call of the "leader elected" marker, seed 99
 //	17/@4821:99                 then, from step 4821, seed 99
 //	17/@4821:99!                the same, and a fault injected there (Fork.Strike)
 //	17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
@@ -41,7 +41,7 @@ type Path struct {
 }
 
 // Fork continues a run with fresh randomness from Seed: just after the
-// Nth time the Sometimes marker Marker is reached, or, with no Marker, at
+// Nth time the marker Marker is reached, or, with no Marker, at
 // scheduler step Step.
 type Fork struct {
 	Marker string `json:"marker,omitempty"`

@@ -52,6 +52,8 @@ func serve(ctx context.Context, w *dst.World) {
 	n.Restart()
 }
 
+var required = []string{"leader elected"}
+
 func setup(h *dsttest.Harness) {
 	var m *dsttest.Machine = h.Machine("a", func(w *dst.World) {}, dsttest.NeverCrash, dsttest.WithDisk(mk), dsttest.WithMount("/data", mk))
 	var _ []dsttest.MachineOption
@@ -63,7 +65,8 @@ func setup(h *dsttest.Harness) {
 	if h.On("link.cut") && h.Rate("link.cut") > 0 {
 		h.Logf("%s", h.Summary("link.cut"))
 	}
-	h.Expect("host crashed")
+	h.Expect("host crashed", "fault: link.cut")
+	h.Expect(required...)
 	var fh fault.Host
 	fh.Freeze()
 	fh.Thaw()

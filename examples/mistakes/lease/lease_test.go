@@ -23,6 +23,7 @@ const (
 
 func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
+		handedOver, quietChecked := h.Sometimes("lease handed over"), h.Sometimes("quiet window checked")
 		var lastHolder string
 		var grantsInRecovery int
 		var grants []time.Duration // true times, since the run's start
@@ -30,7 +31,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 			s := lease.NewServer(w, bugs)
 			s.OnGrant = func(client string) {
 				if client != lastHolder && lastHolder != "" {
-					h.Sometimes("lease handed over")
+					handedOver()
 				}
 				lastHolder = client
 				grants = append(grants, h.Elapsed())
@@ -98,7 +99,7 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 					if to-from <= lease.FailoverBound {
 						continue
 					}
-					h.Sometimes("quiet window checked")
+					quietChecked()
 					i, _ := slices.BinarySearch(grants, from)
 					if i == len(grants) || grants[i] > from+lease.FailoverBound {
 						return fmt.Errorf("lock and %s quiet from %v to %v, but no grant from %v to %v", m.Name(), from, to, from, from+lease.FailoverBound)
@@ -113,7 +114,6 @@ func harness(bugs lease.Bugs, drift float64) func(h *dsttest.Harness) {
 			}
 			return nil
 		})
-		h.Expect("lease handed over", "quiet window checked")
 	}
 }
 

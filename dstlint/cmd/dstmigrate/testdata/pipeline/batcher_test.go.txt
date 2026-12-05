@@ -23,6 +23,7 @@ var opts = dsttest.Options{Seeds: 60, FaultPhase: 2 * time.Second, RecoveryPhase
 func cluster(h *dsttest.Harness) {
 	var acked []string // the test's memory: it survives the host's crashes
 	boots := 0
+	severalLines := h.Sometimes("a batch held several lines")
 	h.Host("db", func(w *dst.World) {
 		boots++
 		boot := boots
@@ -47,14 +48,13 @@ func cluster(h *dsttest.Harness) {
 					acked = append(acked, line)
 					added++
 					if b.Batches() < added {
-						h.Sometimes("a batch held several lines")
+						severalLines()
 					}
 					w.Sleep(time.Duration(1+w.Rand().IntN(3)) * time.Millisecond)
 				}
 			})
 		}
 	})
-	h.Expect("a batch held several lines")
 }
 
 func TestBatcher(t *testing.T) { dsttest.Run(t, opts, cluster) }

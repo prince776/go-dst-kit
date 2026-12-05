@@ -155,18 +155,19 @@ func ExampleHarness_Final() {
 	// final check "every message received" failed: sent 5, received 4
 }
 
-// Sometimes marks that something happened; the result's coverage counts
-// it, and Expect fails a sweep in which it never did.
+// Sometimes declares, in setup, a behaviour some seed of the sweep must
+// reach, and returns its marker; each call of the marker counts it in the
+// run's coverage. A sweep in which no seed called it fails.
 func ExampleHarness_Sometimes() {
 	setup := func(h *dsttest.Harness) {
+		retried := h.Sometimes("retried")
 		h.Go(func(w *dst.World) {
 			for i := range 10 {
 				if i%4 == 0 {
-					h.Sometimes("retried")
+					retried()
 				}
 			}
 		})
-		h.Expect("retried")
 	}
 	r := dsttest.RunSeed(1, exampleOpts, setup, nil)
 	fmt.Println(r.Coverage["retried"])

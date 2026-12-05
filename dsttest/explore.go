@@ -26,7 +26,7 @@ var (
 // reach new coverage).
 //
 // What counts as rare is a feature of a run, by Explore.By:
-//   - "markers": a Sometimes marker reached. Forks go just after its first
+//   - "markers": a marker reached (Sometimes, Mark). Forks go just after its first
 //     hit (a marker anchor: stable as code changes).
 //   - "order": two markers first reached one after the other, a then b.
 //     Forks go just after b's first hit.

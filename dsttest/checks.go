@@ -108,8 +108,59 @@ func (h *Harness) Feature(name string) bool {
 	return on
 }
 
-// Sometimes records that a behaviour happened in this run (coverage).
-func (h *Harness) Sometimes(name string) {
+// Sometimes declares that the behaviour name must happen in at least one
+// seed of the sweep, and returns its marker, the function to call where
+// it happens:
+//
+//	elected := h.Sometimes("leader elected") // in setup
+//	...
+//	elected() // in the workload or the system, when it happens
+//
+// Each call of the marker counts the behaviour in this run (Count, the
+// coverage table) and is a point the runner can act on: a fork's marker
+// (Path), a fault scheduled fault.After it, exploration by "markers". To
+// count a behaviour without requiring it, call Mark.
+//
+// Call Sometimes in setup itself: called once setup has returned (from a
+// goroutine, a host's start function, a check) it panics, as a behaviour
+// declared only where it happens would never be required.
+//
+// The name may also be one the runner records, whose marker needn't be
+// called: "fault: NAME" for each injection of a fault ("fault:
+// host.power-loss"), "point NAME: OUTCOME" for a fault point's
+// ("point objstore.put: fail-after"), "buggify NAME", a host's or
+// process's events ("host powered off", "process killed") and a
+// component's sim.Env.Mark. Declaring one requires a seed of the sweep to
+// reach it, as for the test's own.
+//
+// The requirement is checked once, at the end of a sweep, and only if no
+// seed failed (a failing seed is the report). Run then fails the test
+// with
+//
+//	no seed ever reached "leader elected": the sweep never tested it
+//
+// for each declared name no seed reached; Sweep, Explore and Plants list
+// them in Report.NeverHappened, which makes Report.OK false. A single run
+// checks nothing: Run replaying one seed or path (-dst.seed, -dst.path),
+// RunSeed and RunPath never fail for a behaviour the run didn't reach.
+func (h *Harness) Sometimes(name string) func() {
+	if h.setupDone {
+		panic("dsttest: Harness.Sometimes(" + strconv.Quote(name) + ") called after setup returned: declare it in setup, and call the function it returns where the behaviour happens")
+	}
+	h.expect = append(h.expect, name)
+	return func() { h.Mark(name) }
+}
+
+// Mark counts the behaviour name in this run without requiring it: Count
+// and the coverage table see it, and the runner can act on it as on a
+// Sometimes marker (a fork's marker, fault.After, exploration by
+// "markers"). It is for a behaviour a sweep may rightly never reach: a
+// rare situation to steer exploration towards, a log message's template
+// (a name made at run time), a behaviour required only in some sweeps.
+// It may be called from anywhere at any time, as a component's
+// sim.Env.Mark can. A behaviour that must happen is declared with
+// Sometimes, whose marker is a Mark of its name.
+func (h *Harness) Mark(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
 	if h.inject != nil {
@@ -117,8 +168,9 @@ func (h *Harness) Sometimes(name string) {
 	}
 }
 
-// Count is how many times the behaviour name (a Sometimes marker, a fault
-// or point the runner recorded) has happened so far in this run.
+// Count is how many times the behaviour name (a Sometimes marker called,
+// or a fault, point or event the runner recorded) has happened so far in
+// this run.
 func (h *Harness) Count(name string) int { return h.cover[name] }
 
 // unfinished reports workload goroutines (and goroutines they started)

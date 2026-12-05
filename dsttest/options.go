@@ -38,7 +38,7 @@ type ExploreOptions struct {
 	// explore instead of sweeping Seeds (-dst.explore sets it); Explore
 	// runs Seeds when it is 0.
 	Runs int
-	// By is what guided runs steer by: "markers" (Sometimes), "order"
+	// By is what guided runs steer by: "markers" (Sometimes and Mark), "order"
 	// (pairs of markers in the order runs first reached them), "pairs"
 	// (interleaving pairs: the code sites where one goroutine handed off
 	// and the next resumed), "states" (abstract states: Harness.State) and

@@ -38,8 +38,8 @@ type SeedRecord struct {
 	Steps       uint64 `json:"steps"`
 	SimNS       int64  `json:"sim_ns"`  // simulated time
 	WallNS      int64  `json:"wall_ns"` // real time
-	// Coverage counts the run's Sometimes markers; Features is its
-	// feature settings.
+	// Coverage counts the run's markers (Sometimes, Mark, the runner's);
+	// Features is its feature settings.
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
@@ -69,7 +69,7 @@ type SummaryRecord struct {
 	Failures         int              `json:"failures"`
 	OK               bool             `json:"ok"`
 	Nondeterministic []JSONDivergence `json:"nondeterministic,omitempty"`
-	NeverHappened    []string         `json:"never_happened,omitempty"` // Expect-ed markers no run reached
+	NeverHappened    []string         `json:"never_happened,omitempty"` // Sometimes-declared names no run reached
 	Steps            uint64           `json:"steps"`
 	SimNS            int64            `json:"sim_ns"`
 	WallNS           int64            `json:"wall_ns"`

@@ -12,7 +12,7 @@ import (
 
 // forkWorkload draws from every kind of stream (machine Rand, a named
 // Stream, a fault point's calls) and records configuration (a feature,
-// the clock), with a Sometimes marker at its 50th round.
+// the clock), with a marker (Mark) at its 50th round.
 type forkObs struct {
 	before, after []uint64 // every draw, before/after round 50
 	// after round 50, each stream on its own: machine Rand, a Stream, a
@@ -39,7 +39,7 @@ func forkWorkload(obs *forkObs) func(h *dsttest.Harness) {
 					obs.rnd, obs.str, obs.pt = append(obs.rnd, a), append(obs.str, b), append(obs.pt, c)
 				}
 				if i == 49 {
-					h.Sometimes("round 50")
+					h.Mark("round 50")
 				}
 				w.Sleep(time.Millisecond)
 			}
