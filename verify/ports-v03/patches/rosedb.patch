@@ -1,0 +1,130 @@
+diff --git a/dst_bugs_test.go b/dst_bugs_test.go
+index 5ba2792..9e2d22a 100644
+--- a/dst_bugs_test.go
++++ b/dst_bugs_test.go
+@@ -13,7 +13,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // syncedSegments: with Sync on, 64 synced puts of 4KB into 64KB segments
+@@ -55,8 +55,8 @@ func syncedSegments(h *dsttest.Harness) {
+ 		if written != n {
+ 			return fmt.Errorf("only %d puts were written", written)
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -146,8 +146,8 @@ func mergedPowerLoss(h *dsttest.Harness) {
+ 		if !done {
+ 			return errors.New("the workload never finished")
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -210,7 +210,7 @@ func TestDSTContractFixed(t *testing.T) {
+ // ordered write-back; with the known fixes on.
+ func TestDSTCrashesFixed(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+ 	})
+ }
+@@ -273,8 +273,8 @@ func tornTail(h *dsttest.Harness) {
+ 		if !done {
+ 			return errors.New("the workload never finished")
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -289,7 +289,7 @@ func tornTail(h *dsttest.Harness) {
+ // truncates the active segment at a torn chunk) none.
+ func TestTornTailOpens(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(t, dsttest.Options{Seeds: 100, Faults: fault.Enable(faults.Disk()...), KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, tornTail)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 100, Faults: fault.Enable(faults.PowerLossEffects()...), KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, tornTail)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync")
+ 	rep := sweep()
+@@ -407,7 +407,7 @@ func TestIteratorDuringMerge(t *testing.T) {
+ // faults; with the known fixes on.
+ func TestDSTKillsFixed(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.crash", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.crash", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash", "restarted after a kill")
+ 	})
+ }
+@@ -555,8 +555,8 @@ func bytesPerSyncPuts(h *dsttest.Harness) {
+ 		if written != n {
+ 			return fmt.Errorf("only %d puts were written", written)
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -676,7 +676,7 @@ func TestUnfinishedMergeHint(t *testing.T) {
+ // synced commit (see run's write).
+ func TestDSTDiskErrors(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+ 	})
+ }
+diff --git a/dst_checks_test.go b/dst_checks_test.go
+index 5d67e67..7fa476d 100644
+--- a/dst_checks_test.go
++++ b/dst_checks_test.go
+@@ -12,7 +12,7 @@ import (
+ 
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // plant is a re-inserted bug and the check meant to catch it.
+@@ -59,7 +59,7 @@ var plants = []plant{
+ }
+ 
+ var (
+-	crashes = fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)
++	crashes = fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)
+ 	kills   = fault.Enable("process.kill", "points.latency")
+ )
+ 
+diff --git a/dst_test.go b/dst_test.go
+index a9000f5..e1533ac 100644
+--- a/dst_test.go
++++ b/dst_test.go
+@@ -454,8 +454,8 @@ func contract(h *dsttest.Harness, sc scenario, expect ...string) {
+ 			return nil
+ 		}
+ 		before := bootChecks
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for range 500 {
+ 			if bootChecks > before {
+ 				return nil

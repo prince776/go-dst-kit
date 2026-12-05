@@ -1,0 +1,53 @@
+diff --git a/dst_concurrent_test.go b/dst_concurrent_test.go
+index 8338028..baaceeb 100644
+--- a/dst_concurrent_test.go
++++ b/dst_concurrent_test.go
+@@ -12,7 +12,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // The contract with several producers and consumers at once: each
+@@ -332,7 +332,7 @@ func TestDSTConcurrentNoFaults(t *testing.T) {
+ // TestDSTConcurrentCrashes: the same with crashes, power loss and torn
+ // writes.
+ func TestDSTConcurrentCrashes(t *testing.T) {
+-	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		concurrentHarness(h, 2, "restarted after a crash")
+ 	})
+ }
+@@ -348,7 +348,7 @@ func TestDSTProducersPeekNoFaults(t *testing.T) {
+ // TestDSTProducersPeekCrashes: the same with crashes, power loss and torn
+ // writes.
+ func TestDSTProducersPeekCrashes(t *testing.T) {
+-	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		concurrentHarness(h, 1, "peeked", "restarted after a crash")
+ 	})
+ }
+diff --git a/dst_test.go b/dst_test.go
+index d3617d1..48399e3 100644
+--- a/dst_test.go
++++ b/dst_test.go
+@@ -12,7 +12,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // The queue's contract, as these tests state it (diskqueue doesn't write
+@@ -271,7 +271,7 @@ func TestDSTNoFaults(t *testing.T) {
+ // TestDSTCrashes: process crashes with power loss (unsynced data lost),
+ // torn writes and power loss inside I/O calls.
+ func TestDSTCrashes(t *testing.T) {
+-	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk()...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, opts(fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		harness(h, "restarted after a crash")
+ 	})
+ }

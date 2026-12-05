@@ -1,0 +1,484 @@
+diff --git a/dst_bugs_test.go b/dst_bugs_test.go
+index 11f7fa3..4c94202 100644
+--- a/dst_bugs_test.go
++++ b/dst_bugs_test.go
+@@ -13,7 +13,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // syncedSegments: with Sync on, 64 synced puts of 4KB into 64KB segments
+@@ -55,8 +55,8 @@ func syncedSegments(h *dsttest.Harness) {
+ 		if written != n {
+ 			return fmt.Errorf("only %d puts were written", written)
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -74,7 +74,7 @@ func syncedSegments(h *dsttest.Harness) {
+ // syncs the directory when it creates a segment) none.
+ func TestNewSegmentDirSync(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, syncedSegments)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, syncedSegments)
+ 	}
+ 	t.Setenv("DSTFIX", "")
+ 	rep := sweep()
+@@ -146,8 +146,8 @@ func mergedPowerLoss(h *dsttest.Harness) {
+ 		if !done {
+ 			return errors.New("the workload never finished")
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -174,7 +174,7 @@ func lastPut(k, keys, puts int) int {
+ // the directory after installing it) none.
+ func TestMergeOutputDurable(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, mergedPowerLoss)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, mergedPowerLoss)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync")
+ 	rep := sweep()
+@@ -210,7 +210,7 @@ func TestDSTContractFixed(t *testing.T) {
+ // ordered write-back; with the known fixes on.
+ func TestDSTCrashesFixed(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+ 	})
+ }
+@@ -273,8 +273,8 @@ func tornTail(h *dsttest.Harness) {
+ 		if !done {
+ 			return errors.New("the workload never finished")
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -289,7 +289,7 @@ func tornTail(h *dsttest.Harness) {
+ // truncates the active segment at a torn chunk) none.
+ func TestTornTailOpens(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 100, Faults: fault.Enable(faults.Disk...), KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, tornTail)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 100, Faults: fault.Enable(faults.PowerLossEffects()...), KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, tornTail)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync")
+ 	rep := sweep()
+@@ -377,7 +377,7 @@ func scanDuringMerge(h *dsttest.Harness) {
+ // position, under db.mu) none.
+ func TestIteratorDuringMerge(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, scanDuringMerge)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, scanDuringMerge)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync,truncate-torn-tail")
+ 	rep := sweep()
+@@ -407,7 +407,7 @@ func TestIteratorDuringMerge(t *testing.T) {
+ // faults; with the known fixes on.
+ func TestDSTKillsFixed(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.crash", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.crash", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash", "restarted after a kill")
+ 	})
+ }
+@@ -489,7 +489,7 @@ func closeDuringMerge(odd *int) func(h *dsttest.Harness) {
+ func TestCloseDuringMerge(t *testing.T) {
+ 	sweep := func() (dsttest.Report, int) {
+ 		odd := 0
+-		rep := dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, closeDuringMerge(&odd))
++		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second}, closeDuringMerge(&odd))
+ 		return rep, odd
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync,truncate-torn-tail,iterator-merge-safe")
+@@ -549,8 +549,8 @@ func bytesPerSyncPuts(h *dsttest.Harness) {
+ 		if written != n {
+ 			return fmt.Errorf("only %d puts were written", written)
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for !checked {
+ 			w.Sleep(10 * time.Millisecond)
+ 		}
+@@ -568,7 +568,7 @@ func bytesPerSyncPuts(h *dsttest.Harness) {
+ // candidate fix (count the batch's bytes in Commit) none.
+ func TestBytesPerSync(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, bytesPerSyncPuts)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: time.Second, RecoveryPhase: time.Second}, bytesPerSyncPuts)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync,truncate-torn-tail,iterator-merge-safe,close-waits-merge")
+ 	rep := sweep()
+@@ -642,7 +642,7 @@ func killDuringMerge(h *dsttest.Harness) {
+ // discarded whole) none.
+ func TestUnfinishedMergeHint(t *testing.T) {
+ 	sweep := func() dsttest.Report {
+-		return dsttest.Sweep(dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second, Faults: fault.Enable("process.kill", "points.latency")}, killDuringMerge)
++		return dsttest.Sweep(t, dsttest.Options{Seeds: 40, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second, Faults: fault.Enable("process.kill", "points.latency")}, killDuringMerge)
+ 	}
+ 	t.Setenv("DSTFIX", "segment-dir-sync,merge-sync,truncate-torn-tail,iterator-merge-safe,close-waits-merge,bytes-per-sync")
+ 	rep := sweep()
+@@ -670,7 +670,7 @@ func TestUnfinishedMergeHint(t *testing.T) {
+ // synced commit (see run's write).
+ func TestDSTDiskErrors(t *testing.T) {
+ 	t.Setenv("DSTFIX", knownFixes)
+-	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...)), func(h *dsttest.Harness) {
++	dsttest.Run(t, contractOpts(fault.Enable("host.power-loss", "disk.full", "disk.errors", "points.latency").Enable(faults.PowerLossEffects()...)), func(h *dsttest.Harness) {
+ 		contract(h, scenario{finalPowerLoss: true}, "restarted after a crash")
+ 	})
+ }
+diff --git a/dst_checks_test.go b/dst_checks_test.go
+index 30f5916..7fa476d 100644
+--- a/dst_checks_test.go
++++ b/dst_checks_test.go
+@@ -12,7 +12,7 @@ import (
+ 
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // plant is a re-inserted bug and the check meant to catch it.
+@@ -59,7 +59,7 @@ var plants = []plant{
+ }
+ 
+ var (
+-	crashes = fault.Enable("host.power-loss", "points.latency").Enable(faults.Disk...)
++	crashes = fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)
+ 	kills   = fault.Enable("process.kill", "points.latency")
+ )
+ 
+@@ -92,7 +92,7 @@ func TestDSTChecksCatchBugs(t *testing.T) {
+ 			if p.seeds > 0 {
+ 				o.Seeds = p.seeds
+ 			}
+-			rep := dsttest.Sweep(o, func(h *dsttest.Harness) { contract(h, p.sc) })
++			rep := dsttest.Sweep(t, o, func(h *dsttest.Harness) { contract(h, p.sc) })
+ 			byCheck := 0
+ 			re := regexp.MustCompile(p.check)
+ 			labels := map[string]int{} // every failure, by the check that made it
+diff --git a/dst_guided_scripted_test.go b/dst_guided_scripted_test.go
+index 2a40670..c51bc52 100644
+--- a/dst_guided_scripted_test.go
++++ b/dst_guided_scripted_test.go
+@@ -12,7 +12,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ 	"github.com/rosedblabs/wal"
+ )
+ 
+@@ -164,8 +164,8 @@ func TestScriptedRotateSyncDeferred(t *testing.T) {
+ 		}
+ 		// The roll synced the first segment, and the batch the second:
+ 		// everything is durable.
+-		m.Crash()
+-		m.Restart()
++		m.PowerOff()
++		m.PowerOn()
+ 		db, err = Open(scriptOpts(m.World(), 64*KB, false))
+ 		if err != nil {
+ 			return fmt.Errorf("R1: Open: %v", err)
+@@ -294,8 +294,8 @@ func TestScriptedHintUnsynced(t *testing.T) {
+ 		if err := db.Merge(false); err != nil {
+ 			return err
+ 		}
+-		m.Crash()
+-		m.Restart()
++		m.PowerOff()
++		m.PowerOn()
+ 		db, err = Open(scriptOpts(m.World(), 64*KB, true))
+ 		if err != nil {
+ 			return fmt.Errorf("R1: Open: %v", err)
+@@ -352,8 +352,8 @@ func TestScriptedMergeSupersededUnsynced(t *testing.T) {
+ 		if db, err = Open(scriptOpts(w, 64*KB, false)); err != nil { // installs the merge
+ 			return err
+ 		}
+-		m.Crash()
+-		m.Restart()
++		m.PowerOff()
++		m.PowerOn()
+ 		db, err = Open(scriptOpts(m.World(), 64*KB, false))
+ 		if err != nil {
+ 			return fmt.Errorf("R1: Open: %v", err)
+@@ -393,9 +393,9 @@ func TestScriptedMergeSupersededUnsynced(t *testing.T) {
+ // and doesn't lose power inside I/O calls are used.
+ func TestScriptedDataDirSynced(t *testing.T) {
+ 	qualified := 0
+-	opts := dsttest.Options{Faults: fault.Enable(faults.Disk...), FaultPhase: time.Second, RecoveryPhase: time.Second}
++	opts := dsttest.Options{Faults: fault.Enable(faults.PowerLossEffects()...), FaultPhase: time.Second, RecoveryPhase: time.Second}
+ 	fn := func(h *dsttest.Harness, m *dsttest.Host) error {
+-		if !h.On("disk.dirs-unordered") || h.Rate("disk.power-loss-in-io") > 0 {
++		if !h.FaultOn("disk.dirs-unordered") || h.FaultSettings("disk.power-loss-in-io").Rate > 0 {
+ 			return nil
+ 		}
+ 		qualified++
+@@ -410,8 +410,8 @@ func TestScriptedDataDirSynced(t *testing.T) {
+ 				return err
+ 			}
+ 		}
+-		m.Crash()
+-		m.Restart()
++		m.PowerOff()
++		m.PowerOn()
+ 		db, err = Open(scriptOpts(m.World(), 64*KB, true))
+ 		if err != nil {
+ 			return fmt.Errorf("R1: Open: %v", err)
+@@ -487,9 +487,9 @@ func (c *crashAfterRename) RemoveAll(name string) error {
+ // MERGEFIN's rename, then Open. Fails on some seeds without
+ // merge-install-ordered, on none with it.
+ func TestScriptedMergeInstallOrdered(t *testing.T) {
+-	opts := dsttest.Options{Faults: fault.Enable(faults.Disk...), FaultPhase: time.Second, RecoveryPhase: time.Second}
++	opts := dsttest.Options{Faults: fault.Enable(faults.PowerLossEffects()...), FaultPhase: time.Second, RecoveryPhase: time.Second}
+ 	fn := func(h *dsttest.Harness, m *dsttest.Host) error {
+-		if !h.On("disk.dirs-unordered") || h.Rate("disk.power-loss-in-io") > 0 {
++		if !h.FaultOn("disk.dirs-unordered") || h.FaultSettings("disk.power-loss-in-io").Rate > 0 {
+ 			return nil
+ 		}
+ 		w := m.World()
+@@ -510,12 +510,12 @@ func TestScriptedMergeInstallOrdered(t *testing.T) {
+ 		if err := db.Close(); err != nil {
+ 			return err
+ 		}
+-		fsys := &crashAfterRename{FS: w.FS(), suffix: mergeFinNameSuffix, crash: m.Crash}
++		fsys := &crashAfterRename{FS: w.FS(), suffix: mergeFinNameSuffix, crash: m.PowerOff}
+ 		loadMergeFiles(fsys, "db", func(string) {}) // cut short by the crash
+ 		if !fsys.crashed {
+ 			return errors.New("the install never renamed MERGEFIN")
+ 		}
+-		m.Restart()
++		m.PowerOn()
+ 		db, err = Open(scriptOpts(m.World(), 64*KB, true))
+ 		if err != nil {
+ 			return fmt.Errorf("R1: Open: %v", err)
+diff --git a/dst_guided_test.go b/dst_guided_test.go
+index 479ac04..a5ad5f6 100644
+--- a/dst_guided_test.go
++++ b/dst_guided_test.go
+@@ -12,9 +12,9 @@ import (
+ 	"time"
+ 
+ 	"github.com/prince776/go-dst-kit/dsttest"
+-	"github.com/prince776/go-dst-kit/experimental/shrink"
++	"github.com/prince776/go-dst-kit/dsttest/shrink"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // The guided-exploration testbed (go-dst-kit PLAN.md E): one combined
+@@ -29,7 +29,7 @@ import (
+ // (TestDSTDiskErrors fails on the dst branch too: Close leaves the
+ // directory lock after a failed close, reads fail with EIO after a
+ // reopen), so they'd mask the plants.
+-var guidedFaults = fault.Enable("host.crash", "points.latency").Enable(faults.Disk...)
++var guidedFaults = fault.Enable("host.crash", "points.latency").Enable(faults.PowerLossEffects()...)
+ 
+ // guidedFixes are the known fixes and the testbed's own finding (a
+ // merge drops records superseded by writes not yet durable:
+@@ -113,7 +113,7 @@ func TestDSTGuidedRates(t *testing.T) {
+ 		o := guidedOpts(seeds)
+ 		o.FirstSeed = first
+ 		start := time.Now()
+-		rep := dsttest.Sweep(o, plain)
++		rep := dsttest.Sweep(t, o, plain)
+ 		kinds := map[string]int{}
+ 		firstAt := uint64(0)
+ 		for _, r := range rep.Failed {
+@@ -160,33 +160,33 @@ func TestDSTGuidedCompare(t *testing.T) {
+ 	switch arm {
+ 	case "plain":
+ 		o.KeepGoing = false // the runs before the first failure all run
+-		rep = dsttest.Sweep(o, plain)
++		rep = dsttest.Sweep(t, o, plain)
+ 		for _, r := range rep.Failed {
+ 			if n := int(r.Seed-first) + 1; firstAt < 0 || n < firstAt {
+ 				firstAt = n
+ 			}
+ 		}
+ 	case "guided":
+-		o.Explore = budget
++		o.Explore.Runs = budget
+ 		o.KeepGoing = os.Getenv("GUIDED_KEEPGOING") != "" // else stop after the generation of the first failure
+-		o.ExploreBy = "markers,states,progress"
++		o.Explore.By = strings.Split("markers,states,progress", ",")
+ 		if by := os.Getenv("GUIDED_BY"); by != "" {
+-			o.ExploreBy = by
++			o.Explore.By = strings.Split(by, ",")
+ 		}
+ 		if x, err := strconv.ParseFloat(os.Getenv("GUIDED_STRIKE"), 64); err == nil {
+-			o.ExploreStrike = x // the share of forks that strike
++			o.Explore.Strike = x // the share of forks that strike
+ 		}
+ 		if x, err := strconv.ParseFloat(os.Getenv("GUIDED_FRESH"), 64); err == nil {
+-			o.ExploreFresh = x // the share of runs that are fresh seeds
++			o.Explore.Fresh = x // the share of runs that are fresh seeds
+ 		}
+-		rep = dsttest.Explore(o, guided)
++		rep = dsttest.Explore(t, o, guided)
+ 		n := 0
+ 		for i, r := range rep.Results {
+ 			if r.Err == nil {
+ 				continue
+ 			}
+ 			if n++; n == 1 {
+-				firstAt, firstVia = i+1, r.Via
++				firstAt, firstVia = i+1, "" /* Result.Via is unexported in v0.3.0 */
+ 			} else if n == 3 {
+ 				thirdAt = i + 1
+ 			}
+@@ -197,14 +197,14 @@ func TestDSTGuidedCompare(t *testing.T) {
+ 	for i, r := range rep.Failed {
+ 		if i < 3 {
+ 			e := r.Err.Error()
+-			t.Logf("FAILED path %s (via %q): %s", r.Path, r.Via, e[:min(len(e), 600)])
++			t.Logf("FAILED path %s (via %q): %s", r.Path, "" /* Result.Via is unexported in v0.3.0 */, e[:min(len(e), 600)])
+ 		}
+ 	}
+ 	kinds, roots, via := map[string]int{}, map[uint64]bool{}, map[string]int{}
+ 	for _, r := range rep.Failed {
+ 		kinds[failureKind(r.Err)]++
+ 		roots[r.Seed] = true
+-		v := r.Via
++		v := "" /* Result.Via is unexported in v0.3.0 */
+ 		if v == "" {
+ 			v = "fresh"
+ 		}
+@@ -223,7 +223,7 @@ func TestDSTGuidedCompare(t *testing.T) {
+ 	el := time.Since(start)
+ 	ran := rep.Runs
+ 	t.Logf("RESULT plant=%s arm=%s strike=%.2f fresh=%.2f first=%d budget=%d: first failure at run %d (via %q), third at %d; %d failing runs from %d roots; %d runs in %v (%v/run); %d states; kinds: %s; via: %s",
+-		plant, arm, o.ExploreStrike, o.ExploreFresh, first, budget, firstAt, firstVia, thirdAt, len(rep.Failed), len(roots), ran, el.Round(time.Second), (el / time.Duration(max(ran, 1))).Round(time.Millisecond), rep.States, strings.Join(ks, "; "), strings.Join(vs, "; "))
++		plant, arm, o.Explore.Strike, o.Explore.Fresh, first, budget, firstAt, firstVia, thirdAt, len(rep.Failed), len(roots), ran, el.Round(time.Second), (el / time.Duration(max(ran, 1))).Round(time.Millisecond), rep.States, strings.Join(ks, "; "), strings.Join(vs, "; "))
+ }
+ 
+ // TestDSTGuidedShrink shrinks a failing path (experimental/shrink):
+@@ -243,7 +243,7 @@ func TestDSTGuidedShrink(t *testing.T) {
+ 	}
+ 	setPlant(t, os.Getenv("GUIDED_PLANT"))
+ 	start := time.Now()
+-	s := shrink.Run(guidedOpts(1), guided, p, budget)
++	s := shrink.Run(t, guidedOpts(1), guided, p, budget)
+ 	t.Logf("SHRUNK %v in %v", s, time.Since(start).Round(time.Second))
+ 	t.Logf("from: %.220v", s.From.Err)
+ 	t.Logf("to:   %.220v", s.Shrunk.Err)
+diff --git a/dst_test.go b/dst_test.go
+index ebeba46..5a09cbc 100644
+--- a/dst_test.go
++++ b/dst_test.go
+@@ -462,7 +462,7 @@ func contract(h *dsttest.Harness, sc scenario, expect ...string) {
+ 				}
+ 			}
+ 		}
+-		w.Logf("model: recovered state %d of %d (durable %d): %s", s, len(m.ops), m.durable, m.describe(s))
++		dst.Logf(w, "model: recovered state %d of %d (durable %d): %s", s, len(m.ops), m.durable, m.describe(s))
+ 		m.truncate(s, kill)
+ 		m.opened()
+ 		bootChecks++
+@@ -485,8 +485,8 @@ func contract(h *dsttest.Harness, sc scenario, expect ...string) {
+ 			return nil
+ 		}
+ 		before := bootChecks
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for range 500 {
+ 			if bootChecks > before {
+ 				return nil
+@@ -571,9 +571,9 @@ func run(h *dsttest.Harness, w *dst.World, m *model, db *DB, opts Options, c cfg
+ 			}
+ 			d := cur
+ 			reopen := r.IntN(2) == 0
+-			w.Logf("merge(%v): start, after op %d", reopen, len(m.ops))
++			dst.Logf(w, "merge(%v): start, after op %d", reopen, len(m.ops))
+ 			err := d.Merge(reopen)
+-			w.Logf("merge(%v): end: %v", reopen, err)
++			dst.Logf(w, "merge(%v): end: %v", reopen, err)
+ 			switch {
+ 			case err == nil:
+ 				h.Sometimes(fmt.Sprintf("merge completed (reopen %v)", reopen))
+@@ -618,12 +618,12 @@ func run(h *dsttest.Harness, w *dst.World, m *model, db *DB, opts Options, c cfg
+ 	stopWriting := false // after a synced commit failed: see write
+ 	write := func(name string, writes []kv, do func() error, synced bool) bool {
+ 		i := m.invoke(name, writes)
+-		w.Logf("model: invoke op %d: %s", i, name)
++		dst.Logf(w, "model: invoke op %d: %s", i, name)
+ 		err := do()
+ 		switch {
+ 		case err == nil:
+ 			m.acked(i, synced || c.sync)
+-			w.Logf("model: acked op %d (durable %d)", i, m.durable)
++			dst.Logf(w, "model: acked op %d (durable %d)", i, m.durable)
+ 			if len(writes) > 0 && m.vals[writes[0].id].size > 32*KB {
+ 				h.Sometimes("value spanning blocks")
+ 			}
+@@ -726,7 +726,7 @@ func run(h *dsttest.Harness, w *dst.World, m *model, db *DB, opts Options, c cfg
+ 				break
+ 			}
+ 			h.Sometimes("second open refused")
+-			w.Logf("writer: close, after op %d", len(m.ops))
++			dst.Logf(w, "writer: close, after op %d", len(m.ops))
+ 			if err := cur.Close(); err != nil && !diskErr(err) {
+ 				fail("close: %v", err)
+ 				life.Unlock()
+@@ -740,7 +740,7 @@ func run(h *dsttest.Harness, w *dst.World, m *model, db *DB, opts Options, c cfg
+ 			}
+ 			cur = d
+ 			m.opened()
+-			w.Logf("writer: reopened")
++			dst.Logf(w, "writer: reopened")
+ 			if got, err := readAllRetrying(w, cur, m); err != nil {
+ 				fail("after a clean reopen: %v", err)
+ 			} else if want := m.states[len(m.states)-1]; !slices.Equal(got, want) {
+@@ -844,7 +844,7 @@ func valuesIn(m *model, k, lo, hi int) []uint32 {
+ // held a value throughout present.
+ func checkScan(h *dsttest.Harness, w *dst.World, m *model, db *DB, reverse bool, fail func(string, ...any)) {
+ 	from := m.now()
+-	w.Logf("scan: start (reverse %v), after op %d; the index holds %d keys", reverse, len(m.ops), db.index.Size())
++	dst.Logf(w, "scan: start (reverse %v), after op %d; the index holds %d keys", reverse, len(m.ops), db.index.Size())
+ 	it := db.NewIterator(IteratorOptions{Reverse: reverse})
+ 	type item struct {
+ 		k  int
+@@ -877,9 +877,9 @@ func checkScan(h *dsttest.Harness, w *dst.World, m *model, db *DB, reverse bool,
+ 			return
+ 		}
+ 		items = append(items, item{k, id})
+-		w.Logf("scan: k%02d = %d", k, id)
++		dst.Logf(w, "scan: k%02d = %d", k, id)
+ 	}
+-	w.Logf("scan: end, after op %d", len(m.ops))
++	dst.Logf(w, "scan: end, after op %d", len(m.ops))
+ 	err := it.Err()
+ 	it.Close()
+ 	if err != nil {
+@@ -938,7 +938,7 @@ func logDir(w *dst.World, dir string) {
+ 			parts = append(parts, fmt.Sprintf("%s:%d", e.Name(), info.Size()))
+ 		}
+ 	}
+-	w.Logf("files in %s: %s", dir, strings.Join(parts, " "))
++	dst.Logf(w, "files in %s: %s", dir, strings.Join(parts, " "))
+ }
+ 
+ // errDiskSkip marks a read that failed with a disk error: nothing to check.

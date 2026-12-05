@@ -1,0 +1,108 @@
+diff --git a/dst_plants_test.go b/dst_plants_test.go
+index 1c2b835..54f11ec 100644
+--- a/dst_plants_test.go
++++ b/dst_plants_test.go
+@@ -11,14 +11,14 @@ import (
+ 
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // TestDSTPlants shows each check catching the bug planted for it (go
+ // test -tags dstbugs): the sweep with no plant passes, and every failing
+ // seed of a plant's sweep fails its check.
+ func TestDSTPlants(t *testing.T) {
+-	opts := dsttest.Options{Seeds: 50, KeepGoing: true, Faults: fault.Enable(faults.Network...)}
++	opts := dsttest.Options{Seeds: 50, KeepGoing: true, Faults: fault.Enable(faults.Network()...)}
+ 	quiet := func(o *dsttest.Options) { o.Faults = fault.Mix{} }
+ 	dsttest.Plants(t, opts, func(h *dsttest.Harness) { newEcho(h, 8, false) }, []dsttest.Plant{
+ 		{Bug: "frame-copied-twice", Checks: []string{"every echo is exact"}, Why: "a frame's first byte is buffered twice"},
+@@ -36,9 +36,9 @@ func TestDSTPlants(t *testing.T) {
+ // ErrConnectionReset) it passes.
+ func TestDSTFindingResetReadsAsEOF(t *testing.T) {
+ 	setup := func(h *dsttest.Harness) { newEcho(h, 8, false).strict = true }
+-	opts := dsttest.Options{Seeds: 100, KeepGoing: true, Faults: fault.Enable(faults.Network...)}
++	opts := dsttest.Options{Seeds: 100, KeepGoing: true, Faults: fault.Enable(faults.Network()...)}
+ 	t.Setenv("DSTFIX", "")
+-	rep := dsttest.Sweep(opts, setup)
++	rep := dsttest.Sweep(t, opts, setup)
+ 	if len(rep.Failed) == 0 {
+ 		t.Fatal("upstream behaviour: no seed of 100 read a cut-short stream as whole")
+ 	}
+@@ -49,7 +49,7 @@ func TestDSTFindingResetReadsAsEOF(t *testing.T) {
+ 	}
+ 	t.Logf("upstream: %d of %d seeds read a cut-short stream as whole; first seed %d", len(rep.Failed), rep.Runs, rep.Failed[0].Seed)
+ 	t.Setenv("DSTFIX", "reset-is-not-eof")
+-	if rep := dsttest.Sweep(opts, setup); !rep.OK() {
++	if rep := dsttest.Sweep(t, opts, setup); !rep.OK() {
+ 		t.Errorf("with reset-is-not-eof, %d seeds still fail; first: %v", len(rep.Failed), rep.Failed[0].Err)
+ 	}
+ }
+diff --git a/dst_test.go b/dst_test.go
+index b80dc73..b965d39 100644
+--- a/dst_test.go
++++ b/dst_test.go
+@@ -11,11 +11,11 @@ import (
+ 	"testing"
+ 	"time"
+ 
+-	"github.com/prince776/go-dst-kit/check"
++	"github.com/prince776/go-dst-kit/dsttest/check"
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // echo is one seed's system: a server machine running yamux sessions
+@@ -168,7 +168,7 @@ func (e *echo) stream(w *dst.World, h *dsttest.Harness, sess *Session, i, size i
+ // TestDSTEcho sweeps the echo system under network faults (resets,
+ // latency spikes): no completed stream may come back different.
+ func TestDSTEcho(t *testing.T) {
+-	dsttest.Run(t, dsttest.Options{Seeds: 50, Faults: fault.Enable(faults.Network...)}, func(h *dsttest.Harness) {
++	dsttest.Run(t, dsttest.Options{Seeds: 50, Faults: fault.Enable(faults.Network()...)}, func(h *dsttest.Harness) {
+ 		newEcho(h, 8, false)
+ 		h.Expect("a stream past the receive window echoed")
+ 	})
+diff --git a/session.go b/session.go
+index e10b955..7929fa7 100644
+--- a/session.go
++++ b/session.go
+@@ -17,7 +17,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/prince776/go-dst-kit/dst"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"github.com/prince776/go-dst-kit/realworld"
+ )
+ 
+diff --git a/stream.go b/stream.go
+index 9ae787b..64ba233 100644
+--- a/stream.go
++++ b/stream.go
+@@ -11,7 +11,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/prince776/go-dst-kit/dst"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ )
+ 
+ type streamState int
+diff --git a/util.go b/util.go
+index acae855..5092f49 100644
+--- a/util.go
++++ b/util.go
+@@ -35,7 +35,7 @@ func stoppedTimer(w *dst.World) *dst.Timer {
+ // writeTimer is a stopped timer in the session's World, from timerPool
+ // in the real World; put it back with timerPool.Put.
+ func (s *Session) writeTimer() *dst.Timer {
+-	if s.world.Simulated() {
++	if dst.Simulated(s.world) {
+ 		return stoppedTimer(s.world)
+ 	}
+ 	return timerPool.Get().(*dst.Timer)

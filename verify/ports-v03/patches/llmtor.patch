@@ -1,0 +1,105 @@
+diff --git a/src/svc/dst_fakes_test.go b/src/svc/dst_fakes_test.go
+index d86578b..657f777 100644
+--- a/src/svc/dst_fakes_test.go
++++ b/src/svc/dst_fakes_test.go
+@@ -87,7 +87,7 @@ func throttled() error {
+ }
+ 
+ func (f faultyStore) call(ctx context.Context, op string, fn func() error) error {
+-	_, err := dst.Call(ctx, f.w, "cosmos."+op, dst.Errors{Before: throttled}, func() (struct{}, error) { return struct{}{}, fn() })
++	_, err := dst.Call(f.w, ctx, "cosmos."+op, dst.Errors{Before: throttled}, func() (struct{}, error) { return struct{}{}, fn() })
+ 	return err
+ }
+ 
+@@ -100,7 +100,7 @@ func (f faultyStore) logUser(verb string, m models.Model) {
+ 	for _, mod := range dstModels {
+ 		parts = append(parts, fmt.Sprintf("%s active %d used %d", mod, u.SubscriptionInfo.ActiveAuthTokens[string(mod)], u.SubscriptionInfo.UsedAuthTokens[string(mod)]))
+ 	}
+-	f.w.Logf("cosmos: %s user %s: %s, %d payment logs", verb, u.DocID, strings.Join(parts, "; "), len(u.SubscriptionInfo.PaymentLogs))
++	dst.Logf(f.w, "cosmos: %s user %s: %s, %d payment logs", verb, u.DocID, strings.Join(parts, "; "), len(u.SubscriptionInfo.PaymentLogs))
+ }
+ 
+ func (f faultyStore) Upsert(ctx context.Context, m models.Model) error {
+@@ -137,14 +137,14 @@ func (f faultyStore) ListUserSessions(ctx context.Context, userDocID string) ([]
+ type fakeKMS struct{ w *dst.World }
+ 
+ func (k fakeKMS) Encrypt(ctx context.Context, pt []byte) (string, string, error) {
+-	r, err := dst.Call(ctx, k.w, "keyvault.wrap", dst.Errors{}, func() ([2]string, error) {
++	r, err := dst.Call(k.w, ctx, "keyvault.wrap", dst.Errors{}, func() ([2]string, error) {
+ 		return [2]string{base64.StdEncoding.EncodeToString(pt), "kid-1"}, nil
+ 	})
+ 	return r[0], r[1], err
+ }
+ 
+ func (k fakeKMS) Decrypt(ctx context.Context, ct, keyID string) ([]byte, error) {
+-	return dst.Call(ctx, k.w, "keyvault.unwrap", dst.Errors{}, func() ([]byte, error) {
++	return dst.Call(k.w, ctx, "keyvault.unwrap", dst.Errors{}, func() ([]byte, error) {
+ 		if keyID != "kid-1" {
+ 			return nil, fmt.Errorf("unknown key %q", keyID)
+ 		}
+@@ -188,7 +188,7 @@ func (p provider) RoundTrip(req *http.Request) (*http.Response, error) {
+ 	if dst.Inject(p.w, name+".overloaded") == dst.Fail {
+ 		return jsonResponse(req, 503, map[string]any{"error": map[string]any{"code": 503, "status": "UNAVAILABLE", "message": "The model is overloaded."}}), nil
+ 	}
+-	resp, err := dst.Call(req.Context(), p.w, name+".generate", dst.Errors{}, func() (*http.Response, error) {
++	resp, err := dst.Call(p.w, req.Context(), name+".generate", dst.Errors{}, func() (*http.Response, error) {
+ 		text := "answer to " + m
+ 		if name == "openai" {
+ 			return jsonResponse(req, 200, map[string]any{"id": "resp-1", "object": "response", "model": "gpt", "output": []map[string]any{{
+@@ -220,7 +220,7 @@ func (c contentSafety) RoundTrip(req *http.Request) (*http.Response, error) {
+ 	if in.Text != nil && strings.Contains(*in.Text, flagged) {
+ 		severity = 6
+ 	}
+-	return dst.Call(req.Context(), c.w, "contentsafety.analyze", dst.Errors{}, func() (*http.Response, error) {
++	return dst.Call(c.w, req.Context(), "contentsafety.analyze", dst.Errors{}, func() (*http.Response, error) {
+ 		return jsonResponse(req, 200, map[string]any{"categoriesAnalysis": []map[string]any{{"category": "Hate", "severity": severity}}, "blocklistsMatch": []any{}}), nil
+ 	})
+ }
+diff --git a/src/svc/dst_test.go b/src/svc/dst_test.go
+index d5bccf6..51a3cb1 100644
+--- a/src/svc/dst_test.go
++++ b/src/svc/dst_test.go
+@@ -39,7 +39,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/prince776/go-dst-kit/dst"
+-	"github.com/prince776/go-dst-kit/dsthttp"
++	"github.com/prince776/go-dst-kit/integration/dsthttp"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+ 
+@@ -189,7 +189,7 @@ func dstHarness(t *testing.T, sc scenario) func(h *dsttest.Harness) {
+ 					cl := &client{w: w, h: h, c: c, user: u, device: d, session: fmt.Sprintf("sess-%s-%d", u, d), http: dsthttp.Client(w)}
+ 					cl.run()
+ 					c.setUp[name] = true
+-				}, dsttest.NeverCrash)
++				}, dsttest.NeverCrash())
+ 			}
+ 		}
+ 
+@@ -238,7 +238,7 @@ func dstHarness(t *testing.T, sc scenario) func(h *dsttest.Harness) {
+ 				}
+ 				w.Sleep(time.Duration(20+w.Rand().IntN(80)) * time.Millisecond)
+ 			}
+-		}, dsttest.NeverCrash)
++		}, dsttest.NeverCrash())
+ 
+ 		h.Final("the books balance", func(w *dst.World) error {
+ 			for _, u := range users {
+@@ -322,14 +322,14 @@ func TestDSTCrashesMidRequest(t *testing.T) {
+ 
+ // TestDSTEverything: every fault class at once, and Dodo redelivering.
+ func TestDSTEverything(t *testing.T) {
+-	dsttest.Run(t, dstOpts(dsttest.AllFaults), dstHarness(t, scenario{duplicates: true}))
++	dsttest.Run(t, dstOpts(dsttest.DefaultFaults()), dstHarness(t, scenario{duplicates: true}))
+ }
+ 
+ // TestDSTFixedWorkload: TestDSTEverything with the original, fixed action
+ // mix (every workload feature on). Features trade the easy bugs' rate for
+ // the hard ones'; this keeps a floor under the easy ones.
+ func TestDSTFixedWorkload(t *testing.T) {
+-	o := dstOpts(dsttest.AllFaults)
++	o := dstOpts(dsttest.DefaultFaults())
+ 	o.Features = map[string]bool{"*": true}
+ 	dsttest.Run(t, o, dstHarness(t, scenario{duplicates: true}))
+ }

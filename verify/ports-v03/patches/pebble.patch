@@ -1,0 +1,687 @@
+diff --git a/batch.go b/batch.go
+index 63ac49df..23c2e5dc 100644
+--- a/batch.go
++++ b/batch.go
+@@ -1656,7 +1656,7 @@ func (b *Batch) reset() {
+ // dstSeed seeds a skiplist of b's from b's DB's World, if simulated.
+ func (b *Batch) dstSeed(s *batchskl.Skiplist) {
+ 	if b.db != nil {
+-		if w := b.db.opts.World; w != nil && w.Simulated() {
++		if w := b.db.opts.World; w != nil && dst.Simulated(w) {
+ 			s.SetSeed(w.Rand().Uint64())
+ 		}
+ 	}
+diff --git a/blob_rewrite.go b/blob_rewrite.go
+index 75e088dd..ec6b1ad9 100644
+--- a/blob_rewrite.go
++++ b/blob_rewrite.go
+@@ -8,7 +8,7 @@ import (
+ 	"container/heap"
+ 	"context"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"iter"
+ 	"runtime/pprof"
+ 	"slices"
+diff --git a/checkpoint.go b/checkpoint.go
+index 938407d1..99485d00 100644
+--- a/checkpoint.go
++++ b/checkpoint.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"bytes"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"os"
+ 
+diff --git a/cockroachkvs/cockroachkvs.go b/cockroachkvs/cockroachkvs.go
+index 57b1cc72..441fb414 100644
+--- a/cockroachkvs/cockroachkvs.go
++++ b/cockroachkvs/cockroachkvs.go
+@@ -12,7 +12,7 @@ import (
+ 	"encoding/binary"
+ 	"encoding/hex"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"strconv"
+ 	"strings"
+diff --git a/compaction.go b/compaction.go
+index 4104e19b..2bb5fde6 100644
+--- a/compaction.go
++++ b/compaction.go
+@@ -8,7 +8,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"iter"
+ 	"math"
+ 	"runtime/pprof"
+diff --git a/compaction_picker.go b/compaction_picker.go
+index ec8bf3d6..595a54f0 100644
+--- a/compaction_picker.go
++++ b/compaction_picker.go
+@@ -8,7 +8,7 @@ import (
+ 	"bytes"
+ 	"cmp"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"iter"
+ 	"math"
+ 	"slices"
+diff --git a/db.go b/db.go
+index 3ccaec77..5a31d086 100644
+--- a/db.go
++++ b/db.go
+@@ -7,7 +7,7 @@ package pebble // import "github.com/cockroachdb/pebble"
+ 
+ import (
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"reflect"
+ 	"slices"
+diff --git a/dst_w1_test.go b/dst_w1_test.go
+index d6f33bdf..9e4d2d38 100644
+--- a/dst_w1_test.go
++++ b/dst_w1_test.go
+@@ -33,7 +33,7 @@ import (
+ 	"github.com/prince776/go-dst-kit/dst"
+ 	"github.com/prince776/go-dst-kit/dsttest"
+ 	"github.com/prince776/go-dst-kit/fault"
+-	"github.com/prince776/go-dst-kit/faults"
++	"github.com/prince776/go-dst-kit/fault/faults"
+ )
+ 
+ // W1, the contract workload (DST.md section 4). One simulated machine runs
+@@ -293,7 +293,7 @@ func (l *w1Logger) Fatalf(format string, args ...any) {
+ 		mach := l.mach
+ 		l.h.Go(func(w *dst.World) {
+ 			w.Sleep(200 * time.Millisecond)
+-			mach.Restart()
++			mach.PowerOn()
+ 		})
+ 	} else {
+ 		chk.failf(l.h, "C11: a Fatalf that is no fail-stop on a disk error: %s", msg)
+@@ -1665,9 +1665,9 @@ func w1(h *dsttest.Harness) {
+ 					return
+ 				}
+ 				h.Sometimes("power loss mid-workload")
+-				mach.Crash()
++				mach.PowerOff()
+ 				w.Sleep(time.Duration(50+w.Rand().IntN(250)) * time.Millisecond)
+-				mach.Restart()
++				mach.PowerOn()
+ 			})
+ 		}
+ 		inFlight := 0
+@@ -1751,7 +1751,7 @@ func w1(h *dsttest.Harness) {
+ 			c.chk.failf(h, "after recovery (boot %d): %v", boots, err)
+ 			return
+ 		}
+-		w.Logf("model: recovered the batches below %d (durable %d): %s", s, m.durable, m.describe(m.stateAt(s)))
++		dst.Logf(w, "model: recovered the batches below %d (durable %d): %s", s, m.durable, m.describe(m.stateAt(s)))
+ 		// C6: the checkpoints taken before this crash open and hold what
+ 		// they promised. One the disk won't let us open waits for the next.
+ 		for len(ckpts) > 0 {
+@@ -1801,8 +1801,8 @@ func w1(h *dsttest.Harness) {
+ 		if !quietDone || c.cor.over() {
+ 			return nil // C8 failed, or the DB is known corrupt
+ 		}
+-		mach.Crash()
+-		mach.Restart()
++		mach.PowerOff()
++		mach.PowerOn()
+ 		for range 3000 {
+ 			if finalDone || c.cor.over() {
+ 				return nil
+@@ -2134,7 +2134,7 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 				mb.seq, mb.acked, mb.synced = batchSeq(b), true, synced
+ 				mb.b = nil
+ 				c.sig.acked(synced)
+-				w.Logf("model: %s -> seq %d", mb.name, mb.seq)
++				dst.Logf(w, "model: %s -> seq %d", mb.name, mb.seq)
+ 				if synced {
+ 					m.markDurable(mb.end())
+ 					if wait {
+@@ -2177,7 +2177,7 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 				fail("C16: ratcheted to %s, the DB reports %s", target, got)
+ 				return
+ 			}
+-			w.Logf("model: format ratcheted from %s to %s", f, target)
++			dst.Logf(w, "model: format ratcheted from %s to %s", f, target)
+ 			h.Sometimes("format ratcheted")
+ 			// The adversarial moment for C16: power fails as soon as it
+ 			// returns.
+@@ -2185,9 +2185,9 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 				h.Sometimes("power loss right after a ratchet")
+ 				h.Go(func(w *dst.World) {
+ 					w.Sleep(200 * time.Millisecond)
+-					mach.Restart()
++					mach.PowerOn()
+ 				})
+-				mach.Crash() // the calling goroutine stops here
++				mach.PowerOff() // the calling goroutine stops here
+ 			}
+ 		case c.cor.diskErr(err):
+ 			h.Sometimes("format ratchet failed with a disk error")
+@@ -2248,7 +2248,7 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 			switch err := b.Commit(NoSync); {
+ 			case err == nil:
+ 				mb.seq, mb.acked, mb.b = batchSeq(b), true, nil
+-				w.Logf("model: %s -> seq %d", mb.name, mb.seq)
++				dst.Logf(w, "model: %s -> seq %d", mb.name, mb.seq)
+ 				b.Close()
+ 			case c.cor.diskErr(err):
+ 			default:
+@@ -2701,7 +2701,7 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 		switch {
+ 		case err == nil:
+ 			mb.acked, mb.synced = true, true
+-			w.Logf("model: %s -> seq %d", mb.name, mb.seq)
++			dst.Logf(w, "model: %s -> seq %d", mb.name, mb.seq)
+ 			h.Sometimes("ingest")
+ 			if excise {
+ 				h.Sometimes("ingest and excise")
+@@ -2788,9 +2788,9 @@ func w1Run(h *dsttest.Harness, w *dst.World, mach *dsttest.Host, m *w1Model, d *
+ 			h.Sometimes("power loss right after a checkpoint")
+ 			h.Go(func(w *dst.World) {
+ 				w.Sleep(200 * time.Millisecond)
+-				mach.Restart()
++				mach.PowerOn()
+ 			})
+-			mach.Crash() // the calling goroutine stops here
++			mach.PowerOff() // the calling goroutine stops here
+ 		}
+ 	}
+ 	flushOnce := func() {
+@@ -3147,7 +3147,7 @@ func (n *w1Newest) Finish(includesBase bool) ([]byte, io.Closer, error) {
+ // disk stalls (100ms to 30s, ending with the fault phase), slow disks and
+ // a slow machine's short stalls (the network kinds don't apply to one
+ // machine).
+-var w1Faults = fault.Enable("host.crash", "disk.full", "disk.errors", "points.latency").Enable(faults.Disk...).Enable(faults.Gray...)
++var w1Faults = fault.Enable("host.crash", "disk.full", "disk.errors", "points.latency").Enable(faults.PowerLossEffects()...).Enable(faults.Gray()...)
+ 
+ // w1Recovery is the recovery phase: long enough for C8's quiet run on a
+ // slow disk (Gray: fsyncs 10 to 100 times slower, up to about 200ms on
+diff --git a/excise.go b/excise.go
+index b0a50935..b39a51da 100644
+--- a/excise.go
++++ b/excise.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"slices"
+ 
+ 	"github.com/cockroachdb/errors"
+diff --git a/format_major_version.go b/format_major_version.go
+index b040a8a9..617f3f70 100644
+--- a/format_major_version.go
++++ b/format_major_version.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"strconv"
+ 
+ 	"github.com/cockroachdb/errors"
+diff --git a/ingest.go b/ingest.go
+index 5a6aac4a..3164b916 100644
+--- a/ingest.go
++++ b/ingest.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"slices"
+ 	"sort"
+ 	"time"
+diff --git a/internal/arenaskl/iterator.go b/internal/arenaskl/iterator.go
+index 862333b5..9d230cfb 100644
+--- a/internal/arenaskl/iterator.go
++++ b/internal/arenaskl/iterator.go
+@@ -20,7 +20,7 @@ package arenaskl
+ import (
+ 	"context"
+ 	"github.com/prince776/go-dst-kit/dst"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 
+ 	"github.com/cockroachdb/pebble/internal/base"
+ 	"github.com/cockroachdb/pebble/internal/treesteps"
+diff --git a/internal/compact/iterator.go b/internal/compact/iterator.go
+index ee0e4d2e..5f1c1109 100644
+--- a/internal/compact/iterator.go
++++ b/internal/compact/iterator.go
+@@ -6,7 +6,7 @@ package compact
+ 
+ import (
+ 	"encoding/binary"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"strconv"
+ 
+diff --git a/internal/compact/spans.go b/internal/compact/spans.go
+index c9f5bf9c..db32f17a 100644
+--- a/internal/compact/spans.go
++++ b/internal/compact/spans.go
+@@ -11,7 +11,7 @@ import (
+ 	"github.com/cockroachdb/pebble/internal/keyspan"
+ 	"github.com/cockroachdb/pebble/internal/rangekey"
+ 	"github.com/cockroachdb/pebble/sstable"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ )
+ 
+ // RangeDelSpanCompactor coalesces RANGEDELs within snapshot stripes and elides
+diff --git a/internal/dstcrdb/cockroachkvs.go b/internal/dstcrdb/cockroachkvs.go
+index cdd5c8ac..f2db7efe 100644
+--- a/internal/dstcrdb/cockroachkvs.go
++++ b/internal/dstcrdb/cockroachkvs.go
+@@ -15,7 +15,7 @@ import (
+ 	"encoding/binary"
+ 	"encoding/hex"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"strconv"
+ 	"strings"
+diff --git a/internal/dstworld/dstworld.go b/internal/dstworld/dstworld.go
+index 0e649f89..2e9222f2 100644
+--- a/internal/dstworld/dstworld.go
++++ b/internal/dstworld/dstworld.go
+@@ -35,7 +35,7 @@ var monoRef = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+ // NowMono is crtime.NowMono on w's clock (dstmigrate -map rewrites the
+ // calls to it). A nil w is the calling goroutine's World (Or).
+ func NowMono(w *dst.World) crtime.Mono {
+-	if w = Or(w); !w.Simulated() {
++	if w = Or(w); !dst.Simulated(w) {
+ 		return crtime.NowMono()
+ 	}
+ 	return crtime.Mono(w.Now().Sub(monoRef))
+@@ -48,7 +48,7 @@ func MonoElapsed(w *dst.World, m crtime.Mono) time.Duration {
+ 
+ // MonoToUTC is m.ToUTC() on w's clock.
+ func MonoToUTC(w *dst.World, m crtime.Mono) time.Time {
+-	if w = Or(w); !w.Simulated() {
++	if w = Or(w); !dst.Simulated(w) {
+ 		return m.ToUTC()
+ 	}
+ 	return monoRef.Add(time.Duration(m)).UTC()
+diff --git a/internal/dstworld/dstworld_test.go b/internal/dstworld/dstworld_test.go
+index 47c95685..57deadb5 100644
+--- a/internal/dstworld/dstworld_test.go
++++ b/internal/dstworld/dstworld_test.go
+@@ -24,7 +24,7 @@ func TestOrNil(t *testing.T) {
+ 	}
+ 	var got, sim *dst.World
+ 	var monoNil, monoW time.Duration
+-	rep := dsttest.Sweep(dsttest.Options{Seeds: 1}, func(h *dsttest.Harness) {
++	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 1}, func(h *dsttest.Harness) {
+ 		h.Go(func(w *dst.World) {
+ 			w.Sleep(500 * time.Millisecond)
+ 			sim, got = w, Or(nil)
+@@ -34,7 +34,7 @@ func TestOrNil(t *testing.T) {
+ 	if !rep.OK() {
+ 		t.Fatalf("%+v", rep.Failed)
+ 	}
+-	if got != sim || !got.Simulated() {
++	if got != sim || !dst.Simulated(got) {
+ 		t.Fatalf("on a simulated goroutine, Or(nil) is %p, not its World %p", got, sim)
+ 	}
+ 	if monoNil != monoW {
+diff --git a/internal/invariants/invariants.go b/internal/invariants/invariants.go
+index ca79200e..b62fc2bc 100644
+--- a/internal/invariants/invariants.go
++++ b/internal/invariants/invariants.go
+@@ -44,7 +44,7 @@ const UseFinalizers = !buildtags.Race && (buildtags.Invariants || buildtags.Trac
+ // outside the simulation's schedule.
+ func SetFinalizer(obj, finalizer interface{}) {
+ 	if UseFinalizers {
+-		if finalizer != nil && dst.Current().Simulated() { //dst:ok no World reaches invariants (as Sometimes)
++		if finalizer != nil && dst.Simulated(dst.Current()) { //dst:ok no World reaches invariants (as Sometimes)
+ 			return
+ 		}
+ 		runtime.SetFinalizer(obj, finalizer)
+diff --git a/internal/manifest/blob_metadata.go b/internal/manifest/blob_metadata.go
+index 60ba3786..a8071d1c 100644
+--- a/internal/manifest/blob_metadata.go
++++ b/internal/manifest/blob_metadata.go
+@@ -8,7 +8,7 @@ import (
+ 	stdcmp "cmp"
+ 	"container/heap"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"iter"
+ 	"maps"
+ 	"slices"
+diff --git a/internal/rangekey/coalesce.go b/internal/rangekey/coalesce.go
+index 59ac30a4..3dfa0486 100644
+--- a/internal/rangekey/coalesce.go
++++ b/internal/rangekey/coalesce.go
+@@ -5,7 +5,7 @@
+ package rangekey
+ 
+ import (
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"math"
+ 	"slices"
+ 
+diff --git a/iterator.go b/iterator.go
+index 80fc4f0a..4e7aa7f3 100644
+--- a/iterator.go
++++ b/iterator.go
+@@ -8,7 +8,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"slices"
+ 	"unsafe"
+diff --git a/level_checker.go b/level_checker.go
+index 39d92013..93e3761e 100644
+--- a/level_checker.go
++++ b/level_checker.go
+@@ -8,7 +8,7 @@ import (
+ 	stdcmp "cmp"
+ 	"context"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"iter"
+ 	"maps"
+diff --git a/mem_table.go b/mem_table.go
+index b6729bc1..a340a307 100644
+--- a/mem_table.go
++++ b/mem_table.go
+@@ -162,7 +162,7 @@ func (m *memTable) init(opts memTableOptions) {
+ 	m.skl.Reset(arena, m.cmp)
+ 	m.rangeDelSkl.Reset(arena, m.cmp)
+ 	m.rangeKeySkl.Reset(arena, m.cmp)
+-	if w := opts.World; w != nil && w.Simulated() {
++	if w := opts.World; w != nil && dst.Simulated(w) {
+ 		r := w.Rand()
+ 		m.skl.SetRand(r.Uint32)
+ 		m.rangeDelSkl.SetRand(r.Uint32)
+diff --git a/objstorage/objstorageprovider/provider.go b/objstorage/objstorageprovider/provider.go
+index dc8656f1..3f5e3e09 100644
+--- a/objstorage/objstorageprovider/provider.go
++++ b/objstorage/objstorageprovider/provider.go
+@@ -7,7 +7,7 @@ package objstorageprovider
+ import (
+ 	"cmp"
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"os"
+ 	"slices"
+diff --git a/objstorage/objstorageprovider/remoteobjcat/catalog.go b/objstorage/objstorageprovider/remoteobjcat/catalog.go
+index ab2bd7ce..af661ed1 100644
+--- a/objstorage/objstorageprovider/remoteobjcat/catalog.go
++++ b/objstorage/objstorageprovider/remoteobjcat/catalog.go
+@@ -7,7 +7,7 @@ package remoteobjcat
+ import (
+ 	"cmp"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"path/filepath"
+ 	"slices"
+diff --git a/obsolete_files.go b/obsolete_files.go
+index 2962b94e..09bcd4f3 100644
+--- a/obsolete_files.go
++++ b/obsolete_files.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"cmp"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"slices"
+ 
+ 	"github.com/cockroachdb/errors"
+diff --git a/open.go b/open.go
+index 19c9202f..d414cc8e 100644
+--- a/open.go
++++ b/open.go
+@@ -8,7 +8,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"math"
+ 	"os"
+diff --git a/range_keys.go b/range_keys.go
+index d97e9d65..ac69a2e6 100644
+--- a/range_keys.go
++++ b/range_keys.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 
+ 	"github.com/cockroachdb/errors"
+ 	"github.com/cockroachdb/pebble/internal/base"
+diff --git a/read_state.go b/read_state.go
+index b1462a0d..dc8ef6a9 100644
+--- a/read_state.go
++++ b/read_state.go
+@@ -7,7 +7,7 @@ package pebble
+ import (
+ 	"github.com/cockroachdb/pebble/internal/base"
+ 	"github.com/cockroachdb/pebble/internal/dstworld"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"sync/atomic"
+ 
+ 	"github.com/cockroachdb/pebble/internal/manifest"
+diff --git a/record/log_writer.go b/record/log_writer.go
+index c1e69762..a41be5a6 100644
+--- a/record/log_writer.go
++++ b/record/log_writer.go
+@@ -7,7 +7,7 @@ package record
+ import (
+ 	"context"
+ 	"encoding/binary"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"hash/crc32"
+ 	"io"
+ 	"runtime/pprof"
+diff --git a/record/record.go b/record/record.go
+index c02cf7bf..f154cbfd 100644
+--- a/record/record.go
++++ b/record/record.go
+@@ -107,7 +107,7 @@ package record
+ 
+ import (
+ 	"encoding/binary"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"math"
+ 
+diff --git a/recovery.go b/recovery.go
+index 66242a97..aa67d122 100644
+--- a/recovery.go
++++ b/recovery.go
+@@ -9,7 +9,7 @@ import (
+ 	"context"
+ 	"encoding/binary"
+ 	"github.com/cockroachdb/pebble/internal/crc"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"slices"
+ 
+diff --git a/snapshot.go b/snapshot.go
+index 1480b0a7..7344e040 100644
+--- a/snapshot.go
++++ b/snapshot.go
+@@ -6,7 +6,7 @@ package pebble
+ 
+ import (
+ 	"context"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"math"
+ 	"time"
+diff --git a/sstable/blob/blob.go b/sstable/blob/blob.go
+index 89616d42..e7005e2f 100644
+--- a/sstable/blob/blob.go
++++ b/sstable/blob/blob.go
+@@ -10,7 +10,7 @@ import (
+ 	"encoding/binary"
+ 	"fmt"
+ 	"github.com/cockroachdb/pebble/internal/dstworld"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 
+ 	"github.com/cockroachdb/crlib/crhumanize"
+ 	"github.com/cockroachdb/errors"
+diff --git a/sstable/blob_reference_index.go b/sstable/blob_reference_index.go
+index f95e0ef6..0af1a518 100644
+--- a/sstable/blob_reference_index.go
++++ b/sstable/blob_reference_index.go
+@@ -6,7 +6,7 @@ package sstable
+ 
+ import (
+ 	"encoding/binary"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"iter"
+ 	"slices"
+ 
+diff --git a/sstable/tablefilters/bloom/bloom.go b/sstable/tablefilters/bloom/bloom.go
+index 2ddb774d..f71f785c 100644
+--- a/sstable/tablefilters/bloom/bloom.go
++++ b/sstable/tablefilters/bloom/bloom.go
+@@ -7,7 +7,7 @@ package bloom
+ 
+ import (
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 
+ 	"github.com/cockroachdb/errors"
+ 	"github.com/cockroachdb/pebble/internal/base"
+diff --git a/table_stats.go b/table_stats.go
+index 78790d17..c9c6ff7a 100644
+--- a/table_stats.go
++++ b/table_stats.go
+@@ -7,7 +7,7 @@ package pebble
+ import (
+ 	"context"
+ 	"github.com/prince776/go-dst-kit/dst"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"time"
+ 
+ 	"github.com/cockroachdb/crlib/crmath"
+diff --git a/version_set.go b/version_set.go
+index 516d7e87..f9cd0d19 100644
+--- a/version_set.go
++++ b/version_set.go
+@@ -5,7 +5,7 @@
+ package pebble
+ 
+ import (
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"slices"
+ 	"sync/atomic"
+ 	"time"
+diff --git a/vfs/atomicfs/marker.go b/vfs/atomicfs/marker.go
+index bd33ab10..3813cf24 100644
+--- a/vfs/atomicfs/marker.go
++++ b/vfs/atomicfs/marker.go
+@@ -6,7 +6,7 @@ package atomicfs
+ 
+ import (
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"strconv"
+ 	"strings"
+ 
+diff --git a/vfs/dst_fs.go b/vfs/dst_fs.go
+index 975aa57a..902c662a 100644
+--- a/vfs/dst_fs.go
++++ b/vfs/dst_fs.go
+@@ -24,7 +24,7 @@ import (
+ // A World's filesystem is rooted, so names are taken relative to its
+ // root: "/a/b", "a/b" and "./a/b" are the same file. Hard links need a
+ // filesystem that is a dst.Linker (both Worlds' are); locks need a
+-// dst.Locker. SyncTo syncs nothing and reports so (a legal answer: it
++// dst.FileLocker. SyncTo syncs nothing and reports so (a legal answer: it
+ // promises no persistence), SyncData is Sync, and Preallocate and
+ // Prefetch do nothing. GetDiskUsage is unsupported, as for MemFS.
+ func NewDSTFS(fsys dst.FS) FS { return &dstFS{fsys: fsys} }
+diff --git a/vfs/syncing_file.go b/vfs/syncing_file.go
+index dd1f173d..053d391a 100644
+--- a/vfs/syncing_file.go
++++ b/vfs/syncing_file.go
+@@ -5,7 +5,7 @@
+ package vfs
+ 
+ import (
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"sync/atomic"
+ 
+ 	"github.com/cockroachdb/errors"
+diff --git a/wal/failover_manager.go b/wal/failover_manager.go
+index 6b0e46d4..9eaba572 100644
+--- a/wal/failover_manager.go
++++ b/wal/failover_manager.go
+@@ -7,7 +7,7 @@ package wal
+ import (
+ 	"cmp"
+ 	"fmt"
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"os"
+ 	"slices"
+diff --git a/wal/failover_writer.go b/wal/failover_writer.go
+index 327c3478..4a37c6ed 100644
+--- a/wal/failover_writer.go
++++ b/wal/failover_writer.go
+@@ -5,7 +5,7 @@
+ package wal
+ 
+ import (
+-	"github.com/prince776/go-dst-kit/dstbugs"
++	"github.com/prince776/go-dst-kit/dst/dstbugs"
+ 	"io"
+ 	"sync/atomic"
+ 	"time"

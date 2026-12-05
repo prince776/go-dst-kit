@@ -1,0 +1,13 @@
+raft default exit=1 13 tests fails: TestDSTSnapshotStoreContract TestDSTCrashes TestDSTEverything TestDSTDiskErrors TestDSTFourNodes TestDSTMembership TestDSTGray TestDSTClocks  FAIL	github.com/hashicorp/raft	27.329s 
+raft dstbugs exit=1 37 tests fails: TestSnapshotBoundaryScripted TestDSTMembershipGrayFixed TestDSTMembershipFixed TestDSTPhase3Sweep TestDSTSnapshotStoreContract TestDSTCrashes TestDSTEverything TestDSTDiskErrors TestDSTFourNodes TestDSTMembership TestDSTGray TestDSTClocks  FAIL	github.com/hashicorp/raft	203.101s 
+memberlist default exit=1 21 tests fails:  FAIL	github.com/hashicorp/memberlist [build failed] 
+memberlist dstbugs exit=1 46 tests fails: TestDSTChecksCatchBugs TestDSTCombinedSweep TestFallbackAfterLongProbeTimeout TestFallbackDialWithoutTimeout TestC19DetectionAtLostIncarnation TestC8LinksOfMovedNode TestC19ChainedRevivalOneCycle TestC19EndMutualSplit TestUserMessageToReusedAddress TestPushPullRefusedOnlyWhenFull TestEventAfterShutdownWedgesNodeLock TestNodeStateInEvents TestRefutationRacesUpdateAndLeave TestStaleAckAfterRestart TestReliableLostAfterStall TestDSTSmoke TestDSTCrashes TestDSTPartitions TestDSTNetwork TestDSTPauses TestDSTGray TestDSTLoss TestDSTAgentOff TestDSTEverything TestDSTForeign TestDSTMassRestart TestDSTMoving TestDSTLarge TestDSTJoinFlood TestDSTTCPTransport TestDSTKeys TestN2MetaMasks TestN6CreatePath  FAIL	github.com/hashicorp/memberlist	981.476s 
+yamux default exit=0 4 tests fails:  ok  	github.com/hashicorp/yamux	0.671s 
+yamux dstbugs exit=0 4 tests fails:  ok  	github.com/hashicorp/yamux	1.427s 
+llmtor default exit=0 7 tests fails:  ok  	llmmask/src/svc	9.892s 
+llmtor dstbugs exit=0 7 tests fails:  ok  	llmmask/src/svc	10.419s 
+pebble default exit=1 9 tests fails:  FAIL	github.com/cockroachdb/pebble [build failed] 
+pebble dstbugs exit=1 9 tests fails: TestDSTPlants TestDSTW1Corrupt TestDSTW1  FAIL	github.com/cockroachdb/pebble	351.591s 
+wal plain exit=0 ok  	github.com/rosedblabs/wal	13.615s ok  	github.com/rosedblabs/wal/benchmark	0.201s [no tests to run] 
+wal-guided plain exit=0 ok  	github.com/rosedblabs/wal	12.751s ok  	github.com/rosedblabs/wal/benchmark	0.379s [no tests to run] 
+QUEUE-DONE
