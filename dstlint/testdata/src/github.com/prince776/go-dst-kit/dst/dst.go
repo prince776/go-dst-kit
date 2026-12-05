@@ -11,6 +11,8 @@ func (w *World) Until(t time.Time) time.Duration { return 0 }
 
 func Current() *World { return nil }
 
+func Or(w *World) *World { return w }
+
 func (w *World) Yield() {}
 
 func (w *World) Sleep(d time.Duration)          {}

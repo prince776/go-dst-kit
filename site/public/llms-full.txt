@@ -2130,7 +2130,7 @@ In `main`, the World is real:
 
 ```go
 	w := realworld.New(realworld.Options{}) // w.FS() is the os package
-	srv := NewServer(w, cfg)
+	srv := app.NewServer(w, cfg)
 ```
 In tests, `dsttest` gives each simulated process its own World.
 
@@ -2167,7 +2167,10 @@ dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(
 ::: warning Don't fall back to `realworld.Default()`
 `if w == nil { w = realworld.Default() }` is fine in production, but in a
 simulation it silently runs the *real* World: real sleeps, real files,
-nondeterminism, no report.
+nondeterminism, no report. Fall back with `dst.Or(w)` instead, or leave
+the World nil. dstlint reports it as `real-world`: every
+`realworld.Default` or `realworld.New` in simulated code outside `main`
+of package `main`.
 :::
 
 ::: tip The last resort: `dst.Current()`
@@ -2661,7 +2664,10 @@ primitives, `sync/atomic` (`[atomic]`: dst's typed atomics are
 explored), context timers, global randomness and os, net, net/http and
 gRPC entry points, with their World replacements
 ([Substitutions](reference/substitutions.md) is the same table), and a
-`dst.Step` whose error is thrown away (`[step-result]`). Two rules
+`dst.Step` whose error is thrown away (`[step-result]`), and
+`realworld.Default` or `realworld.New` outside `main` of package `main`
+(`[real-world]`: a fallback to the real World runs the code outside the
+simulation; use `dst.Or(w)`, or leave the World nil). Two rules
 target these escapes:
 
 - a `go` statement whose function captures a context or Done channel,
@@ -7422,7 +7428,9 @@ Reports escapes in simulated code (a package whose non-test files
 import `dst`, or marked `//dst:simulated`; [the rule](guides/escapes.md#dstlint)):
 standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
-and every `dst.Current`. `-scope` says which packages it checked and
+the real World made outside `main` (`real-world`: a fallback to
+`realworld.Default()` runs a simulation's code on the real OS; use
+`dst.Or(w)` or leave the World nil), and every `dst.Current`. `-scope` says which packages it checked and
 why.
 
 ```sh
@@ -7513,7 +7521,7 @@ From v1.0.0, each package promises this:
 | `dst/dstbugs` | stable | no breaking change before v2 |
 | `dsttest/check` | stable | no breaking change before v2 |
 | `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`, `real-world`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest/shrink` | experimental | may change or go away in any release |
@@ -7990,6 +7998,13 @@ page, `site/reference/compatibility.md`, is the one copy.
   literal whose World is set later only in a branch, loop, closure or
   defer is reported, with how to fix or excuse it. Code linted clean
   before may get new `[unset-world]` reports.
+- **dstlint's new `real-world` rule** reports `realworld.Default` and
+  `realworld.New` in a simulated package's non-test code: a fallback like
+  `if w == nil { w = realworld.Default() }` runs that code on the real
+  clock, disk and network inside a simulation, unreported. Fall back with
+  `dst.Or(w)` (or `dst.Current()`), or leave the World nil. `main` of
+  package `main`, test files and `//dst:real` packages aren't reported.
+  Code linted clean before may get new `[real-world]` reports.
 - **dstlint has two new rules**: `atomic` reports `sync/atomic` in
   simulated code (dst's typed atomics take a scheduling point at each
   operation), and `step-result` reports a `dst.Step` whose error is
