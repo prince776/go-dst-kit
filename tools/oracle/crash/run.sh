@@ -141,7 +141,10 @@ for config in "${configs[@]}"; do
       NEST_DONE=""
       for sc in "${!synced[@]}"; do if (( synced[$sc] <= n )); then NEST_DONE+=" $sc"; fi; done
       export NEST_DONE
-      if [ -n "$fsck" ]; then $fsck "$cdev" > "$work/fsck.out" 2>&1 || true; fi
+      if [ -n "$fsck" ] && [ -z "${ORACLE_NO_FSCK:-}" ]; then
+        $fsck "$cdev" > "$work/fsck.out" 2>&1 || true
+        grep -E "^(Inode|Entry|Free|Block bitmap|Directory|Unattached|Clear|Fix|Truncat|Deleted|Pass|.*i_size|.*i_blocks)" "$work/fsck.out" | head -20 | sed "s/^/$name $wl $mode entry $n: /" >> "$out/fsck.txt" || true
+      fi
       if mount ${opts:+-o "$opts"} "$cdev" /mnt/oracle-check 2> "$work/mount.err"; then
         IFS=$'\t' read -r shapes tree < <(classify "$wl" /mnt/oracle-check)
         umount /mnt/oracle-check

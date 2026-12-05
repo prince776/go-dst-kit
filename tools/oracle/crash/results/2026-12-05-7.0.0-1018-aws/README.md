@@ -14,3 +14,12 @@ crash-point order.
 - `nest-eight.md`: the fresh-directory workload on all eight.
 - `torn-with-48MiB-append-eight.md`: the torn workload again with the
   48 MiB append added, on all eight.
+
+One thing in `pages-torn-dirs-no-journal.md` is not a classification
+artefact: ext4 without a journal, pages workload, writeback asked for
+out of order, three crash points where `ap` reads as seven pages of
+zeros, its first page included, which was fsynced before the workload.
+The appends had grown the file's extent tree by a block; the inode
+reached the disk before that block, and `e2fsck` cleared the "invalid
+extent node", unmapping the whole file. Without `e2fsck` the file is
+unreadable (EIO). No journalled configuration lost anything fsynced.
