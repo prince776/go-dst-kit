@@ -16,7 +16,7 @@ The default is 100 seeds, or 10 under `go test -short`:
 <!-- recorded: examples/tutorial/ch7 -->
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 252ms (793x), 550802 steps
+    10 seeds from 1: 3m20s simulated in 285ms (703x), 450584 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -66,8 +66,8 @@ exports that gauge:
 <!-- recorded: examples/tutorial/ch7 -->
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 18.123s (331x), 22654082 steps
-          a fork struck                                       72 seeds ( 24.0%)       88 times
+    300 seeds from 1: 1h40m0s simulated in 14.415s (416x), 20278840 steps
+          a fork struck                                       63 seeds ( 21.0%)       72 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```

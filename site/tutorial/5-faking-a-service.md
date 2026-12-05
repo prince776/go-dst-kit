@@ -66,13 +66,13 @@ It passes with every kind of point failure:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.894s (1056x), 4926816 steps
+    100 seeds from 1: 33m20s simulated in 1.614s (1239x), 4547304 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               30 seeds ( 30.0%)      401 times
-          point index.add: fail-after                         27 seeds ( 27.0%)      294 times
-          point index.add: slow                               28 seeds ( 28.0%)      630 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2271 times
+          point index.add: fail                               29 seeds ( 29.0%)      370 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      276 times
+          point index.add: slow                               28 seeds ( 28.0%)      605 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2114 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -84,24 +84,28 @@ under a fresh key. Seed 2 fails:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ KV_PLANT=NewKeyOnRefused go test -run TestPlanted -v
-seed 1 failed: final check "every acknowledged write indexed once" failed: "c0-w66" is in the index 2 times
+seed 2 failed: final check "every acknowledged write indexed once" failed: "c0-w6" is in the index 41 times
 ```
 
 `mirror` logs attempts with `dst.Logf` (a no-op in production). The
-replay shows the write arriving twice:
+replay shows the write arriving again and again:
 
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
-2.495978224s mirror c0-35: attempt 1 as c0-35: index: request refused
-2.515977316s mirror c0-35: attempt 2 as c0-35-1: <nil>
- 8.96891748s mirror c0-35: attempt 1 as c0-35: <nil>
+227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
+247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
+...
+10.000058261s mirror c0-3: attempt 245 as c0-3-244: <nil>
+...
+10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
 ```
 
-Refused, the first mirror rotated its key and landed as `c0-35-1`. The
-client's reply was lost, so it retried; the store applied nothing but
-mirrored again as `c0-35`, a key the index had never seen. Two documents
-for one write.
+The index was down. Refused, the mirror rotated its key at every
+attempt, and when the index came back at 10s it landed as `c0-3-244`.
+Meanwhile the client, with no reply, had retried 40 times; each time the
+store applied nothing but started another mirror, and each landed under
+a key the index had never seen. 41 documents for one write.
 
 The key belongs to the write, not the attempt, because one write can be
 mirrored more than once.
