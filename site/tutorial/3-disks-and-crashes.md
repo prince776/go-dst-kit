@@ -54,7 +54,6 @@ $ go test -run TestStore -v
           ...
           a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)        9 times
           disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
@@ -63,7 +62,7 @@ $ go test -run TestStore -v
 --- PASS: TestStore (1.28s)
 ```
 
-229 power losses, 68 losing an unsynced write, and every acknowledged
+227 power losses, 50 crashes losing an unsynced write, and every acknowledged
 write applied once. Lines like "a crash lost an unsynced write" are the
 runner's markers: they show which situations the sweep reached.
 

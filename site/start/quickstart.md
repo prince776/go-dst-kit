@@ -51,7 +51,8 @@ $ go test -run TestStore
     seed 1 failed: after a restart: 637 notes acknowledged, only 0 on disk
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
+                disk.torn-bytes (rate 85.7%);
+                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -80,9 +81,9 @@ seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
 
 Still every note lost. The replay says:
 
-<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=1 -dst.v -->
+<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=2 -dst.v -->
 ```text
-319.139215ms disk db/root lost: notes.log (1 write); directory: create notes.log
+42.539452ms disk db/root lost: directory: create notes.log
 ```
 
 The data was synced, but the file's name lives in its directory, and
@@ -101,7 +102,7 @@ like those file systems and this test passes.
 
 <!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
 ```text
-seed 11 failed: after a restart: note 63 should be "note 63", the file has "note 6note 63"
+seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
 ```
 
 Now a note is wrong. Power failed mid-write: only the first bytes of
