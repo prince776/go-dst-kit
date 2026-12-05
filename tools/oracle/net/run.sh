@@ -9,8 +9,10 @@
 #   cut      the same, undone by heal (a partition, both ways)
 #   stop     SIGSTOP to the server process (its kernel still answers)
 #   kill     SIGKILL to the server process
-#   reboot   b's namespace deleted and made again with the same address,
-#            the server started again (a new kernel: no connections)
+#   reboot   after silence: the server killed and b's kernel made to
+#            forget its connections (ss -K) while nothing leaves b, then
+#            the firewall opened and the server started again (a host
+#            back with no memory of the connection)
 #
 # All cases run at once; the longest (the retransmission timeout) takes
 # about 16 minutes. Kernel timers are as shipped. Run as root with Go on
@@ -67,10 +69,10 @@ case \$a in
   kill) kill -KILL \$(cat $out/server.\$i) ;;
   reboot)
     kill -KILL \$(cat $out/server.\$i) || true
-    ip netns del nb\$i
-    while ip link show nb\$i >/dev/null 2>&1; do sleep 0.1; done
-    $(declare -f ns_b); bin=$bin; out=$out
-    ns_b \$i \$(cat $out/mode.\$i) > /dev/null 2>&1 ;;
+    ip netns exec nb\$i ss -K dst 10.78.\$i.1 > /dev/null
+    ip netns exec nb\$i iptables -F
+    ip netns exec nb\$i $bin server \$(cat $out/mode.\$i) 0.0.0.0:7000 > /dev/null 2>&1 &
+    echo \$! > $out/server.\$i ;;
   *) echo "act: no action \$a" >&2; exit 1 ;;
 esac
 ACT
@@ -96,10 +98,13 @@ done
 sleep 1
 for i in "${!want[@]}"; do
   c=${want[$i]}
+  ip netns exec "na$i" tcpdump -i eth0 -tt -n -l tcp > "$out/$c.pcap.txt" 2>/dev/null &
+  echo $! > "$out/dump.$i"
   NETCASE_ACT="$out/act.sh $i" ip netns exec "na$i" "$bin" client "$c" "10.78.$i.2:7000" > "$out/$c.kernel" 2> "$out/$c.err" &
   echo $! > "$out/client.$i"
 done
 for i in "${!want[@]}"; do wait "$(cat "$out/client.$i")" || true; done
+for i in "${!want[@]}"; do kill "$(cat "$out/dump.$i")" 2>/dev/null || true; done
 
 python3 - "$out" "${want[@]}" <<'PY' | tee "$out/result.md"
 import sys

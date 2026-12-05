@@ -1035,7 +1035,8 @@ type endpoint struct {
 	out         *pipe
 	buf         []byte
 	eof         bool
-	err         error // reset
+	err         error // the connection is over: reset, or timed out
+	told        bool  // err was reported: later Reads say EOF, later Writes EPIPE ([error-once])
 	closed      bool
 	linger0     bool // SetLinger(0): Close resets ([socket-options])
 	ka          keepAlive
@@ -1239,14 +1240,18 @@ func (p *pipe) owe(sent time.Duration) {
 	}
 }
 
-// abort breaks the connection at this end: unsent and unread data are
-// discarded, and every operation fails with ECONNRESET.
+// abort breaks the connection at this end, as a reset arriving does:
+// what it hasn't sent is discarded; what it received stays readable,
+// and then the next operation fails with ECONNRESET ([reset-keeps-received]).
 func (e *endpoint) abort() {
 	if e.err == nil {
 		e.err = syscall.ECONNRESET
+		// A reset that arrives after the peer's FIN (the kernel's
+		// CLOSE_WAIT) reports nothing to a Read, which is at EOF
+		// already, and EPIPE to a Write ([error-once]).
+		e.told = e.eof
 	}
 	e.out.segs = nil
-	e.buf = nil
 	e.w.Broadcast()
 }
 
@@ -1256,6 +1261,18 @@ func (e *endpoint) reset() {
 		e.abort()
 		e.out.push(segment{rst: true})
 	}
+}
+
+// report is the error an operation on a connection that is over gets,
+// as the kernel reports it: the error itself once (sk_err is cleared by
+// the call that returns it), and EPIPE to every Write after ([error-once];
+// Read says EOF then).
+func (e *endpoint) report() error {
+	if e.told {
+		return syscall.EPIPE
+	}
+	e.told = true
+	return e.err
 }
 
 func (e *endpoint) opErr(op string, err error) error {
@@ -1309,7 +1326,10 @@ func (e *endpoint) Read(p []byte) (int, error) {
 			}
 			return k, nil
 		case e.err != nil:
-			return 0, e.opErr("read", e.err)
+			if e.told {
+				return 0, io.EOF
+			}
+			return 0, e.opErr("read", e.report())
 		case e.eof:
 			return 0, io.EOF
 		case len(p) == 0:
@@ -1348,7 +1368,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		case e.closed:
 			return written, e.opErr("write", net.ErrClosed)
 		case e.err != nil:
-			return written, e.opErr("write", e.err)
+			return written, e.opErr("write", e.report())
 		case e.wshut:
 			return written, e.opErr("write", syscall.EPIPE)
 		case !e.wdl.IsZero() && e.h.passed(e.wdl):
@@ -1360,14 +1380,14 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		o := e.out
 		if room := n.opts.Window - o.unread; room <= 0 {
 			if !e.windowWait(&rto, &probe) {
-				return written, e.opErr("write", e.err)
+				return written, e.opErr("write", e.report())
 			}
 			continue
 		}
 		if n.env.Happens(faults.LinkReset()) {
 			n.env.Logf("network: reset %s -> %s", e.local, e.rem)
 			e.reset()
-			return written, e.opErr("write", e.err)
+			return written, e.opErr("write", e.report())
 		}
 		k := min(n.opts.Window-o.unread, len(p))
 		o.push(segment{data: slices.Clone(p[:k])})

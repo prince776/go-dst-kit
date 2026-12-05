@@ -149,6 +149,32 @@ var cases = []netCase{
 		c.act("heal")
 		done.Recv()
 	}},
+	{"heal-write", "the same, with another write a second after the heal: what a later segment does for the held one", "echo", func(c *client) {
+		c.act("cut")
+		c.write("write", "held")
+		done := dst.MakeChan[struct{}](c.w, 0)
+		c.w.Go(func() {
+			c.read("read (the echo)", 0)
+			done.Close()
+		})
+		c.w.Sleep(30 * time.Second)
+		c.act("heal")
+		c.w.Sleep(time.Second)
+		c.write("write after the heal", "more")
+		done.Recv()
+	}},
+	{"syn-heal", "a dial into a partition healed after 20s: when it connects", "greet", func(c *client) {
+		c.act("cut")
+		done := dst.MakeChan[struct{}](c.w, 0)
+		c.w.Go(func() {
+			_, err := c.w.Net().Dial("tcp", c.addr)
+			c.say("dial: %s", kind(err))
+			done.Close()
+		})
+		c.w.Sleep(20 * time.Second)
+		c.act("heal")
+		done.Recv()
+	}},
 	{"syn-silent", "a dial to a silent host: SYN retransmission", "greet", func(c *client) {
 		c.act("silence")
 		_, err := c.w.Net().Dial("tcp", c.addr)
@@ -179,6 +205,13 @@ var cases = []netCase{
 		c.read("read", 5*time.Second)
 		c.read("then read", 5*time.Second)
 		c.write("then write", "x")
+	}},
+	{"reset-write-first", "the same, the first operation after the reset a write", "linger0", func(c *client) {
+		c.w.Sleep(time.Second)
+		c.write("write", "x")
+		c.write("then write", "x")
+		c.read("then read", 5*time.Second)
+		c.read("then read", 5*time.Second)
 	}},
 	{"kill", "the peer process is killed: FIN, then a reset for what follows", "greet", func(c *client) {
 		c.act("kill")
