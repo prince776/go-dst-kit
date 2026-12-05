@@ -10,7 +10,7 @@ export default defineConfig({
   cleanUrls: true,
   // A Markdown copy of every page beside its HTML, for agents (llms.txt).
   buildEnd(site) {
-    execFileSync('python3', ['gen-llms.py', '--pages', site.outDir], { cwd: site.srcDir, stdio: 'inherit' })
+    execFileSync('go', ['run', './cmd/genllms', '--pages', site.outDir], { cwd: `${site.srcDir}/../tools`, stdio: 'inherit' })
   },
   lastUpdated: false,
   themeConfig: {
@@ -51,6 +51,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Migrating your code', link: '/guides/migrating' },
+          { text: 'Upgrading from v0.2.x', link: '/guides/upgrading' },
           { text: 'Escapes', link: '/guides/escapes' },
           { text: "Services you don't run", link: '/guides/services' },
           { text: 'Your own filesystem or network', link: '/guides/devices' },

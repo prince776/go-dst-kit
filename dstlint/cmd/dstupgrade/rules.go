@@ -1,0 +1,477 @@
+package main
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strconv"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+)
+
+// The rewrites, each a row of the CHANGELOG's "Package dst", "Package
+// dsttest" and "Renamed and removed in v0.3.0" tables. Each applies only
+// where the old name no longer type-checks against the new kit.
+
+// pkgRenames: package-level names, by the package's path under the kit.
+var pkgRenames = map[string]map[string]string{
+	"dst":            {"Locker": "FileLocker", "Get": "OnlyDevice"},
+	"dsttest":        {"Machine": "Host", "MachineOption": "HostOption", "AllFaults": "DefaultFaults", "WithDisk": "RootDisk", "Swarm": "Settings", "Escape": "Stall"},
+	"fault/faults":   {"Disk": "PowerLossEffects"},
+	"fault":          {"Span": "Uniform"},
+	"device/simdisk": {"FS": "Disk"},
+}
+
+// memberRenames: fields and methods of the kit's types, old name to new.
+// A rename applies where the type has the new name and not the old.
+var memberRenames = map[string]string{
+	"Machine":  "Host",         // Harness
+	"Machines": "Hosts",        // Harness
+	"Swarm":    "Settings",     // Harness, Result
+	"On":       "FaultOn",      // Harness
+	"Summary":  "FaultSummary", // Harness
+	"Settings": "Summary",      // FaultState
+	"Escapes":  "Stalls",       // Report
+	"Crash":    "PowerOff",     // Host
+	"Restart":  "PowerOn",      // Host
+	"Freeze":   "Pause",        // fault.Host
+	"Thaw":     "Resume",       // fault.Host
+	"Now":      "Elapsed",      // sim.Env
+}
+
+// worldFuncs: World methods that became dst functions taking the World.
+var worldFuncs = map[string]bool{"Buggify": true, "Logf": true, "Simulated": true}
+
+// exploreFields: Options.ExploreX fields, now Options.Explore.X.
+var exploreFields = map[string]string{
+	"ExploreBy": "By", "ExploreStrike": "Strike", "ExploreFresh": "Fresh",
+	"ExploreBudget": "Budget", "ExploreRootBudget": "RootBudget", "ExploreBatch": "Batch",
+}
+
+// takeT: functions that now take a testing.TB first, by old arity.
+var takeT = map[string]int{"dsttest.Sweep": 2, "dsttest.Explore": 2, "dsttest/shrink.Run": 4}
+
+type rewrite struct {
+	p    *packages.Package
+	info *types.Info
+	fset *token.FileSet
+	file *ast.File
+	f    *fileEdits
+	errs []token.Pos
+}
+
+func (r *rewrite) off(p token.Pos) int { return r.fset.Position(p).Offset }
+func (r *rewrite) src(n ast.Node) string {
+	return string(r.f.src[r.off(n.Pos()):r.off(n.End())])
+}
+func (r *rewrite) replace(n ast.Node, text string) {
+	r.f.add(edit{r.off(n.Pos()), r.off(n.End()), text})
+}
+func (r *rewrite) insert(p token.Pos, text string) { r.f.add(edit{r.off(p), r.off(p), text}) }
+
+// broken: a type error lies within [from, to).
+func (r *rewrite) broken(from, to token.Pos) bool {
+	for _, e := range r.errs {
+		if from <= e && e < to {
+			return true
+		}
+	}
+	return false
+}
+
+// kitPkg is the path under the kit of the package sel's X names, or "".
+func (r *rewrite) kitPkg(sel *ast.SelectorExpr) string {
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	pn, ok := r.info.Uses[id].(*types.PkgName)
+	if !ok {
+		return ""
+	}
+	return under(pn.Imported().Path())
+}
+
+func under(path string) string {
+	if path == kit {
+		return "."
+	}
+	if strings.HasPrefix(path, kit+"/") {
+		return strings.TrimPrefix(path, kit+"/")
+	}
+	return ""
+}
+
+// kitNamed is the kit type of e (through a pointer): its path under the
+// kit and name, or "".
+func (r *rewrite) kitNamed(e ast.Expr) (*types.Named, string) {
+	t := r.info.TypeOf(e)
+	if t == nil {
+		return nil, ""
+	}
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	if !ok || n.Obj().Pkg() == nil {
+		return nil, ""
+	}
+	u := under(n.Obj().Pkg().Path())
+	if u == "" {
+		return nil, ""
+	}
+	return n, u + "." + n.Obj().Name()
+}
+
+func unresolved(r *rewrite, sel *ast.SelectorExpr) bool {
+	return r.info.Uses[sel.Sel] == nil && r.info.Selections[sel] == nil
+}
+
+// importName is the file's name for a kit package, adding the import if
+// the file lacks it.
+func (r *rewrite) importName(sub string) string {
+	path := kit + "/" + sub
+	for _, im := range r.file.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); p == path {
+			if im.Name != nil {
+				return im.Name.Name
+			}
+			return sub[strings.LastIndex(sub, "/")+1:]
+		}
+	}
+	r.f.imports[path] = ""
+	return sub[strings.LastIndex(sub, "/")+1:]
+}
+
+func (r *rewrite) stdImport(path string) string {
+	for _, im := range r.file.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); p == path && im.Name != nil {
+			return im.Name.Name
+		}
+	}
+	r.f.imports[path] = ""
+	return path
+}
+
+// testingName is the name of the innermost enclosing function's testing
+// parameter (a *testing.T, B, F or a testing.TB), or "t".
+func (r *rewrite) testingName(stack []ast.Node) string {
+	for i := len(stack) - 1; i >= 0; i-- {
+		var ft *ast.FuncType
+		switch fn := stack[i].(type) {
+		case *ast.FuncDecl:
+			ft = fn.Type
+		case *ast.FuncLit:
+			ft = fn.Type
+		default:
+			continue
+		}
+		for _, fld := range ft.Params.List {
+			switch types.TypeString(r.info.TypeOf(fld.Type), nil) {
+			case "*testing.T", "*testing.B", "*testing.F", "testing.TB":
+				if len(fld.Names) > 0 && fld.Names[0].Name != "_" {
+					return fld.Names[0].Name
+				}
+			}
+		}
+	}
+	return "t"
+}
+
+func (r *rewrite) run() {
+	var stack []ast.Node
+	ast.Inspect(r.file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		var parent ast.Node
+		if len(stack) > 0 {
+			parent = stack[len(stack)-1]
+		}
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			r.call(n, stack)
+		case *ast.SelectorExpr:
+			r.selector(n, parent, stack)
+		case *ast.CompositeLit:
+			r.options(n)
+		case *ast.BasicLit:
+			if n.Kind == token.STRING && n.Value == `"host crashed"` {
+				r.replace(n, `"host powered off"`)
+			}
+		}
+		stack = append(stack, n)
+		return true
+	})
+}
+
+// funcName is "pkg.Name" (pkg under the kit) for a call of a kit
+// function, through an instantiation.
+func (r *rewrite) funcName(fun ast.Expr) (string, *ast.SelectorExpr) {
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = f.X
+	case *ast.IndexListExpr:
+		fun = f.X
+	}
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", nil
+	}
+	if u := r.kitPkg(sel); u != "" {
+		return u + "." + sel.Sel.Name, sel
+	}
+	return "", nil
+}
+
+func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
+	name, sel := r.funcName(c.Fun)
+	switch {
+	case name == "dst.Call" && len(c.Args) >= 2:
+		// dst.Call(ctx, w, ...) is dst.Call(w, ctx, ...).
+		if r.isWorld(c.Args[1]) && !r.isWorld(c.Args[0]) {
+			a, b := r.src(c.Args[0]), r.src(c.Args[1])
+			r.f.add(edit{r.off(c.Args[0].Pos()), r.off(c.Args[1].End()), b + ", " + a})
+		}
+	case takeT[name] != 0 && len(c.Args) == takeT[name] && c.Ellipsis == token.NoPos:
+		r.insert(c.Args[0].Pos(), r.testingName(stack)+", ")
+	case name == "dst.Exit" && unresolved(r, sel) && len(c.Args) == 2:
+		r.replace(c, r.src(c.Args[0])+".Exit("+r.src(c.Args[1])+")")
+	case name == "dsttest.WithMount" && unresolved(r, sel) && len(c.Args) == 2:
+		x := r.src(sel.X)
+		r.replace(c, x+".Mount("+r.src(c.Args[0])+", "+x+".Disk("+r.src(c.Args[1])+"))")
+	}
+	// A World method that became a dst function: w.Logf(f, a) is
+	// dst.Logf(w, f, a).
+	if s, ok := c.Fun.(*ast.SelectorExpr); ok && worldFuncs[s.Sel.Name] && unresolved(r, s) && r.isWorld(s.X) {
+		text := r.importName("dst") + "." + s.Sel.Name + "(" + r.src(s.X)
+		if len(c.Args) > 0 {
+			text += ", "
+		}
+		r.f.add(edit{r.off(c.Pos()), r.off(c.Lparen) + 1, text})
+	}
+	// h.Rate(name) is h.FaultSettings(name).Rate.
+	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Rate" && unresolved(r, s) {
+		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" {
+			r.replace(s.Sel, "FaultSettings")
+			r.insert(c.End(), ".Rate")
+		}
+	}
+}
+
+func (r *rewrite) isWorld(e ast.Expr) bool {
+	_, n := r.kitNamed(e)
+	return n == "dst.World"
+}
+
+func (r *rewrite) selector(sel *ast.SelectorExpr, parent ast.Node, stack []ast.Node) {
+	called := false
+	if c, ok := parent.(*ast.CallExpr); ok && c.Fun == sel {
+		called = true
+	}
+	// Package-level names.
+	if u := r.kitPkg(sel); u != "" {
+		pkg := r.info.Uses[sel.X.(*ast.Ident)].(*types.PkgName).Imported()
+		name := sel.Sel.Name
+		if nn, ok := pkgRenames[u][name]; ok && unresolved(r, sel) && pkg.Scope().Lookup(nn) != nil {
+			text := nn
+			if fn, ok := pkg.Scope().Lookup(nn).(*types.Func); ok && !called && fn.Type().(*types.Signature).Params().Len() == 0 && !r.isIndexed(sel, parent) {
+				text += "()"
+			}
+			r.replace(sel.Sel, text)
+			return
+		}
+		// A variable that became a function (faults.Gray, NeverCrash,
+		// dstlint.Rules): called where the value was used.
+		if fn, ok := r.info.Uses[sel.Sel].(*types.Func); ok && !called && fn.Type().(*types.Signature).Params().Len() == 0 && r.broken(sel.Pos(), sel.End()+1) {
+			r.insert(sel.End(), "()")
+			return
+		}
+		if u == "device/simnet" && name == "ErrTimeout" && unresolved(r, sel) {
+			r.replace(sel, r.stdImport("os")+".ErrDeadlineExceeded")
+		}
+		return
+	}
+	_, tn := r.kitNamed(sel.X)
+	if tn == "" {
+		return
+	}
+	if tn == "dsttest.Options" {
+		r.optionsField(sel, parent, stack)
+		return
+	}
+	if !unresolved(r, sel) {
+		return
+	}
+	nn, ok := memberRenames[sel.Sel.Name]
+	if !ok {
+		return
+	}
+	if obj, _, _ := types.LookupFieldOrMethod(r.info.TypeOf(sel.X), true, r.p.Types, nn); obj != nil {
+		r.replace(sel.Sel, nn)
+	}
+}
+
+// isIndexed: sel is instantiated (dst.Get[T] is dst.OnlyDevice[T]).
+func (r *rewrite) isIndexed(sel *ast.SelectorExpr, parent ast.Node) bool {
+	switch p := parent.(type) {
+	case *ast.IndexExpr:
+		return p.X == sel
+	case *ast.IndexListExpr:
+		return p.X == sel
+	}
+	return false
+}
+
+// optionsField rewrites the Explore fields of a dsttest.Options and drops
+// StrictIdentity.
+func (r *rewrite) optionsField(sel *ast.SelectorExpr, parent ast.Node, stack []ast.Node) {
+	name := sel.Sel.Name
+	if f, ok := exploreFields[name]; ok && unresolved(r, sel) {
+		if as, ok := parent.(*ast.AssignStmt); ok && name == "ExploreBy" && as.Tok == token.ASSIGN && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				if l == sel {
+					r.replace(sel.Sel, "Explore.By")
+					r.replace(as.Rhs[i], r.byValue(as.Rhs[i]))
+					return
+				}
+			}
+		}
+		r.replace(sel.Sel, "Explore."+f)
+		return
+	}
+	if name == "StrictIdentity" && unresolved(r, sel) {
+		if as, ok := parent.(*ast.AssignStmt); ok && len(as.Lhs) == 1 && as.Lhs[0] == sel {
+			r.deleteLine(as)
+		}
+		return
+	}
+	// Options.Explore was the run count: o.Explore used as a number is
+	// o.Explore.Runs.
+	if name == "Explore" {
+		if _, ok := parent.(*ast.SelectorExpr); ok {
+			return
+		}
+		if t := r.info.TypeOf(sel); t == nil || !strings.HasSuffix(t.String(), "dsttest.ExploreOptions") {
+			return
+		}
+		stmt := enclosingStmt(stack)
+		if stmt != nil && r.broken(stmt.Pos(), stmt.End()) {
+			r.insert(sel.End(), ".Runs")
+		}
+	}
+}
+
+func enclosingStmt(stack []ast.Node) ast.Node {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if s, ok := stack[i].(ast.Stmt); ok {
+			return s
+		}
+	}
+	return nil
+}
+
+// byValue is ExploreBy's comma-separated string as Explore.By's slice.
+func (r *rewrite) byValue(e ast.Expr) string {
+	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		s, err := strconv.Unquote(lit.Value)
+		if err == nil {
+			if s == "" {
+				return "nil"
+			}
+			var q []string
+			for _, p := range strings.Split(s, ",") {
+				q = append(q, strconv.Quote(strings.TrimSpace(p)))
+			}
+			return "[]string{" + strings.Join(q, ", ") + "}"
+		}
+	}
+	return r.stdImport("strings") + ".Split(" + r.src(e) + `, ",")`
+}
+
+// options rewrites a dsttest.Options literal's Explore fields into one
+// Explore: dsttest.ExploreOptions{...} and drops StrictIdentity.
+func (r *rewrite) options(lit *ast.CompositeLit) {
+	n, tn := r.kitNamed(lit)
+	if tn != "dsttest.Options" || n == nil {
+		return
+	}
+	var parts []string
+	var first ast.Expr
+	var drop []*ast.KeyValueExpr
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch {
+		case key.Name == "Explore":
+			if t := r.info.TypeOf(kv.Value); t != nil && strings.HasSuffix(t.String(), "dsttest.ExploreOptions") {
+				return // already new
+			}
+			parts = append(parts, "Runs: "+r.src(kv.Value))
+		case key.Name == "ExploreBy":
+			parts = append(parts, "By: "+r.byValue(kv.Value))
+		case exploreFields[key.Name] != "":
+			parts = append(parts, exploreFields[key.Name]+": "+r.src(kv.Value))
+		case key.Name == "StrictIdentity":
+		default:
+			continue
+		}
+		if first == nil && key.Name != "StrictIdentity" {
+			first = kv
+		}
+		drop = append(drop, kv)
+	}
+	if len(drop) == 0 {
+		return
+	}
+	pkg := r.qualifier(lit)
+	for _, kv := range drop {
+		end := r.off(kv.End())
+		// Take the comma after it too.
+		rest := r.f.src[end:]
+		i := 0
+		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+			i++
+		}
+		if i < len(rest) && rest[i] == ',' {
+			end += i + 1
+		}
+		text := ""
+		if kv == first {
+			text = "Explore: " + pkg + "ExploreOptions{" + strings.Join(parts, ", ") + "},"
+		}
+		r.f.add(edit{r.off(kv.Pos()), end, text})
+	}
+}
+
+// qualifier is "dsttest." as the file names the package of lit's type
+// ("" inside dsttest).
+func (r *rewrite) qualifier(lit *ast.CompositeLit) string {
+	if r.p.Types.Path() == kit+"/dsttest" {
+		return ""
+	}
+	return r.importName("dsttest") + "."
+}
+
+// deleteLine deletes a statement, with its line if it has the line to
+// itself.
+func (r *rewrite) deleteLine(n ast.Node) {
+	start, end := r.off(n.Pos()), r.off(n.End())
+	src := r.f.src
+	s := start
+	for s > 0 && (src[s-1] == ' ' || src[s-1] == '\t') {
+		s--
+	}
+	if (s == 0 || src[s-1] == '\n') && end < len(src) && src[end] == '\n' {
+		start, end = s, end+1
+	}
+	r.f.add(edit{start, end, ""})
+}

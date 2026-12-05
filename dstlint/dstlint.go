@@ -83,6 +83,11 @@
 //   - [respects-opt-in] A package is reported only when it is in scope
 //     (InScope: a non-test file imports dst, or a file says
 //     //dst:simulated, and none says //dst:real), except for dst.Current.
+//   - [real-world-tests-unchecked] In a simulated package, a _test.go
+//     file is checked when it imports a go-dst-kit package, except one
+//     that imports realworld and not dsttest: a test of the package on
+//     the real World, which nothing simulated runs (a helper simulations
+//     call belongs in a file that doesn't build the real World).
 //   - [says-scope] -scope prints, for each package, whether it is
 //     checked and why (//dst:real, //dst:simulated, a non-test file
 //     importing dst, or none); cmd/dstlint says on standard error when
@@ -672,20 +677,24 @@ func scopeOf(pass *analysis.Pass) (bool, string) {
 	return in, "not checked: no non-test file imports dst, and no //dst:simulated"
 }
 
-// fileInScope reports whether a file of a simulated package is checked:
-// every non-test file, and a _test.go file that imports a go-dst-kit
-// package (a simulation test; a package's ordinary tests run in the real
-// World).
+// fileInScope reports whether a file of a simulated package is checked
+// ([real-world-tests-unchecked]): every non-test file, and a _test.go
+// file that imports a go-dst-kit package, unless it imports realworld
+// and not dsttest. That one is a test of the package on the real World
+// (what dstmigrate -tests -test-world 'realworld.New(...)' writes), and
+// a package's ordinary tests run in the real World.
 func fileInScope(pass *analysis.Pass, f *ast.File) bool {
 	if !strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
 		return true
 	}
+	kit, real, runner := false, false, false
 	for _, imp := range f.Imports {
-		if p := strings.Trim(imp.Path.Value, `"`); p == kitPath || strings.HasPrefix(p, kitPath+"/") {
-			return true
-		}
+		p := strings.Trim(imp.Path.Value, `"`)
+		kit = kit || p == kitPath || strings.HasPrefix(p, kitPath+"/")
+		real = real || p == kitPath+"/realworld"
+		runner = runner || p == kitPath+"/dsttest" || strings.HasPrefix(p, kitPath+"/dsttest/")
 	}
-	return false
+	return kit && (runner || !real)
 }
 
 // kitPath is the go-dst-kit module's path.

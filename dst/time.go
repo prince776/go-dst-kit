@@ -31,6 +31,7 @@ func (w *World) NewTimer(d time.Duration) *Timer {
 		t := time.NewTimer(d)
 		return &Timer{C: RecvOnly(t.C), real: t}
 	}
+	w.deadUse("start a timer")
 	t := &Timer{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w}
 	if w.s.Owns() { // else another run's World ([misuse-reported])
 		t.arm(d)
@@ -44,6 +45,7 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 		return &Timer{real: time.AfterFunc(d, fn)}
 	}
 	nilFunc(fn == nil, "World.AfterFunc")
+	w.deadUse("start a timer")
 	t := &Timer{w: w, fn: fn}
 	if w.s.Owns() {
 		t.arm(d)
@@ -140,6 +142,7 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 		t := time.NewTicker(d)
 		return &Ticker{C: RecvOnly(t.C), real: t}
 	}
+	w.deadUse("start a ticker")
 	t := &Ticker{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w, d: d}
 	if w.s.Owns() {
 		t.arm()

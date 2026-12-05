@@ -3,11 +3,13 @@ package netescape
 
 import (
 	"context"
+	"io/ioutil"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 )
 
@@ -48,6 +50,14 @@ func resolve(ctx context.Context) {
 	os.Symlink("a", "b")                      // want `os.Symlink escapes the World`
 	os.Pipe()                                 // want `os.Pipe escapes the World; use dst.Pipe\(w\)`
 	os.OpenRoot("/")                          // want `os.OpenRoot escapes the World`
-	os.Getwd()                                // want `os.Getwd escapes the World`
+	os.Getwd()                                // want `os.Getwd escapes the World; use dst.Getwd\(w.FS\(\)\)`
+	filepath.Abs("x")                         // want `path/filepath.Abs escapes the World; use dst.Abs\(w.FS\(\), ...\)`
+	filepath.EvalSymlinks("x")                // want `path/filepath.EvalSymlinks escapes the World`
+	os.TempDir()                              // want `os.TempDir escapes the World; use dst.MkdirTemp`
+	os.UserHomeDir()                          // want `os.UserHomeDir escapes the World`
+	os.UserCacheDir()                         // want `os.UserCacheDir escapes the World`
+	os.UserConfigDir()                        // want `os.UserConfigDir escapes the World`
+	os.Executable()                           // want `os.Executable escapes the World`
+	ioutil.ReadDir(".")                       // want `io/ioutil.ReadDir escapes the World; use w.FS\(\).ReadDir`
 	exec.Command("ls")                        // want `os/exec.Command escapes the World`
 }

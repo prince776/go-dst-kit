@@ -165,6 +165,25 @@ func diffCmd(args []string, out io.Writer) error {
 			fmt.Fprintf(out, "fault %s: A %s, B %s\n", n, faultState(x), faultState(y))
 		}
 	}
+	// The steps first: they are what the fingerprint hashes, and a
+	// schedule can differ long before (or without) any logged event
+	// ([diff-shows-the-step]).
+	stepsSame := true
+	if a.Steps != nil && b.Steps != nil {
+		text, ok := bundle.FirstDifference(a.Steps, b.Steps)
+		if !ok {
+			stepsSame, same = false, false
+			fmt.Fprintln(out, "steps:")
+			fmt.Fprintln(out, text)
+			if k := firstStep(a.Steps, b.Steps); k > 0 && *around > 0 {
+				fmt.Fprintln(out, "  the steps before it, the same in both runs:")
+				for j := max(0, k-*around); j < k; j++ {
+					s := a.Steps[j]
+					fmt.Fprintf(out, "    step %d at %v: %s, from %s\n", j+1, time.Duration(s.Time), s.Goroutine, s.Resume)
+				}
+			}
+		}
+	}
 	key := func(e bundle.Event) string {
 		return e.Kind + "\x00" + e.Host + "\x00" + e.Process + "\x00" + e.Goroutine + "\x00" + e.Msg
 	}
@@ -173,11 +192,17 @@ func diffCmd(args []string, out io.Writer) error {
 		i++
 	}
 	if i == len(a.Events) && i == len(b.Events) {
-		if same {
+		switch {
+		case same:
 			fmt.Fprintln(out, "the bundles are the same run")
 			return nil
+		case !stepsSame:
+			fmt.Fprintf(out, "events: every one of the %d logged events is the same; the runs differ in their steps (above)\n", i)
+		case ma.Fingerprint != mb.Fingerprint && (a.Steps == nil || b.Steps == nil):
+			fmt.Fprintf(out, "every one of the %d logged events is the same, but the fingerprints differ: the runs were scheduled differently at a step no event records, and a bundle written before dst-bundle/2.1 holds no step log to say where; write both again with this kit\n", i)
+		default:
+			fmt.Fprintf(out, "every one of the %d events is the same\n", i)
 		}
-		fmt.Fprintf(out, "every one of the %d events is the same\n", i)
 		return errDiffer
 	}
 	fmt.Fprintf(out, "first divergence at event %d (step %s in A, %s in B):\n", i, stepAt(a.Events, i), stepAt(b.Events, i))
@@ -198,6 +223,15 @@ func diffCmd(args []string, out io.Writer) error {
 		}
 	}
 	return errDiffer
+}
+
+// firstStep is the index of the first step at which a and b differ.
+func firstStep(a, b []bundle.Step) int {
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	return i
 }
 
 func faultState(f bundle.Fault) string {

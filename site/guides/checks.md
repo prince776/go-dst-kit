@@ -26,10 +26,16 @@ run as misuse, with the stack. Reading the clock and taking a free
 `dst.Mutex` are fine. It runs on every step, so keep it cheap.
 
 **`Final`** may use the World: query servers, or crash a host and read
-its disk (`m.PowerOff()`, then `m.World().FS()`).
+its disk (`m.PowerOff()`, then `m.World().FS()`). A powered-off host's
+World gives only its disk, clock and randomness: starting a goroutine,
+a sleep or timer, or the network on it fails the run as misuse.
 
 **`Failf`** is for the workload's inline checks. Prefer a named check:
 [planted-bug proofs](/guides/proving-checks) match failures by name.
+**`FailCheck(name, err)`** is the named form, callable from any goroutine
+of the run, a host's own code included: a boot that finds its recovered
+state wrong fails the run as the check `name`, and a plant names it like
+an `Always` or `Final`.
 
 **`Sometimes`** and **`Expect`** stop a workload that quietly stops
 writing, or a fault that never fires, from passing forever.

@@ -203,7 +203,8 @@ determinism golden didn't move:
   `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`,
   `Create`, `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir`,
   `Readdirnames`); most have one fixed case in the contract suite.
-  `TestModelCoversTheSurface` lists each with its reason.
+  `TestModelCoversTheSurface` lists each with its reason. `Getwd` and
+  `Abs` touch no file; their own test pins them.
 - **Network**: the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers; `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported

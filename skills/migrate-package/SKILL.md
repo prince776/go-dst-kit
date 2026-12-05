@@ -5,6 +5,12 @@ description: Move one Go package onto a go-dst-kit World - dstmigrate for the me
 
 # Migrate one package
 
+This skill is for a package's first move onto a World. Code already on
+the kit that needs to go from v0.2.x to v0.3.0 is an upgrade instead:
+the site page `guides/upgrading` gives the order, and `dstupgrade`
+(`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`)
+does the renames.
+
 Everything in the package that waits or is nondeterministic (goroutines,
 channels, select, time, locks someone waits on, files, the network,
 randomness) moves onto a `*dst.World`; its logic stays. In production the
@@ -44,9 +50,15 @@ Two `go.mod` surprises before you start:
 3. **Run dstmigrate**, first with `-n` to print instead of writing:
    `dstmigrate -world 'Server=$.w' -n ./pkg`. Then for real, adding
    `-tests` to rewrite the package's tests too, with `-test-world
-   'realworld.New(realworld.Options{})'` (they usually run on the real
-   World). `-real-fs 'tools.go'` keeps os file calls in files that must
-   stay real (operator tools, fixtures).
+   'realworld.Default()'` (they usually run on the real World; the
+   expression is written at every use, so keep it short). Add
+   `-real-fs '*_test.go'` when the tests use files only to set up and
+   clean up, and `-real-fs 'tools.go'` for files that must stay real
+   (operator tools). dstlint doesn't check test files that import
+   `realworld` without `dsttest`: they are the real-World tests. Don't
+   run `go mod tidy` between adding the kit's require and the
+   migration: until a file imports the kit, tidy drops the require.
+   Tidy after.
 
 4. **Review what it couldn't do.** Its summary lists each by line:
    - `__w` where no World was at hand: it won't compile until you pass
@@ -61,6 +73,12 @@ Two `go.mod` surprises before you start:
      another goroutine). A loop that makes its own progress wants
      `w.Gosched()`: name it with `-gosched`.
    - Dot imports of std packages it rewrites aren't rewritten.
+   - `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+     `os.Executable`, `os.Chdir`: kept, each reported with its remedy.
+     A simulated disk's names are relative to its root: a path built
+     from the test process's directory fails in every seed with "path
+     escapes from parent". dstmigrate rewrites `os.Getwd` and
+     `filepath.Abs` to `dst.Getwd(w.FS())` and `dst.Abs(w.FS(), p)`.
    - "F reads opts.World only when opts isn't nil": `-world-field`
      couldn't see that the config pointer is non-nil before the World's
      first use, so it guarded the read (a nil config gets the World the
@@ -108,6 +126,7 @@ Two `go.mod` surprises before you start:
 
 ## Read when
 
+- Upgrading code already on the kit from v0.2.x: `$KIT/site/guides/upgrading.md` (/guides/upgrading)
 - Levels of difficulty, threading the World, libraries: `$KIT/site/guides/migrating.md` (/guides/migrating)
 - Every substitution and its notes: `$KIT/site/reference/substitutions.md` (/reference/substitutions)
 - dstmigrate's flags and rewrites, dstlint's rules: `$KIT/site/reference/tools.md` (/reference/tools#dstmigrate)

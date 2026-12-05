@@ -37,10 +37,19 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-goroutine G` | trace | only goroutines whose name contains G |
 | `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
 | `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence (default 3) |
+| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
 | `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
+
+`dst diff` compares the runs' steps first: a bundle (from
+`dst-bundle/2.1`) holds every step, with the goroutine, the code it ran
+between handoffs, the lock or channel it handed off at, the goroutines
+it woke, and the hashes the fingerprint and the random streams are made
+of. Two bundles whose fingerprints differ always differ at a step, and
+`diff` names it, though every logged event may agree
+([diff-shows-the-step]). An older bundle has no step log, and `diff`
+says so.
 
 In v1 the bundle's format and the command's output are experimental;
 that a bundle is written, and its replay command, are stable.
@@ -71,12 +80,16 @@ turns `clock.Now()` into `dstclock.Now(w)` and `m.Elapsed()` into
 Other flags and rewrites:
 
 - `-tests` also rewrites `_test.go` files. `-test-world` gives their
-  World expression, usually a real one:
-  `'realworld.New(realworld.Options{})'`, or a helper by import path,
-  `'example.com/app/internal/dstworld.Real()'`, imported where used.
+  World expression, written out at every use, usually the real one:
+  `'realworld.Default()'` (one World, made once), or a helper by import
+  path, `'example.com/app/internal/dstworld.Real()'`, imported where
+  used. dstlint leaves test files that build the real World without
+  importing `dsttest` unchecked: they are the package's ordinary tests.
 - `-real-fs 'peersjson.go,*_test.go'` leaves os file I/O alone in the
-  matching files (base-name patterns): tests' temporary directories,
-  operator tools.
+  matching files (base-name patterns): tests' temporary directories and
+  fixtures, operator tools. Tests that use files only to set up and
+  clean up want `-real-fs '*_test.go'`, or every `os.RemoveAll` becomes
+  a call on the test World's FS.
 - `-world-param 'randomTimeout,Store.snapshotName'` gives the named
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
@@ -169,6 +182,23 @@ reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. Map iteration order isn't
 checked yet; the runner's determinism check catches it.
+
+## dstupgrade
+
+Rewrites a module written against v0.2.x to v0.3.0's names, in place:
+the import paths and `//dst:ok` comments as text, then every other
+mechanical rename where the old name no longer type-checks. It lists
+what it couldn't do, with hints. [Upgrading from v0.2.x](/guides/upgrading)
+has the order to upgrade in and everything it rewrites.
+
+```sh
+go run github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest -tags dstbugs ./...
+```
+
+`-tags` adds build tags whose files are rewritten too (the files with
+no tags always are). It exits 0 when everything type-checks, 1 when
+problems are left, 2 on a usage or load error. A second run on the
+result changes nothing.
 
 ## dstbench
 

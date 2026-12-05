@@ -184,7 +184,8 @@ func (h *Harness) unfinished(w *dst.World) error {
 	return e
 }
 
-// InvariantError is a broken Always invariant.
+// InvariantError is a broken Always invariant, or a check failed by
+// Harness.FailCheck.
 type InvariantError struct {
 	Name string
 	Err  error

@@ -334,6 +334,18 @@
 //     goroutines it left parked for good keep only shells, their stacks,
 //     and what their own frames hold; a run the watchdog aborted is left
 //     whole (its last goroutine may still be running).
+//   - [nondeterminism-located] Run, Sweep and Plants report a
+//     nondeterministic seed alike (Run and Plants as a failure, Sweep in
+//     its log, the test judging the report): with where its runs first
+//     differed when reruns recording every step played differently
+//     (the step; what differed there: the scheduler's decisions, the code
+//     that ran, the lock or channel it waited at, the goroutines woken
+//     before it, the draws, the time; and each run's goroutine and code).
+//   - [nondeterministic-bundles] A nondeterministic seed's reruns write
+//     their bundles (bundles on): two runs that played differently are
+//     kept, as A and B beside the seed's bundle directory, and the report
+//     names them for dst diff; the others are removed, and all of them
+//     when every rerun played the same (nothing to compare).
 //   - [devices-released] Once a run's Result is complete, the runner
 //     calls Release, once, on every device that is a device.Releaser:
 //     each host's disks, mounts and named devices, the test's own
@@ -534,6 +546,16 @@
 //     another check is reported, not a problem, and doesn't count as a
 //     catch; one that passes, or that the plant's checks catch, is
 //     reported as stale.
+//   - [faults-line-says-test-power-off] A failure's report (and -dst.v's
+//     line for a replayed seed) adds to its faults line "the test itself
+//     powered off HOST (its disk kept only what was durable)" for each
+//     host the test's own code powered off (a Final, a check, the
+//     workload); a power-off by a fault isn't listed there.
+//   - [fail-check-named] Harness.FailCheck(name, err), called from any
+//     goroutine of the run (a host's boot code included), fails the run
+//     with an *InvariantError named name, and name is registered: a
+//     plant whose Checks name it is caught by it, and one naming another
+//     check is not.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest

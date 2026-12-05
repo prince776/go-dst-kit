@@ -40,7 +40,7 @@ day-to-day testing: `CONTRIBUTING.md`.
 | `dstlint/` | the linter and `dstmigrate` (own module: x/tools, Go 1.26); one substitution table in `dstlint/internal/subst` drives both and the site's table |
 | `cmd/dst/`, `cmd/dstbench/` | the CLI for bundles (explain, trace, diff, replay, timeline); the benchmark tool |
 | `tools/oracle/crash/` | a manually run job that crashes real file systems and records what they can do |
-| `tools/` | `test-fast.py` (after every edit), `ci-gate.sh` (CI's lanes locally), `check-laws.py`, nightly and release scripts |
+| `tools/` | `testfast` (after every edit), `ci-gate.sh` (CI's lanes locally), `checklaws`, nightly and release scripts |
 | `skills/` | procedures for coding agents; CI checks what they name exists |
 | `examples/` | own module: the tutorial's chapters, small examples of classic mistakes, larger systems, and user-written devices (`blobfs` a disk, `hubnet` a network, `hsm`); see `examples/README.md` |
 
@@ -62,7 +62,7 @@ that way. Public APIs must not expose `internal/` types.
   test must be able to fail: a negative case in the same test, or an
   independent model checked in both directions. No mutants file. When
   in doubt, break the code by hand once and watch the test fail.
-  `tools/check-laws.py` must pass. Laws are the coordinator's call,
+  `checklaws` must pass. Laws are the coordinator's call,
   with two exceptions that go to Prince: a law that guards a boundary
   (`[public-face]`, the real World as a passthrough, zero dependencies)
   is never weakened or given an exception, and a change to public API
@@ -74,7 +74,7 @@ that way. Public APIs must not expose `internal/` types.
   interface (`device.Releaser`, a `dst` helper asserting a small
   interface).
 - **Testing** (details in `CONTRIBUTING.md`): after every edit,
-  `tools/test-fast.py`; before pushing, `tools/test-fast.py --race`.
+  `testfast`; before pushing, `testfast --race`.
   The gate for a branch is its own CI run. `tools/ci-gate.sh` runs
   CI's lanes locally when needed. A change that moves seed histories
   fails `internal/determinism`; re-record its golden only on purpose,

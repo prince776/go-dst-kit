@@ -83,7 +83,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
 			}
 			for _, n := range rep.Nondeterministic {
-				t.Errorf("seed %d is nondeterministic", n.Seed)
+				t.Errorf("%v", n) // where the runs differed, as Run says ([nondeterminism-located])
 			}
 			for _, n := range rep.NeverHappened {
 				t.Errorf("never happened: %s", n)
@@ -143,7 +143,7 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 	var problems []string
 	for _, c := range p.Checks {
 		if !registered[c] {
-			problems = append(problems, fmt.Sprintf("%s names check %q, which the setup doesn't register (Always or Final): registered %q", p.Bug, c, slices.Sorted(maps.Keys(registered))))
+			problems = append(problems, fmt.Sprintf("%s names check %q, which the setup doesn't register (Always, Final, or a FailCheck some run made): registered %q", p.Bug, c, slices.Sorted(maps.Keys(registered))))
 		}
 	}
 	for i, n := range strings.Split(p.Bug, ",") {
@@ -168,16 +168,48 @@ func plantProblems(p Plant, rep Report, registered map[string]bool, before, afte
 		if p.Why != "" {
 			why = " (" + p.Why + ")"
 		}
-		known := ""
-		if len(rep.Failed) > 0 {
-			known = fmt.Sprintf(" by its own checks (%d failed, all known base bugs)", len(rep.Failed))
-		}
-		problems = append(problems, fmt.Sprintf("%s%s: no seed of %d failed%s", p.Bug, why, rep.Runs, known))
+		problems = append(problems, fmt.Sprintf("%s%s: no seed of %d failed%s", p.Bug, why, rep.Runs, failedOtherwise(p, rep)))
 	}
 	for _, n := range rep.Nondeterministic {
-		problems = append(problems, fmt.Sprintf("%s: seed %d is nondeterministic", p.Bug, n.Seed))
+		problems = append(problems, fmt.Sprintf("%s: %v", p.Bug, n)) // as Run says ([nondeterminism-located])
 	}
 	return problems
+}
+
+// failedOtherwise says, for a sweep none of whose failures is the
+// plant's catch, which checks failed its seeds instead: " by its own
+// checks [...] (3 failed: 2 by "C1", 1 by a panic or another error)",
+// counting the seeds in KnownBase apart, and only when there are some.
+// It is "" when no seed failed.
+func failedOtherwise(p Plant, rep Report) string {
+	if len(rep.Failed) == 0 {
+		return ""
+	}
+	known, plain := 0, 0
+	by := map[string]int{}
+	for _, f := range rep.Failed {
+		if _, k := p.KnownBase[f.Seed]; k {
+			known++
+		} else if name, ok := checkName(f.Err); ok {
+			by[name]++
+		} else {
+			plain++
+		}
+	}
+	var parts []string
+	for _, name := range slices.Sorted(maps.Keys(by)) {
+		parts = append(parts, fmt.Sprintf("%d by %q", by[name], name))
+	}
+	if plain > 0 {
+		parts = append(parts, fmt.Sprintf("%d by a panic or another error", plain))
+	}
+	switch {
+	case known == 1:
+		parts = append(parts, "1 a known base bug")
+	case known > 1:
+		parts = append(parts, fmt.Sprintf("%d known base bugs", known))
+	}
+	return fmt.Sprintf(" by its own checks %q (%d failed: %s)", p.Checks, len(rep.Failed), strings.Join(parts, ", "))
 }
 
 // knownBaseNotes reports plant p's known base-bug seeds: those that failed

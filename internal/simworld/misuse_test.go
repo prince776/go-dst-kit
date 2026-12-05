@@ -23,21 +23,24 @@ import (
 // Fails if: a raw goroutine's World operation goes unreported, is reported
 // without the caller's stack, or hangs the run until the watchdog.
 func TestRawGoroutineMisuse(t *testing.T) {
-	start := time.Now()
+	var sentAt atomic.Int64 // when the raw goroutine's Send returned (UnixNano)
 	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		ch := dst.MakeChan[int](w, 1)
-		var started atomic.Bool
 		go func() { // a leftover raw go statement
-			started.Store(true)
-			ch.Send(1)
+			ch.Send(1) // reported, and the goroutine goes on ([foreign-caller-survives])
+			sentAt.Store(time.Now().UnixNano())
 		}()
-		for i := 0; i < 100000 && !(started.Load() && i > 1000); i++ {
-			w.Sleep(time.Microsecond)
-		}
+		// The run goes on, in real time, until the raw goroutine has made
+		// its Send, however slow the machine: an iteration count isn't a
+		// real-time bound.
+		waitReal(w, func() bool { return sentAt.Load() != 0 })
 		for range 1000 {
 			w.Sleep(time.Microsecond)
 		}
 	})
+	if sentAt.Load() == 0 {
+		t.Fatalf("the raw goroutine never made its Send within %v: %v", realBound, r.Err)
+	}
 	var m *sched.MisuseError
 	if !errors.As(r.Err, &m) || !strings.Contains(r.Err.Error(), "didn't start") {
 		t.Fatalf("got %v", r.Err)
@@ -45,8 +48,20 @@ func TestRawGoroutineMisuse(t *testing.T) {
 	if !strings.Contains(m.Stack, "misuse_test.go") {
 		t.Fatalf("stack doesn't show the caller:\n%s", m.Stack)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("took %v: the run waited for the watchdog", d)
+	if d := time.Since(time.Unix(0, sentAt.Load())); d > 5*time.Second {
+		t.Fatalf("the run ended %v after the misuse: it waited for the watchdog", d)
+	}
+}
+
+// realBound is how long, in real time, a test waits for a raw goroutine
+// to get somewhere: generous, for a loaded CI machine.
+const realBound = 30 * time.Second
+
+// waitReal sleeps the calling simulated goroutine in 1µs steps of
+// virtual time until cond holds or realBound of real time passes.
+func waitReal(w *dst.World, cond func() bool) {
+	for end := time.Now().Add(realBound); !cond() && time.Now().Before(end); {
+		w.Sleep(time.Microsecond)
 	}
 }
 
@@ -58,19 +73,23 @@ func TestRawGoroutineWaitGroupMisuse(t *testing.T) {
 	s := simworld.New(simworld.Options{Seed: 1})
 	r := s.Run(func(w *dst.World) {
 		var wg dst.WaitGroup
-		var parked atomic.Bool
+		var parked, done atomic.Bool
 		wg.Add(1)
 		go func() { // a goroutine of the real World, as a nil World gives
 			for !parked.Load() {
 				runtime.Gosched()
 			}
 			wg.Done()
+			done.Store(true)
 		}()
 		w.Go(func() { // keeps the run going meanwhile, and sees the waiter park
-			for range 200000 {
+			waitReal(w, func() bool {
 				if !parked.Load() && parkedNotSleeping(s) {
 					parked.Store(true)
 				}
+				return done.Load()
+			})
+			for range 1000 {
 				w.Sleep(time.Microsecond)
 			}
 		})
@@ -89,7 +108,11 @@ func TestSweepCatchesRawGoroutine(t *testing.T) {
 		h.Go(func(w *dst.World) {
 			ch := dst.MakeChan[int](w, 1)
 			done := dst.MakeChan[int](w, 1)
-			go func() { ch.Send(1) }() // the leftover raw go statement
+			var sent atomic.Bool
+			go func() { ch.Send(1); sent.Store(true) }() // the leftover raw go statement
+			// Until it has sent, in real time (a strictly checked seed
+			// fails there, and its run stops).
+			waitReal(w, sent.Load)
 			dst.Select(w, dst.OnRecv(ch, func(int, bool) {}), dst.OnRecv(w.After(100*time.Millisecond), func(time.Time, bool) {}))
 			done.Send(1)
 		})

@@ -1,0 +1,36 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/prince776/go-dst-kit/realworld"
+)
+
+var __w = realworld.New(realworld.Options{})
+
+// open makes its directory absolute first, as tidwall/wal's Open does.
+func open(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+func main() {
+	wd, err := os.Getwd()
+	dir, err2 := open("data/../wal")
+	fmt.Println("abs under wd:", err == nil && err2 == nil && dir == filepath.Join(wd, "wal"))
+	_, err = filepath.EvalSymlinks(dir)
+	fmt.Println("eval:", err == nil)
+	fmt.Println("tmp:", os.TempDir() != "")
+	_, err = os.UserHomeDir()
+	_, err2 = os.Executable()
+	fmt.Println("home, exe:", err == nil, err2 == nil)
+	os.RemoveAll(dir)
+}

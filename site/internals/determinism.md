@@ -100,10 +100,15 @@ seed's path once with a recorder and writes a directory
 | `events.jsonl` | every logged line and fault event, with its step, host and process; the failure last |
 | `timeline.json`, `index.html` | the run's timeline, and a page of it |
 | `stacks.txt` | the run's goroutines when it failed (at most 500) |
+| `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
 
 A passing sweep records nothing; a failing one pays one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint,
-or no bundle is written and the test says why ([bundle-replays]). The
+or no bundle is written and the test says why ([bundle-replays]). A
+**nondeterministic** seed is rerun four more times recording every
+step, each writing a bundle; two runs that played differently are kept
+as `A` and `B` beside the seed's bundle directory, for `dst diff`
+([nondeterministic-bundles]). The
 format is experimental: a reader accepts any `dst-bundle/2.x` and
 refuses another major ([bundle-format]).
 

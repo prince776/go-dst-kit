@@ -51,6 +51,7 @@ import (
 //     would otherwise hang as a deadlock. (Read locks a killed goroutine
 //     holds aren't tracked.)
 type Mutex struct {
+	obj     sched.ObjID // its number in a run recording its steps
 	mu      sync.Mutex
 	waiters atomic.Int32 // simulated goroutines parked on this mutex
 	s       atomic.Pointer[sched.Scheduler]
@@ -82,7 +83,7 @@ func (m *Mutex) Lock() {
 				m.holder.Store(nil)
 				return
 			}
-			s.Yield() // another goroutine may get here first, as in real Go
+			s.YieldOn("dst.Mutex", &m.obj) // another goroutine may get here first, as in real Go
 			for !m.mu.TryLock() {
 				checkShared(s, "dst.Mutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.Mutex", m.holder.Load())
@@ -171,7 +172,7 @@ func (m *Mutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			if !s.OnLoop() { // a callback between steps takes no scheduling point
-				s.Yield()
+				s.YieldOn("dst.Mutex", &m.obj)
 			}
 			if !m.mu.TryLock() {
 				return false
@@ -212,6 +213,7 @@ func (m *Mutex) Unlock() {
 // RWMutex is sync.RWMutex for code that runs in a World. As in Go, once a
 // writer waits, new readers wait too.
 type RWMutex struct {
+	obj            sched.ObjID // its number in a run recording its steps
 	mu             sync.RWMutex
 	waiters        atomic.Int32
 	writersWaiting atomic.Int32
@@ -230,7 +232,7 @@ func (m *RWMutex) Lock() {
 				m.writer.Store(nil)
 				return
 			}
-			s.Yield()
+			s.YieldOn("dst.RWMutex", &m.obj)
 			m.writersWaiting.Add(1)
 			for !m.mu.TryLock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
@@ -276,7 +278,7 @@ func (m *RWMutex) RLock() {
 				m.loopReaders.Add(1)
 				return
 			}
-			s.Yield()
+			s.YieldOn("dst.RWMutex", &m.obj)
 			for m.writersWaiting.Load() > 0 || !m.mu.TryRLock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.RWMutex", m.writer.Load())
@@ -314,7 +316,7 @@ func (m *RWMutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if !s.OnLoop() { // a callback between steps takes no scheduling point
-				s.Yield()
+				s.YieldOn("dst.RWMutex", &m.obj)
 			}
 			if m.writersWaiting.Load() > 0 {
 				return false // a parked writer: sync's would hold the lock's writer half
@@ -337,7 +339,7 @@ func (m *RWMutex) TryRLock() bool {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
-				s.Yield()
+				s.YieldOn("dst.RWMutex", &m.obj)
 			}
 			if m.writersWaiting.Load() > 0 {
 				return false // a parked writer, which sync's would see

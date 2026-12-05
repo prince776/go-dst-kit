@@ -52,6 +52,7 @@ kit's own helpers are `dst` functions.
 | `Harness.Machine(name, start, ...)`, `Harness.Machines()` | `Harness.Host(name, start, ...)`, `Harness.Hosts()` |
 | `Options.Faults` of type `dsttest.Faults` (`Crash`, `Partition`, `Disk`, `Network`, `Pause`, `Points`, `Services`) | a `fault.Mix`: `fault.Enable("host.power-loss", "link.cut", ...)`, with the families `faults.PowerLossEffects()`, `faults.Network()`, `faults.Gray()`. Leaving it unset means no faults |
 | `dsttest.AllFaults` | `dsttest.DefaultFaults()`, a new Mix each call |
+| `dsttest.NeverCrash` (a variable) | `dsttest.NeverCrash()` |
 | `dsttest.Swarm`, `Harness.Swarm()`, `Result.Swarm` | `Settings` (`Harness.Settings()`, `Result.Settings`) for the scheduler, clocks and constant device behaviour; each fault's own draws in `Result.Faults` and `Harness.FaultSettings(name)` |
 | `dsttest.Sweep(opts, setup)` | `dsttest.Sweep(t, opts, setup)`: seeds run in worker processes, which rerun the test |
 | `Options.StrictIdentity` | removed: goroutine identity is checked on every World operation where it is cheap, always |
@@ -65,6 +66,8 @@ release:
 | `dsttest.WithMount(dir, mk)`, `Device(name, mk, MountAt(dir))`, `DeviceOption` | `dsttest.Mount(dir, dsttest.Disk(mk), dsttest.Named(name))` |
 | `Harness.Cut(from, to)` | the timeline: `Harness.Timeline()`, `Harness.Link(from, to)`, `Harness.Quiet(...)` |
 | `dsttest.Shrink`, `Shrunk` | package `dsttest/shrink` (experimental) |
+| `dsttest.Explore(opts, setup)` | `dsttest.Explore(t, opts, setup)`, as `Sweep` |
+| package `github.com/prince776/go-dst-kit/experimental/shrink`; `shrink.Run(opts, setup, path, budget)` | `github.com/prince776/go-dst-kit/dsttest/shrink`, the package name unchanged: `sed -i 's#go-dst-kit/experimental/shrink"#go-dst-kit/dsttest/shrink"#' $(grep -rl go-dst-kit/experimental/shrink --include=*.go .)`; `shrink.Run(t, opts, setup, path, budget)` |
 | `dst.Exit(w, code)` | `w.Exit(code)` |
 | `dst.Get[T](w)` | `dst.OnlyDevice[T](w)` |
 | `faults.X` variables (`faults.HostPowerLoss`, `faults.Gray`, ...) | functions: `faults.HostPowerLoss()`, `faults.Gray()` |
@@ -87,8 +90,13 @@ fake of your own that holds much data should implement or register one
 
 ### Renamed and removed in v0.3.0
 
-From the pre-release API review: old name, then what replaces it. Most
-are mechanical; sed them in a fork.
+From the pre-release API review: old name, then what replaces it. To
+upgrade code written against v0.2.x, follow the site's guide,
+`site/guides/upgrading.md` (/guides/upgrading): the order to work in,
+and `dstupgrade` (`go install github.com/prince776/go-dst-kit/dstlint/cmd/dstupgrade@latest`,
+beside `dstmigrate`), which does every mechanical row here and in
+the two tables above from types, and lists what is left. Each moved
+package's row has a `sed` for its import lines.
 
 | Was | Now |
 |---|---|
@@ -132,9 +140,9 @@ are mechanical; sed them in a fork.
 | `dsttest.Runner`, `dsttest.NewRunner`, `dsttest.Variant` | unexported; what they said about worker processes is the package doc's "Worker processes" |
 | `docs/` (Markdown guides in the repository) | the site, `site/` (`site/guides/`, `site/reference/`, `site/internals/`): what only `docs/` said was ported first. Tools' messages that named `docs/compatibility.md`, `docs/migrating.md` or `docs/fault-model.md` name the site's pages |
 | `third_party/go/LICENSE` | the end of `NOTICE`, which lists the files adapted from Go; their headers point there |
-| package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path |
-| module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path |
-| module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate` |
+| package `github.com/prince776/go-dst-kit/dsthttp` | `github.com/prince776/go-dst-kit/integration/dsthttp`, still in the core module (the package name stays `dsthttp`); dstmigrate imports the new path: `sed -i 's#go-dst-kit/dsthttp"#go-dst-kit/integration/dsthttp"#' $(grep -rl go-dst-kit/dsthttp --include=*.go .)` |
+| module `github.com/prince776/go-dst-kit/dstgrpc` (tags `dstgrpc/v…`) | module `github.com/prince776/go-dst-kit/integration/dstgrpc` (tags `integration/dstgrpc/v…`), the package still named `dstgrpc`. The old path's last version, `dstgrpc/v0.2.1`, is deprecated and retracts every version of it; dstmigrate imports the new path: `sed -i 's#go-dst-kit/dstgrpc"#go-dst-kit/integration/dstgrpc"#' $(grep -rl go-dst-kit/dstgrpc --include=*.go .)`, then `go get github.com/prince776/go-dst-kit/integration/dstgrpc` |
+| module `github.com/prince776/go-dst-kit/contrib` (packages `contrib/errgroup`, `contrib/rate`, `contrib/dstslog`; never tagged) | module `github.com/prince776/go-dst-kit/integration/x` (`integration/x/errgroup`, `integration/x/rate`, `integration/x/dstslog`), still experimental, tags `integration/x/vX.Y.Z`; dstlint's advice for `x/time/rate` names `integration/x/rate`: `sed -i 's#go-dst-kit/contrib/#go-dst-kit/integration/x/#' $(grep -rl go-dst-kit/contrib/ --include=*.go .)`, then `go get github.com/prince776/go-dst-kit/integration/x` |
 | `examples/wal`, `dedupe`, `objstore`, `heartbeat`, `lease`, `gcounter`, `twophase`, `workerpool`, `escapes`; `examples/payments`, `hsm`, `blobfs`, `hubnet`, `sidecar`, `consumer`; `examples/quickstart` | `examples/mistakes/...` (each with planted classic mistakes), `examples/systems/...`, `examples/tutorial/quickstart` (beside the tutorial's chapters); the examples module isn't published, so only paths change |
 | package `github.com/prince776/go-dst-kit/faults` | `github.com/prince776/go-dst-kit/fault/faults`, beside `fault`. The package name stays `faults`, so only the import line changes: `sed -i 's#go-dst-kit/faults"#go-dst-kit/fault/faults"#' $(grep -rl go-dst-kit/faults --include=*.go .)` |
 | package `github.com/prince776/go-dst-kit/dstbugs` | `github.com/prince776/go-dst-kit/dst/dstbugs`, beside the World it ships with in production builds. The package name stays `dstbugs`: `sed -i 's#go-dst-kit/dstbugs"#go-dst-kit/dst/dstbugs"#' $(grep -rl go-dst-kit/dstbugs --include=*.go .)` |
@@ -149,6 +157,17 @@ clients; `dstgrpc` is behavioural for the documented cases. The site's
 page, `site/reference/compatibility.md`, is the one copy.
 
 ### Behaviour that changed under the same name
+
+- **A nondeterministic seed's report** says where its runs first
+  differed in `Sweep` (logged) and `Plants`, as in `Run`, and names the
+  lock or channel a goroutine handed off at and the goroutines it woke,
+  so a map ranged over shows at the range, not where its effect is seen.
+  Its four pinpointing reruns write bundles; two that played differently
+  are kept as `A` and `B` for `dst diff`.
+- **`dst diff` compares steps.** Bundles are `dst-bundle/2.1` and hold
+  every step (`steps.tsv.gz`); `diff` names the first step two runs
+  differ at even when every logged event agrees, and says when a bundle
+  has no step log.
 
 - **A worker's default heap budget** (`-dst.budget`'s `heap`) is a
   quarter of physical memory divided among the workers, from 128 MiB to
@@ -199,6 +218,47 @@ page, `site/reference/compatibility.md`, is the one copy.
   thrown away. dstmigrate rewrites a variable or field only atomics touch
   to dst's typed atomic, and atomic's types to dst's, and reports the
   rest. Turn either off with `-disable`.
+- **The faults line names a test's own power-off.** A failure whose
+  Final or check powered a host off reported `faults: none`, hiding
+  that the crash model had been applied; it now adds "the test itself
+  powered off HOST (its disk kept only what was durable)". A fault's
+  power-off isn't listed there.
+- **A powered-off host's World is for its disk only.** After
+  `m.PowerOff()` (or a kill, until the restart), `m.World().FS()` reads
+  what the crash kept and may write what the next boot reads, and
+  `Now` and `Rand` answer. `Go`, `GoNamed`, `Sleep`, every timer and
+  ticker, and `Net()` on it fail the run as misuse naming the host.
+  Before, a goroutine started there silently never ran, a timer
+  deadlocked the run, and `Listen` succeeded on a host that was off.
+- **`Harness.FailCheck(name, err)`** fails the run as the named check,
+  from any goroutine of the run, a host's boot code included, and
+  registers the name, so `Plants` matches a plant caught there as it
+  matches an `Always` or `Final`. The workaround through a named
+  `Always` is no longer needed.
+- **dstlint leaves real-World test files unchecked**: a `_test.go`
+  file that imports `realworld` and not `dsttest` is the package's
+  ordinary tests on the real World (what `dstmigrate -tests` writes), so
+  its `sync/atomic` calls and other escapes are no longer reported. A
+  file importing `dsttest`, or `dst` alone (a helper simulations call),
+  is checked as before. dstmigrate rejects a `-test-world` that isn't a
+  Go expression up front instead of panicking.
+- **`dsttest.Plants` says which checks failed a plant's seeds** when
+  none was the plant's own: "no seed of 8 failed by its own checks
+  [\"sorted\"] (8 failed: 8 by \"ordered\")". It used to say "all known
+  base bugs" even for a plant declaring no KnownBase; known base bugs
+  are now mentioned only when some of the seeds are listed.
+- **`dst.Getwd(fsys)` and `dst.Abs(fsys, name)`** are `os.Getwd` and
+  `filepath.Abs` on the World's filesystem: os's and filepath's own in
+  production. On a simulated disk (or a rooted or supplied FS) the
+  working directory is the root, `"."`, and `Abs` cleans the name
+  without making it absolute, so a program that makes its paths
+  absolute (tidwall/wal's `Open`) reaches the same files instead of
+  failing every seed with "path escapes from parent". dstmigrate
+  rewrites `os.Getwd` and `filepath.Abs` to them; dstlint reports them,
+  and now also `filepath.EvalSymlinks`, `os.TempDir`, `os.UserHomeDir`,
+  `UserCacheDir`, `UserConfigDir`, `os.Executable` and
+  `ioutil.ReadDir`, which dstlint didn't see. The "path escapes from parent" error names
+  the remedy.
 - **dstmigrate `-world-field` no longer adds a nil dereference.** It
   put `w := dst.Or(opts.World)` at the top of the function, above the
   function's own `if opts == nil` check, so a documented

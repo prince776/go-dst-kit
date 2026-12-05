@@ -1,4 +1,4 @@
-# laws-allow.txt: what tools/check-laws.py excuses.
+# laws-allow.txt: what checklaws (tools/cmd/checklaws) excuses.
 #
 # A directory (ending in /): no test under it needs a Verifies line.
 # "FILE TEST": that test doesn't. "duplicate ID": that law id may be
@@ -17,6 +17,9 @@ examples/
 site/snippets/
 # The install job's copy of the quickstart.
 .github/
+# The repository's own tools (module tools/): their tests check the
+# tools, each rule with an input it must fire on, not the kit's laws.
+tools/
 
 # Fixtures: run by another test, in a process of their own.
 cmd/dst/dst_test.go TestFixtureLedger
