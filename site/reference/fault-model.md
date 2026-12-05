@@ -380,18 +380,24 @@ name.
   exponential tail, drawn per seed (`link.latency-spike`: 20× the mean,
   in a quarter of the seeds).
 - A **partition** (symmetric or one way) stalls traffic: nothing is
-  lost, and healing delivers what was held. Dials into a partition wait
-  until it heals or their context expires.
+  lost. What was held arrives at the sender's next TCP retransmission
+  after the heal, not at the heal: a connection stalled for a time
+  stays stalled for up to about as long again, at most 123s. A dial
+  into a partition connects at its SYN's next retransmission after the
+  heal, or fails with `ETIMEDOUT` after 132.5s.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a reset.
   Keep-alive is on, as Go sets it: a connection whose peer lost power, is
   cut off or is frozen, with nothing unacknowledged, fails with
-  `ETIMEDOUT` 150s after the peer last answered. One with data
+  `ETIMEDOUT` 153.6s after the peer last answered. One with data
   unacknowledged fails with `ETIMEDOUT` 949.7s after the data was sent
   (Linux's retransmission timeout).
-- A **reset** arrives in order and discards data the receiver hadn't
-  read (like TCP RST). Closing a connection with unread input sends one,
-  as Linux does. `link.reset` resets connections mid-stream.
+- A **reset** arrives in order. Its receiver still reads what had
+  arrived, then gets `ECONNRESET`. Closing a connection with unread
+  input sends one, as Linux does. `link.reset` resets connections
+  mid-stream.
+- An error (`ECONNRESET`, `ETIMEDOUT`) is reported **once**: later reads
+  return EOF, later writes fail with `EPIPE`, as on a real socket.
 - Deadlines (`SetDeadline`, `DialContext`) follow the virtual clock.
 
 ### UDP

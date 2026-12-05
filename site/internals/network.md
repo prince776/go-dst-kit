@@ -17,8 +17,13 @@ Connections behave like TCP:
   (64KiB to 4MiB, drawn per run): a `Write` blocks while it is
   full, until the peer reads, the write deadline, or a reset.
 - A **partition**, symmetric or one-way, stalls traffic without losing
-  it; the heal delivers what was held. Dials into it wait for the heal
-  or their deadline.
+  it. Nothing tells a sender that the partition healed: what was held
+  arrives at the sender's next retransmission after the heal (the
+  schedule below, counted from when the data was first sent), so a
+  connection stalled for a time stays stalled for up to about as long
+  again after the heal, at most 123s. What the sender writes in between
+  waits behind it. A dial into a partition retransmits its SYN and
+  connects at the first retransmission after the heal, or times out.
 - A **powered-off host is silent**: its peers' reads wait until their
   deadline, until it boots and answers their next packet with a reset,
   or until keep-alive gives up.
@@ -31,7 +36,9 @@ Connections behave like TCP:
   is open both ways. If so, the probe is answered and the timer stops,
   or, when the host has rebooted since, the connection is reset. If
   not, the next probe is one interval later, and after 9 unanswered the
-  end fails with `ETIMEDOUT`: 150s after it last heard from the peer. A
+  end fails with `ETIMEDOUT`: 153.6s after it last heard from the peer
+  (each 15s timer fires after 15.36s, as the kernel's timer wheel makes
+  it). A
   host with a paused process answers, since its kernel runs; a host
   frozen whole (`host.pause`) doesn't, and its freeze starts its peers'
   timers as a power loss does. Probes on a healthy
@@ -51,16 +58,25 @@ Connections behave like TCP:
   next is armed, and 949.7s after the first send the end fails with
   `ETIMEDOUT`, sending nothing ([retransmission-timeout]). Again a
   healthy connection holds no timer.
-  A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
-  connects or is refused once the host is back, or fails with
-  `ETIMEDOUT` after 127s.
+  A dial whose SYN nothing answers (a powered-off or frozen host, a
+  partition) retransmits it as Linux has since v6.5: after 1s four
+  times, then 2s, 4s, up to 32s, each late by the timer wheel. It
+  connects or is refused at the first retransmission that gets through,
+  or fails with `ETIMEDOUT` after 132.5s.
 - A **killed** process's host stays up and its kernel closes the
   process's sockets: peers read what it wrote, then EOF (a reset where
   it left input unread), and their next write is reset; dials to its
   ports are refused.
-- A **reset** arrives in order and discards unread data, like a TCP RST.
-  Closing with unread input sends one, as on Linux. `link.reset` also
-  resets connections at random.
+- A **reset** arrives in order. The end it reaches keeps what it had
+  received: its reads return that, then `ECONNRESET`. What is destroyed
+  is at the end that sent it (its unread input) and what the receiver
+  had written and not yet delivered. Closing with unread input sends
+  one, as on Linux. `link.reset` also resets connections at random.
+- An **error is reported once**, as the kernel reports it: the first
+  read or write after a reset or a timeout gets `ECONNRESET` or
+  `ETIMEDOUT`; later reads return EOF and later writes fail with
+  `EPIPE`. A reset that arrives after the peer's FIN gives EOF to reads
+  and `EPIPE` to writes.
 - Deadlines follow the virtual clock.
 
 ## What it promises

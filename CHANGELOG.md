@@ -278,6 +278,42 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **The simulated network follows a real kernel in seven more places**,
+  each found by running the same scenarios on simnet and on Linux (the
+  new network oracle, `tools/oracle/net`). What a test may see change:
+  - **Heals are slower.** What a partition held used to arrive at the
+    heal. It now arrives at the sender's next TCP retransmission after
+    it (200ms doubling to 120s, counted from when the data was sent), so
+    a connection that was stalled for a time stays stalled for up to
+    about as long again, at most 123s; a later write doesn't hurry it.
+    A test that expects recovery within a fixed time of `Heal`, or has a
+    short `RecoveryPhase`, may need longer. The same holds after a host
+    frozen whole thaws.
+  - **Dials across a partition time out.** A dial into a partition used
+    to wait for the heal for ever. Its SYN is now retransmitted as
+    Linux does since v6.5 (after 1s four times, then 2s to 32s): it
+    connects at the first retransmission after the heal, or fails with
+    `ETIMEDOUT` after 132.5s. A dial to a powered-off host fails after
+    132.5s, not 127s.
+  - **An error is reported once.** After `ECONNRESET` or `ETIMEDOUT`,
+    later reads return EOF and later writes fail with `EPIPE`; they used
+    to repeat the error. A reset that arrives after the peer's FIN gives
+    EOF and `EPIPE`, never `ECONNRESET`.
+  - **A reset keeps what had arrived.** Data received before a reset is
+    still read, then `ECONNRESET`; it used to be discarded. A response
+    is still lost to a client whose first call after the reset is a
+    write that it gives up on.
+  - **Keep-alive gives up after 153.6s**, not 150s: kernel timers fire
+    late by their timer wheel's granularity.
+  - The retransmission timer gives up without sending once more: a
+    partition healed after the last retransmission (826.8s) doesn't
+    save the connection.
+
+  **Seeds' histories changed** (24 of the 32 seeds of the kit's
+  determinism golden). `devicetest`'s `lifecycle/nothing-crosses-boots`
+  accepts the reset from the write or the read, and
+  `lifecycle/partition-holds` waits 3s after the heal, so a network of
+  your own passes with either behaviour.
 - **Simulated connections give up on data that is never
   acknowledged**, as Linux's retransmission timer does with its default
   `tcp_retries2` of 15: a connection with data written to a peer whose

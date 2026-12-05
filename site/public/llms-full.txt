@@ -883,10 +883,10 @@ how often each fired:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 3.018s (663x), 2790833 steps
+    100 seeds from 1: 33m20s simulated in 856ms (2336x), 2455249 steps
     coverage (seeds that reached it, and times summed over seeds):
           fault: link.cut                                     67 seeds ( 67.0%)      255 times
-          fault: link.reset                                   50 seeds ( 50.0%)      178 times
+          fault: link.reset                                   43 seeds ( 43.0%)      162 times
 --- PASS: TestStore (3.02s)
 ```
 
@@ -897,7 +897,7 @@ fails:
 
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
+seed 2 failed: final check "every write applied once" failed: 599 writes acknowledged, the store applied 601
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
@@ -1050,17 +1050,17 @@ survives.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 462ms (4328x), 1762620 steps
+    100 seeds from 1: 33m20s simulated in 571ms (3501x), 1587208 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      37 seeds ( 37.0%)       57 times
+          a crash lost an unsynced write                      36 seeds ( 36.0%)       48 times
           ...
-          disk tore a write                                    8 seeds (  8.0%)       10 times
-          disk wrote a file back out of order (holes)         25 seeds ( 25.0%)       42 times
+          disk tore a write                                    8 seeds (  8.0%)        9 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       32 times
           ...
-          fault: host.power-loss                              63 seeds ( 63.0%)      229 times
+          fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
-          host powered off                                    63 seeds ( 63.0%)      229 times
+          host powered off                                    63 seeds ( 63.0%)      227 times
 --- PASS: TestStore (1.28s)
 ```
 
@@ -1075,23 +1075,23 @@ but a restart forgets which requests it has seen.
 
 ```text
 $ KV_PLANT=IDsNotLogged go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 393 writes acknowledged, the store applied 394
+seed 7 failed: final check "every write applied once" failed: 121 writes acknowledged, the store applied 122
 ```
 
 The replay shows the crashes:
 
 ```text
-$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=2 -dst.v
-546.754333ms inject: power off kv
-546.754333ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0, directory changes out of order=false
-598.494122ms restart kv (incarnation 1)
+$ KV_PLANT=IDsNotLogged go test -run '^TestPlanted$' -dst.seed=7 -dst.v
+204.715605ms inject: power off kv
+204.715605ms disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0
+418.078713ms restart kv (incarnation 1)
 ...
-3.856127712s disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
-...
-8.558753481s disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=1, directory changes out of order=false
+5.062601191s inject: power off kv
+5.062601191s disk kv/root crashed: 0 unsynced operations lost, torn=false, files with holes=0
 ```
 
-One power loss left a synced record whose reply never went out. Its
+No crash lost a write. One power loss left a synced record whose reply
+never went out. Its
 client retried once `kv` was back, and with no id in the log the store
 applied the retry as a new write. What makes a retry safe must survive
 the crash too.
@@ -1242,7 +1242,7 @@ faults:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.164s (1718x), 2704442 steps
+    100 seeds from 1: 33m20s simulated in 989ms (2022x), 2500793 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -1254,7 +1254,7 @@ away:
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):
-    238 operations; the longest valid order found places 5 of them.
+    111 operations; the longest valid order found places 5 of them.
     No valid order can place this one before it returned:
       client 2  [12.842077ms, 15.757982ms]  get("x") -> <none>
     Operations (by call time; * = placed in that order):
@@ -1430,40 +1430,44 @@ It passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.894s (1056x), 4926816 steps
+    100 seeds from 1: 33m20s simulated in 1.614s (1239x), 4547304 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               30 seeds ( 30.0%)      401 times
-          point index.add: fail-after                         27 seeds ( 27.0%)      294 times
-          point index.add: slow                               28 seeds ( 28.0%)      630 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2271 times
+          point index.add: fail                               29 seeds ( 29.0%)      370 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      276 times
+          point index.add: slow                               28 seeds ( 28.0%)      605 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2114 times
 --- PASS: TestStore (4.60s)
 ```
 
 ## Breaking it
 
 `NewKeyOnRefused` treats a refusal as "nothing happened" and retries
-under a fresh key. Seed 1 fails:
+under a fresh key. Seed 2 fails:
 
 ```text
 $ KV_PLANT=NewKeyOnRefused go test -run TestPlanted -v
-seed 1 failed: final check "every acknowledged write indexed once" failed: "c0-w66" is in the index 2 times
+seed 2 failed: final check "every acknowledged write indexed once" failed: "c0-w6" is in the index 41 times
 ```
 
 `mirror` logs attempts with `dst.Logf` (a no-op in production). The
-replay shows the write arriving twice:
+replay shows the write arriving again and again:
 
 ```text
-$ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=1 -dst.v
-2.495978224s mirror c0-35: attempt 1 as c0-35: index: request refused
-2.515977316s mirror c0-35: attempt 2 as c0-35-1: <nil>
- 8.96891748s mirror c0-35: attempt 1 as c0-35: <nil>
+$ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
+227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
+247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
+...
+10.000058261s mirror c0-3: attempt 245 as c0-3-244: <nil>
+...
+10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
 ```
 
-Refused, the first mirror rotated its key and landed as `c0-35-1`. The
-client's reply was lost, so it retried; the store applied nothing but
-mirrored again as `c0-35`, a key the index had never seen. Two documents
-for one write.
+The index was down. Refused, the mirror rotated its key at every
+attempt, and when the index came back at 10s it landed as `c0-3-244`.
+Meanwhile the client, with no reply, had retried 40 times; each time the
+store applied nothing but started another mirror, and each landed under
+a key the index had never seen. 41 documents for one write.
 
 The key belongs to the write, not the attempt, because one write can be
 mirrored more than once.
@@ -1507,15 +1511,16 @@ Seed 6 fails anyway:
 ```text
 $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
     seed 6 failed: workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
-          workload2: finished ~440ms after the recovery phase ended (was: read from kv:7000)
+          workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
+          workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
         replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
 No check failed: the workload finished late. When the fault-free
-recovery phase ended, `workload2` was still reading from `kv:7000`, and
-it finished 440ms later. A goroutine that never finishes (a deadlock, a
+recovery phase ended, `workload1` and `workload3` were still reading
+from `kv:7000`, and they finished 1.3s later. A goroutine that never finishes (a deadlock, a
 leak, a lost wakeup) is reported the same way, as stuck, so the report
 names what each one waits on.
 
@@ -1529,16 +1534,17 @@ $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
 $ dst explain /var/folders/…/TestPlanted/6
 TestPlanted 6 failed: unfinished
   workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
-  workload2: finished ~440ms after the recovery phase ended (was: read from kv:7000)
+  workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
+  workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
   ...
-  at step 21909, 20.47s simulated
+  at step 21503, 21.33s simulated
   ...
 
 faults active around it:
   none
 ```
 
-The faults stopped at 10s and the run ended at 20s, so the client spent
+The faults stopped at 10s and the run ended at 20s, so each client spent
 the whole recovery phase in one read: it had sent its `PUT` and was
 waiting for the reply. What happened to the other end?
 
@@ -1548,22 +1554,22 @@ waiting for the reply. What happened to the other end?
 
 ```text
 $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restart
-   16725   5.424808085s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
-   16729   6.590834951s  test       inject/ioloss        fault  inject: restart kv
+   16720   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
+   16724   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   21823  20.400705297s                                  net    network: keep-alive probe test:40759 -> kv:7000 answered with a reset (the host rebooted)
-   21850  20.424808085s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   21431   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   21456  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
-`kv` lost power at 5.4s with requests in hand, and like a real power cut
+`kv` lost power at 5.9s with requests in hand, and like a real power cut
 sent no FIN or reset. Peers notice only when they next send and get a
 reset. A client that only reads never sends. Its kernel does, in the
 end: TCP keep-alive, which Go turns on for every connection, probes a
-peer it hasn't heard from for 15 seconds. At 20.4s, 15 seconds after the
+peer it hasn't heard from for 15 seconds. At 21.2s, 15 seconds after the
 clients last heard from `kv`, their probes reached the rebooted host,
 drew resets, and the clients retried. The deadline turned the silence
 into a retry within a second; without it each power loss at the wrong
-moment stalls a client for 15 seconds, and for 150 if the host stays
+moment stalls a client for 15 seconds, and for 154 if the host stays
 down.
 
 A read without a deadline can still hang for ever: with keep-alive
@@ -1619,7 +1625,7 @@ The default is 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 252ms (793x), 550802 steps
+    10 seeds from 1: 3m20s simulated in 285ms (703x), 450584 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -1677,8 +1683,8 @@ func (s *Store) Mirroring() int64 { return s.mirroring.Load() }
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 18.123s (331x), 22654082 steps
-          a fork struck                                       72 seeds ( 24.0%)       88 times
+    300 seeds from 1: 1h40m0s simulated in 14.415s (416x), 20278840 steps
+          a fork struck                                       63 seeds ( 21.0%)       72 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -4924,8 +4930,13 @@ Connections behave like TCP:
   (64KiB to 4MiB, drawn per run): a `Write` blocks while it is
   full, until the peer reads, the write deadline, or a reset.
 - A **partition**, symmetric or one-way, stalls traffic without losing
-  it; the heal delivers what was held. Dials into it wait for the heal
-  or their deadline.
+  it. Nothing tells a sender that the partition healed: what was held
+  arrives at the sender's next retransmission after the heal (the
+  schedule below, counted from when the data was first sent), so a
+  connection stalled for a time stays stalled for up to about as long
+  again after the heal, at most 123s. What the sender writes in between
+  waits behind it. A dial into a partition retransmits its SYN and
+  connects at the first retransmission after the heal, or times out.
 - A **powered-off host is silent**: its peers' reads wait until their
   deadline, until it boots and answers their next packet with a reset,
   or until keep-alive gives up.
@@ -4938,7 +4949,9 @@ Connections behave like TCP:
   is open both ways. If so, the probe is answered and the timer stops,
   or, when the host has rebooted since, the connection is reset. If
   not, the next probe is one interval later, and after 9 unanswered the
-  end fails with `ETIMEDOUT`: 150s after it last heard from the peer. A
+  end fails with `ETIMEDOUT`: 153.6s after it last heard from the peer
+  (each 15s timer fires after 15.36s, as the kernel's timer wheel makes
+  it). A
   host with a paused process answers, since its kernel runs; a host
   frozen whole (`host.pause`) doesn't, and its freeze starts its peers'
   timers as a power loss does. Probes on a healthy
@@ -4958,16 +4971,25 @@ Connections behave like TCP:
   next is armed, and 949.7s after the first send the end fails with
   `ETIMEDOUT`, sending nothing ([retransmission-timeout]). Again a
   healthy connection holds no timer.
-  A dial to it retransmits its SYN (after 1s, 2s, 4s, ...) and
-  connects or is refused once the host is back, or fails with
-  `ETIMEDOUT` after 127s.
+  A dial whose SYN nothing answers (a powered-off or frozen host, a
+  partition) retransmits it as Linux has since v6.5: after 1s four
+  times, then 2s, 4s, up to 32s, each late by the timer wheel. It
+  connects or is refused at the first retransmission that gets through,
+  or fails with `ETIMEDOUT` after 132.5s.
 - A **killed** process's host stays up and its kernel closes the
   process's sockets: peers read what it wrote, then EOF (a reset where
   it left input unread), and their next write is reset; dials to its
   ports are refused.
-- A **reset** arrives in order and discards unread data, like a TCP RST.
-  Closing with unread input sends one, as on Linux. `link.reset` also
-  resets connections at random.
+- A **reset** arrives in order. The end it reaches keeps what it had
+  received: its reads return that, then `ECONNRESET`. What is destroyed
+  is at the end that sent it (its unread input) and what the receiver
+  had written and not yet delivered. Closing with unread input sends
+  one, as on Linux. `link.reset` also resets connections at random.
+- An **error is reported once**, as the kernel reports it: the first
+  read or write after a reset or a timeout gets `ECONNRESET` or
+  `ETIMEDOUT`; later reads return EOF and later writes fail with
+  `EPIPE`. A reset that arrives after the peer's FIN gives EOF to reads
+  and `EPIPE` to writes.
 - Deadlines follow the virtual clock.
 
 ## What it promises
@@ -5249,18 +5271,24 @@ determinism golden didn't move:
   the `Msg` forms and `MultipathTCP` aren't supported
   ([Limits](limits.md)). 6 methods the simulation has are compared with
   nothing but its own tests (`SetDeadline`, `SetWriteDeadline`,
-  `LocalAddr`, `RemoteAddr`), and keep-alive is held to the kernel's
-  source, not to a running kernel. `TestNetSurfaceAccountedFor` lists
+  `LocalAddr`, `RemoteAddr`). `TestNetSurfaceAccountedFor` lists
   each.
 
 Work under way closes these gaps. The
 [fault specification](reference/fault-spec.md#what-the-simulation-lacks)
 lists them in full.
 
-**Layer 4, a proposal.** Nothing yet compares a crash of the simulated
-disk with a crash of a real file system, or the simulated network's
-faults with a real network's. Real-crash and real-network oracles are
-proposed, not built.
+**Layer 4: the oracles.** Two jobs run by hand (the `oracle` workflow)
+compare the simulation with real systems, and their results are cited
+row by row in the [fault specification](reference/fault-spec.md). The
+crash oracle (`tools/oracle/crash`) replays a real file system's block
+writes to every crash point. The network oracle (`tools/oracle/net`)
+runs one program, written against `*dst.World`, on the simulated
+network and between two network namespaces on a real kernel, with
+partitions, silence, kills and reboots made by the firewall and
+signals, and compares what the client saw and when. Each difference it
+found was either fixed in the simulation or is listed in
+[Limits](limits.md).
 
 ## What the checks don't promise
 
@@ -6658,18 +6686,24 @@ name.
   exponential tail, drawn per seed (`link.latency-spike`: 20× the mean,
   in a quarter of the seeds).
 - A **partition** (symmetric or one way) stalls traffic: nothing is
-  lost, and healing delivers what was held. Dials into a partition wait
-  until it heals or their context expires.
+  lost. What was held arrives at the sender's next TCP retransmission
+  after the heal, not at the heal: a connection stalled for a time
+  stays stalled for up to about as long again, at most 123s. A dial
+  into a partition connects at its SYN's next retransmission after the
+  heal, or fails with `ETIMEDOUT` after 132.5s.
 - A crashed host is **silent**: dials and writes to it hang until their
   deadline. A restarted host answers old connections with a reset.
   Keep-alive is on, as Go sets it: a connection whose peer lost power, is
   cut off or is frozen, with nothing unacknowledged, fails with
-  `ETIMEDOUT` 150s after the peer last answered. One with data
+  `ETIMEDOUT` 153.6s after the peer last answered. One with data
   unacknowledged fails with `ETIMEDOUT` 949.7s after the data was sent
   (Linux's retransmission timeout).
-- A **reset** arrives in order and discards data the receiver hadn't
-  read (like TCP RST). Closing a connection with unread input sends one,
-  as Linux does. `link.reset` resets connections mid-stream.
+- A **reset** arrives in order. Its receiver still reads what had
+  arrived, then gets `ECONNRESET`. Closing a connection with unread
+  input sends one, as Linux does. `link.reset` resets connections
+  mid-stream.
+- An error (`ECONNRESET`, `ETIMEDOUT`) is reported **once**: later reads
+  return EOF, later writes fail with `EPIPE`, as on a real socket.
 - Deadlines (`SetDeadline`, `DialContext`) follow the virtual clock.
 
 ### UDP
@@ -6846,15 +6880,15 @@ The method's limit: `dm-log-writes` replays prefixes of the block writes in the 
 | Fault | Real event | May | Must never | Checked by | Evidence |
 |---|---|---|---|---|---|
 | None | A healthy TCP connection and UDP socket | Deliver | Lose, repeat, reorder or invent a byte of a stream; split one `Write` around another; hand over a datagram twice or in part | `TestNetLinearizable` (S), `TestNetIsTheModel` (S, C), the contract suite | Tested here, on loopback |
-| `link.cut`, `link.cut-one-way` | A partition | Hold everything that crosses it until the heal | Deliver across it; lose a stream's bytes at the heal | `TestPartitionStalls`, contract `lifecycle/partition-holds` (S) | None |
+| `link.cut`, `link.cut-one-way` | A partition | Hold everything that crosses it; after the heal deliver it at the sender's next retransmission (a dial: at its SYN's), in order | Deliver across it; lose a stream's bytes at the heal; deliver at the heal what no retransmission carried | `TestPartitionStalls`, `TestHealWaitsRetransmission`, `TestSYNRetransmits`, contract `lifecycle/partition-holds` (S) | Verified by oracle run: data written into a partition healed at 30s arrived at 52.5s (the simulation: 52.7s), a second write at 31s arrived with it and not before; a dial into a partition healed at 20s connected at 36.1s (34.8s). Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
 | `link.lossy`, `link.slow`, `link.latency-spike` | Packet loss and delay under TCP | Delay a stream by retransmission timeouts | Lose, repeat or reorder a byte | `TestNetFaultsWithinBounds` (S) | Verified: [RFC 6298](https://www.rfc-editor.org/rfc/rfc6298) (the timeout doubles on each retransmission; its recommended 1s minimum is 200ms in Linux, as here) |
 | `link.udp-loss`, `link.udp-block` | Datagram loss | Drop a datagram | Duplicate or damage one | `TestNetFaultsWithinBounds` (S) | None |
 | `link.udp-dup` | A datagram delivered twice | Deliver a datagram twice | Be the result of any other fault | `TestNetFaultsWithinBounds` (duplication appears with it and never without) | None |
-| `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, discarding unread data | Deliver data after the reset | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets` | None |
-| Host power loss | A machine that vanishes | Go silent: no FIN, no reset | Tell the peer anything | contract `lifecycle/power-loss-is-silent` | None |
-| Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power, is cut off or is frozen whole (`host.pause`) with `ETIMEDOUT`, 150s after the peer last answered (15s idle, 9 probes 15s apart); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a host with a paused process does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged). Not run against a real kernel |
-| Retransmission timeout | The kernel retransmitting data nobody acknowledges | End a connection with data its peer never acknowledges (its host lost power or is frozen whole, or a link is cut either way) with `ETIMEDOUT`, 949.7s after the data was first sent, keep-alive on or off; reset one whose peer rebooted, at the next retransmission (200ms, then 200ms doubling to 120s, after the send) | End a connection whose peer acknowledges in time (a host with a paused process does); end one sooner than the kernel's timer would | `TestRetransmissionTimeout` (S) | Verified: Linux v6.12 `include/net/tcp.h` (`TCP_RTO_MIN` 200ms, `TCP_RTO_MAX` 120s, `TCP_RETR2` 15), `Documentation/networking/ip-sysctl.rst` (15 gives "a hypothetical timeout of 924.6 seconds"), `tcp_timer.c` (`tcp_model_timeout`, `tcp_write_err`), `kernel/time/timer.c` (`calc_index`: the wheel rounds a timer up to its level's granularity, so each late 120s timeout fires after 122.88s). Measured 2026-12-04 on 7.0.0-1018-aws (HZ=1000, `tools/oracle/net/rto.sh`): with the peer's firewall dropping everything, retransmissions at 0.2s, 0.4s, 0.8s, 1.6s, 3.3s, 6.6s, 13.2s, 26.5s, 52.6s, 104.8s, 211.3s, then 122.9s apart to 825.7s, and `ETIMEDOUT` at 948.6s (the model: 949.7s, each step within 1.1s); then the next read EOF and the next write `EPIPE`. With the peer's interface down (same segment: ARP fails) the read ends with `EHOSTUNREACH` at 956.7s, which the simulation doesn't model. A peer with its process stopped never times out |
-| Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose` | None |
+| `link.reset`, `link.heal-reset` | A reset from a middlebox or a peer that lost state | Fail both ends with `ECONNRESET`, once, after what each had already received is read; then EOF to reads and `EPIPE` to writes | Deliver data after the reset; destroy what had arrived before it; report the error twice | the `[heal-may-reset]` tests, `TestCloseWithUnreadInputResets`, `TestErrorReportedOnce` | Verified by oracle run (a peer's `SetLinger(0)` close and its close with unread input, after it wrote "data"): the reads were "data", `ECONNRESET`, EOF and a write then `EPIPE`; with a write first, `ECONNRESET` then `EPIPE` and the reads "data", EOF. The same on macOS loopback. Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
+| Host power loss | A machine that vanishes | Go silent: no FIN, no reset. A dial to it retransmits its SYN (after 1s four times, then 2s to 32s) and fails with `ETIMEDOUT` after 132.5s | Tell the peer anything | contract `lifecycle/power-loss-is-silent`, `TestSYNRetransmits` | Verified by oracle run (a peer whose firewall drops everything): SYNs at 1.0s, 2.0s, 3.1s, 4.1s, 6.1s, 10.2s, 18.7s, 35.1s and 67.3s, `ETIMEDOUT` at 132.9s to 135.3s; Linux v6.12 `tcp_timer.c` and `ip-sysctl.rst` (`tcp_syn_linear_timeouts` 4, `tcp_syn_retries` 6). Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
+| Keep-alive (on every connection, as Go sets it) | The kernel probing an idle connection's peer | End a connection whose peer's host lost power, is cut off or is frozen whole (`host.pause`) with `ETIMEDOUT`, 153.6s after the peer last answered (15s idle, 9 probes 15s apart, each timer late by the kernel's timer wheel); reset one whose peer rebooted, at the next probe | End a connection whose peer answers (a host with a paused process does), or one with data unacknowledged; end one sooner than the kernel's timer would | `TestKeepAlive` (S) | Verified: Go 1.25 `net/dial.go` (the defaults: 15s, 15s, 9; on for dialed and accepted connections), Linux v6.12 `tcp_keepalive_timer` (`ETIMEDOUT` when the probes sent reach the count; no probe while data is unacknowledged), `kernel/time/timer.c` (a 15s timer fires after 15.36s). Verified by oracle run: a peer gone silent ended the read with `ETIMEDOUT` at 153.4s to 153.7s (the simulation: 153.6s), with `SetKeepAliveConfig(5s, 2s, 3)` at 11.4s (11.3s); a peer back without the connection after 20s reset it at 30.5s (30.7s); a peer with its process stopped never ended it. Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
+| Retransmission timeout | The kernel retransmitting data nobody acknowledges | End a connection with data its peer never acknowledges (its host lost power or is frozen whole, or a link is cut either way) with `ETIMEDOUT`, 949.7s after the data was first sent, keep-alive on or off; reset one whose peer rebooted, at the next retransmission (200ms, then 200ms doubling to 120s, after the send) | End a connection whose peer acknowledges in time (a host with a paused process does); end one sooner than the kernel's timer would | `TestRetransmissionTimeout` (S) | Verified: Linux v6.12 `include/net/tcp.h` (`TCP_RTO_MIN` 200ms, `TCP_RTO_MAX` 120s, `TCP_RETR2` 15), `Documentation/networking/ip-sysctl.rst` (15 gives "a hypothetical timeout of 924.6 seconds"), `tcp_timer.c` (`tcp_model_timeout`, `tcp_write_err`), `kernel/time/timer.c` (`calc_index`: the wheel rounds a timer up to its level's granularity, so each late 120s timeout fires after 122.88s). Measured 2026-12-04 on 7.0.0-1018-aws (HZ=1000, `tools/oracle/net/rto.sh`): with the peer's firewall dropping everything, retransmissions at 0.2s, 0.4s, 0.8s, 1.6s, 3.3s, 6.6s, 13.2s, 26.5s, 52.6s, 104.8s, 211.3s, then 122.9s apart to 825.7s, and `ETIMEDOUT` at 948.6s (the model: 949.7s, each step within 1.1s); then the next read EOF and the next write `EPIPE`. With the peer's interface down (same segment: ARP fails) the read ends with `EHOSTUNREACH` at 956.7s, which the simulation doesn't model. A peer with its process stopped never times out. Verified by oracle run: `ETIMEDOUT` at 948.0s; a peer back without the connection after 20s reset it at 26.4s (the simulation: 26.6s). Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
+| Process kill | The kernel closing a dead process's sockets | Send FIN, or a reset if input was unread; answer what arrives later with a reset, which the peer that already read EOF sees as EOF on reads and `EPIPE` on writes | Leave the peer waiting | contract `lifecycle/kill-sends-fin`, `TestHalfClose`, `TestKillClosesSockets`, `TestErrorReportedOnce` | Verified by oracle run (the peer process killed): read EOF, a write succeeded, then read EOF and writes `EPIPE`. Oracle run 2026-12-05, Linux 7.0.0-1018-aws (`tools/oracle/net`) |
 
 ## What the simulation lacks
 
@@ -7785,6 +7819,42 @@ page, `site/reference/compatibility.md`, is the one copy.
   made with `os.Create`'s 0666 is 0644, a directory made with 0777 is
   0755, as on a default Linux or macOS. They used to keep the bits asked
   for.
+- **The simulated network follows a real kernel in seven more places**,
+  each found by running the same scenarios on simnet and on Linux (the
+  new network oracle, `tools/oracle/net`). What a test may see change:
+  - **Heals are slower.** What a partition held used to arrive at the
+    heal. It now arrives at the sender's next TCP retransmission after
+    it (200ms doubling to 120s, counted from when the data was sent), so
+    a connection that was stalled for a time stays stalled for up to
+    about as long again, at most 123s; a later write doesn't hurry it.
+    A test that expects recovery within a fixed time of `Heal`, or has a
+    short `RecoveryPhase`, may need longer. The same holds after a host
+    frozen whole thaws.
+  - **Dials across a partition time out.** A dial into a partition used
+    to wait for the heal for ever. Its SYN is now retransmitted as
+    Linux does since v6.5 (after 1s four times, then 2s to 32s): it
+    connects at the first retransmission after the heal, or fails with
+    `ETIMEDOUT` after 132.5s. A dial to a powered-off host fails after
+    132.5s, not 127s.
+  - **An error is reported once.** After `ECONNRESET` or `ETIMEDOUT`,
+    later reads return EOF and later writes fail with `EPIPE`; they used
+    to repeat the error. A reset that arrives after the peer's FIN gives
+    EOF and `EPIPE`, never `ECONNRESET`.
+  - **A reset keeps what had arrived.** Data received before a reset is
+    still read, then `ECONNRESET`; it used to be discarded. A response
+    is still lost to a client whose first call after the reset is a
+    write that it gives up on.
+  - **Keep-alive gives up after 153.6s**, not 150s: kernel timers fire
+    late by their timer wheel's granularity.
+  - The retransmission timer gives up without sending once more: a
+    partition healed after the last retransmission (826.8s) doesn't
+    save the connection.
+
+  **Seeds' histories changed** (24 of the 32 seeds of the kit's
+  determinism golden). `devicetest`'s `lifecycle/nothing-crosses-boots`
+  accepts the reset from the write or the read, and
+  `lifecycle/partition-holds` waits 3s after the heal, so a network of
+  your own passes with either behaviour.
 - **Simulated connections give up on data that is never
   acknowledged**, as Linux's retransmission timer does with its default
   `tcp_retries2` of 15: a connection with data written to a peer whose
@@ -8231,7 +8301,7 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   on by default with Go's settings (15s idle, a probe every 15s, 9
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
-  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 150s
+  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 153.6s
   without an answer; a probe that reaches a rebooted host draws a reset.
 - **The retransmission timeout is Linux's default, at one schedule.** A
   connection with data that is never acknowledged fails with
@@ -8246,6 +8316,29 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   then fails and the read ends with `EHOSTUNREACH` instead, at about the
   same time (956.7s measured). The simulation's silence is a routed or
   cloud network's, where nothing answers for a vanished host.
+- **Where the simulated TCP still differs from a kernel's.** The network
+  oracle (`tools/oracle/net`) runs the same scenarios on the simulation
+  and on Linux; these differences are known and left:
+  - A peer that receives a sender's retransmissions hears from it each
+    time, so on Linux its own keep-alive doesn't run until the sender
+    gives up. Here an end cut off from its peer's answers times out by
+    keep-alive on its own schedule, whatever the peer retransmits. (Not
+    measured.)
+  - A reset sent into a partition is lost on a real network: the other
+    end learns of it at its next packet. Here the reset is held and
+    arrives when the partition heals. (Not measured.)
+  - A host frozen whole can't be made on a real kernel by the oracle.
+    That what was sent to it arrives at the sender's next
+    retransmission after it thaws is by analogy with a partition.
+  - Timers are a 1000Hz kernel's with a round trip far below 200ms. A
+    kernel's timer fires up to one step of its timer wheel later than
+    the simulation's (about 4s on a 64s timer), so a real dial to a
+    silent host fails after 132.9s to 135.3s where the simulation says
+    132.5s.
+  - Only Linux's defaults: `tcp_retries2`, `tcp_syn_retries`,
+    `tcp_syn_linear_timeouts` (kernels before v6.5 retransmit a SYN
+    after 1s, 2s, 4s and give up after 127s) and `TCP_USER_TIMEOUT`
+    can't be set.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP: a `*net.UDPAddr`
@@ -14312,8 +14405,11 @@ Its model of TCP:
     read (Options.Window, drawn per run): a Write blocks while it is full,
     as a send buffer does against a peer that doesn't read or a partition,
     until the peer reads, the write deadline, or a reset.
-  - A partition stalls a connection (like TCP retransmitting): nothing crosses
-    it, and after Heal everything held arrives, in order.
+  - A partition stalls a connection: nothing crosses it. Nothing tells a sender
+    that the partition healed, so what it held arrives at the sender's next
+    retransmission after the Heal, in order (up to 123s later, by how long the
+    data had waited), and what the sender writes meanwhile waits behind it.
+    The same holds for what a frozen host didn't take in.
   - A crashed host is silent (power loss sends nothing): its peers' reads wait,
     until their deadlines, until the host restarts and answers their next packet
     with a reset, or until keep-alive gives up.
@@ -14323,11 +14419,12 @@ Its model of TCP:
     unanswered. A powered-off host and a cut link (either way) don't answer,
     nor a host frozen whole (a stopped virtual machine); a host with a paused
     process does (its kernel runs); a host that rebooted answers with a reset.
-    So a Read from a peer that vanished fails 150s after it last answered,
-    without a deadline. While data is unacknowledged the kernel sends no probes:
-    its retransmission timer runs instead. SetKeepAlive, SetKeepAlivePeriod
-    and SetKeepAliveConfig change it. Probes a peer answers change nothing and
-    aren't simulated.
+    So a Read from a peer that vanished fails 153.6s after it last answered,
+    without a deadline (the kernel's timers fire late by its timer wheel's
+    granularity: one of 15s after 15.36s). While data is unacknowledged the
+    kernel sends no probes: its retransmission timer runs instead. SetKeepAlive,
+    SetKeepAlivePeriod and SetKeepAliveConfig change it. Probes a peer answers
+    change nothing and aren't simulated.
   - Data that is never acknowledged (its peer's host lost power or is frozen
     whole, or a link is cut either way, ACKs included) is retransmitted on
     Linux's schedule (tcp_retries2 = 15: after 200ms, then 200ms doubling
@@ -14342,15 +14439,21 @@ Its model of TCP:
     once), or a reset where it left input unread; data sent to it afterwards
     draws a reset; dials to its ports are refused until it listens again.
   - Data sent to a closed connection is answered with a reset, which arrives
-    after anything sent before it and discards what the receiver hasn't read
-    yet; closing a connection (or a kill closing it) with input still unread
-    sends that reset at once, instead of a FIN, as Linux does (so closing with
-    unread input can destroy a response in flight, as RFC 7230 §6.6 warns).
-  - Dialing an address with no listener is refused; dialing across a partition
-    waits for Heal or the deadline; dialing a powered-off host retransmits the
-    SYN (after 1s, 2s, 4s, ...), so the dial connects or is refused once the
-    host is back, or fails with ETIMEDOUT after 127s. One Dial makes at most one
-    connection.
+    after anything sent before it; closing a connection (or a kill closing it)
+    with input still unread sends that reset at once, instead of a FIN, as Linux
+    does. The end a reset reaches keeps what it had received: its Reads return
+    that first, then the reset. What the reset destroys is at the end that sent
+    it (its unread input) and what the receiver had sent and not yet delivered.
+  - A connection that is over (reset, or timed out) reports its error once,
+    to the first Read or Write after it, as the kernel does; later Reads return
+    EOF and later Writes fail with EPIPE. A reset that arrives after the peer's
+    FIN reports nothing to a Read (EOF, as before it) and EPIPE to a Write.
+  - Dialing an address with no listener is refused. A SYN nothing answers
+    (across a partition, to a powered-off or frozen host) is retransmitted on
+    Linux's schedule (after 1s four times, then 2s, 4s, ... 32s, each late
+    by the timer wheel), so the dial connects or is refused at the first
+    retransmission after the partition heals or the host is back, or fails with
+    ETIMEDOUT after 132.5s. One Dial makes at most one connection.
   - link.reset resets connections at random, as middleboxes and kernels do.
   - Links are each direction between two hosts, with their own behaviour decided
     once per run (link.slow, link.lossy, link.udp-block): a slow link adds
@@ -14383,6 +14486,12 @@ Verified:
     are; with 0, none is.
   - [partition-stalls] Nothing crosses a partition; after Heal, everything held
     arrives in order.
+  - [heal-waits-retransmission] What a partition (or a frozen host) held arrives
+    at the sender's next retransmission of it after the Heal (retransmitAt,
+    counted from when it was first sent), not at the Heal, and what the
+    sender writes in between arrives with it, not sooner. Healed after the
+    last retransmission, it never arrives: the timer's next firing ends the
+    connection.
   - [crash-is-silent] A crashed host's peers see no EOF; after it restarts,
     their next write leads to a reset.
   - [power-loss-drops-held] What a partition holds of a host's writes dies with
@@ -14393,9 +14502,9 @@ Verified:
     their next write is reset; dials to it are refused. Peers of a powered-off
     host meanwhile see silence. A dial its process didn't live to see connect
     never connects.
-  - [dial-arrives-once] One Dial makes at most one connection: a Heal or Unblock
-    sends again only a SYN (or reply) the partition dropped, and a SYN of a dial
-    the listener already answered gets the same connection again.
+  - [dial-arrives-once] One Dial makes at most one connection: a SYN of a dial
+    the listener already answered (its reply was lost) gets the same connection
+    again.
   - [dial-dies-with-boot] A dial whose host lost power before it connected never
     connects, after a Heal or the host's reboot.
   - [write-window] A direction of a connection holds at most Options.Window
@@ -14433,12 +14542,13 @@ Verified:
   - [keep-alive] A connection with nothing unacknowledged whose peer stops
     answering (its host lost power, or the link is cut either way) fails with
     ETIMEDOUT, a timeout to net.Error, at the time the kernel's timer gives up:
-    idle + count × interval after it last heard from the peer (150s by Go's
-    defaults), unless a probe is answered first (a heal in time; a paused host
-    always answers). A probe that reaches a host that rebooted ends it with
-    ECONNRESET then. SetKeepAlive(false), or SetKeepAliveConfig without Enable,
-    turns it off; SetKeepAlivePeriod sets the idle time (whole seconds, rounded
-    up), SetKeepAliveConfig all three (zero the default, negative unchanged).
+    idle + count × interval after it last heard from the peer, each timer
+    late by the kernel's timer wheel (153.6s by Go's defaults), unless a
+    probe is answered first (a heal in time; a paused host always answers).
+    A probe that reaches a host that rebooted ends it with ECONNRESET then.
+    SetKeepAlive(false), or SetKeepAliveConfig without Enable, turns it off;
+    SetKeepAlivePeriod sets the idle time (whole seconds, rounded up),
+    SetKeepAliveConfig all three (zero the default, negative unchanged).
     A connection with data unacknowledged doesn't time out by keep-alive
     ([retransmission-timeout] ends it).
   - [retransmission-timeout] A connection with data its peer never acknowledges
@@ -14450,13 +14560,14 @@ Verified:
     paused process always does). A retransmission that reaches the peer's host
     after it rebooted ends it with ECONNRESET then. Data that reaches an end
     already over (its own keep-alive ended it) draws a reset.
-  - [freeze-answers-nothing] A host frozen whole (host.pause) answers nothing: a
-    dial to it doesn't connect (its SYN is retransmitted, and connects once the
-    host runs again), what is written to it is held unacknowledged and arrives
-    in order when it resumes, nothing is reset, and its peers' keep-alive probes
-    go unanswered, so a freeze longer than idle + count × interval after the
-    peer last heard from it ends their connections with ETIMEDOUT, and a shorter
-    one doesn't. A host with only a process paused answers as ever.
+  - [freeze-answers-nothing] A host frozen whole (host.pause) answers nothing:
+    a dial to it doesn't connect (its SYN is retransmitted, and connects once
+    the host runs again), what is written to it is held unacknowledged and
+    arrives in order once it resumes (at the sender's next retransmission:
+    [heal-waits-retransmission]), nothing is reset, and its peers' keep-alive
+    probes go unanswered, so a freeze longer than idle + count × interval after
+    the peer last heard from it ends their connections with ETIMEDOUT, and a
+    shorter one doesn't. A host with only a process paused answers as ever.
   - [half-close] CloseWrite ends this end's writing only: the peer reads
     everything written before it and then EOF (behind a partition, once it
     heals), and can go on writing, which this end reads; this end's later Writes
@@ -14471,15 +14582,20 @@ Verified:
     with nothing in flight) is forgotten by the next Heal, Unblock, power loss
     or kill (and as connections double), and a dial when it is done: the network
     holds what lives, however many came before.
-  - [syn-retransmits] A dial to a powered-off host retransmits its SYN (after
-    1s, 2s, 4s, ...): it connects, or is refused, once the host is back;
-    to a host that stays off it fails with ETIMEDOUT after 127s.
-  - [reset-discards-unread] Data sent to a closed connection resets it, and the
-    reset discards what the other end hasn't read.
+  - [syn-retransmits] A dial whose SYN nothing answers (a powered-off or frozen
+    host, a partition either way) retransmits it on Linux's schedule (synAt):
+    it connects, or is refused, at the first retransmission that gets through,
+    and fails with ETIMEDOUT 132.544s after it began if none does.
+  - [reset-keeps-received] A reset doesn't destroy what its receiver had
+    received: Reads return that, then ECONNRESET.
+  - [error-once] A connection that is over reports its error (ECONNRESET,
+    ETIMEDOUT) to one operation; after it Reads return EOF and Writes fail with
+    EPIPE. A reset that arrives after the peer's FIN is reported to no Read
+    (EOF) and as EPIPE to Writes.
   - [close-unread-resets] Closing a connection with input unread (by Close,
-    or by the kill of its process) resets it instead of sending a FIN: the
-    peer reads what was written before, unless the reset overtakes it unread,
-    then ECONNRESET, never EOF; a close with nothing unread sends a FIN.
+    or by the kill of its process) resets it instead of sending a FIN: the peer
+    reads what was written before, then ECONNRESET, never EOF; a close with
+    nothing unread sends a FIN.
   - [ip-hosts] A host named by an IP literal in canonical form has *net.TCPAddr
     addresses (listener, both ends of a connection) and *net.UDPAddr ones (a
     socket's local address, a datagram's source, a connected socket's peer),
