@@ -483,40 +483,50 @@ func (p *pipe) deliver() {
 			p.owe(seg.sent)
 			p.unacked = true
 		}
-		if seg.rst {
-			to.abort()
-			continue
-		}
-		if to.err != nil {
-			// This end is over (reset, or timed out): its kernel has no
-			// socket for the segment and answers with a reset.
-			p.segs = nil
-			to.out.push(segment{rst: true})
-			continue
-		}
-		if to.h.m.Boots() != to.inc || (to.closed && !seg.fin) {
-			// The host restarted, or this end was closed: it answers
-			// with a reset, behind whatever it already sent.
-			p.segs = nil
-			to.out.push(segment{rst: true})
-			to.err = syscall.ECONNRESET
-			continue
-		}
-		switch {
-		case seg.fin:
-			to.eof = true
-		case to.rshut:
-			// Read's side is shut: the bytes are taken and dropped, so
-			// they hold no window ([half-close]).
-			if p.unread = max(p.unread-len(seg.data), 0); p.waiting > 0 {
-				p.from.w.Broadcast()
-			}
-		default:
-			to.buf = append(to.buf, seg.data...)
-		}
-		to.w.Broadcast()
+		to.take(seg)
 	}
 	p.pump()
+}
+
+// take is what the arrival of one segment does to this end, once the pipe
+// has let it through: a reset aborts it; an end already over, or of a boot
+// or close that forgot the connection, answers with a reset; a FIN is EOF;
+// bytes land in its buffer, or, with its read side shut, are dropped and
+// hold no window ([half-close]).
+func (e *endpoint) take(seg segment) {
+	if seg.rst {
+		e.abort()
+		return
+	}
+	if e.err != nil {
+		// This end is over (reset, or timed out): its kernel has no
+		// socket for the segment and answers with a reset.
+		e.peer.out.segs = nil
+		e.out.push(segment{rst: true})
+		return
+	}
+	if e.h.m.Boots() != e.inc || (e.closed && !seg.fin) {
+		// The host restarted, or this end was closed: it answers
+		// with a reset, behind whatever it already sent.
+		e.peer.out.segs = nil
+		e.out.push(segment{rst: true})
+		e.err = syscall.ECONNRESET
+		return
+	}
+	switch {
+	case seg.fin:
+		e.eof = true
+	case e.rshut:
+		// Read's side is shut: the bytes are taken and dropped, so
+		// they hold no window ([half-close]).
+		o := e.peer.out
+		if o.unread = max(o.unread-len(seg.data), 0); o.waiting > 0 {
+			e.peer.w.Broadcast()
+		}
+	default:
+		e.buf = append(e.buf, seg.data...)
+	}
+	e.w.Broadcast()
 }
 
 // owe records that a segment first transmitted at sent stays
