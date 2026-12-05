@@ -210,18 +210,24 @@ determinism golden didn't move:
   the `Msg` forms and `MultipathTCP` aren't supported
   ([Limits](/limits)). 6 methods the simulation has are compared with
   nothing but its own tests (`SetDeadline`, `SetWriteDeadline`,
-  `LocalAddr`, `RemoteAddr`), and keep-alive is held to the kernel's
-  source, not to a running kernel. `TestNetSurfaceAccountedFor` lists
+  `LocalAddr`, `RemoteAddr`). `TestNetSurfaceAccountedFor` lists
   each.
 
 Work under way closes these gaps. The
 [fault specification](/reference/fault-spec#what-the-simulation-lacks)
 lists them in full.
 
-**Layer 4, a proposal.** Nothing yet compares a crash of the simulated
-disk with a crash of a real file system, or the simulated network's
-faults with a real network's. Real-crash and real-network oracles are
-proposed, not built.
+**Layer 4: the oracles.** Two jobs run by hand (the `oracle` workflow)
+compare the simulation with real systems, and their results are cited
+row by row in the [fault specification](/reference/fault-spec). The
+crash oracle (`tools/oracle/crash`) replays a real file system's block
+writes to every crash point. The network oracle (`tools/oracle/net`)
+runs one program, written against `*dst.World`, on the simulated
+network and between two network namespaces on a real kernel, with
+partitions, silence, kills and reboots made by the firewall and
+signals, and compares what the client saw and when. Each difference it
+found was either fixed in the simulation or is listed in
+[Limits](/limits).
 
 ## What the checks don't promise
 

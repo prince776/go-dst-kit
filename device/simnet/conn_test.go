@@ -232,9 +232,13 @@ func TestDialDiesWithBoot(t *testing.T) {
 // Fails if: a dial to a host that is off and back within 100ms doesn't
 // connect within its 30s deadline (and within a few seconds); one to a
 // host that comes back without a listener isn't refused; or one to a
-// host that stays off doesn't fail with ETIMEDOUT at 127s.
+// host that stays off, or behind a partition that stays, doesn't fail
+// with ETIMEDOUT at 132.544s (Linux's SYN schedule: four timeouts of 1s,
+// then 2s to 64s, each late by the timer wheel); or one into a
+// partition healed at 20s connects before its SYN's next retransmission
+// (34.752s) or later than it.
 func TestSYNRetransmits(t *testing.T) {
-	run := func(back, listen bool) (err error, took time.Duration) {
+	run := func(back, listen bool, how ...string) (err error, took time.Duration) {
 		sim := simworld.New(simworld.Options{Seed: 1})
 		srv := sim.Machine("srv")
 		srv.Start = func(w *dst.World) {
@@ -251,7 +255,18 @@ func TestSYNRetransmits(t *testing.T) {
 		res := sim.Run(func(w *dst.World) {
 			srv.Boot()
 			w.Sleep(time.Millisecond)
-			srv.Crash()
+			switch {
+			case len(how) > 0:
+				sim.Net.Block("main", "srv")
+				if how[0] == "healed" {
+					w.Go(func() {
+						w.Sleep(20 * time.Second)
+						sim.Net.Heal()
+					})
+				}
+			default:
+				srv.Crash()
+			}
 			if back {
 				w.Go(func() {
 					w.Sleep(100 * time.Millisecond)
@@ -275,8 +290,15 @@ func TestSYNRetransmits(t *testing.T) {
 	if err, _ := run(true, false); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("a host back without a listener: dial %v; want refused", err)
 	}
-	if err, took := run(false, true); !errors.Is(err, syscall.ETIMEDOUT) || took < 127*time.Second || took > 128*time.Second {
-		t.Errorf("a host that stays off: dial %v after %v; want ETIMEDOUT at 127s", err, took)
+	const giveUp = 132544 * time.Millisecond
+	if err, took := run(false, true); !errors.Is(err, syscall.ETIMEDOUT) || (took-giveUp).Abs() > 100*time.Millisecond {
+		t.Errorf("a host that stays off: dial %v after %v; want ETIMEDOUT at %v", err, took, giveUp)
+	}
+	if err, took := run(false, true, "cut"); !errors.Is(err, syscall.ETIMEDOUT) || (took-giveUp).Abs() > 100*time.Millisecond {
+		t.Errorf("a partition that stays: dial %v after %v; want ETIMEDOUT at %v", err, took, giveUp)
+	}
+	if err, took := run(false, true, "healed"); err != nil || (took-34752*time.Millisecond).Abs() > 100*time.Millisecond {
+		t.Errorf("a partition healed at 20s: dial %v after %v; want connected at the next retransmission, 34.752s", err, took)
 	}
 }
 

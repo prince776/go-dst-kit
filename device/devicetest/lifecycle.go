@@ -169,7 +169,7 @@ func partitionHolds(h *dsttest.Harness) func(w *dst.World) {
 			failf("%q crossed a partition", got)
 		}
 		h.Heal()
-		w.Sleep(time.Second)
+		w.Sleep(3 * time.Second) // a network may deliver at the sender's next retransmission
 		if string(got) != "held, in order" {
 			failf("after Heal the peer read %q, want %q", got, "held, in order")
 		}
@@ -237,9 +237,11 @@ func nothingCrossesBoots(h *dsttest.Harness) func(w *dst.World) {
 		if len(got) > 0 {
 			failf("%q, written to a boot that lost power, reached the next", got)
 		}
-		c.Write([]byte("again"))
-		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
-			failf("a connection to a boot that lost power: then %v, want a reset", err)
+		// The reset is reported once, to whichever comes first: the
+		// Write, if a retransmission already drew it, or the Read.
+		_, werr := c.Write([]byte("again"))
+		if rerr := readErr(w, c, 5*time.Second); !errors.Is(werr, syscall.ECONNRESET) && !errors.Is(rerr, syscall.ECONNRESET) {
+			failf("a connection to a boot that lost power: a write then %v, a read %v; want a reset from one", werr, rerr)
 		}
 	}
 }

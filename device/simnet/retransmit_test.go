@@ -3,6 +3,7 @@ package simnet_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"syscall"
 	"testing"
@@ -50,7 +51,7 @@ type retransmitCase struct {
 // or the link is cut either way: towards it, or only its ACKs back)
 // doesn't fail with ETIMEDOUT 949.688s after the write, to 100ms, even
 // with keep-alive off; or the error isn't a timeout to net.Error, or a
-// later Read or Write succeeds; or it fails at all when the peer
+// later Read doesn't say EOF or a later Write EPIPE; or it fails at all when the peer
 // acknowledges in time: a process of its host only paused, a freeze or
 // a cut that ends before the timer gives up (and then what was written
 // isn't read by the peer, once); or a retransmission reaching the
@@ -97,18 +98,24 @@ func TestRetransmissionTimeout(t *testing.T) {
 			w.Sleep(600 * time.Second)
 			thaw(srv)
 		}, got: "void"},
-		{name: "partition healed at 900s", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
+		{name: "partition healed at 800s", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
 			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 			write(c)
-			w.Sleep(900 * time.Second)
+			w.Sleep(800 * time.Second) // the last retransmission, at 826.808s, gets through
 			sim.SimNet().Heal()
 		}, got: "void"},
-		{name: "ACKs cut, healed at 900s", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
+		{name: "ACKs cut, healed at 800s", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
 			sim.SimNet().Block("srv", "main")
 			write(c)
-			w.Sleep(900 * time.Second)
+			w.Sleep(800 * time.Second)
 			sim.SimNet().Heal()
 		}, got: "void"},
+		{name: "partition healed after the last retransmission", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
+			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
+			write(c)
+			w.Sleep(900 * time.Second) // nothing is sent again: the timer's next firing gives up
+			sim.SimNet().Heal()
+		}, want: syscall.ETIMEDOUT, after: giveUp},
 		{name: "partition healed after the timer gave up", wrote: true, then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
 			sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 			write(c)
@@ -119,9 +126,9 @@ func TestRetransmissionTimeout(t *testing.T) {
 			then: func(w *dst.World, sim *simworld.Sim, _ *simworld.Machine, c net.Conn) {
 				sim.SimNet().Partition([]string{"main"}, []string{"srv"})
 				write(c)
-				w.Sleep(900 * time.Second) // srv's end timed out at 150s: its kernel answers the data with a reset
+				w.Sleep(800 * time.Second) // srv's end timed out at 153.6s: its kernel answers the retransmission at 826.808s with a reset
 				sim.SimNet().Heal()
-			}, want: syscall.ECONNRESET, after: 900 * time.Second},
+			}, want: syscall.ECONNRESET, after: 826808 * time.Millisecond},
 		{name: "rebooted", wrote: true, then: func(w *dst.World, _ *simworld.Sim, srv *simworld.Machine, c net.Conn) {
 			srv.Crash()
 			write(c)
@@ -208,11 +215,12 @@ func TestRetransmissionTimeout(t *testing.T) {
 					if tc.want == syscall.ETIMEDOUT && (!errors.As(rerr, &ne) || !ne.Timeout()) {
 						failure = fmt.Sprintf("%v isn't a timeout to net.Error", rerr)
 					}
-					if _, err := c.Read(make([]byte, 1)); !errors.Is(err, tc.want) {
-						failure = fmt.Sprintf("a later Read: %v, want %v", err, tc.want)
+					// The kernel reports the error once ([error-once]).
+					if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+						failure = fmt.Sprintf("a later Read: %v, want EOF", err)
 					}
-					if _, err := c.Write([]byte("x")); !errors.Is(err, tc.want) {
-						failure = fmt.Sprintf("a later Write: %v, want %v", err, tc.want)
+					if _, err := c.Write([]byte("x")); !errors.Is(err, syscall.EPIPE) {
+						failure = fmt.Sprintf("a later Write: %v, want EPIPE", err)
 					}
 				}
 				if failure == "" && string(got) != tc.got {

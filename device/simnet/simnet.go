@@ -12,8 +12,12 @@
 //     it is full, as a send buffer does against a peer that doesn't
 //     read or a partition, until the peer reads, the write deadline, or
 //     a reset.
-//   - A partition stalls a connection (like TCP retransmitting): nothing
-//     crosses it, and after Heal everything held arrives, in order.
+//   - A partition stalls a connection: nothing crosses it. Nothing tells
+//     a sender that the partition healed, so what it held arrives at the
+//     sender's next retransmission after the Heal, in order (up to 123s
+//     later, by how long the data had waited), and what the sender
+//     writes meanwhile waits behind it. The same holds for what a frozen
+//     host didn't take in.
 //   - A crashed host is silent (power loss sends nothing): its peers'
 //     reads wait, until their deadlines, until the host restarts and
 //     answers their next packet with a reset, or until keep-alive gives
@@ -25,8 +29,9 @@
 //     link (either way) don't answer, nor a host frozen whole (a
 //     stopped virtual machine); a host with a paused process does (its
 //     kernel runs); a host that rebooted answers with a reset. So a Read from a
-//     peer that vanished fails 150s after it last answered, without a
-//     deadline. While data is unacknowledged the kernel sends no probes:
+//     peer that vanished fails 153.6s after it last answered, without a
+//     deadline (the kernel's timers fire late by its timer wheel's
+//     granularity: one of 15s after 15.36s). While data is unacknowledged the kernel sends no probes:
 //     its retransmission timer runs instead. SetKeepAlive,
 //     SetKeepAlivePeriod and SetKeepAliveConfig change it. Probes a peer
 //     answers change nothing and aren't simulated.
@@ -46,16 +51,24 @@
 //     data sent to it afterwards draws a reset;
 //     dials to its ports are refused until it listens again.
 //   - Data sent to a closed connection is answered with a reset, which
-//     arrives after anything sent before it and discards what the
-//     receiver hasn't read yet; closing a connection (or a kill closing
-//     it) with input still unread sends that reset at once, instead of a
-//     FIN, as Linux does (so closing with unread input can destroy a
-//     response in flight, as RFC 7230 §6.6 warns).
-//   - Dialing an address with no listener is refused; dialing across a
-//     partition waits for Heal or the deadline; dialing a powered-off
-//     host retransmits the SYN (after 1s, 2s, 4s, ...), so the dial
-//     connects or is refused once the host is back, or fails with
-//     ETIMEDOUT after 127s. One Dial makes at most one connection.
+//     arrives after anything sent before it; closing a connection (or a
+//     kill closing it) with input still unread sends that reset at once,
+//     instead of a FIN, as Linux does. The end a reset reaches keeps
+//     what it had received: its Reads return that first, then the reset.
+//     What the reset destroys is at the end that sent it (its unread
+//     input) and what the receiver had sent and not yet delivered.
+//   - A connection that is over (reset, or timed out) reports its error
+//     once, to the first Read or Write after it, as the kernel does;
+//     later Reads return EOF and later Writes fail with EPIPE. A reset
+//     that arrives after the peer's FIN reports nothing to a Read (EOF,
+//     as before it) and EPIPE to a Write.
+//   - Dialing an address with no listener is refused. A SYN nothing
+//     answers (across a partition, to a powered-off or frozen host) is
+//     retransmitted on Linux's schedule (after 1s four times, then 2s,
+//     4s, ... 32s, each late by the timer wheel), so the dial connects or
+//     is refused at the first retransmission after the partition heals
+//     or the host is back, or fails with ETIMEDOUT after 132.5s. One
+//     Dial makes at most one connection.
 //   - link.reset resets connections at random, as middleboxes and kernels do.
 //   - Links are each direction between two hosts, with their own
 //     behaviour decided once per run (link.slow, link.lossy,
@@ -89,6 +102,12 @@
 //     didn't cross never are; with 0, none is.
 //   - [partition-stalls] Nothing crosses a partition; after Heal,
 //     everything held arrives in order.
+//   - [heal-waits-retransmission] What a partition (or a frozen host)
+//     held arrives at the sender's next retransmission of it after the
+//     Heal (retransmitAt, counted from when it was first sent), not at
+//     the Heal, and what the sender writes in between arrives with it,
+//     not sooner. Healed after the last retransmission, it never
+//     arrives: the timer's next firing ends the connection.
 //   - [crash-is-silent] A crashed host's peers see no EOF; after it
 //     restarts, their next write leads to a reset.
 //   - [power-loss-drops-held] What a partition holds of a host's writes
@@ -100,10 +119,9 @@
 //     at once; their next write is reset; dials to it are
 //     refused. Peers of a powered-off host meanwhile see silence. A
 //     dial its process didn't live to see connect never connects.
-//   - [dial-arrives-once] One Dial makes at most one connection: a Heal
-//     or Unblock sends again only a SYN (or reply) the partition dropped,
-//     and a SYN of a dial the listener already answered gets the same
-//     connection again.
+//   - [dial-arrives-once] One Dial makes at most one connection: a SYN
+//     of a dial the listener already answered (its reply was lost) gets
+//     the same connection again.
 //   - [dial-dies-with-boot] A dial whose host lost power before it
 //     connected never connects, after a Heal or the host's reboot.
 //   - [write-window] A direction of a connection holds at most
@@ -147,7 +165,8 @@
 //     stops answering (its host lost power, or the link is cut either
 //     way) fails with ETIMEDOUT, a timeout to net.Error, at the time the
 //     kernel's timer gives up: idle + count × interval after it last
-//     heard from the peer (150s by Go's defaults), unless a probe is
+//     heard from the peer, each timer late by the kernel's timer wheel
+//     (153.6s by Go's defaults), unless a probe is
 //     answered first (a heal in time; a paused host always answers). A
 //     probe that reaches a host that rebooted ends it with ECONNRESET
 //     then. SetKeepAlive(false), or SetKeepAliveConfig without Enable,
@@ -168,7 +187,8 @@
 //   - [freeze-answers-nothing] A host frozen whole (host.pause) answers
 //     nothing: a dial to it doesn't connect (its SYN is retransmitted,
 //     and connects once the host runs again), what is written to it is
-//     held unacknowledged and arrives in order when it resumes, nothing
+//     held unacknowledged and arrives in order once it resumes (at the
+//     sender's next retransmission: [heal-waits-retransmission]), nothing
 //     is reset, and its peers' keep-alive probes go unanswered, so a
 //     freeze longer than idle + count × interval after the peer last
 //     heard from it ends their connections with ETIMEDOUT, and a shorter
@@ -189,17 +209,21 @@
 //     Unblock, power loss or kill (and as connections double), and a
 //     dial when it is done: the network holds what lives, however many
 //     came before.
-//   - [syn-retransmits] A dial to a powered-off host retransmits its SYN
-//     (after 1s, 2s, 4s, ...): it connects, or is refused, once the host
-//     is back; to a host that stays off it fails with ETIMEDOUT after
-//     127s.
-//   - [reset-discards-unread] Data sent to a closed connection resets it,
-//     and the reset discards what the other end hasn't read.
+//   - [syn-retransmits] A dial whose SYN nothing answers (a powered-off
+//     or frozen host, a partition either way) retransmits it on Linux's
+//     schedule (synAt): it connects, or is refused, at the first
+//     retransmission that gets through, and fails with ETIMEDOUT
+//     132.544s after it began if none does.
+//   - [reset-keeps-received] A reset doesn't destroy what its receiver
+//     had received: Reads return that, then ECONNRESET.
+//   - [error-once] A connection that is over reports its error
+//     (ECONNRESET, ETIMEDOUT) to one operation; after it Reads return
+//     EOF and Writes fail with EPIPE. A reset that arrives after the
+//     peer's FIN is reported to no Read (EOF) and as EPIPE to Writes.
 //   - [close-unread-resets] Closing a connection with input unread (by
 //     Close, or by the kill of its process) resets it instead of sending
-//     a FIN: the peer reads what was written before, unless the reset
-//     overtakes it unread, then ECONNRESET, never EOF; a close with
-//     nothing unread sends a FIN.
+//     a FIN: the peer reads what was written before, then ECONNRESET,
+//     never EOF; a close with nothing unread sends a FIN.
 //   - [ip-hosts] A host named by an IP literal in canonical form has
 //     *net.TCPAddr addresses (listener, both ends of a connection) and
 //     *net.UDPAddr ones (a socket's local address, a datagram's source, a
@@ -542,9 +566,6 @@ func (n *Network) Heal() {
 	for _, p := range n.pipes {
 		p.pump()
 	}
-	for _, d := range n.dials {
-		d.retry()
-	}
 }
 
 // Unblock lets traffic from one host to another flow again (one
@@ -576,9 +597,6 @@ func (n *Network) Unblock(from, to string) {
 	n.env.Logf("network: unblock %s -> %s", from, to)
 	for _, p := range n.pipes {
 		p.pump()
-	}
-	for _, d := range n.dials {
-		d.retry()
 	}
 }
 
@@ -818,23 +836,34 @@ type dial struct {
 	done  bool
 	conn  *endpoint
 	err   error
-	// lost: the last SYN, or the reply to it, was dropped (by a partition,
-	// or a powered-off host), so Heal and Unblock send it again; a SYN in
-	// flight is never sent twice ([dial-arrives-once]).
-	lost bool
-	gen  int // the SYN's attempt: a retransmission timer of an earlier one does nothing
-	// tries counts the SYNs a powered-off host dropped (retransmitted
-	// after 1s, 2s, 4s, ...: synRetries, as Linux's tcp_syn_retries).
-	tries int
+	// The SYN is retransmitted on the kernel's schedule, counted from the
+	// dial's start, while nothing answers it (synAt): tries is how many
+	// times the timer fired, waiting whether one is pending.
+	start   time.Duration
+	tries   int
+	waiting bool
 	// a and b are the connection's ends, once a SYN reached the listener:
 	// a later SYN of the same dial is answered with it again.
 	a, b *endpoint
 }
 
-// synRetries is how many times a SYN a powered-off host dropped is
-// retransmitted before the dial fails with ETIMEDOUT (Linux's default
-// tcp_syn_retries: 127s in all).
-const synRetries = 6
+// synAt is when a SYN nothing answers is retransmitted, after the dial
+// began, and synGiveUp when the dial fails with ETIMEDOUT: Linux's
+// schedule since v6.5 with its defaults (tcp_syn_retries 6,
+// tcp_syn_linear_timeouts 4, an initial timeout of 1s): the timer fires
+// after 1s four times, then after 2s, 4s, 8s, 16s, 32s and 64s, each late
+// by the timer wheel (wheel); the first nine firings retransmit, the
+// tenth gives up, 132.544s after the dial began (a real kernel:
+// tools/oracle/net).
+var synAt, synGiveUp = func() ([]time.Duration, time.Duration) {
+	var at []time.Duration
+	t := time.Duration(0)
+	for _, s := range []int{1, 1, 1, 1, 2, 4, 8, 16, 32, 64} {
+		t += wheel(time.Duration(s) * time.Second)
+		at = append(at, t)
+	}
+	return at[:len(at)-1], at[len(at)-1]
+}()
 
 // Dial is net.Dial.
 func (h *host) Dial(network, address string) (net.Conn, error) {
@@ -863,7 +892,7 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 	if err := ctx.Err(); err != nil {
 		return nil, opErr(err)
 	}
-	d := &dial{h: h, to: to, w: newCond(), owner: h.owner()}
+	d := &dial{h: h, to: to, w: newCond(), owner: h.owner(), start: n.env.Elapsed()}
 	n.dials = append(n.dials, d)
 	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
@@ -888,22 +917,20 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 }
 
 // send delivers the connection request (a SYN) after a latency. A
-// partition drops it (Heal and Unblock send it again); a powered-off host
-// drops it too, and it is retransmitted on a timer, as TCP does, until
-// the host answers or synRetries run out ([syn-retransmits]). A dial
-// whose process dies, or whose host loses power, is dropped then
+// partition drops it, or the reply to it; a powered-off or frozen host
+// doesn't answer it. Then it is retransmitted on the kernel's timer
+// (lost), until something answers or the timer gives up
+// ([syn-retransmits]); nothing else sends it again, a Heal included. A
+// dial whose process dies, or whose host loses power, is dropped then
 // (ProcessGone, Crash: [dial-dies-with-boot]).
 func (d *dial) send() {
 	n := d.h.n
-	d.lost = false
-	d.gen++
-	gen := d.gen
 	n.at(n.env.Elapsed()+n.latency(), func() {
 		if d.done {
 			return
 		}
 		if n.cut(d.h.name, d.to.host) {
-			d.lost = true // lost in the partition; Heal retries
+			d.lost() // in the partition
 			return
 		}
 		dst := n.hosts[d.to.host]
@@ -913,15 +940,14 @@ func (d *dial) send() {
 					return
 				}
 				if n.cut(d.to.host, d.h.name) {
-					d.lost = true
+					d.lost()
 					return
 				}
 				fn()
 			})
 		}
 		if !dst.m.Up() || dst.m.Paused() {
-			d.lost = true // power loss, or a frozen host, is silence: the SYN is retransmitted
-			d.retransmit(gen)
+			d.lost() // power loss, or a frozen host, is silence
 			return
 		}
 		if d.b != nil && d.b.inc == dst.m.Boots() && d.b.err == nil {
@@ -944,36 +970,41 @@ func (d *dial) send() {
 	})
 }
 
-// retransmit sends SYN attempt gen again after its backoff, or fails the
-// dial once synRetries are spent.
-func (d *dial) retransmit(gen int) {
+// lost arms the dial's retransmission timer, if none is pending: nothing
+// answered its SYN. The timer sends the SYN again at the kernel's next
+// time for it, or fails the dial with ETIMEDOUT at the last.
+func (d *dial) lost() {
+	if d.waiting || d.done {
+		return
+	}
 	n := d.h.n
-	rto := time.Second << d.tries
-	d.tries++
-	n.at(n.env.Elapsed()+rto, func() {
-		if d.done || d.gen != gen {
-			return
-		}
-		if d.h.m.Paused() {
-			// The dialer's own host is frozen: its timer fires when it
-			// runs again (looked at after the same wait).
-			d.tries--
-			d.retransmit(gen)
-			return
-		}
-		if d.tries > synRetries {
-			d.finish(nil, syscall.ETIMEDOUT)
-			return
-		}
-		d.send()
-	})
+	next := synGiveUp
+	if d.tries < len(synAt) {
+		next = synAt[d.tries]
+	}
+	d.waiting = true
+	n.at(max(d.start+next, n.env.Elapsed()), d.fire)
 }
 
-// retry sends a dial's lost SYN again (at Heal or Unblock).
-func (d *dial) retry() {
-	if !d.done && d.lost {
-		d.send()
+func (d *dial) fire() {
+	d.waiting = false
+	if d.done {
+		return
 	}
+	n := d.h.n
+	if d.h.m.Paused() {
+		// The dialer's own host is frozen: its timer fires when it runs
+		// again (looked at once a second).
+		d.waiting = true
+		n.at(n.env.Elapsed()+time.Second, d.fire)
+		return
+	}
+	if d.tries >= len(synAt) {
+		d.finish(nil, syscall.ETIMEDOUT)
+		return
+	}
+	d.tries++
+	d.send()
 }
 
 // finish ends the dial. One that fails after its SYN reached the listener
@@ -1018,6 +1049,7 @@ type pipe struct {
 	void     bool          // a segment went to a powered-off host: sent, never to be acknowledged
 	unacked  bool          // a segment arrived whose ACK couldn't come back (the way back is cut): retransmitted until one does
 	lost     time.Duration // when the oldest segment of void or unacked was first transmitted
+	stalled  bool          // the head segment reached a cut or a frozen host: only a retransmission delivers it now
 	waiting  int           // Writes blocked on a full window
 }
 
@@ -1035,7 +1067,8 @@ type endpoint struct {
 	out         *pipe
 	buf         []byte
 	eof         bool
-	err         error // reset
+	err         error // the connection is over: reset, or timed out
+	told        bool  // err was reported: later Reads say EOF, later Writes EPIPE ([error-once])
 	closed      bool
 	linger0     bool // SetLinger(0): Close resets ([socket-options])
 	ka          keepAlive
@@ -1157,17 +1190,44 @@ func (p *pipe) pump() {
 	if p.armed || len(p.segs) == 0 {
 		return
 	}
+	at := p.segs[0].due
+	if p.stalled {
+		// Nothing tells the sender the path is open again: what a cut or
+		// a freeze stopped arrives at its next retransmission. What it
+		// writes meanwhile waits behind that (after a timeout the kernel
+		// sends one segment at a time).
+		next, any := p.nextRetransmission()
+		if !any {
+			return // none is left: the sender's timer ends the connection
+		}
+		at = max(at, next)
+	}
 	p.armed = true
-	p.n.at(p.segs[0].due, func() {
+	p.n.at(at, func() {
 		p.armed = false
 		p.deliver()
 	})
+}
+
+// nextRetransmission is when the sender next retransmits its oldest
+// undelivered segment (retransmitAt, counted from its first
+// transmission), if it retransmits again before giving up.
+func (p *pipe) nextRetransmission() (time.Duration, bool) {
+	since := p.segs[0].sent
+	waited := p.n.env.Elapsed() - since
+	for _, at := range retransmitAt {
+		if at >= waited {
+			return since + at, true
+		}
+	}
+	return 0, false
 }
 
 func (p *pipe) deliver() {
 	n := p.n
 	for len(p.segs) > 0 && p.segs[0].due <= n.env.Elapsed() {
 		if n.cut(p.from.h.name, p.to.h.name) {
+			p.stalled = true
 			return // stalled; Heal pumps again
 		}
 		to := p.to
@@ -1178,8 +1238,10 @@ func (p *pipe) deliver() {
 			return
 		}
 		if to.h.m.Paused() {
+			p.stalled = true
 			return // a frozen host takes nothing in and answers nothing; its Resume pumps again
 		}
+		p.stalled = false
 		seg := p.segs[0]
 		p.segs = p.segs[1:]
 		// Both ends hear the other: the segment, and its ACK (if the way
@@ -1239,14 +1301,18 @@ func (p *pipe) owe(sent time.Duration) {
 	}
 }
 
-// abort breaks the connection at this end: unsent and unread data are
-// discarded, and every operation fails with ECONNRESET.
+// abort breaks the connection at this end, as a reset arriving does:
+// what it hasn't sent is discarded; what it received stays readable,
+// and then the next operation fails with ECONNRESET ([reset-keeps-received]).
 func (e *endpoint) abort() {
 	if e.err == nil {
 		e.err = syscall.ECONNRESET
+		// A reset that arrives after the peer's FIN (the kernel's
+		// CLOSE_WAIT) reports nothing to a Read, which is at EOF
+		// already, and EPIPE to a Write ([error-once]).
+		e.told = e.eof
 	}
 	e.out.segs = nil
-	e.buf = nil
 	e.w.Broadcast()
 }
 
@@ -1256,6 +1322,18 @@ func (e *endpoint) reset() {
 		e.abort()
 		e.out.push(segment{rst: true})
 	}
+}
+
+// report is the error an operation on a connection that is over gets,
+// as the kernel reports it: the error itself once (sk_err is cleared by
+// the call that returns it), and EPIPE to every Write after ([error-once];
+// Read says EOF then).
+func (e *endpoint) report() error {
+	if e.told {
+		return syscall.EPIPE
+	}
+	e.told = true
+	return e.err
 }
 
 func (e *endpoint) opErr(op string, err error) error {
@@ -1309,7 +1387,10 @@ func (e *endpoint) Read(p []byte) (int, error) {
 			}
 			return k, nil
 		case e.err != nil:
-			return 0, e.opErr("read", e.err)
+			if e.told {
+				return 0, io.EOF
+			}
+			return 0, e.opErr("read", e.report())
 		case e.eof:
 			return 0, io.EOF
 		case len(p) == 0:
@@ -1348,7 +1429,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		case e.closed:
 			return written, e.opErr("write", net.ErrClosed)
 		case e.err != nil:
-			return written, e.opErr("write", e.err)
+			return written, e.opErr("write", e.report())
 		case e.wshut:
 			return written, e.opErr("write", syscall.EPIPE)
 		case !e.wdl.IsZero() && e.h.passed(e.wdl):
@@ -1360,14 +1441,14 @@ func (e *endpoint) Write(p []byte) (int, error) {
 		o := e.out
 		if room := n.opts.Window - o.unread; room <= 0 {
 			if !e.windowWait(&rto, &probe) {
-				return written, e.opErr("write", e.err)
+				return written, e.opErr("write", e.report())
 			}
 			continue
 		}
 		if n.env.Happens(faults.LinkReset()) {
 			n.env.Logf("network: reset %s -> %s", e.local, e.rem)
 			e.reset()
-			return written, e.opErr("write", e.err)
+			return written, e.opErr("write", e.report())
 		}
 		k := min(n.opts.Window-o.unread, len(p))
 		o.push(segment{data: slices.Clone(p[:k])})
@@ -1547,9 +1628,10 @@ func (e *endpoint) armKeepAlive() {
 		return
 	}
 	now := e.n.env.Elapsed()
-	next := e.heard + e.ka.idle
+	idle := wheel(e.ka.idle) // the kernel's timers fire late (wheel)
+	next := e.heard + idle
 	if next < now {
-		next = e.heard + (now-e.heard+e.ka.idle-1)/e.ka.idle*e.ka.idle
+		next = e.heard + (now-e.heard+idle-1)/idle*idle
 	}
 	e.kaArmed, e.kaSent = true, 0
 	e.n.env.After(next-now, e.keepAliveProbe)
@@ -1570,7 +1652,7 @@ func (e *endpoint) keepAliveProbe() {
 	if e.h.m.Paused() {
 		// This end's own host is frozen: its kernel's timer doesn't run.
 		e.kaArmed = true
-		n.env.After(e.ka.interval, e.keepAliveProbe)
+		n.env.After(wheel(e.ka.interval), e.keepAliveProbe)
 		return
 	}
 	if e.kaSent >= e.ka.count {
@@ -1597,7 +1679,7 @@ func (e *endpoint) keepAliveProbe() {
 	}
 	e.kaSent++
 	e.kaArmed = true
-	n.env.After(e.ka.interval, e.keepAliveProbe)
+	n.env.After(wheel(e.ka.interval), e.keepAliveProbe)
 }
 
 // The retransmission timer's schedule (Linux, tcp_retries2 = 15, a
@@ -1691,6 +1773,16 @@ func (e *endpoint) retransmit() {
 	if !owed {
 		return
 	}
+	if n.env.Elapsed()-since >= retransmitGiveUp {
+		// The timer gives up without sending again, whatever the path
+		// is now (tcp_write_timeout comes before the retransmission).
+		n.env.Logf("network: retransmission timed out %s -> %s: unacknowledged for %v", e.local, e.rem, n.env.Elapsed()-since)
+		n.note("connection timed out (retransmission)")
+		e.err = syscall.ETIMEDOUT
+		o.segs = nil
+		e.w.Broadcast()
+		return
+	}
 	if e.answered() {
 		if pe.h.m.Boots() != pe.inc {
 			n.env.Logf("network: retransmission %s -> %s answered with a reset (the host rebooted)", e.local, e.rem)
@@ -1702,14 +1794,6 @@ func (e *endpoint) retransmit() {
 		// arrived unacknowledged is acknowledged now.
 		o.unacked = false
 		e.heard = n.env.Elapsed()
-		return
-	}
-	if n.env.Elapsed()-since >= retransmitGiveUp {
-		n.env.Logf("network: retransmission timed out %s -> %s: unacknowledged for %v", e.local, e.rem, n.env.Elapsed()-since)
-		n.note("connection timed out (retransmission)")
-		e.err = syscall.ETIMEDOUT
-		o.segs = nil
-		e.w.Broadcast()
 		return
 	}
 	e.armRetransmit()

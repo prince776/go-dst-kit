@@ -200,6 +200,7 @@ func TestKillClosesSockets(t *testing.T) {
 	type result struct {
 		got               string
 		readErr, afterErr error
+		afterWrite        error
 		readTook          time.Duration
 		dialErr           error
 	}
@@ -249,6 +250,7 @@ func TestKillClosesSockets(t *testing.T) {
 			c.Write([]byte("anyone there?"))
 			w.Sleep(50 * time.Millisecond) // the reply's round trip
 			_, r.afterErr = c.Read(make([]byte, 1))
+			_, r.afterWrite = c.Write([]byte("x"))
 			ctx, cancel := dst.WithTimeout(w, context.Background(), time.Second)
 			defer cancel()
 			_, r.dialErr = w.Net().DialContext(ctx, "tcp", "srv:7")
@@ -264,8 +266,10 @@ func TestKillClosesSockets(t *testing.T) {
 		t.Fatalf("kill: read %q, %v; want the greeting, then EOF", k.got, k.readErr)
 	case k.readTook > 100*time.Millisecond:
 		t.Fatalf("kill: EOF took %v, want it at once (a network latency)", k.readTook)
-	case !errors.Is(k.afterErr, syscall.ECONNRESET):
-		t.Fatalf("kill: a write then read after EOF: %v, want a reset", k.afterErr)
+	case k.afterErr != io.EOF || !errors.Is(k.afterWrite, syscall.EPIPE):
+		// The write drew a reset, which after the FIN changes nothing a
+		// Read sees and makes a Write fail with EPIPE ([error-once]).
+		t.Fatalf("kill: after a write past EOF, a read: %v, a write: %v; want EOF and EPIPE", k.afterErr, k.afterWrite)
 	case !errors.Is(k.dialErr, syscall.ECONNREFUSED):
 		t.Fatalf("kill: dial: %v, want connection refused", k.dialErr)
 	}
@@ -280,12 +284,12 @@ func TestKillClosesSockets(t *testing.T) {
 	}
 }
 
-// Verifies: [reset-discards-unread]
-// Fails if: closing with unread input never destroys a response in flight
-// (a kinder network than TCP), or a response arrives corrupted.
+// Verifies: [reset-keeps-received] [close-unread-resets]
+// Fails if: closing with unread input never resets the connection, or a
+// response written before the close isn't read whole before the reset's
+// error (the reset must not destroy what had arrived).
 func TestCloseWithUnreadInputResets(t *testing.T) {
-	lost, delivered := 0, 0
-	for seed := uint64(1); seed <= 100; seed++ {
+	for seed := uint64(1); seed <= 20; seed++ {
 		sim := simworld.New(simworld.Options{Seed: seed})
 		srv := sim.Machine("srv")
 		var got []byte
@@ -295,7 +299,8 @@ func TestCloseWithUnreadInputResets(t *testing.T) {
 			srv.World.Go(func() {
 				c, _ := ln.Accept()
 				c.Write([]byte("response"))
-				c.Close() // without reading the client's request
+				srv.World.Sleep(20 * time.Millisecond) // the request has arrived
+				c.Close()                              // without reading it
 			})
 			c, _ := w.Net().Dial("tcp", "srv:7")
 			c.Write([]byte("request the server never reads"))
@@ -305,19 +310,10 @@ func TestCloseWithUnreadInputResets(t *testing.T) {
 		if res.Err != nil {
 			t.Fatalf("seed %d: %v", seed, res.Err)
 		}
-		switch {
-		case err == nil && string(got) == "response":
-			delivered++
-		case errors.Is(err, syscall.ECONNRESET) && (len(got) == 0 || string(got) == "response"):
-			lost++
-		default:
-			t.Fatalf("seed %d: got %q, %v", seed, got, err)
+		if !errors.Is(err, syscall.ECONNRESET) || string(got) != "response" {
+			t.Fatalf("seed %d: read %q, %v; want the response, then a reset", seed, got, err)
 		}
 	}
-	if lost == 0 {
-		t.Fatal("closing with unread input never reset the connection")
-	}
-	t.Logf("response delivered %d times, destroyed by the reset %d times", delivered, lost)
 }
 
 // sendAll sends n chunks main→srv and returns what srv received, whether
@@ -632,7 +628,7 @@ func TestDeadDialerNeverConnects(t *testing.T) {
 				cli.Kill()
 			}
 			sim.Net.Heal()
-			w.Sleep(100 * time.Millisecond)
+			w.Sleep(2 * time.Second) // past the SYN's first retransmission
 		})
 		if res.Err != nil {
 			t.Fatal(res.Err)
