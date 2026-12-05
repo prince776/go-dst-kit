@@ -43,6 +43,13 @@ reference.
 A World's methods are now only what standard-library code does; the
 kit's own helpers are `dst` functions.
 
+### Module `integration/x`
+
+New: `integration/x/semaphore`, `golang.org/x/sync/semaphore` for a
+World: `semaphore.NewWeighted(w, n)` in place of
+`semaphore.NewWeighted(n)`. A simulated `Acquire` waits on the World;
+x/sync's own waits on its mutex and channels, outside the simulation.
+
 ### Package `dsttest`
 
 | Was | Now |
