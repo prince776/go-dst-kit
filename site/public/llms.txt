@@ -24,6 +24,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 ## Guides: adopting
 
 - [Migrating your code](guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
+- [Upgrading from v0.2.x](guides/upgrading.md): v0.3.0 renames and moves much of v0.2.x's API.
 - [Escapes](guides/escapes.md): You need this when a seed doesn't replay, a run warns of a real-time wait, or you're auditing a migration.
 - [Services you don't run](guides/services.md): A service you don't run (a bank's API, a cloud table, a managed queue) is a fake in a test, called through `dst.Call`.
 - [Your own filesystem or network](guides/devices.md): You need this to run on, or simulate, a different filesystem or network.
