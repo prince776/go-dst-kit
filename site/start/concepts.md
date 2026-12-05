@@ -176,12 +176,13 @@ with its faults and a command that replays it.
   they are called, like `t.Errorf` in an ordinary test. The run stops
   and its seed is reported. Use them for checks the workload makes
   inline, for example when a read returns a value no write produced.
-- **`h.Sometimes(name)`** and **`h.Expect(names...)`** are used together
-  and check coverage, not correctness. `Sometimes` records that
-  something happened in this run. `Expect` fails the whole sweep if a
-  named behaviour happened in no seed at all. They catch a test that
-  passes only because it never reached the interesting case, such as a
-  leader change that never happened.
+- **`h.Sometimes(name)`** checks coverage, not correctness. You call it
+  in the test's setup, as in `elected := h.Sometimes("leader elected")`,
+  to declare that something must happen in at least one seed of the
+  sweep. You then call `elected()` in the code where it happens. If no
+  seed of the sweep ever calls it, the sweep fails. This catches a test
+  that passes only because it never reached the interesting case, such
+  as a leader election that never happened.
 
 The runner also reports deadlocks, leaked goroutines, panics, blocking
 outside the World ([Escapes](/guides/escapes)) and nondeterminism. See
@@ -209,7 +210,7 @@ dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      servi
                           │      ▲ faults: power, kills, cuts, disk errors, outages
                           │      └ workload: your clients, on the test's host
                           ▼
-                 checks: Always / Final / Failf / Expect / the runner's own
+                 checks: Always / Final / Failf / Sometimes / the runner's own
                           │
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```
