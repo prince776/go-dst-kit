@@ -101,4 +101,4 @@ faults misleads about the test's overall worth.
 - What a good check is: `$KIT/site/guides/checks.md` (/guides/checks)
 - Proving checks: `$KIT/site/guides/proving-checks.md` (/guides/proving-checks)
 - Worker processes, what a setup may depend on: `$KIT/site/internals/execution.md` (/internals/execution)
-- CI budgets and things that make CI lie: `$KIT/site/guides/ci.md` (/guides/ci#things-that-make-ci-lie)
+- CI budgets and things that make results misleading: `$KIT/site/guides/ci.md` (/guides/ci#things-that-make-results-misleading)

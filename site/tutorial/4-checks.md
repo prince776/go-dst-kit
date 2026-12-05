@@ -1,37 +1,40 @@
-# 4. Checks
+# 4. A replica, and reads that must be fresh
 
-Clients also read, and each read must return the latest acknowledged
-write, even while a second copy lags. This chapter adds a replica and
-reads, and checks the history for linearizability with the `check`
-package. The code is in
+Clients now also read, and each read must return the latest acknowledged
+write, even while a second copy of the data lags behind. This chapter
+adds a replica and reads, and checks the clients' history for
+linearizability with the `check` package. The code is in
 [`examples/tutorial/ch4`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch4).
 
 ## A replica
 
-Host `kv2` runs a replica. Every 50ms the store sends it the latest value
-of every key, and it keeps whatever is newer:
+A second host, `kv2`, runs a replica. Every 50ms the store sends it the
+latest value of every key, and the replica keeps whichever value is
+newer:
 
 <<< @/../examples/tutorial/ch4/kv.go#replica
 
-It lags by up to 50ms, or a whole partition when cut off: fine for a
-backup, wrong for reads.
+The replica lags by up to 50ms, or for a whole partition when it is cut
+off. That is fine for a backup, but wrong for serving reads.
 
 ## Recording a history
 
-A final-state check can't see a stale read; the history of every
-operation's call, return and result can. The workload records one with
-`check.History`, beside chapter 2's count:
+A check of the final state can't see a stale read. A history can: the
+call time, return time and result of every operation. The workload
+records one with `check.History`, next to chapter 2's count:
 
 <<< @/../examples/tutorial/ch4/kv_test.go#history
 
-Each operation runs from `Invoke` to `Return` on the simulated clock. An
-unanswered read is `Abandon`ed: unknown, not wrong. Written values are
-unique, so a read names the write it saw.
+Each operation runs from `Invoke` to `Return` on the simulated clock. A
+read that never got an answer is marked with `Abandon`, which means its
+outcome is unknown rather than wrong. Every written value is unique, so a
+read's result names the write it saw.
 
-`check.Linearizable` asks whether some order, each operation placed
-between its call and return, gives every read the latest write before
-it, against `check.KVModel()`, a map. The store passes with chapter 3's
-faults:
+`check.Linearizable` asks whether the operations can be put in one
+order, with each operation placed somewhere between its call and its
+return, such that every read returns the latest write before it. It
+checks this against `check.KVModel()`, which models the store as a
+map. With chapter 3's faults, the store passes:
 
 <!-- recorded: examples/tutorial/ch4 -->
 ```text
@@ -42,8 +45,8 @@ $ go test -run TestStore -v
 
 ## Breaking it
 
-Send reads to the replica (`ReadFromReplica`) and seed 1 fails right
-away:
+Plant the bug `ReadFromReplica`, which sends reads to the replica, and
+seed 1 fails right away:
 
 <!-- recorded: examples/tutorial/ch4 -->
 ```text
@@ -61,14 +64,16 @@ seed 1 failed: final check "the clients' history is linearizable" failed: not li
     ...
 ```
 
-Every first put had returned by 3.2ms, yet client 2's read at 12.8ms
-found nothing: the replica hadn't had its first update. No order
-explains that read, and the checker names it.
+Every client's first put had returned by 3.2ms, yet client 2's read at
+12.8ms found nothing, because the replica hadn't received its first
+update yet. No order of the operations explains that read, and the
+checker names it.
 
-Chapter 2's count still passes; only the reads are wrong.
+Chapter 2's count of applied writes still passes. Only the reads are
+wrong.
 
 ## What's missing
 
-Real services also call things you don't run. [Chapter
-5](/tutorial/5-faking-a-service) fakes one and makes its calls fail like
-remote calls.
+Real services also call services that you don't run. [Chapter
+5](/tutorial/5-faking-a-service) fakes one and makes its calls fail the
+way remote calls do.

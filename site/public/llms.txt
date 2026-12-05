@@ -7,78 +7,77 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 ## Learn
 
-- [Why simulate?](start/why.md): Distributed and storage systems fail between steps.
-- [Quickstart](start/quickstart.md): In ten minutes you'll test a tiny store and watch the simulation find three bugs in twenty lines that look correct.
-- [The mental model](start/concepts.md): A simulation runs your program like a small data centre: **hosts** run **processes**, each host has **devices**, programs call **services** you don't run, and **faults** break all of them.
-- [1. A store on a host](tutorial/1-a-store-on-a-host.md): Over seven chapters you'll grow a key-value store into a replicated service and test it against crashes, partitions, a flaky dependency and rare interleavings.
-- [2. The network](tutorial/2-the-network.md): The clients now reach the store over TCP, on a network the seed can cut and reset.
-- [3. Disks and crashes](tutorial/3-disks-and-crashes.md): This chapter logs writes to disk, replays the log on restart, and turns on power loss, which keeps only what was synced and can tear the write in flight.
-- [4. Checks](tutorial/4-checks.md): Clients also read, and each read must return the latest acknowledged write, even while a second copy lags.
-- [5. Faking a service](tutorial/5-faking-a-service.md): Real services call things you don't run.
-- [6. A failing seed](tutorial/6-a-failing-seed.md): This chapter tracks down a bug that leaves no log clue, with the report, the bundle, `dst explain`, `dst trace`, and a debugger stopped at the failing step.
+- [Why simulate?](start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Quickstart](start/quickstart.md): In ten minutes you'll test a tiny note store and watch the simulation find three bugs in twenty lines of code that look correct.
+- [The mental model](start/concepts.md): Your code reaches goroutines, time, locks, files and the network through a `*dst.World` instead of calling the standard library directly.
+- [1. A KV store on a host](tutorial/1-a-store-on-a-host.md): Over seven chapters, you'll grow a key-value (KV) store into a replicated service.
+- [2. The network](tutorial/2-the-network.md): In this chapter, the clients will reach the KV store over TCP, on a simulated network that the seed can cut and reset.
+- [3. Disks and crashes](tutorial/3-disks-and-crashes.md): This chapter makes the KV store durable.
+- [4. A replica, and fresh reads](tutorial/4-checks.md): Clients now also read, and each read must return the latest acknowledged write, even while a second copy of the data lags behind.
+- [5. Faking a service](tutorial/5-faking-a-service.md): Real services call other services that you don't run.
+- [6. A failing seed](tutorial/6-a-failing-seed.md): This chapter tracks down a bug that leaves no clue in the logs.
 - [7. CI and guided exploration](tutorial/7-ci-and-guided-exploration.md): The test is finished.
-- [What you get out of the box](start/out-of-the-box.md): A test names its faults, its checks and a workload.
-- [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds as you would.
-- [FAQ](start/faq.md): What newcomers ask first.
+- [What you get out of the box](start/out-of-the-box.md): A test names its faults, its checks and its workload.
+- [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
+- [FAQ](start/faq.md): The questions newcomers ask first.
 
 ## Guides: adopting
 
 - [Migrating your code](guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
-- [Upgrading from v0.2.x](guides/upgrading.md): v0.3.0 renames and moves much of v0.2.x's API.
-- [Escapes](guides/escapes.md): You need this when a seed doesn't replay, a run warns of a real-time wait, or you're auditing a migration.
-- [Services you don't run](guides/services.md): A service you don't run (a bank's API, a cloud table, a managed queue) is a fake in a test, called through `dst.Call`.
-- [Your own filesystem or network](guides/devices.md): You need this to run on, or simulate, a different filesystem or network.
+- [Escapes](guides/escapes.md): Code that waits outside the World **escapes** into real time.
+- [Services you don't run](guides/services.md): A service you don't run, such as a bank's API, a cloud table or a managed queue, becomes a fake in a test: an ordinary Go type with the real client's interface.
+- [Your own filesystem or network](guides/devices.md): Read this page if your code runs on, or you want to simulate, a different filesystem or network.
 
 ## Guides: writing good tests
 
-- [Designing the workload](guides/workload.md): A simulation finds bugs only in what the workload makes the system do.
+- [Designing the workload](guides/workload.md): The **workload** is the code in your test that plays the system's clients.
 - [Checks that mean something](guides/checks.md): A simulation finds bugs only through its checks.
-- [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake**.
-- [Rare paths: Buggify](guides/buggify.md): Faults break things around your code: a crash, a cut link, a failed call.
-- [Proving your checks work](guides/proving-checks.md): A pass can mean a correct system or checks that can't see the bug.
+- [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake** in your tests: an ordinary Go type, written by you, with the same interface as the real client.
+- [Rare paths: Buggify](guides/buggify.md): Faults break things around your code, such as a crash, a cut link or a failed call.
+- [Proving your checks work](guides/proving-checks.md): A passing sweep can mean that the system is correct, or that the checks can't see the bug.
 
 ## Guides: finding bugs
 
 - [When a seed fails](guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
 - [Finding rare bugs](guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
-- [Running in CI](guides/ci.md): A simulation test is an ordinary Go test.
+- [Running in CI](guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
 
 ## Guides: extending
 
-- [Your own devices](guides/custom-devices.md): You need this when a program uses something on its host besides the disk and network (an HSM, a second disk, a GPU, a sensor).
+- [Your own devices](guides/custom-devices.md): Read this page when your program uses something on its host besides the disk and the network, for example:
 - [Your own faults](guides/custom-faults.md): The built-in faults (package `faults`) cover hosts, processes, links, disks, clocks and services.
 
 ## How it works
 
-- [Architecture](internals/index.md): How one seed decides every choice the World makes (Limits covers what bypasses it).
+- [Architecture](internals/index.md): These pages explain how one seed decides every choice the World makes.
 - [The scheduler](internals/scheduler.md): Each simulated goroutine is a real goroutine, but only the one holding the baton runs.
-- [The simulated disk](internals/disk.md): Storage bugs live between what a program wrote and what the disk kept.
-- [The simulated network](internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values.
-- [How the models are checked](internals/models.md): A bug the simulation reports is only as real as the simulated disk and network.
-- [Faults and the swarm](internals/faults.md): Crash every 500ms and you miss bugs that need one crash in a quiet system.
-- [Determinism and replay](internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything depends on replay.
-- [Runs and worker processes](internals/execution.md): Where a sweep's seeds run, and why in processes of their own.
+- [The simulated disk](internals/disk.md): Storage bugs live in the gap between what a program wrote and what the disk kept after a crash.
+- [The simulated network](internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values from `w.Net()`, the World's replacement for the `net` package.
+- [How the models are checked](internals/models.md): A bug the simulation reports is only as real as the simulated disk and network that produced it.
+- [Faults and the swarm](internals/faults.md): If the test crashes a host every 500ms, it misses bugs that need one crash in a quiet system.
+- [Determinism and replay](internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything in the kit depends on replay.
+- [Runs and worker processes](internals/execution.md): This page explains where a sweep's seeds run, and why they run in processes of their own.
 - [Guided exploration](internals/explorer.md): A sweep forgets everything between seeds.
-- [Shrinking (experimental)](internals/shrinking.md): A failing run carries every fault class its seed drew, and may be several forks deep.
+- [Shrinking (experimental)](internals/shrinking.md): A failing run carries every kind of fault its seed drew, and it may be several forks deep.
 
 ## Reference
 
-- [API at a glance](reference/api.md): The packages, each with one job, and the names you'll use.
+- [API at a glance](reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
 - [Substitutions](reference/substitutions.md): Everything that waits or is nondeterministic, and its World form.
-- [The fault model](reference/fault-model.md): Every fault the model allows is one real systems produce, so a failure under it is a real bug, not a simulator artifact.
+- [The fault model](reference/fault-model.md): Every fault the model allows is one that real systems produce, so a failure under it is a real bug, not a simulator artifact.
 - [Fault specification](reference/fault-spec.md): Two properties are checked for each device:
 - [Flags and options](reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
-- [CLI tools](reference/tools.md): Reads a failing seed's bundle: events, stacks, fault timeline.
-- [Compatibility](reference/compatibility.md): What go-dst-kit promises before v1, what it will promise from v1.0.0, and what it doesn't.
-- [Performance](reference/performance.md): What production pays for a World, and how fast a simulation runs.
-- [Changelog](reference/changelog.md): v0.3.0 will be the first public release.
+- [CLI tools](reference/tools.md): The bundle's format and the command's output are experimental.
+- [Compatibility](reference/compatibility.md): This page says what go-dst-kit promises before v1, what it will promise from v1.0.0, and what it doesn't promise.
+- [Performance](reference/performance.md): This page measures what production code pays for using a World, and how fast a simulation runs.
+- [Changelog](reference/changelog.md): v0.3.0 is the first public release of go-dst-kit.
 
 ## Field notes
 
-- [What it found](case-studies/index.md): Each adoption migrated a real project onto a World (mostly with `dstmigrate`), modelled the faults in its contract, added workloads and checks proven on planted bugs, and swept seeds.
-- [Worked example: yamux](case-studies/yamux.md): yamux multiplexes streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
-- [Limits](limits.md): What a passing sweep doesn't tell you.
-- [Related work](related-work.md): Each project's claims were checked against its own documentation on 2026-12-04.
+- [What it found](case-studies/index.md): Each of these adoptions took a real open-source project and:
+- [Worked example: yamux](case-studies/yamux.md): yamux multiplexes many streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
+- [Limits](limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
+- [Related work](related-work.md): Each project's claims below were checked against its own documentation in December 2026.
 
 ## API
 

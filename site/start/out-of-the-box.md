@@ -1,17 +1,22 @@
 # What you get out of the box
 
-A test names its faults, its checks and a workload. The kit brings the
-rest: the faults it injects, the bugs it reports unasked, and tools for
-when a seed fails.
+A test names its faults, its checks and its workload. The kit provides
+the rest: the faults it injects, the bugs it reports without being
+asked, and tools for when a seed fails.
 
 ## Faults
 
-A fault breaks something the program depends on, at a moment and rate
-the seed picks. Enable faults by name in `Options.Faults`.
-`dsttest.DefaultFaults()` is a broad start, and `faults.PowerLossEffects()`,
-`faults.Network()` and `faults.Gray()` enable a group. Each fault is
-still off in some seeds and at a random rate in others, so a sweep
-covers quiet runs and stormy ones ([Faults and the swarm](/internals/faults)).
+A fault breaks something the program depends on, at a moment and a
+rate that the seed picks. You enable faults by name in
+`Options.Faults`:
+
+- `dsttest.DefaultFaults()` is a broad set to start with.
+- `faults.PowerLossEffects()`, `faults.Network()` and `faults.Gray()`
+  each enable a group.
+
+Even when enabled, each fault is off in some seeds and runs at a random
+rate in others, so a sweep covers both quiet runs and stormy ones
+([Faults and the swarm](/internals/faults)).
 
 ### Hosts and processes
 
@@ -61,10 +66,11 @@ and exact semantics. Your own faults plug into the same machinery
 
 ## Detectors
 
-You write the checks: `Always`, `Final`, `Sometimes`, and the
-`check` package's history checkers ([Checks that mean
-something](/guides/checks)). The detectors below fail a seed on their
-own, with the evidence.
+You write the checks yourself, with `Always`, `Final`, `Failf` and
+`Sometimes`, and the `check` package's history checkers
+([Checks that mean something](/guides/checks)). The detectors below
+need no code from you. Each one fails a seed on its own and reports the
+evidence.
 
 | Detector | What it reports |
 |---|---|
@@ -77,13 +83,16 @@ own, with the evidence.
 | Data races | under `-race`, a race between a simulated and a raw goroutine fails the seed with the detector's report; races between simulated goroutines are invisible ([Limits](/limits#atomics-and-data-races)) |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error is reported as one failed seed, with its output |
 
-[Escapes](/guides/escapes) also covers `dstlint`, which finds escapes
-before a run.
+An *escape* is code that bypasses the World, such as a real
+`time.Sleep`. [Escapes](/guides/escapes) also covers `dstlint`, which
+finds escapes before a run.
 
 ## Tools
 
-A failing seed prints its replay line and writes a bundle. These tools
-help you understand it, find rarer failures, and keep checks honest.
+A failing seed prints its replay command and writes a *bundle*, a
+directory with the run's events, stacks and fault timeline. These tools
+help you understand a failure, find rarer ones, and make sure your
+checks still catch their bugs.
 
 | Tool | What it does |
 |---|---|

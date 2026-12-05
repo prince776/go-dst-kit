@@ -29,13 +29,13 @@ export default defineConfig({
           { text: 'Quickstart', link: '/start/quickstart' },
           { text: 'The mental model', link: '/start/concepts' },
           {
-            text: 'Tutorial: a replicated store',
+            text: 'Tutorial: a replicated KV store',
             collapsed: false,
             items: [
-              { text: '1. A store on a host', link: '/tutorial/1-a-store-on-a-host' },
+              { text: '1. A KV store on a host', link: '/tutorial/1-a-store-on-a-host' },
               { text: '2. The network', link: '/tutorial/2-the-network' },
               { text: '3. Disks and crashes', link: '/tutorial/3-disks-and-crashes' },
-              { text: '4. Checks', link: '/tutorial/4-checks' },
+              { text: '4. A replica, and fresh reads', link: '/tutorial/4-checks' },
               { text: '5. Faking a service', link: '/tutorial/5-faking-a-service' },
               { text: '6. A failing seed', link: '/tutorial/6-a-failing-seed' },
               { text: '7. CI and guided exploration', link: '/tutorial/7-ci-and-guided-exploration' },
@@ -51,7 +51,6 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Migrating your code', link: '/guides/migrating' },
-          { text: 'Upgrading from v0.2.x', link: '/guides/upgrading' },
           { text: 'Escapes', link: '/guides/escapes' },
           { text: "Services you don't run", link: '/guides/services' },
           { text: 'Your own filesystem or network', link: '/guides/devices' },

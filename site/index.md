@@ -31,7 +31,14 @@ features:
 
 ## What a test looks like
 
+This is an ordinary Go test of a replicated store. It runs three
+database hosts and a workload of clients under the default faults, and
+checks the store's promises during and after the run:
+
 <<< @/snippets/home/home_test.go#test
+
+When a seed breaks a promise, the test fails with the seed, the faults
+it drew and a command that replays it:
 
 ```text
 --- FAIL: TestStore
@@ -41,16 +48,17 @@ features:
         replay: go test -run '^TestStore$' -v ./ -dst.seed=2891 -dst.v
 ```
 
-A seed is the source of every decision in a run. Five hundred seeds are
-five hundred histories, each with its own crashes, delays and
-interleavings, and each replayable. They're samples, not every possible
-history, so run more nightly.
+A seed is the source of every decision in a run. Five hundred seeds
+give five hundred histories, each with its own crashes, delays and
+interleavings, and each one replays. They are samples, not every
+possible history, so run more seeds every night.
 
 ## Where to start
 
-- **New here?** Read [Why simulate?](/start/why), then [the
-  quickstart](/start/quickstart) finds three bugs in a twenty-line store.
-- **Existing project?** [Migrating your code](/guides/migrating) starts
-  with one command and says what's left, from a weekend to a project.
-- **How can it work?** [How it works](/internals/) goes from the
-  scheduler to guided exploration.
+- **New here?** Read [Why simulate?](/start/why). Then [the
+  quickstart](/start/quickstart) finds three bugs in a twenty-line note
+  store.
+- **Have an existing project?** [Migrating your code](/guides/migrating)
+  starts with one command and tells you what is left to do.
+- **Wondering how it can work?** [How it works](/internals/) explains
+  everything from the scheduler to guided exploration.

@@ -1,20 +1,23 @@
 # Using with coding agents
 
 A coding agent can adopt the kit, write simulation tests and debug
-failing seeds as you would. The kit gives it skills, docs it can read
-whole, and output it can parse.
+failing seeds the way you would. The kit gives it three things: skills,
+docs it can read whole, and output it can parse.
 
 ## Skills
 
-A skill is a procedure an agent loads when the task matches: each step
-carries the judgement the guides teach (why, the trap, how to check it
-worked), and each skill ends with "Read when" pointers to the pages for
-depth, as paths in the module (`$KIT/site/guides/checks.md`, `$KIT`
-being the kit's directory in the module cache, which the `go list -m`
-command below prints) and on the site. Long checklists sit in files
-beside the skill. CI checks that every identifier, command, JSON field,
-page and pointer a skill or its files name exists, and that every
-complete code block compiles.
+A skill is a written procedure that an agent loads when its task
+matches. Each step carries the judgement the guides teach: why the step
+matters, the usual trap, and how to check that it worked. Each skill
+ends with "Read when" pointers to the pages that go deeper. The pointers
+are given both as site pages and as paths in the module, such as
+`$KIT/site/guides/checks.md`, where `$KIT` is the kit's directory in the
+module cache (the `go list -m` command below prints it). Long
+checklists sit in files next to the skill.
+
+The repository's tests check that every identifier, command, JSON
+field, page and pointer a skill names exists, and that every complete
+code block in a skill compiles.
 
 | Skill | For |
 |---|---|
@@ -29,20 +32,20 @@ complete code block compiles.
 | `triage-seed` | bug or test, with evidence; fix it and keep it fixed, never by weakening the test |
 | `report-bug` | a found bug as a regression test and a drafted upstream report (never posted unasked) |
 
-The skills are in the repository's `skills/` folder. Copy them into your
-project, at your module's kit version:
+The skills are in the repository's `skills/` folder. To use them, copy
+them into your project from the kit version your module uses:
 
 ```sh
 mkdir -p .claude/skills
 cp -r "$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)"/skills/* .claude/skills/
 ```
 
-That path is where Claude Code reads project skills; use your agent's
-own folder if it differs.
+`.claude/skills` is where Claude Code reads project skills. If your
+agent uses another folder, copy them there instead.
 
-Each skill is a `SKILL.md` with `name` and `description` front matter,
-so other agents that read that format can use them. For an agent that
-reads `AGENTS.md`, add this to yours:
+Each skill is a `SKILL.md` file with `name` and `description` front
+matter, so other agents that read that format can use them too. If your
+agent reads an `AGENTS.md` file, add this section to it:
 
 ```md
 ## Simulation tests (go-dst-kit)
@@ -55,20 +58,23 @@ reads `AGENTS.md`, add this to yours:
 ## Docs an agent can read whole
 
 The site follows the [llms.txt](https://llmstxt.org) convention:
-[`/llms.txt`](/llms.txt) indexes every page in a line each, and
-[`/llms-full.txt`](/llms-full.txt) is every page in reading order, code
-samples in place, then `go doc -all` of each public package. Every page
-also has a Markdown copy at its path plus `.md`, such as
-`/guides/fakes.md`.
 
-For exact signatures, use `go doc`: it always matches the module's
-version.
+- [`/llms.txt`](/llms.txt) lists every page, one line each.
+- [`/llms-full.txt`](/llms-full.txt) contains every page in reading
+  order with its code samples, followed by `go doc -all` of each public
+  package.
+- Every page also has a Markdown copy at its path plus `.md`, such as
+  `/guides/fakes.md`.
+
+For exact signatures, use `go doc`, which always matches the version in
+your module.
 
 ## Output an agent can parse
 
-`-dst.json=-` writes a record per seed and a summary per `Run` call
-among `go test`'s lines, each one line starting with `{"kind":`. A
-failing record from [chapter 6](/tutorial/6-a-failing-seed)'s planted
+With `-dst.json=-`, the test writes one JSON record per seed and a
+summary per `Run` call, mixed in with `go test`'s own output. Each
+record is a single line that starts with `{"kind":`. Here is a failing
+seed's record from [chapter 6](/tutorial/6-a-failing-seed)'s planted
 bug, pretty-printed:
 
 ```json
@@ -101,15 +107,16 @@ bug, pretty-printed:
 }
 ```
 
-The summary ends the call:
+The summary line comes last for each `Run` call:
 
 ```json
 {"kind":"summary","schema":2,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
 ```
 
-`schema` changes only when a field changes meaning or goes away
-([every field](/reference/flags#json-records)). From the record's
-`bundle`, `dst explain -json` says what failed and where to read first:
+`schema` changes only when a field changes its meaning or is removed
+([every field](/reference/flags#json-records)). Given the record's
+`bundle` directory, `dst explain -json` says what failed and which code
+to read first:
 
 ```sh
 $ dst explain -json /var/folders/…/TestPlanted/1
@@ -140,6 +147,6 @@ $ dst explain -json /var/folders/…/TestPlanted/1
   ]
 ```
 
-`dst trace -json` prints events one per line, filtered by host,
-goroutine, kind or time, and `dstlint -json` reports escapes. See [CLI
-tools](/reference/tools).
+`dst trace -json` prints the bundle's events, one per line, filtered by
+host, goroutine, kind or time. `dstlint -json` reports escapes in the
+same way. See [CLI tools](/reference/tools).

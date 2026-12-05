@@ -1,103 +1,114 @@
 # Escapes
 
-You need this when a seed doesn't replay, a run warns of a real-time
-wait, or you're auditing a migration. Code that waits outside the World
-**escapes** into real time, which no seed controls, so its failing seed
-may not replay.
+Code that waits outside the World **escapes** into real time. No seed
+controls real time, so a failing seed with an escape may not replay.
+Read this page when a seed doesn't replay, when a run warns of a
+real-time wait, or when you audit a migration.
 
-`examples/mistakes/escapes` is a database client with three escapes from real
-libraries, each beside its fix.
+The example `examples/mistakes/escapes` is a database client with three
+escapes that come from real libraries, each next to its fix.
 
 ## Hard failures
 
-These fail the run, with the stack:
+These fail the run, and the report includes the stack:
 
 - **A goroutine started outside the World waits on a simulated
-  context,** like `database/sql`'s and `pgx`'s cancel watchers:
+  context.** `database/sql` and `pgx` do this in their cancel watchers.
+  The example's version looks like this:
 
   <<< @/../examples/mistakes/escapes/escapes.go#watcher
 
-  Its `Done` (or `Err`, `Deadline`) call would wake at a real moment.
-  Use `dst.AfterDone(ctx, conn.Close)`.
-- **A dead process's handle is used** (from a package variable across a
-  restart, or by another process via Go memory). A killed process's own
-  deferred `Close` at the run's end is fine.
-- **A World operation from a goroutine the World didn't start**, and a
-  goroutine blocked outside the World, or computing on the CPU, for 10s
-  of wall time (the watchdog; 50s under `-race`).
+  Its `Done` call (or `Err`, or `Deadline`) would wake at a real moment.
+  Use `dst.AfterDone(ctx, conn.Close)` instead.
+- **A dead process's handle is used,** for example from a package
+  variable across a restart, or by another process through shared Go
+  memory. A killed process's own deferred `Close` at the end of the run
+  is fine.
+- **A World operation comes from a goroutine the World didn't start.**
+- **A goroutine is blocked outside the World, or computing, for 10s of
+  wall time** (50s under `-race`). This is the watchdog, described
+  below.
 
 ## Warnings: blocked or busy
 
-A goroutine holding the simulation for `StallWarn` (250ms of wall time)
-without a World operation is reported as:
+Only one goroutine runs at a time in a simulation. A goroutine that
+keeps the simulation for `StallWarn` (250ms of wall time) without
+reaching a World operation is reported in one of two ways:
 
-- **Blocked outside the World** (in `time.Sleep`, a select or receive on
-  a real timer or channel, a raw lock or WaitGroup, I/O): an escape,
-  named with your frame it waits from:
+- **Blocked outside the World,** for example in `time.Sleep`, in a
+  select or receive on a real timer or channel, on a `sync.Mutex` or
+  `sync.WaitGroup`, or in I/O. This is an escape, and the warning names
+  the frame of your code it waits from:
 
   ```
   warning, in 3 seeds (first 1): client was blocked outside the World for 300ms
   of wall time, in select at golang.org/x/time/rate.(*Limiter).wait (rate.go:280)
   ```
 
-- **Busy**: running or runnable in two samples, for `BusyAfter` (2s). A
-  slow step, not an escape.
+- **Busy:** running or runnable in two samples taken `BusyAfter` (2s)
+  apart. This is a slow step, not an escape.
 
-Warnings don't fail the run (`Report.Stalls`, logged once per site).
-`-dst.strict` (`Options.StrictEscapes`) fails on blocked ones only, since
-busy depends on machine speed. On slow CI, raise `StallWarn` and
-`BusyAfter`.
+Warnings don't fail the run. They are in `Report.Stalls`, and each
+place is logged once. `-dst.strict` (`Options.StrictEscapes`) makes the
+blocked ones fail the run, but not the busy ones, which depend on the
+machine's speed. On a slow machine, such as a shared CI runner, raise
+`StallWarn` and `BusyAfter`.
 
-The **watchdog** fails the run when one goroutine holds the simulation
-for 10s of wall time (50s under `-race`): blocked outside the World, or
-computing while the process used at least half that in CPU (or for six
-times that, whatever the CPU). A goroutine merely starved on a loaded
-machine isn't failed as looping. The failure says how much CPU the
-process used, and, when the goroutine was in go-dst-kit's own code, says
-so and asks for a report.
+The **watchdog** fails the run when one goroutine keeps the simulation
+for 10s of wall time (50s under `-race`). That happens when the
+goroutine is blocked outside the World, or computing while the process
+used at least half that time in CPU (or for six times that, whatever the
+CPU). A goroutine that is merely starved on a loaded machine isn't
+failed as looping. The failure says how much CPU the process used. When
+the goroutine was in go-dst-kit's own code, it says so and asks you to
+report it as a bug.
 
-The example's other two escapes are blocked warnings: `x/time/rate`'s
-`Wait` and an AWS SDK-style retryer's `time.Sleep`. Fix them with
-`integration/x/rate` (x/time's limiter on the World's clock) and `w.Sleep`.
+The example's other two escapes show up as blocked warnings:
+`x/time/rate`'s `Wait`, and the `time.Sleep` in a retryer like the AWS
+SDK's. Fix them with `integration/x/rate` (x/time's limiter on the
+World's clock) and with `w.Sleep`.
 
 ## What the run doesn't see
 
 - **A short real wait.** A 10ms `time.Sleep` ends before the watcher
-  looks (250ms, plus up to a fifth), yet breaks determinism. `dstlint`
-  catches it.
-- **A Done channel captured before the goroutine started**
-  (`done := ctx.Done(); go func() { <-done }()`). `dstlint` reports it.
-- **A goroutine with its own profiler labels** (`pprof.Do`) hides from
-  the watcher.
+  looks (after 250ms, plus up to a fifth more), yet it still breaks
+  determinism. `dstlint` catches it.
+- **A Done channel captured before the goroutine started,** as in
+  `done := ctx.Done(); go func() { <-done }()`. `dstlint` reports it.
+- **A goroutine with its own profiler labels** (`pprof.Do`). It hides
+  from the watcher.
 
 ## Remedies dstlint points to
 
 [Compatibility](/reference/compatibility#fidelity-how-close-the-simulation-is-to-the-real-thing)
-lists what a simulation doesn't model (package-level variables, the
-pid and environment, exit, signals, cgo); dstlint reports each in
-simulated code. The fixes that need more than a substitution:
+lists what a simulation doesn't model, such as package-level
+variables, the process id and environment, exit, signals and cgo.
+dstlint reports each of them in simulated code. These are the fixes
+that need more than a substitution:
 
 - **`iter.Pull`** runs the sequence on a coroutine the World didn't
   start, so a World operation in it fails the run. Range over the
   sequence instead.
 - **A finalizer that asserts an object was closed** (and exits if not)
-  misfires in a simulation, where a crash abandons a machine's objects
-  open. Don't register it for objects made in a simulated World
-  (`dst.Simulated(w)` at construction), and find leaks with the runner
-  instead: goroutines left at a run's end, or an `h.Final` that counts
-  what is still open.
-- **A pooled value that is itself World-bound** (a `*dst.Timer` in a
-  `dst.Pool`): `New` can't know the caller's World. Branch where the
-  World is known: `if dst.Simulated(w)`, make one in `w`; otherwise take
-  one from the pool, which keeps the real World's pooling exactly.
-- **An exported API that returns a channel** (`CloseChan() <-chan
-  struct{}`): dstmigrate changes its result to `dst.Chan[T]`, which
-  breaks callers. Keep the signature with `c.Raw()`, the native channel
-  behind a real World's `dst.Chan` (it panics on a simulated one), and
-  give simulated callers the `dst.Chan` through another method.
-- **A receive-only channel a library hands you** is used through
-  `dst.RecvOnly(ch)`, in the real World only: a simulated World can't
-  wait on it. Fake the library in a simulation.
+  misfires in a simulation, where a crash leaves a machine's objects
+  open. Don't register it for objects made in a simulated World (check
+  `dst.Simulated(w)` at construction). Find leaks with the runner
+  instead: goroutines left at the end of a run, or an `h.Final` that
+  counts what is still open.
+- **A pooled value that is itself tied to a World,** such as a
+  `*dst.Timer` in a `dst.Pool`. The pool's `New` can't know the
+  caller's World. Branch where the World is known: if
+  `dst.Simulated(w)`, make a fresh one in `w`, and otherwise take one
+  from the pool. The real World then keeps its pooling exactly.
+- **An exported API that returns a channel,** such as `CloseChan()
+  <-chan struct{}`. dstmigrate changes its result to `dst.Chan[T]`,
+  which breaks callers. Keep the signature with `c.Raw()`, which returns
+  the native channel behind a real World's `dst.Chan` (it panics on a
+  simulated one), and give simulated callers the `dst.Chan` through
+  another method.
+- **A receive-only channel that a library hands you** is used through
+  `dst.RecvOnly(ch)`, with the real World only, because a simulated
+  World can't wait on it. Fake the library in a simulation.
 
 ## dstlint
 
@@ -105,43 +116,52 @@ simulated code. The fixes that need more than a substitution:
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 ```
 
-It checks **simulated code**: a package one of whose non-test files
-imports `dst`, or any of whose files has a `//dst:simulated` comment
-(`dstmigrate` writes one into each package it rewrites). A `_test.go`
-file is checked only when it imports a go-dst-kit package, and not when
-it builds the real World (imports `realworld`) without importing
-`dsttest`: that is the package's ordinary tests on the real World, as
-`dstmigrate -tests -test-world 'realworld.Default()'` writes them, and
-nothing simulated runs them. A helper that simulations call belongs in a
-test file that doesn't import `realworld`, where it is checked. Two
-opt-outs, each a written-down decision:
+dstlint checks **simulated code**: a package in which one of the
+non-test files imports `dst`, or one of the files has a
+`//dst:simulated` comment. `dstmigrate` writes that comment into each
+package it rewrites.
 
-- `//dst:real` in any file of a package takes the whole package out, for
-  one that imports `dst` only to wire up the real World;
-- `//dst:ok rule: why` excuses one line of that rule, `//dst:ok why` of
-  every rule. A reason that starts with a word and a colon (`Note: ...`)
-  reads as rules, and dstlint reports the unknown one; write
-  `//dst:ok: Note: ...` to excuse every rule with it.
+A `_test.go` file is checked only when it imports a go-dst-kit package.
+It is not checked when it builds the real World (imports `realworld`)
+without importing `dsttest`. Such a file holds the package's ordinary
+tests on the real World, as `dstmigrate -tests -test-world
+'realworld.Default()'` writes them, and nothing simulated runs them. A
+helper that simulations call belongs in a test file that doesn't import
+`realworld`, where it is checked.
 
-`-scope` prints each package's verdict and why. When none of the
+There are two ways to opt out, and each is a decision written down in
+the code:
+
+- `//dst:real` in any file of a package takes the whole package out.
+  Use it for a package that imports `dst` only to set up the real World.
+- `//dst:ok rule: why` excuses one line from that rule, and `//dst:ok
+  why` excuses it from every rule. A reason that starts with a word and
+  a colon (`Note: ...`) reads as a rule name, and dstlint reports the
+  unknown rule. Write `//dst:ok: Note: ...` to excuse every rule with
+  such a reason.
+
+`-scope` prints each package's verdict and the reason. When none of the
 packages it was given is in scope, dstlint says it checked nothing.
 
-It reports raw goroutines, channels, selects, the clock, sync
-primitives, `sync/atomic` (`[atomic]`: dst's typed atomics are
-explored), context timers, global randomness and os, net, net/http and
-gRPC entry points, with their World replacements
-([Substitutions](/reference/substitutions) is the same table), and a
-`dst.Step` whose error is thrown away (`[step-result]`), and
-`realworld.Default` or `realworld.New` outside `main` of package `main`
-(`[real-world]`: a fallback to the real World runs the code outside the
-simulation; use `dst.Or(w)`, or leave the World nil). Two rules
-target these escapes:
+dstlint reports raw goroutines, channels, selects, the clock, sync
+primitives, `sync/atomic` (rule `atomic`, because dst's typed atomics
+are explored), context timers, global randomness, and the entry points
+of os, net, net/http and gRPC, each with its World replacement
+([Substitutions](/reference/substitutions) is the same table). It also
+reports:
 
-- a `go` statement whose function captures a context or Done channel,
-  or is passed a context, with `dst.AfterDone` as the fix; `//dst:ok`
-  can't excuse it;
-- `x/time/rate`'s real-clock methods (`Wait`, `WaitN`, `Allow`,
-  `Reserve`, `Reservation.Delay`), pointing to `integration/x/rate` or the
-  forms taking `w.Now()`.
+- A `dst.Step` whose error is thrown away (rule `step-result`).
+- A `realworld.Default` or `realworld.New` outside `main` of package
+  `main` (rule `real-world`). Falling back to the real World runs the
+  code outside the simulation. Use `dst.Or(w)`, or leave the World nil.
 
-On `examples/mistakes/escapes` it reports all three plants.
+Two rules target the escapes on this page:
+
+- A `go` statement whose function captures a context or a Done channel,
+  or is passed a context. The fix is `dst.AfterDone`, and `//dst:ok`
+  can't excuse it.
+- `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
+  `Allow`, `Reserve`, `Reservation.Delay`). The fix is
+  `integration/x/rate`, or the forms that take `w.Now()`.
+
+On `examples/mistakes/escapes`, dstlint reports all three escapes.

@@ -37,10 +37,11 @@ type FakeHSM struct{}
 
 func (FakeHSM) Sign(data []byte) ([]byte, error) { return data, nil }
 
-// Bank is a service the program calls and the test fakes.
-type Bank struct{}
-
-func (*Bank) Transfer(order string) error { return nil }
+// Bank is the program's client for a bank's API: the real client in
+// production, the test's fake in a test.
+type Bank interface {
+	Transfer(order string) error
+}
 
 var ErrUnavailable = errors.New("bank unavailable")
 
@@ -54,10 +55,11 @@ func sign(w *dst.World, msg []byte) ([]byte, error) {
 }
 
 // pay shows a call to a service.
-func pay(ctx context.Context, w *dst.World, bank *Bank, order string) error {
+func pay(ctx context.Context, w *dst.World, bank Bank, order string) error {
 	// #region call
-	_, err := dst.Call(w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
-		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) })
+	_, err := dst.Call(w, ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
+		dst.Errors{Before: func() error { return ErrUnavailable }},           // the error a refused call returns
+		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) }) // the call itself
 	// #endregion call
 	return err
 }
@@ -76,4 +78,4 @@ func (db *DB) ack(reply func()) error {
 	return nil
 }
 
-var _, _ = sign, pay
+var _ = sign

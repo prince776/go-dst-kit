@@ -2,16 +2,21 @@
 
 Deterministic simulation testing for ordinary Go.
 
-Distributed and storage systems fail between steps: a crash after a
-write but before its fsync, a partition during a leader change, a retry
-that lands after its timeout. Ordinary tests rarely reach these, and
-can't repeat them when they do. go-dst-kit runs a whole cluster in one
-process under crashes, power loss, partitions and disk errors, and one
-seed decides every choice, so a failing seed replays step for step.
+Distributed and storage systems usually fail in the gap between two
+steps, for example:
+
+- A crash after a write but before its fsync.
+- A partition during a leader change.
+- A retry that lands after its request timed out.
+
+Ordinary tests rarely reach these, and can't repeat them when they do.
+go-dst-kit runs a whole cluster in one process under crashes, power
+loss, partitions and disk errors. One seed decides every choice, so a
+failing seed replays step for step.
 
 Your code takes a `*dst.World` and uses it for goroutines, channels,
-time, files and the network: the standard library in production, a
-simulation in tests.
+time, files and the network. In production, the World is exactly the
+standard library. In tests, it is a simulation.
 
 ## A first test
 
@@ -69,8 +74,8 @@ hides, in ten minutes.
   links), clocks and the services you fake. Each seed draws its own mix.
 - **Detectors** that fail a seed on their own: deadlocks, stuck work,
   panics, nondeterminism, and code escaping the World.
-- **Debugging**: replay any seed with a log of every step; `dst explain`
-  says where to look; `-dst.breakat` stops a debugger at a step.
+- **Debugging**: replay any seed with a log of every step. `dst explain`
+  says where to look, and `-dst.breakat` stops a debugger at a step.
 - **Checks you can trust**: a planted bug proves each check catches what
   it's for (`dsttest.Plants`).
 - **Migration tools**: `dstmigrate` rewrites a package onto the World and
@@ -91,13 +96,17 @@ go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ## Learn more
 
 - [Why simulate?](site/start/why.md) and the [quickstart](site/start/quickstart.md)
-- [The tutorial](site/tutorial/1-a-store-on-a-host.md): a replicated store in seven chapters
+- [The tutorial](site/tutorial/1-a-store-on-a-host.md): a replicated KV store in seven chapters
 - [Migrating your code](site/guides/migrating.md)
 - [Using with coding agents](site/start/agents.md): skills, llms.txt, JSON output
 - [FAQ](site/start/faq.md): code changes, cost, limits, how it compares
-- [Case studies](site/case-studies/index.md): 15 bugs in hashicorp/raft,
-  11 in rosedb, 38 findings in cockroachdb/pebble, 11 in
-  hashicorp/memberlist, 5 bugs in go-diskqueue
+- [Case studies](site/case-studies/index.md): what it found in real
+  projects:
+  - 15 bugs in hashicorp/raft
+  - 11 in rosedb
+  - 38 findings in cockroachdb/pebble
+  - 11 in hashicorp/memberlist
+  - 5 bugs in go-diskqueue
 
 ## License
 

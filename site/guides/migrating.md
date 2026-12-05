@@ -3,12 +3,12 @@
 To test an existing Go service or library in simulation, its code must
 do everything that waits or is nondeterministic through a `*dst.World`.
 Your goroutines and channels keep their shape. `dstmigrate` rewrites
-your own packages; you handle the libraries that start goroutines or do
+your own packages. You handle the libraries that start goroutines or do
 I/O on their own, and you write the test harness.
 
 ## How hard will it be?
 
-Four levels, by the code's shape:
+There are four levels, depending on the shape of the code:
 
 | Level | Shape | What you write beyond `dstmigrate` |
 |---|---|---|
@@ -17,16 +17,17 @@ Four levels, by the code's shape:
 | **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
 | **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs |
 
-The hardest dependency sets the level: a small service using a UDP
-library with its own goroutines is L4 for that part.
+The hardest dependency sets the level. For example, a small service
+that uses a UDP library with its own goroutines is L4 for that part.
 
 ## Step 1: give the code a World
 
-Pass the World like a logger: into constructors, kept in a field.
+Pass the World around like a logger: into constructors, and keep it in
+a field. Here is a server in your production code:
 
 <<< @/snippets/migrating/server.go#server
 
-In `main`, the World is real:
+In `main`, you create the real World and pass it in:
 
 <<< @/snippets/migrating/cmd/server/main.go#main
 
@@ -34,7 +35,7 @@ In tests, `dsttest` gives each simulated process its own World.
 
 ### If you're a library
 
-A library's constructors usually can't change signature without
+A library usually can't change its constructors' signatures without
 breaking its callers. Add a World field to its options instead:
 
 <<< @/snippets/migrating/lib/lib.go#config
@@ -42,32 +43,34 @@ breaking its callers. Add a World field to its options instead:
 - **Callers that don't set the field keep working.** `dst.Or(nil)` is
   the real World outside a simulation.
 - **A simulation sets the field.**
-- **Read it once, in the constructor,** and keep it: the World must not
-  change under a running instance.
+- **Read it once, in the constructor,** and keep it, because the World
+  must not change under a running instance.
 
 If a test forgets to set the field, `dst.Or(nil)` falls back to the
 World of the simulated goroutine that called it, so the run stays
-simulated. The sweep then warns once per place, since a field left unset
-(or wiped by a struct assignment) is usually a mistake:
+simulated. A field left unset, or wiped by a struct assignment, is
+usually a mistake, so the sweep warns once for each place where this
+happened:
 
 ```text
 dsttest: warning: a nil World fell back to the simulated one at lib.go:14 (lib.(*Config).world) in 50 of 50 seeds (50 times): a World field left unset? (dst.Or)
 ```
 
 ::: warning Don't fall back to `realworld.Default()`
-`if w == nil { w = realworld.Default() }` is fine in production, but in a
-simulation it silently runs the *real* World: real sleeps, real files,
-nondeterminism, no report. Fall back with `dst.Or(w)` instead, or leave
-the World nil. dstlint reports it as `real-world`: every
-`realworld.Default` or `realworld.New` in simulated code outside `main`
-of package `main`.
+`if w == nil { w = realworld.Default() }` is fine in production. In a
+simulation, though, it silently runs the *real* World, with real
+sleeps, real files and nondeterminism, and nothing reports it. Fall back
+with `dst.Or(w)` instead, or leave the World nil. dstlint reports the
+real World made in simulated code as `real-world`: every
+`realworld.Default` or `realworld.New` outside `main` of package `main`.
 :::
 
 ::: tip The last resort: `dst.Current()`
-An owner-less helper no World reaches can call `dst.Current()`. A
-goroutine a simulated World started gets its process's World; any other
-silently gets the real one, even in a simulation. Prefer passing a
-World. `dstlint` reports every use.
+A helper function that no World reaches can call `dst.Current()`. In a
+goroutine that a simulated World started, it returns that process's
+World. In any other goroutine, it silently returns the real World, even
+in a simulation. Prefer passing a World. `dstlint` reports every use of
+`dst.Current()`.
 :::
 
 ## Step 2: let dstmigrate do the substitutions
@@ -78,7 +81,7 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
 ```
 
 `-world` says where each type keeps its World (`$` is the receiver).
-The rewrite is in place:
+dstmigrate rewrites the files in place:
 
 | Before | After |
 |---|---|
@@ -93,61 +96,64 @@ The rewrite is in place:
 | `rand.IntN(n)` | `w.Rand().IntN(n)` |
 | `atomic.AddInt64(&s.n, 1)` on a field only atomics touch | `s.n.Add(1)`, with `n dst.Int64` |
 
-Where it finds no World it writes `__w`, which won't compile, rather than
-escape silently: its summary lists each by line and column. Every row it
-can make is in [Substitutions](/reference/substitutions); what it
-can't, it keeps and reports, with why.
+Where it finds no World to use, it writes `__w`, which won't compile,
+rather than leave a silent escape. Its summary lists each of these by
+line and column. Every substitution it can make is in
+[Substitutions](/reference/substitutions). Code it can't rewrite is
+kept and reported, with the reason.
 
 Useful flags:
 
-- `-tests` also migrates `_test.go` files; `-test-world` names their
-  World (often the real one).
+- `-tests` also migrates `_test.go` files, and `-test-world` names
+  their World (often the real one).
 - `-world-field 'Config.World'` writes the library pattern above.
-- `-world-param 'helper'` adds the World as an owner-less helper's first
-  parameter, at every call too.
-- `-real-fs 'tools.go'` leaves a file's `os` calls alone (operator tools,
-  test fixtures).
+- `-world-param 'helper'` adds the World as the first parameter of a
+  helper function, and passes it at every call.
+- `-real-fs 'tools.go'` leaves a file's `os` calls alone, for example in
+  operator tools or test fixtures.
 
 ### select
 
-Each case becomes a callback; a variable carries a `return` or `break`:
+Each case of a `select` becomes a callback. A variable carries a
+`return` or `break` out of the callback:
 
 <<< @/snippets/migrating/server.go#select
 
-Like Go's, `Select` picks at random among the ready cases (in a
-simulation, by the seed), runs `dst.Default(fn)` if none is ready and
-there is one, and otherwise waits. On the real World `Select` costs
-about 4× a native `select` (reflection). On hot paths with two or three
-cases and no default, `dst.Select2` and `dst.Select3` compile to a
-native one.
+Like Go's `select`, `dst.Select` picks at random among the ready cases
+(in a simulation, the seed picks). If no case is ready, it runs
+`dst.Default(fn)` when there is one, and otherwise waits. On the real
+World, `Select` costs about 4 times a native `select`, because it uses
+reflection. On hot paths with two or three cases and no default,
+`dst.Select2` and `dst.Select3` compile to a native `select`.
 
 ## Step 3: find and fix what escaped
 
-dstmigrate marked each package it rewrote as simulated, with a comment
-in one of its files:
+dstmigrate marks each package it rewrote as simulated, with a comment
+in one of the package's files:
 
 <<< @/snippets/migrating/store/store.go#directive
 
-A package whose code imports `dst` is checked with or without it ([what
-dstlint checks](/guides/escapes#dstlint)). Run the linter:
+A package whose code imports `dst` is checked with or without this
+comment ([what dstlint checks](/guides/escapes#dstlint)). Now run the
+linter:
 
 ```text
 $ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
 …/store/log.go:7:14: time.Now escapes the World; use w.Now() [escape]
 ```
 
-Each report names its World replacement: make it, or excuse the line
-with `//dst:ok` and a reason. On a large codebase, adopt one rule at a
-time. Each report ends with its rule's name, and `-only` runs just the
-rules you name:
+Each report names the World replacement to use. Make the change, or
+excuse the line with `//dst:ok` and a reason. On a large codebase,
+adopt one rule at a time. Each report ends with its rule's name, and
+`-only` runs just the rules you name:
 
 ```sh
 dstlint -only escape ./...                # first the escapes
 dstlint -only escape,real-clock ./...     # then add a rule, in CI too
 ```
 
-Once the list is most of the rules, turn it around: plain `dstlint` with
-`-disable` for the few not yet clean.
+Once the list covers most of the rules, turn it around: run plain
+`dstlint`, with `-disable` for the few rules that are not clean yet.
 
 ### What the linter can't fix for you
 
@@ -167,46 +173,49 @@ Once the list is most of the rules, turn it around: plain `dstlint` with
 
 Every simulated host and process runs in one Go process, and a sweep
 runs several seeds at once. A package-level variable is shared by all
-of them, and kept across a process's restart.
+of them, and it keeps its value across a simulated process's restart.
 
 - **A package-level lock, WaitGroup, Once or Cond** (`dstlint`'s
-  `global-primitive`) is shared by the seeds running at once. One
-  simulation can't wake another's goroutines, so the World fails the
-  run as misuse, naming the primitive. Move it, with the state it
-  guards, into the instance that owns that state:
+  `global-primitive` rule) is shared by the seeds running at the same
+  time. One simulation can't wake another's goroutines, so the World
+  fails the run as misuse and names the primitive. Move it, with the
+  state it guards, into the instance that owns that state:
 
   <<< @/snippets/migrating/globals.go#per-instance
 
-- **A package-level `sync.Once` for a one-time setup** that never waits
-  on anything and computes a value no simulation changes (a parsed
-  table, a compiled regexp): use `dst.OnceFunc`, `OnceValue` or
-  `OnceValues`, which work in a simulation even when made outside one.
+- **A package-level `sync.Once` for a one-time setup,** such as parsing
+  a table or compiling a regexp, that never waits on anything and
+  computes a value no simulation changes. Use `dst.OnceFunc`,
+  `dst.OnceValue` or `dst.OnceValues`, which work in a simulation even
+  when they were made outside one.
 
   <<< @/snippets/migrating/globals.go#once-value
 
 - **A package-level variable written after init** (`dstlint`'s
-  `global-mutable`): a restarted process sees what its dead incarnation
-  left, and every host sees every other's writes. Make it per process:
-  a field of a value built in the process's start function.
-- **A primitive you can't move** (in a dependency you don't control):
-  run the seeds one at a time (`Options.Parallel: 1`). A lock a killed
-  process held still never unlocks; fake the dependency if that
-  matters.
+  `global-mutable` rule). A restarted process sees what its previous
+  incarnation left, and every host sees every other host's writes. Make
+  it per process instead: a field of a value built in the process's
+  start function.
+- **A primitive you can't move,** because it is in a dependency you
+  don't control. Run the seeds one at a time (`Options.Parallel: 1`). A
+  lock held by a killed process still never unlocks, so fake the
+  dependency if that matters.
 
 ## Step 4: check production didn't change
 
-Run the existing tests on the real World. They should pass unchanged; a
-failure is a migration bug.
+Run the existing tests on the real World. They should pass unchanged.
+A failure means the migration introduced a bug.
 
 ## Do it a package at a time
 
 Simulated code can call unmigrated code that doesn't block or do I/O,
-and the real World stays correct, so merge as you go.
+and the real World stays correct throughout, so you can merge each
+package as you go.
 
 ::: info Seeds and regenerating
-A newer dstmigrate can change the generated code and renumber seeds.
-Recorded seeds replay on their original code; after regenerating, find
-them again with a sweep.
+A newer dstmigrate can change the generated code, which changes what
+each seed does. Recorded seeds replay only on their original code.
+After regenerating, find the failures again with a sweep.
 :::
 
 Next: [Designing the workload](/guides/workload).

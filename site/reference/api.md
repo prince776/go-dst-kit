@@ -1,6 +1,6 @@
 # API at a glance
 
-The packages, each with one job, and the names you'll use.
+This page lists the packages, each with one job, and the names you'll use from each.
 [pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit)
 documents every identifier, with runnable examples.
 
@@ -25,7 +25,10 @@ The core module has no dependencies and needs Go 1.25. What's stable:
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dst)
 
-What your code calls; it mirrors the standard library.
+Package `dst` is what your production code calls in place of the
+standard library. Each World method and `dst` type replaces a standard
+one: with the real World it is the standard call itself, and in a
+simulation the scheduler and the simulated devices handle it.
 
 **The World** (`*dst.World`):
 
@@ -42,37 +45,39 @@ Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,
-`OnDone`, `Default`; `Select2` and `Select3` for hot paths; `Done(ctx)`.
+`OnDone`, `Default`. `Select2` and `Select3` are for hot paths. `Done(ctx)`.
 
 **Synchronization:** `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`,
-`Pool`, `OnceFunc`, `OnceValue`, `OnceValues`. Zero values work.
+`Pool`, `OnceFunc`, `OnceValue`, `OnceValues`: the World's replacements
+for package `sync`. Zero values work.
 
 **Contexts:** `WithCancel`, `WithTimeout`, `WithDeadline`, their `Cause`
 variants, `AfterDone`.
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`; `Getwd`
-and `Abs` (`os.Getwd` and `filepath.Abs` in production; on a simulated
-disk the working directory is its root, `"."`, and `Abs` cleans a name
-without making it absolute).
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`, `Getwd`
+and `Abs`. In production, `Getwd` and `Abs` are `os.Getwd` and
+`filepath.Abs`. On a simulated disk, the working directory is its root,
+`"."`, and `Abs` cleans a name without making it absolute.
 
-**Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`;
+**Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`,
 `DialTimeout`, `Pipe`, `NetPipe`.
 
 **Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
 `ErrInjected`, `ErrStopped`.
 
-**Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`;
+**Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
 
-**Signals:** `NotifyContext(w, ctx, signals...)`: SIGTERM from a
-`process.terminate` in a simulation, `signal.NotifyContext` in production.
+**Signals:** `NotifyContext(w, ctx, signals...)` is
+`signal.NotifyContext` in production. In a simulation, it delivers the
+SIGTERM of a `process.terminate` fault.
 
-**Nil Worlds:** `Or(w)` is `w`, or if nil the World the code runs on,
-reported inside a simulation
-([Migrating](/guides/migrating#if-you-re-a-library)). `Current()` returns
-the goroutine's World, a last resort.
+**Nil Worlds:** `Or(w)` returns `w`. If `w` is nil, it returns the World
+the code runs on, and inside a simulation the run reports it
+([Migrating](/guides/migrating#if-you-re-a-library)). `Current()`
+returns the goroutine's World, and is a last resort.
 
 ## `realworld`
 
@@ -80,8 +85,8 @@ the goroutine's World, a last resort.
 
 `realworld.New(Options)` makes a real World: the standard library behind
 one branch. `Options.FS` and `Options.Net` swap in [your own filesystem or
-network](/guides/devices), `Options.Devices` adds [named
-devices](/guides/custom-devices), `Options.Process` names the program.
+network](/guides/devices). `Options.Devices` adds [named
+devices](/guides/custom-devices), and `Options.Process` names the program.
 `realworld.Default()` is one process-wide real World, for libraries whose
 callers pass none.
 
@@ -114,13 +119,23 @@ callers pass none.
 | guidance signals | `State`, `Progress` |
 | logging and notes | `Logf`, `Summary`, `Note` (read back with `NotesOf`, `SumNotes`) |
 
-**A Host** (`*dsttest.Host`): `Name`, `World`, `Processes`; `Crash`,
-`Kill`, `Restart`, `Pause`, `Resume`, `Lose`; `Dead`, `Killed`, `Paused`,
-`Lost`, `Faulted`; `Timeline`, `Clock`; `Goroutines`, `Waiting`,
-`OpenFiles`.
+**A Host** (`*dsttest.Host`):
 
-**A Process** (`*dsttest.Process`): `Name`, `Host`, `World`; `Kill`,
-`Restart`, `Pause`, `Resume`; `Dead`, `Paused`; `Goroutines`, `Waiting`.
+| Group | Methods |
+|---|---|
+| identity | `Name`, `World`, `Processes` |
+| faults by hand | `Crash`, `Kill`, `Restart`, `Pause`, `Resume`, `Lose` |
+| state | `Dead`, `Killed`, `Paused`, `Lost`, `Faulted`, `Timeline`, `Clock` |
+| inspection | `Goroutines`, `Waiting`, `OpenFiles` |
+
+**A Process** (`*dsttest.Process`):
+
+| Group | Methods |
+|---|---|
+| identity | `Name`, `Host`, `World` |
+| faults by hand | `Kill`, `Restart`, `Pause`, `Resume` |
+| state | `Dead`, `Paused` |
+| inspection | `Goroutines`, `Waiting` |
 
 **Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
 Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
@@ -141,35 +156,35 @@ classified by `IsDeadlock` and `Signature`.
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/fault)
 
-`fault.Enable(names...)` makes the `Mix` for `Options.Faults`; `Set`,
+`fault.Enable(names...)` makes the `Mix` for `Options.Faults`, and `Set`,
 `Off`, `Limit` and `With` adjust it. `fault.Scheduled`, `PerCall` and
-`Property` [declare a fault](/guides/custom-faults); `Together`, `Then`
-and `Either` compose them; choosers such as `fault.Devices[T]` and
-`fault.AnyService` pick targets. `faults` holds [the built-in
+`Property` [declare a fault](/guides/custom-faults). `Together`, `Then`
+and `Either` compose faults, and choosers such as `fault.Devices[T]` and
+`fault.AnyService` pick their targets. `faults` holds [the built-in
 faults](/reference/fault-model) and the families `faults.PowerLossEffects()`,
 `faults.StrictPOSIX()`, `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 
-[A simulated filesystem](/guides/devices) implements `device.Disk` (a
-`dst.FS` plus `Crash`, `ProcessGone`, `StopFaults`); a network,
-`device.Network` (`Attach`, `Block`, `Heal`, `StopFaults`), whose
-`Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash`
-and `ProcessGone`, as a disk has). Every
+[A simulated filesystem](/guides/devices) implements `device.Disk`: a
+`dst.FS` plus `Crash`, `ProcessGone` and `StopFaults`. A simulated
+network implements `device.Network` (`Attach`, `Block`, `Heal`,
+`StopFaults`). Its `Attach` returns each host's `device.HostNet`: a
+`dst.Net` plus `Crash` and `ProcessGone`, as a disk has. Every
 [component](/guides/custom-devices) gets a `sim.Env`: its host's World,
 seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
 ...) let faults and the report reach a device. `simdisk` and `simnet` are
-the built-in devices; `devicetest.FS`, `Net`, `RealFS` and `RealNet` check any
-implementation.
+the built-in devices. `devicetest.FS`, `Net`, `RealFS` and `RealNet`
+check any implementation against the contract.
 
 ## `check`: oracles
 
 [godoc](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest/check)
 
 - `NewHistory[In, Out](w)` records operations (`Invoke`, then `Return`,
-  `Fail` or `Abandon`); `Linearizable(model, ops, opts)` checks them;
+  `Fail` or `Abandon`). `Linearizable(model, ops, opts)` checks them, and
   `KVModel()` is a key-value model.
 - `NewPrefix(...)` checks crash recovery of an ordered commit log:
   `Invoke`, `Ack`, `Refused`, then `Recover` after a crash.

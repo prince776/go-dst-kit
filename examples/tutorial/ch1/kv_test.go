@@ -19,10 +19,10 @@ const clients, writes = 3, 5
 
 func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		returned := map[int]int{} // version -> how many Puts returned it
-		h.Host("kv", func(w *dst.World) {
+		returned := map[int]int{}         // version -> how many Puts returned it
+		h.Host("kv", func(w *dst.World) { // the host's main function: it runs the KV store and its clients
 			s := kv.NewStore(w, bugs)
-			var wg dst.WaitGroup
+			var wg dst.WaitGroup // not sync.WaitGroup: waiting must go through the World
 			for c := range clients {
 				wg.Add(1)
 				w.Go(func() {

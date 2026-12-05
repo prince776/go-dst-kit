@@ -1,10 +1,10 @@
 # Bringing your own filesystem or network
 
-You need this to run on, or simulate, a different filesystem or network.
-A host's disk and network are ordinary **devices**: the built-in ones,
-`device/simdisk` and `device/simnet`, use only the public `device` and
-`sim` packages, so yours can replace them in production, simulation or
-both.
+Read this page if your code runs on, or you want to simulate, a
+different filesystem or network. A host's disk and network are ordinary
+**devices**. The built-in ones, `device/simdisk` and `device/simnet`,
+use only the public `device` and `sim` packages, so a device of yours
+can replace them in production, in simulation, or in both.
 
 | You want | Use |
 |---|---|
@@ -14,119 +14,142 @@ both.
 | A different network model | your own `device.Network` |
 | Something else on the host (an HSM, a sensor) | a named device: [Your own devices](/guides/custom-devices) |
 
-The rest of the World (scheduler, time, goroutines, channels, locks,
-randomness) stays closed: it makes a run a function of its seed.
+The rest of the World (the scheduler, time, goroutines, channels, locks
+and randomness) can't be replaced, because it is what makes a run a
+function of its seed.
 
 ## In production
 
+Your `main` passes your own filesystem or network when it creates the
+real World:
+
 <<< @/snippets/devices/cmd/production/main.go#production
 
-`w.FS()` and `w.Net()` are then exactly what you gave, and so is every
-file or socket the library touches: `dst` helpers, `dsthttp`'s
-transport and listeners, `dstgrpc`'s clients. A nil field means plain
-`os` or `net`.
+`w.FS()` and `w.Net()` then return exactly what you gave. So does every
+file or socket the kit itself touches, such as the `dst` helpers,
+`dsthttp`'s transport and listeners, and `dstgrpc`'s clients. A nil
+field means the plain `os` or `net` package.
 
 ## In simulation: wrap the built-in disk
 
-To add to the built-in disk's crash model and faults:
+To add behaviour to the built-in disk while keeping its crash model and
+faults, wrap it in the test's host declaration:
 
 <<< @/snippets/devices/devices_test.go#wrap
 
 `DefaultDisk(env)` is the host's usual disk, with this run's draws and
-faults. Your wrapper sees every call; crashes and faults stay the
-built-in disk's. Give
-it an `Unwrap`:
+faults. Your wrapper sees every call, and crashes and faults are still
+handled by the built-in disk. Give the wrapper an `Unwrap` method, like
+this quota wrapper's:
 
 <<< @/snippets/devices/disk.go#quota
 
-The dst helpers (`LockFile`, `Link`, `Fdatasync`) and faults
-(`disk.full`, `disk.stall`) find the inner disk through it. The contract
-test below catches a missing one.
+The `dst` helpers (`LockFile`, `Link`, `Fdatasync`) and faults
+(`disk.full`, `disk.stall`) find the inner disk through `Unwrap`. The
+contract test at the end of this page catches a missing one.
 
 ## In simulation: replace the built-in device
 
-For storage or a network that behaves differently, write a device.
+For storage or a network that behaves differently, write a device of
+your own. This table lists what each kind implements:
 
 | A device | Implements | Required lifecycle | Optional |
 |---|---|---|---|
 | a disk | `device.Disk`: a `dst.FS` plus `Crash`, `ProcessGone`, `StopFaults` | `Crash` (power loss), `ProcessGone` (a process died) | `Restart`, `Pause`/`Resume`; `Filler` (`disk.full`), `Staller` (`disk.stall`), `Corrupter` (`disk.corrupt`), `OpenFileLister`, `Mounter` (a root disk holding mounts), `TimelineReporter`, `sim.Describer` (its draws on the failure report), `Releaser`; the rest are in package `device` |
 | a network | `device.Network` (the fabric: `Attach`, `Block`, `Heal`, `StopFaults`), whose `Attach` returns each host's `device.HostNet` (a `dst.Net` plus `Crash` and `ProcessGone`) | on the `HostNet`, as a disk's | `Restart`, `Pause`/`Resume` on the `HostNet`; `LinkReporter`, `TimelineReporter`, `sim.Describer`, `Releaser` |
 
-Without an optional interface, the device never gets that fault or
-event. A disk's skeleton:
+A device without an optional interface never gets that fault or event.
+This is the skeleton of a disk:
 
 <<< @/snippets/devices/disk.go#skeleton
 
-It gets a `sim.Env`, the same as a named device's ([what each method
-is for](/guides/custom-devices#_2-write-the-fake)), and keeps the same
+It gets a `sim.Env`, the same as a named device does ([what each method
+is for](/guides/custom-devices#_2-write-the-fake)), and follows the same
 rules:
 
 - **Never block outside the simulation.** Wait with `env.World()` (its
-  `Sleep`, `Cond`, channels) or `env.After`. No `go` statements, and no
-  lock that can block: one simulated goroutine runs at a time.
-- **Draw only from `Env`.** Other randomness breaks replay.
-- **Inject only through `Env`.** `Happens`, `Has` and `On` say no when
-  the test didn't enable the fault, or the fault phase is over.
+  `Sleep`, `Cond` and channels) or with `env.After`. Don't use `go`
+  statements or a lock that can block, because only one simulated
+  goroutine runs at a time.
+- **Draw randomness only from `Env`.** Other randomness breaks replay.
+- **Inject faults only through `Env`.** `Happens`, `Has` and `On` say no
+  when the test didn't enable the fault, or when the fault phase is
+  over.
 
-Escape detectors and determinism checks catch breaches of the first two.
+The escape detectors and the determinism check catch breaches of the
+first two rules.
 
 ## Worked examples
 
 ### Example: an object store as a filesystem
 
-`examples/systems/blobfs` is a FUSE-mounted bucket. Its rules aren't a disk's:
+`examples/systems/blobfs` simulates an object-store bucket mounted as a
+filesystem with FUSE. Its rules differ from a disk's:
 
-- Names are durable at once: each create or rename is a store request.
-- Data is durable at `Sync`, which uploads the whole file. Before that, a
-  power loss loses it; a kill doesn't (the page cache is the host's).
-- A failed upload stays dirty, so the next `Sync` retries.
+- Names are durable at once, because each create or rename is a request
+  to the store.
+- Data is durable at `Sync`, which uploads the whole file. Before that,
+  a power loss loses the data, but a kill doesn't, because the page
+  cache belongs to the host.
+- A failed upload stays dirty, so the next `Sync` retries it.
 
+Its lifecycle methods and its faults:
 
 <<< @/../examples/systems/blobfs/blobfs.go#lifecycle
 
 <<< @/../examples/systems/blobfs/blobfs.go#faults
 
-The upload asks for them (`IgnoreFaults` and `SwallowUploadError` are
-planted bugs):
+The upload asks whether each fault happens now (`IgnoreFaults` and
+`SwallowUploadError` are planted bugs):
 
 <<< @/../examples/systems/blobfs/blobfs.go#inject
 
-A test enables them with `Options.Faults.With(blobfs.Faults...)`
-([Your own faults](/guides/custom-faults)); otherwise none happen.
+A test enables these faults with `Options.Faults.With(blobfs.Faults...)`
+([Your own faults](/guides/custom-faults)). Otherwise none of them
+happen.
 
 ### Example: a network of your own
 
-`examples/systems/hubnet` replaces simnet: every host on one switch, connections
-that are byte streams and nothing else. It imports only `dst`, `device`,
-`sim` and `fault`. Its rules are its own:
+`examples/systems/hubnet` replaces simnet. Every host is on one switch,
+and connections are byte streams and nothing else. It imports only
+`dst`, `device`, `sim` and `fault`. Its rules are its own:
 
-- A `Write` never blocks, and arrives whole after the run's one latency.
-- There are no datagrams: `ListenPacket` says `errors.ErrUnsupported`.
-- A port can flap, resetting a connection at both ends (its own fault).
+- A `Write` never blocks, and arrives whole after the run's single
+  latency.
+- There are no datagrams: `ListenPacket` returns `errors.ErrUnsupported`.
+- A port can flap, which resets a connection at both ends. This is its
+  own fault.
 
-A network is two types. The `device.Network` is the fabric: hosts
-attach, links are cut and healed, the run ends. What `Attach` returns
-for a host is a `device.HostNet`: the host's `dst.Net`, and a component
-of the host like its disk, with a disk's lifecycle. It hears `Crash`
-when the host loses power and `ProcessGone` when one of its processes
-dies, after the host's other components. Two more are optional: a
-`Restart` method (`sim.Restarter`) hears power-ons, and `Pause` and
-`Resume` (`sim.Pauser`) a freeze of the whole host. What `Attach` got,
-the `sim.Host`, answers the same questions on demand (`Up`, `Boots`,
-`Paused`), for a network that only needs them when something arrives:
-hubnet reads `Paused` when a dial or a segment reaches a host, and has a
-`Resume` to deliver what waited.
+A network is made of two types:
 
-A wrapper around an attachment must have `Unwrap() any` (or forward the
-optional methods itself): the runner finds them with `dst.As`, and a
-wrapper that hides them cuts the inner attachment off from power-ons
-and freezes. The two required methods can't be forgotten: the wrapper
-wouldn't compile.
+- The `device.Network` is the fabric. Hosts attach to it, links are cut
+  and healed, and the run ends.
+- `Attach` returns a `device.HostNet` for each host. It is the host's
+  `dst.Net`, and it is also a component of the host, with the same
+  lifecycle as a disk. It hears `Crash` when the host loses power, and
+  `ProcessGone` when one of its processes dies, after the host's other
+  components.
+
+Two more methods are optional. A `Restart` method (`sim.Restarter`)
+hears the host power on, and `Pause` and `Resume` (`sim.Pauser`) hear a
+freeze of the whole host. The `sim.Host` that `Attach` received answers
+the same questions on demand (`Up`, `Boots`, `Paused`), for a network
+that only needs them when something arrives. hubnet reads `Paused` when
+a dial or a segment reaches a host, and has a `Resume` method that
+delivers what waited.
+
+A wrapper around an attachment must have `Unwrap() any`, or forward the
+optional methods itself. The runner finds those methods with `dst.As`,
+so a wrapper that hides them cuts the inner attachment off from
+power-ons and freezes. The two required methods can't be forgotten,
+because the wrapper wouldn't compile without them.
+
+hubnet's lifecycle:
 
 <<< @/../examples/systems/hubnet/hubnet.go#lifecycle
 
-Its fault is declared as the built-in ones are, and asked about where it
-would happen:
+Its fault is declared the same way as the built-in ones, and the
+network asks about it where it would happen:
 
 <<< @/../examples/systems/hubnet/hubnet.go#faults
 
@@ -134,13 +157,14 @@ would happen:
 
 The runner drives `link.cut` itself, through `Block` and `Heal`. The
 other built-in link faults (`link.reset`, `link.slow`, `link.lossy` and
-the rest) are questions simnet asks. Your network honours one by asking
-the same question (`env.Happens(faults.LinkReset())`), and a fault it
-never asks about never happens on it, though the test enabled it.
+the rest) are questions that simnet asks. Your network supports one by
+asking the same question, such as `env.Happens(faults.LinkReset())`. A
+fault it never asks about never happens on it, even when the test
+enabled it.
 
-Its connections are no `*net.TCPConn`. Code under test reaches their
-extra methods through the `dst` helpers, which find a method by name on
-any connection:
+Its connections are not `*net.TCPConn` values. Code under test reaches
+their extra methods through the `dst` helpers, which find a method by
+name on any connection:
 
 <<< @/../examples/systems/hubnet/hubnet.go#helpers
 
@@ -151,53 +175,62 @@ its fault with `Options.Faults.With(hubnet.Faults...)`:
 
 ## Reaching your device from a test
 
-A check often needs the device itself: its counters, its state. Every
-host's World has two devices the test didn't name: `root`, the host's
-root disk, and `net`, the run's network, each as its factory returned
-it. `dst.Device` finds them as it finds a named device, through
-wrappers too:
+A check often needs the device itself, to read its counters or its
+state. Every host's World has two devices that the test didn't name:
+`root`, the host's root disk, and `net`, the run's network, each as its
+factory returned it. `dst.Device` finds them the same way it finds a
+named device, through wrappers too:
 
 <<< @/../examples/systems/hubnet/hubnet_test.go#reach
 
-The harness's own World (what a `Final` check gets) has `net` as well.
-Don't keep the device in a variable the factory sets: `Options.Network`'s
-function isn't the run's own, and with seeds running at once in one
-process (Windows, `-dst.inprocess`) runs would share it. A host can't
-have a device of its own named `root` or `net`.
+The harness's own World, which a `Final` check gets, has `net` as well.
+Don't keep the device in a variable that the factory sets.
+`Options.Network`'s function isn't specific to one run, and when seeds
+run at the same time in one process (on Windows, or with
+`-dst.inprocess`), the runs would share it. A host can't have a device
+of its own named `root` or `net`.
 
-A fault of your own chooses among them with `fault.Devices[T]`: the
-network at each host is `HOST/net`, the root disk `HOST/disk`.
+A fault of your own picks among these devices with `fault.Devices[T]`.
+The network at each host is named `HOST/net`, and the root disk
+`HOST/disk`.
 
 ## When a run ends
 
-Goroutines still blocked when a run ends stay parked for good: Go can't
-stop a goroutine. One that holds your device, or a file or socket of
-it, keeps everything the device reaches. Implement `device.Releaser`:
-`Release()` empties the device in place. blobfs's is in its lifecycle
-above. Clear what a held handle reaches, too, not only your tables.
+Goroutines that are still blocked when a run ends stay parked for good,
+because Go can't stop a goroutine. A parked goroutine that holds your
+device, or one of its files or sockets, keeps alive everything the
+device reaches. To avoid that, implement `device.Releaser`: its
+`Release()` method empties the device in place. blobfs's is in its
+lifecycle above. Clear what a held handle reaches too, not only your
+tables.
 
 The runner calls `Release` once, when the run's result is complete, on
 every device of every host and on the network. No simulated goroutine
-runs again, so it needs no lock. Leave the device safe to hold: nothing
-calls it afterwards. A run the watchdog aborted isn't released.
-simdisk and simnet release through the same interface.
+runs after that, so `Release` needs no lock. Leave the device safe to
+hold, even though nothing calls it afterwards. A run that the watchdog
+aborted isn't released. simdisk and simnet are released through the
+same interface.
 
 ## Prove it behaves
 
-A misbehaving filesystem makes every simulation on it lie.
-`device/devicetest` runs the contract the built-in devices pass:
+A filesystem that misbehaves makes every simulation on it report wrong
+results. `device/devicetest` runs the same contract suite that the
+built-in devices pass. Run it in your device's tests:
 
 <<< @/snippets/devices/devices_test.go#contract
 
-`devicetest.Net` does the same for a network, and `NetLifecycle` holds
-it to what the runner tells it (partitions, power losses, kills);
-`RealFS` and `RealNet` check production implementations against `os` and
-`net` semantics.
+The other suites:
+
+- `devicetest.Net` does the same for a network.
+- `devicetest.NetLifecycle` checks that a network handles what the
+  runner tells it: partitions, power losses and kills.
+- `devicetest.RealFS` and `devicetest.RealNet` check production
+  implementations against the semantics of `os` and `net`.
 
 A network may leave datagrams out. It says so by returning an error
 that is `errors.ErrUnsupported` from `ListenPacket` and `Dial("udp")`.
 The suite then skips each `udp/` check and logs `NAME: skipped, why`
-with `t.Logf`; any other error fails them. Streams aren't optional. In
-the test of a network that does have datagrams, assert that nothing was
-skipped. hubnet's test asserts the opposite: exactly the six datagram
-checks.
+with `t.Logf`. Any other error fails those checks. Streams aren't
+optional. In the test of a network that does support datagrams, assert
+that nothing was skipped. hubnet's test asserts the opposite: that
+exactly the six datagram checks were skipped.
