@@ -394,7 +394,11 @@
 //     them: its thaw resumes only those it paused (one a process.pause
 //     holds stays paused until that ends), a process's own pause, kill or
 //     termination is refused while the host is frozen, and a process
-//     restarted then starts frozen.
+//     restarted then starts frozen, the main one included. A freeze ends
+//     when its thaw comes, whether or not the main process lived through
+//     it (a termination begun before the freeze can kill it inside):
+//     the host's devices hear the thaw, and the process started again
+//     afterwards runs and reaches the network.
 //   - [cut-owners] A cut link stays cut while anything holds it: a
 //     fault's heal doesn't lift the test's own Partition of the same link
 //     (Harness.Heal ends every cut).

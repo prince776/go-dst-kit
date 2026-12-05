@@ -443,9 +443,18 @@ func (m *Host) Paused() bool {
 // PowerOn boots a powered-off host (not a lost one).
 func (m *Host) PowerOn() {
 	if m.m.Dead() && !m.lost {
-		m.frozen, m.held = false, nil // a power loss ended the freeze
-		boot := m.m.Down()            // powered off: this is a boot, not a process restart
+		boot := m.m.Down() // powered off: this is a boot, not a process restart
+		if boot {
+			m.frozen, m.held = false, nil // a power loss ended the freeze
+		}
 		m.m.Restart()
+		if !boot && m.frozen {
+			// The main process, killed, starts again on a host still
+			// frozen: held by the freeze like any other
+			// ([host-pause-holds]).
+			m.h.sim.S.Pause(m.procs[0].p.M)
+			m.held = append(m.held, m.procs[0])
+		}
 		// fault.AtBoot means a host boot, a power-on: not a killed process
 		// started again on a host that stayed up ([at-boot-is-power-on]).
 		if boot && m.h.inject != nil {

@@ -1,9 +1,11 @@
 package dsttest
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -76,6 +78,86 @@ func TestHostPauseHolds(t *testing.T) {
 			(hostT{b}).Resume()
 			if side.Paused() || b.Paused() {
 				bad = append(bad, "the thaw didn't resume the process restarted under it")
+			}
+		})
+	})
+	if len(bad) > 0 {
+		t.Fatal(strings.Join(bad, "\n"))
+	}
+}
+
+// Verifies: [host-pause-holds]
+// A host's main process told to terminate with a grace of 20ms, the host
+// frozen before the grace ends (so the process is killed inside the
+// freeze), then the freeze ended as a fault ends it, and the process
+// started again: the host's devices must have heard the thaw (the
+// network no longer sees it frozen) and the process must run and reach
+// the network. Then the same with the process started again inside the
+// freeze: it must stay paused until the thaw. Fails if a freeze whose
+// main process died never ends (the host stays frozen to the network
+// for the rest of the run, as it did), or a main process started on a
+// frozen host runs.
+func TestFreezeEndsWithoutItsMainProcess(t *testing.T) {
+	var bad []string
+	served := 0
+	runOK(t, quiet, func(h *Harness) {
+		b := h.Host("b", func(w *dst.World) {
+			// It hears SIGTERM and carries on, so the grace period's
+			// end kills it.
+			_, stop := dst.NotifyContext(w, context.Background(), syscall.SIGTERM)
+			defer stop()
+			ln, err := w.Net().Listen("tcp", "b:1")
+			if err != nil {
+				return
+			}
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				served++
+				c.Close()
+			}
+		})
+		dial := func(w *dst.World) error {
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 200*time.Millisecond)
+			defer cancel()
+			c, err := w.Net().DialContext(ctx, "tcp", "b:1")
+			if err == nil {
+				c.Close()
+			}
+			return err
+		}
+		h.Go(func(w *dst.World) {
+			w.Sleep(10 * time.Millisecond)
+			for round, restartInside := range []bool{false, true} {
+				if !(procT{b.procs[0]}).Terminate(20*time.Millisecond) || !(hostT{b}).Pause() {
+					bad = append(bad, fmt.Sprintf("round %d: the termination or the freeze was refused", round))
+					return
+				}
+				w.Sleep(50 * time.Millisecond) // the grace period ends inside the freeze
+				if !b.m.Dead() || !b.m.Frozen {
+					bad = append(bad, fmt.Sprintf("round %d: in the freeze: main dead %v, the machine frozen %v; want both", round, b.m.Dead(), b.m.Frozen))
+				}
+				if restartInside {
+					(hostT{b}).PowerOn()
+					w.Sleep(20 * time.Millisecond)
+					if !b.procs[0].Paused() || !b.m.Frozen {
+						bad = append(bad, "the main process started on a frozen host isn't held by the freeze")
+					}
+				}
+				(hostT{b}).Resume() // as host.pause's end does
+				if b.m.Frozen || b.frozen {
+					bad = append(bad, fmt.Sprintf("round %d: after the thaw the host is still frozen (machine %v, host %v)", round, b.m.Frozen, b.frozen))
+				}
+				if !restartInside {
+					(hostT{b}).PowerOn()
+				}
+				w.Sleep(20 * time.Millisecond)
+				before := served
+				if err := dial(w); err != nil || served == before {
+					bad = append(bad, fmt.Sprintf("round %d: after the thaw and the restart, a dial to the host: %v, served %d more", round, err, served-before))
+				}
 			}
 		})
 	})

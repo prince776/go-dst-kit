@@ -349,6 +349,15 @@ page, `site/reference/compatibility.md`, is the one copy.
   data that still reaches it with a reset, where it used to drop it.
   **Seeds' histories changed** wherever data went unacknowledged (the
   timer's steps; 17 of the 32 seeds of the kit's determinism golden).
+- **A freeze now ends even if the host's main process died inside it.**
+  A termination begun before a `host.pause` could kill the process
+  during the freeze; the pause's end then skipped the thaw, and the
+  host stayed frozen to the network for the rest of the run, so the
+  restarted process could reach nothing (the nightly sweep found it in
+  `examples/systems/consumer`, 49 of 31,000 seeds). The thaw now always
+  comes, and a main process started again inside a freeze is held by it
+  like any other. **Seeds' histories changed** where that happened (4 of
+  the 32 seeds of the kit's determinism golden).
 - **A host frozen whole (`host.pause`, `Host.Pause`) answers nothing on
   the simulated network**, as a stopped virtual machine doesn't: a dial
   to it waits (its SYN is retransmitted), what is sent to it is held and

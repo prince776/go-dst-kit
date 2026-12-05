@@ -55,10 +55,16 @@ func harnessSaw(bugs hsm.Bugs, stalls bool) func(h *dsttest.Harness) {
 		})
 		unsigned, acked := map[string]bool{}, []string{}
 		h.Go(func(w *dst.World) {
+			// A client keeps at a request while the service is away,
+			// however long a fault keeps it away (a termination can last
+			// the whole fault phase), and gives up only a second before
+			// the run ends: the recovery phase is the service's time to
+			// come back and answer.
+			start := w.Now()
 			for i := 0; h.Phase() == dsttest.Faulty; i++ {
 				msg := fmt.Sprint("m", i)
 				unsigned[msg] = true
-				for try := 0; try < 100 && unsigned[msg]; try++ {
+				for unsigned[msg] && w.Since(start) < 9*time.Second {
 					if err := hsm.Sign(w, "db1:1", msg); err == nil {
 						delete(unsigned, msg)
 						acked = append(acked, msg)
