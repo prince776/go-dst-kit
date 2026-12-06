@@ -23,7 +23,6 @@ import (
 // carrying another World fails the run as misuse); FromContext is for
 // code that holds none, and its lookup is the small cost
 // [from-context-real-cost] lets that code pay instead.
-
 func rootContext(pass *analysis.Pass, f *ast.File, report func(string) reporter) {
 	if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
 		return
