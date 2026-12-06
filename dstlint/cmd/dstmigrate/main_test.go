@@ -797,6 +797,85 @@ func TestMigrateBadTestWorld(t *testing.T) {
 	}
 }
 
+// Verifies: [loads-or-says-why]
+// Fails if: a run whose patterns load nothing (a directory outside any
+// module), or whose module is newer than the tool (GOTOOLCHAIN=local,
+// a go 1.99 module), exits 0, or exits without saying why and naming
+// the fix; or dstlint, either case, does not say it too; or (negative)
+// either tool on an ordinary module reports a load failure.
+func TestLoadsOrSaysWhy(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	here := filepath.Dir(file)
+	dir := t.TempDir()
+	build := func(cmd string) string {
+		t.Helper()
+		bin := filepath.Join(dir, cmd)
+		b := exec.Command("go", "build", "-o", bin, ".")
+		b.Dir = filepath.Join(here, "..", cmd)
+		if out, err := b.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", cmd, err, out)
+		}
+		return bin
+	}
+	migrate, lint := build("dstmigrate"), build("dstlint")
+
+	// A module whose go directive no toolchain here is new enough for,
+	// pinned so the go command cannot switch.
+	mod := filepath.Join(dir, "mod")
+	os.MkdirAll(mod, 0o755)
+	os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/future\n\ngo 1.99.0\n"), 0o644)
+	src := "package main\n\nfunc main() {}\n"
+	os.WriteFile(filepath.Join(mod, "main.go"), []byte(src), 0o644)
+
+	run := func(bin, cwd string, env []string, args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = cwd
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// Outside any module: go list answers the pattern with nothing and no
+	// error; without the check the run exits 0 having changed nothing.
+	for _, bin := range []string{migrate, lint} {
+		out, err := run(bin, dir, nil, mod)
+		if err == nil {
+			t.Errorf("%s on a directory outside any module: exit 0:\n%s", filepath.Base(bin), out)
+		}
+		if !strings.Contains(out, "matched no packages") {
+			t.Errorf("%s outside a module does not say nothing was loaded:\n%s", filepath.Base(bin), out)
+		}
+	}
+	// A module newer than the tool: the run fails naming the cause and
+	// the fix, not with go list raw error alone.
+	for _, bin := range []string{migrate, lint} {
+		out, err := run(bin, mod, []string{"GOTOOLCHAIN=local"}, ".")
+		if err == nil {
+			t.Errorf("%s on a module newer than its Go: exit 0:\n%s", filepath.Base(bin), out)
+		}
+		for _, want := range []string{"older than the module", "build the tool with the project"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output lacks %q:\n%s", filepath.Base(bin), want, out)
+			}
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(mod, "main.go")); string(got) != src {
+		t.Errorf("the failing run changed the file:\n%s", got)
+	}
+
+	// An ordinary module: no load failure is reported.
+	plain := filepath.Join(dir, "plain")
+	os.MkdirAll(plain, 0o755)
+	os.WriteFile(filepath.Join(plain, "go.mod"), []byte("module example.com/plain\n\ngo 1.25.0\n"), 0o644)
+	os.WriteFile(filepath.Join(plain, "p.go"), []byte("package plain\n\nfunc F() {}\n"), 0o644)
+	for _, bin := range []string{migrate, lint} {
+		out, err := run(bin, plain, nil, ".")
+		if err != nil || strings.Contains(out, "matched no packages") || strings.Contains(out, "older than the module") {
+			t.Errorf("%s on an ordinary module: %v:\n%s", filepath.Base(bin), err, out)
+		}
+	}
+}
+
 // runtime.GOMAXPROCS(0) and runtime.NumCPU() become the World's; a
 // GOMAXPROCS(n) that sets the count stays, with a warning.
 // Fails if a read isn't mapped, or a set is.
@@ -1206,4 +1285,89 @@ func TestPipelineMigrateLintSimulate(t *testing.T) {
 	if code != 0 || !strings.Contains(res, "--- PASS: TestBatcher") || !strings.Contains(res, "--- PASS: TestSkipSyncIsCaught") {
 		t.Fatalf("the migrated package's simulated tests: exit %d\n%s\nmigrated source:\n%s", code, res, migrated)
 	}
+}
+
+// Verifies: [world-from-context]
+// Fails if: a function with a context.Context parameter and no World in
+// reach (in either package) does not get w := dst.FromContext(ctx) once
+// at its top and use it for its World operations (w.Sleep, w.Go, the
+// select with dst.Select, the os file calls), or gets it twice; or the
+// run adds a World parameter anywhere; or a second run changes
+// anything; or the result does not vet; or a function without a
+// context parameter gets the line.
+func TestMigrateWorldCtx(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	copy := func(dst, src string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "worldctx", src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(dst)), 0o755)
+		os.WriteFile(filepath.Join(dir, dst), b, 0o644)
+	}
+	copy("cli/cli.go", "p.go.txt")
+	copy("store/store.go", "store/store.go.txt")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/worldctx\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, "-world-ctx", "./...")
+	cli, _ := os.ReadFile(filepath.Join(dir, "cli", "cli.go"))
+	store, _ := os.ReadFile(filepath.Join(dir, "store", "store.go"))
+	both := string(cli) + string(store)
+	// Every ctx-first function takes its World from the context, once.
+	for _, fn := range []string{"Run", "process", "watch", "Put", "flush"} {
+		if !strings.Contains(both, "func "+fn+"(") {
+			t.Errorf("%s not found:\n%s", fn, both)
+		}
+	}
+	if n := strings.Count(both, "w := dst.FromContext(ctx)"); n != 5 {
+		t.Errorf("%d FromContext insertions, want 5:\n%s", n, both)
+	}
+	wants := []string{"dst.ReadFile(w.FS(), args[0])",
+		"w.Go(func() { watch(ctx, done) })",
+		"w.Sleep(time.Millisecond)",
+		"store.Put(ctx, len(data))",
+		"dst.WriteFile(w.FS(), filepath.Join",
+		"dst.OnDone(ctx, func() { sel1 = 1 })",
+		"dst.OnRecv(w.After(time.Millisecond), func(_ time.Time, _ bool) { sel1 = 2 })"}
+	for _, want := range wants {
+		if !strings.Contains(both, want) {
+			t.Errorf("missing %q in:\n%s", want, both)
+		}
+	}
+	if strings.Contains(both, "__w") || strings.Contains(both, "w *dst.World,") {
+		t.Errorf("a placeholder or a new World parameter survived:\n%s", both)
+	}
+	if strings.Contains(report, "needs a World") {
+		t.Errorf("the run reports unwired places:\n%s", report)
+	}
+	run("go", "vet", "./...")
+	// A second run changes nothing.
+	again := run(bin, "-world-ctx", "./...")
+	cli2, _ := os.ReadFile(filepath.Join(dir, "cli", "cli.go"))
+	store2, _ := os.ReadFile(filepath.Join(dir, "store", "store.go"))
+	if string(cli2) != string(cli) || string(store2) != string(store) {
+		t.Errorf("a second run changed the packages:\n%s\n%s", cli2, store2)
+	}
+	if strings.Contains(again, "rewrote") {
+		t.Errorf("a second run rewrote files:\n%s", again)
+	}
+	t.Logf("\n%s\n%s", cli, store)
 }

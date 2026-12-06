@@ -284,3 +284,28 @@ func ExampleOr_production() {
 	// true
 	// <nil>
 }
+
+// Code handed a context.Context everywhere (a command-line tool, say)
+// takes its World from the context instead of a new parameter on every
+// function: the entry point makes the context with dst.WithWorld, and a
+// function takes the World once, at its top. A context the kit makes
+// with a World carries it, so code handed one needs no WithWorld.
+func ExampleFromContext() {
+	simulate(dsttest.Options{}, func(w *dst.World) {
+		start := w.Now()
+		run := func(ctx context.Context, name string) {
+			w := dst.FromContext(ctx)
+			w.Sleep(100 * time.Millisecond)
+			fmt.Println("hello,", name, "at", w.Since(start))
+		}
+		ctx := dst.WithWorld(context.Background(), w)
+		run(ctx, "world")
+		// A context the kit makes with a World carries it:
+		child, cancel := dst.WithTimeout(w, ctx, time.Second)
+		defer cancel()
+		run(child, "again")
+	})
+	// Output:
+	// hello, world at 100ms
+	// hello, again at 200ms
+}

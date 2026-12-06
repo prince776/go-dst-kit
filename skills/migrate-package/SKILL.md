@@ -20,6 +20,13 @@ They live in the kit's separate `dstlint` module and need Go 1.26 or
 later. `@latest` installs the newest tag; to match a local checkout or
 an untagged or `replace`d kit, install from the kit's directory instead:
 `(cd "$KIT/dstlint" && GOTOOLCHAIN=auto go install ./cmd/dstlint ./cmd/dstmigrate)`.
+The tools must be built with a Go at least as new as the module they
+run on: if your module's `go` line is newer than the `go` on your PATH
+(say the project is on go1.27.4), build them with the project's
+toolchain, `GOTOOLCHAIN=go1.27.4 go install github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest`
+(same for cmd/dstlint). A tool older than the module fails the run
+("go.mod requires go >= ...") and says so; a tool that loaded nothing
+exits non-zero instead of changing nothing.
 
 Two `go.mod` surprises before you start:
 - `go mod tidy` run before the migration removes the kit's require:
@@ -40,6 +47,10 @@ Two `go.mod` surprises before you start:
    field in its options instead: `-world-field 'Config.World'`, read
    with `dst.Or(conf.World)` once, in the constructor. Owner-less
    helpers get the World as a first parameter: `-world-param 'helper'`.
+   A package that is free functions handed a `context.Context` first
+   (most command-line tools) keeps its signatures: `-world-ctx` inserts
+   `w := dst.FromContext(ctx)` once at the top of each such function.
+   See `guides/migrating` on code that passes a context everywhere.
    Never write `if w == nil { w = realworld.Default() }`: in a
    simulation that silently runs the real World.
 
@@ -94,6 +105,11 @@ Two `go.mod` surprises before you start:
      database driver's cancel watcher: use `dst.AfterDone`.
    - `[real-clock]`: a library method that reads the real clock
      (`x/time/rate`): use `integration/x/rate` or the `...At(w.Now())` form.
+   - `[root-context]`: a `context.Background()`/`TODO()` where the context
+     the code was given (or a World) is in reach: derive it, or
+     `dst.WithWorld(context.Background(), w)`.
+   - `[from-context]`: a `dst.FromContext` where a World is already in
+     reach: use that World.
    - `[global-primitive]`, `[global-mutable]`: package-level locks and
      state, shared by every simulated process and kept across restarts:
      move them into an instance.

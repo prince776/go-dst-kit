@@ -1,0 +1,36 @@
+// Package cli is a command-line tool's library: free functions, each
+// handed a context.Context first, calling each other across packages.
+package cli
+
+import (
+	"context"
+	"os"
+	"time"
+
+	"example.com/worldctx/store"
+)
+
+// Run is the command's entry logic: ctx first, no World anywhere.
+func Run(ctx context.Context, args []string) error {
+	data, err := os.ReadFile(args[0])
+	if err != nil {
+		return err
+	}
+	process(ctx, data)
+	return nil
+}
+
+func process(ctx context.Context, data []byte) {
+	done := make(chan struct{})
+	go watch(ctx, done)
+	time.Sleep(time.Millisecond)
+	store.Put(ctx, len(data))
+	close(done)
+}
+
+func watch(ctx context.Context, done chan struct{}) {
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}

@@ -117,6 +117,8 @@ var NotReplacements = map[string]string{
 	"ProcessName":  "the simulated process's name",
 	"Simulated":    "tells a simulated World from the real one",
 	"Or":           "the World to use when one may be nil",
+	"WithWorld":    "a context carrying the World: nothing std replaces",
+	"FromContext":  "the World a context carries: nothing std replaces",
 	"Current":      "the calling goroutine's World: dstlint's current rule",
 	"SyncDir":      "a pattern (open a directory, Sync it), not one std object",
 	"RecvOnly":     "wraps a raw channel another package owns",

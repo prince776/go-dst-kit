@@ -1,6 +1,7 @@
 package dsttest_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -123,5 +124,37 @@ func TestOrFallsBack(t *testing.T) {
 	real := dst.Current()
 	if dst.Or(real) != real {
 		t.Errorf("Or(w) isn't w")
+	}
+}
+
+// Verifies: [from-context-falls-back]
+// Fails if: dst.FromContext of a context carrying no World, on a simulated
+// goroutine, does not fall back to that goroutine
+// World, or Run does not warn that the context carried none (naming the site,
+// with context.Background or TODO as the likely cause), where it warns once
+// for the site however often it fell back.
+func TestFromContextWarns(t *testing.T) {
+	bg := context.Background()
+	setup := func(h *dsttest.Harness) {
+		h.Host("cli", func(w *dst.World) {
+			for range 3 {
+				if got := dst.FromContext(bg); got != w { // the line the warning must name
+					h.Note("wrong", "FromContext is not the process World")
+				}
+			}
+		})
+	}
+	o := dsttest.Options{Seeds: 2, DeterminismChecks: -1}
+	r := &logRecorder{TB: t}
+	dsttest.Run(r, o, setup)
+	warned := 0
+	for _, l := range r.logs {
+		if strings.Contains(l, "warning: dst.FromContext fell back to the simulated World") &&
+			strings.Contains(l, "TestFromContextWarns") && strings.Contains(l, "context.Background() or TODO()") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("warned %d times, want once; logs:\n%s", warned, strings.Join(r.logs, "\n"))
 	}
 }

@@ -58,7 +58,12 @@ stable.
 
 ## dstmigrate
 
-Rewrites a package onto a World, in place.
+Rewrites a package onto a World, in place. Build it with a Go at least
+as new as the module it runs on (`GOTOOLCHAIN=auto go install`, or the
+project's own toolchain): a tool older than the module fails the run
+("go.mod requires go >= ...") and says so, and a run that loads nothing
+(a pattern outside the module) exits non-zero rather than changing
+nothing.
 
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
@@ -121,6 +126,14 @@ Other flags and rewrites:
   World at hand (`&T{w: w, ...}`), through one embedded struct too. A
   type with a method taking a World (an `init(w)`) sets its own and is
   left alone.
+- `-world-ctx` takes the World from the context instead of a new
+  parameter: each function with a `context.Context` parameter and no
+  World in reach starts with `w := dst.FromContext(ctx)` and uses `w`.
+  Signatures do not change, so nothing cascades to callers in other
+  packages: the flag for code that threads a context everywhere (most
+  command-line tools). See
+  [Migrating](/guides/migrating#code-that-passes-a-context-context-everywhere).
+  A function that declares `w` for something else is reported and left.
 - A select of one send or receive and a `default` becomes
   `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got := ch.TryRecv(); got
   { ... } else { ... }`), needing no World, unless a `break` in it would
@@ -164,7 +177,10 @@ standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
 the real World made outside `main` (`real-world`: a fallback to
 `realworld.Default()` runs a simulation's code on the real OS; use
-`dst.Or(w)` or leave the World nil), and every `dst.Current`. `-scope` says which packages it checked and
+`dst.Or(w)` or leave the World nil), a fresh root context where the
+context the code was given (or a World) is in reach (`root-context`),
+a `dst.FromContext` where a World is already in reach
+(`from-context`), and every `dst.Current`. `-scope` says which packages it checked and
 why.
 
 ```sh

@@ -55,7 +55,7 @@ var synAt, synGiveUp = func() ([]time.Duration, time.Duration) {
 
 // Dial is net.Dial.
 func (h *host) Dial(network, address string) (net.Conn, error) {
-	return h.DialContext(context.Background(), network, address)
+	return h.DialContext(dst.WithWorld(context.Background(), h.w), network, address)
 }
 
 // DialContext is net.Dialer.DialContext; the context's deadline and

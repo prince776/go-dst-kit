@@ -1,0 +1,23 @@
+// Package store keeps the command's data: more ctx-first free functions.
+package store
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Put writes n bytes of summary, taking its time.
+func Put(ctx context.Context, n int) {
+	time.Sleep(2 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join("out", "size"), []byte{byte(n)}, 0o644)
+	flush(ctx)
+}
+
+func flush(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Millisecond):
+	}
+}

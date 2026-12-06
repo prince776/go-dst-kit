@@ -73,6 +73,82 @@ in a simulation. Prefer passing a World. `dstlint` reports every use of
 `dst.Current()`.
 :::
 
+## Code that passes a context.Context everywhere
+
+Step 1's pattern, a World field on each type and a World parameter on
+each constructor, assumes the code has types to hold it. Much Go code is
+free functions instead, each handed a `context.Context` first: most
+command-line tools look like this. Threading a World parameter through
+such code works, but it cascades: a function that gains `w *dst.World`
+passes it to every function it calls, which passes it on, across
+packages, to functions the test never simulates and sometimes to
+signatures another team owns. `dstmigrate -world-param` does the cascade
+mechanically, and it is worth measuring the cascade before choosing it:
+a dry run's summary counts the `__w` placeholders where no World is at
+hand, and each one is a function that must gain a parameter or a field.
+
+```sh
+dstmigrate -n ./... 2>&1 | tail -1
+```
+
+On one real command-line tool of about forty packages, that count was
+about 250 sites; finishing the thread by hand meant 54 types gaining a
+World field and 139 functions gaining a parameter, and about 200 call
+sites in packages the test never simulates broke in the process. The
+alternative the context already provides is one inserted line per
+function, and no signature changes: the World rides the context the
+code already threads, and each function takes it out where it is used.
+
+<<< @/snippets/migrating/cli/cli.go#upload
+`dstmigrate -world-ctx` makes exactly this change: in a function with a
+`context.Context` parameter and no World in reach, it inserts the line
+once at the top and rewrites the function's World operations to use it,
+leaving every signature as it was. The entry point puts the World in the
+context once, where it starts:
+
+<<< @/snippets/migrating/cli/cli.go#main
+`dst.FromContext` of a context carrying no World falls back to the World
+the code runs on (the default real one in production), so unmigrated
+callers keep working while the migration moves down the call graph. A
+context the kit makes with a World (`dst.WithCancel`, `dst.WithTimeout`
+and the rest, and through them the request contexts of `dsthttp` and
+`dstgrpc` and `errgroup.WithContext`) carries it, so code handed one
+of those needs no `dst.WithWorld` of its own.
+
+In production the same `dst.WithWorld` call puts the World in the root
+context. It is needed there only when `main` builds its own real World
+(`realworld.New`, with custom devices): a World put in a context rides
+it to every child context, and without it code using `dst.FromContext`
+silently gets the default real World instead. With the default real
+World, production needs no `dst.WithWorld` at all: the fallback above
+is already it.
+
+Choose the carrier by who owns the call sites. The constructor and
+field pattern is right when the code has types that own their
+concurrency: the World is explicit, the linter can see where it lives,
+and a library's options struct takes it without breaking anyone. The
+context is right when the code already threads one through every call
+and the far ends are not yours to re-sign: the World reaches leaves
+without touching the packages between. `dst.Current()` is neither: it is
+the last resort for leaf code no World can reach at all, with no
+parameter and no context to carry one, and dstlint reports every use.
+
+::: warning Fresh root contexts carry nothing
+A `context.Background()` or `context.TODO()` deep in the call tree
+undoes the carrier: the context the code was given, with its World and
+its deadline, stops there. `dst.FromContext` of the fresh one falls
+back, and the simulation warns where. Derive new contexts from the one
+you were given, or make one with `dst.WithWorld(context.Background(), w)`
+when the World is what you have. dstlint reports these as `root-context`,
+and a `dst.FromContext` where a World is already in reach as
+`from-context`.
+:::
+
+One practical note before the first run: dstmigrate type-checks the
+whole dependency closure of the packages it is given, so on a large
+module the first run downloads modules and can take minutes. Run it per
+package with `-n` first; the full-module run is for later, when the
+shape is known.
 ## Step 2: let dstmigrate do the substitutions
 
 ```sh
@@ -109,6 +185,8 @@ Useful flags:
 - `-world-field 'Config.World'` writes the library pattern above.
 - `-world-param 'helper'` adds the World as the first parameter of a
   helper function, and passes it at every call.
+- `-world-ctx` takes the World from the context instead: for code that
+  threads a `context.Context` everywhere (see the previous section).
 - `-real-fs 'tools.go'` leaves a file's `os` calls alone, for example in
   operator tools or test fixtures.
 

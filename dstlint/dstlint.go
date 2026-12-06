@@ -48,6 +48,9 @@
 //     whose order a sweep's worker can't match
 //   - real-world: realworld.Default or New outside main, which in a
 //     simulation silently runs the real World
+//   - root-context: a fresh root context (context.Background, TODO) where
+//     the context the code was given, or a World, is at hand
+//   - from-context: dst.FromContext where a World is already at hand
 //
 // A line is excused with a comment giving the reason, at the end of the
 // line, or alone on the line above:
@@ -255,6 +258,25 @@
 //     runtime.NumGoroutine and an ordering comparison (<, <=, >, >=) of
 //     uintptr(unsafe.Pointer(...)) are reported; an equality of addresses
 //     is not.
+//   - [flags-root-context] In the non-test files of an opted-in package,
+//     a context.Background or context.TODO call is reported where the
+//     function has a context.Context parameter or a World at hand (a
+//     parameter, the receiver or a local, by up to three field
+//     selections): a fresh root context there carries no World
+//     (dst.FromContext of it falls back, and the run warns) and none of
+//     the values, deadline or cancellation of the context the code was
+//     given; derive it from the given one, or make it with dst.WithWorld.
+//     The function main of package main is not reported (nothing hands
+//     it a context), nor a _test.go file, nor a root context handed to a
+//     constructor that carries a World into the context it makes (the
+//     kit constructors, and signal.NotifyContext, whose line the escape
+//     rule owns).
+//     it a context), nor a _test.go file.
+//   - [flags-from-context] In the non-test files of an opted-in package,
+//     a dst.FromContext call is reported where a World is at hand in the
+//     function (a parameter or the receiver, by up to three field
+//     selections): the World at hand is the one to use, and a context
+//     carrying another World fails the run as misuse.
 //
 // Depends on: golang.org/x/tools/go/analysis
 package dstlint
@@ -278,23 +300,25 @@ import (
 
 // The rules, by the name reports and excuses use.
 const (
-	ruleEscape     = "escape"
-	ruleCurrent    = "dst-current"
-	ruleCtxWatcher = "context-watcher"
-	ruleRealClock  = "real-clock"
-	ruleShared     = "global-primitive"
-	rulePooled     = "pooled-world-value"
-	ruleNowSub     = "now-sub"
-	ruleUnsetWorld = "unset-world"
-	ruleMutable    = "global-mutable"
-	ruleAtomic     = "atomic"
-	ruleStepResult = "step-result"
+	ruleEscape      = "escape"
+	ruleCurrent     = "dst-current"
+	ruleCtxWatcher  = "context-watcher"
+	ruleRealClock   = "real-clock"
+	ruleShared      = "global-primitive"
+	rulePooled      = "pooled-world-value"
+	ruleNowSub      = "now-sub"
+	ruleUnsetWorld  = "unset-world"
+	ruleMutable     = "global-mutable"
+	ruleAtomic      = "atomic"
+	ruleStepResult  = "step-result"
+	ruleRootContext = "root-context"
+	ruleFromContext = "from-context"
 )
 
 // rules lists every rule's name.
 var rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
 	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder,
-	ruleAtomic, ruleStepResult, ruleRealWorld}
+	ruleAtomic, ruleStepResult, ruleRealWorld, ruleRootContext, ruleFromContext}
 
 // Rules is every rule's name, as reports, //dst:ok and -disable write it.
 func Rules() []string { return slices.Clone(rules) }
@@ -429,6 +453,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			pooledWorldValues(pass, f, report(rulePooled))
 			nowSub(pass, f, report(ruleNowSub))
+			rootContext(pass, f, report)
 			runtimeRules(pass, f, worldFns, report)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {

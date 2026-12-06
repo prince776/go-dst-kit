@@ -14,17 +14,21 @@ import (
 
 // NilWorld is a site where a nil World fell back to the simulated one
 // (dst.Or): "file.go:LINE (pkg.Func)", in how many runs, how many times
-// in all. Most likely a World field never set, or wiped.
+// in all. Most likely a World field never set, or wiped. Context is set
+// when the site is a dst.FromContext whose context carried no World:
+// most likely a context made with context.Background() or TODO() instead
+// of derived from the one the code was given.
 type NilWorld struct {
-	Site  string `json:"site"`
-	Seeds int    `json:"seeds"`
-	Times int    `json:"times"`
+	Site    string `json:"site"`
+	Seeds   int    `json:"seeds"`
+	Times   int    `json:"times"`
+	Context bool   `json:"context,omitempty"`
 }
 
 func nilWorlds(sites []sched.NilWorldSite) []NilWorld {
 	var out []NilWorld
 	for _, s := range sites {
-		out = append(out, NilWorld{Site: s.Site, Seeds: 1, Times: s.Times})
+		out = append(out, NilWorld{Site: s.Site, Seeds: 1, Times: s.Times, Context: s.Context})
 	}
 	return out
 }
@@ -33,6 +37,10 @@ func nilWorlds(sites []sched.NilWorldSite) []NilWorld {
 func nilWorldWarnings(rep Report) []string {
 	var out []string
 	for _, n := range rep.NilWorlds {
+		if n.Context {
+			out = append(out, fmt.Sprintf("dsttest: warning: dst.FromContext fell back to the simulated World at %s in %d of %d seeds (%d times): the context carried no World: was it made with context.Background() or TODO()? Derive it from the context the code was given, or make it with dst.WithWorld", n.Site, n.Seeds, rep.Runs, n.Times))
+			continue
+		}
 		out = append(out, fmt.Sprintf("dsttest: warning: a nil World fell back to the simulated one at %s in %d of %d seeds (%d times): a World field left unset? (dst.Or)", n.Site, n.Seeds, rep.Runs, n.Times))
 	}
 	return out
