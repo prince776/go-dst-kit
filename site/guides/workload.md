@@ -93,8 +93,7 @@ writes survive, every member applied the same sequence, and every member
 catches up once faults stop. To prove the linearizability check, plant
 a bug in a read path, such as a ReadIndex that skips the barrier commit.
 A stale read like that breaks no other check, so only the history shows
-it. The examples in this repository don't include such a plant. It is a
-suggestion for your own test.
+it. (The examples in this repository don't include such a plant.)
 
 ## How long a run lasts
 
@@ -179,6 +178,5 @@ Each of these lets a sweep pass while a bug is present:
 - **Dates.** Half the seeds start at a random instant in 2030, and half
   start just before the end of a day, a month or a year.
   `Options.Start` pins the start time.
-
 
 Next: [Checks that mean something](/guides/checks).

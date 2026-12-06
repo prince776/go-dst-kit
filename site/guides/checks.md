@@ -37,8 +37,8 @@ it fails the run as misuse.
 
 **`Fail` and `Failf`** fail the run immediately, as in `if broken {
 h.Failf(...) }`. They are like `t.Fatalf` in an ordinary test: the run
-stops at its next scheduling step, and the seed is reported. Use them for checks
-the workload makes inline. Prefer the named form, **`FailCheck(name,
+stops at its next scheduling step, and the seed is reported. Use them
+for checks the workload makes inline. Prefer the named form, **`FailCheck(name,
 err)`**, because [planted-bug proofs](/guides/proving-checks) match
 failures by name. It can be called from any goroutine of the run,
 including the system's own code: a host that boots and finds its
@@ -137,7 +137,7 @@ records it:
 | Ask | For |
 |---|---|
 | `h.Timeline()` | every stretch of time in which something misbehaved (a host down or paused, a link cut, slow or lossy, a disk stalled, full or slow), with its fault |
-| `.For("db1")`, `.Of(dsttest.Down, dsttest.Paused)`, `.Without(dsttest.Slow)` | narrow it to targets, kinds or faults |
+| `.For("db1")`, `.Of(dsttest.Down, dsttest.Paused)`, `.Without(dsttest.Slow)`, `.By("link.cut")` | narrow it to targets, kinds or faults |
 | `h.Quiet(hosts...)` | stretches where none of that touched those hosts |
 | `h.Link(from, to)` | the latency and loss added in this run |
 
