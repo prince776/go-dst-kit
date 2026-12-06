@@ -80,8 +80,8 @@ use **PCT**, probabilistic concurrency testing:
 - At 0 to 2 random steps, the running goroutine drops below all others.
 
 PCT starves goroutines on purpose, because many ordering bugs live
-there. It finds a bug needing *d* specific orderings with probability at least
-about 1/(n·k^(d−1)) per run, for *n* goroutines and *k* steps.
+there. It finds a bug needing *d* specific orderings with probability at
+least about 1/(n·k^(d−1)) per run, for *n* goroutines and *k* steps.
 
 With either method, a goroutine picked 100 times in a row while others
 wait is demoted, so a polling loop can't starve what it waits for.

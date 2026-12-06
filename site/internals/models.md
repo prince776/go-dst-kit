@@ -23,7 +23,7 @@ crashes. It is written from POSIX and the `os` package, not from the
 simulated disk.
 
 `TestModelIsTheOS` holds the reference to the real operating system. It
-runs 300 random sequences of 60 operations on a real directory, and
+runs 300 random sequences of 80 operations on a real directory, and
 requires every result and the final tree to be equal
 ([model-is-the-os]). Every kind of operation must both succeed and fail
 somewhere, so the test can't pass by avoiding cases. It runs on Linux
@@ -63,7 +63,8 @@ datagram whole and once, and without faults every datagram arrives
 two half writes must be caught within 50 schedules.
 
 **Contract suites, run against both.** `device/devicetest` holds 22
-file-system checks and 8 network checks. Each runs against the
+file-system checks and 17 network checks (11 for streams, 6 for
+datagrams). Each runs against the
 simulated device and against the real `os` and `net` packages
 (`internal/worldtest`'s `TestFSContract` and `TestNetContract`). The
 expected behaviour is therefore the operating system's own, not the
@@ -76,7 +77,7 @@ kit's ([behaves-like-os], [behaves-like-net]). Among them:
   file onto a directory, a missing name onto a directory, and a
   directory onto a file.
 
-Five more network checks (`lifecycle/...`) hold the simulated network
+Six more network checks (`lifecycle/...`) hold the simulated network
 to what the runner's faults promise for partitions, power loss and
 kills. A real network can't be partitioned on demand, so these run
 against the simulation only. The suites are public, so a device of
@@ -208,7 +209,8 @@ specification](/reference/fault-spec).
   are reached through `dst` helpers. `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported ([Limits](/limits)).
   Six methods of the simulation are compared only with its own tests:
-  `SetDeadline`, `SetWriteDeadline`, `LocalAddr` and `RemoteAddr`.
+  `SetDeadline` and `SetWriteDeadline` on connections and UDP sockets,
+  and a connection's `LocalAddr` and `RemoteAddr`.
   `TestNetSurfaceAccountedFor` lists each.
 
 The [fault specification](/reference/fault-spec#what-the-simulation-lacks)

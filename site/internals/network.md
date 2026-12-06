@@ -131,9 +131,9 @@ Each of these is a law with a test that fails when it stops holding:
   slow or lossy link stays that way whatever the traffic.
 
 The network doesn't model bandwidth (links have latency and loss, but no
-throughput cap), ICMP errors for UDP, or real TCP's congestion
-control. Each fault's exact rules
-are in [the fault model](/reference/fault-model#network-device-simnet).
+throughput cap), ICMP errors for UDP, or real TCP's congestion control.
+Each fault's exact rules are in [the fault
+model](/reference/fault-model#network-device-simnet).
 
 ## Datagrams
 
