@@ -76,6 +76,35 @@
 //     do in both Worlds, and Once.Do does when it would run the function
 //     (as sync.Once: a done Once ignores it). (dsttest's Host, Go, Always and
 //     Final do too; its optional hooks take nil as none.)
+//   - [ctx-carries-world] A context made with WithWorld carries its
+//     World: FromContext of it, and of a standard child of it (a
+//     context.WithValue or WithCancel), returns that World; WithWorld(ctx,
+//     nil) is ctx. In a simulation a context the kit makes with a World
+//     (WithCancel, WithTimeout, WithDeadline and their Cause variants,
+//     NotifyContext) carries that World, whatever its parent carries; in
+//     the real World those are the context package's own and carry none.
+//   - [from-context-falls-back] FromContext of a context carrying no
+//     World (nil included) falls back as a nil World does: the real World
+//     outside a simulation, and on a simulated goroutine its process's
+//     World, the run recording the site (dsttest's warning: the context
+//     was most likely made with context.Background or TODO, not derived
+//     from the one the code was given).
+//   - [from-context-real-cost] In the real World, with no simulation
+//     running, FromContext asks its context for one Value lookup, loads
+//     one process-wide flag (is a simulation running?), and allocates
+//     nothing.
+//   - [ctx-world-is-the-callers] In a simulation, FromContext fails the
+//     run (a MisuseError) when the World it finds isn't the calling
+//     goroutine's own: another process's or host's, another run's, or
+//     the real World's; and a goroutine no World started that finds a
+//     simulated World fails its run, as any World operation from it
+//     does.
+//   - [ctx-helper-world-wins] A kit context constructor (WithCancel,
+//     WithTimeout, WithDeadline, their Cause variants, NotifyContext,
+//     WithWorld) given an explicit World and a parent context carrying
+//     another is reported as misuse and fails the run, in a simulation,
+//     and in the real World while one runs; the new context carries the
+//     explicit World.
 //   - [timers-follow-world-clock] Timers, tickers, Sleep and context
 //     deadlines fire by the World's clock, in deadline order.
 //   - [raw-is-the-channel] In the real World, Chan.Raw is the native

@@ -1,7 +1,11 @@
 // Package dst is a stub of the real one, for the analyzer's tests.
 package dst
 
-import "time"
+import (
+	"context"
+	"os"
+	"time"
+)
 
 type World struct{}
 
@@ -12,6 +16,10 @@ func (w *World) Until(t time.Time) time.Duration { return 0 }
 func Current() *World { return nil }
 
 func Or(w *World) *World { return w }
+
+func WithWorld(ctx context.Context, w *World) context.Context { return ctx }
+
+func FromContext(ctx context.Context) *World { return nil }
 
 func (w *World) Yield() {}
 
@@ -60,3 +68,15 @@ func Step(w *World, name string) error { return nil }
 type Int64 struct{ v int64 }
 
 func (x *Int64) Add(d int64) int64 { return 0 }
+
+func WithCancel(w *World, parent context.Context) (context.Context, context.CancelFunc) {
+	return parent, func() {}
+}
+
+func WithTimeout(w *World, parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return parent, func() {}
+}
+
+func NotifyContext(w *World, parent context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	return parent, func() {}
+}

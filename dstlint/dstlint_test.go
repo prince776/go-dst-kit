@@ -271,3 +271,13 @@ func TestAtomicAndStepResult(t *testing.T) {
 func TestRealWorld(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "realworlduse", "realworldmain", "realworldreal")
 }
+
+// Verifies: [flags-root-context], [flags-from-context], [respects-ok]
+// Fails if: a context.Background or TODO where a context parameter or a
+// World is at hand goes unreported (a parameter, a receiver field), or is
+// reported with neither at hand, in a _test.go file, in package main
+// func main, or excused with //dst:ok; or a dst.FromContext where a
+// World is at hand goes unreported, or one is reported where none is.
+func TestRootContext(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "rootctx", "rootctxmain")
+}

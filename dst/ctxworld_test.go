@@ -233,6 +233,49 @@ func TestCtxHelperWorldWins(t *testing.T) {
 	}
 }
 
+// Verifies: [from-context-falls-back]
+// Fails if: FromContext of a context carrying no World (context.Background(),
+// or nil), on a simulated goroutine, is not that process
+// World, or the run does not record the site marked Context; or FromContext
+// outside a simulation is not the real World or records anything; or (negative)
+// FromContext of a context carrying a World records something.
+func TestFromContextFallsBack(t *testing.T) {
+	bg := context.Background()
+	real := dst.Current()
+	if got := dst.FromContext(bg); got != real {
+		t.Fatal("outside a simulation, FromContext of a context carrying no World is not the real World")
+	}
+	sim := simworld.New(simworld.Options{Seed: 1})
+	a := sim.AddMachine("a", simworld.MachineOptions{})
+	var got, viaNil *dst.World
+	res := sim.Run(func(w *dst.World) {
+		a.World.Go(func() {
+			got = dst.FromContext(bg)     // the site the run records
+			viaNil = dst.FromContext(nil) // and nil
+			_ = dst.FromContext(dst.WithWorld(bg, a.World))
+		})
+		w.Sleep(time.Millisecond)
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if got != a.World || viaNil != a.World {
+		t.Errorf("on a simulated goroutine FromContext fell back to %v, %v, want the machine World", got, viaNil)
+	}
+	sites := sim.S.NilWorlds()
+	if len(sites) != 2 {
+		t.Fatalf("NilWorlds = %+v, want the two fallback sites", sites)
+	}
+	for _, s := range sites {
+		if !s.Context {
+			t.Errorf("site %s is not marked Context", s.Site)
+		}
+		if !strings.Contains(s.Site, "TestFromContextFallsBack") {
+			t.Errorf("site %q does not name the test function", s.Site)
+		}
+	}
+}
+
 // countCtx counts its Value calls.
 type countCtx struct {
 	context.Context
