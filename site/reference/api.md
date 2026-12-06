@@ -48,7 +48,11 @@ Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
 `Pool`, `OnceFunc`, `OnceValue`, `OnceValues`. Zero values work.
 
 **Contexts:** `WithCancel`, `WithTimeout`, `WithDeadline`, their `Cause`
-variants, `AfterDone`.
+variants, `AfterDone`. `WithWorld(ctx, w)` makes a context carry the
+World, and `FromContext(ctx)` reads it back: for code handed a
+`context.Context` everywhere instead of a World (a context the kit makes
+with a World carries it in a simulation; see
+[Migrating](/guides/migrating#code-that-passes-a-context-context-everywhere)).
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,

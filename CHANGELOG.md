@@ -16,7 +16,10 @@ listed with what replaces it.
 
 The core module needs Go 1.25. `dstlint` and `dstmigrate` (module
 `.../dstlint`) now need Go 1.26, so they work on Go 1.27 (x/tools
-v0.53).
+v0.53). A run of either that loads nothing, or whose packages every one
+fails to load because the tool's Go is older than the module's, exits
+non-zero naming the cause and the fix (build the tool with the
+project's toolchain): it used to exit 0 having changed nothing.
 
 ### Flags
 
@@ -43,6 +46,26 @@ reference.
 
 A World's methods are now only what standard-library code does; the
 kit's own helpers are `dst` functions.
+
+
+New, for code handed a `context.Context` everywhere (most command-line
+tools): `dst.WithWorld(ctx, w)` makes a context carry the World and
+`dst.FromContext(ctx)` reads it back, falling back to the World the code
+runs on when the context carries none (a simulation warns where,
+pointing at the `context.Background()` or `TODO()` the context most
+likely came from). A context the kit makes with a World (`WithCancel`,
+`WithTimeout`, `WithDeadline` and their `Cause` variants,
+`NotifyContext`, and through them dsthttp's and dstgrpc's request
+contexts and `integration/x/errgroup.WithContext`) carries it in a
+simulation, and a helper given an explicit World and a context carrying
+another fails the run as misuse. `dstmigrate -world-ctx` migrates a
+ctx-threaded package without touching signatures: each function with a
+context parameter and no World in reach gets `w := dst.FromContext(ctx)`
+at the top. dstlint's new `root-context` rule reports a fresh
+`context.Background()`/`TODO()` where the context the code was given (or
+a World) is in reach, and `from-context` reports a `dst.FromContext`
+where a World is already in reach. The guides' migrating page has a
+section, "Code that passes a context.Context everywhere".
 
 ### Package `dsttest`
 
