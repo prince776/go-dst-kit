@@ -97,9 +97,15 @@
 // of a -world type that leaves its World field unset gets the World at
 // hand.
 //
+// -world-ctx is the context-first codebase (most command-line tools:
+// free functions handed a context.Context first, no World anywhere):
+// each function with a context parameter and no World in reach takes its
+// World from the context, w := dst.FromContext(ctx) once at the top,
+// instead of a new parameter cascading to every caller across packages.
+//
 // Usage: dstmigrate [-world MAP] [-world-param FUNCS] [-world-field
 // TYPE.FIELD] [-map MAP] [-tests] [-test-world EXPR] [-real-fs PATTERNS]
-// [-gosched FUNCS] [-n] packages...
+// [-gosched FUNCS] [-world-ctx] [-n] packages...
 //
 // Verified:
 //   - [lstat-keeps-links] os.Lstat is kept and reported, not rewritten to
@@ -152,6 +158,14 @@
 //     parameter uses it as the World inside it (func(w *dst.World) {
 //     time.Sleep(d) } is w.Sleep(d)), not __w, unless -world maps its
 //     receiver.
+//   - [world-from-context] With -world-ctx, a function with a
+//     context.Context parameter and no World in reach (not a -world
+//     receiver, a -world-param function, a World parameter, or a
+//     -world-field config) gets w := dst.FromContext(ctx) once at the
+//     top, and its World operations use that w, instead of a new World
+//     parameter; a function that already has the line (a second run)
+//     uses it and is changed no further. One that declares w for
+//     something else is reported and left.
 //   - [func-values] A function the migration rewrites when called, used
 //     as a value instead (clock{now: time.Now}), becomes the World's
 //     function of the same signature where there is one (w.Now; w.Sleep,
@@ -398,6 +412,7 @@ func main() {
 	realFS := flag.String("real-fs", "", "files whose os file I/O is left as is, by base name pattern: 'peersjson.go,*_test.go'")
 	worldParamFlag := flag.String("world-param", "", "functions given the World as a new first parameter, w, with every call passing the World at hand: 'Func,Type.Method'")
 	worldFieldFlag := flag.String("world-field", "", "config types whose field holds the World: a function given one takes its World from the field (dst.Or: the World the code runs on when nil); the field is added if missing: 'Config.World'")
+	worldCtxFlag := flag.Bool("world-ctx", false, "functions with a context.Context parameter and no World in reach take the World from the context: insert w := dst.FromContext(ctx) once at the top and use it, instead of adding a World parameter")
 	goschedFlag := flag.String("gosched", "", "functions whose runtime.Gosched is a turn for others in a loop that makes its own progress, kept as w.Gosched (elsewhere it becomes w.Yield): 'Type.Method,Func'")
 	flag.Parse()
 	gosched := map[string]bool{}
@@ -442,7 +457,7 @@ func main() {
 			continue
 		}
 		tw, twPath := worldImport(*testWorld)
-		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading}
+		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading, worldCtx: *worldCtxFlag}
 		m.missing = missingWorldFields(pkg.Types, worlds)
 		marked := hasMarker(pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
@@ -639,6 +654,10 @@ type migrator struct {
 	gosched map[string]bool
 	// threading is -world-param and -world-field.
 	threading *worldThreading
+	// worldCtx is -world-ctx: a function with a context.Context
+	// parameter and no World in reach takes its World from the context
+	// (w := dst.FromContext(ctx)) instead of a new parameter.
+	worldCtx bool
 	// funcName is the function being rewritten, as gosched names it.
 	funcName string
 	// testWorldPath is the package testWorld's expression uses, imported
@@ -886,12 +905,21 @@ func (m *migrator) file(f *ast.File) bool {
 				m.world = from
 			} else if from := m.configParam(fd); from != "" && !m.declaresW(fd) {
 				m.world, fallback = "w", from
+			} else if m.worldCtx {
+				// [world-from-context]: a function with a context.Context
+				// parameter and no World in reach takes its World from the
+				// context, once, at the top.
+				m.world, fallback = m.worldFromCtx(fd)
 			}
 		}
 		uses := m.wUses
 		m.decl(d)
 		if fallback != "" && m.wUses > uses {
-			m.worldFallback(f, fd, fallback)
+			if strings.HasPrefix(fallback, "ctx:") {
+				m.worldFromCtxInsert(f, fd, strings.TrimPrefix(fallback, "ctx:"))
+			} else {
+				m.worldFallback(f, fd, fallback)
+			}
 		}
 	}
 	m.addWorldFields(f)
@@ -2296,6 +2324,7 @@ func isContext(t types.Type) bool {
 // planSelect plans s's rewrite; ok is false if it can't be rewritten (a
 // send on another package's channel: [foreign-select]).
 func (m *migrator) planSelect(s *ast.SelectStmt) (p selectPlan, ok bool) {
+	m.wUses++ // the plan writes the World expression, as m.w() does
 	p = selectPlan{pos: s.Pos(), world: m.world}
 	for _, cl := range s.Body.List {
 		elem, wrap := "", false

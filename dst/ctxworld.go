@@ -68,11 +68,12 @@ func WithWorld(ctx context.Context, w *World) context.Context {
 //
 // In production FromContext is a ctx.Value lookup plus one atomic load
 // (is a simulation running?), and allocates nothing: the lookup walks
-// the context's chain, about 2 ns per context in it on a 2024 laptop
-// (BenchmarkFromContext: 9 ns through a typical 4-deep chain of
-// WithValue and WithCancel contexts, against 2.5 ns for a World held in
-// a field). A loop that runs millions of times takes the World once,
-// before it ([from-context-real-cost]).
+// the context's chain, about 1.5 ns per context in it past the first
+// (BenchmarkFromContext on an Apple M1: 5 ns through a context made with
+// WithWorld, 9 ns through a typical 4-deep chain of WithValue and
+// WithCancel contexts, 6 ns through one carrying no World, against 2 ns
+// for a World held in a field). A loop that runs millions of times
+// takes the World once, before it ([from-context-real-cost]).
 //
 // The explicit World wins: code with a World in reach (a receiver's
 // field, a parameter) uses it, not FromContext (dstlint's from-context

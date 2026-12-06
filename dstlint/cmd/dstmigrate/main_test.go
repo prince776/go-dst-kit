@@ -1286,3 +1286,88 @@ func TestPipelineMigrateLintSimulate(t *testing.T) {
 		t.Fatalf("the migrated package's simulated tests: exit %d\n%s\nmigrated source:\n%s", code, res, migrated)
 	}
 }
+
+// Verifies: [world-from-context]
+// Fails if: a function with a context.Context parameter and no World in
+// reach (in either package) does not get w := dst.FromContext(ctx) once
+// at its top and use it for its World operations (w.Sleep, w.Go, the
+// select with dst.Select, the os file calls), or gets it twice; or the
+// run adds a World parameter anywhere; or a second run changes
+// anything; or the result does not vet; or a function without a
+// context parameter gets the line.
+func TestMigrateWorldCtx(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	copy := func(dst, src string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "worldctx", src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(dst)), 0o755)
+		os.WriteFile(filepath.Join(dir, dst), b, 0o644)
+	}
+	copy("cli/cli.go", "p.go.txt")
+	copy("store/store.go", "store/store.go.txt")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/worldctx\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, "-world-ctx", "./...")
+	cli, _ := os.ReadFile(filepath.Join(dir, "cli", "cli.go"))
+	store, _ := os.ReadFile(filepath.Join(dir, "store", "store.go"))
+	both := string(cli) + string(store)
+	// Every ctx-first function takes its World from the context, once.
+	for _, fn := range []string{"Run", "process", "watch", "Put", "flush"} {
+		if !strings.Contains(both, "func "+fn+"(") {
+			t.Errorf("%s not found:\n%s", fn, both)
+		}
+	}
+	if n := strings.Count(both, "w := dst.FromContext(ctx)"); n != 5 {
+		t.Errorf("%d FromContext insertions, want 5:\n%s", n, both)
+	}
+	wants := []string{"dst.ReadFile(w.FS(), args[0])",
+		"w.Go(func() { watch(ctx, done) })",
+		"w.Sleep(time.Millisecond)",
+		"store.Put(ctx, len(data))",
+		"dst.WriteFile(w.FS(), filepath.Join",
+		"dst.OnDone(ctx, func() { sel1 = 1 })",
+		"dst.OnRecv(w.After(time.Millisecond), func(_ time.Time, _ bool) { sel1 = 2 })"}
+	for _, want := range wants {
+		if !strings.Contains(both, want) {
+			t.Errorf("missing %q in:\n%s", want, both)
+		}
+	}
+	if strings.Contains(both, "__w") || strings.Contains(both, "w *dst.World,") {
+		t.Errorf("a placeholder or a new World parameter survived:\n%s", both)
+	}
+	if strings.Contains(report, "needs a World") {
+		t.Errorf("the run reports unwired places:\n%s", report)
+	}
+	run("go", "vet", "./...")
+	// A second run changes nothing.
+	again := run(bin, "-world-ctx", "./...")
+	cli2, _ := os.ReadFile(filepath.Join(dir, "cli", "cli.go"))
+	store2, _ := os.ReadFile(filepath.Join(dir, "store", "store.go"))
+	if string(cli2) != string(cli) || string(store2) != string(store) {
+		t.Errorf("a second run changed the packages:\n%s\n%s", cli2, store2)
+	}
+	if strings.Contains(again, "rewrote") {
+		t.Errorf("a second run rewrote files:\n%s", again)
+	}
+	t.Logf("\n%s\n%s", cli, store)
+}

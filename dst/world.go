@@ -151,7 +151,7 @@
 //
 // Children: World, Current, Chan, Select, Mutex, RWMutex, WaitGroup, Once, OnceFunc,
 // OnceValue, OnceValues, Cond, Pool, Timer, Ticker, WithCancel, WithCancelCause,
-// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, NotifyContext, AfterDone, Rand, N,
+// WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, NotifyContext, AfterDone, WithWorld, FromContext, Rand, N,
 // MathRand, CryptoReader, CryptoText, Pipe, NetPipe, DialTimeout, Inject, Do, Call, Buggify
 // Depends on: internal/sched (the simulator's engine)
 package dst

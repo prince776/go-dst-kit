@@ -424,6 +424,7 @@ const (
 	fieldMarker        = "__dstWorldField"
 	ownMarker          = "__dstWorldOwn"
 	noElseMarker       = "__dstNoElse"
+	fromCtxMarker      = "__dstWorldFromCtx"
 )
 
 var (
@@ -436,6 +437,7 @@ var (
 	fallbackMid = regexp.MustCompile(`(?m)^(\t+)` + fallbackMidMarker + `\((.*)\)\n`)
 	// The marker follows the statement before it (or the body's brace).
 	fallbackSafe = regexp.MustCompile(`(?m)^(\t+)` + fallbackSafeMarker + `\((\w+)\.(.*)\)\n`)
+	fromCtxRE    = regexp.MustCompile(`(?m)^(\t+)` + fromCtxMarker + `\((\w+)\)\n`)
 	fillRE       = regexp.MustCompile(`\{` + fillMarker + `(\d+),\s*`)
 )
 
@@ -451,6 +453,7 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))
 	src = fallbackMid.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n"))
 	src = fallbackSafe.ReplaceAll(src, []byte("${1}w := dst.Or(nil)\n${1}if ${2} != nil {\n${1}\tw = dst.Or(${2}.${3})\n${1}}\n\n"))
+	src = fromCtxRE.ReplaceAll(src, []byte("${1}w := dst.FromContext(${2})\n\n"))
 	for {
 		loc := fillRE.FindSubmatchIndex(src)
 		if loc == nil {
@@ -914,3 +917,84 @@ func placedCall(x ast.Expr, method string, at token.Pos, args ...ast.Expr) *ast.
 }
 
 func placedIdent(name string, at token.Pos) *ast.Ident { return &ast.Ident{Name: name, NamePos: at} }
+
+// worldFromCtx is the -world-ctx case of the World-expression switch:
+// fd has a context.Context parameter and no World in reach. It returns
+// ("w", "ctx:"+param) when fd can take its World from the context,
+// ("", "") when it cannot (no context parameter, or a w already
+// declared). Idempotent: a function whose body already has the inserted
+// line (w := dst.FromContext(ctx), as a run of the tool wrote it)
+// takes "w" with no marker, so a second run changes nothing.
+func (m *migrator) worldFromCtx(fd *ast.FuncDecl) (world, fallback string) {
+	if fd.Body == nil {
+		return "", ""
+	}
+	ctxName := ""
+	for _, fld := range fd.Type.Params.List {
+		t := m.info.TypeOf(fld.Type)
+		n, ok := t.(*types.Named)
+		if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "context" || n.Obj().Name() != "Context" {
+			continue
+		}
+		for _, name := range fld.Names {
+			if name.Name != "_" {
+				ctxName = name.Name
+			}
+		}
+	}
+	if ctxName == "" {
+		return "", ""
+	}
+	if m.declaresW(fd) {
+		// A w is already declared: the inserted line would collide. If it
+		// is the tool's own (w := dst.FromContext(ctx)), the function is
+		// already migrated: use it and insert nothing.
+		if m.hasFromCtxDecl(fd, ctxName) {
+			return "w", ""
+		}
+		m.warn(fd, m.funcName+" already declares w: -world-ctx cannot add the World as w; add it by hand")
+		return "", ""
+	}
+	return "w", "ctx:" + ctxName
+}
+
+// hasFromCtxDecl reports whether fd's body declares
+// w := dst.FromContext(ctxName), as a run of the tool with -world-ctx
+// wrote it.
+func (m *migrator) hasFromCtxDecl(fd *ast.FuncDecl, ctxName string) bool {
+	found := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || as.Tok != token.DEFINE || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			return !found
+		}
+		id, ok := as.Lhs[0].(*ast.Ident)
+		if !ok || id.Name != "w" {
+			return !found
+		}
+		call, ok := as.Rhs[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return !found
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "FromContext" {
+			return !found
+		}
+		arg, ok := call.Args[0].(*ast.Ident)
+		if ok && arg.Name == ctxName {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// worldFromCtxInsert writes the marker spliceWorld turns into
+// w := dst.FromContext(ctxName), at the top of fd's body.
+func (m *migrator) worldFromCtxInsert(f *ast.File, fd *ast.FuncDecl, ctxName string) {
+	pos := fd.Body.Lbrace + 1
+	mark := &ast.ExprStmt{X: &ast.CallExpr{Fun: &ast.Ident{Name: fromCtxMarker, NamePos: pos}, Args: []ast.Expr{ast.NewIdent(ctxName)}, Lparen: pos, Rparen: pos}}
+	fd.Body.List = slices.Insert(fd.Body.List, 0, ast.Stmt(mark))
+	m.need(dstPath)
+	m.changes++
+}
