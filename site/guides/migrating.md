@@ -14,7 +14,7 @@ There are four levels, depending on the shape of the code:
 |---|---|---|
 | **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A test harness: one host, a workload |
 | **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of those interfaces, several hosts, checks for the protocol's guarantees |
-| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
+| **L3** | A service calling services you don't run, or host hardware | Fakes wrapped in `dst.Call` in the test, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
 | **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs |
 
 The hardest dependency sets the level. For example, a small service

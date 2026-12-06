@@ -57,7 +57,7 @@ rate in others, so a sweep covers both quiet runs and stormy ones
 |---|---|---|
 | `clock.step`, `clock.boot-step` | a host's wall clock jumps (an NTP step), running or at boot | expiry computed from the wall clock, not a monotonic one |
 | `service.outage` | every call to a service fails | callers without retries; retries that aren't idempotent |
-| `points` (fault points) | calls through `dst.Call` and `dst.Inject` fail before or after acting, slow down, or stop partway at a `dst.Step` | the "did it happen?" ambiguity of every remote call |
+| `points` (fault points) | calls through a test's `dst.Call` wrappers and `dst.Inject` fail before or after acting, slow down, or stop partway at a `dst.Step` | the "did it happen?" ambiguity of every remote call |
 | `points.latency` | fault points only slow down | crashes landing between a request's steps |
 
 [The fault model](/reference/fault-model) gives every fault's parameters

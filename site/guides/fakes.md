@@ -19,7 +19,7 @@ Most faults need nothing from you beyond enabling them:
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: handle the errors |
 | The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()` | nothing |
 | Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |
-| A service you call fails, times out, is slow | `points`: its fake's fault points | one `dst.Call` per method |
+| A service you call fails, times out, is slow | `points`: its fake's fault points | a test-side wrapper: one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
 | Your own code should take a rare legal path | `dst.Buggify` ([Buggify](/guides/buggify)) | the other path |
@@ -29,26 +29,28 @@ model](/reference/fault-model) has the full list.
 
 ## Designing a fake with faults
 
-Build it in two layers:
+Your program doesn't change for a fake. It takes the service's client
+through its constructor, and `main` passes the real one. Build the test
+side in two layers:
 
 1. **A plain fake:** a correct in-memory client with the real one's
    interface, usable in any test.
 2. **A wrapper that adds faults,** with the same interface. Each of its
    methods is one `dst.Call` around the fake's method, named
-   `service.operation`.
+   `service.operation`. The test passes the wrapper to the program.
 
-Here is such a wrapper for an object store. It is production code: your
-program uses it around whichever client it is given.
+Here is such a wrapper for an object store. It lives in the test code:
+the program never sees it.
 
-<<< @/snippets/fakes/faulty.go#wrapper
+<<< @/snippets/fakes/wrapper_test.go#wrapper
 
 The fake stays simple and correct, and every failure comes from the
-wrapper, at times the seed chooses. In production, the same wrapper
-holds the real client. With the real World, `dst.Call` just runs the
-operation.
+wrapper, at times the seed chooses. The wrapper takes its World from the
+context the program derived from its own World.
 
 If an operation has effects in several steps, such as a debit and then
-a credit, mark each place where it could stop with `dst.Step` ([half-done
+a credit, mark each place where it could stop with `dst.Step`, inside the fake's
+method ([half-done
 operations](/guides/services#half-done-operations-dst-step)).
 
 ## What a call can do

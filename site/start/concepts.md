@@ -101,8 +101,8 @@ lose the reply after it ran.
 <<< @/snippets/concepts/concepts_test.go#wrapper
 
 (A program could also wrap its client in `dst.Call` itself, to name
-fault points in production. That isn't needed, and we don't recommend
-it.)
+fault points in production, but that isn't needed and isn't the
+recommended pattern.)
 
 The test creates the fake, passes the wrapped fake to the program, and
 gives the service a **service host**:

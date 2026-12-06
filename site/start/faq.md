@@ -110,8 +110,8 @@ with its own threads, clock and disk, so the seed can't control it. You
 have three options:
 
 1. **Fake the database at your code's boundary.** Put your data access
-   behind an interface, call it through `dst.Call`, and give the fake a
-   service host. This is the cheapest option and fully deterministic.
+   behind an interface, pass the client in, and in the test hand over a
+   fake wrapped in `dst.Call` with a service host. This is the cheapest option and fully deterministic.
    Calls can fail, time out, or lose their replies, and cut links hold
    them. See [Services you don't run](/guides/services).
 2. **Run a server that speaks the database's wire protocol on a
