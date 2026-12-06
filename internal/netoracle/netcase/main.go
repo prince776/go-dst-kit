@@ -12,6 +12,9 @@
 //	                                   $NETCASE_ACT ACTION
 //	netcase server MODE ADDR           the server, on the real kernel (in
 //	                                   the namespace "b")
+//	netcase compare OUTDIR CASE...     the results table: a case's simnet
+//	                                   lines against its kernel ones, and
+//	                                   whether they agree
 package main
 
 import (
@@ -357,6 +360,15 @@ func main() {
 		}
 	case "server":
 		serve(realworld.Default(), os.Args[2], os.Args[3])
+	case "compare":
+		if len(os.Args) < 4 {
+			fmt.Fprintln(os.Stderr, "usage: netcase compare OUTDIR CASE...")
+			os.Exit(2)
+		}
+		if err := compare(os.Args[2], os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, "netcase:", err)
+			os.Exit(1)
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "netcase: unknown command", os.Args[1])
 		os.Exit(2)
