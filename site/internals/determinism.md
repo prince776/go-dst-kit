@@ -31,7 +31,7 @@ process, such as keys generated when the test starts.
 ## Locating a divergence
 
 Checkpoints narrow a divergence down to 1,000 steps. The runner then
-reruns the seed up to four times with **step recording**. For each step
+reruns the seed four times with **step recording**. For each step
 it records the fingerprint, the goroutine that ran, the code site where
 that goroutine resumed, the site where the previous goroutine handed
 off, and the state of every random stream. Recording costs a stack walk
