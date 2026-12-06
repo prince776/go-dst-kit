@@ -1,7 +1,7 @@
 # API at a glance
 
-This page lists the packages, each with one job, and the names you'll use from each.
-[pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit)
+This page lists the packages, each with one job, and the names you'll
+use from each. [pkg.go.dev](https://pkg.go.dev/github.com/prince776/go-dst-kit)
 documents every identifier, with runnable examples.
 
 | Package | For |
@@ -71,7 +71,7 @@ and `Abs`. In production, `Getwd` and `Abs` are `os.Getwd` and
 **Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
 `ErrInjected`, `ErrStopped`.
 
-**Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`.
+**Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
 
 **Signals:** `NotifyContext(w, ctx, signals...)` is
@@ -113,22 +113,23 @@ callers pass none.
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf` |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck` |
 | coverage | `Mark`, `Count` |
-| what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Seed` |
-| this run's settings | `Settings`, `FaultSettings`, `On`, `Rate` |
+| what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Now`, `Seed` |
+| this run's settings | `Settings`, `FaultSettings`, `FaultOn`, `FaultSummary` |
 | driving faults by hand | `Partition`, `Heal` |
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
-| logging and notes | `Logf`, `Summary`, `Note` (read back with `NotesOf`, `SumNotes`) |
+| logging and notes | `Logf`, `Note` (read back with `NotesOf`, `SumNotes`) |
+| the end of a run | `OnRelease` |
 
 **A Host** (`*dsttest.Host`):
 
 | Group | Methods |
 |---|---|
 | identity | `Name`, `World`, `Processes` |
-| faults by hand | `Crash`, `Kill`, `Restart`, `Pause`, `Resume`, `Lose` |
+| faults by hand | `PowerOff`, `PowerOn`, `Kill`, `Pause`, `Resume`, `Lose` |
 | state | `Dead`, `Killed`, `Paused`, `Lost`, `Faulted`, `Timeline`, `Clock` |
 | inspection | `Goroutines`, `Waiting`, `OpenFiles` |
 
@@ -138,12 +139,13 @@ callers pass none.
 |---|---|
 | identity | `Name`, `Host`, `World` |
 | faults by hand | `Kill`, `Restart`, `Pause`, `Resume` |
-| state | `Dead`, `Paused` |
+| state | `Dead`, `Paused`, `LastExit` |
 | inspection | `Goroutines`, `Waiting` |
 
 **Host options:** `NeverCrash`, `RootDisk(mk)`, `Mount(dir, Disk(mk),
 Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
-`DefaultNetwork` (the built-in devices, with the run's draws) are for wrapping.
+`DefaultNetwork` (the built-in devices, with the run's draws) are for
+wrapping.
 
 **Configuration:** [`Options`](/reference/flags) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
@@ -205,7 +207,9 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 
 ## Adapters
 
-- `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`): `Serve`, `ListenAndServe`, `Client`, `DefaultClient`,
-  `Transport`: `net/http` over the World's network.
+- `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`):
+  `Serve`, `ListenAndServe`, `Client`, `DefaultClient`, `Transport`:
+  `net/http` over the World's network.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
-  `NewServerExact`, `NewClientExact`, and interceptor options.
+  `NewServer` and `NewClient`, `NewServerExact` and `NewClientExact`
+  (taking grpc's own options), and interceptor options.
