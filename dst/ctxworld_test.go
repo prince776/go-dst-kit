@@ -85,6 +85,9 @@ func TestCtxCarriesWorld(t *testing.T) {
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
+	if sites := sim.S.NilWorlds(); len(sites) > 0 {
+		t.Fatalf("a kit-made context fell back instead of carrying its World: %+v", sites)
+	}
 	if len(bad) > 0 {
 		t.Fatal(strings.Join(bad, "\n"))
 	}
