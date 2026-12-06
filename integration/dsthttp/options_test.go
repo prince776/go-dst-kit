@@ -29,23 +29,78 @@ func serveOn(srv *dst.World, addr string, h http.Handler, opts func(*http.Server
 }
 
 // Verifies: [server-options-modelled]
-// ReadHeaderTimeout and ReadTimeout end a slow request in both Worlds:
-// a client that drips its headers and body slower than the timeout
-// gets no response (its connection is closed), while a fast one is
-// served.
+// ReadHeaderTimeout ends a request whose headers come too slowly: the
+// client gets no response (its connection is closed with nothing
+// written), while a fast one is served, in both Worlds.
 // Fails if: the slow client is answered in either World, or the fast
 // one isn't.
-func TestReadTimeoutModelled(t *testing.T) {
+func TestReadHeaderTimeoutModelled(t *testing.T) {
 	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
 		base, err := serveOn(srv, addr, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			io.Copy(io.Discard, r.Body)
 			io.WriteString(rw, "served")
 		}), func(s *http.Server) {
 			if name == "real" {
-				s.ReadHeaderTimeout = 200 * time.Millisecond
-				s.ReadTimeout = 400 * time.Millisecond
+				s.ReadHeaderTimeout = 400 * time.Millisecond
 			} else {
 				s.ReadHeaderTimeout = time.Second
+			}
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		// A client that sends the request line, then nothing until the
+		// header timeout has fired: the server cuts it unanswered.
+		c, err := cli.Net().Dial("tcp", base)
+		if err != nil {
+			t.Fatalf("%s: dial: %v", name, err)
+		}
+		fmt.Fprintf(c, "GET / HTTP/1.1\r\n")
+		if name == "real" {
+			cli.Sleep(600 * time.Millisecond)
+		} else {
+			cli.Sleep(1500 * time.Millisecond)
+		}
+		fmt.Fprintf(c, "Host: x\r\n\r\n")
+		b, _ := io.ReadAll(c)
+		c.Close()
+		if len(b) > 0 {
+			t.Fatalf("%s: the slow-headers request was answered: %q", name, b)
+		}
+
+		// The negative: a fast request is served.
+		resp, err := dsthttp.Client(cli, nil).Get("http://" + base + "/")
+		if err != nil {
+			t.Fatalf("%s: the fast request: %v", name, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "served" {
+			t.Fatalf("%s: the fast request got %q", name, body)
+		}
+	})
+}
+
+// Verifies: [server-options-modelled]
+// ReadTimeout ends a slow request body: the handler's read fails with
+// the timeout, yet its response is still written — with Connection:
+// close, and the connection closes after it (net/http's
+// closeAfterReply) — while a fast request is served and the
+// connection kept, in both Worlds.
+// Fails if: the slow request's response isn't written or the
+// connection isn't closed after it, or the fast request isn't served,
+// in either World.
+func TestReadTimeoutModelled(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		bodyErr := dst.MakeChan[error](srv, 1)
+		base, err := serveOn(srv, addr, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			_, err := io.Copy(io.Discard, r.Body)
+			bodyErr.TrySend(err)
+			io.WriteString(rw, "served")
+		}), func(s *http.Server) {
+			if name == "real" {
+				s.ReadTimeout = 1500 * time.Millisecond
+			} else {
 				s.ReadTimeout = 2 * time.Second
 			}
 		})
@@ -70,12 +125,16 @@ func TestReadTimeoutModelled(t *testing.T) {
 				break
 			}
 		}
-		// The server's answer: none (the connection closed under it).
-		c.SetReadDeadline(cli.Now().Add(5 * time.Second))
-		b, err := io.ReadAll(c)
+		// The handler's body read failed with the timeout, but its
+		// response is written, then the connection closes.
+		if herr, _ := bodyErr.Recv(); herr == nil {
+			t.Fatalf("%s: the handler's body read didn't fail", name)
+		}
+		c.SetReadDeadline(cli.Now().Add(15 * time.Second))
+		b, _ := io.ReadAll(c)
 		c.Close()
-		if err == nil && len(b) > 0 {
-			t.Fatalf("%s: the slow request was answered: %q", name, b)
+		if !strings.Contains(string(b), "served") {
+			t.Fatalf("%s: the slow request's response wasn't written: %q", name, b)
 		}
 
 		// The negative: a fast request is served.
@@ -151,33 +210,31 @@ func TestMaxHeaderBytesModelled(t *testing.T) {
 			t.Fatalf("%s: the short-header request got %q", name, body)
 		}
 
-		// Just under MaxHeaderBytes+4096: served, as net/http's slop
-		// allows it.
-		req, _ := http.NewRequest("GET", "http://"+base+"/", nil)
-		req.Header.Set("X-Long", strings.Repeat("a", 4000))
-		resp, err = dsthttp.Client(cli, nil).Do(req)
-		if err != nil {
-			t.Fatalf("%s: the slop-header request: %v", name, err)
-		}
-		body, _ = io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if string(body) != "served" {
-			t.Fatalf("%s: the slop-header request got %q", name, body)
-		}
-
-		// Beyond MaxHeaderBytes+4096: refused.
-		req, _ = http.NewRequest("GET", "http://"+base+"/", nil)
-		req.Header.Set("X-Long", strings.Repeat("a", 8192))
-		resp, err = dsthttp.Client(cli, nil).Do(req)
-		if err == nil {
-			body, _ = io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != 431 {
-				t.Fatalf("%s: the long-header request got %s, want 431", name, resp.Status)
+		// net/http counts the request line and headers against
+		// MaxHeaderBytes plus 4096 bytes of read slop
+		// (http.Server.initialReadLimitSize), 512+4096 here. Sent raw, so
+		// the bytes are exact: the request line and the Host and X-Long
+		// headers are 37 bytes beyond the value, so 4500 stays under the
+		// limit and 6000 goes over.
+		raw := func(valueLen int) (string, error) {
+			c, err := cli.Net().Dial("tcp", base)
+			if err != nil {
+				return "", err
 			}
+			defer c.Close()
+			fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\nX-Long: %s\r\n\r\n", strings.Repeat("a", valueLen))
+			c.SetReadDeadline(cli.Now().Add(15 * time.Second))
+			b, _ := io.ReadAll(c)
+			return string(b), nil
 		}
-		// err != nil: the server cut the connection, which refuses the
-		// request just the same.
+		got, err := raw(4500)
+		if err != nil || !strings.Contains(got, "served") {
+			t.Fatalf("%s: the slop-header request: %q, %v", name, got, err)
+		}
+		got, err = raw(6000)
+		if err == nil && !strings.Contains(got, "431") {
+			t.Fatalf("%s: the long-header request got %q, want 431 or a cut connection", name, got)
+		}
 	})
 }
 

@@ -2,12 +2,10 @@ package dstgrpc_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -134,9 +132,6 @@ func interceptorRun(srv, cli *dst.World, addr string, exact bool) (string, error
 func TestExactInterceptorsAreGRPCs(t *testing.T) {
 	w := realworld.New(realworld.Options{})
 	want, err := interceptorRun(w, w, "127.0.0.1:0", false)
-	if errors.Is(err, syscall.EPERM) {
-		t.Skipf("no real listener in this sandbox: %v", err)
-	}
 	if err != nil {
 		t.Fatalf("grpc-go: %v", err)
 	}
@@ -267,9 +262,6 @@ func TestGracefulStopWaits(t *testing.T) {
 	}
 	w := realworld.New(realworld.Options{})
 	if err := run(w, w, "127.0.0.1:0"); err != nil {
-		if errors.Is(err, syscall.EPERM) {
-			t.Skipf("no real listener in this sandbox: %v", err)
-		}
 		t.Fatalf("real: %v", err)
 	}
 	for seed := uint64(1); seed <= 10; seed++ {
@@ -339,9 +331,6 @@ func TestStressExactConcurrentCalls(t *testing.T) {
 	}
 	w := realworld.New(realworld.Options{})
 	if err := run(w, w, "127.0.0.1:0"); err != nil {
-		if errors.Is(err, syscall.EPERM) {
-			t.Skipf("no real listener in this sandbox: %v", err)
-		}
 		t.Fatalf("real: %v", err)
 	}
 	for seed := uint64(1); seed <= 3; seed++ {

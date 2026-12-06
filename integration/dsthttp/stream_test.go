@@ -3,12 +3,10 @@ package dsthttp_test
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -20,22 +18,10 @@ import (
 
 // inBothWorlds runs body with a server World, a client World, an address
 // to listen on and a sleep, in the real World and then in a simulation.
-// A sandbox that forbids binding a port (EPERM) runs the simulated half
-// only; any other listener failure fails the test, so CI runs the real
-// half.
 func inBothWorlds(t *testing.T, body func(name string, srv, cli *dst.World, addr string)) {
 	t.Helper()
 	rw := realworld.New(realworld.Options{})
-	ln, err := rw.Net().Listen("tcp", "127.0.0.1:0")
-	switch {
-	case err == nil:
-		ln.Close()
-		body("real", rw, rw, "127.0.0.1:0")
-	case errors.Is(err, syscall.EPERM):
-		t.Logf("real World skipped: %v", err)
-	default:
-		t.Fatalf("real World listener: %v", err)
-	}
+	body("real", rw, rw, "127.0.0.1:0")
 	sim := simworld.New(simworld.Options{Seed: 1})
 	srv := sim.Machine("srv")
 	res := sim.Run(func(w *dst.World) { body("sim", srv.World, w, "srv:80") })

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"syscall"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/integration/dsthttp"
@@ -65,9 +64,6 @@ func TestRealWorldPassthrough(t *testing.T) {
 		},
 	}
 	ln, err := w.Net().Listen("tcp", "127.0.0.1:0")
-	if errors.Is(err, syscall.EPERM) {
-		t.Skipf("no real listener in this sandbox: %v", err)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

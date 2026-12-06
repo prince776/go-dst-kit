@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,22 +23,11 @@ import (
 )
 
 // bothWorlds runs body in the real World (server and client one World)
-// and in a simulation (a server machine "srv"). A sandbox that forbids
-// binding a port (EPERM) runs the simulated half only; any other
-// listener failure fails the test, so CI runs the real half.
+// and in a simulation (a server machine "srv").
 func bothWorlds(t *testing.T, body func(name string, srv, cli *dst.World, addr string)) {
 	t.Helper()
 	rw := realworld.New(realworld.Options{})
-	ln, err := rw.Net().Listen("tcp", "127.0.0.1:0")
-	switch {
-	case err == nil:
-		ln.Close()
-		body("real", rw, rw, "127.0.0.1:0")
-	case errors.Is(err, syscall.EPERM):
-		t.Logf("real World skipped: %v", err)
-	default:
-		t.Fatalf("real World listener: %v", err)
-	}
+	body("real", rw, rw, "127.0.0.1:0")
 	sim := simworld.New(simworld.Options{Seed: 1})
 	m := sim.Machine("srv")
 	if res := sim.Run(func(w *dst.World) { body("sim", m.World, w, "srv:50051") }); res.Err != nil {
@@ -107,7 +95,7 @@ func TestStatusAsGRPC(t *testing.T) {
 // Verifies: [targets-as-grpc]
 // Fails if: a dns:/// or passthrough:/// target doesn't reach its
 // server in either World, or a unix: target isn't refused by the
-// simulated NewClient and NewClient.
+// simulated NewClient.
 func TestTargetsAsGRPC(t *testing.T) {
 	bothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
 		s, ln := serve(t, srv, addr, errHealth{})

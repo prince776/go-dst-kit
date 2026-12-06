@@ -15132,12 +15132,15 @@ Verified:
     http.DefaultClient), DefaultClient http.DefaultClient itself. No production
     option is dropped or excused to run in simulation: the simulated World
     models what it cheaply can (above) and ignores the rest.
-  - [server-options-modelled] In both Worlds a handler that takes too long reads
-    or writes against the server's clock: a ReadHeaderTimeout or ReadTimeout
-    ends a slow request (the client gets no response), a WriteTimeout ends a
-    slow response, a header block beyond MaxHeaderBytes is refused with 431,
-    a nil Handler is http.DefaultServeMux, Shutdown lets a call in flight finish
-    while Close cuts it, and a client's Timeout ends a request that outlives it.
+  - [server-options-modelled] In both Worlds a handler that takes too long
+    reads or writes against the server's clock: a ReadHeaderTimeout ends
+    a slow request with no response, a ReadTimeout fails a slow body read
+    (the handler's response is still written, then the connection closes,
+    as net/http does), a WriteTimeout ends a slow response, a header block
+    beyond MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is refused
+    with 431, a nil Handler is http.DefaultServeMux, Shutdown lets a call in
+    flight finish while Close cuts it, and a client's Timeout ends a request
+    that outlives it.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -15158,10 +15161,12 @@ Depends on: dst
 FUNCTIONS
 
 func Client(w *dst.World, c *http.Client) *http.Client
-    Client is the http.Client c for w. In the real World it is c itself (nil:
-    http.DefaultClient). In a simulated World it is a copy of c whose Transport
-    is w's (Transport(w, nil)), keeping c's CheckRedirect and Jar; c's Timeout
-    bounds the whole request on the World's clock.
+    Client is the http.Client c for w. In the real World on the operating
+    system's network it is c itself (nil: http.DefaultClient); on a network
+    of the program's own it is one client per World, dialing through w.Net().
+    In a simulated World it is a copy of c whose Transport is w's (Transport(w,
+    nil)), keeping c's CheckRedirect and Jar; c's Timeout bounds the whole
+    request on the World's clock.
 
 func Close(w *dst.World, srv *http.Server) error
     Close is srv.Close() for w: it stops the server accepting and cuts the

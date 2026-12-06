@@ -2,11 +2,9 @@ package dstgrpc_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -155,9 +153,6 @@ func TestServicesRunUnchanged(t *testing.T) {
 	var ctr counts
 	h := &health{}
 	if err := exercise(w, w, "127.0.0.1:0", &ctr, h); err != nil {
-		if errors.Is(err, syscall.EPERM) {
-			t.Skipf("no real listener in this sandbox: %v", err)
-		}
 		t.Fatalf("real: %v", err)
 	}
 	if err := checkCounts(&ctr); err != nil {

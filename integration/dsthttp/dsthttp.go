@@ -49,12 +49,14 @@
 //     cheaply can (above) and ignores the rest.
 //   - [server-options-modelled] In both Worlds a handler that takes
 //     too long reads or writes against the server's clock: a
-//     ReadHeaderTimeout or ReadTimeout ends a slow request (the client
-//     gets no response), a WriteTimeout ends a slow response, a header
-//     block beyond MaxHeaderBytes is refused with 431, a nil Handler
-//     is http.DefaultServeMux, Shutdown lets a call in flight finish
-//     while Close cuts it, and a client's Timeout ends a request that
-//     outlives it.
+//     ReadHeaderTimeout ends a slow request with no response, a
+//     ReadTimeout fails a slow body read (the handler's response is
+//     still written, then the connection closes, as net/http does), a
+//     WriteTimeout ends a slow response, a header block beyond
+//     MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is
+//     refused with 431, a nil Handler is http.DefaultServeMux, Shutdown
+//     lets a call in flight finish while Close cuts it, and a client's
+//     Timeout ends a request that outlives it.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -389,6 +391,9 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 		aborted := serveOne(h, rw, req)
 		watch.stop()
 		cancel()
+		// Drain the body the handler didn't read (net/http does, up to a
+		// point); a body read that hits ReadTimeout marks the connection
+		// for closing after the response, as net/http's closeAfterReply.
 		if s.srv.ReadTimeout > 0 {
 			c.SetReadDeadline(readDeadline)
 		}
@@ -398,23 +403,22 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 		if aborted {
 			return
 		}
-		// A read that hit ReadTimeout ends the request with no
-		// response, as net/http cuts it.
-		if timedOut != nil && *timedOut {
-			return
+		bodyTimedOut := timedOut != nil && *timedOut
+		if bodyTimedOut {
+			rw.header.Set("Connection", "close")
 		}
 		if rw.streaming {
 			if rw.cw != nil { // end the chunked body
 				rw.streamOK(0, rw.cw.Close())
 				rw.streamOK(io.WriteString(c, "\r\n"))
 			}
-			if rw.err != nil || req.Close {
+			if rw.err != nil || req.Close || bodyTimedOut {
 				return
 			}
 			continue
 		}
 		resp := rw.response()
-		if err := resp.Write(c); err != nil || req.Close || resp.Close {
+		if err := resp.Write(c); err != nil || req.Close || resp.Close || bodyTimedOut {
 			return
 		}
 	}
@@ -664,9 +668,6 @@ func Transport(w *dst.World, base *http.Transport) http.RoundTripper {
 		}
 		return base
 	}
-	if base == nil {
-		base = http.DefaultTransport.(*http.Transport)
-	}
 	if !dst.Simulated(w) {
 		return ownNetTransport(w, base)
 	}
@@ -674,9 +675,13 @@ func Transport(w *dst.World, base *http.Transport) http.RoundTripper {
 }
 
 // ownNetTransport is a real World's transport over its own network
-// (realworld.Options.Net): base's settings, dialing through w.Net(),
-// one per (World, base) so connections are pooled as base pools them.
+// (realworld.Options.Net): base's (nil: http.DefaultTransport's)
+// settings, dialing through w.Net(), one per World so connections are
+// pooled as it pools them.
 func ownNetTransport(w *dst.World, base *http.Transport) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport.(*http.Transport)
+	}
 	key := transportKey{weak.Make(w), base}
 	if t, ok := ownNetTransports.Load(key); ok {
 		return t.(http.RoundTripper)
@@ -699,17 +704,24 @@ type transportKey struct {
 	base *http.Transport
 }
 
-// Client is the http.Client c for w. In the real World it is c itself
-// (nil: http.DefaultClient). In a simulated World it is a copy of c
+// Client is the http.Client c for w. In the real World on the
+// operating system's network it is c itself (nil: http.DefaultClient);
+// on a network of the program's own it is one client per World,
+// dialing through w.Net(). In a simulated World it is a copy of c
 // whose Transport is w's (Transport(w, nil)), keeping c's
 // CheckRedirect and Jar; c's Timeout bounds the whole request on the
 // World's clock.
 func Client(w *dst.World, c *http.Client) *http.Client {
 	if !dst.Simulated(w) {
-		if c == nil {
-			return http.DefaultClient
+		if worldhook.OSNet(w) {
+			if c == nil {
+				return http.DefaultClient
+			}
+			return c
 		}
-		return c
+		// A network of the program's own: one client per World, as
+		// DefaultClient.
+		return DefaultClient(w)
 	}
 	if c == nil {
 		c = http.DefaultClient
@@ -769,7 +781,13 @@ func DefaultClient(w *dst.World) *http.Client {
 	if c, ok := defaultClients.Load(key); ok {
 		return c.(*http.Client)
 	}
-	c, loaded := defaultClients.LoadOrStore(key, Client(w, nil))
+	var nc *http.Client
+	if dst.Simulated(w) {
+		nc = Client(w, nil)
+	} else { // a real World with a network of its own
+		nc = &http.Client{Transport: ownNetTransport(w, nil)}
+	}
+	c, loaded := defaultClients.LoadOrStore(key, nc)
 	if !loaded {
 		runtime.AddCleanup(w, func(k weak.Pointer[dst.World]) { defaultClients.Delete(k) }, key)
 	}
