@@ -14326,12 +14326,12 @@ func DiskDataWriteback() *fault.CallFault
 func DiskDirsUnordered() *fault.PropertyFault
     DiskDirsUnordered makes a disk's directory changes survive a crash per name,
     not as one journal: a file system without a journal. On the crash oracle
-    (tools/oracle/crash, dirs.py; Linux 7.0, 2026-12-05) ext4 without a journal
-    kept a later unsynced create and lost earlier ones in other directories;
-    ext4 in four journalled modes and XFS never did, and Btrfs only kept an
-    fsynced file's name ahead of earlier changes, which every disk here does.
-    Not part of PowerLossEffects: enable it, or StrictPOSIX, for code that must
-    survive ext2 or ext4 without a journal.
+    (tools/oracle/crash, workload dirs; Linux 7.0, 2026-12-05) ext4 without
+    a journal kept a later unsynced create and lost earlier ones in other
+    directories; ext4 in four journalled modes and XFS never did, and Btrfs only
+    kept an fsynced file's name ahead of earlier changes, which every disk here
+    does. Not part of PowerLossEffects: enable it, or StrictPOSIX, for code that
+    must survive ext2 or ext4 without a journal.
 
 func DiskErrorsClose() *fault.CallFault
     DiskErrorsClose fails a Close with EIO; the file is closed anyway,
@@ -14366,8 +14366,8 @@ func DiskFsyncStrict() *fault.PropertyFault
     fsync its own entries and not the creation of the directories above it.
     Without it an fsync also makes durable the file's name and every directory
     on the path that isn't durable yet, as every file system the crash oracle
-    ran on did (ext4 in four modes, XFS, Btrfs, ext4 without a journal,
-    ext2: tools/oracle/crash, nest.py; Linux 7.0, 2026-12-05). Not part of
+    ran on did (ext4 in four modes, XFS, Btrfs, ext4 without a journal, ext2:
+    tools/oracle/crash, workload nest; Linux 7.0, 2026-12-05). Not part of
     PowerLossEffects: enable it, or StrictPOSIX, to find a missing directory
     fsync.
 
@@ -14400,9 +14400,10 @@ func DiskTorn() *fault.CallFault
     per crash and file, as a file system tears one: of the part of the write
     that overwrites bytes the file already had, a prefix cut at a page boundary;
     never part of what the write appends. On the crash oracle's file systems
-    (tools/oracle/crash, torn.py; Linux 7.0, 2026-12-05) a 4 MiB overwrite was
-    left new up to a page boundary on ext4 and XFS and never inside a page, and
-    an append of 2 MiB or 48 MiB was never left in part on ext4, XFS or Btrfs.
+    (tools/oracle/crash, workload torn; Linux 7.0, 2026-12-05) a 4 MiB overwrite
+    was left new up to a page boundary on ext4 and XFS and never inside a page,
+    and an append of 2 MiB or 48 MiB was never left in part on ext4, XFS or
+    Btrfs.
 
 func DiskTornBytes() *fault.CallFault
     DiskTornBytes tears the first write a crash loses at any byte, an append
@@ -15111,12 +15112,12 @@ real journaling filesystems allow, chosen by the seed:
     journal: a crash keeps a prefix of the unsynced ones, and a Sync of a
     directory makes the journal durable up to that directory's last change.
     A rename is atomic.
-  - A Sync also keeps what is above what it covers: a file's Sync its names
-    (the create, link or rename that gave it one), and any Sync the creation
-    of every directory on the path that isn't durable yet, with each earlier
-    change to those same names (so one name's changes stay in order). Every file
-    system the crash oracle ran on does this, ext2 and ext4 without a journal
-    included (tools/oracle/crash, nest.py). With disk.fsync-strict a Sync covers
+  - A Sync also keeps what is above what it covers: a file's Sync its names (the
+    create, link or rename that gave it one), and any Sync the creation of every
+    directory on the path that isn't durable yet, with each earlier change to
+    those same names (so one name's changes stay in order). Every file system
+    the crash oracle ran on does this, ext2 and ext4 without a journal included
+    (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
     only what it names, which is all POSIX promises: a file's Sync its data,
     a directory's its own entries.
   - By default each file's unsynced writes survive independently of other

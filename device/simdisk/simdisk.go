@@ -19,7 +19,7 @@
 //     yet, with each earlier change to those same names (so one name's
 //     changes stay in order). Every file system the crash oracle ran on
 //     does this, ext2 and ext4 without a journal included
-//     (tools/oracle/crash, nest.py). With disk.fsync-strict a Sync covers
+//     (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
 //     only what it names, which is all POSIX promises: a file's Sync its
 //     data, a directory's its own entries.
 //   - By default each file's unsynced writes survive independently of other
@@ -1423,7 +1423,7 @@ func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 // up as one isn't durable yet; and, so that each name's durable changes
 // stay a prefix of its changes, every earlier change to a name any of
 // these touches, with what is above those. Every file system the crash
-// oracle ran on does at least this (tools/oracle/crash, nest.py):
+// oracle ran on does at least this (tools/oracle/crash, workload nest):
 // after fsync of a file in a directory made just before, neither the
 // file's name nor the directory was ever lost.
 func (f *Disk) pathOf(x *inode) map[int]bool {

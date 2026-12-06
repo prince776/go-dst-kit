@@ -375,7 +375,7 @@ func DiskPowerLossInIO() *fault.CallFault { return diskPowerLossInIO }
 // write), per crash and file, as a file system tears one: of the part of
 // the write that overwrites bytes the file already had, a prefix cut at
 // a page boundary; never part of what the write appends. On the crash
-// oracle's file systems (tools/oracle/crash, torn.py; Linux 7.0,
+// oracle's file systems (tools/oracle/crash, workload torn; Linux 7.0,
 // 2026-12-05) a 4 MiB overwrite was left new up to a page boundary on
 // ext4 and XFS and never inside a page, and an append of 2 MiB or 48 MiB
 // was never left in part on ext4, XFS or Btrfs.
@@ -451,7 +451,7 @@ var (
 
 // DiskDirsUnordered makes a disk's directory changes survive a crash per
 // name, not as one journal: a file system without a journal. On the
-// crash oracle (tools/oracle/crash, dirs.py; Linux 7.0, 2026-12-05) ext4
+// crash oracle (tools/oracle/crash, workload dirs; Linux 7.0, 2026-12-05) ext4
 // without a journal kept a later unsynced create and lost earlier ones
 // in other directories; ext4 in four journalled modes and XFS never
 // did, and Btrfs only kept an fsynced file's name ahead of earlier
@@ -466,7 +466,7 @@ func DiskDirsUnordered() *fault.PropertyFault { return diskDirsUnordered }
 // directories above it. Without it an fsync also makes durable the
 // file's name and every directory on the path that isn't durable yet,
 // as every file system the crash oracle ran on did (ext4 in four modes,
-// XFS, Btrfs, ext4 without a journal, ext2: tools/oracle/crash, nest.py;
+// XFS, Btrfs, ext4 without a journal, ext2: tools/oracle/crash, workload nest;
 // Linux 7.0, 2026-12-05). Not part of [PowerLossEffects]: enable it, or
 // [StrictPOSIX], to find a missing directory fsync.
 func DiskFsyncStrict() *fault.PropertyFault { return diskFsyncStrict }

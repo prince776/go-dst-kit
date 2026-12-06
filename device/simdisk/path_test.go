@@ -9,7 +9,7 @@ import (
 )
 
 // pathScenario is one of the crash oracle's fresh-directory scenarios
-// (tools/oracle/crash/nest.py): directories made and never fsynced, then
+// (tools/oracle/crash, workload nest): directories made and never fsynced, then
 // an fsync of a file or a directory inside them. held says whether what
 // the fsync covered is there after a crash.
 type pathScenario struct {
