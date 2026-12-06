@@ -909,7 +909,11 @@ func (m *migrator) file(f *ast.File) bool {
 				// [world-from-context]: a function with a context.Context
 				// parameter and no World in reach takes its World from the
 				// context, once, at the top.
-				m.world, fallback = m.worldFromCtx(fd)
+				// A function with no context parameter keeps the
+				// placeholder, reported like any other.
+				if world, from := m.worldFromCtx(fd); world != "" {
+					m.world, fallback = world, from
+				}
 			}
 		}
 		uses := m.wUses

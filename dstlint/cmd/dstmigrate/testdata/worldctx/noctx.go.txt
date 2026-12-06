@@ -1,0 +1,20 @@
+package pool
+
+import (
+	"context"
+	"time"
+)
+
+// NewPool has no context and no World in reach: -world-ctx can't wire
+// it, so its World stays a placeholder to fill by hand.
+func NewPool(size int) chan []byte {
+	c := make(chan []byte, size)
+	go func() { time.Sleep(time.Millisecond) }()
+	return c
+}
+
+// Get has a context: it takes its World from it.
+func Get(ctx context.Context, c chan []byte) []byte {
+	time.Sleep(time.Millisecond)
+	return <-c
+}

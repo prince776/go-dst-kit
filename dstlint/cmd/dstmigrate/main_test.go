@@ -1371,3 +1371,41 @@ func TestMigrateWorldCtx(t *testing.T) {
 	}
 	t.Logf("\n%s\n%s", cli, store)
 }
+
+// Verifies: [world-from-context]
+// A function with no context parameter beside ctx-first ones keeps the
+// placeholder and is reported, instead of crashing the run.
+func TestMigrateWorldCtxNoContext(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "worldctx", "noctx.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "pool"), 0o755)
+	os.WriteFile(filepath.Join(dir, "pool", "pool.go"), src, 0o644)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/noctx\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-world-ctx", "./...")
+	cmd.Dir = dir
+	out, _ := cmd.CombinedOutput()
+	if strings.Contains(string(out), "panic") || strings.Contains(string(out), "bad generated expression") {
+		t.Fatalf("dstmigrate crashed:\n%s", out)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "pool", "pool.go"))
+	if !strings.Contains(string(got), "__w") {
+		t.Errorf("NewPool's placeholder is gone:\n%s", got)
+	}
+	if !strings.Contains(string(got), "w := dst.FromContext(ctx)") {
+		t.Errorf("Get didn't take its World from the context:\n%s", got)
+	}
+	if !strings.Contains(string(out), "places need a World (__w)") {
+		t.Errorf("the report doesn't list NewPool's placeholders:\n%s", out)
+	}
+}
