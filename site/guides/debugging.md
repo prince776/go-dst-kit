@@ -11,11 +11,11 @@ through this on one failure.
 This is a failing seed's report from the tutorial's chapter 2:
 
 ```text
-seed 2 failed: final check "every write applied once" failed: 975 writes acknowledged, the store applied 979
+seed 2 failed: final check "every write applied once" failed: 599 writes acknowledged, the store applied 601
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
-    trace: 9d13de7c48480b83
+    trace: 6f8f21f814d3dcee
     replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
