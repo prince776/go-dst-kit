@@ -267,17 +267,29 @@ var ErrStopped = errors.New("dst: the call stopped at this step")
 
 // Step marks a point inside a Call's operation where the service could
 // stop partway: a request half-applied when the service fails (written
-// to one table, not the other; debited, not credited). Put one between
-// the operation's effects, and return at once if it returns an error:
+// to one table, not the other; debited, not credited). Put one in the
+// fake's method, between its effects, and return at once if it returns
+// an error. The test-side wrapper's Call runs that method as its
+// operation:
 //
-//	dst.Call(w, ctx, "bank.transfer", errs, func() (struct{}, error) {
-//		b.debit(from, amount)
-//		if err := dst.Step(w, "debited"); err != nil {
-//			return struct{}{}, err // stopped here: the credit never happens
+//	// The fake (test code).
+//	func (b *FakeBank) Transfer(ctx context.Context, from, to string, n int) error {
+//		b.debit(from, n)
+//		if err := dst.Step(dst.FromContext(ctx), "debited"); err != nil {
+//			return err // stopped here: the credit never happens
 //		}
-//		b.credit(to, amount)
-//		return struct{}{}, nil
-//	})
+//		b.credit(to, n)
+//		return nil
+//	}
+//
+//	// Its fault wrapper (test code), which the program gets in place of
+//	// the real client.
+//	func (f faultyBank) Transfer(ctx context.Context, from, to string, n int) error {
+//		_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", errs, func() (struct{}, error) {
+//			return struct{}{}, f.inner.Transfer(ctx, from, to, n)
+//		})
+//		return err
+//	}
 //
 // In a simulation, a call of a point whose calls take Steps may be
 // chosen to stop (Point.Stop: drawn per seed, during the fault phase):
