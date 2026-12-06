@@ -16,13 +16,13 @@ import (
 func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		outcomeUnknown := h.Sometimes("an append's outcome is unknown")
-		svc := objstore.NewService() // the cloud service: outside every machine
+		svc := NewService() // the cloud service: outside every machine
 		outcomes := map[string]objstore.Outcome{}
 		for _, name := range []string{"c0", "c1", "c2"} {
 			boots := 0
 			h.Host(name, func(w *dst.World) {
 				boots++
-				store := objstore.Faulty(w, svc.Bucket(w)) // the plain fake, with faults added
+				store := faulty{svc.Bucket(w)} // the plain fake, with faults added
 				log := objstore.NewLog(w, store, "log", bugs)
 				for i := 0; ; i++ {
 					id := fmt.Sprintf("%s.%d.%d", name, boots, i)
