@@ -84,7 +84,7 @@ func exercise(srv, cli *dst.World) error {
 // Fails if: the same handlers and client code behave differently in the
 // simulated World than on real net/http.
 func TestHandlersRunUnchanged(t *testing.T) {
-	w := realworld.New(realworld.Options{})
+	w := dst.Current() // the default real World: real request contexts carry none, and FromContext falls back to it
 	if err := exercise(w, w); err != nil {
 		t.Fatalf("real: %v", err)
 	}
@@ -205,4 +205,57 @@ func TestDefaultClientAndListenAndServe(t *testing.T) {
 	if res.Err != nil || body != "hello sim" {
 		t.Fatalf("%v, body %q", res.Err, body)
 	}
+}
+
+// Verifies: [ctx-carries-world]
+// Fails if: in a simulation, a handlers request context does not carry
+// the World of the machine serving it (dst.FromContext of it is not that
+// World), or a real request.
+
+func TestHandlerContextCarriesWorld(t *testing.T) {
+	// The real World: request contexts carry none, so FromContext falls
+	// back to the real World the handler runs on.
+	w := dst.Current() // the default real World: real request contexts carry none, and FromContext falls back to it
+	if err := serveAndCheck(w, w); err != nil {
+		t.Fatal(err)
+	}
+	sim := simworld.New(simworld.Options{Seed: 1})
+	srv := sim.Machine("srv")
+	var err error
+	res := sim.Run(func(cli *dst.World) { err = serveAndCheck(srv.World, cli) })
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serveAndCheck serves a handler from srv and makes one request from cli;
+// the handler checks the World its request context carries with FromContext.
+func serveAndCheck(srv, cli *dst.World) error {
+	ln, err := srv.Net().Listen("tcp", "localhost:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	m := http.NewServeMux()
+	m.HandleFunc("GET /world", func(rw http.ResponseWriter, r *http.Request) {
+		if dst.FromContext(r.Context()) != srv {
+			rw.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		rw.Write([]byte("ok"))
+	})
+	srv.Go(func() { dsthttp.Serve(srv, ln, m) })
+	c := dsthttp.Client(cli)
+	resp, err := c.Get("http://" + ln.Addr().String() + "/world")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("the handler got a context without the serving World: %s", resp.Status)
+	}
+	return nil
 }

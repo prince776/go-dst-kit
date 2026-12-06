@@ -166,3 +166,31 @@ func zero(w *dst.World, u time.Duration) error {
 // Fails if: in either World, a zero Group panics, doesn't run its
 // functions, doesn't return the first error, or ignores its limit.
 func TestZeroGroupWorks(t *testing.T) { both(t, zero) }
+
+// Verifies: [ctx-carries-world]
+// Fails if: in a simulation, the context WithContext returns does not
+// carry the World of the group (dst.FromContext of it is not the
+// World), or on the real World it does (it is errgroup's own there).
+func TestWithContextCarriesWorld(t *testing.T) {
+	err := func() error {
+		w := realworld.New(realworld.Options{})
+		_, ctx := errgroup.WithContext(w, context.Background())
+		// On the real World the context is errgroup's own and carries
+		// none: FromContext falls back to the default real World.
+		if dst.FromContext(ctx) != dst.Current() {
+			return fmt.Errorf("the real World: FromContext is not the default real World")
+		}
+		return nil
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsttest.Run(t, dsttest.Options{Seeds: 3}, func(h *dsttest.Harness) {
+		h.Go(func(w *dst.World) {
+			_, ctx := errgroup.WithContext(w, context.Background())
+			if dst.FromContext(ctx) != w {
+				h.Note("wrong", "a WithContext context does not carry the World")
+			}
+		})
+	})
+}
