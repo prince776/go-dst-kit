@@ -73,8 +73,9 @@ rules:
   goroutine runs at a time.
 - **Draw randomness only from `Env`.** Other randomness breaks replay.
 - **Inject faults only through `Env`.** `Happens`, `Has` and `On` say no
-  when the test didn't enable the fault, or when the fault phase is
-  over.
+  when the test didn't enable the fault, and `Happens` also says no once
+  the fault phase is over. (A property that `Has` reports, such as a
+  slow link, lasts the whole run.)
 
 The escape detectors and the determinism check catch breaches of the
 first two rules.

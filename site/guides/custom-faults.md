@@ -27,7 +27,8 @@ The test decides which faults may happen (`Options.Faults`). Each seed
 then decides whether each fault is on, and how often it fires (this is
 the swarm). Built-in faults and yours are treated the same way:
 
-- A fault fires only in the fault phase.
+- A scheduled or per-call fault fires only in the fault phase. A
+  property holds for the whole run, recovery included.
 - Each firing is counted as a marker, `fault: NAME`, in the coverage
   table.
 - The failure report and the timeline name it.
@@ -70,13 +71,14 @@ simulation talk to each other in both directions, through package
 
 A callback that comes down runs inside the simulation's current step,
 so it must not block. It should only change the component's state, and
-it may wake goroutines waiting on the component. [Your own devices](/guides/custom-devices#_3-make-it-hear-its-host-the-lifecycle)
+it may wake goroutines waiting on the component. [Your own
+devices](/guides/custom-devices#_3-make-it-hear-its-host-the-lifecycle)
 lists the lifecycle in order.
 
 ## A scheduled fault
 
 The HSM example declares a scheduled fault, `hsm.fail`, that makes its
-fake HSM busy for a while. It takes 12 lines, in the example's test file
+fake HSM busy for a while. It takes nine lines, in the example's test file
 `examples/systems/hsm/fault_test.go`:
 
 <<< @/../examples/systems/hsm/fault_test.go#fail
@@ -103,8 +105,8 @@ rather than a type assertion, because the device may be wrapped.
 Two injections can hit the same target at overlapping times. The first
 one's undo must not end the effect of the second. The built-in faults
 make the second injection do nothing and return no undo, for example
-when a link is already cut or a host is already off. Do the same, or
-count how many injections are active, as this fault does:
+when a link is already cut or a host is already off. Do the same, as
+this fault does, or count how many injections are active:
 
 <<< @/snippets/customdevices/devices_test.go#overlap
 
