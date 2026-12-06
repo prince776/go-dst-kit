@@ -211,7 +211,6 @@ func TestDefaultClientAndListenAndServe(t *testing.T) {
 // Fails if: in a simulation, a handlers request context does not carry
 // the World of the machine serving it (dst.FromContext of it is not that
 // World), or a real request.
-
 func TestHandlerContextCarriesWorld(t *testing.T) {
 	// The real World: request contexts carry none, so FromContext falls
 	// back to the real World the handler runs on.
