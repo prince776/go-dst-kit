@@ -105,12 +105,20 @@ context once, where it starts:
 
 <<< @/snippets/migrating/cli/cli.go#main
 `dst.FromContext` of a context carrying no World falls back to the World
-the code runs on (the real one in production), so unmigrated callers
-keep working while the migration moves down the call graph. A context
-the kit makes with a World (`dst.WithCancel`, `dst.WithTimeout` and the
-rest, and through them the request contexts of `dsthttp` and `dstgrpc`
-and `errgroup.WithContext`) carries it, so code handed one of those
-needs no `dst.WithWorld` of its own.
+the code runs on (the default real one in production), so unmigrated
+callers keep working while the migration moves down the call graph. A
+context the kit makes with a World (`dst.WithCancel`, `dst.WithTimeout`
+and the rest, and through them the request contexts of `dsthttp` and
+`dstgrpc` and `errgroup.WithContext`) carries it, so code handed one
+of those needs no `dst.WithWorld` of its own.
+
+In production the same `dst.WithWorld` call puts the World in the root
+context. It is needed there only when `main` builds its own real World
+(`realworld.New`, with custom devices): a World put in a context rides
+it to every child context, and without it code using `dst.FromContext`
+silently gets the default real World instead. With the default real
+World, production needs no `dst.WithWorld` at all: the fallback above
+is already it.
 
 Choose the carrier by who owns the call sites. The constructor and
 field pattern is right when the code has types that own their

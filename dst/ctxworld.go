@@ -21,8 +21,13 @@ type worldKey struct{}
 //		run(ctx, args)
 //	})
 //
-// Production code needs no WithWorld: a context carrying no World gives
-// FromContext the World the code runs on (dst.Or(nil)), the real one.
+// Production code whose main uses the default real World needs no
+// WithWorld: a context carrying no World gives FromContext the World
+// the code runs on (dst.Or(nil)), the default real one. A main that
+// builds its own real World (realworld.New, with custom devices) puts
+// it in the root context with WithWorld: a World put in a context
+// rides it to every child context, real or simulated. Otherwise code
+// using FromContext silently gets the default real World instead.
 // WithWorld(ctx, nil) is ctx.
 //
 // A context the kit makes with a World (WithCancel, WithTimeout,
@@ -60,11 +65,15 @@ func WithWorld(ctx context.Context, w *World) context.Context {
 //	}
 //
 // A context carrying no World (nil included) falls back as a nil World
-// does, through Or(nil): outside a simulation to the real World, and on
-// a simulated goroutine to its process's World, where the run records
-// the site (Result.NilWorlds, marked Context, and a warning: the context
-// was most likely made with context.Background() or TODO() instead of
-// derived from the one the code was given) ([from-context-falls-back]).
+// does, through Or(nil): outside a simulation to the default real
+// World — unless main builds its own real World (realworld.New, with
+// custom devices) and puts it in the root context with WithWorld;
+// without that, code using FromContext silently gets the default real
+// World instead — and on a simulated goroutine to its process's
+// World, where the run records the site (Result.NilWorlds, marked
+// Context, and a warning: the context was most likely made with
+// context.Background() or TODO() instead of derived from the one the
+// code was given) ([from-context-falls-back]).
 //
 // In production FromContext is a ctx.Value lookup plus one atomic load
 // (is a simulation running?), and allocates nothing: the lookup walks

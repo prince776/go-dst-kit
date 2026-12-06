@@ -2246,12 +2246,20 @@ func main() {
 }
 ```
 `dst.FromContext` of a context carrying no World falls back to the World
-the code runs on (the real one in production), so unmigrated callers
-keep working while the migration moves down the call graph. A context
-the kit makes with a World (`dst.WithCancel`, `dst.WithTimeout` and the
-rest, and through them the request contexts of `dsthttp` and `dstgrpc`
-and `errgroup.WithContext`) carries it, so code handed one of those
-needs no `dst.WithWorld` of its own.
+the code runs on (the default real one in production), so unmigrated
+callers keep working while the migration moves down the call graph. A
+context the kit makes with a World (`dst.WithCancel`, `dst.WithTimeout`
+and the rest, and through them the request contexts of `dsthttp` and
+`dstgrpc` and `errgroup.WithContext`) carries it, so code handed one
+of those needs no `dst.WithWorld` of its own.
+
+In production the same `dst.WithWorld` call puts the World in the root
+context. It is needed there only when `main` builds its own real World
+(`realworld.New`, with custom devices): a World put in a context rides
+it to every child context, and without it code using `dst.FromContext`
+silently gets the default real World instead. With the default real
+World, production needs no `dst.WithWorld` at all: the fallback above
+is already it.
 
 Choose the carrier by who owns the call sites. The constructor and
 field pattern is right when the code has types that own their
@@ -9826,9 +9834,13 @@ func WithWorld(ctx context.Context, w *World) context.Context
         	run(ctx, args)
         })
 
-    Production code needs no WithWorld: a context carrying no World gives
-    FromContext the World the code runs on (dst.Or(nil)), the real one.
-    WithWorld(ctx, nil) is ctx.
+    Production code whose main uses the default real World needs no WithWorld:
+    a context carrying no World gives FromContext the World the code runs on
+    (dst.Or(nil)), the default real one. A main that builds its own real World
+    (realworld.New, with custom devices) puts it in the root context with
+    WithWorld: a World put in a context rides it to every child context, real or
+    simulated. Otherwise code using FromContext silently gets the default real
+    World instead. WithWorld(ctx, nil) is ctx.
 
     A context the kit makes with a World (WithCancel, WithTimeout, WithDeadline
     and their Cause variants, NotifyContext, and through them dsthttp's and
@@ -10681,11 +10693,14 @@ func FromContext(ctx context.Context) *World
         }
 
     A context carrying no World (nil included) falls back as a nil World does,
-    through Or(nil): outside a simulation to the real World, and on a
-    simulated goroutine to its process's World, where the run records the site
-    (Result.NilWorlds, marked Context, and a warning: the context was most
-    likely made with context.Background() or TODO() instead of derived from the
-    one the code was given) ([from-context-falls-back]).
+    through Or(nil): outside a simulation to the default real World — unless
+    main builds its own real World (realworld.New, with custom devices) and puts
+    it in the root context with WithWorld; without that, code using FromContext
+    silently gets the default real World instead — and on a simulated goroutine
+    to its process's World, where the run records the site (Result.NilWorlds,
+    marked Context, and a warning: the context was most likely made with
+    context.Background() or TODO() instead of derived from the one the code was
+    given) ([from-context-falls-back]).
 
     In production FromContext is a ctx.Value lookup plus one atomic load (is a
     simulation running?), and allocates nothing: the lookup walks the context's

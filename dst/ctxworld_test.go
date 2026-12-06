@@ -11,6 +11,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
+	"github.com/prince776/go-dst-kit/realworld"
 )
 
 type ctxKey struct{}
@@ -346,4 +347,32 @@ func BenchmarkFromContext(b *testing.B) {
 		}
 	})
 	_ = sink
+}
+
+// Verifies: [ctx-carries-world]
+// Fails if: a real World main built (realworld.New, not the default)
+// put in a context with WithWorld is not what FromContext returns,
+// with no simulation running, or is lost through a std
+// context.WithCancel or context.WithTimeout child of it.
+func TestWithWorldCarriesACustomRealWorld(t *testing.T) {
+	w := realworld.New(realworld.Options{})
+	ctx := dst.WithWorld(context.Background(), w)
+	if got := dst.FromContext(ctx); got != w {
+		t.Fatalf("FromContext of a WithWorld context = %v, want the World put in it", got)
+	}
+	cancelChild, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if got := dst.FromContext(cancelChild); got != w {
+		t.Fatalf("FromContext of a std WithCancel child = %v, want the World put in the root", got)
+	}
+	timeoutChild, stop := context.WithTimeout(cancelChild, time.Second)
+	defer stop()
+	if got := dst.FromContext(timeoutChild); got != w {
+		t.Fatalf("FromContext of a std WithTimeout child of a WithCancel child = %v, want the World put in the root", got)
+	}
+	// The point of WithWorld in production: without it, FromContext
+	// silently gets the default real World, not this one.
+	if got := dst.FromContext(context.Background()); got == w {
+		t.Fatal("FromContext of a plain context returned the custom World")
+	}
 }
