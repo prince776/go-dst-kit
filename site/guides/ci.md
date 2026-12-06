@@ -1,35 +1,47 @@
 # Running in CI
 
 A simulation test is an ordinary Go test, so it runs in your CI like any
-other. The questions are how many seeds to run on each push, how many
-to run at night, and what to keep when a seed fails. [Chapter
-7](/tutorial/7-ci-and-guided-exploration) of the tutorial sets up both
-budgets.
+other. The questions are how many seeds to run on each push, what longer
+runs to add, how to use guided exploration, and what to keep when a seed
+fails. [Chapter 7](/tutorial/7-ci-and-guided-exploration) of the
+tutorial sets up the sweep budgets and exploration.
 
-## Two budgets: every push, and every night
+## Where sweeps and exploration fit
 
-These two commands are the whole setup. The first runs on every push,
-and the second runs nightly:
+Sweeps and [guided exploration](/guides/guided-exploration) find
+different bugs, so a system's CI uses both. Each has a place on its
+merits:
 
 ```sh
-go test ./...                                        # every push: the fixed seeds 1 to 100
+go test ./...                                        # push gate: the fixed seeds 1 to 100
 go test ./store -run '^TestStore$' -dst.seeds=5000 \
-    -dst.first=random -dst.keepgoing                 # nightly: one line per sweep test
+    -dst.first=random -dst.keepgoing                 # a longer sweep, from a fresh first seed
+go test ./store -run '^TestStore$' -dst.explore=2000 \
+    -dst.first=random -dst.keepgoing                 # an exploration run
 ```
 
-**On every push**, the tests run a fixed range of seeds. That is
-`Options.Seeds`, or when it is unset, 100 seeds (10 with `-short`). The
-fixed range makes it a regression gate: a failure means the code
-changed.
+**The push gate** runs a fixed range of seeds. That is `Options.Seeds`,
+or when it is unset, 100 seeds (10 with `-short`). The fixed range makes
+it a regression gate: a failure means the code changed.
 
-**Every night**, a long sweep from a random first seed explores new
-histories. This is where most bugs are found. `-dst.first=random`
-prints the range it chose, and each failure prints its replay command.
+**A longer sweep** from a random first seed explores new histories, and
+finds the common bugs fast. `-dst.first=random` prints the range it
+chose, and each failure prints its replay command. Run it as often as
+you have time for, on a schedule or on demand.
 
-The `-dst.*` flags change only sweeps started by `dsttest.Run`. So
+**An exploration run** continues from rare states, and finds the bugs a
+sweep reaches too rarely. `-dst.explore=N` makes N guided runs in place
+of the sweep, and it combines with `-dst.keepgoing`, to list every
+failure, and with `-dst.first=random`, which starts it from a fresh
+base seed (printed). It ignores `-dst.seeds`: N sets the count. It can
+also run on the push gate with a small N, on its own schedule, or by
+hand when you add a marker.
+
+The `-dst.seeds`, `-dst.first` and `-dst.keepgoing` flags change only
+sweeps started by `dsttest.Run`. So
 `go test ./... -dst.seeds=N` stretches every correctness sweep, and
 leaves planted-bug tests and measurements as they are written. Even so,
-give each nightly test its own seed count, as in the command above. A
+give each long-running test its own seed count, as in the command above. A
 seed can cost anything from milliseconds to seconds, so a single N runs
 a cheap test too briefly and an expensive one far past its budget. Size
 each count to a few minutes.
