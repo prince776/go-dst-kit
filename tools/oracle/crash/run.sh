@@ -83,6 +83,16 @@ modes() { case $1 in pages|torn) echo natural range commit ;; dirs) echo natural
 crash="$work/crash"
 (cd "$here/../.." && go build -o "$crash" ./oracle/crash)
 
+# A check mount can still be busy the moment the checker exits (a fresh
+# mount's own kernel work, a probe of the new device): retry a few
+# times, then say who holds it.
+umount_retry() {
+  for _ in 1 2 3 4 5; do umount "$1" && return 0; sleep 0.5; done
+  echo "umount: $1 still busy after retries; holders:"
+  fuser -vm "$1" || true
+  umount "$1"
+}
+
 cleanup() {
   umount /mnt/oracle 2>/dev/null || true
   umount /mnt/oracle-check 2>/dev/null || true
@@ -149,8 +159,9 @@ for config in "${configs[@]}"; do
         grep -E "^(Inode|Entry|Free|Block bitmap|Directory|Unattached|Clear|Fix|Truncat|Deleted|Pass|.*i_size|.*i_blocks)" "$work/fsck.out" | head -20 | sed "s/^/$name $wl $mode entry $n: /" >> "$out/fsck.txt" || true
       fi
       if mount ${opts:+-o "$opts"} "$cdev" /mnt/oracle-check 2> "$work/mount.err"; then
-        IFS=$'\t' read -r shapes tree < <("$crash" "$wl" check /mnt/oracle-check)
-        umount /mnt/oracle-check
+        checked=$("$crash" "$wl" check /mnt/oracle-check || true)   # command substitution: the checker has exited
+        IFS=$'\t' read -r shapes tree <<< "$checked"
+        umount_retry /mnt/oracle-check
       else
         shapes="mount-failed"; tree="-"
         echo "$name $wl $mode entry $n: $(head -c 300 "$work/mount.err")" >> "$out/mount-failures.txt"
