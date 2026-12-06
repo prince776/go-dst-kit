@@ -83,8 +83,7 @@ such code works, but it cascades: a function that gains `w *dst.World`
 passes it to every function it calls, which passes it on, across
 packages, to functions the test never simulates and sometimes to
 signatures another team owns. `dstmigrate -world-param` does the cascade
-mechanically, and it is worth measuring the cascade before choosing it:
-a dry run's summary counts the `__w` placeholders where no World is at
+mechanically; measure it before choosing it. A dry run's summary counts the `__w` placeholders where no World is at
 hand, and each one is a function that must gain a parameter or a field.
 
 ```sh
@@ -100,6 +99,7 @@ function, and no signature changes: the World rides the context the
 code already threads, and each function takes it out where it is used.
 
 <<< @/snippets/migrating/cli/cli.go#upload
+
 `dstmigrate -world-ctx` makes exactly this change: in a function with a
 `context.Context` parameter and no World in reach, it inserts the line
 once at the top and rewrites the function's World operations to use it,
@@ -107,6 +107,7 @@ leaving every signature as it was. The entry point puts the World in the
 context once, where it starts:
 
 <<< @/snippets/migrating/cli/cli.go#main
+
 `dst.FromContext` of a context carrying no World falls back to the World
 the code runs on (the default real one in production), so unmigrated
 callers keep working while the migration moves down the call graph. A
@@ -149,6 +150,7 @@ whole dependency closure of the packages it is given, so on a large
 module the first run downloads modules and can take minutes. Run it per
 package with `-n` first; the full-module run is for later, when the
 shape is known.
+
 ## Step 2: let dstmigrate do the substitutions
 
 ```sh
@@ -200,7 +202,7 @@ Each case of a `select` becomes a callback. A variable carries a
 Like Go's `select`, `dst.Select` picks at random among the ready cases
 (in a simulation, the seed picks). If no case is ready, it runs
 `dst.Default(fn)` when there is one, and otherwise waits. On the real
-World, `Select` costs about 4 times a native `select`, because it uses
+World, `Select` costs about 5 times a native `select`, because it uses
 reflection. On hot paths with two or three cases and no default,
 `dst.Select2` and `dst.Select3` compile to a native `select`.
 
