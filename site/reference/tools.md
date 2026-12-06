@@ -73,9 +73,9 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Ser
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
 a World in: the summary lists each `__w` by line and column, and counts
 them. It marks each package it rewrites `//dst:simulated`, and says so.
-A second run on the result changes nothing. `-map` rewrites calls to your own wrappers (of the clock or
-anything else needing a World) into calls of a function taking the
-World, then a method's receiver:
+A second run on the result changes nothing. `-map` rewrites calls to
+your own wrappers (of the clock or anything else needing a World) into
+calls of a function taking the World, then a method's receiver:
 
 ```
 -map 'example.com/clock.Now=example.com/app/dstclock.Now,(example.com/clock.Mono).Elapsed=example.com/app/dstclock.Elapsed'
@@ -166,8 +166,8 @@ Other flags and rewrites:
 
 Any change to dstmigrate's output, including one from a newer version,
 may renumber seeds. A seed replays only with the tool and library
-version it was found with. After regenerating, find them again with a sweep.
-
+version it was found with. After regenerating, find them again with a
+sweep.
 
 ## dstlint
 
@@ -180,8 +180,8 @@ the real World made outside `main` (`real-world`: a fallback to
 `dst.Or(w)` or leave the World nil), a fresh root context where the
 context the code was given (or a World) is in reach (`root-context`),
 a `dst.FromContext` where a World is already in reach
-(`from-context`), and every `dst.Current`. `-scope` says which packages it checked and
-why.
+(`from-context`), and every `dst.Current`. `-scope` says which packages
+it checked and why.
 
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstlint@latest ./...
