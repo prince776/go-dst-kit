@@ -40,10 +40,12 @@
 //     and *io.PipeWriter to dst's), net.Dial, Listen and ListenPacket to
 //     w.Net()'s, net.DialTimeout to dst.DialTimeout;
 //   - http.Get, Post, Head and PostForm to dsthttp.DefaultClient(w)'s,
-//     http.DefaultClient and DefaultTransport to dsthttp's, http.Serve and
-//     ListenAndServe to dsthttp's (each the std object in the real World);
-//   - grpc.NewServer and NewClient to dstgrpc.NewServerExact and
-//     NewClientExact (grpc's own calls in the real World), grpc's
+//     http.DefaultClient and DefaultTransport to dsthttp's, http.Serve,
+//     ListenAndServe, ServeTLS and ListenAndServeTLS (the server's methods
+//     too: srv.Serve, Shutdown, Close, ...) to dsthttp's, each a call on
+//     the user's *http.Server (the std object in the real World);
+//   - grpc.NewServer and NewClient to dstgrpc.NewServer and
+//     NewClient (grpc's own calls in the real World), grpc's
 //     interceptor options to dstgrpc's carrying ones, *grpc.ClientConn
 //     and *grpc.Server to dstgrpc's (but in interceptor signatures);
 //     options it can't see into are reported, as are grpc.Dial and
@@ -272,8 +274,50 @@ var grpcInterceptors = map[string]bool{"UnaryInterceptor": true, "StreamIntercep
 	"WithChainUnaryInterceptor": true, "WithChainStreamInterceptor": true}
 
 // grpcChecked are grpc's credential options: a simulated World checks
-// them as grpc does (NewClientExact refuses a client without any).
+// them as grpc does (NewClient refuses a client without any).
 var grpcChecked = map[string]bool{"WithTransportCredentials": true, "WithCredentialsBundle": true, "WithInsecure": true, "Creds": true}
+
+// serverLit builds &http.Server{Handler: h} (Addr: addr too, if given):
+// the *http.Server dsthttp's calls take, from http.Serve's handler or
+// http.ListenAndServe's address and handler.
+func serverLit(h, addr ast.Expr) ast.Expr {
+	elts := []ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("Handler"), Value: h}}
+	if addr != nil {
+		elts = append([]ast.Expr{&ast.KeyValueExpr{Key: ast.NewIdent("Addr"), Value: addr}}, elts...)
+	}
+	return &ast.UnaryExpr{
+		Op: token.AND,
+		X: &ast.CompositeLit{
+			Type: sel(ast.NewIdent("http"), "Server"),
+			Elts: elts,
+		},
+	}
+}
+
+// httpServerMethod rewrites a call on an *http.Server — srv.Serve(ln),
+// ListenAndServe, ServeTLS, ListenAndServeTLS, Shutdown(ctx) or Close() —
+// to dsthttp's call of the same name with the World and the server first.
+func (m *migrator) httpServerMethod(n *ast.CallExpr, s *ast.SelectorExpr, pos token.Pos) bool {
+	p, ok := m.info.TypeOf(s.X).(*types.Pointer)
+	if !ok {
+		return false
+	}
+	named, ok := p.Elem().(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != "net/http" || named.Obj().Name() != "Server" {
+		return false
+	}
+	switch s.Sel.Name {
+	case "Serve", "ServeTLS", "ListenAndServe", "ListenAndServeTLS", "Shutdown", "Close":
+	default:
+		return false
+	}
+	n.Fun = sel(ast.NewIdent("dsthttp"), s.Sel.Name)
+	n.Args = append([]ast.Expr{m.w(), s.X}, n.Args...)
+	m.need(dsthttpPath)
+	setPos(n, pos)
+	m.changes++
+	return true
+}
 
 // grpcCall rewrites grpc.NewServer and grpc.NewClient to dstgrpc's exact
 // constructors and grpc's interceptor options to dstgrpc's carrying
@@ -287,12 +331,12 @@ func (m *migrator) grpcCall(n *ast.CallExpr, s *ast.SelectorExpr, pos token.Pos)
 			opts = opts[1:]
 		}
 		m.grpcOptions(n, name, opts)
-		n.Fun = sel(ast.NewIdent("dstgrpc"), name+"Exact")
+		n.Fun = sel(ast.NewIdent("dstgrpc"), name)
 		n.Args = append([]ast.Expr{m.w()}, n.Args...)
 	case grpcInterceptors[name]:
 		n.Fun = sel(ast.NewIdent("dstgrpc"), name+"Option")
 	case name == "Dial" || name == "DialContext":
-		m.warn(n, "grpc."+name+" has no World equivalent (it connects at once, by the passthrough resolver); grpc.NewClient has (dstgrpc.NewClientExact)")
+		m.warn(n, "grpc."+name+" has no World equivalent (it connects at once, by the passthrough resolver); grpc.NewClient has (dstgrpc.NewClient)")
 		return
 	default:
 		return
@@ -1312,7 +1356,11 @@ func (m *migrator) decl(d ast.Node) {
 			// objects in the real World).
 			if v, ok := m.info.Uses[n.Sel].(*types.Var); ok && v.Pkg() != nil && v.Pkg().Path() == "net/http" && (v.Name() == "DefaultClient" || v.Name() == "DefaultTransport") {
 				fn := map[string]string{"DefaultClient": "DefaultClient", "DefaultTransport": "Transport"}[v.Name()]
-				r := call(sel(ast.NewIdent("dsthttp"), fn), m.w())
+				args := []ast.Expr{m.w()}
+				if v.Name() == "DefaultTransport" {
+					args = append(args, ast.NewIdent("nil")) // the default
+				}
+				r := call(sel(ast.NewIdent("dsthttp"), fn), args...)
 				setPos(r, n.Pos())
 				m.replace(c, r)
 				m.need(dsthttpPath)
@@ -1534,6 +1582,9 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 		m.fileMethod(c, n)
 	}
 	m.grpcMethod(n, s)
+	if m.httpServerMethod(n, s, pos) {
+		return
+	}
 	if m.atomicCall(c, n, s) {
 		return
 	}
@@ -1652,14 +1703,29 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 			m.need(dsthttpPath)
 			setPos(n, pos)
 			m.changes++
-		case "ListenAndServe", "Serve":
+		case "Serve", "ServeTLS":
+			// http.Serve(ln, h) and ServeTLS(ln, h, cert, key): the server
+			// is &http.Server{Handler: h}, the rest of the call kept.
+			server := serverLit(n.Args[1], nil)
 			n.Fun = sel(ast.NewIdent("dsthttp"), s.Sel.Name)
-			n.Args = append([]ast.Expr{m.w()}, n.Args...)
+			n.Args = append([]ast.Expr{m.w(), server, n.Args[0]}, n.Args[2:]...)
 			m.need(dsthttpPath)
 			setPos(n, pos)
 			m.changes++
-		case "ListenAndServeTLS", "ServeTLS":
-			m.warn(n, "http."+s.Sel.Name+" has no World equivalent yet; it still uses the real network")
+		case "ListenAndServe", "ListenAndServeTLS":
+			// http.ListenAndServe(addr, h) and ListenAndServeTLS(addr,
+			// cert, key, h): the server is &http.Server{Addr: addr,
+			// Handler: h} (the TLS form's handler is last).
+			h, rest := n.Args[1], n.Args[2:]
+			if s.Sel.Name == "ListenAndServeTLS" {
+				h, rest = n.Args[3], n.Args[1:3]
+			}
+			server := serverLit(h, n.Args[0])
+			n.Fun = sel(ast.NewIdent("dsthttp"), s.Sel.Name)
+			n.Args = append([]ast.Expr{m.w(), server}, rest...)
+			m.need(dsthttpPath)
+			setPos(n, pos)
+			m.changes++
 		}
 	case grpcPath:
 		m.grpcCall(n, s, pos)

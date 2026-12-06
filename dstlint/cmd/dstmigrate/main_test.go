@@ -188,7 +188,7 @@ func TestMigrateNetIO(t *testing.T) {
 		t.Fatalf("the original program printed %q", want)
 	}
 	for _, re := range []string{`dst\.Pipe\(__w\)`, `dst\.NetPipe\(__w\)`, `__w\.Net\(\)\.Listen\(`, `__w\.Net\(\)\.Dial\(`, `dst\.DialTimeout\(__w, `,
-		`dsthttp\.Serve\(goArg\d+, hl, mux\)`, `dsthttp\.DefaultClient\(__w\)\.Get\(`, `dsthttp\.DefaultClient\(__w\)\.Timeout = `, `func pipeRead\(r \*dst\.PipeReader\)`} {
+		`dsthttp\.Serve\(goArg\d+, goArg\d+, hl\)`, `dsthttp\.DefaultClient\(__w\)\.Get\(`, `dsthttp\.DefaultClient\(__w\)\.Timeout = `, `func pipeRead\(r \*dst\.PipeReader\)`} {
 		if !regexp.MustCompile(re).MatchString(migrated) {
 			t.Errorf("want %s in:\n%s", re, migrated)
 		}
@@ -256,7 +256,7 @@ func TestMigrateGRPC(t *testing.T) {
 	if regexp.MustCompile(`\bgrpc\.(NewServer|NewClient|UnaryInterceptor|ChainUnaryInterceptor|WithUnaryInterceptor|WithChainUnaryInterceptor)\(|\*grpc\.Server\b|call\(c \*grpc\.ClientConn`).MatchString(migrated) {
 		t.Errorf("a grpc constructor, option or type survived:\n%s", migrated)
 	}
-	for _, re := range []string{`dstgrpc\.NewServerExact\(__w, dstgrpc\.UnaryInterceptorOption\(`, `dstgrpc\.NewClientExact\(__w, `, `func call\(c dstgrpc\.ClientConn\)`, `func stop\(s \*dstgrpc\.Server\)`,
+	for _, re := range []string{`dstgrpc\.NewServer\(__w, dstgrpc\.UnaryInterceptorOption\(`, `dstgrpc\.NewClient\(__w, `, `func call\(c dstgrpc\.ClientConn\)`, `func stop\(s \*dstgrpc\.Server\)`,
 		`cc \*grpc\.ClientConn, inv grpc\.UnaryInvoker`} { // an interceptor's connection is grpc's
 		if !regexp.MustCompile(re).MatchString(migrated) {
 			t.Errorf("want %s in:\n%s", re, migrated)

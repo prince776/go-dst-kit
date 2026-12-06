@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,11 +24,22 @@ import (
 )
 
 // bothWorlds runs body in the real World (server and client one World)
-// and in a simulation (a server machine "srv").
+// and in a simulation (a server machine "srv"). A sandbox that forbids
+// binding a port (EPERM) runs the simulated half only; any other
+// listener failure fails the test, so CI runs the real half.
 func bothWorlds(t *testing.T, body func(name string, srv, cli *dst.World, addr string)) {
 	t.Helper()
 	rw := realworld.New(realworld.Options{})
-	body("real", rw, rw, "127.0.0.1:0")
+	ln, err := rw.Net().Listen("tcp", "127.0.0.1:0")
+	switch {
+	case err == nil:
+		ln.Close()
+		body("real", rw, rw, "127.0.0.1:0")
+	case errors.Is(err, syscall.EPERM):
+		t.Logf("real World skipped: %v", err)
+	default:
+		t.Fatalf("real World listener: %v", err)
+	}
 	sim := simworld.New(simworld.Options{Seed: 1})
 	m := sim.Machine("srv")
 	if res := sim.Run(func(w *dst.World) { body("sim", m.World, w, "srv:50051") }); res.Err != nil {
@@ -58,7 +70,7 @@ func serve(t *testing.T, srv *dst.World, addr string, impl hv1.HealthServer) (*d
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := dstgrpc.NewServerExact(srv)
+	s := dstgrpc.NewServer(srv)
 	hv1.RegisterHealthServer(s, impl)
 	srv.Go(func() { s.Serve(ln) })
 	return s, ln
@@ -66,7 +78,7 @@ func serve(t *testing.T, srv *dst.World, addr string, impl hv1.HealthServer) (*d
 
 func dial(t *testing.T, w *dst.World, target string) dstgrpc.ClientConn {
 	t.Helper()
-	conn, err := dstgrpc.NewClientExact(w, target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := dstgrpc.NewClient(w, target, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +107,7 @@ func TestStatusAsGRPC(t *testing.T) {
 // Verifies: [targets-as-grpc]
 // Fails if: a dns:/// or passthrough:/// target doesn't reach its
 // server in either World, or a unix: target isn't refused by the
-// simulated NewClientExact and NewClient.
+// simulated NewClient and NewClient.
 func TestTargetsAsGRPC(t *testing.T) {
 	bothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
 		s, ln := serve(t, srv, addr, errHealth{})
@@ -111,8 +123,8 @@ func TestTargetsAsGRPC(t *testing.T) {
 			}
 		}
 		if name == "sim" {
-			if _, err := dstgrpc.NewClientExact(cli, "unix:/tmp/x.sock", grpc.WithTransportCredentials(insecure.NewCredentials())); err == nil {
-				t.Errorf("sim: NewClientExact took a unix: target")
+			if _, err := dstgrpc.NewClient(cli, "unix:/tmp/x.sock", grpc.WithTransportCredentials(insecure.NewCredentials())); err == nil {
+				t.Errorf("sim: NewClient took a unix: target")
 			}
 			if _, err := dstgrpc.NewClient(cli, "unix:/tmp/x.sock"); err == nil {
 				t.Errorf("sim: NewClient took a unix: target")
@@ -170,7 +182,7 @@ func TestStopEndsCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := blockHealth{ended: dst.MakeChan[error](srv, 1)}
-		s := dstgrpc.NewServerExact(srv)
+		s := dstgrpc.NewServer(srv)
 		hv1.RegisterHealthServer(s, b)
 		served := dst.MakeChan[error](srv, 1)
 		srv.Go(func() { served.Send(s.Serve(ln)) })
@@ -243,7 +255,7 @@ func TestWaitForReady(t *testing.T) {
 // take a Server.
 func TestServiceInfo(t *testing.T) {
 	bothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
-		s := dstgrpc.NewServerExact(srv)
+		s := dstgrpc.NewServer(srv)
 		hv1.RegisterHealthServer(s, errHealth{})
 		reflection.Register(s)
 		info := s.GetServiceInfo()["grpc.health.v1.Health"]

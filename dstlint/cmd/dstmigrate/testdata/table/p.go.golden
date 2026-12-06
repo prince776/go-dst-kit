@@ -6,6 +6,7 @@ package table
 
 import (
 	"context"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,7 @@ type T struct {
 	mu     dst.RWMutex
 	tick   *dst.Ticker
 	pw     *dst.PipeWriter
+	srv    *http.Server
 	hits   dst.Int64 // every use atomic: becomes dst.Int64
 	n32    dst.Int32 // too
 	mixed  int64     // read plainly below: stays, reported
@@ -60,8 +62,22 @@ func (t *T) Use(ctx context.Context, sink func(*dst.Int64)) {
 	_, _ = dsthttp.DefaultClient(t.w).Head("http://x")
 	_, _ = dsthttp.DefaultClient(t.w).Post("http://x", "", nil)
 	_, _ = dsthttp.DefaultClient(t.w).PostForm("http://x", nil)
-	_ = dsthttp.ListenAndServe(t.w, ":0", nil)
-	_ = dsthttp.Transport(t.w)
+	_ = dsthttp.Serve(t.w, &http.Server{Handler: nil}, nil)
+	_ = dsthttp.ListenAndServe(t.w, &http.Server{Addr: ":0", Handler: nil})
+	_ = dsthttp.ServeTLS(t.w, &http.Server{Handler: nil}, nil, "c", "k")
+	_ = dsthttp.ListenAndServeTLS(t.w, &http.Server{Addr: ":0", Handler: nil}, "c", "k")
+	_ = dsthttp.Transport(t.w, nil)
+	ln, _ := t.w.Net().Listen("tcp", ":0")
+	{
+		goArg1 := t.w
+		goArg2 := t.srv
+		t.w.Go(func() { dsthttp.Serve(goArg1, goArg2, ln) })
+	}
+	_ = dsthttp.ServeTLS(t.w, t.srv, ln, "c", "k")
+	_ = dsthttp.ListenAndServe(t.w, t.srv)
+	_ = dsthttp.ListenAndServeTLS(t.w, t.srv, "c", "k")
+	_ = dsthttp.Shutdown(t.w, t.srv, ctx)
+	dsthttp.Close(t.w, t.srv)
 	f := dst.OnceFunc(func() {})
 	g := dst.OnceValues(func() (int, error) { return 0, nil })
 	f()

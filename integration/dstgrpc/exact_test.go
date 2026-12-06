@@ -2,10 +2,12 @@ package dstgrpc_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -81,11 +83,11 @@ func interceptorRun(srv, cli *dst.World, addr string, exact bool) (string, error
 	var conn grpc.ClientConnInterface
 	var stop func()
 	if exact {
-		s := dstgrpc.NewServerExact(srv, sopts...)
+		s := dstgrpc.NewServer(srv, sopts...)
 		hv1.RegisterHealthServer(s, &health{})
 		srv.Go(func() { s.Serve(ln) })
 		stop = s.Stop
-		c, err := dstgrpc.NewClientExact(cli, ln.Addr().String(), copts...)
+		c, err := dstgrpc.NewClient(cli, ln.Addr().String(), copts...)
 		if err != nil {
 			return "", err
 		}
@@ -121,8 +123,8 @@ func interceptorRun(srv, cli *dst.World, addr string, exact bool) (string, error
 	return tr.String(), nil
 }
 
-// Verifies: [exact-is-grpc]
-// NewServerExact and NewClientExact are grpc's: in the real World the
+// Verifies: [no-unpassable-option]
+// NewServer and NewClient are grpc's: in the real World the
 // client is the *grpc.ClientConn itself, and in both Worlds the carried
 // interceptors run in exactly grpc-go's order (the single interceptor
 // before the chain, a later WithUnaryInterceptor replacing an earlier
@@ -132,6 +134,9 @@ func interceptorRun(srv, cli *dst.World, addr string, exact bool) (string, error
 func TestExactInterceptorsAreGRPCs(t *testing.T) {
 	w := realworld.New(realworld.Options{})
 	want, err := interceptorRun(w, w, "127.0.0.1:0", false)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skipf("no real listener in this sandbox: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("grpc-go: %v", err)
 	}
@@ -141,12 +146,12 @@ func TestExactInterceptorsAreGRPCs(t *testing.T) {
 	if got, err := interceptorRun(w, w, "127.0.0.1:0", true); err != nil || got != want {
 		t.Errorf("real World: %q (%v), grpc-go: %q", got, err, want)
 	}
-	c, err := dstgrpc.NewClientExact(w, "127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	c, err := dstgrpc.NewClient(w, "127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := c.(*grpc.ClientConn); !ok {
-		t.Errorf("the real World's NewClientExact gave a %T, want the *grpc.ClientConn", c)
+		t.Errorf("the real World's NewClient gave a %T, want the *grpc.ClientConn", c)
 	}
 	c.Close()
 	for seed := uint64(1); seed <= 10; seed++ {
@@ -160,7 +165,7 @@ func TestExactInterceptorsAreGRPCs(t *testing.T) {
 	}
 }
 
-// Verifies: [exact-is-grpc]
+// Verifies: [no-unpassable-option]
 // A client without transport credentials fails in both Worlds with
 // grpc's own error, and a server given two unary interceptors panics in
 // both with grpc's own message.
@@ -172,7 +177,7 @@ func TestExactRefusesAsGRPC(t *testing.T) {
 	if want == nil {
 		t.Fatal("grpc-go accepted a client without credentials")
 	}
-	if _, err := dstgrpc.NewClientExact(w, "127.0.0.1:1"); fmt.Sprint(err) != want.Error() {
+	if _, err := dstgrpc.NewClient(w, "127.0.0.1:1"); fmt.Sprint(err) != want.Error() {
 		t.Errorf("real World: %v, grpc-go: %v", err, want)
 	}
 	panicOf := func(f func()) (p any) {
@@ -188,16 +193,16 @@ func TestExactRefusesAsGRPC(t *testing.T) {
 		t.Fatal("grpc-go took two unary interceptors")
 	}
 	if p := panicOf(func() {
-		dstgrpc.NewServerExact(w, dstgrpc.UnaryInterceptorOption(i), dstgrpc.UnaryInterceptorOption(i))
+		dstgrpc.NewServer(w, dstgrpc.UnaryInterceptorOption(i), dstgrpc.UnaryInterceptorOption(i))
 	}); fmt.Sprint(p) != fmt.Sprint(wantPanic) {
 		t.Errorf("real World panicked with %v, grpc-go with %v", p, wantPanic)
 	}
 	var err error
 	var p any
 	res := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
-		_, err = dstgrpc.NewClientExact(w, "srv:50051")
+		_, err = dstgrpc.NewClient(w, "srv:50051")
 		p = panicOf(func() {
-			dstgrpc.NewServerExact(w, dstgrpc.UnaryInterceptorOption(i), dstgrpc.UnaryInterceptorOption(i))
+			dstgrpc.NewServer(w, dstgrpc.UnaryInterceptorOption(i), dstgrpc.UnaryInterceptorOption(i))
 		})
 	})
 	if res.Err != nil {
@@ -224,14 +229,14 @@ func TestGracefulStopWaits(t *testing.T) {
 		}
 		release := dst.MakeChan[struct{}](srv, 0)
 		var finished atomic.Bool
-		s := dstgrpc.NewServerExact(srv, dstgrpc.UnaryInterceptorOption(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+		s := dstgrpc.NewServer(srv, dstgrpc.UnaryInterceptorOption(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 			release.Recv()
 			defer finished.Store(true)
 			return h(ctx, req)
 		}))
 		hv1.RegisterHealthServer(s, &health{})
 		srv.Go(func() { s.Serve(ln) })
-		c, err := dstgrpc.NewClientExact(cli, ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		c, err := dstgrpc.NewClient(cli, ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
 			return err
 		}
@@ -262,6 +267,9 @@ func TestGracefulStopWaits(t *testing.T) {
 	}
 	w := realworld.New(realworld.Options{})
 	if err := run(w, w, "127.0.0.1:0"); err != nil {
+		if errors.Is(err, syscall.EPERM) {
+			t.Skipf("no real listener in this sandbox: %v", err)
+		}
 		t.Fatalf("real: %v", err)
 	}
 	for seed := uint64(1); seed <= 10; seed++ {
@@ -275,7 +283,7 @@ func TestGracefulStopWaits(t *testing.T) {
 	}
 }
 
-// Many goroutines call through one NewClientExact connection at once
+// Many goroutines call through one NewClient connection at once
 // (under -race in CI), with chained interceptors on both sides: every
 // call succeeds and every interceptor sees every call, exactly once.
 // Fails if a call fails or an interceptor misses or repeats a call under
@@ -300,11 +308,11 @@ func TestStressExactConcurrentCalls(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		s := dstgrpc.NewServerExact(srv, dstgrpc.UnaryInterceptorOption(count(&su)), dstgrpc.ChainUnaryInterceptorOption(count(&sc)))
+		s := dstgrpc.NewServer(srv, dstgrpc.UnaryInterceptorOption(count(&su)), dstgrpc.ChainUnaryInterceptorOption(count(&sc)))
 		hv1.RegisterHealthServer(s, &health{})
 		srv.Go(func() { s.Serve(ln) })
 		defer s.Stop()
-		c, err := dstgrpc.NewClientExact(cli, ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()),
+		c, err := dstgrpc.NewClient(cli, ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()),
 			dstgrpc.WithUnaryInterceptorOption(ccount(&cu)), dstgrpc.WithChainUnaryInterceptorOption(ccount(&cc)))
 		if err != nil {
 			return err
@@ -331,6 +339,9 @@ func TestStressExactConcurrentCalls(t *testing.T) {
 	}
 	w := realworld.New(realworld.Options{})
 	if err := run(w, w, "127.0.0.1:0"); err != nil {
+		if errors.Is(err, syscall.EPERM) {
+			t.Skipf("no real listener in this sandbox: %v", err)
+		}
 		t.Fatalf("real: %v", err)
 	}
 	for seed := uint64(1); seed <= 3; seed++ {

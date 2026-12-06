@@ -10,6 +10,10 @@
 # a debt: when a law is written for one, give the test its Verifies line
 # and remove it here. Don't add to it without a reason on the line.
 
+# [no-unpassable-option] is the adapters' shared law: dsthttp and
+# dstgrpc each declare it (one guarantee, two homes).
+duplicate no-unpassable-option
+
 # The examples' tests check each example's own laws where it states
 # them; their planted-bug and negative-control tests state none.
 examples/

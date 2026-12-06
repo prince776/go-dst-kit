@@ -6,7 +6,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-// NewServerExact is grpc.NewServer for w, taking grpc's own options: in
+// NewServer is grpc.NewServer for w, taking grpc's own options: in
 // the real World it is grpc.NewServer(opts...) itself, untouched. In a
 // simulated World the options are checked by grpc.NewServer (so what
 // panics there panics here), and the interceptors made with the
@@ -15,7 +15,7 @@ import (
 // keepalive) don't apply to the simulated transport. dstmigrate rewrites
 // grpc.UnaryInterceptor and the rest to these, and reports options it
 // can't see through.
-func NewServerExact(w *dst.World, opts ...grpc.ServerOption) *Server {
+func NewServer(w *dst.World, opts ...grpc.ServerOption) *Server {
 	if !dst.Simulated(w) {
 		return &Server{w: w, real: grpc.NewServer(opts...), services: map[string]*service{}}
 	}
@@ -64,30 +64,30 @@ type serverOption struct {
 }
 
 // UnaryInterceptorOption is grpc.UnaryInterceptor, carried into a
-// simulated World by NewServerExact.
+// simulated World by NewServer.
 func UnaryInterceptorOption(i grpc.UnaryServerInterceptor) grpc.ServerOption {
 	return serverOption{ServerOption: grpc.UnaryInterceptor(i), unary: i}
 }
 
 // StreamInterceptorOption is grpc.StreamInterceptor, carried into a
-// simulated World by NewServerExact.
+// simulated World by NewServer.
 func StreamInterceptorOption(i grpc.StreamServerInterceptor) grpc.ServerOption {
 	return serverOption{ServerOption: grpc.StreamInterceptor(i), stream: i}
 }
 
 // ChainUnaryInterceptorOption is grpc.ChainUnaryInterceptor, carried
-// into a simulated World by NewServerExact.
+// into a simulated World by NewServer.
 func ChainUnaryInterceptorOption(is ...grpc.UnaryServerInterceptor) grpc.ServerOption {
 	return serverOption{ServerOption: grpc.ChainUnaryInterceptor(is...), chainUnary: is}
 }
 
 // ChainStreamInterceptorOption is grpc.ChainStreamInterceptor, carried
-// into a simulated World by NewServerExact.
+// into a simulated World by NewServer.
 func ChainStreamInterceptorOption(is ...grpc.StreamServerInterceptor) grpc.ServerOption {
 	return serverOption{ServerOption: grpc.ChainStreamInterceptor(is...), chainStream: is}
 }
 
-// NewClientExact is grpc.NewClient for w, taking grpc's own options: in
+// NewClient is grpc.NewClient for w, taking grpc's own options: in
 // the real World it is grpc.NewClient(target, opts...) itself, with no
 // default added (no credentials fails as it does there). In a simulated
 // World the options are checked by grpc.NewClient, which doesn't
@@ -95,7 +95,7 @@ func ChainStreamInterceptorOption(is ...grpc.StreamServerInterceptor) grpc.Serve
 // security set" among them), and the interceptors made with the options
 // below run in grpc's order; other options don't apply to the simulated
 // transport.
-func NewClientExact(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn, error) {
+func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn, error) {
 	if !dst.Simulated(w) {
 		if t, dial, ok := ownNet(w, target); ok { // a network of the program's own: dial through it
 			target, opts = t, append(opts[:len(opts):len(opts)], dial)
@@ -158,25 +158,25 @@ type dialOption struct {
 }
 
 // WithUnaryInterceptorOption is grpc.WithUnaryInterceptor, carried into
-// a simulated World by NewClientExact.
+// a simulated World by NewClient.
 func WithUnaryInterceptorOption(i grpc.UnaryClientInterceptor) grpc.DialOption {
 	return dialOption{DialOption: grpc.WithUnaryInterceptor(i), unary: i}
 }
 
 // WithStreamInterceptorOption is grpc.WithStreamInterceptor, carried
-// into a simulated World by NewClientExact.
+// into a simulated World by NewClient.
 func WithStreamInterceptorOption(i grpc.StreamClientInterceptor) grpc.DialOption {
 	return dialOption{DialOption: grpc.WithStreamInterceptor(i), stream: i}
 }
 
 // WithChainUnaryInterceptorOption is grpc.WithChainUnaryInterceptor,
-// carried into a simulated World by NewClientExact.
+// carried into a simulated World by NewClient.
 func WithChainUnaryInterceptorOption(is ...grpc.UnaryClientInterceptor) grpc.DialOption {
 	return dialOption{DialOption: grpc.WithChainUnaryInterceptor(is...), chainUnary: is}
 }
 
 // WithChainStreamInterceptorOption is grpc.WithChainStreamInterceptor,
-// carried into a simulated World by NewClientExact.
+// carried into a simulated World by NewClient.
 func WithChainStreamInterceptorOption(is ...grpc.StreamClientInterceptor) grpc.DialOption {
 	return dialOption{DialOption: grpc.WithChainStreamInterceptor(is...), chainStream: is}
 }

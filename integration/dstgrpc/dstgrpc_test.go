@@ -2,14 +2,17 @@ package dstgrpc_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	hv1 "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -68,11 +71,11 @@ func exercise(srv, cli *dst.World, listenAddr string, ctr *counts, h *health) er
 		return err
 	}
 	s := dstgrpc.NewServer(srv,
-		dstgrpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, hd grpc.UnaryHandler) (any, error) {
+		dstgrpc.UnaryInterceptorOption(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, hd grpc.UnaryHandler) (any, error) {
 			ctr.srvUnary.Add(1)
 			return hd(ctx, req)
 		}),
-		dstgrpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, hd grpc.StreamHandler) error {
+		dstgrpc.StreamInterceptorOption(func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, hd grpc.StreamHandler) error {
 			ctr.srvStream.Add(1)
 			return hd(srv, ss)
 		}))
@@ -80,11 +83,12 @@ func exercise(srv, cli *dst.World, listenAddr string, ctr *counts, h *health) er
 	srv.Go(func() { s.Serve(ln) })
 	defer s.Stop()
 	conn, err := dstgrpc.NewClient(cli, ln.Addr().String(),
-		dstgrpc.WithUnaryInterceptor(func(ctx context.Context, m string, req, reply any, cc *grpc.ClientConn, inv grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		dstgrpc.WithUnaryInterceptorOption(func(ctx context.Context, m string, req, reply any, cc *grpc.ClientConn, inv grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			ctr.cliUnary.Add(1)
 			return inv(ctx, m, req, reply, cc, opts...)
 		}),
-		dstgrpc.WithStreamInterceptor(func(ctx context.Context, d *grpc.StreamDesc, cc *grpc.ClientConn, m string, st grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		dstgrpc.WithStreamInterceptorOption(func(ctx context.Context, d *grpc.StreamDesc, cc *grpc.ClientConn, m string, st grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 			ctr.cliStream.Add(1)
 			return st(ctx, d, cc, m, opts...)
 		}))
@@ -151,6 +155,9 @@ func TestServicesRunUnchanged(t *testing.T) {
 	var ctr counts
 	h := &health{}
 	if err := exercise(w, w, "127.0.0.1:0", &ctr, h); err != nil {
+		if errors.Is(err, syscall.EPERM) {
+			t.Skipf("no real listener in this sandbox: %v", err)
+		}
 		t.Fatalf("real: %v", err)
 	}
 	if err := checkCounts(&ctr); err != nil {
@@ -195,7 +202,7 @@ func TestPartitionedCall(t *testing.T) {
 		srv.World.Go(func() { s.Serve(ln) })
 		sim.SimNet().Block("main", "srv")
 		sim.SimNet().Block("srv", "main")
-		conn, _ := dstgrpc.NewClient(w, "srv:50051")
+		conn, _ := dstgrpc.NewClient(w, "srv:50051", grpc.WithTransportCredentials(insecure.NewCredentials()))
 		ctx, cancel := dst.WithTimeout(w, context.Background(), time.Second)
 		defer cancel()
 		_, err = hv1.NewHealthClient(conn).Check(ctx, &hv1.HealthCheckRequest{})

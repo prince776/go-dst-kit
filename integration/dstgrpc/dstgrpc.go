@@ -5,22 +5,28 @@
 //	pb.RegisterFooServer(s, impl)          // unchanged
 //	w.Go(func() { s.Serve(ln) })           // ln from w.Net().Listen; not a go statement
 //
-//	conn, _ := dstgrpc.NewClient(w, "db-1:50051") // instead of grpc.NewClient
-//	client := pb.NewFooClient(conn)               // unchanged
+//	conn, _ := dstgrpc.NewClient(w, "db-1:50051", opts...) // instead of grpc.NewClient
+//	client := pb.NewFooClient(conn)                        // unchanged
 //
-// NewServerExact and NewClientExact take grpc's own options instead (what
-// dstmigrate rewrites grpc.NewServer and grpc.NewClient to): grpc's own
-// calls in the real World, with interceptors made by UnaryInterceptorOption
-// and its kin carried into simulation. NewClient adds insecure transport
-// credentials in the real World; NewClientExact adds nothing.
+// NewServer and NewClient take grpc's own options (what dstmigrate
+// rewrites grpc.NewServer and grpc.NewClient to): grpc's own calls in
+// the real World, with interceptors made by UnaryInterceptorOption and
+// its kin carried into simulation. They add nothing: a client without
+// transport credentials fails in the real World, as grpc's does.
 //
-// In the real World these are grpc-go's server and client. In a simulated
-// World, Server implements grpc.ServiceRegistrar and the client implements
-// grpc.ClientConnInterface over the World's network with a compact framing
-// (one connection per call), so faults, latency and deadlines follow the
-// seed and the World's clock. Unary and streaming calls, metadata
-// (headers and trailers), status codes and interceptors are supported;
-// status details are not carried.
+// In the real World these are grpc-go's server and client. In a
+// simulated World, Server implements grpc.ServiceRegistrar and the
+// client implements grpc.ClientConnInterface over the World's network
+// with a compact framing (one connection per call), so faults, latency
+// and deadlines follow the seed and the World's clock. Unary and
+// streaming calls, metadata (headers and trailers), status codes and
+// interceptors are supported.
+//
+// What the simulation doesn't model (a production option of any of
+// these is kept: the real World uses it, the simulated one ignores
+// it): HTTP/2 — one connection per call, no multiplexing, flow
+// control, keepalive or GOAWAY — compression, message-size limits, and
+// status details (dropped).
 //
 // Verified:
 //   - [services-run-unchanged] The same generated code and implementation
@@ -31,17 +37,18 @@
 //     answers.
 //   - [interceptors-run] Unary and stream interceptors wrap every call, on
 //     both sides.
-//   - [exact-is-grpc] NewServerExact and NewClientExact take grpc's own
+//   - [no-unpassable-option] NewServer and NewClient take grpc's own
 //     options and are grpc.NewServer and grpc.NewClient in the real World
 //     (no default added, except a dialer through a network of the
-//     program's own, below); in both Worlds a client without credentials is
-//     refused with grpc's error, a second unary server interceptor panics
-//     as in grpc, and the carried interceptors (UnaryInterceptorOption,
-//     WithChainUnaryInterceptorOption, ...) run in grpc's order.
+//     program's own, below); in both Worlds a client without credentials
+//     is refused with grpc's error, a second unary server interceptor
+//     panics as in grpc, and the carried interceptors
+//     (UnaryInterceptorOption, WithChainUnaryInterceptorOption, ...) run
+//     in grpc's order.
 //   - [own-net-dials-it] In a real World with a network of the program's
-//     own (realworld.Options.Net), NewClient and NewClientExact dial
-//     through it, never the operating system's network or resolver (a
-//     target without a scheme goes to the dialer as it is).
+//     own (realworld.Options.Net), NewClient dials through it, never the
+//     operating system's network or resolver (a target without a scheme
+//     goes to the dialer as it is).
 //   - [graceful-stop-waits] GracefulStop returns only after the calls
 //     being served have finished, and no new call is accepted.
 //   - [stop-ends-calls] In both Worlds Stop ends the calls being served:
@@ -54,8 +61,8 @@
 //     Canceled, anything else as Unknown.
 //   - [targets-as-grpc] In a simulated World a target naming the dns or
 //     passthrough scheme ("dns:///db:50051") dials its endpoint, as grpc
-//     does; any other scheme (unix:, xds:) is refused by NewClient and
-//     NewClientExact, since the simulated network has only host:port.
+//     does; any other scheme (unix:, xds:) is refused by NewClient,
+//     since the simulated network has only host:port.
 //   - [closed-conn-refuses] In both Worlds a call on a closed ClientConn
 //     fails with Canceled ("grpc: the client connection is closing").
 //   - [wait-for-ready] In both Worlds a call with grpc.WaitForReady(true)
@@ -83,7 +90,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -91,42 +97,6 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/realworld"
 )
-
-// ---- options ----
-
-// ServerOption configures a Server.
-type ServerOption struct {
-	unary  grpc.UnaryServerInterceptor
-	stream grpc.StreamServerInterceptor
-	real   []grpc.ServerOption
-}
-
-// UnaryInterceptor installs a unary server interceptor (both Worlds).
-func UnaryInterceptor(i grpc.UnaryServerInterceptor) ServerOption { return ServerOption{unary: i} }
-
-// StreamInterceptor installs a stream server interceptor (both Worlds).
-func StreamInterceptor(i grpc.StreamServerInterceptor) ServerOption { return ServerOption{stream: i} }
-
-// RealServerOptions passes grpc-go options through in the real World; the
-// simulated World ignores them.
-func RealServerOptions(opts ...grpc.ServerOption) ServerOption { return ServerOption{real: opts} }
-
-// DialOption configures a client.
-type DialOption struct {
-	unary  grpc.UnaryClientInterceptor
-	stream grpc.StreamClientInterceptor
-	real   []grpc.DialOption
-}
-
-// WithUnaryInterceptor installs a unary client interceptor (both Worlds).
-func WithUnaryInterceptor(i grpc.UnaryClientInterceptor) DialOption { return DialOption{unary: i} }
-
-// WithStreamInterceptor installs a stream client interceptor (both Worlds).
-func WithStreamInterceptor(i grpc.StreamClientInterceptor) DialOption { return DialOption{stream: i} }
-
-// RealDialOptions passes grpc-go options through in the real World (the
-// default there is insecure transport credentials).
-func RealDialOptions(opts ...grpc.DialOption) DialOption { return DialOption{real: opts} }
 
 // ---- server ----
 
@@ -148,27 +118,6 @@ type service struct {
 	methods  map[string]grpc.MethodDesc
 	streams  map[string]grpc.StreamDesc
 	metadata any
-}
-
-// NewServer returns a server for w.
-func NewServer(w *dst.World, opts ...ServerOption) *Server {
-	s := &Server{w: w, services: map[string]*service{}}
-	var real []grpc.ServerOption
-	for _, o := range opts {
-		if o.unary != nil {
-			s.unary = chainUnary(s.unary, o.unary)
-			real = append(real, grpc.ChainUnaryInterceptor(o.unary))
-		}
-		if o.stream != nil {
-			s.stream = chainStream(s.stream, o.stream)
-			real = append(real, grpc.ChainStreamInterceptor(o.stream))
-		}
-		real = append(real, o.real...)
-	}
-	if !dst.Simulated(w) {
-		s.real = grpc.NewServer(real...)
-	}
-	return s
 }
 
 // RegisterService implements grpc.ServiceRegistrar.
@@ -605,36 +554,6 @@ var _ grpc.ServerStream = (*serverCall)(nil)
 type ClientConn interface {
 	grpc.ClientConnInterface
 	Close() error
-}
-
-// NewClient returns a client for target ("host:port" in a simulated
-// World).
-func NewClient(w *dst.World, target string, opts ...DialOption) (ClientConn, error) {
-	cc := &client{w: w, target: target}
-	real := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
-	for _, o := range opts {
-		if o.unary != nil {
-			cc.unary = chainUnaryClient(cc.unary, o.unary)
-			real = append(real, grpc.WithChainUnaryInterceptor(o.unary))
-		}
-		if o.stream != nil {
-			cc.stream = chainStreamClient(cc.stream, o.stream)
-			real = append(real, grpc.WithChainStreamInterceptor(o.stream))
-		}
-		real = append(real, o.real...)
-	}
-	if !dst.Simulated(w) {
-		if t, dial, ok := ownNet(w, target); ok {
-			target, real = t, append(real, dial)
-		}
-		return grpc.NewClient(target, real...)
-	}
-	addr, err := simTarget(target)
-	if err != nil {
-		return nil, err
-	}
-	cc.target = addr
-	return cc, nil
 }
 
 // simTarget is the address a simulated client dials for target, as grpc

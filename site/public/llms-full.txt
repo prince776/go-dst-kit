@@ -7260,8 +7260,8 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `c.(*net.TCPConn).SetNoDelay`, `SetKeepAlive`..., `SetLinger`, `SetReadBuffer`...; `(*net.UDPConn).ReadFromUDP`, `WriteToUDP` and the `AddrPort` forms; `(*net.TCPListener).SetDeadline` | `dst.SetNoDelay(c, on)`, ..., `dst.ReadFromUDP(pc, b)`, ..., `dst.SetAcceptDeadline(ln, t)` | the socket's own method in production; `errors.ErrUnsupported` from a socket without it; the typed UDP forms need a host named by an IP (`dst.ErrHostNotIP`) |
 | `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
 | `io.Pipe`, `net.Pipe` | `dst.Pipe(w)`, `dst.NetPipe(w)` | io's and net's own pipes in the real World |
-| `http.Serve`, `ListenAndServe`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, ln, h)`, `dsthttp.ListenAndServe(w, addr, h)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers are unchanged; `DefaultClient` is `http.DefaultClient` in the real World |
-| `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServerExact(w, opts...)`, `dstgrpc.NewClientExact(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
+| `http.Serve`, `ListenAndServe`, `srv.Serve`, `srv.Shutdown`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, srv, ln)`, `dsthttp.ListenAndServe(w, srv)`, `dsthttp.Shutdown(w, srv, ctx)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers and the `*http.Server` are unchanged; the real World is the net/http call with the objects given; `DefaultClient` is `http.DefaultClient` in the real World |
+| `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServer(w, opts...)`, `dstgrpc.NewClient(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
 <!-- end generated -->
 
@@ -15091,34 +15091,53 @@ func Hits(name string) int64
 ```
 package dsthttp // import "github.com/prince776/go-dst-kit/integration/dsthttp"
 
-Package dsthttp runs net/http code in a World: your http.Handlers and
-http.Client calls stay unchanged; only how the server is started and which
-transport the client uses come from here.
+Package dsthttp runs net/http code in a World: your http.Handlers, http.Server
+settings and http.Client calls stay unchanged; only how the server is started
+and which transport the client uses come from here.
 
-    w.Go(func() { dsthttp.Serve(w, ln, mux) })              // instead of go http.Serve(ln, mux)
-    client := &http.Client{Transport: dsthttp.Transport(w)} // instead of http.DefaultClient
+    srv := &http.Server{Handler: mux, ReadTimeout: time.Second}
+    w.Go(func() { dsthttp.Serve(w, srv, ln) })                // instead of go srv.Serve(ln)
+    client := dsthttp.Client(w, &http.Client{Timeout: d})     // instead of the client as it is
 
-In the real World these are http.Serve and http.DefaultTransport (with
-a network of the program's own, realworld.Options.Net, the transport is
-http.DefaultTransport's settings dialing through it). In a simulated World,
+In the real World each call is the net/http call with the settings given:
+Serve is srv.Serve(ln), Client is the client itself, Transport the transport
+itself, untouched. (With a network of the program's own, realworld.Options.Net,
+a server listens on it and a transport dials through it.) In a simulated World,
 the server is a small loop that parses requests with http.ReadRequest and calls
 the handler (buffering the response until the handler returns or flushes),
 and the transport dials through the World's network, one connection per request.
 
-In simulated code, bound requests with a context (dst.WithTimeout), not
-http.Client.Timeout, which uses real timers.
+A simulated server models, on the World's clock: the Handler (nil is
+http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
+MaxHeaderBytes, and Shutdown (which drains the calls being served) and Close
+(which cuts them), as net/http does. A simulated client keeps its CheckRedirect
+and Jar, and its Timeout bounds the whole request on the World's clock.
+
+What the simulation doesn't model (a production setting of any of these is kept:
+the real World uses it, the simulated one ignores it): TLS (ServeTLS and Serve
+simulate plaintext, so TLSConfig does nothing; no https URLs), keep-alive reuse
+(one connection per request), HTTP/2, CONNECT, protocol upgrades and websockets,
+the server's IdleTimeout, ConnContext, ConnState, BaseContext, ErrorLog and the
+rest of http.Server, and everything on http.Transport but the dial.
 
 Verified:
   - [handlers-run-unchanged] The same handlers and client calls work in both
-    Worlds (status, headers, bodies, keep-alive, methods).
+    Worlds (status, headers, bodies, methods).
   - [client-honours-context] A request ends with the context's error when the
     context ends. That holds even if the server never answers.
-  - [default-client-is-std] DefaultClient is http.DefaultClient in the real
-    World and one client per simulated World; ListenAndServe serves on the
-    World's network (http.ListenAndServe in the real World). With a network of
-    the program's own (realworld.Options.Net), Transport, Client, DefaultClient
-    (one per World) and ListenAndServe dial and listen through it only, never
-    the operating system's.
+  - [no-unpassable-option] Every call takes the library's own objects,
+    and in the real World is the library call with them, untouched: Serve
+    is srv.Serve(ln), Shutdown srv.Shutdown(ctx), Transport the transport
+    given (nil: http.DefaultTransport), Client the client given (nil:
+    http.DefaultClient), DefaultClient http.DefaultClient itself. No production
+    option is dropped or excused to run in simulation: the simulated World
+    models what it cheaply can (above) and ignores the rest.
+  - [server-options-modelled] In both Worlds a handler that takes too long reads
+    or writes against the server's clock: a ReadHeaderTimeout or ReadTimeout
+    ends a slow request (the client gets no response), a WriteTimeout ends a
+    slow response, a header block beyond MaxHeaderBytes is refused with 431,
+    a nil Handler is http.DefaultServeMux, Shutdown lets a call in flight finish
+    while Close cuts it, and a client's Timeout ends a request that outlives it.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -15129,13 +15148,25 @@ Verified:
     so far: the status and headers at once (a chunked body unless the handler
     set Content-Length), so a client reads a stream (server-sent events,
     a watch) while the handler is still running.
+  - [own-net-through-it] With a network of the program's own
+    (realworld.Options.Net), Transport, Client, DefaultClient (one per World)
+    and the listeners dial and listen through it only, never the operating
+    system's.
 
 Depends on: dst
 
 FUNCTIONS
 
-func Client(w *dst.World) *http.Client
-    Client returns a new http.Client using Transport(w).
+func Client(w *dst.World, c *http.Client) *http.Client
+    Client is the http.Client c for w. In the real World it is c itself (nil:
+    http.DefaultClient). In a simulated World it is a copy of c whose Transport
+    is w's (Transport(w, nil)), keeping c's CheckRedirect and Jar; c's Timeout
+    bounds the whole request on the World's clock.
+
+func Close(w *dst.World, srv *http.Server) error
+    Close is srv.Close() for w: it stops the server accepting and cuts the
+    calls being served, as srv.Close() does. In the real World it is exactly
+    srv.Close().
 
 func DefaultClient(w *dst.World) *http.Client
     DefaultClient is http.DefaultClient for w: http.DefaultClient itself in the
@@ -15143,17 +15174,45 @@ func DefaultClient(w *dst.World) *http.Client
     simulated World, or a real one with its own network, one client per World,
     so settings made on it last for that World, as on http.DefaultClient.
 
-func ListenAndServe(w *dst.World, addr string, h http.Handler) error
-    ListenAndServe is http.ListenAndServe for w: it listens on addr ("tcp") on
-    the World's network and serves h there (http.ListenAndServe itself in the
-    real World with the operating system's network).
+func ListenAndServe(w *dst.World, srv *http.Server) error
+    ListenAndServe is srv.ListenAndServe() for w: it listens on srv.Addr ("tcp";
+    empty: ":http") on the World's network and serves there. In the real World
+    with the operating system's network it is exactly srv.ListenAndServe().
 
-func Serve(w *dst.World, ln net.Listener, h http.Handler) error
-    Serve accepts connections on ln and serves each with h, until ln fails. It
-    blocks: start it with w.Go, not a go statement, so the simulation runs it.
+func ListenAndServeTLS(w *dst.World, srv *http.Server, certFile, keyFile string) error
+    ListenAndServeTLS is srv.ListenAndServeTLS(certFile, keyFile) for w.
+    In the real World with the operating system's network it is exactly that.
+    A simulated World has no TLS: it serves plaintext on srv.Addr, as
+    ListenAndServe does.
 
-func Transport(w *dst.World) http.RoundTripper
-    Transport is the http.RoundTripper for w.
+func Serve(w *dst.World, srv *http.Server, ln net.Listener) error
+    Serve is srv.Serve(ln) for w. In the real World it is exactly srv.Serve(ln).
+    In a simulated World it accepts connections on ln and serves each with
+    srv's handler, modelling the package's list (above) of srv's settings,
+    until ln fails or the server is shut down: after Shutdown it returns
+    http.ErrServerClosed, as srv.Serve does.
+
+    Serve blocks: start it with w.Go, not a go statement, so the simulation runs
+    it.
+
+func ServeTLS(w *dst.World, srv *http.Server, ln net.Listener, certFile, keyFile string) error
+    ServeTLS is srv.ServeTLS(ln, certFile, keyFile) for w. In the real World
+    it is exactly that. A simulated World has no TLS: it serves plaintext,
+    as Serve does.
+
+func Shutdown(w *dst.World, srv *http.Server, ctx context.Context) error
+    Shutdown is srv.Shutdown(ctx) for w: it stops the server accepting new
+    connections and waits for the calls being served to finish, or for ctx to
+    end. In the real World it is exactly srv.Shutdown(ctx).
+
+func Transport(w *dst.World, base *http.Transport) http.RoundTripper
+    Transport is w's http.RoundTripper for base. In the real World on
+    the operating system's network it is base itself, untouched (nil:
+    http.DefaultTransport); on a network of the program's own, base with its
+    dial through w.Net() (nil: http.DefaultTransport's settings, dialing
+    through it). In a simulated World it dials through the World's network,
+    one connection per request; the rest of base (TLS, proxy, pooling) is the
+    simulation's "doesn't model" list.
 ```
 
 ## package github.com/prince776/go-dst-kit/device

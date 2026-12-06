@@ -20,6 +20,7 @@ type T struct {
 	mu     sync.RWMutex
 	tick   *time.Ticker
 	pw     *io.PipeWriter
+	srv    *http.Server
 	hits   int64        // every use atomic: becomes dst.Int64
 	n32    int32        // too
 	mixed  int64        // read plainly below: stays, reported
@@ -59,8 +60,18 @@ func (t *T) Use(ctx context.Context, sink func(*atomic.Int64)) {
 	_, _ = http.Head("http://x")
 	_, _ = http.Post("http://x", "", nil)
 	_, _ = http.PostForm("http://x", nil)
+	_ = http.Serve(nil, nil)
 	_ = http.ListenAndServe(":0", nil)
+	_ = http.ServeTLS(nil, nil, "c", "k")
+	_ = http.ListenAndServeTLS(":0", "c", "k", nil)
 	_ = http.DefaultTransport
+	ln, _ := net.Listen("tcp", ":0")
+	go t.srv.Serve(ln)
+	_ = t.srv.ServeTLS(ln, "c", "k")
+	_ = t.srv.ListenAndServe()
+	_ = t.srv.ListenAndServeTLS("c", "k")
+	_ = t.srv.Shutdown(ctx)
+	t.srv.Close()
 	f := sync.OnceFunc(func() {})
 	g := sync.OnceValues(func() (int, error) { return 0, nil })
 	f()

@@ -32,11 +32,11 @@ func clients(rt http.RoundTripper) {
 }
 
 func servers(srv *http.Server, ln net.Listener) {
-	_ = srv.Serve(ln)                   // want `net/http.Server.Serve serves outside the World .*keeps srv and excuses this line`
-	_ = srv.ListenAndServe()            // want `net/http.Server.ListenAndServe serves outside the World`
-	_ = srv.ServeTLS(ln, "c", "k")      // want `net/http.Server.ServeTLS serves outside the World`
-	_ = srv.ListenAndServeTLS("c", "k") // want `net/http.Server.ListenAndServeTLS serves outside the World`
-	_ = srv.Shutdown(nil)               // Shutdown itself is fine
+	_ = srv.Serve(ln)                   // want `net/http.Server.Serve serves outside the World .*dsthttp.Serve\(w, srv, ln\)`
+	_ = srv.ListenAndServe()            // want `net/http.Server.ListenAndServe serves outside the World .*dsthttp.ListenAndServe\(w, srv\)`
+	_ = srv.ServeTLS(ln, "c", "k")      // want `net/http.Server.ServeTLS serves outside the World .*dsthttp.ServeTLS\(w, srv, ln, cert, key\)`
+	_ = srv.ListenAndServeTLS("c", "k") // want `net/http.Server.ListenAndServeTLS serves outside the World .*dsthttp.ListenAndServeTLS\(w, srv, cert, key\)`
+	_ = srv.Shutdown(nil)               // want `net/http.Server.Shutdown net/http's own goroutines and timers; use dsthttp.Shutdown\(w, srv, ctx\)`
 	_ = &http.Server{Addr: ""}          // the type is fine
 }
 
