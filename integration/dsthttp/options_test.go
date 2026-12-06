@@ -127,11 +127,12 @@ func TestWriteTimeoutModelled(t *testing.T) {
 }
 
 // Verifies: [server-options-modelled]
-// MaxHeaderBytes refuses a request whose header block is longer in
-// both Worlds (431, or the connection cut with no response), and a
-// request under the limit is served.
-// Fails if: the long-header request is served in either World, or the
-// short one isn't.
+// MaxHeaderBytes refuses a request whose header block is beyond it plus
+// net/http's 4096 bytes of read slop (431, or the connection cut with
+// no response), and a request under the limit is served, in both
+// Worlds.
+// Fails if: the beyond-limit request is served in either World, or the
+// under-limit one isn't.
 func TestMaxHeaderBytesModelled(t *testing.T) {
 	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
 		base, err := serveOn(srv, addr, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -150,8 +151,23 @@ func TestMaxHeaderBytesModelled(t *testing.T) {
 			t.Fatalf("%s: the short-header request got %q", name, body)
 		}
 
+		// Just under MaxHeaderBytes+4096: served, as net/http's slop
+		// allows it.
 		req, _ := http.NewRequest("GET", "http://"+base+"/", nil)
-		req.Header.Set("X-Long", strings.Repeat("a", 4096))
+		req.Header.Set("X-Long", strings.Repeat("a", 4000))
+		resp, err = dsthttp.Client(cli, nil).Do(req)
+		if err != nil {
+			t.Fatalf("%s: the slop-header request: %v", name, err)
+		}
+		body, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(body) != "served" {
+			t.Fatalf("%s: the slop-header request got %q", name, body)
+		}
+
+		// Beyond MaxHeaderBytes+4096: refused.
+		req, _ = http.NewRequest("GET", "http://"+base+"/", nil)
+		req.Header.Set("X-Long", strings.Repeat("a", 8192))
 		resp, err = dsthttp.Client(cli, nil).Do(req)
 		if err == nil {
 			body, _ = io.ReadAll(resp.Body)

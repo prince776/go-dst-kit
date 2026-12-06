@@ -357,9 +357,11 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 		}
 		// MaxHeaderBytes: the head (what the read took off the
 		// connection, less the body's start left in the reader) over
-		// the limit is refused, as net/http does with 431.
+		// the limit is refused, as net/http does with 431 — beyond
+		// MaxHeaderBytes plus its 4096 bytes of read slop
+		// (http.Server.initialReadLimitSize).
 		head := c.read - before - br.Buffered()
-		if max := s.srv.MaxHeaderBytes; max > 0 && head > max {
+		if max := s.srv.MaxHeaderBytes; max > 0 && head > max+4096 {
 			io.WriteString(c, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n")
 			return
 		}
