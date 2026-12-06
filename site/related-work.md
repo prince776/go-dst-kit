@@ -43,8 +43,8 @@ a patched Go runtime (Polar Signals), or a deterministic hypervisor
 that a linter can check, not a redesign. It is deterministic today for
 code on the World (apart from map order, which the determinism check
 reports), and needs nothing from the runtime except goroutine identity.
-The examples simulate 1,500 to 14,000 times faster than real time, and
-checks running in the same process see every replica on every step, not
+The tutorial's tests run 400 to over 100,000 times faster than real
+time, and checks running in the same process see every replica on every step, not
 just the client's view.
 
 The costs:
@@ -89,8 +89,8 @@ paths only in simulation.
 ([testing docs](https://apple.github.io/foundationdb/testing.html),
 [Will Wilson's talk](https://alex-ii.github.io/notes/2018/04/29/distributed_systems_with_deterministic_simulation.html))
 
-**TigerBeetle (Zig)**, as read from its source. `vsr.ReplicaType(StateMachine,
-MessageBus, Storage, AOF)` is generic over its I/O at compile time, so
+**TigerBeetle (Zig)**, as read from its source.
+`vsr.ReplicaType(StateMachine, MessageBus, Storage, AOF)` is generic over its I/O at compile time, so
 the simulator runs the same replica on simulated storage, message bus
 and time at no runtime or production cost. Everything is
 single-threaded and statically allocated.
@@ -161,7 +161,6 @@ hours of application time in 6 hours of wall-clock time.
 | ddmin over fault events | Zeller's delta debugging; DEMi's first phase | `shrink.Run` (`dsttest/shrink`) |
 
 ## Shrinking a failing run
-
 
 | Approach | What it minimizes | How |
 |---|---|---|
