@@ -9,15 +9,19 @@ search index, and the test fakes the index. The code is in
 
 ## The call
 
-The store holds an index client, which is an interface. In production
-it is the real client, and in the test it is a fake. The store calls it
-through `dst.Call`:
+The store holds an index client, which is an interface. In
+production it is the real client, and in the test it is a fake. The
+store calls it as plain Go, with no fault code:
 
 <<< @/../examples/tutorial/ch5/kv.go#mirror
 
-`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In
-production it just runs `op`. In a simulation, the seed picks one of
-these outcomes for each call:
+The faults come from a wrapper in the test, which has the client's
+interface. Its method is one `dst.Call` around the fake's method:
+
+<<< @/../examples/tutorial/ch5/kv_test.go#wrapper
+
+`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In a
+simulation, the seed picks one of these outcomes for each call:
 
 - The call is refused before the index acts. `op` doesn't run, and the
   caller gets `errs.Before()`, which is `ErrRefused` here.
@@ -37,7 +41,8 @@ index ignores, so each write is indexed once.
 
 The fake is ordinary Go code in the test file. It stores a document
 unless it already knows the key, and replies. Its state, `Docs`, lives
-outside every host, so it survives outages:
+outside every host, so it survives outages. The fake models the index's
+own progress, so the steps go here, and not in the store or the wrapper:
 
 <<< @/../examples/tutorial/ch5/kv_test.go#fake
 
@@ -46,8 +51,8 @@ nothing has been stored yet. At `stored`, the document is stored but no
 reply is sent. Either way, the caller sees `errs.Before()`, a refusal. A
 stop can also crash the index's host.
 
-`dst.Call` supplies the faults, so the fake doesn't need any code for
-them. A fake that decides its own faults uses `dst.Inject` instead (see
+The wrapper's `dst.Call` supplies the faults, so the fake doesn't need
+any code for them. A fake that decides its own faults uses `dst.Inject` instead (see
 [Faking the services you call](/guides/fakes)).
 
 ## A service host
@@ -56,8 +61,9 @@ In the test, `h.Service` gives the index a host:
 
 <<< @/../examples/tutorial/ch5/kv_test.go#service
 
-The host's own process does nothing, but every call to `index.*` now
-crosses the simulated network. A cut link holds the request or the
+The host is the network endpoint that calls named `index.*` cross. Its
+own process does nothing but stay up, and `service.outage` powers it
+off. Every call to `index.*` now crosses the simulated network. A cut link holds the request or the
 reply, and an index whose host is down or out of service refuses calls.
 The test enables `service.outage` and `fault.Points` (the faults at
 every fault point):

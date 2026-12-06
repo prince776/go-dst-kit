@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -23,10 +24,11 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 		var store *kv.Store
 		// #region service
 		docs := &Docs{byKey: map[string]string{}} // the index's state outlives its outages
+		// The endpoint index.* calls cross; its process only stays up.
 		h.Service("index", func(w *dst.World) { w.Sleep(time.Hour) })
 		// #endregion service
 		h.Host("kv", func(w *dst.World) {
-			s, err := kv.Open(w, fakeIndex{w, docs}, bugs)
+			s, err := kv.Open(w, faultyIndex{fakeIndex{docs}}, bugs)
 			if err != nil {
 				h.Fail(err)
 				return
@@ -119,13 +121,11 @@ func (d *Docs) count(val string) int {
 // fakeIndex is the index's side of a request, as kv.Index: it takes the
 // request, stores the document unless its key is known, and replies. The
 // Steps mark where the index can stop partway.
-type fakeIndex struct {
-	w    *dst.World
-	docs *Docs
-}
+type fakeIndex struct{ docs *Docs }
 
-func (f fakeIndex) Add(docKey, key, val string) error {
-	if err := dst.Step(f.w, "received"); err != nil {
+func (f fakeIndex) Add(ctx context.Context, docKey, key, val string) error {
+	w := dst.FromContext(ctx)
+	if err := dst.Step(w, "received"); err != nil {
 		return err // stopped before storing
 	}
 	f.docs.mu.Lock()
@@ -133,13 +133,28 @@ func (f fakeIndex) Add(docKey, key, val string) error {
 		f.docs.byKey[docKey] = val
 	}
 	f.docs.mu.Unlock()
-	if err := dst.Step(f.w, "stored"); err != nil {
+	if err := dst.Step(w, "stored"); err != nil {
 		return err // stopped after storing, before replying
 	}
 	return nil
 }
 
 // #endregion fake
+
+// #region wrapper
+
+// faultyIndex adds the faults: each method is one dst.Call around the
+// fake's method. The store never sees it; the test passes it as the
+// index client.
+type faultyIndex struct{ inner fakeIndex }
+
+func (f faultyIndex) Add(ctx context.Context, docKey, key, val string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "index.add", dst.Errors{Before: func() error { return kv.ErrRefused }},
+		func() (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
+	return err
+}
+
+// #endregion wrapper
 
 // #region opts
 var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset", "host.power-loss",

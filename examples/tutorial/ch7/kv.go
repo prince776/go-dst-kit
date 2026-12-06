@@ -205,7 +205,7 @@ func Serve(w *dst.World, ln net.Listener, s *Store) {
 // Index is the search index's client: Add indexes val under key, once per
 // document key (an idempotency key).
 type Index interface {
-	Add(docKey, key, val string) error
+	Add(ctx context.Context, docKey, key, val string) error
 }
 
 // ErrRefused is what the index's client returns when the index refused a
@@ -220,8 +220,7 @@ func (s *Store) mirror(id, key, val string) {
 	docKey := id
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := dst.WithTimeout(s.w, context.Background(), 100*time.Millisecond)
-		_, err := dst.Call(s.w, ctx, "index.add", dst.Errors{Before: func() error { return ErrRefused }},
-			func() (struct{}, error) { return struct{}{}, s.index.Add(docKey, key, val) })
+		err := s.index.Add(ctx, docKey, key, val)
 		cancel()
 		dst.Logf(s.w, "mirror %s: attempt %d as %s: %v", id, attempt, docKey, err) // in the replay's log
 		if err == nil {
