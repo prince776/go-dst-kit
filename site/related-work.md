@@ -43,7 +43,7 @@ a patched Go runtime (Polar Signals), or a deterministic hypervisor
 that a linter can check, not a redesign. It is deterministic today for
 code on the World (apart from map order, which the determinism check
 reports), and needs nothing from the runtime except goroutine identity.
-The tutorial's tests run 400 to over 100,000 times faster than real
+The tutorial's tests run hundreds to over 100,000 times faster than real
 time, and checks running in the same process see every replica on every step, not
 just the client's view.
 
