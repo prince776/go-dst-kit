@@ -1907,8 +1907,8 @@ The test reports the gauge to the runner as a progress quantity:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 14.931s (402x), 20844739 steps
-          a fork struck                                       66 seeds ( 22.0%)       78 times
+    300 seeds from 1: 1h40m0s simulated in 11.467s (523x), 20760707 steps
+          a fork struck                                       64 seeds ( 21.3%)       76 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -9615,7 +9615,7 @@ a patched Go runtime (Polar Signals), or a deterministic hypervisor
 that a linter can check, not a redesign. It is deterministic today for
 code on the World (apart from map order, which the determinism check
 reports), and needs nothing from the runtime except goroutine identity.
-The tutorial's tests run 400 to over 100,000 times faster than real
+The tutorial's tests run hundreds to over 100,000 times faster than real
 time, and checks running in the same process see every replica on every step, not
 just the client's view.
 
