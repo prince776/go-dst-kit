@@ -11,8 +11,7 @@ choice, and **checks** say whether the program kept its promises.
 
 Your code reaches goroutines, time, locks, files and the network through
 a `*dst.World` instead of calling the standard library directly. There
-are two kinds of World that your code uses through `*dst.World`, and the
-code can't tell which one it has:
+are two kinds of World, and your code can't tell which one it has:
 
 - **The real World** is what production uses. Each World call translates
   to the standard library call it replaces: `w.Go(f)` translates to
@@ -100,16 +99,12 @@ lose the reply after it ran.
 
 <<< @/snippets/concepts/concepts_test.go#wrapper
 
-(A program could also wrap its client in `dst.Call` itself, to name
-fault points in production, but that isn't needed and isn't the
-recommended pattern.)
-
 The test creates the fake, passes the wrapped fake to the program, and
 gives the service a **service host**:
 
 <<< @/snippets/concepts/concepts_test.go#service
 
-The service host is the network endpoint that `bank.*` calls cross. Its
+The service host is the network endpoint for `bank.*` calls, and its
 process does nothing but stay up. Every call named `bank.*` now crosses
 the simulated network to it. A cut link can hold the request, or hold
 the reply to an operation that already happened. A `service.outage`
@@ -167,9 +162,8 @@ keep a bug fixed, also write an ordinary test of its scenario.
 
 ## Checks
 
-A test states what must hold, and the runner reports the seed when it
-doesn't. A failing check fails the run, and the test reports the seed
-with its faults and a command that replays it.
+A test states what must hold. A failing check fails the run, and the
+test reports the seed with its faults and a command that replays it.
 
 <<< @/snippets/concepts/concepts_test.go#checks
 
@@ -184,8 +178,8 @@ with its faults and a command that replays it.
   operations is linearizable".
 - **`h.Fail(err)`** and **`h.Failf(format, ...)`** fail the run where
   they are called, much like `t.Fatalf` in an ordinary test. The run
-  stops at its next step, and its seed is reported. Use them for checks the workload makes
-  inline, for example when a read returns a value no write produced.
+  stops at its next step, and its seed is reported. Use them for checks
+  the workload makes inline, for example when a read returns a value no write produced.
 - **`h.Sometimes(name)`** checks coverage, not correctness. You call it
   in the test's setup, as in `elected := h.Sometimes("leader elected")`,
   to declare that something must happen in at least one seed of the
