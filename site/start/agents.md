@@ -84,26 +84,30 @@ bug, pretty-printed:
     "schema": 2,
     "test": "TestPlanted",
     "call": 0,
-    "index": 0,
-    "seed": 1,
-    "path": "1",
+    "index": 5,
+    "seed": 6,
+    "path": "6",
     "outcome": "fail",
     "failure": {
-        "kind": "stuck",
-        "message": "workload goroutines stuck (deadlock, leak or lost liveness: still blocked after a further recovery phase):\n  workload1: read from kv:7000"
+        "kind": "unfinished",
+        "message": "workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):\n  workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)\n  workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)"
     },
-    "replay": "go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=1 -dst.v",
-    "bundle": "/var/folders/…/T/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/1",
-    "fingerprint": "14abd3e7a7a444fb",
-    "steps": 13295,
-    "sim_ns": 30000000000,
-    "wall_ns": 24832209,
+    "replay": "go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v",
+    "bundle": "/var/folders/…/T/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6",
+    "fingerprint": "8d3746f51622389b",
+    "steps": 21503,
+    "sim_ns": 21330000000,
+    "wall_ns": 40216250,
     "coverage": {
-        "fault: host.power-loss": 4,
-        "fault: link.cut": 7,
-        "host powered off": 4,
-        "point index.add: fail": 15,
-        "point index.add: fail-after": 2
+        "a crash lost an unsynced write": 1,
+        "disk lost unsynced writes": 1,
+        "fault: disk.power-loss-in-io": 1,
+        "fault: link.cut": 3,
+        "fault: link.reset": 3,
+        "keep-alive probe drew a reset": 2,
+        "point index.add: fail": 4,
+        "point index.add: fail-after": 25,
+        "point index.add: stopped": 23
     }
 }
 ```
@@ -111,7 +115,7 @@ bug, pretty-printed:
 The summary line comes last for each `Run` call:
 
 ```json
-{"kind":"summary","schema":2,"test":"TestPlanted","call":0,"first_seed":1,"runs":3,"failures":1,"ok":false,"steps":40396,"sim_ns":70000000000,"wall_ns":90619500}
+{"kind":"summary","schema":2,"test":"TestPlanted","call":0,"first_seed":1,"runs":13,"failures":1,"ok":false,"steps":221342,"sim_ns":261330000000,"wall_ns":96314833}
 ```
 
 `schema` changes only when a field changes its meaning or is removed
@@ -120,28 +124,28 @@ The summary line comes last for each `Run` call:
 to read first:
 
 ```sh
-$ dst explain -json /var/folders/…/TestPlanted/1
+$ dst explain -json /var/folders/…/TestPlanted/6
 ```
 
 ```json
-  "kind": "stuck",
+  "kind": "unfinished",
   …
   "goroutines": [
     {
-      "name": "workload1",
+      "name": "main",
       "where": "test",
-      "why": "stuck: read from kv:7000",
-      "recent": null
-    },
+      "why": "took the failing step",
+      "recent": [
   …
   "look_first": [
     {
-      "at": "…/examples/tutorial/ch6/kv.go:360",
-      "func": "github.com/prince776/go-dst-kit/examples/tutorial/ch6.(*Client).try",
-      "why": "where workload1 waits"
+      "at": "…/examples/tutorial/ch6/kv.go:219",
+      "func": "github.com/prince776/go-dst-kit/examples/tutorial/ch6.(*Store).mirror",
+      "why": "where ch6.Serve.func1 waits"
     },
+    …
     {
-      "at": "…/examples/tutorial/ch6/kv.go:258",
+      "at": "…/examples/tutorial/ch6/kv.go:260",
       "func": "github.com/prince776/go-dst-kit/examples/tutorial/ch6.ServeReplica",
       "why": "where kv2.main waits"
     }
