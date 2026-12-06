@@ -14,6 +14,7 @@ type tree struct {
 	ow, ap, tw string // one letter per page; "-" for absent
 	names      []string
 	apCut      int // bytes cut off the end of ap
+	unreadable []string // files chmod 000: unreadable (EIO on a damaged file system)
 }
 
 func pages(s string) []byte {
@@ -44,6 +45,11 @@ func (tr tree) write(t *testing.T) string {
 	for _, n := range tr.names {
 		os.WriteFile(filepath.Join(d, n), []byte("c"), 0o644)
 	}
+	for _, n := range tr.unreadable {
+		if err := os.Chmod(filepath.Join(d, n), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return d
 }
 
@@ -70,13 +76,13 @@ func TestCheckShapes(t *testing.T) {
 		{"synced-lost: missing", tree{ow: "-", ap: "a", tw: "tttttttt"}, "synced-lost\tow=- ap=a tw=tttttttt names="},
 		{"synced-lost: changed", tree{ow: "oooooooo", ap: "a", tw: "0ttttttt"}, "synced-lost\tow=oooooooo ap=a tw=0ttttttt names="},
 		{"synced-lost: neither", tree{ow: "oA0ooooo", ap: "a", tw: "tttttttt"}, "(some overwrites) synced-lost\tow=oA0ooooo ap=a tw=tttttttt names="},
+		{"synced-lost: unreadable", tree{ow: "oooooooo", ap: "a", tw: "tttttttt", unreadable: []string{"ow"}}, "synced-lost\tow=- ap=a tw=tttttttt names="},
 	}
 	for _, c := range cases {
-		got, err := check(c.tr.write(t))
-		if err != nil {
-			t.Fatal(c.name, err)
+		if len(c.tr.unreadable) > 0 && os.Geteuid() == 0 {
+			t.Skip(c.name + ": root reads a mode-0 file")
 		}
-		if got != c.want {
+		if got := check(c.tr.write(t)); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}

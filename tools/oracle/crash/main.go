@@ -52,10 +52,8 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"regexp"
 	"slices"
@@ -89,11 +87,7 @@ func main() {
 		if len(os.Args) != 3 {
 			usage()
 		}
-		var line string
-		line, err = check(os.Args[2])
-		if err == nil {
-			fmt.Println(line)
-		}
+		fmt.Println(check(os.Args[2]))
 	case "table":
 		if len(os.Args) != 3 {
 			usage()
@@ -235,16 +229,18 @@ func workload(what, d, mode string, settle time.Duration) error {
 	return nil
 }
 
-// readFile is the file's contents, or nil if it doesn't exist.
-func readFile(name string) ([]byte, error) {
+// readFile is the file's contents, or nil if it isn't there or can't be
+// read (a damaged file on a file system without a journal reads as EIO:
+// that counts as lost, it must not crash the checker).
+func readFile(name string) []byte {
 	b, err := os.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	if err != nil {
+		return nil
 	}
-	if err == nil && b == nil {
+	if b == nil {
 		b = []byte{}
 	}
-	return b, err
+	return b
 }
 
 func exists(name string) bool {
@@ -252,20 +248,9 @@ func exists(name string) bool {
 	return err == nil
 }
 
-func check(d string) (string, error) {
+func check(d string) string {
 	shapes := map[string]bool{}
-	ow, err := readFile(d + "/ow")
-	if err != nil {
-		return "", err
-	}
-	ap, err := readFile(d + "/ap")
-	if err != nil {
-		return "", err
-	}
-	tw, err := readFile(d + "/tw")
-	if err != nil {
-		return "", err
-	}
+	ow, ap, tw := readFile(d+"/ow"), readFile(d+"/ap"), readFile(d+"/tw")
 	if ow == nil || ap == nil || tw == nil || len(ow) != 8*page || len(tw) != 8*page || len(ap) < page {
 		shapes["synced-lost"] = true
 	} else {
@@ -344,7 +329,7 @@ func check(d string) (string, error) {
 	if found == "" {
 		found = "none"
 	}
-	return fmt.Sprintf("%s\tow=%s ap=%s tw=%s names=%s", found, letters(ow), letters(ap), letters(tw), strings.Join(names, ",")), nil
+	return fmt.Sprintf("%s\tow=%s ap=%s tw=%s names=%s", found, letters(ow), letters(ap), letters(tw), strings.Join(names, ","))
 }
 
 // laterBeforeEarlier: some j > i has xs[j] and not xs[i].
