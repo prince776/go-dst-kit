@@ -81,13 +81,12 @@ Families: `faults.PowerLossEffects()` (`disk.torn`,
 - **Shaping.** `Set(name, params...)` overrides a fault's settings
   (`fault.Every`, `Lasting`, `Size`, `Level`, `Chance`, `OffShare`),
   `Off(names...)` turns faults off, and `Limit(fault.MaxDown(n),
-  fault.MaxCut(n), fault.Cap(name, d))` bounds how bad things get at once. An injection refused by a limit is
-  logged as skipped.
+  fault.MaxCut(n), fault.Cap(name, d))` bounds how bad things get at
+  once. An injection refused by a limit is logged as skipped.
 - **Composition.** `Together` runs parts at once. `Then` runs a part,
   waits, then runs another on the same targets. `Either` runs one
   schedule, and each turn runs one of two parts, chosen by a per-run
-  share, as `host.crash` does.
-  `fault.Group(...).Subset` correlates on/off draws, as
+  share, as `host.crash` does. `fault.Group(...).Subset` correlates on/off draws, as
   `faults.GrayMild()` does.
 - **Reading it back.** `h.Timeline()` lists every down, paused, cut,
   stalled, full, slow and lossy period with the fault that began it.
@@ -441,9 +440,8 @@ name.
   takes seconds, not milliseconds. A dial begun while its target was
   powered off or cut off connects at one of its SYN's retransmissions
   (1s apart for the first four), and held data arrives at its sender's
-  next retransmission. A
-  workload that is still dialing when the phase ends fails the run as
-  "workload goroutines too slow". The sidecar example
+  next retransmission. A workload that is still dialing when the phase
+  ends fails the run as "workload goroutines too slow". The sidecar example
   (`examples/systems/sidecar`) uses 5s for that reason.
 - A crashed host is **silent**. Dials and writes to it hang until their
   deadline, and a restarted host answers old connections with a reset.
