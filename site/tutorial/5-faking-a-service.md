@@ -51,9 +51,9 @@ nothing has been stored yet. At `stored`, the document is stored but no
 reply is sent. Either way, the caller sees `errs.Before()`, a refusal. A
 stop can also crash the index's host.
 
-The wrapper's `dst.Call` supplies the faults, so the fake doesn't need
-any code for them. A fake that decides its own faults uses `dst.Inject` instead (see
-[Faking the services you call](/guides/fakes)).
+The wrapper's `dst.Call` supplies the faults, so the fake needs no code
+for them. A fake that decides its own faults uses `dst.Inject` instead
+(see [Faking the services you call](/guides/fakes)).
 
 ## A service host
 
@@ -61,10 +61,11 @@ In the test, `h.Service` gives the index a host:
 
 <<< @/../examples/tutorial/ch5/kv_test.go#service
 
-The host is the network endpoint that calls named `index.*` cross. Its
-own process does nothing but stay up, and `service.outage` powers it
-off. Every call to `index.*` now crosses the simulated network. A cut link holds the request or the
-reply, and an index whose host is down or out of service refuses calls.
+The host is the network endpoint for calls named `index.*`. Its own
+process does nothing but stay up, and `service.outage` powers it off.
+Every call to `index.*` now crosses the simulated network. A cut link
+holds the request or the reply, and an index whose host is down or out
+of service refuses calls.
 The test enables `service.outage` and `fault.Points` (the faults at
 every fault point):
 
@@ -127,5 +128,5 @@ write can be mirrored more than once.
 ## What's missing
 
 Here, the code already logged what mattered. Usually you don't know in
-advance what to log. [Chapter 6](/tutorial/6-a-failing-seed) works a failing seed
-with the bundle, `dst explain`, and a debugger.
+advance what to log. [Chapter 6](/tutorial/6-a-failing-seed) works a
+failing seed with the bundle, `dst explain`, and a debugger.

@@ -2,8 +2,8 @@
 
 The test is finished. This chapter decides how it runs in your CI: a
 small number of seeds on every push, many more on a longer run, and
-guided exploration, which belongs in your testing from the start. The code is in
-[`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
+guided exploration, which belongs in your testing from the start. The
+code is in [`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
 
 ## Every push
 
@@ -20,7 +20,8 @@ $ go test -short -run TestStore -v
 --- PASS: TestStore (0.88s)
 ```
 
-Every push runs the same seeds, 1 to 100. A failure therefore means the
+Every push runs the same seeds (1 to 100, or 1 to 10 with `-short`). A
+failure therefore means the
 change broke something, and its replay line reproduces it on any
 machine.
 
@@ -59,8 +60,8 @@ It works without any help from you: the runner marks each injected
 fault and what each crash lost, and forks from those. It steers better
 with your own features: mark rare situations with `h.Mark`, give a
 hash of the risky situations that hold at once with `h.State`, and
-report progress quantities, where a new high means closer to a bug. Here, the number of writes
-waiting on the index climbs while the index is down, and the store
+report progress quantities with `h.Progress`, where a new high means
+closer to a bug. Here, the number of writes waiting on the index climbs while the index is down, and the store
 already exports that number as a gauge:
 
 <<< @/../examples/tutorial/ch7/kv.go#gauge

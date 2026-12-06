@@ -103,8 +103,8 @@ every event, or stop a debugger at any step:
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst debug /var/folders/…/TestPlanted/6 -at 21909
-dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=21909
+$ dst debug /var/folders/…/TestPlanted/6 -at 21503
+dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=21503
 ```
 
 `-dst.breakat=N` stops at the start of step N, with a
