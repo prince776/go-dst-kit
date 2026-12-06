@@ -47,7 +47,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
-| `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, n)`, `dst.FreeSpace(w.FS(), dir)`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
+| `syscall.Fdatasync`, `Fallocate`, `Statfs`, `Mmap` | `dst.Fdatasync(f)`, `dst.Preallocate(f, off, n)`, `dst.FreeSpace(w.FS())`, `dst.MmapRead(f)` | the syscall in the real World; simulated on the World's disk |
 | `net.Listen`, `net.Dial`, `DialContext`, `DialTimeout` | `w.Net().Listen`, `w.Net().Dial`, `w.Net().DialContext`, `dst.DialTimeout(w, ...)` | returns ordinary `net.Listener` and `net.Conn` |
 | `c.(*net.TCPConn).SetNoDelay`, `SetKeepAlive`..., `SetLinger`, `SetReadBuffer`...; `(*net.UDPConn).ReadFromUDP`, `WriteToUDP` and the `AddrPort` forms; `(*net.TCPListener).SetDeadline` | `dst.SetNoDelay(c, on)`, ..., `dst.ReadFromUDP(pc, b)`, ..., `dst.SetAcceptDeadline(ln, t)` | the socket's own method in production; `errors.ErrUnsupported` from a socket without it; the typed UDP forms need a host named by an IP (`dst.ErrHostNotIP`) |
 | `c.(*net.TCPConn).CloseWrite()`, `CloseRead()` | `dst.CloseWrite(c)`, `dst.CloseRead(c)` | the connection's own method in production; a simulated connection is no `*net.TCPConn`, so the type assertion fails there |
@@ -67,8 +67,7 @@ What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
 switches goroutines between its operations, so dstlint reports it
 (`[atomic]`) and dstmigrate rewrites what it can to dst's typed
-atomics. The table is generated from the one dstlint and dstmigrate
-both read (`dstlint/internal/subst`).
+atomics.
 
 ## What still escapes
 
