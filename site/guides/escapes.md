@@ -158,10 +158,10 @@ reports:
 Two rules target the escapes on this page:
 
 - A `go` statement whose function captures a context or a Done channel,
-  or is passed a context. The fix is `dst.AfterDone`, and `//dst:ok`
+  or is passed a context (rule `context-watcher`). The fix is `dst.AfterDone`, and `//dst:ok`
   can't excuse it.
 - `x/time/rate`'s methods that read the real clock (`Wait`, `WaitN`,
-  `Allow`, `Reserve`, `Reservation.Delay`). The fix is
+  `Allow`, `Reserve`, `Reservation.Delay`; rule `real-clock`). The fix is
   `integration/x/rate`, or the forms that take `w.Now()`.
 
 On `examples/mistakes/escapes`, dstlint reports all three escapes.

@@ -20,7 +20,7 @@
 // Each report names its rule, in brackets at the end of the message:
 //
 //   - escape: a construct or library entry point that escapes the World
-//   - current: a use of dst.Current
+//   - dst-current: a use of dst.Current
 //   - context-watcher: a goroutine started outside the World that waits on a context
 //   - real-clock: a library method that reads the real clock
 //   - global-primitive: a package-level waiting primitive
