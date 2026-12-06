@@ -11,8 +11,11 @@ jobs:
     timeout-minutes: 180   # eight configurations, four workloads, each replayed point by point
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
       - run: sudo apt-get install -y -q btrfs-progs xfsprogs >/dev/null
-      - run: sudo tools/oracle/crash/run.sh "$RUNNER_TEMP/oracle"
+      - run: sudo env "PATH=$PATH" tools/oracle/crash/run.sh "$RUNNER_TEMP/oracle"
       - run: cat "$RUNNER_TEMP/oracle/result.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
