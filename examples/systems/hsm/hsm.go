@@ -2,7 +2,7 @@
 // with every kind of component a test may add: on host db1, a process db
 // signs requests with a hardware security module (a named device, hsm-a)
 // and records each in a write-ahead log on a disk of its own (wal) and in
-// Azure Table (a service, reached by dst.Call); a second process, a
+// Azure Table (a service, passed in as a client); a second process, a
 // sidecar, checks the module's health in a session of its own. In a test
 // the module, its fault and the table are fakes of the test's own
 // (fake_test.go, fault_test.go, table_test.go); in production the real
@@ -52,8 +52,11 @@ var (
 	ErrBusy       = errors.New("hsm: busy")
 )
 
-// Store is where signed records go (Azure Table, in production).
-type Store interface{ Put(key, val string) }
+// Store is where signed records go: the client of Azure Table in
+// production, the test's fake in a test.
+type Store interface {
+	Put(ctx context.Context, key, val string) error
+}
 
 // Bugs are planted mistakes.
 type Bugs struct {
@@ -141,10 +144,7 @@ func (s *Service) handle(msg string) error {
 	}
 	for {
 		ctx, cancel := dst.WithTimeout(s.w, context.Background(), 200*time.Millisecond)
-		_, err := dst.Call(s.w, ctx, "azuretable.put", dst.Errors{}, func() (struct{}, error) {
-			s.store.Put(msg, sig)
-			return struct{}{}, nil
-		})
+		err := s.store.Put(ctx, msg, sig)
 		cancel()
 		if err == nil {
 			return nil

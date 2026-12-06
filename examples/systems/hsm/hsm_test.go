@@ -37,10 +37,11 @@ func harness(bugs hsm.Bugs) func(h *dsttest.Harness) { return harnessSaw(bugs, f
 // wal disk's stalled periods ("wal stalls").
 func harnessSaw(bugs hsm.Bugs, stalls bool) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
-		table := NewTable()
-		h.Service("azuretable", func(w *dst.World) {})
+		table := NewTable() // outside every host: its rows outlive an outage
+		// The endpoint azuretable.* calls cross; its process only stays up.
+		h.Service("azuretable", func(w *dst.World) { w.Sleep(time.Hour) })
 		db1 := h.Host("db1", func(w *dst.World) {
-			s, err := hsm.NewService(w, dst.Device[hsm.Module](w, "hsm-a"), table, bugs)
+			s, err := hsm.NewService(w, dst.Device[hsm.Module](w, "hsm-a"), faultyTable{table}, bugs)
 			if err != nil {
 				return // the process restarts with its host, or not at all
 			}
