@@ -483,36 +483,52 @@ You can also [write your own disks and networks](guides/custom-devices.md).
 
 A **service** is something your program calls but you don't run, such
 as a bank's API. In production, your program calls it with the real
-client. In a test, the program is given a fake instead: an ordinary Go
-type that you write and that keeps its state in memory.
-
-The program wraps each call in `dst.Call`. This is production code:
+client, which `main` passes in. In a test, the program is given a fake
+instead: an ordinary Go type that you write and that keeps its state in
+memory. The program's code does not change:
 
 ```go
-	_, err := dst.Call(w, ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
-		dst.Errors{Before: func() error { return ErrUnavailable }},           // the error a refused call returns
-		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) }) // the call itself
+	return bank.Transfer(ctx, order)
 ```
-With the real World, `dst.Call` just runs the function. In a simulation,
-the call is a fault point: the test can make it fail before the
-function runs (the caller gets the `Before` error) or lose the reply
-after it ran.
-
-In the test, you create the fake, pass it to the program, and give the
-service a **service host**:
+The faults live in the test. A small wrapper has the client's interface,
+and each of its methods is one `dst.Call` around the plain fake's
+method. In a simulation, the call is a fault point: the test can make
+it fail before the function runs (the caller gets the `Before` error) or
+lose the reply after it ran.
 
 ```go
-		bank := &FakeBank{}                                          // the fake, created outside any host so its ledger outlives an outage
+// faultyBank adds the faults to the fake: each method is one dst.Call
+// around the plain fake's method. It is test code; the program never
+// sees it.
+type faultyBank struct{ inner *FakeBank }
+
+func (f faultyBank) Transfer(ctx context.Context, order string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
+		dst.Errors{Before: func() error { return ErrUnavailable }}, // the error a refused call returns
+		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+	return err
+}
+```
+(A program could also wrap its client in `dst.Call` itself, to name
+fault points in production, but that isn't needed and isn't the
+recommended pattern.)
+
+The test creates the fake, passes the wrapped fake to the program, and
+gives the service a **service host**:
+
+```go
+		bank := &FakeBank{}                                          // the plain fake, created outside any host so its ledger outlives an outage
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) }) // the service host for "bank.*" calls; its process only stays up
 		h.Host("shop", func(w *dst.World) {
-			pay(context.Background(), w, bank, "order-1") // the program under test, given the fake
+			pay(dst.WithWorld(context.Background(), w), faultyBank{bank}, "order-1") // the program under test, given the fake with its faults
 		})
 ```
-Every call named `bank.*` now crosses the simulated network to the
-service host. A cut link can hold the request, or hold the reply to an
-operation that already happened. A `service.outage` refuses calls. See
-[Services you don't run](guides/services.md) and [Faking the services you
-call](guides/fakes.md).
+The service host is the network endpoint that `bank.*` calls cross. Its
+process does nothing but stay up. Every call named `bank.*` now crosses
+the simulated network to it. A cut link can hold the request, or hold
+the reply to an operation that already happened. A `service.outage`
+powers the host off, so calls are refused. See [Services you don't
+run](guides/services.md) and [Faking the services you call](guides/fakes.md).
 
 ## Faults
 
@@ -558,8 +574,11 @@ a file and so on). It then picks, from the seed, which goroutine runs
 next. Run reports count steps.
 
 A **sweep** runs many seeds. It samples histories, so a pass covers only
-the histories it ran. Run long sweeps nightly. [Limits](limits.md) says
-what is never explored.
+the histories it ran. **Guided exploration** continues runs from rare
+states, to reach bugs that fresh seeds almost never do; use it next to
+your sweeps from the start ([Finding rare
+bugs](guides/guided-exploration.md)). [Limits](limits.md) says what is never
+explored.
 
 Any code change, including a fix, gives a seed a different history. To
 keep a bug fixed, also write an ordinary test of its scenario.
@@ -1465,15 +1484,15 @@ search index, and the test fakes the index. The code is in
 
 ## The call
 
-The store holds an index client, which is an interface. In production
-it is the real client, and in the test it is a fake. The store calls it
-through `dst.Call`:
+The store holds an index client, which is an interface. In
+production it is the real client, and in the test it is a fake. The
+store calls it as plain Go, with no fault code:
 
 ```go
 // Index is the search index's client: Add indexes val under key, once per
 // document key (an idempotency key).
 type Index interface {
-	Add(docKey, key, val string) error
+	Add(ctx context.Context, docKey, key, val string) error
 }
 
 // ErrRefused is what the index's client returns when the index refused a
@@ -1486,8 +1505,7 @@ func (s *Store) mirror(id, key, val string) {
 	docKey := id
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := dst.WithTimeout(s.w, context.Background(), 100*time.Millisecond)
-		_, err := dst.Call(s.w, ctx, "index.add", dst.Errors{Before: func() error { return ErrRefused }},
-			func() (struct{}, error) { return struct{}{}, s.index.Add(docKey, key, val) })
+		err := s.index.Add(ctx, docKey, key, val)
 		cancel()
 		dst.Logf(s.w, "mirror %s: attempt %d as %s: %v", id, attempt, docKey, err) // in the replay's log
 		if err == nil {
@@ -1500,9 +1518,23 @@ func (s *Store) mirror(id, key, val string) {
 	}
 }
 ```
-`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In
-production it just runs `op`. In a simulation, the seed picks one of
-these outcomes for each call:
+The faults come from a wrapper in the test, which has the client's
+interface. Its method is one `dst.Call` around the fake's method:
+
+```go
+// faultyIndex adds the faults: each method is one dst.Call around the
+// fake's method. The store never sees it; the test passes it as the
+// index client.
+type faultyIndex struct{ inner fakeIndex }
+
+func (f faultyIndex) Add(ctx context.Context, docKey, key, val string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "index.add", dst.Errors{Before: func() error { return kv.ErrRefused }},
+		func() (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
+	return err
+}
+```
+`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In a
+simulation, the seed picks one of these outcomes for each call:
 
 - The call is refused before the index acts. `op` doesn't run, and the
   caller gets `errs.Before()`, which is `ErrRefused` here.
@@ -1522,7 +1554,8 @@ index ignores, so each write is indexed once.
 
 The fake is ordinary Go code in the test file. It stores a document
 unless it already knows the key, and replies. Its state, `Docs`, lives
-outside every host, so it survives outages:
+outside every host, so it survives outages. The fake models the index's
+own progress, so the steps go here, and not in the store or the wrapper:
 
 ```go
 // Docs is the fake index's state: documents by document key.
@@ -1546,13 +1579,11 @@ func (d *Docs) count(val string) int {
 // fakeIndex is the index's side of a request, as kv.Index: it takes the
 // request, stores the document unless its key is known, and replies. The
 // Steps mark where the index can stop partway.
-type fakeIndex struct {
-	w    *dst.World
-	docs *Docs
-}
+type fakeIndex struct{ docs *Docs }
 
-func (f fakeIndex) Add(docKey, key, val string) error {
-	if err := dst.Step(f.w, "received"); err != nil {
+func (f fakeIndex) Add(ctx context.Context, docKey, key, val string) error {
+	w := dst.FromContext(ctx)
+	if err := dst.Step(w, "received"); err != nil {
 		return err // stopped before storing
 	}
 	f.docs.mu.Lock()
@@ -1560,7 +1591,7 @@ func (f fakeIndex) Add(docKey, key, val string) error {
 		f.docs.byKey[docKey] = val
 	}
 	f.docs.mu.Unlock()
-	if err := dst.Step(f.w, "stored"); err != nil {
+	if err := dst.Step(w, "stored"); err != nil {
 		return err // stopped after storing, before replying
 	}
 	return nil
@@ -1571,8 +1602,8 @@ nothing has been stored yet. At `stored`, the document is stored but no
 reply is sent. Either way, the caller sees `errs.Before()`, a refusal. A
 stop can also crash the index's host.
 
-`dst.Call` supplies the faults, so the fake doesn't need any code for
-them. A fake that decides its own faults uses `dst.Inject` instead (see
+The wrapper's `dst.Call` supplies the faults, so the fake doesn't need
+any code for them. A fake that decides its own faults uses `dst.Inject` instead (see
 [Faking the services you call](guides/fakes.md)).
 
 ## A service host
@@ -1581,10 +1612,12 @@ In the test, `h.Service` gives the index a host:
 
 ```go
 		docs := &Docs{byKey: map[string]string{}} // the index's state outlives its outages
+		// The endpoint index.* calls cross; its process only stays up.
 		h.Service("index", func(w *dst.World) { w.Sleep(time.Hour) })
 ```
-The host's own process does nothing, but every call to `index.*` now
-crosses the simulated network. A cut link holds the request or the
+The host is the network endpoint that calls named `index.*` cross. Its
+own process does nothing but stay up, and `service.outage` powers it
+off. Every call to `index.*` now crosses the simulated network. A cut link holds the request or the
 reply, and an index whose host is down or out of service refuses calls.
 The test enables `service.outage` and `fault.Points` (the faults at
 every fault point):
@@ -1795,8 +1828,8 @@ every change, and reaches bugs that a few hundred seeds never do.
 # 7. CI and guided exploration
 
 The test is finished. This chapter decides how it runs in your CI: a
-small number of seeds on every push, many more every night, and guided
-exploration once the nightly sweeps stop finding bugs. The code is in
+small number of seeds on every push, many more on a longer run, and
+guided exploration, which belongs in your testing from the start. The code is in
 [`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
 
 ## Every push
@@ -1849,12 +1882,13 @@ CI](guides/ci.md)).
 A sweep finds common bugs fast, but it rarely reaches a state that needs
 several unlikely things to happen in a row. Guided exploration notices
 when a run reaches something rare, and continues from that point many
-times.
+times. You can use it from day one, next to your sweeps.
 
-It steers by markers: the runner's own fault markers, and the ones you
-add. You can mark rare situations with `h.Mark`, give a coarse hash
-of the state with `h.State`, and report progress quantities, whose
-highest value shows how deep a run got. Here, the number of writes
+It works without any help from you: the runner marks each injected
+fault and what each crash lost, and forks from those. It steers better
+with your own features: mark rare situations with `h.Mark`, give a
+hash of the risky situations that hold at once with `h.State`, and
+report progress quantities, where a new high means closer to a bug. Here, the number of writes
 waiting on the index climbs while the index is down, and the store
 already exports that number as a gauge:
 
@@ -1883,12 +1917,12 @@ $ go test -run TestStore -v -dst.explore=300
 --- PASS: TestStore (13.74s)
 ```
 
-A fork that **struck** injected a fault right after forking. Even so, a
-plain 300-seed sweep reached the same 249, in fewer steps. The bugs in
-this test show up within a few seeds, and sweeps find bugs like that
+A fork that **struck** injected a fault right after forking. On this
+test, a plain 300-seed sweep reached the same 249, in fewer steps. The
+bugs here show up within a few seeds, and sweeps find bugs like that
 faster. Guided exploration pays off on bugs rarer than about one in
 1,000 seeds ([when it pays](guides/guided-exploration.md#when-it-pays)).
-Sweep first, and explore once the sweeps stop finding bugs. See [Finding rare
+That is why you run both. See [Finding rare
 bugs](guides/guided-exploration.md).
 
 ## Where next
@@ -1968,7 +2002,7 @@ rate in others, so a sweep covers both quiet runs and stormy ones
 |---|---|---|
 | `clock.step`, `clock.boot-step` | a host's wall clock jumps (an NTP step), running or at boot | expiry computed from the wall clock, not a monotonic one |
 | `service.outage` | every call to a service fails | callers without retries; retries that aren't idempotent |
-| `points` (fault points) | calls through `dst.Call` and `dst.Inject` fail before or after acting, slow down, or stop partway at a `dst.Step` | the "did it happen?" ambiguity of every remote call |
+| `points` (fault points) | calls through a test's `dst.Call` wrappers and `dst.Inject` fail before or after acting, slow down, or stop partway at a `dst.Step` | the "did it happen?" ambiguity of every remote call |
 | `points.latency` | fault points only slow down | crashes landing between a request's steps |
 
 [The fault model](reference/fault-model.md) gives every fault's parameters
@@ -2011,7 +2045,7 @@ checks still catch their bugs.
 | Bundles and `dst explain` | a failing seed's events, stacks and timeline in one directory; `dst explain` says what failed and where to look first; `dst trace`, `dst diff` and `dst replay` read it too |
 | `-dst.breakat` | stops a replay at step N under a debugger |
 | Planted bugs | `dsttest.Plants` proves each check fails when its bug is in |
-| Guided exploration | `Explore` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for |
+| Guided exploration | `-dst.explore=N` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for; used from day one, with no setup, and better with your own markers, states and progress quantities |
 | `Host.Goroutines` | a host's live goroutines, to check that `Close` stopped what it started |
 | Worker processes | seeds run in recycled worker processes; `h.Note` brings back what a run observed |
 | Shrinking (experimental) | cuts a failing path down to the faults it needs |
@@ -2053,6 +2087,7 @@ code block in a skill compiles.
 | `write-sim-test` | a test: hosts, a workload like real clients, checks that state guarantees, faults a family at a time, seed counts |
 | `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of a built-in one: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
 | `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`, service hosts) |
+| `explore-rare-bugs` | guided exploration beside the sweeps: markers, states and progress quantities worth steering by, measured first; compared with a plain sweep; triaging a find |
 | `write-plant` | a planted bug that proves a check catches it, and only it; a candidate fix; validating a fix wide |
 | `review-sim-test` | whether a green sweep means anything: coverage, plants, vacuous passes, worker-process traps, budgets |
 | `debug-failure` | from a failing seed to its first wrong event: the records, `dst explain`, `dst trace`, the replay, stuck runs, nondeterminism |
@@ -2294,8 +2329,8 @@ with its own threads, clock and disk, so the seed can't control it. You
 have three options:
 
 1. **Fake the database at your code's boundary.** Put your data access
-   behind an interface, call it through `dst.Call`, and give the fake a
-   service host. This is the cheapest option and fully deterministic.
+   behind an interface, pass the client in, and in the test hand over a
+   fake wrapped in `dst.Call` with a service host. This is the cheapest option and fully deterministic.
    Calls can fail, time out, or lose their replies, and cut links hold
    them. See [Services you don't run](guides/services.md).
 2. **Run a server that speaks the database's wire protocol on a
@@ -2402,7 +2437,7 @@ There are four levels, depending on the shape of the code:
 |---|---|---|
 | **L1** | One self-contained package: own goroutines, files, timers; no network, few dependencies | A test harness: one host, a workload |
 | **L2** | A library with I/O behind its own interfaces (transport, log store) or in its own files | Fakes or World-backed implementations of those interfaces, several hosts, checks for the protocol's guarantees |
-| **L3** | A service calling services you don't run, or host hardware | Fakes behind `dst.Call`, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
+| **L3** | A service calling services you don't run, or host hardware | Fakes wrapped in `dst.Call` in the test, service hosts, named devices; a model of how each external call fails (`examples/systems/payments`, `examples/systems/hsm`) |
 | **L4** | Its own I/O layer, transport or runtime tricks: a VFS, UDP gossip, atomics on hot paths | I/O-layer adapters, escape and determinism work, many checks and planted bugs |
 
 The hardest dependency sets the level. For example, a small service
@@ -2910,62 +2945,88 @@ On `examples/mistakes/escapes`, dstlint reports all three escapes.
 
 A service you don't run, such as a bank's API, a cloud table or a
 managed queue, becomes a [fake](guides/fakes.md) in a test: an ordinary Go
-type with the real client's interface. Your program calls it through
-`dst.Call`. If you also give the fake a **service host**, each call
-crosses the simulated network, so cuts, slow links and outages reach it
-as they would reach the real service. Two examples in the repository
-use this:
+type with the real client's interface. Your program doesn't change for
+it. `main` passes the real client, and the test passes the fake, wrapped
+so that its calls fail. If you also give the fake a **service host**,
+each call crosses the simulated network, so cuts, slow links and
+outages reach it as they would reach the real service. Two examples in
+the repository use this:
 
 - `examples/systems/payments`: a payer and a bank.
 - `examples/systems/hsm`: a signer that stores to Azure Table.
 
-## The call
+Things on your own host, such as a disk, the network or a hardware
+security module, are different: the program gets them from the World
+(`w.FS()`, `w.Net()`, `dst.Device[T](w, name)`). Things on another
+machine are passed in.
 
-This is the payer's production code. It calls the bank's `transfer`
-operation through `dst.Call`, with a 100ms timeout:
+A program could instead wrap its client in `dst.Call` itself, to name
+fault points in production, but that isn't needed and isn't the
+recommended pattern.
+
+## The program
+
+The payer's production code calls the bank through the client it was
+given, with a 100ms timeout. It has no fault code:
 
 ```go
 		ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
-		_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
-			func() (struct{}, error) { // the bank's side of a transfer
-				if err := dst.Step(p.w, "received"); err != nil {
-					return struct{}{}, err // stopped before paying
-				}
-				p.bank.transfer(order, key)
-				if err := dst.Step(p.w, "paid"); err != nil {
-					return struct{}{}, err // stopped after paying, before replying
-				}
-				return struct{}{}, nil
-			})
+		err := p.bank.Transfer(ctx, order, key)
 		cancel()
 ```
-The name is `service.operation`. `op`, the function passed last, calls
-the fake's method in a test and the real client's in production.
-`dst.Errors` gives the error the caller sees when a call fails before
-the operation (`Before`) or after it (`After`). A real client usually
-can't tell these two apart.
+The retry logic around this call is the program's own, and it is where
+the bugs live.
+
+## The fault wrapper
+
+In the test, a wrapper has the client's interface. Each method is one
+`dst.Call` around the plain fake's method:
+
+```go
+// faultyBank adds the faults: each method is one dst.Call around the
+// plain fake's method. The program never sees it; the test hands it to
+// the payer in place of the real client.
+type faultyBank struct{ inner *Bank }
+
+var transferErrs = dst.Errors{Before: func() error { return payments.ErrUnavailable }}
+
+func (f faultyBank) Transfer(ctx context.Context, order, key string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", transferErrs, func() (struct{}, error) {
+		return struct{}{}, f.inner.Transfer(ctx, order, key)
+	})
+	return err
+}
+```
+The name is `service.operation`. The function passed last calls the
+fake. `dst.Errors` gives the error the caller sees when a call fails
+before the operation (`Before`) or after it (`After`). A real client
+usually can't tell these two apart. The wrapper takes its World from the
+context, which the payer made with `dst.WithTimeout`.
 
 ## The service host
 
-In the test, the setup function creates the fake bank and gives it a
-service host:
+The test creates the fake and gives it a service host:
 
 ```go
-		bank := payments.NewBank() // outside the host's start: its ledger outlives an outage
+		bank := NewBank() // outside the host's start: its ledger outlives an outage
+		// The endpoint bank.* calls cross; its process only stays up.
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })
 ```
-Calls named `bank.*` now reach the host that `h.Service("bank", start)`
-made. The host's own process does nothing but stay up. Each call then
-goes through four stages:
+The service host is the network endpoint that calls named `bank.*`
+cross. Its process does nothing but stay up (`w.Sleep(time.Hour)`);
+`service.outage` powers the host off, and calls are then refused. The
+fake's state is created outside any host, so it outlives an outage. Each
+call then goes through four stages:
 
 1. It crosses the network. A cut holds it until the link heals or the
    caller's context ends.
 2. It is refused if the service is off (`service.outage`) or its process
-   is dead. `op` doesn't run, and the caller gets `Errors.Before`.
+   is dead. The operation doesn't run, and the caller gets
+   `Errors.Before`.
 3. It meets its own fault point, which can add latency or errors.
-4. `op` runs, and the reply is sent. A cut now holds the reply. The
-   operation **happened**, but the caller's context may end before the
-   reply arrives.
+4. The operation runs, and the reply is sent. A cut now holds the reply.
+   The operation **happened**, but the caller's context may end before
+   the reply arrives.
 
 Stage 4 breaks a retry that has no idempotency key, as in the payments
 example's planted bug for timed-out transfers. `link.cut-one-way` and
@@ -2975,11 +3036,43 @@ because an outage refuses calls before anything happens.
 ## Half-done operations: `dst.Step`
 
 A real service can fail partway through a request. It may have written
-to one table and not the other, or paid but not replied. Mark those
-points inside the operation with `dst.Step`, and return as soon as a
-step returns an error. The bank's side of the transfer in [the
-call](#the-call) does this after "received" and after "paid".
+to one table and not the other, or paid but not replied. That progress
+belongs to the remote service, so mark those points inside the fake's
+method with `dst.Step`, and return as soon as a step returns an error.
+Never put a step in the program or in the wrapper. The fake bank does
+this after "received" and after "paid":
 
+```go
+// Bank is the fake: balances moved by transfers, deduplicated by key. It
+// is plain, correct Go with the real client's interface, except for the
+// Steps that mark where the bank can stop partway through a transfer.
+type Bank struct {
+	paid map[string]int  // order -> times paid
+	done map[string]bool // keys seen
+}
+
+// NewBank returns a bank with nothing paid. It lives outside the service
+// host's start, as a real bank's ledger outlives an outage.
+func NewBank() *Bank { return &Bank{paid: map[string]int{}, done: map[string]bool{}} }
+
+// Paid is how many times order was paid.
+func (b *Bank) Paid(order string) int { return b.paid[order] }
+
+// Transfer pays order, once per key ("" never deduplicates).
+func (b *Bank) Transfer(ctx context.Context, order, key string) error {
+	w := dst.FromContext(ctx)
+	if err := dst.Step(w, "received"); err != nil {
+		return err // stopped before paying
+	}
+	if key == "" || !b.done[key] {
+		if key != "" {
+			b.done[key] = true
+		}
+		b.paid[order]++
+	}
+	return dst.Step(w, "paid") // stopped after paying, before replying
+}
+```
 A **step** here is a place where the operation may stop:
 
 - In the fault phase, some calls are chosen to stop. The chance comes
@@ -4037,7 +4130,7 @@ Most faults need nothing from you beyond enabling them:
 | Your disk fills, or its calls fail | `disk.full`, `disk.errors` (every `disk.errors.*`) | nothing: handle the errors |
 | The network between your hosts | `link.cut`, `link.cut-one-way`, `faults.Network()` | nothing |
 | Your process or host stalls (GC, VM freeze) | `process.pause`, `host.pause` | nothing |
-| A service you call fails, times out, is slow | `points`: its fake's fault points | one `dst.Call` per method |
+| A service you call fails, times out, is slow | `points`: its fake's fault points | a test-side wrapper: one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
 | Your own code should take a rare legal path | `dst.Buggify` ([Buggify](guides/buggify.md)) | the other path |
@@ -4047,20 +4140,23 @@ model](reference/fault-model.md) has the full list.
 
 ## Designing a fake with faults
 
-Build it in two layers:
+Your program doesn't change for a fake. It takes the service's client
+through its constructor, and `main` passes the real one. Build the test
+side in two layers:
 
 1. **A plain fake:** a correct in-memory client with the real one's
    interface, usable in any test.
 2. **A wrapper that adds faults,** with the same interface. Each of its
    methods is one `dst.Call` around the fake's method, named
-   `service.operation`.
+   `service.operation`. The test passes the wrapper to the program.
 
-Here is such a wrapper for an object store. It is production code: your
-program uses it around whichever client it is given.
+Here is such a wrapper for an object store. It lives in the test code:
+the program never sees it.
 
 ```go
-// Faulty wraps any Store with fault points.
-func Faulty(w *dst.World, s Store) Store { return faulty{w, s} }
+// faulty wraps any Store with fault points. It is test code: the program
+// is given a Store and never sees it.
+type faulty struct{ s Store }
 
 var (
 	readErrs  = dst.Errors{Before: unavailable, After: unavailable} // a lost read reply changes nothing
@@ -4068,18 +4164,18 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(f.w, ctx, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func() (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }
 ```
 The fake stays simple and correct, and every failure comes from the
-wrapper, at times the seed chooses. In production, the same wrapper
-holds the real client. With the real World, `dst.Call` just runs the
-operation.
+wrapper, at times the seed chooses. The wrapper takes its World from the
+context the program derived from its own World.
 
 If an operation has effects in several steps, such as a debit and then
-a credit, mark each place where it could stop with `dst.Step` ([half-done
+a credit, mark each place where it could stop with `dst.Step`, inside the fake's
+method ([half-done
 operations](guides/services.md#half-done-operations-dst-step)).
 
 ## What a call can do
@@ -4628,6 +4724,12 @@ go test -run TestCluster -dst.explore=2000
 or from code, with `dsttest.Explore(t, opts, setup)` ([how it
 works](internals/explorer.md)).
 
+Exploration is a core part of testing a system, and you can use it from
+day one, next to your sweeps. It needs nothing from you to start: the
+runner marks each injected fault and what each crash lost, and forks
+from those. It gets better with your own markers, states and progress
+quantities, described below.
+
 ## When it pays
 
 | A bug a plain sweep finds... | Guided exploration |
@@ -4636,9 +4738,9 @@ works](internals/explorer.md)).
 | once in 1,000 seeds or less | **wins**, often several times faster. |
 | never, in the sweeps you can afford | **sometimes finds it**, by forking again from a rare state a fork reached. |
 
-Run sweeps first. Once they stop finding bugs, explore with the same
-setup. The measurements behind this table are in the [case
-studies](case-studies/index.md#measurements).
+That is why you run both: sweeps for the common bugs, exploration for
+the rare ones, with the same setup. The measurements behind this table
+are in the [case studies](case-studies/index.md#measurements).
 
 ## What it steers by
 
@@ -4650,29 +4752,45 @@ best features come from you.
 truncate"). Add a marker for each rare, tricky situation in your
 system, such as a merge that finished but was not installed, or a
 membership change in flight. Aim for markers that fire in a few percent
-of runs. A marker that fires in every run steers nothing.
+of runs. A marker that fires in every run, such as "a write was
+acknowledged", steers nothing. If one does, narrow it to the rare case.
 
 **Your system's log messages, as markers.** Wrap the logger so that each
 message template at Info level and above becomes a marker, with numbers
 and names made generic. An error path such as "failed to restore
 snapshot" is a good place to fork from.
 
-**Abstract states** (`h.State(func() uint64)`). This is a hash of a
-coarse view of the system, such as the roles, the configuration and a
-few counts capped at small values. Aim for a few hundred distinct
-states. If every run reaches every state, none of them is rare, and the
-states steer nothing.
+**Abstract states** (`h.State(func() uint64)`). This is a hash of the
+risky situations that hold at once, such as "a snapshot is in flight,
+a membership change is in flight and a node is recovering". Build it
+from **concurrent risky situations**, not from capped totals, such as
+the roles and a count capped at 3: every run walks through all of
+those, so none of their states is rare. Aim for a long tail of a few
+hundred distinct states, most of them reached by few runs.
 
 **Progress quantities** (`h.Progress(name, func() int64)`). This is the
-highest value reached of something dangerous, such as the largest
-commit lag, or the number of segments written since the last merge. A
-fork starts at each new high, so a chain of forks can keep climbing.
+highest value reached of something where a new high means **closer to a
+bug**, such as the largest commit lag, or the number of segments
+written since the last merge. A fork starts at each new high, so a
+chain of forks can keep climbing. Throughput, such as "items
+committed", also climbs, but a high value means a healthy run, so
+forks from it go nowhere.
 
 ::: tip A quantity has to be able to climb
 A quantity with a cap that every run reaches, such as "concurrent
 handlers" capped at 128, behaves like a marker that always fires. Pick
 one with no ceiling in practice, such as "most refusals at one node".
 :::
+
+**Measure before you run long.** Run a plain sweep of a few hundred
+seeds and read its report. The coverage table shows the share of seeds
+that reached each marker: raise or narrow any marker that is far from a
+few percent. The report also gives the number of distinct states and the
+highest value of each progress quantity. If the states number a handful,
+or nearly as many as the runs, change the state. If a quantity's high
+is the same in every run, or it only measures throughput, pick another.
+To see how often each state or value occurs, count them in a map in a
+short test and print it at the end.
 
 ## Strikes: a fault right after the fork
 
@@ -4750,35 +4868,47 @@ Next: [Running in CI](guides/ci.md).
 # Running in CI
 
 A simulation test is an ordinary Go test, so it runs in your CI like any
-other. The questions are how many seeds to run on each push, how many
-to run at night, and what to keep when a seed fails. [Chapter
-7](tutorial/7-ci-and-guided-exploration.md) of the tutorial sets up both
-budgets.
+other. The questions are how many seeds to run on each push, what longer
+runs to add, how to use guided exploration, and what to keep when a seed
+fails. [Chapter 7](tutorial/7-ci-and-guided-exploration.md) of the
+tutorial sets up the sweep budgets and exploration.
 
-## Two budgets: every push, and every night
+## Where sweeps and exploration fit
 
-These two commands are the whole setup. The first runs on every push,
-and the second runs nightly:
+Sweeps and [guided exploration](guides/guided-exploration.md) find
+different bugs, so a system's CI uses both. Each has a place on its
+merits:
 
 ```sh
-go test ./...                                        # every push: the fixed seeds 1 to 100
+go test ./...                                        # push gate: the fixed seeds 1 to 100
 go test ./store -run '^TestStore$' -dst.seeds=5000 \
-    -dst.first=random -dst.keepgoing                 # nightly: one line per sweep test
+    -dst.first=random -dst.keepgoing                 # a longer sweep, from a fresh first seed
+go test ./store -run '^TestStore$' -dst.explore=2000 \
+    -dst.first=random -dst.keepgoing                 # an exploration run
 ```
 
-**On every push**, the tests run a fixed range of seeds. That is
-`Options.Seeds`, or when it is unset, 100 seeds (10 with `-short`). The
-fixed range makes it a regression gate: a failure means the code
-changed.
+**The push gate** runs a fixed range of seeds. That is `Options.Seeds`,
+or when it is unset, 100 seeds (10 with `-short`). The fixed range makes
+it a regression gate: a failure means the code changed.
 
-**Every night**, a long sweep from a random first seed explores new
-histories. This is where most bugs are found. `-dst.first=random`
-prints the range it chose, and each failure prints its replay command.
+**A longer sweep** from a random first seed explores new histories, and
+finds the common bugs fast. `-dst.first=random` prints the range it
+chose, and each failure prints its replay command. Run it as often as
+you have time for, on a schedule or on demand.
 
-The `-dst.*` flags change only sweeps started by `dsttest.Run`. So
+**An exploration run** continues from rare states, and finds the bugs a
+sweep reaches too rarely. `-dst.explore=N` makes N guided runs in place
+of the sweep, and it combines with `-dst.keepgoing`, to list every
+failure, and with `-dst.first=random`, which starts it from a fresh
+base seed (printed). It ignores `-dst.seeds`: N sets the count. It can
+also run on the push gate with a small N, on its own schedule, or by
+hand when you add a marker.
+
+The `-dst.seeds`, `-dst.first` and `-dst.keepgoing` flags change only
+sweeps started by `dsttest.Run`. So
 `go test ./... -dst.seeds=N` stretches every correctness sweep, and
 leaves planted-bug tests and measurements as they are written. Even so,
-give each nightly test its own seed count, as in the command above. A
+give each long-running test its own seed count, as in the command above. A
 seed can cost anything from milliseconds to seconds, so a single N runs
 a cheap test too briefly and an expensive one far past its budget. Size
 each count to a few minutes.
