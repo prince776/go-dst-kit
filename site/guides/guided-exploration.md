@@ -40,8 +40,8 @@ are in the [case studies](/case-studies/#measurements).
 A fork starts from a **feature**, something that few runs reached. The
 best features come from you.
 
-**Markers** (`h.Mark`, and `h.Sometimes`'s markers). The runner marks each injected fault
-("fault: host.lose") and what each crash lost ("a crash lost an unsynced
+**Markers** (`h.Mark`, and `h.Sometimes`'s markers). The runner marks
+each injected fault ("fault: host.lose") and what each crash lost ("a crash lost an unsynced
 truncate"). Add a marker for each rare, tricky situation in your
 system, such as a merge that finished but was not installed, or a
 membership change in flight. Aim for markers that fire in a few percent
@@ -119,7 +119,8 @@ Guided exploration makes rare states common, but not rare *steps*:
 
 - **Count runs to the first find, not failures.** Run plain and guided
   from several `FirstSeed`s with `KeepGoing` off. Exploration stops
-  forking from a root once it fails, so it re-finds less than a sweep.
+  forking from a root once it fails the way an earlier run did, so it
+  re-finds less than a sweep.
 - **Replay every find without its bug.** It must pass with the planted
   bug off. Otherwise it is a different failure.
 - **Run a guided control** (every bug fixed or off) after any harness

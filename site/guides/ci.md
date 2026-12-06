@@ -9,8 +9,7 @@ tutorial sets up the sweep budgets and exploration.
 ## Where sweeps and exploration fit
 
 Sweeps and [guided exploration](/guides/guided-exploration) find
-different bugs, so a system's CI uses both. Each has a place on its
-merits:
+different bugs, so a system's CI uses both:
 
 ```sh
 go test ./...                                        # push gate: the fixed seeds 1 to 100
@@ -38,13 +37,13 @@ also run on the push gate with a small N, on its own schedule, or by
 hand when you add a marker.
 
 The `-dst.seeds`, `-dst.first` and `-dst.keepgoing` flags change only
-sweeps started by `dsttest.Run`. So
-`go test ./... -dst.seeds=N` stretches every correctness sweep, and
-leaves planted-bug tests and measurements as they are written. Even so,
-give each long-running test its own seed count, as in the command above. A
-seed can cost anything from milliseconds to seconds, so a single N runs
-a cheap test too briefly and an expensive one far past its budget. Size
-each count to a few minutes.
+sweeps started by `dsttest.Run`. So `go test ./... -dst.seeds=N`
+stretches every correctness sweep, and leaves planted-bug tests and
+measurements as they are written. Even so, give each long-running test
+its own seed count, as in the commands above. A seed can cost anything
+from milliseconds to seconds, so a single N runs a cheap test too
+briefly and an expensive one far past its budget. Size each count to a
+few minutes.
 
 ## Keeping what failed: the corpus
 
