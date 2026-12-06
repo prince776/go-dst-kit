@@ -131,7 +131,8 @@ type aWorkload struct {
 
 var workloads = map[string]aWorkload{
 	"pages": {pagesPrep, pagesRun, pagesCheck},
-	// torn, dirs and nest join as they are ported.
+	"torn":  {tornPrep, tornRun, tornCheck},
+	// dirs and nest join as they are ported.
 }
 
 func fill(b byte, pages int) []byte { return bytes.Repeat([]byte{b}, pages*page) }
