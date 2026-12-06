@@ -1,9 +1,9 @@
 # Flags and options
 
 A test that calls `dsttest.Run` takes `-dst` flags after the package
-(`go test ./store -run TestStore -dst.seed=7 -dst.v`). Most of them override an `Options` field for one invocation, and the rest
-are for debugging.
-`go test -args -help` lists them, and a test fails if this page and the
+(`go test ./store -run TestStore -dst.seed=7 -dst.v`). Most of them
+override an `Options` field for one invocation, and the rest are for
+debugging. `go test -args -help` lists them, and a test fails if this page and the
 registered flags disagree.
 
 ## Which seeds
@@ -75,10 +75,9 @@ it doesn't know. With `-`, pick out the lines that start with
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
 outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
-declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go types are
-[`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
+declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go
+types are [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
 and `dsttest.SummaryRecord`.
-
 
 ## Options
 
