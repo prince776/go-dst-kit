@@ -96,6 +96,6 @@ studies](/case-studies/), seeds 1-20 one at a time (`-dst.seeds=20
 | hashicorp/memberlist `TestDSTSmoke` (`-tags dstbugs`) | 9,643,599 | 23m20s | 49.1s | 197,000 |
 
 A step is one scheduling decision, and its cost is the code that runs
-between two decisions. Pebble does more per step (compactions, block encoding) and
-takes fewer. Seeds run in parallel by default (`-dst.parallel`,
+between two decisions. Pebble does more per step (compactions, block
+encoding), so it runs fewer steps per second. Seeds run in parallel by default (`-dst.parallel`,
 GOMAXPROCS), so a sweep's wall time is about CPU time over cores.

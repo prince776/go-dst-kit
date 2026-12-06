@@ -40,7 +40,7 @@ From v1.0.0, each package promises this:
 | `dst/dstbugs` | stable | no breaking change before v2 |
 | `dsttest/check` | stable | no breaking change before v2 |
 | `integration/dstgrpc` (module `.../integration/dstgrpc`) | stable from its v1.0.0 | no breaking change before its v2 |
-| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`, `real-world`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
+| `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`, `real-world`, `root-context`, `from-context`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest/shrink` | experimental | may change or go away in any release |
@@ -77,7 +77,8 @@ and the CHANGELOG lists each change.
 
 The package docs list each package's laws: the `Verified:` statements,
 each with a test that fails if it stops holding. They are the behavioural
-contract. From v1, a release can add laws. It doesn't retire or weaken one, except
+contract. From v1, a release can add laws. It doesn't retire or weaken
+one, except
 to fix a bug in the law itself, and the release notes say so when it
 does.
 
@@ -100,8 +101,8 @@ result — when everything below is the same:
   on linux/amd64 and darwin/arm64 (the determinism golden). But on arm64
   the compiler may fuse your code's `x*y + z` into one rounding where
   amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
-  kit's draws use) can differ in their last bit. A seed that meets such a difference plays differently on a Mac and on a
-  Linux machine
+  kit's draws use) can differ in their last bit. A seed that meets such a
+  difference plays differently on a Mac and on a Linux machine
   ([details](/internals/determinism#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
@@ -183,8 +184,8 @@ Windows is vetted (`GOOS=windows go vet`), not tested.
 
 The kit supports the current and the previous stable Go release, with Go
 1.25 as the floor. It is tested on 1.25.x and on the latest stable
-release. When a Go release ends a
-version's support, the next minor release of the kit may raise the floor.
+release. When a Go release ends a version's support, the next minor
+release of the kit may raise the floor.
 
 `dstlint` and `dstmigrate` (module `.../dstlint`) need Go 1.26 or later.
 They read the go command's export data through x/tools, and the x/tools
@@ -193,7 +194,8 @@ tested on 1.26.x and on the latest stable release, and they lint and
 migrate code whose go.mod says 1.25.
 
 The kit reads goroutine identity from the runtime's internals (the g
-pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both paths are tested: the arm64 assembly on macOS on the latest release,
+pointer by assembly on amd64 and arm64, `runtime.Stack` elsewhere). Both
+paths are tested: the arm64 assembly on macOS on the latest release,
 and amd64 and the portable path on every supported release. A Go
 release that breaks either is therefore known before the kit claims
 support for it.
