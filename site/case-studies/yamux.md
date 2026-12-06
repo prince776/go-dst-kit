@@ -27,8 +27,8 @@ Across 7 files, the tool made these changes:
 
 - Every `go` statement, channel, `select`, timer, `sync` primitive and
   clock read moved to the World's replacement.
-- `newSession` starts with `w := config.World` (the real World when nil)
-  and sets `world: w`.
+- `newSession` starts with `w := dst.Or(config.World)` (the World the
+  code runs on when nil) and sets `world: w`.
 - `newStream` takes `session.world`.
 - The notify helpers' one-case `select` with a `default` became
   `ch.TrySend(v)`, which needs no World.
@@ -105,11 +105,11 @@ workaround.
 - The library pattern: a World field in the options a library already
   takes, where nil means the World the code runs on (`dst.Or`), written
   by `-world-field` ([Migrating](/guides/migrating#if-you-re-a-library)).
-- dstmigrate's flags: `-tests`, `-test-world`, `-real-fs`, `-gosched`,
-  `-world-param` and `-world-field`
-  ([Tools](/reference/tools#dstmigrate)).
+- dstmigrate's flags: `-tests`, `-test-world`, `-world` and
+  `-world-field` ([Tools](/reference/tools#dstmigrate)).
 - A function without a receiver that is given a value of a `-world`
-  type takes its World from that value. A one-case `select` with a `default` needs no World.
+  type takes its World from that value. A one-case `select` with a
+  `default` needs no World.
 - `dst.Pool` for pooled values tied to a World, and `Chan.Raw` for an
   exported channel
   ([Migrating](/guides/migrating#step-3-find-and-fix-what-escaped)).
