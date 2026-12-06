@@ -23,7 +23,10 @@ that uses a UDP library with its own goroutines is L4 for that part.
 ## Step 1: give the code a World
 
 Pass the World around like a logger: into constructors, and keep it in
-a field. Here is a server in your production code:
+a field. The World is the only change to production code, apart from
+the deliberate, opt-in exceptions of `dst.Buggify` and `dstbugs`'
+planted-bug switches (a no-op in production). Here is a server in your
+production code:
 
 <<< @/snippets/migrating/server.go#server
 

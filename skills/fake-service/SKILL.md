@@ -73,8 +73,11 @@ h.Host("shop", func(w *dst.World) { run(w, Faulty{bank}) })
 **Production code stays unchanged.** The program takes the client
 through its constructor and `main` passes the real one. Put no
 `dst.Call` or `dst.Step` in it: the only DST change in production code
-is World indirection. (Things on the host, such as a disk or an HSM,
-come from the World: `w.FS()`, `dst.Device[T](w, name)`.)
+is World indirection, plus the deliberate, opt-in exceptions of
+`dst.Buggify` and `dstbugs`' planted-bug switches (each a no-op in
+production, compiled out without the `dstbugs` build tag). (Things on
+the host, such as a disk or an HSM, come from the World: `w.FS()`,
+`dst.Device[T](w, name)`.)
 
 1. **Keep the fake plain and correct.** An in-memory version of the
    client interface, usable in any test. Faults go in a test-side wrapper

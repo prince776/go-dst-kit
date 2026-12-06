@@ -71,6 +71,12 @@ is the simulation, so `w.Sleep` advances virtual time. `dstmigrate` makes
 most of these substitutions for you. Map iteration order stays Go's own,
 and the determinism check reports a run whose result depends on it.
 
+The World is the only change to production code, with two deliberate,
+opt-in exceptions: `dst.Buggify` and `dstbugs`' planted-bug switches —
+each a named point that is a no-op in production (constant `false`, or
+compiled out without the `dstbugs` build tag) and a branch the test can
+turn on.
+
 ## What you get
 
 - **Bugs you would never reach otherwise,** such as a crash during a

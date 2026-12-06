@@ -85,6 +85,12 @@ is the simulation, so `w.Sleep` advances virtual time. `dstmigrate` makes
 most of these substitutions for you. Map iteration order stays Go's own,
 and the determinism check reports a run whose result depends on it.
 
+The World is the only change to production code, with two deliberate,
+opt-in exceptions: `dst.Buggify` and `dstbugs`' planted-bug switches —
+each a named point that is a no-op in production (constant `false`, or
+compiled out without the `dstbugs` build tag) and a branch the test can
+turn on.
+
 ## What you get
 
 - **Bugs you would never reach otherwise,** such as a crash during a
@@ -2446,7 +2452,10 @@ that uses a UDP library with its own goroutines is L4 for that part.
 ## Step 1: give the code a World
 
 Pass the World around like a logger: into constructors, and keep it in
-a field. Here is a server in your production code:
+a field. The World is the only change to production code, apart from
+the deliberate, opt-in exceptions of `dst.Buggify` and `dstbugs`'
+planted-bug switches (a no-op in production). Here is a server in your
+production code:
 
 ```go
 type Server struct {
@@ -7196,11 +7205,14 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 ## Adapters
 
 - `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`):
-  `Serve`, `ListenAndServe`, `Client`, `DefaultClient`, `Transport`:
-  `net/http` over the World's network.
+  `Serve`, `ServeTLS`, `ListenAndServe`, `ListenAndServeTLS`, `Shutdown`,
+  `Close`, `Client`, `DefaultClient`, `Transport`: `net/http` over the
+  World's network, taking the program's own `*http.Server`,
+  `*http.Client` and `*http.Transport` (the net/http calls in the real
+  World).
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
-  `NewServer` and `NewClient`, `NewServerExact` and `NewClientExact`
-  (taking grpc's own options), and interceptor options.
+  `NewServer` and `NewClient` (taking grpc's own options: grpc's own
+  calls in the real World), and interceptor options.
 
 ---
 

@@ -179,19 +179,61 @@ func ExampleWorld_Net() {
 
 var errUnavailable = errors.New("bank: unavailable")
 
-// Call wraps a call to a service the simulation doesn't run, as a fault
-// point: here the test makes every call to it fail before acting, and the
-// caller sees Errors.Before.
+// The pattern for a service the simulation doesn't run, as
+// examples/systems/payments shows it: the fake (Bank) is plain Go with
+// dst.Step in its methods, marking where the service can stop partway;
+// a test-side wrapper (faultyBank) puts one dst.Call around each
+// method; and the production code is handed the wrapper in place of
+// the real client, calling it through a context that carries the World.
+
+// Banker is the real client's interface: what production code calls.
+type Banker interface {
+	Transfer(ctx context.Context, order string) error
+}
+
+// Bank is the fake: it pays each order once, and its Steps mark where a
+// transfer can stop partway.
+type Bank struct{ paid map[string]bool }
+
+func (b *Bank) Transfer(ctx context.Context, order string) error {
+	w := dst.FromContext(ctx)
+	if err := dst.Step(w, "received"); err != nil {
+		return err // stopped before paying
+	}
+	b.paid[order] = true
+	return dst.Step(w, "paid") // stopped after paying, before replying
+}
+
+// faultyBank adds the faults: one dst.Call around each of the fake's
+// methods. The test hands it to the production code, which never sees
+// the difference.
+type faultyBank struct{ inner *Bank }
+
+func (f faultyBank) Transfer(ctx context.Context, order string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer",
+		dst.Errors{Before: func() error { return errUnavailable }},
+		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+	return err
+}
+
+// pay is the production code: it takes the client and a context that
+// carries the World.
+func pay(ctx context.Context, bank Banker, order string) error {
+	return bank.Transfer(ctx, order)
+}
+
+// Call wraps a call to the service as a fault point: here the test
+// makes every call fail before acting, and the caller sees
+// Errors.Before (the fake's paid map stays empty).
 func ExampleCall() {
 	opts := dsttest.Options{
 		Faults: fault.Enable(fault.Points),
 		Points: map[string]dsttest.Point{"bank.": {Fail: 1}},
 	}
 	simulate(opts, func(w *dst.World) {
-		paid := false
-		_, err := dst.Call(w, context.Background(), "bank.transfer", dst.Errors{Before: func() error { return errUnavailable }},
-			func() (string, error) { paid = true; return "receipt", nil })
-		fmt.Println(err, "paid:", paid)
+		bank := &Bank{paid: map[string]bool{}}
+		err := pay(dst.WithWorld(context.Background(), w), faultyBank{bank}, "order-1")
+		fmt.Println(err, "paid:", bank.paid["order-1"])
 	})
 	// Output:
 	// bank: unavailable paid: false
@@ -224,30 +266,21 @@ func ExampleInject() {
 	// timeout stored: v
 }
 
-// Step marks where a call's operation can stop partway. A call the seed
-// stops returns Errors.Before, though the steps before took effect: here,
-// sooner or later, a transfer debited and never credited.
+// Step marks where a call's operation can stop partway: a call the seed
+// stops at the "paid" Step returns Errors.Before, though the fake paid
+// (its paid map says so). The caller is told the call failed while the
+// order went through — the half-done work a check must catch.
 func ExampleStep() {
 	opts := dsttest.Options{
 		Faults: fault.Enable(fault.Points),
 		Points: map[string]dsttest.Point{"bank.transfer": {Stop: 1}},
 	}
 	simulate(opts, func(w *dst.World) {
-		for range 100 {
-			debited, credited := false, false
-			_, err := dst.Call(w, context.Background(), "bank.transfer", dst.Errors{Before: func() error { return errUnavailable }},
-				func() (struct{}, error) {
-					if err := dst.Step(w, "received"); err != nil {
-						return struct{}{}, err // stopped: nothing happened
-					}
-					debited = true
-					if err := dst.Step(w, "debited"); err != nil {
-						return struct{}{}, err // stopped: debited, not credited
-					}
-					credited = true
-					return struct{}{}, nil
-				})
-			if debited && !credited {
+		for i := range 100 {
+			bank := &Bank{paid: map[string]bool{}}
+			order := fmt.Sprint("order-", i)
+			err := pay(dst.WithWorld(context.Background(), w), faultyBank{bank}, order)
+			if err != nil && bank.paid[order] {
 				fmt.Println("half a transfer, and the caller was told:", err)
 				return
 			}

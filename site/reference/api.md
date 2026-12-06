@@ -208,8 +208,11 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 ## Adapters
 
 - `dsthttp` (`github.com/prince776/go-dst-kit/integration/dsthttp`):
-  `Serve`, `ListenAndServe`, `Client`, `DefaultClient`, `Transport`:
-  `net/http` over the World's network.
+  `Serve`, `ServeTLS`, `ListenAndServe`, `ListenAndServeTLS`, `Shutdown`,
+  `Close`, `Client`, `DefaultClient`, `Transport`: `net/http` over the
+  World's network, taking the program's own `*http.Server`,
+  `*http.Client` and `*http.Transport` (the net/http calls in the real
+  World).
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
-  `NewServer` and `NewClient`, `NewServerExact` and `NewClientExact`
-  (taking grpc's own options), and interceptor options.
+  `NewServer` and `NewClient` (taking grpc's own options: grpc's own
+  calls in the real World), and interceptor options.
