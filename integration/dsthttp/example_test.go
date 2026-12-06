@@ -18,11 +18,11 @@ func ExampleServe() {
 		h.Host("web", func(w *dst.World) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/hello", func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, "hello, world") })
-			dsthttp.ListenAndServe(w, "web:80", mux)
+			dsthttp.ListenAndServe(w, &http.Server{Addr: "web:80", Handler: mux})
 		})
 		h.Go(func(w *dst.World) {
 			w.Sleep(10 * time.Millisecond) // let the server start listening
-			resp, err := dsthttp.Client(w).Get("http://web:80/hello")
+			resp, err := dsthttp.Client(w, nil).Get("http://web:80/hello")
 			if err != nil {
 				fmt.Println(err)
 				return

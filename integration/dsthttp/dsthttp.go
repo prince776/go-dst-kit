@@ -1,42 +1,76 @@
-// Package dsthttp runs net/http code in a World: your http.Handlers and
-// http.Client calls stay unchanged; only how the server is started and
-// which transport the client uses come from here.
+// Package dsthttp runs net/http code in a World: your http.Handlers,
+// http.Server settings and http.Client calls stay unchanged; only how
+// the server is started and which transport the client uses come from
+// here.
 //
-//	w.Go(func() { dsthttp.Serve(w, ln, mux) })              // instead of go http.Serve(ln, mux)
-//	client := &http.Client{Transport: dsthttp.Transport(w)} // instead of http.DefaultClient
+//	srv := &http.Server{Handler: mux, ReadTimeout: time.Second}
+//	w.Go(func() { dsthttp.Serve(w, srv, ln) })                // instead of go srv.Serve(ln)
+//	client := dsthttp.Client(w, &http.Client{Timeout: d})     // instead of the client as it is
 //
-// In the real World these are http.Serve and http.DefaultTransport (with
-// a network of the program's own, realworld.Options.Net, the transport is
-// http.DefaultTransport's settings dialing through it). In a simulated
-// World, the server is a small loop that parses requests with
-// http.ReadRequest and calls the handler (buffering the response until
-// the handler returns or flushes), and the transport dials through the
-// World's network, one connection per request.
+// In the real World each call is the net/http call with the settings
+// given: Serve is srv.Serve(ln), Client is the client itself,
+// Transport the transport itself, untouched. (With a network of the
+// program's own, realworld.Options.Net, a server listens on it and a
+// transport dials through it.) In a simulated World, the server is a
+// small loop that parses requests with http.ReadRequest and calls the
+// handler (buffering the response until the handler returns or
+// flushes), and the transport dials through the World's network, one
+// connection per request.
 //
-// In simulated code, bound requests with a context (dst.WithTimeout), not
-// http.Client.Timeout, which uses real timers.
+// A simulated server models, on the World's clock: the Handler (nil is
+// http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
+// MaxHeaderBytes, and Shutdown (which drains the calls being served)
+// and Close (which cuts them), as net/http does. A simulated client
+// keeps its CheckRedirect and Jar, and its Timeout bounds the whole
+// request on the World's clock.
+//
+// What the simulation doesn't model (a production setting of any of
+// these is kept: the real World uses it, the simulated one ignores it):
+// TLS (ServeTLS and Serve simulate plaintext, so TLSConfig does
+// nothing; no https URLs), keep-alive reuse (one connection per
+// request), HTTP/2, CONNECT, protocol upgrades and websockets, the
+// server's IdleTimeout, ConnContext, ConnState, BaseContext, ErrorLog
+// and the rest of http.Server, and everything on http.Transport but
+// the dial.
 //
 // Verified:
-//   - [handlers-run-unchanged] The same handlers and client calls work in
-//     both Worlds (status, headers, bodies, keep-alive, methods).
-//   - [client-honours-context] A request ends with the context's error when
-//     the context ends. That holds even if the server never answers.
-//   - [default-client-is-std] DefaultClient is http.DefaultClient in the
-//     real World and one client per simulated World; ListenAndServe serves
-//     on the World's network (http.ListenAndServe in the real World).
-//     With a network of the program's own (realworld.Options.Net),
-//     Transport, Client, DefaultClient (one per World) and ListenAndServe
-//     dial and listen through it only, never the operating system's.
-//   - [handler-panic-fails-run] A panic in a handler fails the simulated
-//     run (unlike net/http, which logs it), except http.ErrAbortHandler.
-//   - [handler-ctx-ends-with-client] In both Worlds a handler's request
-//     context ends when the client goes away (its connection closes,
-//     once the handler has read the request body, or for a request with
-//     none), not only when the handler returns.
-//   - [flush-streams] In both Worlds a handler's Flush sends what it has
-//     written so far: the status and headers at once (a chunked body
-//     unless the handler set Content-Length), so a client reads a stream
-//     (server-sent events, a watch) while the handler is still running.
+//   - [handlers-run-unchanged] The same handlers and client calls work
+//     in both Worlds (status, headers, bodies, methods).
+//   - [client-honours-context] A request ends with the context's error
+//     when the context ends. That holds even if the server never
+//     answers.
+//   - [no-unpassable-option] Every call takes the library's own
+//     objects, and in the real World is the library call with them,
+//     untouched: Serve is srv.Serve(ln), Shutdown srv.Shutdown(ctx),
+//     Transport the transport given (nil: http.DefaultTransport),
+//     Client the client given (nil: http.DefaultClient), DefaultClient
+//     http.DefaultClient itself. No production option is dropped or
+//     excused to run in simulation: the simulated World models what it
+//     cheaply can (above) and ignores the rest.
+//   - [server-options-modelled] In both Worlds a handler that takes
+//     too long reads or writes against the server's clock: a
+//     ReadHeaderTimeout or ReadTimeout ends a slow request (the client
+//     gets no response), a WriteTimeout ends a slow response, a header
+//     block beyond MaxHeaderBytes is refused with 431, a nil Handler
+//     is http.DefaultServeMux, Shutdown lets a call in flight finish
+//     while Close cuts it, and a client's Timeout ends a request that
+//     outlives it.
+//   - [handler-panic-fails-run] A panic in a handler fails the
+//     simulated run (unlike net/http, which logs it), except
+//     http.ErrAbortHandler.
+//   - [handler-ctx-ends-with-client] In both Worlds a handler's
+//     request context ends when the client goes away (its connection
+//     closes, once the handler has read the request body, or for a
+//     request with none), not only when the handler returns.
+//   - [flush-streams] In both Worlds a handler's Flush sends what it
+//     has written so far: the status and headers at once (a chunked
+//     body unless the handler set Content-Length), so a client reads a
+//     stream (server-sent events, a watch) while the handler is still
+//     running.
+//   - [own-net-through-it] With a network of the program's own
+//     (realworld.Options.Net), Transport, Client, DefaultClient (one
+//     per World) and the listeners dial and listen through it only,
+//     never the operating system's.
 //
 // Depends on: dst
 package dsthttp
@@ -52,6 +86,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -61,28 +96,271 @@ import (
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
 
-// Serve accepts connections on ln and serves each with h, until ln fails.
-// It blocks: start it with w.Go, not a go statement, so the simulation
-// runs it.
-func Serve(w *dst.World, ln net.Listener, h http.Handler) error {
+// Serve is srv.Serve(ln) for w. In the real World it is exactly
+// srv.Serve(ln). In a simulated World it accepts connections on ln and
+// serves each with srv's handler, modelling the package's list (above)
+// of srv's settings, until ln fails or the server is shut down: after
+// Shutdown it returns http.ErrServerClosed, as srv.Serve does.
+//
+// Serve blocks: start it with w.Go, not a go statement, so the
+// simulation runs it.
+func Serve(w *dst.World, srv *http.Server, ln net.Listener) error {
 	if !dst.Simulated(w) {
-		return http.Serve(ln, h)
+		return srv.Serve(ln)
+	}
+	s := simServer(w, srv)
+	if !s.track(ln) {
+		return http.ErrServerClosed
 	}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
+			if s.down() {
+				for s.conns() > 0 {
+					w.Sleep(time.Millisecond) // drain, as Shutdown does
+				}
+				return http.ErrServerClosed
+			}
 			return err
 		}
-		w.GoNamed("http "+c.RemoteAddr().String(), func() { serveConn(w, c, h) })
+		s.add(1)
+		w.GoNamed("http "+c.RemoteAddr().String(), func() {
+			defer s.add(-1)
+			serveConn(w, &countingConn{Conn: c}, s)
+		})
 	}
 }
 
-func serveConn(w *dst.World, c net.Conn, h http.Handler) {
+// ServeTLS is srv.ServeTLS(ln, certFile, keyFile) for w. In the real
+// World it is exactly that. A simulated World has no TLS: it serves
+// plaintext, as Serve does.
+func ServeTLS(w *dst.World, srv *http.Server, ln net.Listener, certFile, keyFile string) error {
+	if !dst.Simulated(w) {
+		return srv.ServeTLS(ln, certFile, keyFile)
+	}
+	return Serve(w, srv, ln)
+}
+
+// ListenAndServe is srv.ListenAndServe() for w: it listens on srv.Addr
+// ("tcp"; empty: ":http") on the World's network and serves there. In
+// the real World with the operating system's network it is exactly
+// srv.ListenAndServe().
+func ListenAndServe(w *dst.World, srv *http.Server) error {
+	if worldhook.OSNet(w) {
+		return srv.ListenAndServe()
+	}
+	addr := srv.Addr
+	if addr == "" {
+		addr = ":http"
+	}
+	ln, err := w.Net().Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return Serve(w, srv, ln)
+}
+
+// ListenAndServeTLS is srv.ListenAndServeTLS(certFile, keyFile) for w.
+// In the real World with the operating system's network it is exactly
+// that. A simulated World has no TLS: it serves plaintext on srv.Addr,
+// as ListenAndServe does.
+func ListenAndServeTLS(w *dst.World, srv *http.Server, certFile, keyFile string) error {
+	if worldhook.OSNet(w) {
+		return srv.ListenAndServeTLS(certFile, keyFile)
+	}
+	addr := srv.Addr
+	if addr == "" {
+		addr = ":https"
+	}
+	ln, err := w.Net().Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return Serve(w, srv, ln)
+}
+
+// Shutdown is srv.Shutdown(ctx) for w: it stops the server accepting
+// new connections and waits for the calls being served to finish, or
+// for ctx to end. In the real World it is exactly srv.Shutdown(ctx).
+func Shutdown(w *dst.World, srv *http.Server, ctx context.Context) error {
+	if !dst.Simulated(w) {
+		return srv.Shutdown(ctx)
+	}
+	s := simServer(w, srv)
+	s.stopAccepting()
+	for s.conns() > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		w.Sleep(time.Millisecond) // poll, on the World's clock
+	}
+	return ctx.Err()
+}
+
+// Close is srv.Close() for w: it stops the server accepting and cuts
+// the calls being served, as srv.Close() does. In the real World it is
+// exactly srv.Close().
+func Close(w *dst.World, srv *http.Server) error {
+	if !dst.Simulated(w) {
+		return srv.Close()
+	}
+	s := simServer(w, srv)
+	s.stopAccepting()
+	for _, c := range s.active() {
+		c.SetDeadline(longAgo)
+	}
+	return nil
+}
+
+// server is a *http.Server's simulated state, made once per World by
+// simServer.
+type server struct {
+	w   *dst.World
+	srv *http.Server
+
+	mu   sync.Mutex
+	shut bool
+	lis  []net.Listener
+	n    int          // the connections being served (Shutdown drains them)
+	live map[net.Conn]bool
+}
+
+// stopAccepting closes the listeners, once.
+func (s *server) stopAccepting() {
+	s.mu.Lock()
+	if !s.shut {
+		s.shut = true
+		for _, ln := range s.lis {
+			ln.Close()
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) conns() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n
+}
+
+// simServers holds each *http.Server's simulated state, by World and
+// server (held weakly).
+var simServers sync.Map // map[serverKey]*server
+
+type serverKey struct {
+	w   weak.Pointer[dst.World]
+	srv *http.Server
+}
+
+// simServer returns srv's simulated state on w, making it on first
+// use.
+func simServer(w *dst.World, srv *http.Server) *server {
+	key := serverKey{weak.Make(w), srv}
+	if s, ok := simServers.Load(key); ok {
+		return s.(*server)
+	}
+	s := &server{w: w, srv: srv, live: map[net.Conn]bool{}}
+	got, loaded := simServers.LoadOrStore(key, s)
+	if !loaded {
+		runtime.AddCleanup(srv, func(k serverKey) { simServers.Delete(k) }, key)
+	}
+	return got.(*server)
+}
+
+// track starts serving ln, unless the server is already shut down.
+func (s *server) track(ln net.Listener) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shut {
+		ln.Close()
+		return false
+	}
+	s.lis = append(s.lis, ln)
+	return true
+}
+
+func (s *server) down() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shut
+}
+
+func (s *server) add(delta int) {
+	s.mu.Lock()
+	s.n += delta
+	s.mu.Unlock()
+}
+
+func (s *server) addConn(c net.Conn) {
+	s.mu.Lock()
+	s.live[c] = true
+	s.mu.Unlock()
+}
+
+func (s *server) dropConn(c net.Conn) {
+	s.mu.Lock()
+	delete(s.live, c)
+	s.mu.Unlock()
+}
+
+// active is the connections being served, in a deterministic order
+// for the simulation.
+func (s *server) active() []net.Conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs := make([]net.Conn, 0, len(s.live))
+	names := make([]string, 0, len(s.live))
+	byName := map[string]net.Conn{}
+	for c := range s.live {
+		n := c.LocalAddr().String() + "<-" + c.RemoteAddr().String()
+		names = append(names, n)
+		byName[n] = c
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		cs = append(cs, byName[n])
+	}
+	return cs
+}
+
+// countingConn counts what the server reads off a connection, for
+// MaxHeaderBytes.
+type countingConn struct {
+	net.Conn
+	read int
+}
+
+func (c *countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read += n
+	return n, err
+}
+
+func serveConn(w *dst.World, c *countingConn, s *server) {
 	defer c.Close()
+	s.addConn(c)
+	defer s.dropConn(c)
+	h := s.srv.Handler
+	if h == nil {
+		h = http.DefaultServeMux
+	}
 	br := bufio.NewReader(c)
 	for {
+		// ReadHeaderTimeout, else ReadTimeout, bounds reading the
+		// request; ReadTimeout runs on through the body.
+		readDeadline := setReadDeadline(w, c, firstTimeout(s.srv.ReadHeaderTimeout, s.srv.ReadTimeout))
+		before := c.read
 		req, err := http.ReadRequest(br)
+		clearReadDeadline(c)
 		if err != nil {
+			return
+		}
+		// MaxHeaderBytes: the head (what the read took off the
+		// connection, less the body's start left in the reader) over
+		// the limit is refused, as net/http does with 431.
+		head := c.read - before - br.Buffered()
+		if max := s.srv.MaxHeaderBytes; max > 0 && head > max {
+			io.WriteString(c, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n")
 			return
 		}
 		req.RemoteAddr = c.RemoteAddr().String()
@@ -91,19 +369,36 @@ func serveConn(w *dst.World, c net.Conn, h http.Handler) {
 		// there is none), a closed connection ends the context
 		// ([handler-ctx-ends-with-client]).
 		watch := &watcher{w: w, c: c, br: br, cancel: cancel}
+		var timedOut *bool
 		if req.Body == nil || req.Body == http.NoBody {
 			watch.start()
 		} else {
-			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start}
+			if s.srv.ReadTimeout > 0 {
+				timedOut = new(bool)
+				c.SetReadDeadline(readDeadline)
+			}
+			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, timedOut: timedOut}
 		}
 		req = req.WithContext(ctx)
 		rw := &responseWriter{header: http.Header{}, req: req, c: c}
+		if s.srv.WriteTimeout > 0 {
+			rw.writeDeadline = w.Now().Add(s.srv.WriteTimeout)
+		}
 		aborted := serveOne(h, rw, req)
 		watch.stop()
 		cancel()
+		if s.srv.ReadTimeout > 0 {
+			c.SetReadDeadline(readDeadline)
+		}
 		io.Copy(io.Discard, req.Body)
 		req.Body.Close()
+		clearReadDeadline(c)
 		if aborted {
+			return
+		}
+		// A read that hit ReadTimeout ends the request with no
+		// response, as net/http cuts it.
+		if timedOut != nil && *timedOut {
 			return
 		}
 		if rw.streaming {
@@ -123,6 +418,30 @@ func serveConn(w *dst.World, c net.Conn, h http.Handler) {
 	}
 }
 
+// firstTimeout is the first of the timeouts set (0: the other).
+func firstTimeout(ds ...time.Duration) time.Duration {
+	for _, d := range ds {
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// setReadDeadline puts w's read deadline d from now on c (never: none)
+// and returns it.
+func setReadDeadline(w *dst.World, c net.Conn, d time.Duration) time.Time {
+	if d <= 0 {
+		return time.Time{}
+	}
+	dl := w.Now().Add(d)
+	c.SetReadDeadline(dl)
+	return dl
+}
+
+// clearReadDeadline takes a deadline the model set off c.
+func clearReadDeadline(c net.Conn) { c.SetReadDeadline(time.Time{}) }
+
 // watcher ends a request's context when the client's connection closes
 // while the handler runs.
 type watcher struct {
@@ -135,8 +454,8 @@ type watcher struct {
 	done    dst.Chan[struct{}]
 }
 
-// start watches the connection: a peek waits for the next request's first
-// byte (left for the next ReadRequest) or the connection's end.
+// start watches the connection: a peek waits for the next request's
+// first byte (left for the next ReadRequest) or the connection's end.
 func (wt *watcher) start() {
 	if wt.started || wt.stopped {
 		return
@@ -153,8 +472,9 @@ func (wt *watcher) start() {
 	})
 }
 
-// stop ends the watch once the handler has returned: a read deadline in
-// the past wakes the peek, whose error the buffered reader then forgets.
+// stop ends the watch once the handler has returned: a read deadline
+// in the past wakes the peek, whose error the buffered reader then
+// forgets.
 func (wt *watcher) stop() {
 	wt.stopped = true
 	if !wt.started {
@@ -165,18 +485,35 @@ func (wt *watcher) stop() {
 	wt.c.SetReadDeadline(time.Time{})
 }
 
-// bodyEOF calls eof once the body has been read to its end.
+// bodyEOF calls eof once the body has been read to its end, and notes a
+// read that hit the server's ReadTimeout (a timeout, before the end).
 type bodyEOF struct {
 	io.ReadCloser
-	eof func()
+	eof      func()
+	done     func()
+	timedOut *bool
+	once     bool
 }
 
 func (b *bodyEOF) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err == io.EOF {
+	if err == io.EOF && !b.once {
+		b.once = true
+		if b.done != nil {
+			b.done()
+		}
 		b.eof()
 	}
+	if err != nil && err != io.EOF && b.timedOut != nil && isTimeout(err) {
+		*b.timedOut = true
+	}
 	return n, err
+}
+
+// isTimeout reports whether err is a network timeout (a deadline hit).
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // serveOne runs the handler, reporting whether it aborted with
@@ -202,9 +539,10 @@ type responseWriter struct {
 	status int
 	body   bytes.Buffer
 
-	streaming bool           // Flush sent the status and headers
-	cw        io.WriteCloser // the chunked body, when streaming without a Content-Length
-	err       error          // a write to the connection failed
+	writeDeadline time.Time
+	streaming     bool           // Flush sent the status and headers
+	cw            io.WriteCloser // the chunked body, when streaming without a Content-Length
+	err           error          // a write to the connection failed
 }
 
 func (r *responseWriter) Header() http.Header { return r.header }
@@ -223,13 +561,18 @@ func (r *responseWriter) Write(p []byte) (int, error) {
 	return r.body.Write(p)
 }
 
-// writeBody writes p to the client, streaming.
+// writeBody writes p to the client, streaming, under the server's
+// WriteTimeout.
 func (r *responseWriter) writeBody(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
 	}
 	if r.req.Method == http.MethodHead || !bodyAllowed(r.status) {
 		return len(p), nil
+	}
+	if !r.writeDeadline.IsZero() {
+		r.c.SetWriteDeadline(r.writeDeadline)
+		defer r.c.SetWriteDeadline(time.Time{})
 	}
 	var n int
 	if r.cw != nil {
@@ -305,47 +648,117 @@ func (r *responseWriter) response() *http.Response {
 	}
 }
 
-// Transport is the http.RoundTripper for w.
-func Transport(w *dst.World) http.RoundTripper {
+// Transport is w's http.RoundTripper for base. In the real World on
+// the operating system's network it is base itself, untouched (nil:
+// http.DefaultTransport); on a network of the program's own, base with
+// its dial through w.Net() (nil: http.DefaultTransport's settings,
+// dialing through it). In a simulated World it dials through the
+// World's network, one connection per request; the rest of base (TLS,
+// proxy, pooling) is the simulation's "doesn't model" list.
+func Transport(w *dst.World, base *http.Transport) http.RoundTripper {
 	if worldhook.OSNet(w) {
-		return http.DefaultTransport
+		if base == nil {
+			return http.DefaultTransport
+		}
+		return base
+	}
+	if base == nil {
+		base = http.DefaultTransport.(*http.Transport)
 	}
 	if !dst.Simulated(w) {
-		return ownNetTransport(w)
+		return ownNetTransport(w, base)
 	}
 	return transport{w}
 }
 
 // ownNetTransport is a real World's transport over its own network
-// (realworld.Options.Net): http.DefaultTransport's settings, dialing
-// through w.Net(), one per World so connections are pooled as
-// http.DefaultTransport pools them.
-func ownNetTransport(w *dst.World) http.RoundTripper {
-	key := weak.Make(w)
+// (realworld.Options.Net): base's settings, dialing through w.Net(),
+// one per (World, base) so connections are pooled as base pools them.
+func ownNetTransport(w *dst.World, base *http.Transport) http.RoundTripper {
+	key := transportKey{weak.Make(w), base}
 	if t, ok := ownNetTransports.Load(key); ok {
 		return t.(http.RoundTripper)
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	t := base.Clone()
 	t.DialContext = w.Net().DialContext
 	got, loaded := ownNetTransports.LoadOrStore(key, t)
 	if !loaded {
-		runtime.AddCleanup(w, func(k weak.Pointer[dst.World]) { ownNetTransports.Delete(k) }, key)
+		runtime.AddCleanup(w, func(k transportKey) { ownNetTransports.Delete(k) }, key)
 	}
 	return got.(http.RoundTripper)
 }
 
-// ownNetTransports holds ownNetTransport's transports, by World (held
-// weakly).
+// ownNetTransports holds ownNetTransport's transports, by World and
+// base (the World held weakly).
 var ownNetTransports sync.Map
 
-// Client returns a new http.Client using Transport(w).
-func Client(w *dst.World) *http.Client { return &http.Client{Transport: Transport(w)} }
+type transportKey struct {
+	w    weak.Pointer[dst.World]
+	base *http.Transport
+}
 
-// DefaultClient is http.DefaultClient for w: http.DefaultClient itself in
-// the real World (settings a program makes on it apply, as they would
-// there); in a simulated World, or a real one with its own network, one
-// client per World, so settings made on it last for that World, as on
-// http.DefaultClient.
+// Client is the http.Client c for w. In the real World it is c itself
+// (nil: http.DefaultClient). In a simulated World it is a copy of c
+// whose Transport is w's (Transport(w, nil)), keeping c's
+// CheckRedirect and Jar; c's Timeout bounds the whole request on the
+// World's clock.
+func Client(w *dst.World, c *http.Client) *http.Client {
+	if !dst.Simulated(w) {
+		if c == nil {
+			return http.DefaultClient
+		}
+		return c
+	}
+	if c == nil {
+		c = http.DefaultClient
+	}
+	out := *c
+	if out.Timeout > 0 {
+		// Bound each request on the World's clock: http.Client's own
+		// Timeout is a real timer a simulated World can't watch.
+		out.Transport = &timeoutTransport{d: out.Timeout, rt: Transport(w, nil)}
+		out.Timeout = 0
+	} else {
+		out.Transport = Transport(w, nil)
+	}
+	return &out
+}
+
+// timeoutTransport bounds the whole request (to the body's end) on the
+// World's clock, as http.Client.Timeout does.
+type timeoutTransport struct {
+	d  time.Duration
+	rt http.RoundTripper
+}
+
+func (t *timeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	w := t.rt.(transport).w
+	ctx, cancel := dst.WithTimeout(w, req.Context(), t.d)
+	resp, err := t.rt.RoundTrip(req.Clone(ctx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &timeoutBody{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type timeoutBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *timeoutBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+// DefaultClient is http.DefaultClient for w: http.DefaultClient itself
+// in the real World (settings a program makes on it apply, as they
+// would there); in a simulated World, or a real one with its own
+// network, one client per World, so settings made on it last for that
+// World, as on http.DefaultClient.
 func DefaultClient(w *dst.World) *http.Client {
 	if worldhook.OSNet(w) {
 		return http.DefaultClient
@@ -354,36 +767,17 @@ func DefaultClient(w *dst.World) *http.Client {
 	if c, ok := defaultClients.Load(key); ok {
 		return c.(*http.Client)
 	}
-	c, loaded := defaultClients.LoadOrStore(key, Client(w))
+	c, loaded := defaultClients.LoadOrStore(key, Client(w, nil))
 	if !loaded {
 		runtime.AddCleanup(w, func(k weak.Pointer[dst.World]) { defaultClients.Delete(k) }, key)
 	}
 	return c.(*http.Client)
 }
 
-// defaultClients holds DefaultClient's per-World clients, by World (held
-// weakly: a finished simulation's Worlds go, and their clients with them).
+// defaultClients holds DefaultClient's per-World clients, by World
+// (held weakly: a finished simulation's Worlds go, and their clients
+// with them).
 var defaultClients sync.Map
-
-// ListenAndServe is http.ListenAndServe for w: it listens on addr ("tcp")
-// on the World's network and serves h there (http.ListenAndServe itself
-// in the real World with the operating system's network).
-func ListenAndServe(w *dst.World, addr string, h http.Handler) error {
-	if worldhook.OSNet(w) {
-		return http.ListenAndServe(addr, h)
-	}
-	if h == nil {
-		h = http.DefaultServeMux
-	}
-	if addr == "" {
-		addr = ":http"
-	}
-	ln, err := w.Net().Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
-	return Serve(w, ln, h)
-}
 
 type transport struct{ w *dst.World }
 

@@ -401,15 +401,15 @@ func BenchmarkHTTPReal(b *testing.B) {
 	w := realworld.New(realworld.Options{})
 	ln, _ := w.Net().Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()
-	w.Go(func() { dsthttp.Serve(w, ln, okHandler) })
-	get(dsthttp.Client(w), "http://"+ln.Addr().String()+"/", b.N)
+	w.Go(func() { dsthttp.Serve(w, &http.Server{Handler: okHandler}, ln) })
+	get(dsthttp.Client(w, nil), "http://"+ln.Addr().String()+"/", b.N)
 }
 
 func BenchmarkHTTPSim(b *testing.B) {
 	inSim(b, func(w *dst.World) {
 		ln, _ := w.Net().Listen("tcp", "localhost:80")
-		w.Go(func() { dsthttp.Serve(w, ln, okHandler) })
-		get(dsthttp.Client(w), "http://localhost:80/", b.N)
+		w.Go(func() { dsthttp.Serve(w, &http.Server{Handler: okHandler}, ln) })
+		get(dsthttp.Client(w, nil), "http://localhost:80/", b.N)
 		ln.Close()
 	})
 }

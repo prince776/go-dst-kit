@@ -42,8 +42,8 @@ func exercise(srv, cli *dst.World) error {
 		return err
 	}
 	defer ln.Close()
-	srv.Go(func() { dsthttp.Serve(srv, ln, mux(srv)) })
-	c := dsthttp.Client(cli)
+	srv.Go(func() { dsthttp.Serve(srv, &http.Server{Handler: mux(srv)}, ln) })
+	c := dsthttp.Client(cli, nil)
 	base := "http://" + ln.Addr().String()
 	get := func(method, path, body string) (int, string, http.Header, error) {
 		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
@@ -126,11 +126,11 @@ func TestClientHonoursContext(t *testing.T) {
 		var took time.Duration
 		res := sim.Run(func(w *dst.World) {
 			ln, _ := srv.World.Net().Listen("tcp", "srv:80")
-			srv.World.Go(func() { dsthttp.Serve(srv.World, ln, mux(srv.World)) })
+			srv.World.Go(func() { dsthttp.Serve(srv.World, &http.Server{Handler: mux(srv.World)}, ln) })
 			start := w.Now()
 			req, _ := http.NewRequestWithContext(tc.ctx(w), "GET", "http://srv/slow", nil)
 			var resp *http.Response
-			resp, err = dsthttp.Client(w).Do(req)
+			resp, err = dsthttp.Client(w, nil).Do(req)
 			if err == nil {
 				io.ReadAll(resp.Body)
 				resp.Body.Close()
@@ -153,10 +153,10 @@ func TestHandlerPanicFailsRun(t *testing.T) {
 	srv := sim.Machine("srv")
 	res := sim.Run(func(w *dst.World) {
 		ln, _ := srv.World.Net().Listen("tcp", "srv:80")
-		srv.World.Go(func() { dsthttp.Serve(srv.World, ln, mux(srv.World)) })
+		srv.World.Go(func() { dsthttp.Serve(srv.World, &http.Server{Handler: mux(srv.World)}, ln) })
 		ctx, _ := dst.WithTimeout(w, context.Background(), time.Second)
 		req, _ := http.NewRequestWithContext(ctx, "GET", "http://srv/boom", nil)
-		dsthttp.Client(w).Do(req)
+		dsthttp.Client(w, nil).Do(req)
 		w.Sleep(time.Second)
 	})
 	if res.Err == nil || !strings.Contains(res.Err.Error(), "handler bug") {
@@ -164,7 +164,7 @@ func TestHandlerPanicFailsRun(t *testing.T) {
 	}
 }
 
-// Verifies: [default-client-is-std]
+// Verifies: [no-unpassable-option]
 // DefaultClient is http.DefaultClient itself in the real World, and in a
 // simulation one client per World (a setting made on it lasts, as on
 // http.DefaultClient); ListenAndServe serves on the World's network, and
@@ -181,7 +181,7 @@ func TestDefaultClientAndListenAndServe(t *testing.T) {
 	other := sim.Machine("other")
 	var body string
 	res := sim.Run(func(w *dst.World) {
-		srv.World.Go(func() { dsthttp.ListenAndServe(srv.World, ":80", mux(srv.World)) })
+		srv.World.Go(func() { dsthttp.ListenAndServe(srv.World, &http.Server{Addr: ":80", Handler: mux(srv.World)}) })
 		c := dsthttp.DefaultClient(w)
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		if dsthttp.DefaultClient(w) != c || dsthttp.DefaultClient(w).CheckRedirect == nil {
@@ -246,8 +246,8 @@ func serveAndCheck(srv, cli *dst.World) error {
 		}
 		rw.Write([]byte("ok"))
 	})
-	srv.Go(func() { dsthttp.Serve(srv, ln, m) })
-	c := dsthttp.Client(cli)
+	srv.Go(func() { dsthttp.Serve(srv, &http.Server{Handler: m}, ln) })
+	c := dsthttp.Client(cli, nil)
 	resp, err := c.Get("http://" + ln.Addr().String() + "/world")
 	if err != nil {
 		return err

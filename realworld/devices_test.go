@@ -61,7 +61,7 @@ func (n *recNet) ListenPacket(network, address string) (net.PacketConn, error) {
 	return nil, errRefused
 }
 
-// Verifies: [devices-plug-in]
+// Verifies: [devices-plug-in], [own-net-through-it]
 // Fails if: a World given Options.FS or Options.Net hands out anything
 // else from w.FS() or w.Net(), a call (directly or through dst's helpers)
 // doesn't reach the given one, or one reaches the os or net packages
@@ -141,10 +141,10 @@ func TestDevicesPlugIn(t *testing.T) {
 	if _, err := dst.DialTimeout(w, "tcp", addr, time.Second); !errors.Is(err, errRefused) {
 		t.Errorf("dst.DialTimeout: %v, want the given Net's refusal", err)
 	}
-	if _, err := dsthttp.Transport(w).RoundTrip(must(http.NewRequest("GET", "http://"+addr+"/", nil))); !errors.Is(err, errRefused) {
+	if _, err := dsthttp.Transport(w, nil).RoundTrip(must(http.NewRequest("GET", "http://"+addr+"/", nil))); !errors.Is(err, errRefused) {
 		t.Errorf("dsthttp.Transport: %v, want the given Net's refusal", err)
 	}
-	if _, err := dsthttp.Client(w).Get("http://" + addr + "/"); !errors.Is(err, errRefused) {
+	if _, err := dsthttp.Client(w, nil).Get("http://" + addr + "/"); !errors.Is(err, errRefused) {
 		t.Errorf("dsthttp.Client: %v, want the given Net's refusal", err)
 	}
 	dc := dsthttp.DefaultClient(w)
@@ -154,7 +154,7 @@ func TestDevicesPlugIn(t *testing.T) {
 	if _, err := dc.Get("http://" + addr + "/"); !errors.Is(err, errRefused) {
 		t.Errorf("dsthttp.DefaultClient: %v, want the given Net's refusal", err)
 	}
-	if err := dsthttp.ListenAndServe(w, addr, nil); !errors.Is(err, errRefused) { // addr is in use: the os would say so
+	if err := dsthttp.ListenAndServe(w, &http.Server{Addr: addr}); !errors.Is(err, errRefused) { // addr is in use: the os would say so
 		t.Errorf("dsthttp.ListenAndServe: %v, want the given Net's refusal", err)
 	}
 	want := "dialctx tcp " + addr + "; dialctx tcp " + addr + "; dialctx tcp " + addr + "; dialctx tcp " + addr + "; listen tcp " + addr
