@@ -198,13 +198,11 @@ specification](/reference/fault-spec).
 
 ## What isn't compared yet
 
-- **File system:** 16 helpers aren't compared with the operating system
-  on random sequences: `File.Name`, `ReadDir` and `Readdir` on a handle,
-  `Chtimes`, `SyncDir`, `FreeSpace`, `MkdirTemp`, `CreateTemp`, `Create`,
-  `Open`, `WriteFile`, `DirFS`, `Glob`, `Walk`, `WalkDir` and
-  `Readdirnames`. Most of them have one fixed case in the contract
-  suite, and `TestModelCoversTheSurface` lists each with its reason.
-  `Getwd` and `Abs` touch no file, and their own test pins them.
+- **File system:** every method of `dst.FS` and `dst.File`, and every
+  `dst` function that takes one, is compared with the operating system
+  on random sequences, except `Getwd` and `Abs`. Those touch no file,
+  and their own test pins them (`TestModelCoversTheSurface` lists them
+  with that reason).
 - **Network:** the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers. `File`, `SyscallConn`, `AcceptTCP`,
   the `Msg` forms and `MultipathTCP` aren't supported ([Limits](/limits)).
