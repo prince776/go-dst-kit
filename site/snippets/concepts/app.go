@@ -40,9 +40,10 @@ func (FakeHSM) Sign(data []byte) ([]byte, error) { return data, nil }
 // Bank is the program's client for a bank's API: the real client in
 // production, the test's fake in a test.
 type Bank interface {
-	Transfer(order string) error
+	Transfer(ctx context.Context, order string) error
 }
 
+// ErrUnavailable is what the bank client returns for a refused call.
 var ErrUnavailable = errors.New("bank unavailable")
 
 // sign shows a named device in use.
@@ -54,14 +55,12 @@ func sign(w *dst.World, msg []byte) ([]byte, error) {
 	return sig, err
 }
 
-// pay shows a call to a service.
-func pay(ctx context.Context, w *dst.World, bank Bank, order string) error {
+// pay shows the program's call to a service: plain Go on the client it is
+// given, with no fault code.
+func pay(ctx context.Context, bank Bank, order string) error {
 	// #region call
-	_, err := dst.Call(w, ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
-		dst.Errors{Before: func() error { return ErrUnavailable }},           // the error a refused call returns
-		func() (struct{}, error) { return struct{}{}, bank.Transfer(order) }) // the call itself
+	return bank.Transfer(ctx, order)
 	// #endregion call
-	return err
 }
 
 // ack shows a planted bug.

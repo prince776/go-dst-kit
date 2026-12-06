@@ -1,8 +1,10 @@
 // Package payments pays orders through a bank: a service the system
-// calls but doesn't run. In a test the bank is a fake on a service host
-// (dsttest's Harness.Service), so each call crosses the network to it
-// and back, and a partition can lose a request or its reply. Ordinary
-// Go written against a dst.World.
+// calls but doesn't run. It takes the bank's client as a parameter and
+// has no fault code of its own. In a test the client is a fake with a
+// fault wrapper (bank_test.go), on a service host (dsttest's
+// Harness.Service), so each call crosses the network to it and back, and
+// a partition can lose a request or its reply. Ordinary Go written
+// against a dst.World.
 //
 // A transfer isn't idempotent: done twice, it moves the money twice. The
 // bank deduplicates by an idempotency key. Bugs plants the classic
@@ -10,7 +12,7 @@
 // a cut catches it (the reply lost after the transfer happened), and
 // that without link faults nothing can. It also plants trusting
 // "unavailable" to mean nothing happened: the bank can stop partway, after
-// paying (its transfer takes dst.Steps), and a retry under a new key then
+// paying (the fake's transfer takes dst.Steps), and a retry under a new key then
 // pays again; only fault points' stops catch it.
 //
 // Verified:
@@ -32,28 +34,11 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 )
 
-// Bank is the fake: balances moved by transfers, deduplicated by key.
-type Bank struct {
-	paid map[string]int  // order -> times paid
-	done map[string]bool // keys seen
-}
-
-// NewBank returns a bank with nothing paid. It lives outside the service
-// host's start, as a real bank's ledger outlives an outage.
-func NewBank() *Bank { return &Bank{paid: map[string]int{}, done: map[string]bool{}} }
-
-// Paid is how many times order was paid.
-func (b *Bank) Paid(order string) int { return b.paid[order] }
-
-// transfer pays order, once per key ("" never deduplicates).
-func (b *Bank) transfer(order, key string) {
-	if key != "" {
-		if b.done[key] {
-			return
-		}
-		b.done[key] = true
-	}
-	b.paid[order]++
+// Bank is the client of the bank's API: the real client in production,
+// the test's fake (bank_test.go) in a test.
+type Bank interface {
+	// Transfer pays order once per key ("" never deduplicates).
+	Transfer(ctx context.Context, order, key string) error
 }
 
 // ErrUnavailable is the bank refusing a request (an outage).
@@ -72,12 +57,12 @@ type Bugs struct {
 // Payer pays orders through the bank.
 type Payer struct {
 	w    *dst.World
-	bank *Bank
+	bank Bank
 	bugs Bugs
 }
 
 // NewPayer returns a payer using bank.
-func NewPayer(w *dst.World, bank *Bank, bugs Bugs) *Payer {
+func NewPayer(w *dst.World, bank Bank, bugs Bugs) *Payer {
 	return &Payer{w: w, bank: bank, bugs: bugs}
 }
 
@@ -90,17 +75,7 @@ func (p *Payer) Pay(order string) {
 	for attempt := 1; ; attempt++ {
 		// #region call
 		ctx, cancel := dst.WithTimeout(p.w, context.Background(), 100*time.Millisecond)
-		_, err := dst.Call(p.w, ctx, "bank.transfer", dst.Errors{Before: func() error { return ErrUnavailable }},
-			func() (struct{}, error) { // the bank's side of a transfer
-				if err := dst.Step(p.w, "received"); err != nil {
-					return struct{}{}, err // stopped before paying
-				}
-				p.bank.transfer(order, key)
-				if err := dst.Step(p.w, "paid"); err != nil {
-					return struct{}{}, err // stopped after paying, before replying
-				}
-				return struct{}{}, nil
-			})
+		err := p.bank.Transfer(ctx, order, key)
 		cancel()
 		// #endregion call
 		if err == nil {

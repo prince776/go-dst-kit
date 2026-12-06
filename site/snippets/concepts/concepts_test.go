@@ -46,10 +46,10 @@ func TestModel(t *testing.T) {
 		// #endregion device
 
 		// #region service
-		bank := &FakeBank{}                                          // the fake, created outside any host so its ledger outlives an outage
+		bank := &FakeBank{}                                          // the plain fake, created outside any host so its ledger outlives an outage
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) }) // the service host for "bank.*" calls; its process only stays up
 		h.Host("shop", func(w *dst.World) {
-			pay(context.Background(), w, bank, "order-1") // the program under test, given the fake
+			pay(dst.WithWorld(context.Background(), w), faultyBank{bank}, "order-1") // the program under test, given the fake with its faults
 		})
 		// #endregion service
 
@@ -71,10 +71,26 @@ var _ = production
 // a ledger in memory.
 type FakeBank struct{ paid map[string]int }
 
-func (b *FakeBank) Transfer(order string) error {
+func (b *FakeBank) Transfer(_ context.Context, order string) error {
 	if b.paid == nil {
 		b.paid = map[string]int{}
 	}
 	b.paid[order]++
 	return nil
 }
+
+// #region wrapper
+
+// faultyBank adds the faults to the fake: each method is one dst.Call
+// around the plain fake's method. It is test code; the program never
+// sees it.
+type faultyBank struct{ inner *FakeBank }
+
+func (f faultyBank) Transfer(ctx context.Context, order string) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
+		dst.Errors{Before: func() error { return ErrUnavailable }}, // the error a refused call returns
+		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+	return err
+}
+
+// #endregion wrapper

@@ -15,12 +15,13 @@ import (
 func harness(bugs payments.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		// #region service
-		bank := payments.NewBank() // outside the host's start: its ledger outlives an outage
+		bank := NewBank() // outside the host's start: its ledger outlives an outage
+		// The endpoint bank.* calls cross; its process only stays up.
 		h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })
 		// #endregion service
 		orders := 0
 		h.Host("shop", func(w *dst.World) {
-			p := payments.NewPayer(w, bank, bugs)
+			p := payments.NewPayer(w, faultyBank{bank}, bugs)
 			for ; h.Phase() == dsttest.Faulty; orders++ {
 				p.Pay(payments.Order(orders))
 				w.Sleep(20 * time.Millisecond)

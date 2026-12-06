@@ -86,28 +86,35 @@ You can also [write your own disks and networks](/guides/custom-devices).
 
 A **service** is something your program calls but you don't run, such
 as a bank's API. In production, your program calls it with the real
-client. In a test, the program is given a fake instead: an ordinary Go
-type that you write and that keeps its state in memory.
-
-The program wraps each call in `dst.Call`. This is production code:
+client, which `main` passes in. In a test, the program is given a fake
+instead: an ordinary Go type that you write and that keeps its state in
+memory. The program's code does not change:
 
 <<< @/snippets/concepts/app.go#call
 
-With the real World, `dst.Call` just runs the function. In a simulation,
-the call is a fault point: the test can make it fail before the
-function runs (the caller gets the `Before` error) or lose the reply
-after it ran.
+The faults live in the test. A small wrapper has the client's interface,
+and each of its methods is one `dst.Call` around the plain fake's
+method. In a simulation, the call is a fault point: the test can make
+it fail before the function runs (the caller gets the `Before` error) or
+lose the reply after it ran.
 
-In the test, you create the fake, pass it to the program, and give the
-service a **service host**:
+<<< @/snippets/concepts/concepts_test.go#wrapper
+
+(A program could also wrap its client in `dst.Call` itself, to name
+fault points in production. That isn't needed, and we don't recommend
+it.)
+
+The test creates the fake, passes the wrapped fake to the program, and
+gives the service a **service host**:
 
 <<< @/snippets/concepts/concepts_test.go#service
 
-Every call named `bank.*` now crosses the simulated network to the
-service host. A cut link can hold the request, or hold the reply to an
-operation that already happened. A `service.outage` refuses calls. See
-[Services you don't run](/guides/services) and [Faking the services you
-call](/guides/fakes).
+The service host is the network endpoint that `bank.*` calls cross. Its
+process does nothing but stay up. Every call named `bank.*` now crosses
+the simulated network to it. A cut link can hold the request, or hold
+the reply to an operation that already happened. A `service.outage`
+powers the host off, so calls are refused. See [Services you don't
+run](/guides/services) and [Faking the services you call](/guides/fakes).
 
 ## Faults
 
