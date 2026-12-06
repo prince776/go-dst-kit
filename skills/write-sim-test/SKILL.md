@@ -133,7 +133,7 @@ changes (`examples/mistakes/wal` is the worked example; read its
    - Name each check for the guarantee it states: `h.Always` for what
      holds after every step (no World use, cheap), `h.Final` for what
      holds once faults stop. A `h.Failf` inline has no name, so a plant
-     can't be matched to it.
+     can't be matched to it: use `h.FailCheck(name, err)`.
    - Promise only what the system documents. Read its contract before
      writing the check; on raft, two of three new failures in one round
      were checks promising more than raft does.

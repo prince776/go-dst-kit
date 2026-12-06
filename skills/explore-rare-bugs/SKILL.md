@@ -54,7 +54,7 @@ where `KIT=$(go list -m -f '{{.Dir}}' github.com/prince776/go-dst-kit)`.
 6. **Compare with a plain sweep of the same budget.** Run
    `-dst.seeds=N` and `-dst.explore=N` from the same `-dst.first=K`, on
    several `K`. Count runs to the first find, not failures: exploration
-   stops forking a root once it fails. If neither finds anything, that is
+   stops forking a root once it fails the way an earlier run did. If neither finds anything, that is
    no evidence of absence: the features may be the problem (step 5).
 
 7. **Triage what it finds.** A find prints a path (a seed with its

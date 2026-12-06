@@ -19,8 +19,8 @@ the question, not with a guess.
 
 1. Run the sweep with records: `go test -run TestX -dst.json=FILE`.
    From the summary, note `"never_happened"` (behaviours `h.Sometimes`
-   declared that no seed reached); from the seed records, `"coverage"` (marker counts per
-   seed) and `"features"`.
+   declared that no seed reached); from the seed records, `"coverage"`
+   (marker counts per seed) and `"features"`.
 2. Run the plants, if any: `go test -tags dstbugs -run TestPlantsName`.
    Note plants not reached, caught by the wrong check, or not caught.
 3. Run `dstlint ./...` on the test's package and the system's. The
@@ -63,10 +63,11 @@ the question, not with a guess.
      when it starts, so the workers of later tests get them too. The
      symptom is order-dependent: a test passes alone and fails after
      another test that set a switch (or the reverse). Set them with
-     `t.Setenv` in the test body before the sweep. It is undone when the test ends, and
-     the sweep's own workers still see it, because they inherit it and
-     rerun the body. A switch the system reads through
-     `w.Getenv` belongs on the host instead: `dsttest.Env("K=v")`.
+     `t.Setenv` in the test body before the sweep. It is undone when
+     the test ends, and the sweep's own workers still see it, because
+     they inherit it and rerun the body. A switch the system reads
+     through `w.Getenv` belongs on the host instead:
+     `dsttest.Env("K=v")`.
      A finding: any `os.Setenv` in a simulation test, or one in a setup
      function that some runs set and others don't (it lingers in that
      worker for its later seeds).

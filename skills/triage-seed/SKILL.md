@@ -28,7 +28,7 @@ Pages named below are under `$KIT/site/`, where
      process's file or socket was used after a restart.
 
 3. **Is the test wrong?** Rule it out by showing it, never by making it
-   quieter. Three ways, and the evidence for each:
+   quieter. Four ways, and the evidence for each:
    - **A check stronger than the guarantee.** Find the system's
      documented promise (its docs, the protocol's paper). If the check
      asks for more, narrow the check to the promise and cite it in the

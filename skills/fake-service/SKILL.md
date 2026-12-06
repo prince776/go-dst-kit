@@ -79,8 +79,8 @@ come from the World: `w.FS()`, `dst.Device[T](w, name)`.)
 1. **Keep the fake plain and correct.** An in-memory version of the
    client interface, usable in any test. Faults go in a test-side wrapper
    with the same interface, one `dst.Call` per method, one per remote
-   round trip (a multipart upload gets one per part). Don't use fault points to
-   fake crashes or partitions of your own system: the runner does those.
+   round trip (a multipart upload gets one per part). Don't use fault
+   points to fake crashes or partitions of your own system: the runner does those.
 
 2. **Choose the errors from the real client.** `dst.Call` decides per
    call: None (the operation runs), Fail (`Errors.Before`, the operation
@@ -108,8 +108,8 @@ come from the World: `w.FS()`, `dst.Device[T](w, name)`.)
 
 5. **Half-done operations.** Put a `dst.Step` inside the fake's method,
    between the effects of an operation that can stop partway (debited,
-   not credited), and return at once on its error; dstlint's `step-result` rule reports one thrown
-   away. A stopped call returns `Errors.Before` though earlier steps took
+   not credited), and return at once on its error; dstlint's
+   `step-result` rule reports one thrown away. A stopped call returns `Errors.Before` though earlier steps took
    effect: the case where "unavailable" doesn't mean "nothing happened".
    The payments example's planted bug, a payer that retries an
    "unavailable" transfer under a new idempotency key, pays twice only
@@ -125,13 +125,13 @@ come from the World: `w.FS()`, `dst.Device[T](w, name)`.)
 7. **A whole service down.** Declare the endpoint the calls cross:
    `h.Service("bank", func(w *dst.World) { w.Sleep(time.Hour) })`. Its
    process only stays up; `"service.outage"` powers it off, and calls are
-   then refused. Enable `"service.outage"`. Keep what must survive an outage outside
-   the service host's start function, or on its disk. Host faults (power
+   then refused. Enable `"service.outage"`. Keep what must survive an
+   outage outside the service host's start function, or on its disk. Host faults (power
    loss, kills, pauses) skip service hosts; link faults and outages
    don't.
 
 8. **Check they fired.** Each firing counts as a marker (`point NAME:
-   fail`, `: fail-after`, `: slow`, `: outage`), so
+   fail`, `: fail-after`, `: slow`, `: stopped`, `: outage`), so
    `h.Sometimes("point bank.transfer: fail-after")` fails a sweep that never
    reached the ambiguous case.
 

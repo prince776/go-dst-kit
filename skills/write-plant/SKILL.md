@@ -65,7 +65,8 @@ The contract is `go doc github.com/prince776/go-dst-kit/dst/dstbugs`.
      the check or the workload, not the plant list.
    - a stall bug is planted against `dsttest.WorkloadFinishes`.
    - a check named in `Checks` that the setup doesn't register is
-     reported: names must match `h.Always` and `h.Final` exactly.
+     reported: names must match `h.Always`, `h.Final` or `h.FailCheck`
+     exactly.
 
 5. **When the base sweep is red on a real bug.** `Plants` first sweeps
    with no plant, which must pass. If the system has a real, unfixed bug
@@ -82,7 +83,8 @@ The contract is `go doc github.com/prince776/go-dst-kit/dst/dstbugs`.
    Don't drop the check or the faults to get the base sweep green.
 
 6. **Run it in CI** as its own job, so a check that stops catching its
-   bug fails the build: `go test -tags dstbugs -run TestChecksCatchTheirBugs ./...`.
+   bug fails the build:
+   `go test -tags dstbugs -run TestChecksCatchTheirBugs ./...`.
 
 ## Trying a fix, and validating it
 

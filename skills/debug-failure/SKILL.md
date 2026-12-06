@@ -69,8 +69,8 @@ noticed later. Pages named below are under `$KIT/site/`, where
 
 5. **Replay it.** Run the record's `"replay"` command. It reruns the seed
    with `-dst.v`, printing every scheduling decision, message, crash and
-   partition with simulated times. Add `dst.Logf` calls at the writes to
-   the state the check is about to see your own state in the same log.
+   partition with simulated times. To see your own state in the same
+   log, add `dst.Logf` calls where the code writes what the check reads.
    `dst replay BUNDLE` checks the rerun is the same run (the same
    fingerprint). `dst debug BUNDLE -at STEP` prints the `dlv` command
    that stops at a step. `dst diff A B` compares two bundles (a fix and

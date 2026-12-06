@@ -52,7 +52,8 @@ signatures.
    N sized to a few minutes. `-dst.seeds` and `-dst.first` reach
    `dsttest.Run` only, not `dsttest.Sweep` or `dsttest.Plants`. Without
    `-dst.keepgoing` a sweep stops at its first failures, so its report
-   can count fewer seeds than asked.
+   can count fewer seeds than asked. Run guided exploration next to the
+   sweeps from the start (skill `explore-rare-bugs`).
 
 7. **When a seed fails:** skill `debug-failure`, then `triage-seed`; for
    a bug in someone else's code, `report-bug`.
@@ -64,7 +65,7 @@ with which faults, and which checks were proved by plants.
 ## Read when
 
 - Why simulate, and what it costs: `$KIT/site/start/why.md` (/start/why)
-- A two-minute first run: `$KIT/site/start/quickstart.md` (/start/quickstart)
+- A ten-minute first run: `$KIT/site/start/quickstart.md` (/start/quickstart)
 - The tutorial, one example from a store to CI: `$KIT/site/tutorial/1-a-store-on-a-host.md` (/tutorial/1-a-store-on-a-host)
 - Questions people ask first: `$KIT/site/start/faq.md` (/start/faq)
 - What a pass doesn't tell you: `$KIT/site/limits.md` (/limits)
