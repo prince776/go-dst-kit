@@ -13,7 +13,7 @@ import (
 type tree struct {
 	ow, ap, tw string // one letter per page; "-" for absent
 	names      []string
-	apCut      int // bytes cut off the end of ap
+	apCut      int      // bytes cut off the end of ap
 	unreadable []string // files chmod 000: unreadable (EIO on a damaged file system)
 }
 
@@ -82,32 +82,65 @@ func TestCheckShapes(t *testing.T) {
 		if len(c.tr.unreadable) > 0 && os.Geteuid() == 0 {
 			t.Skip(c.name + ": root reads a mode-0 file")
 		}
-		if got := check(c.tr.write(t)); got != c.want {
+		if got, err := pagesCheck(c.tr.write(t)); err != nil {
+			t.Fatal(c.name, err)
+		} else if got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
 }
 
-// Checks: the table counts crash points per configuration and shape, in
-// first-seen column order, with "-" for none, bracketed rows as one shape.
-// Fails if: a count, the column order or a bracketed shape's split is off.
+// Checks: the table counts crash points per configuration and shape, one
+// table per workload in the run's order, in first-seen column order,
+// with "-" for none, bracketed rows as one shape, mount-failed last.
+// Fails if: a count, a table's or column's order or a bracketed shape's
+// split is off.
 func TestTable(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "points.tsv")
-	os.WriteFile(p, []byte("ext4 (natural)\tnatural\t1\tnone\tx\n"+
-		"xfs\trange\t2\t(some overwrites) write-torn\tx\n"+
-		"xfs\trange\t3\twrite-torn\tx\n"+
-		"ext4 (natural)\tnatural\t4\tmount-failed\t-\n"), 0o644)
+	os.WriteFile(p, []byte(
+		"ext4\tpages\tnatural\t1\tnone\tow=oooooooo ap=a tw=tttttttt names=\n"+
+			"xfs\tpages\trange\t2\t(some overwrites) write-torn\tow=oABooooo ap=a tw=ttWWWttt names=\n"+
+			"xfs\tpages\trange\t3\twrite-torn\tow=oooooooo ap=a tw=ttWWWttt names=\n"+
+			"ext4\tpages\tnatural\t4\tmount-failed\t-\n"+
+			"ext4\ttorn\tnatural\t5\ttorn-overwrite\tbig=t*512W*512 frag=f*16 grow=g huge=h\n"), 0o644)
 	var out strings.Builder
 	if err := table(p, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"| shape | ext4 (natural) (natural) | xfs (range) |\n|---|---|---|\n| crash points checked | 2 | 2 |\n| (some overwrites) | - | 1 |\n",
-		"| write-torn | - | 2 |\n",
-		"| mount-failed | 1 | - |\n",
-	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("table lacks %q:\n%s", want, out.String())
-		}
+	want := `Workload pages:
+
+| shape | ext4 (natural) | xfs (range) |
+|---|---|---|
+| crash points checked | 2 | 2 |
+| (some overwrites) | - | 1 |
+| (some appends) | - | - |
+| (names) | - | - |
+| overwrite-reorder | - | - |
+| append-hole | - | - |
+| append-not-data | - | - |
+| append-not-prefix | - | - |
+| write-torn | - | 2 |
+| dir-reorder | - | - |
+| dir-rename-split | - | - |
+| synced-lost | - | - |
+| mount-failed | 1 | - |
+
+Workload torn:
+
+| shape | ext4 (natural) |
+|---|---|
+| crash points checked | 1 |
+| torn-overwrite | 1 |
+| torn-overwrite-not-prefix | - |
+| torn-append | - |
+| torn-append-not-data | - |
+| torn-in-page | - |
+| torn-append-mid-page | - |
+| synced-lost | - |
+| mount-failed | - |
+
+`
+	if out.String() != want {
+		t.Errorf("table:\n got %q\nwant %q", out.String(), want)
 	}
 }

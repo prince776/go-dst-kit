@@ -1,52 +1,44 @@
 // Command crash is the real-crash oracle's program: run.sh drives it as
 // root on a Linux runner, a single static binary built in the job.
 //
-//	crash workload prep|run DIR natural|range|commit [SETTLE_SECONDS]
-//	crash check DIR
+//	crash pages prep|run DIR natural|range|commit [SETTLE_SECONDS]
+//	crash pages check DIR
+//	crash torn prep|run DIR natural|range|commit [SETTLE_SECONDS]
+//	crash torn check DIR
+//	crash dirs prep|run DIR natural|commit [SETTLE_SECONDS]
+//	crash dirs check DIR
+//	crash nest prep|run DIR
+//	crash nest check DIR          (NEST_DONE: the scenarios whose fsync
+//	                             had returned at this crash point)
 //	crash table POINTS.tsv
 //
-// workload makes the files whose order on disk is in question, on a file
-// system mounted over dm-log-writes. prep makes the durable starting state
-// (everything fsynced). run makes the unsynced changes, in program order:
+// Each workload makes unsynced changes on a file system mounted over
+// dm-log-writes, whose order on disk is in question. prep makes the
+// durable starting state (everything fsynced); run makes the changes in
+// program order; check classifies one recovered tree: which crash shapes
+// it shows, a tab, then the tree itself.
 //
-//	ow   8 pages of 'o', durable. Pages 1..6 are overwritten, one write
-//	     each, in order, with 'A'..'F'.
-//	ap   1 page of 'a', durable. Six one-page appends follow, 'A'..'F'.
-//	tw   8 pages of 't', durable. One write of 3 pages of 'W' at page 2.
-//	c1   created, written, renamed to r1; then c2 is created. No directory
-//	     fsync.
+//	pages  overwrites and appends of single pages, a three-page write, a
+//	       create, rename and create (natural, range, commit)
+//	torn   single writes of many pages: in place, into a fragmented
+//	       file, appended (natural, range, commit)
+//	dirs   directory changes across three directories, some made durable
+//	       by a file's or a directory's fsync (natural, commit)
+//	nest   an fsync of a file or a directory inside directories made
+//	       just before and never fsynced (natural). A scenario counts as
+//	       lost only at crash points after its fsync returned (a mark in
+//	       the log).
 //
 // natural leaves writeback to the kernel's flusher. commit fsyncs another
 // file straight after the writes, which makes a journalling file system
 // commit while the workload's data is still in the page cache (run.sh
-// slows the flusher for it): where the file system lets a size reach the
-// disk before the data it covers, this shows it. range asks for writeback
-// of the later pages first (sync_file_range, which starts writeback of a
-// range and makes nothing durable): a legal request that gives the file
-// system the chance to put a later page on disk before an earlier one.
+// slows the flusher for it). range asks for writeback of the later pages
+// first (sync_file_range, which starts writeback of a range and makes
+// nothing durable): a legal request that gives the file system the
+// chance to put a later page on disk before an earlier one.
 //
-// check classifies one recovered tree: which crash shapes it shows. It
-// prints the shapes, space-separated ("none" for none), then a tab and the
-// tree itself, one letter per page: "ow=oABCDEFo ap=aABC tw=ttWWWttt
-// names=r1,c2" ("0" a page of zeros, "?" anything else, "~" a short page).
-//
-//	overwrite-reorder  a later overwrite of ow is on disk, an earlier one not
-//	append-hole        ap's size covers a later append whose data is there,
-//	                   and an earlier append reads as something else (the
-//	                   state disk.holes produces in an appended range)
-//	append-not-data    ap's size covers a page that is neither its append's
-//	                   data nor absent (zeros or garbage inside the size)
-//	append-not-prefix  ap's appended pages present are not a prefix
-//	write-torn         tw's one 3-page write is on disk in part
-//	dir-reorder        c2 (created last) is there, and neither c1 nor r1 is
-//	dir-rename-split   c1 and r1 both exist, or r1 is there without its data
-//	synced-lost        something fsynced before the workload is gone or changed
-//
-// and, in brackets, how far the crash point had got: "(some overwrites)",
-// "(some appends)", "(names)" (r1 or c2 exists): rows that must not be
-// empty for the shapes above to mean anything.
-//
-// table turns run.sh's points.tsv into the result's Markdown table.
+// table turns run.sh's points.tsv into the result's Markdown tables, one
+// per workload.
 package main
 
 import (
@@ -68,11 +60,31 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	var err error
-	switch os.Args[1] {
-	case "workload":
-		if len(os.Args) < 5 {
+	if os.Args[1] == "table" {
+		if len(os.Args) != 3 {
 			usage()
+		}
+		if err := table(os.Args[2], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "crash:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	wl, ok := workloads[os.Args[1]]
+	if !ok || len(os.Args) < 4 {
+		usage()
+	}
+	var err error
+	switch os.Args[2] {
+	case "prep":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		err = wl.prep(os.Args[3])
+	case "run":
+		mode := ""
+		if len(os.Args) > 4 {
+			mode = os.Args[4]
 		}
 		settle := 35 * time.Second
 		if len(os.Args) > 5 {
@@ -82,17 +94,19 @@ func main() {
 			}
 			settle = time.Duration(s * float64(time.Second))
 		}
-		err = workload(os.Args[2], os.Args[3], os.Args[4], settle)
+		if len(os.Args) > 6 {
+			usage()
+		}
+		err = wl.run(os.Args[3], mode, settle)
 	case "check":
-		if len(os.Args) != 3 {
+		if len(os.Args) != 4 {
 			usage()
 		}
-		fmt.Println(check(os.Args[2]))
-	case "table":
-		if len(os.Args) != 3 {
-			usage()
+		var line string
+		line, err = wl.check(os.Args[3])
+		if err == nil {
+			fmt.Println(line)
 		}
-		err = table(os.Args[2], os.Stdout)
 	default:
 		usage()
 	}
@@ -103,11 +117,37 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: crash workload prep|run DIR natural|range|commit [SETTLE_SECONDS]\n       crash check DIR\n       crash table POINTS.tsv")
+	fmt.Fprintln(os.Stderr, "usage: crash pages|torn prep|run DIR natural|range|commit [SETTLE_SECONDS]\n       crash dirs prep|run DIR natural|commit [SETTLE_SECONDS]\n       crash nest prep|run DIR\n       crash pages|torn|dirs|nest check DIR\n       crash table POINTS.tsv")
 	os.Exit(2)
 }
 
+// aWorkload is one crash workload: how to make its durable state, make
+// its unsynced changes, and classify a recovered tree.
+type aWorkload struct {
+	prep  func(d string) error
+	run   func(d, mode string, settle time.Duration) error
+	check func(d string) (string, error)
+}
+
+var workloads = map[string]aWorkload{
+	"pages": {pagesPrep, pagesRun, pagesCheck},
+	// torn, dirs and nest join as they are ported.
+}
+
 func fill(b byte, pages int) []byte { return bytes.Repeat([]byte{b}, pages*page) }
+
+// fsyncPath fsyncs a file or a directory by name.
+func fsyncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
 
 // durable writes a file and fsyncs it.
 func durable(path string, data []byte) error {
@@ -124,109 +164,6 @@ func durable(path string, data []byte) error {
 		return err
 	}
 	return f.Close()
-}
-
-func workload(what, d, mode string, settle time.Duration) error {
-	if what == "prep" {
-		for _, f := range []struct {
-			name string
-			data []byte
-		}{{"ow", fill('o', 8)}, {"ap", fill('a', 1)}, {"tw", fill('t', 8)}, {"other", []byte("-")}} {
-			if err := durable(d+"/"+f.name, f.data); err != nil {
-				return err
-			}
-		}
-		dir, err := os.Open(d)
-		if err != nil {
-			return err
-		}
-		if err := dir.Sync(); err != nil {
-			return err
-		}
-		dir.Close()
-		syncAll()
-		return nil
-	}
-	if what != "run" {
-		return fmt.Errorf("workload: %q is neither prep nor run", what)
-	}
-	ow, err := os.OpenFile(d+"/ow", os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	ap, err := os.OpenFile(d+"/ap", os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		return err
-	}
-	tw, err := os.OpenFile(d+"/tw", os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	for i := range 6 {
-		if _, err := ow.WriteAt(fill('A'+byte(i), 1), int64(1+i)*page); err != nil {
-			return err
-		}
-	}
-	for i := range 6 {
-		if _, err := ap.Write(fill('A'+byte(i), 1)); err != nil {
-			return err
-		}
-	}
-	if _, err := tw.WriteAt(fill('W', 3), 2*page); err != nil {
-		return err
-	}
-	c1, err := os.OpenFile(d+"/c1", os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	c1.Write(bytes.Repeat([]byte("c"), 100))
-	c1.Close()
-	if err := os.Rename(d+"/c1", d+"/r1"); err != nil {
-		return err
-	}
-	c2, err := os.OpenFile(d+"/c2", os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	c2.Close()
-	switch mode {
-	case "commit":
-		o, err := os.OpenFile(d+"/other", os.O_WRONLY, 0)
-		if err != nil {
-			return err
-		}
-		o.Write([]byte("+"))
-		if err := o.Sync(); err != nil {
-			return err
-		}
-		o.Close()
-	case "range":
-		// Later pages first, each given time to reach the device.
-		for _, p := range []int64{6, 4, 2, 5, 3, 1} {
-			if err := startWriteback(ow, p, 1); err != nil {
-				return err
-			}
-			if err := startWriteback(ap, p, 1); err != nil {
-				return err
-			}
-			time.Sleep(300 * time.Millisecond)
-		}
-		if err := startWriteback(tw, 4, 1); err != nil {
-			return err
-		}
-		time.Sleep(300 * time.Millisecond)
-		if err := startWriteback(tw, 2, 2); err != nil {
-			return err
-		}
-	}
-	// The flusher takes the rest (the script sets it to a second), and
-	// every file system's periodic commit comes round (ext4's is 5s,
-	// btrfs's 30s).
-	time.Sleep(settle)
-	for _, f := range []*os.File{ow, ap, tw} {
-		f.Close()
-	}
-	return nil
 }
 
 // readFile is the file's contents, or nil if it isn't there or can't be
@@ -248,109 +185,9 @@ func exists(name string) bool {
 	return err == nil
 }
 
-func check(d string) string {
-	shapes := map[string]bool{}
-	ow, ap, tw := readFile(d+"/ow"), readFile(d+"/ap"), readFile(d+"/tw")
-	if ow == nil || ap == nil || tw == nil || len(ow) != 8*page || len(tw) != 8*page || len(ap) < page {
-		shapes["synced-lost"] = true
-	} else {
-		if !bytes.Equal(ow[:page], fill('o', 1)) || !bytes.Equal(ow[7*page:], fill('o', 1)) || !bytes.Equal(ap[:page], fill('a', 1)) ||
-			!bytes.Equal(tw[:2*page], fill('t', 2)) || !bytes.Equal(tw[5*page:], fill('t', 3)) {
-			shapes["synced-lost"] = true
-		}
-		var isNew []bool
-		for i := range 6 {
-			pg := ow[(1+i)*page : (2+i)*page]
-			isNew = append(isNew, bytes.Equal(pg, fill('A'+byte(i), 1)))
-			if !isNew[i] && !bytes.Equal(pg, fill('o', 1)) {
-				shapes["synced-lost"] = true // neither old nor new
-			}
-		}
-		if laterBeforeEarlier(isNew) {
-			shapes["overwrite-reorder"] = true
-		}
-		// What the crash point had reached (not shapes of interest: they
-		// show the points fall inside the workload's writeback).
-		if slices.Contains(isNew, true) && slices.Contains(isNew, false) {
-			shapes["(some overwrites)"] = true
-		}
-		pages := (len(ap)+page-1)/page - 1 // appended pages inside the size
-		var there []bool
-		for i := range pages {
-			lo, hi := (1+i)*page, min((2+i)*page, len(ap))
-			there = append(there, bytes.Equal(ap[lo:hi], fill('A'+byte(i), 1)))
-			if !there[i] {
-				shapes["append-not-data"] = true
-			}
-		}
-		if laterBeforeEarlier(there) {
-			shapes["append-hole"] = true
-		}
-		// A prefix: every page present comes before every page absent.
-		if slices.Contains(there, false) && slices.Index(there, false) < lastIndex(there, true) {
-			shapes["append-not-prefix"] = true
-		}
-		if 0 < pages && pages < 6 {
-			shapes["(some appends)"] = true
-		}
-		var w []bool
-		for i := range 3 {
-			w = append(w, bytes.Equal(tw[(2+i)*page:(3+i)*page], fill('W', 1)))
-		}
-		if slices.Contains(w, true) && slices.Contains(w, false) {
-			shapes["write-torn"] = true
-		}
-	}
-	c1, r1, c2 := exists(d+"/c1"), exists(d+"/r1"), exists(d+"/c2")
-	if r1 || c2 {
-		shapes["(names)"] = true
-	}
-	if c2 && !c1 && !r1 {
-		shapes["dir-reorder"] = true
-	}
-	if c1 && r1 {
-		shapes["dir-rename-split"] = true
-	}
-	var names []string
-	for _, n := range []struct {
-		name  string
-		there bool
-	}{{"c1", c1}, {"r1", r1}, {"c2", c2}} {
-		if n.there {
-			names = append(names, n.name)
-		}
-	}
-	list := make([]string, 0, len(shapes))
-	for s := range shapes {
-		list = append(list, s)
-	}
-	slices.Sort(list)
-	found := strings.Join(list, " ")
-	if found == "" {
-		found = "none"
-	}
-	return fmt.Sprintf("%s\tow=%s ap=%s tw=%s names=%s", found, letters(ow), letters(ap), letters(tw), strings.Join(names, ","))
-}
-
-// laterBeforeEarlier: some j > i has xs[j] and not xs[i].
-func laterBeforeEarlier(xs []bool) bool {
-	for i := range xs {
-		for j := i + 1; j < len(xs); j++ {
-			if xs[j] && !xs[i] {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func lastIndex(xs []bool, v bool) int {
-	for i := len(xs) - 1; i >= 0; i-- {
-		if xs[i] == v {
-			return i
-		}
-	}
-	return -1
+func isDir(name string) bool {
+	st, err := os.Stat(name)
+	return err == nil && st.IsDir()
 }
 
 // letters is a file, one letter per page.
@@ -377,37 +214,93 @@ func letters(data []byte) string {
 	return b.String()
 }
 
+// runs run-length encodes page letters: "t*600W*424".
+func runs(pageLetters string) string {
+	var b strings.Builder
+	for i := 0; i < len(pageLetters); {
+		j := i
+		for j < len(pageLetters) && pageLetters[j] == pageLetters[i] {
+			j++
+		}
+		b.WriteByte(pageLetters[i])
+		if j-i > 1 {
+			fmt.Fprintf(&b, "*%d", j-i)
+		}
+		i = j
+	}
+	if b.Len() == 0 {
+		return "(empty)"
+	}
+	return b.String()
+}
+
+// shapeSet collects a check's shapes and prints them sorted, "none" for
+// none.
+type shapeSet map[string]bool
+
+func (s shapeSet) add(shapes ...string) {
+	for _, shape := range shapes {
+		s[shape] = true
+	}
+}
+
+func (s shapeSet) String() string {
+	list := make([]string, 0, len(s))
+	for shape := range s {
+		list = append(list, shape)
+	}
+	slices.Sort(list)
+	if len(list) == 0 {
+		return "none"
+	}
+	return strings.Join(list, " ")
+}
+
+// laterBeforeEarlier: some j > i has xs[j] and not xs[i].
+func laterBeforeEarlier(xs []bool) bool {
+	for i := range xs {
+		for j := i + 1; j < len(xs); j++ {
+			if xs[j] && !xs[i] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var (
-	tableShapes = []string{"(some overwrites)", "(some appends)", "(names)", "overwrite-reorder", "append-hole", "append-not-data", "append-not-prefix", "write-torn", "dir-reorder", "dir-rename-split", "synced-lost", "mount-failed"}
-	reShape     = regexp.MustCompile(`\([^)]*\)|\S+`)
+	// shapeOrder is each workload's shapes in table-row order (the
+	// bracketed rows first for pages: how far the crash points got, not
+	// shapes of interest); mount-failed comes last in every table.
+	shapeOrder = map[string][]string{
+		"pages": {"(some overwrites)", "(some appends)", "(names)", "overwrite-reorder", "append-hole", "append-not-data", "append-not-prefix", "write-torn", "dir-reorder", "dir-rename-split", "synced-lost"},
+		"torn":  {"torn-overwrite", "torn-overwrite-not-prefix", "torn-append", "torn-append-not-data", "torn-in-page", "torn-append-mid-page", "synced-lost"},
+		"dirs":  {"dir-reorder", "dir-reorder-fsync", "dir-rename-split", "dir-data-lost", "synced-lost"},
+		"nest":  {"(synced:a)", "(synced:b)", "(synced:c)", "(synced:d)", "(synced:e)", "(synced:f)", "(synced:g)", "lost:a", "lost:b", "lost:c", "lost:d", "lost:e", "lost:f", "lost:g"},
+	}
+	workloadOrder = []string{"pages", "torn", "dirs", "nest"}
+	reShape       = regexp.MustCompile(`\([^)]*\)|\S+`)
 )
 
-// table is points.tsv (name, mode, entry, shapes, tree) as a Markdown
-// table: crash points per configuration, and how many showed each shape.
+// table is points.tsv (name, workload, mode, entry, shapes, tree) as one
+// Markdown table per workload: crash points per configuration, and how
+// many showed each shape.
 func table(points string, out io.Writer) error {
 	f, err := os.Open(points)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	var cols []string
-	count, seen := map[string]int{}, map[[2]string]int{}
+	var rows [][]string
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadString('\n')
 		if line != "" {
 			row := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
-			if len(row) != 5 {
+			if len(row) != 6 {
 				return fmt.Errorf("%s: a row of %d fields: %q", points, len(row), line)
 			}
-			col := row[0] + " (" + row[1] + ")"
-			if !slices.Contains(cols, col) {
-				cols = append(cols, col)
-			}
-			count[col]++
-			for _, s := range reShape.FindAllString(row[3], -1) {
-				seen[[2]string{s, col}]++
-			}
+			rows = append(rows, row)
 		}
 		if err == io.EOF {
 			break
@@ -415,23 +308,45 @@ func table(points string, out io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintln(out, "| shape | "+strings.Join(cols, " | ")+" |")
-	fmt.Fprintln(out, "|---|"+strings.Repeat("---|", len(cols)))
-	var cells []string
-	for _, c := range cols {
-		cells = append(cells, strconv.Itoa(count[c]))
-	}
-	fmt.Fprintln(out, "| crash points checked | "+strings.Join(cells, " | ")+" |")
-	for _, s := range tableShapes {
-		cells = cells[:0]
-		for _, c := range cols {
-			if n := seen[[2]string{s, c}]; n > 0 {
-				cells = append(cells, strconv.Itoa(n))
-			} else {
-				cells = append(cells, "-")
+	for _, wl := range workloadOrder {
+		var cols []string
+		count, seen := map[string]int{}, map[[2]string]int{}
+		for _, row := range rows {
+			if row[1] != wl {
+				continue
+			}
+			col := row[0] + " (" + row[2] + ")"
+			if !slices.Contains(cols, col) {
+				cols = append(cols, col)
+			}
+			count[col]++
+			for _, s := range reShape.FindAllString(row[4], -1) {
+				seen[[2]string{s, col}]++
 			}
 		}
-		fmt.Fprintln(out, "| "+s+" | "+strings.Join(cells, " | ")+" |")
+		if len(cols) == 0 {
+			continue
+		}
+		fmt.Fprintf(out, "Workload %s:\n\n", wl)
+		fmt.Fprintln(out, "| shape | "+strings.Join(cols, " | ")+" |")
+		fmt.Fprintln(out, "|---|"+strings.Repeat("---|", len(cols)))
+		cells := make([]string, 0, len(cols))
+		for _, c := range cols {
+			cells = append(cells, strconv.Itoa(count[c]))
+		}
+		fmt.Fprintln(out, "| crash points checked | "+strings.Join(cells, " | ")+" |")
+		for _, s := range append(slices.Clone(shapeOrder[wl]), "mount-failed") {
+			cells = cells[:0]
+			for _, c := range cols {
+				if n := seen[[2]string{s, c}]; n > 0 {
+					cells = append(cells, strconv.Itoa(n))
+				} else {
+					cells = append(cells, "-")
+				}
+			}
+			fmt.Fprintln(out, "| "+s+" | "+strings.Join(cells, " | ")+" |")
+		}
+		fmt.Fprintln(out)
 	}
 	return nil
 }
