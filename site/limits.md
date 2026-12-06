@@ -56,8 +56,9 @@ upgrade ([Compatibility](/reference/compatibility)).
 The kit reads the g pointer in assembly on amd64 and arm64 (two
 instructions), and elsewhere parses `runtime.Stack`'s first line (about
 2µs, under the runtime's print lock). A Go release could break either.
-Both paths are tested on Go 1.25 and on the latest stable release
-before the kit claims support for a Go release.
+Both paths are tested on the latest stable release, and the amd64 and
+portable paths on Go 1.25 too, before the kit claims support for a Go
+release.
 
 ## Not modelled yet
 
@@ -82,8 +83,8 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   on by default with Go's settings (15s idle, a probe every 15s, 9
   probes), and `SetKeepAlive`, `SetKeepAlivePeriod` and
   `SetKeepAliveConfig` change it. A connection whose peer's host lost
-  power, is cut off or is frozen whole fails with `ETIMEDOUT` after 153.6s
-  without an answer. A probe that reaches a rebooted host draws a reset.
+  power, is cut off or is frozen whole fails with `ETIMEDOUT` after
+  153.6s without an answer. A probe that reaches a rebooted host draws a reset.
 - **The retransmission timeout is Linux's default, at one schedule.** A
   connection with data that is never acknowledged fails with
   `ETIMEDOUT` 949.7s after the data was sent, as Linux with
@@ -124,8 +125,8 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
 - **The typed UDP forms need an IP.** `dst.ReadFromUDP`, `WriteToUDP` and
   the `AddrPort` forms return `dst.ErrHostNotIP` (with the datagram, for a
   read) when the other host has a name and not an IP, because a
-  `*net.UDPAddr` can't hold `"db"`. Use `ReadFrom` and `WriteTo`, or name the simulated
-  host by an IP literal.
+  `*net.UDPAddr` can't hold `"db"`. Use `ReadFrom` and `WriteTo`, or
+  name the simulated host by an IP literal.
 - **Not supported:**
   - `AcceptTCP`, because it returns a `*net.TCPConn`. Use `Accept`.
   - `File` and `SyscallConn`, because there is no file descriptor.
