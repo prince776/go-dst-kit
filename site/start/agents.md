@@ -26,6 +26,7 @@ code block in a skill compiles.
 | `write-sim-test` | a test: hosts, a workload like real clients, checks that state guarantees, faults a family at a time, seed counts |
 | `write-device-or-fault` | a disk, network or named device of your own, or a wrapper of a built-in one: the lifecycle, the contract suites, `Unwrap`; a fault of your own, proved to do something |
 | `fake-service` | a service you don't run, failing the way the real one does (`dst.Call`, `dst.Inject`, `dst.Step`, service hosts) |
+| `explore-rare-bugs` | guided exploration beside the sweeps: markers, states and progress quantities worth steering by, measured first; compared with a plain sweep; triaging a find |
 | `write-plant` | a planted bug that proves a check catches it, and only it; a candidate fix; validating a fix wide |
 | `review-sim-test` | whether a green sweep means anything: coverage, plants, vacuous passes, worker-process traps, budgets |
 | `debug-failure` | from a failing seed to its first wrong event: the records, `dst explain`, `dst trace`, the replay, stuck runs, nondeterminism |

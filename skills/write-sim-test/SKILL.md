@@ -182,6 +182,9 @@ changes (`examples/mistakes/wal` is the worked example; read its
    after its budget (`-dst.budget`). A fake that holds a lot is emptied
    with `h.OnRelease`.
 
+To reach rare bugs, run guided exploration next to the sweeps: skill
+`explore-rare-bugs`.
+
 Never make a failure pass by weakening a check, narrowing the faults or
 lowering the seeds: skill `triage-seed`.
 

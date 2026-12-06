@@ -87,6 +87,10 @@ the question, not with a guess.
 8. **Determinism.** `Options.DeterminismChecks` not turned off; fixed
    keys loaded from testdata, not generated at test start.
 
+9. **Rare bugs.** A sweep alone leaves them unreached: is guided
+   exploration run beside it, with features worth steering by (skill
+   `explore-rare-bugs`)?
+
 ## Report
 
 For each finding: what, where (file:line), the evidence (a count from
