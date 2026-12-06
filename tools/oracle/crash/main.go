@@ -133,7 +133,7 @@ var workloads = map[string]aWorkload{
 	"pages": {pagesPrep, pagesRun, pagesCheck},
 	"torn":  {tornPrep, tornRun, tornCheck},
 	"dirs":  {dirsPrep, dirsRun, dirsCheck},
-	// nest joins as it is ported.
+	"nest":  {nestPrep, nestRun, nestCheck},
 }
 
 func fill(b byte, pages int) []byte { return bytes.Repeat([]byte{b}, pages*page) }
