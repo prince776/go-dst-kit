@@ -170,7 +170,7 @@ func TestWriteTimeoutModelled(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		ctx, cancel := dst.WithTimeout(cli, context.Background(), 30*time.Second)
-	_ = ctx
+		_ = ctx
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+base+"/", nil)
 		resp, err := dsthttp.Client(cli, nil).Do(req)

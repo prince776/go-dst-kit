@@ -223,7 +223,7 @@ type server struct {
 	mu   sync.Mutex
 	shut bool
 	lis  []net.Listener
-	n    int          // the connections being served (Shutdown drains them)
+	n    int // the connections being served (Shutdown drains them)
 	live map[net.Conn]bool
 }
 
