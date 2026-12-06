@@ -100,7 +100,7 @@ checks still catch their bugs.
 | Bundles and `dst explain` | a failing seed's events, stacks and timeline in one directory; `dst explain` says what failed and where to look first; `dst trace`, `dst diff` and `dst replay` read it too |
 | `-dst.breakat` | stops a replay at step N under a debugger |
 | Planted bugs | `dsttest.Plants` proves each check fails when its bug is in |
-| Guided exploration | `Explore` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for |
+| Guided exploration | `-dst.explore=N` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for; used from day one, with no setup, and better with your own markers, states and progress quantities |
 | `Host.Goroutines` | a host's live goroutines, to check that `Close` stopped what it started |
 | Worker processes | seeds run in recycled worker processes; `h.Note` brings back what a run observed |
 | Shrinking (experimental) | cuts a failing path down to the faults it needs |

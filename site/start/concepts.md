@@ -156,8 +156,11 @@ a file and so on). It then picks, from the seed, which goroutine runs
 next. Run reports count steps.
 
 A **sweep** runs many seeds. It samples histories, so a pass covers only
-the histories it ran. Run long sweeps nightly. [Limits](/limits) says
-what is never explored.
+the histories it ran. **Guided exploration** continues runs from rare
+states, to reach bugs that fresh seeds almost never do; use it next to
+your sweeps from the start ([Finding rare
+bugs](/guides/guided-exploration)). [Limits](/limits) says what is never
+explored.
 
 Any code change, including a fix, gives a seed a different history. To
 keep a bug fixed, also write an ordinary test of its scenario.

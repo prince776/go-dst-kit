@@ -1,8 +1,8 @@
 # 7. CI and guided exploration
 
 The test is finished. This chapter decides how it runs in your CI: a
-small number of seeds on every push, many more every night, and guided
-exploration once the nightly sweeps stop finding bugs. The code is in
+small number of seeds on every push, many more on a longer run, and
+guided exploration, which belongs in your testing from the start. The code is in
 [`examples/tutorial/ch7`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch7).
 
 ## Every push
@@ -53,12 +53,13 @@ CI](/guides/ci)).
 A sweep finds common bugs fast, but it rarely reaches a state that needs
 several unlikely things to happen in a row. Guided exploration notices
 when a run reaches something rare, and continues from that point many
-times.
+times. You can use it from day one, next to your sweeps.
 
-It steers by markers: the runner's own fault markers, and the ones you
-add. You can mark rare situations with `h.Mark`, give a coarse hash
-of the state with `h.State`, and report progress quantities, whose
-highest value shows how deep a run got. Here, the number of writes
+It works without any help from you: the runner marks each injected
+fault and what each crash lost, and forks from those. It steers better
+with your own features: mark rare situations with `h.Mark`, give a
+hash of the risky situations that hold at once with `h.State`, and
+report progress quantities, where a new high means closer to a bug. Here, the number of writes
 waiting on the index climbs while the index is down, and the store
 already exports that number as a gauge:
 
@@ -79,12 +80,12 @@ $ go test -run TestStore -v -dst.explore=300
 --- PASS: TestStore (13.74s)
 ```
 
-A fork that **struck** injected a fault right after forking. Even so, a
-plain 300-seed sweep reached the same 249, in fewer steps. The bugs in
-this test show up within a few seeds, and sweeps find bugs like that
+A fork that **struck** injected a fault right after forking. On this
+test, a plain 300-seed sweep reached the same 249, in fewer steps. The
+bugs here show up within a few seeds, and sweeps find bugs like that
 faster. Guided exploration pays off on bugs rarer than about one in
 1,000 seeds ([when it pays](/guides/guided-exploration#when-it-pays)).
-Sweep first, and explore once the sweeps stop finding bugs. See [Finding rare
+That is why you run both. See [Finding rare
 bugs](/guides/guided-exploration).
 
 ## Where next

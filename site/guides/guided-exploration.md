@@ -17,6 +17,12 @@ go test -run TestCluster -dst.explore=2000
 or from code, with `dsttest.Explore(t, opts, setup)` ([how it
 works](/internals/explorer)).
 
+Exploration is a core part of testing a system, and you can use it from
+day one, next to your sweeps. It needs nothing from you to start: the
+runner marks each injected fault and what each crash lost, and forks
+from those. It gets better with your own markers, states and progress
+quantities, described below.
+
 ## When it pays
 
 | A bug a plain sweep finds... | Guided exploration |
@@ -25,9 +31,9 @@ works](/internals/explorer)).
 | once in 1,000 seeds or less | **wins**, often several times faster. |
 | never, in the sweeps you can afford | **sometimes finds it**, by forking again from a rare state a fork reached. |
 
-Run sweeps first. Once they stop finding bugs, explore with the same
-setup. The measurements behind this table are in the [case
-studies](/case-studies/#measurements).
+That is why you run both: sweeps for the common bugs, exploration for
+the rare ones, with the same setup. The measurements behind this table
+are in the [case studies](/case-studies/#measurements).
 
 ## What it steers by
 
@@ -39,29 +45,45 @@ best features come from you.
 truncate"). Add a marker for each rare, tricky situation in your
 system, such as a merge that finished but was not installed, or a
 membership change in flight. Aim for markers that fire in a few percent
-of runs. A marker that fires in every run steers nothing.
+of runs. A marker that fires in every run, such as "a write was
+acknowledged", steers nothing. If one does, narrow it to the rare case.
 
 **Your system's log messages, as markers.** Wrap the logger so that each
 message template at Info level and above becomes a marker, with numbers
 and names made generic. An error path such as "failed to restore
 snapshot" is a good place to fork from.
 
-**Abstract states** (`h.State(func() uint64)`). This is a hash of a
-coarse view of the system, such as the roles, the configuration and a
-few counts capped at small values. Aim for a few hundred distinct
-states. If every run reaches every state, none of them is rare, and the
-states steer nothing.
+**Abstract states** (`h.State(func() uint64)`). This is a hash of the
+risky situations that hold at once, such as "a snapshot is in flight,
+a membership change is in flight and a node is recovering". Build it
+from **concurrent risky situations**, not from capped totals, such as
+the roles and a count capped at 3: every run walks through all of
+those, so none of their states is rare. Aim for a long tail of a few
+hundred distinct states, most of them reached by few runs.
 
 **Progress quantities** (`h.Progress(name, func() int64)`). This is the
-highest value reached of something dangerous, such as the largest
-commit lag, or the number of segments written since the last merge. A
-fork starts at each new high, so a chain of forks can keep climbing.
+highest value reached of something where a new high means **closer to a
+bug**, such as the largest commit lag, or the number of segments
+written since the last merge. A fork starts at each new high, so a
+chain of forks can keep climbing. Throughput, such as "items
+committed", also climbs, but a high value means a healthy run, so
+forks from it go nowhere.
 
 ::: tip A quantity has to be able to climb
 A quantity with a cap that every run reaches, such as "concurrent
 handlers" capped at 128, behaves like a marker that always fires. Pick
 one with no ceiling in practice, such as "most refusals at one node".
 :::
+
+**Measure before you run long.** Run a plain sweep of a few hundred
+seeds and read its report. The coverage table shows the share of seeds
+that reached each marker: raise or narrow any marker that is far from a
+few percent. The report also gives the number of distinct states and the
+highest value of each progress quantity. If the states number a handful,
+or nearly as many as the runs, change the state. If a quantity's high
+is the same in every run, or it only measures throughput, pick another.
+To see how often each state or value occurs, count them in a map in a
+short test and print it at the end.
 
 ## Strikes: a fault right after the fork
 
