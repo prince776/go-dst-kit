@@ -11,16 +11,19 @@
 # leave (journal recovery included), and classifies it. The workloads:
 #
 #   pages  overwrites and appends of single pages, a three-page write, a
-#          create, rename and create (workload.py, classified by check.py;
-#          ways: natural, range, commit)
+#          create, rename and create (ways: natural, range, commit)
 #   torn   single writes of many pages: in place, into a fragmented
-#          file, appended (torn.py; natural, range, commit)
+#          file, appended (natural, range, commit)
 #   dirs   directory changes across three directories, some made durable
-#          by a file's or a directory's fsync (dirs.py; natural, commit)
+#          by a file's or a directory's fsync (natural, commit)
 #   nest   an fsync of a file or a directory inside directories made
-#          just before and never fsynced (nest.py; natural). Its crash
+#          just before and never fsynced (natural). Its crash
 #          points are every block write, and a scenario counts as lost
 #          only at points after its fsync returned (a mark in the log).
+#
+# All four are the one Go program in this directory (main.go and
+# friends, in the tools module): this script builds it once and drives
+# it as "crash WORKLOAD prep|run|check".
 #
 # ORACLE_WORKLOADS picks some ("torn dirs"); ORACLE_CONFIGS some file
 # system configurations by name.
@@ -32,8 +35,8 @@
 # may still happen on such a drive between two flushes.
 #
 # Needs root, dm-log-writes, losetup, mkfs.ext4, mkfs.xfs, mkfs.btrfs,
-# gcc and git (to build xfstests' replay-log). GitHub's ubuntu-latest has
-# all of them. usage: sudo ./run.sh [OUTDIR]
+# gcc and git (to build xfstests' replay-log) and Go on PATH (to build the
+# oracle). GitHub's ubuntu-latest has all of them. usage: sudo ./run.sh [OUTDIR]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-/tmp/oracle-out}
@@ -75,9 +78,19 @@ for c in "${all_configs[@]}"; do
 done
 workloads=${ORACLE_WORKLOADS:-pages torn dirs nest}
 modes() { case $1 in pages|torn) echo natural range commit ;; dirs) echo natural commit ;; nest) echo natural ;; esac; }
-prog() { case $1 in pages) echo "$here/workload.py" ;; *) echo "$here/$1.py" ;; esac; }
-classify() {
-  case $1 in pages) python3 "$here/check.py" "$2" ;; *) python3 "$here/$1.py" check "$2" ;; esac
+
+# The one binary, built once: every prep, run and check below is it.
+crash="$work/crash"
+(cd "$here/../.." && go build -o "$crash" ./oracle/crash)
+
+# A check mount can still be busy the moment the checker exits (a fresh
+# mount's own kernel work, a probe of the new device): retry a few
+# times, then say who holds it.
+umount_retry() {
+  for _ in 1 2 3 4 5; do umount "$1" && return 0; sleep 0.5; done
+  echo "umount: $1 still busy after retries; holders:"
+  fuser -vm "$1" || true
+  umount "$1"
 }
 
 cleanup() {
@@ -104,13 +117,13 @@ for config in "${configs[@]}"; do
     mount ${opts:+-o "$opts"} /dev/mapper/oracle-log /mnt/oracle
     echo "$name: mounted as $(findmnt -n -o FSTYPE,OPTIONS /mnt/oracle)"
     if [ "$mode" = commit ]; then flusher 700; else flusher 100; fi
-    python3 "$(prog "$wl")" prep /mnt/oracle "$mode"
+    "$crash" "$wl" prep /mnt/oracle
     # The page cache forgets the files, so the workload's one-page
     # writes are one-page folios, written back one by one.
     sync; echo 3 > /proc/sys/vm/drop_caches
     dmsetup message oracle-log 0 mark prep
-    if [ "$wl" = nest ]; then python3 "$(prog "$wl")" run /mnt/oracle; sleep 2
-    else python3 "$(prog "$wl")" run /mnt/oracle "$mode" "$settle"; fi
+    if [ "$wl" = nest ]; then "$crash" nest run /mnt/oracle; sleep 2
+    else "$crash" "$wl" run /mnt/oracle "$mode" "$settle"; fi
     dmsetup message oracle-log 0 mark end
     umount /mnt/oracle
     dmsetup remove oracle-log
@@ -146,8 +159,9 @@ for config in "${configs[@]}"; do
         grep -E "^(Inode|Entry|Free|Block bitmap|Directory|Unattached|Clear|Fix|Truncat|Deleted|Pass|.*i_size|.*i_blocks)" "$work/fsck.out" | head -20 | sed "s/^/$name $wl $mode entry $n: /" >> "$out/fsck.txt" || true
       fi
       if mount ${opts:+-o "$opts"} "$cdev" /mnt/oracle-check 2> "$work/mount.err"; then
-        IFS=$'\t' read -r shapes tree < <(classify "$wl" /mnt/oracle-check)
-        umount /mnt/oracle-check
+        checked=$("$crash" "$wl" check /mnt/oracle-check || true)   # command substitution: the checker has exited
+        IFS=$'\t' read -r shapes tree <<< "$checked"
+        umount_retry /mnt/oracle-check
       else
         shapes="mount-failed"; tree="-"
         echo "$name $wl $mode entry $n: $(head -c 300 "$work/mount.err")" >> "$out/mount-failures.txt"
@@ -160,36 +174,7 @@ for config in "${configs[@]}"; do
   done
 done
 
-python3 - "$out/points.tsv" > "$out/table.md" <<'PY'
-import collections, re, sys
-rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])]
-order = {
-    "pages": ["(some overwrites)", "(some appends)", "(names)", "overwrite-reorder", "append-hole", "append-not-data", "append-not-prefix", "write-torn", "dir-reorder", "dir-rename-split", "synced-lost"],
-    "torn": ["torn-overwrite", "torn-overwrite-not-prefix", "torn-append", "torn-append-not-data", "torn-in-page", "torn-append-mid-page", "synced-lost"],
-    "dirs": ["dir-reorder", "dir-reorder-fsync", "dir-rename-split", "dir-data-lost", "synced-lost"],
-    "nest": [f"(synced:{s})" for s in "abcdefg"] + [f"lost:{s}" for s in "abcdefg"],
-}
-for wl in order:
-    mine = [r for r in rows if r[1] == wl]
-    if not mine:
-        continue
-    points, seen, cols = collections.Counter(), collections.Counter(), []
-    for name, _, mode, n, found, tree in mine:
-        col = f"{name} ({mode})"
-        if col not in cols:
-            cols.append(col)
-        points[col] += 1
-        for s in re.findall(r"\([^)]*\)|\S+", found):
-            seen[(s, col)] += 1
-    print(f"Workload {wl}:")
-    print()
-    print("| shape | " + " | ".join(cols) + " |")
-    print("|---|" + "---|" * len(cols))
-    print("| crash points checked | " + " | ".join(str(points[c]) for c in cols) + " |")
-    for s in order[wl] + ["mount-failed"]:
-        print(f"| {s} | " + " | ".join(str(seen[(s, c)]) if seen[(s, c)] else "-" for c in cols) + " |")
-    print()
-PY
+"$crash" table "$out/points.tsv" > "$out/table.md"
 # The trees in the order the crash points gave them, repeats folded.
 awk -F'\t' '{k=$1" "$2" ("$3")"; if (k!=last) {print ""; print k":"; last=k; prev=""} if ($6!=prev) {print "  from entry "$4": "$6; prev=$6}}' "$out/points.tsv" > "$out/trees.txt"
 { echo "kernel: $(uname -r)"; echo "date: $(date -u +%F)"; echo; cat "$out/table.md"; echo

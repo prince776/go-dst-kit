@@ -11,8 +11,9 @@
 #   frozen  the peer's process is stopped (the kernel still acknowledges,
 #           so this one must NOT fail: it is the control)
 #
-# Run as root. tcp_retries2 is left as shipped unless RETRIES2 is set, and
-# the run then takes as long as the kernel does (about 16 minutes at 15).
+# Run as root, with Go on PATH (to build rto.go). tcp_retries2 is left as
+# shipped unless RETRIES2 is set, and the run then takes as long as the
+# kernel does (about 16 minutes at 15).
 # Output: one line per case, and the retransmissions tcpdump saw.
 #
 #   sudo tools/oracle/net/rto.sh [outdir]
@@ -20,6 +21,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
+
+# The one end of each case, built once (rto.go, in the tools module).
+rto="$out/rto"
+(cd "$here/../.." && go build -o "$rto" ./oracle/net)
 wait_s=${WAIT:-1500}
 
 cases=(drop down frozen)
@@ -59,13 +64,13 @@ for i in "${!cases[@]}"; do
   fi
   echo "$c: tcp_retries2 in the sender's namespace	$(ip netns exec "$a" sysctl -n net.ipv4.tcp_retries2)"
 
-  ip netns exec "$b" python3 "$here/rto.py" serve 10.77.$i.2 7000 &
+  ip netns exec "$b" "$rto" serve 10.77.$i.2 7000 &
   echo $! > "$out/$c.server"
   sleep 0.5
   ip netns exec "$a" tcpdump -i eth0 -tt -n -l "tcp and src 10.77.$i.1" \
     > "$out/$c.pcap.txt" 2>/dev/null &
   rm -f "$out/$c.ready" "$out/$c.go"
-  ip netns exec "$a" python3 "$here/rto.py" send 10.77.$i.2 7000 \
+  ip netns exec "$a" "$rto" send 10.77.$i.2 7000 \
     "$out/$c.ready" "$out/$c.go" > "$out/$c.result" &
   echo $! > "$out/$c.client"
 done

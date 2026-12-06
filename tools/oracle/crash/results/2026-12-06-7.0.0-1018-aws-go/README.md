@@ -1,0 +1,3 @@
+# Crash oracle, 2026-12-06, Linux 7.0.0-1018-aws (GitHub runner)
+
+The first run of the Go port of the oracle (workflow run on branch oracle-go). Every shape agrees with the runs of 2026-12-05 except two. On ext4 `data=writeback` (commit mode), 20 crash points left an append partly written: written and zero pages inside the appended range. The `disk.data-writeback` fault already allows this, and no earlier run had seen it. Torn overwrites, which earlier runs saw on every journalled ext4 and XFS configuration, did not appear on ext4 `nodelalloc` (commit) this time, and did appear on ext4 without a journal (natural). Crash-point counts vary between runs with writeback timing.

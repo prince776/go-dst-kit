@@ -108,26 +108,4 @@ done
 for i in "${!want[@]}"; do wait "$(cat "$out/client.$i")" || true; done
 for i in "${!want[@]}"; do kill "$(cat "$out/dump.$i")" 2>/dev/null || true; done
 
-python3 - "$out" "${want[@]}" <<'PY' | tee "$out/result.md"
-import sys
-out, cases = sys.argv[1], sys.argv[2:]
-def lines(path):
-    rows = []
-    for l in open(path):
-        l = l.rstrip("\n")
-        t, _, what = l.partition("\t")
-        try:
-            rows.append((float(t), what))
-        except ValueError:
-            rows.append((None, l))
-    return rows
-print("| case | simnet | kernel | agree |")
-print("|---|---|---|---|")
-for c in cases:
-    s, k = lines(f"{out}/{c}.sim"), lines(f"{out}/{c}.kernel")
-    same = len(s) == len(k) and all(
-        a[1] == b[1] and (a[0] is None) == (b[0] is None) and (a[0] is None or abs(a[0] - b[0]) <= max(1.5, 0.03 * max(a[0], b[0])))
-        for a, b in zip(s, k))
-    fmt = lambda rows: "<br>".join((f"{t:.1f}s " if t is not None else "") + w for t, w in rows) or "(nothing)"
-    print(f"| {c} | {fmt(s)} | {fmt(k)} | {'yes' if same else '**no**'} |")
-PY
+"$bin" compare "$out" "${want[@]}" | tee "$out/result.md"
