@@ -17,10 +17,6 @@ security module, are different: the program gets them from the World
 (`w.FS()`, `w.Net()`, `dst.Device[T](w, name)`). Things on another
 machine are passed in.
 
-A program could instead wrap its client in `dst.Call` itself, to name
-fault points in production, but that isn't needed and isn't the
-recommended pattern.
-
 ## The program
 
 The payer's production code calls the bank through the client it was
@@ -50,8 +46,8 @@ The test creates the fake and gives it a service host:
 
 <<< @/../examples/systems/payments/payments_test.go#service
 
-The service host is the network endpoint that calls named `bank.*`
-cross. Its process does nothing but stay up (`w.Sleep(time.Hour)`);
+The service host is the network endpoint for calls named `bank.*`. Its
+process does nothing but stay up (`w.Sleep(time.Hour)`);
 `service.outage` powers the host off, and calls are then refused. The
 fake's state is created outside any host, so it outlives an outage. Each
 call then goes through four stages:
@@ -81,7 +77,6 @@ Never put a step in the program or in the wrapper. The fake bank does
 this after "received" and after "paid":
 
 <<< @/../examples/systems/payments/bank_test.go#fake
-
 
 A **step** here is a place where the operation may stop:
 

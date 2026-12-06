@@ -49,8 +49,8 @@ wrapper, at times the seed chooses. The wrapper takes its World from the
 context the program derived from its own World.
 
 If an operation has effects in several steps, such as a debit and then
-a credit, mark each place where it could stop with `dst.Step`, inside the fake's
-method ([half-done
+a credit, mark each place where it could stop with `dst.Step`, inside
+the fake's method ([half-done
 operations](/guides/services#half-done-operations-dst-step)).
 
 ## What a call can do
@@ -134,7 +134,8 @@ documented failure modes in the fake with `dst.Inject`. At least:
 
 ::: warning Crashes need something slow
 With instant fakes, crashes land only *between* requests. Give fault
-points latency (`Options.Points` with `Slow`). A service can pass a
+points latency: enable `points.latency`, or set `Slow` and `Latency` in
+`Options.Points`. A service can pass a
 thousand crash seeds with instant calls and fail most of them once the
 calls are slow.
 :::
