@@ -1,8 +1,7 @@
 # Case study: rosedb and its WAL
 
 rosedb is a Bitcask-style key-value store in Go. Every write is a batch
-appended to a write-ahead log (the separate `wal` library, from the same
-author); an in-memory index maps each key to its position in the log; a
+appended to a write-ahead log (the separate `wal` library, rosedblabs/wal); an in-memory index maps each key to its position in the log; a
 merge rewrites old segments to reclaim space. It promises durability
 with `Options.Sync` (a returned write survives any crash), a prefix of
 the writes after a power loss without it, atomic batches, and "the only
@@ -73,8 +72,7 @@ checked byte for byte.
 
 **Faults.** Power loss with torn writes and power loss inside an I/O call
 (`faults.PowerLossEffects()`), process kills, directory changes that
-survive out of order (`disk.dirs-unordered`), slow fsync, and a separate
-sweep with disk errors (EIO) and full disks.
+survive out of order (`disk.dirs-unordered`), slow fsync, and a separate sweep with disk errors (EIO).
 
 **Planted bugs.** `TestDSTChecksCatchBugs` runs each check against a bug
 planted for it, with every known fix on. Examples: `skip-commit-sync` (a
@@ -91,11 +89,12 @@ chain on purpose.
 
 ## 2. What it found
 
-15 findings. Findings 1 to 11 came from plain sweeps over the contract
-workload; the fork lists its fixes as `DSTFIX` switches behind the
-`dstbugs` tag. Findings 12 to 14 came from a combined sweep with guided
-exploration set up, where every known fix is on. Finding 15 came from the
-sweeps on v0.3.0.
+15 findings. Findings 1 to 11 came from plain sweeps: the contract, crash,
+kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
+switch in the `dstbugs` build. Findings 12 to 14 came from a combined
+sweep (the workload and faults of the guided-exploration experiments,
+with every known fix on), at seed 71 for finding 12 and seed 352 for
+finding 14. Finding 15 came from the sweeps on v0.3.0.
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
@@ -145,9 +144,9 @@ merge exactly between `Close`'s check and its lock loses all 1,000 keys,
 marker are written and never fsynced. At the next open the merge
 installs over the synced originals: it removes them and renames the merge
 output in. A power loss keeps the renames and loses the output's data.
-Opening can fail with `EOF` from the empty marker, and were it to open,
-synced data would be gone. Found by the contract sweep with no faults but
-its final power loss.
+Opening can fail with `EOF`, reading the empty marker. Found by the
+contract sweep with no faults but its final power loss, at seeds 1, 3
+and 5.
 
 **Real bugs that only the rare combination shows (12 to 14).** Each
 needs a power loss after a specific step of a merge's install, with
@@ -186,9 +185,9 @@ the last complete record before writing.
 
 ## 3. On v0.3.0
 
-Every known bug is still caught, by the check meant for it, and all 12
-rows of the planted-bug table. Four of the findings now need the disk
-fault that restores a behaviour v0.3's defaults changed.
+Every known bug is still caught by the check meant for it, and so is
+every row of the planted-bug table. Findings 1, 3, 13 and 14 now need a
+disk fault that restores a behaviour v0.3's defaults changed.
 
 - **`disk.fsync-strict`** for findings 1 and 13. v0.3's default `Sync` of
   a file also makes its name and the directories above it durable, as
@@ -210,15 +209,15 @@ fault that restores a behaviour v0.3's defaults changed.
 - Findings 9 and 10 stay unfixed by scope, and `TestDSTDiskErrors` fails
   on them at seed 2. The mechanism of 10 was confirmed again by replay.
 
-Rates of the 12 plants stay in their old range or better: the recovery
-check caught `skip-commit-sync` on 60 of 100 seeds against 54, the read
-window check `stale-index-update` on 47 against 51. Only the rates of the
-bug-free "fix on" arms changed in kind: each one stays at 0.
+The plants' rates stay comparable: the recovery check caught
+`skip-commit-sync` on 60 of 100 seeds (54 before), and the read window
+check caught `stale-index-update` on 47 (51 before). With a fix on, or a
+plant off, each sweep still has 0 failures from its cause.
 
-**Checks that changed.** No check was weakened. Five edits restored the
+**Checks that changed.** No check was weakened. The edits restored the
 earlier behaviour or fixed test code:
 
-- the two dedicated tests of findings 1, 13 and 3 enable the faults above,
+- the dedicated tests of findings 1, 3 and 13 enable the faults above,
   and detect the bugs at the rates in the table;
 - `TestCloseDuringMerge` raised its step budget from 10M to 40M, because
   v0.3's histories need more steps (seed 1 with the fix finishes in 15.3M
