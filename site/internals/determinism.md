@@ -5,7 +5,7 @@ in the kit depends on replay.
 
 ## Where nondeterminism comes from, and where it goes
 
-A simulated World controls every source but one:
+A simulated World controls every source but two:
 
 | Source | In a simulation |
 |---|---|
@@ -15,6 +15,19 @@ A simulated World controls every source but one:
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort the keys if order decides behaviour |
+| process-wide pools in libraries | **not controlled.** See below |
+
+**Pools that decide how writes are chunked.** A library that keeps buffers
+in a process-wide `sync.Pool` and writes when its buffer fills makes the
+number of writes depend on the buffer it was handed, and so on the seeds
+that ran earlier in the same process. Each write into a World stream is a
+scheduling point, so the seed's schedule then depends on that history: a
+failure found in a sweep may run differently in a fresh process. The known
+case is `encoding/json/v2`'s `MarshalWrite` into a `dst.Pipe` or a
+connection. Its streaming encoders are pooled and flush at three quarters
+of their buffer. `encoding/json`'s `Encoder`, `bufio.Writer` with a fixed
+size, and the compression packages are not affected. Either marshal to
+bytes and write once, or put a fixed-size `bufio.Writer` in between.
 
 Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 `math/rand` or real I/O, is out of its control.
