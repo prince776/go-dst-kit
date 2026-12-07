@@ -30,6 +30,7 @@ var fsChecks = []Check{
 	{"fs/rename", fsRename},
 	{"fs/remove", fsRemove},
 	{"fs/stat", fsStat},
+	{"fs/stat-snapshot", fsStatSnapshot},
 	{"fs/closed-handle", fsClosed},
 	{"fs/unlinked-open-file", fsUnlinked},
 	{"fs/no-escape", fsNoEscape},
@@ -359,6 +360,72 @@ func fsStat(w *dst.World) {
 	must(err)
 	if fi.Size() != 5 {
 		failf("File.Stat size %d", fi.Size())
+	}
+}
+
+// fsStatSnapshot: a FileInfo is a snapshot, as os's is: taken by Stat,
+// File.Stat or a DirEntry before more is written or the file's mode and
+// ModTime move, it keeps saying what it saw ([stat-is-snapshot]).
+func fsStatSnapshot(w *dst.World) {
+	fsys := w.FS()
+	must(dst.WriteFile(fsys, "f", []byte("12345"), 0o644))
+	must(fsys.Mkdir("d", 0o755))
+	must(dst.WriteFile(fsys, "d/e", []byte("xy"), 0o644))
+	must(dst.WriteFile(fsys, "g", []byte("12345"), 0o644))
+	mt1 := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	must(dst.Chtimes(fsys, "f", mt1, mt1))
+	must(dst.Chtimes(fsys, "d/e", mt1, mt1))
+
+	fi1, err := fsys.Stat("f")
+	must(err)
+	f, err := dst.Open(fsys, "f")
+	must(err)
+	defer f.Close()
+	hfi1, err := f.Stat()
+	must(err)
+	es, err := fsys.ReadDir("d")
+	must(err)
+	if len(es) != 1 {
+		failf("ReadDir(d) = %d entries", len(es))
+	}
+	di1, err := es[0].Info()
+	must(err)
+	g, err := fsys.OpenFile("g", os.O_RDWR, 0)
+	must(err)
+	defer g.Close()
+	gfi1, err := g.Stat()
+	must(err)
+
+	must(dst.WriteFile(fsys, "f", []byte("1234567"), 0o644))
+	mt2 := time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
+	must(dst.Chtimes(fsys, "f", mt2, mt2))
+	must(dst.Chmod(fsys, "f", 0o600))
+	must(g.Truncate(1)) // through the same inode gfi1 was taken from
+
+	for _, got := range []struct {
+		what string
+		fi   fs.FileInfo
+	}{
+		{"Stat", fi1}, {"File.Stat", hfi1}, {"DirEntry.Info", di1},
+	} {
+		if got.fi.Size() != 5 && got.what != "DirEntry.Info" {
+			failf("%s taken before a write has Size %d, want the 5 it saw", got.what, got.fi.Size())
+		}
+		if got.fi.ModTime().Equal(mt2) {
+			failf("%s taken before a Chtimes moved with it to %v", got.what, got.fi.ModTime())
+		}
+	}
+	if !fi1.ModTime().Equal(mt1) {
+		failf("Stat's FileInfo has ModTime %v, want the %v it saw", fi1.ModTime(), mt1)
+	}
+	if fi1.Mode().Perm() != 0o644 {
+		failf("Stat's FileInfo has mode %v after a Chmod, want the 0644 it saw", fi1.Mode().Perm())
+	}
+	if gfi1.Size() != 5 {
+		failf("File.Stat taken before a truncate has Size %d, want the 5 it saw", gfi1.Size())
+	}
+	if di1.Size() != 2 || !di1.ModTime().Equal(mt1) {
+		failf("a DirEntry's Info has Size %d, ModTime %v, want the 2 and %v it saw", di1.Size(), di1.ModTime(), mt1)
 	}
 }
 

@@ -154,6 +154,9 @@
 //     operation did nothing.
 //   - [crash-is-legal] After a crash, the disk is in a state the rules
 //     above allow, in either mode.
+//   - [stat-is-snapshot] A FileInfo says what Stat, File.Stat or a
+//     directory entry saw when it was made: later writes and Chmod and
+//     Chtimes calls don't move its Size, Mode or ModTime, as os's doesn't.
 //   - [crash-within-bounds] Whatever the mode and the crash faults on
 //     (writes torn at pages or at any byte, holes, a data=writeback file
 //     system, unordered directory changes, a strict fsync, power lost
@@ -1278,7 +1281,7 @@ func (f *Disk) Stat(name string) (fs.FileInfo, error) {
 	if f.metaError(faults.DiskErrorsMeta(), "meta", "stat") {
 		return nil, pathErr("stat", name, syscall.EIO)
 	}
-	return info{name: path.Base(path.Clean(name)), ino: ino}, nil
+	return stat(path.Base(path.Clean(name)), ino), nil
 }
 
 // ReadDir is os.ReadDir: entries sorted by name.
@@ -1304,26 +1307,35 @@ func (f *Disk) ReadDir(name string) ([]fs.DirEntry, error) {
 func dirEntries(d *inode) []fs.DirEntry {
 	var out []fs.DirEntry
 	for _, n := range slices.Sorted(maps.Keys(d.liveDents)) {
-		out = append(out, fs.FileInfoToDirEntry(info{name: n, ino: d.liveDents[n]}))
+		out = append(out, fs.FileInfoToDirEntry(stat(n, d.liveDents[n])))
 	}
 	return out
 }
 
+// info is a snapshot of an inode taken when the FileInfo is made, as
+// os.Stat's is: what it says doesn't move with later writes or Chmod and
+// Chtimes calls ([stat-is-snapshot]).
 type info struct {
-	name string
-	ino  *inode
+	name    string
+	dir     bool
+	size    int64
+	mode    fs.FileMode
+	modTime time.Time
 }
 
-func (i info) Name() string { return i.name }
-func (i info) Size() int64 {
-	if i.ino.dir {
-		return 0
+func stat(name string, ino *inode) info {
+	i := info{name: name, dir: ino.dir, mode: ino.mode, modTime: ino.modTime}
+	if !ino.dir {
+		i.size = int64(len(ino.live))
 	}
-	return int64(len(i.ino.live))
+	return i
 }
-func (i info) Mode() fs.FileMode  { return i.ino.mode }
-func (i info) ModTime() time.Time { return i.ino.modTime }
-func (i info) IsDir() bool        { return i.ino.dir }
+
+func (i info) Name() string       { return i.name }
+func (i info) Size() int64        { return i.size }
+func (i info) Mode() fs.FileMode  { return i.mode }
+func (i info) ModTime() time.Time { return i.modTime }
+func (i info) IsDir() bool        { return i.dir }
 func (i info) Sys() any           { return nil }
 
 // ---- durability ----
@@ -2206,7 +2218,7 @@ func (h *file) Stat() (fs.FileInfo, error) {
 	if err := h.check("stat"); err != nil {
 		return nil, err
 	}
-	return info{name: path.Base(h.name), ino: h.ino}, nil
+	return stat(path.Base(h.name), h.ino), nil
 }
 
 func (h *file) ReadDir(n int) ([]fs.DirEntry, error) {

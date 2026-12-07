@@ -214,10 +214,41 @@ func osFS(t *testing.T) func() dst.FS {
 	return func() dst.FS { return realworld.New(realworld.Options{Dir: t.TempDir()}).FS() }
 }
 
-// Verifies: [suite-catches]
+// liveStatFS is a real filesystem whose Stat's FileInfo reads through to
+// the file at each call instead of a snapshot: not os semantics, where a
+// FileInfo says what the Stat saw.
+type liveStatFS struct{ dst.FS }
+
+// Unwrap lets the dst helpers reach the wrapped FS's optional methods.
+func (f liveStatFS) Unwrap() any { return f.FS }
+
+func (f liveStatFS) Stat(name string) (fs.FileInfo, error) {
+	fi, err := f.FS.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	return liveInfo{FileInfo: fi, fsys: f.FS, name: name}, nil
+}
+
+type liveInfo struct {
+	fs.FileInfo
+	fsys dst.FS
+	name string
+}
+
+func (i liveInfo) Size() int64 {
+	fi, err := i.fsys.Stat(i.name)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// Verifies: [suite-catches], [stat-is-snapshot]
 // Fails if: the suites report a failure for the built-in devices or the
-// OS's, or (negative) miss a rename that won't replace its target or a
-// listener that won't close, or blame another check for them.
+// OS's, or (negative) miss a rename that won't replace its target, a
+// listener that won't close or a Stat whose FileInfo reads through to the
+// file, or blame another check for them.
 func TestSuiteCatches(t *testing.T) {
 	expect := func(name string, run func(r *recorder), want []string) {
 		t.Helper()
@@ -234,6 +265,8 @@ func TestSuiteCatches(t *testing.T) {
 
 	wrongReal := func() dst.FS { return wrongFS{osFS(t)()} }
 	expect("os filesystem, rename won't replace", func(r *recorder) { devicetest.RealFS(r, wrongReal) }, []string{"fs/rename"})
+	liveReal := func() dst.FS { return liveStatFS{osFS(t)()} }
+	expect("os filesystem, Stat not a snapshot", func(r *recorder) { devicetest.RealFS(r, liveReal) }, []string{"fs/stat-snapshot"})
 	expect("simdisk, rename won't replace", func(r *recorder) {
 		devicetest.FS(r, func(env sim.Env) device.Disk {
 			return wrongDisk{dsttest.DefaultDisk(env).(*simdisk.Disk)}
