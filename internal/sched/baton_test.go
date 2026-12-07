@@ -77,6 +77,43 @@ func TestStallCountsFromTheBaton(t *testing.T) {
 	}
 }
 
+// Verifies: [stall-warns-blocked]
+// Fails if: the watcher spends a step's one look on an empty first
+// sample — the holder took the baton and the OS hasn't run it past the
+// scheduler's own resume path yet (a loaded machine) — and never warns a
+// holder blocked well past StallWarn once it does become visible.
+func TestStallRetriesAnInvisibleHolder(t *testing.T) {
+	calls := 0 // only the watcher samples: written before it starts, read after it ends
+	holderHook = func() sample {
+		calls++
+		if calls == 1 {
+			return sample{} // the OS hasn't run the holder past its resume path yet
+		}
+		return blockedSm // blocked outside the World once it runs
+	}
+	defer func() { holderHook = nil }()
+	s := New(Options{Seed: 1, StallWarn: 40 * time.Millisecond, Watchdog: time.Hour})
+	task := s.Spawn(s.NewMachine("m"), "holder", func() {})
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { s.watch(stop); close(done) }()
+	s.running.Store(task)
+	s.stepGen.Store(2) // taken
+	var ws []Warning
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if ws = s.Warnings(); len(ws) > 0 {
+			break
+		}
+	}
+	close(stop)
+	<-done
+	s.running.Store(nil)
+	s.Shutdown()
+	if len(ws) != 1 || ws[0].Kind != "blocked" || ws[0].What != "chan receive" {
+		t.Fatalf("a holder blocked past StallWarn, invisible to its first sample: warned of %+v after %d samples", ws, calls)
+	}
+}
+
 // Verifies: [sample-is-the-step]
 // Fails if: a sample that ends after the stalled step did (a slow one: a
 // process with many goroutines parked for good) is taken as that step's,

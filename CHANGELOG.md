@@ -317,6 +317,13 @@ fake of your own that holds much data should implement or register one
   machine is no longer failed as looping. Under `-race` the limit is
   50s. Its message gives the CPU used, and names go-dst-kit's own code
   when the goroutine was in it.
+- **The stall watcher no longer gives up on a step whose holder the OS
+  hasn't run yet.** Its one sample per step could land in the window
+  after the holder goroutine took the baton and before the OS ran it
+  into the step's code (a loaded machine); that empty sample was taken
+  as the step's, so a run blocked outside the World was never warned
+  of. The watcher now looks again next tick, and warns once the holder
+  is visible, as it promises to.
 - **`disk.holes` hits a never-synced file at its configured rate.** In
   an ordered disk's crash, a file that had never been synced drew
   `disk.holes` once per unsynced write, so it got holes in almost every

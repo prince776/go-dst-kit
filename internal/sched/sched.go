@@ -2190,7 +2190,16 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 					continue // the step ended while sampling ([sample-is-the-step])
 				}
 				if !looked {
-					looked, first = true, sm
+					// A sample that finds nothing is not the step's: the
+					// holder took the baton and the OS hasn't run it past
+					// the scheduler's own resume path (a loaded machine),
+					// which is the scheduler's wait, not the step's
+					// ([stall-counts-from-the-baton]). Don't spend the
+					// step's one look on it: look again next tick, rather
+					// than give a stalled step up unsampled.
+					if sm.found {
+						looked, first = true, sm
+					}
 				} else {
 					busy = true
 				}
