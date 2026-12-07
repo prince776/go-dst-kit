@@ -68,8 +68,6 @@ the tests name them:
 | C9 | events: `NotifyJoin` and `NotifyLeave` alternate per name and match `Members()` |
 | C14 | `SendReliable` that returned nil to a target that stayed up arrives |
 | C15 | a direct probe of X that `NotifyPingComplete` reports came from X (the ack payload names the responder) |
-| C19 | no node comes back from the dead through push-pull |
-| C24 | push-pull handlers do not leak |
 
 **Planted bugs.** Each check has a bug planted for it behind a `dstbugs`
 switch, shown to make the check fail before any sweep counts as a
@@ -111,9 +109,10 @@ the work from memberlist's open issues, and went in as targeted tests.
 | #312 | push-pull revives a gone node: a process that reaped it learns it alive from a third party | the mechanism, after a detection: found by **guided exploration only**. Its persistence ("for hours") was not seen |
 
 Of the 11 open issues, 5 were reproduced, #312's mechanism was reached,
-#75 is not a bug, #261 is fixed upstream since, #229 did not reproduce,
-and two are out of reach (below). The first sweeps, run blind (before
-the issues were read), found none of the 11.
+#75 is not a bug, #261 has been fixed upstream since, #229 did not
+reproduce, #259 is out of reach of the hunt mix and #311 is reached but
+does not fail (both below). The sweeps run blind, before the issues were
+read, found none of the 11.
 
 ### Notable findings
 
@@ -138,9 +137,8 @@ receiver ack after `NotifyMsg` and the sender wait.
 **A node revived after it was reaped (#312, guided only).** A node that
 was declared dead and reaped is learned alive again from a third party's
 push-pull. Two 1,000-seed plain hunts never reached it. Guided
-exploration did, with two forks from a rare cluster state, where a process
-held some member suspect or dead and machines were down, with no extra
-fault at the fork. A candidate fix, `fix-reaped-tombstone`, keeps a
+exploration did: forks from rare abstract states of the cluster, two
+deep, with no fault injected at the fork. A candidate fix, `fix-reaped-tombstone`, keeps a
 reaped node's incarnation and refuses an alive at or below it. It is a
 design change, so it is not on by default.
 
@@ -149,10 +147,11 @@ packet. With a meta near `MetaMaxSize` and a 512-byte `UDPBufferSize`,
 `UpdateNode`'s alive is never broadcast, and `UpdateNode(0)` waits for
 good. The creation path has the same hole: a meta accepted at `Create`
 spreads by push-pull alone. A plain sweep found the `UpdateNode` case.
-The `Create` case came out of the join flood, a workload that fills one
-node with joins, and was found by guided exploration from a progress
-level (the longest a process held another dead) with the refusal-count
-quantity on; 200 plain seeds did not hit it.
+The `Create` case came out of the join flood, a workload that floods
+the cluster with joins. Guided exploration found it by forking from a
+progress level (the longest a process had held another node's current
+process dead), with the count of refused push-pulls as a second progress
+quantity. 200 plain seeds did not hit it.
 
 **Not found.** Issue #259, handlers piling up under a join flood, needs
 128 concurrent push-pull handlers. The hunt mix tops out near 24
@@ -172,7 +171,7 @@ See [Guided exploration](/guides/guided-exploration).
 
 Every plant is still caught by the check meant for it, and all 11
 scripted reproducers pass in both directions (the bug on upstream, gone
-with its fix). All 15 simulation sweeps pass at their own seed counts, and
+with its fix). All the simulation sweeps pass at their own seed counts, and
 no check or fault mix changed.
 
 - **The plant table.** 30 of 32 plants land in their earlier range, in
@@ -181,8 +180,9 @@ no check or fault mix changed.
   before), but 400 more seeds found it 4 times (C5 at seeds 146, 228 and
   357, and C18 at 339), about 1%: a weak plant that stays weak, not a lost
   catch. `join-counts-failures` is caught by its check (C16) on 7 of 20
-  seeds, and one seed (11) is also caught by C5, as in the earlier
-  kit version.
+  seeds, and seed 11 fails by C5 instead, a check the plant does not
+  name. The plant's own test is strict about that, so it reports it. The
+  same cross-catch showed on the earlier kit version.
 - **A scripted test can pass empty.** Seeds run in worker processes on
   v0.3, so a scripted test that collected its outcomes in variables
   captured by the setup closure saw zeros. Four failed loudly, and three
