@@ -19,6 +19,10 @@
 //	dstbench -seeds 1000 -bug lost-update
 //	dstbench -held-out -out results.json
 //
+// The -dst.* flags a sweep keeps (-dst.parallel, -dst.strict, -dst.budget,
+// -dst.exploreby, -dst.bundle) are forwarded to every cell; setting any
+// other -dst.* flag is an error, not a no-op.
+//
 // It exits 1 when the baseline failed or a cell's numbers are incomplete.
 //
 // Verified:
@@ -143,6 +147,11 @@ func main() {
 	explore := flag.Bool("explore", false, "run each cell as guided exploration (-dst.explore) of -seeds runs, not a sweep")
 	flag.Parse()
 
+	fwd, err := dstArgs()
+	if err != nil {
+		fatal(err)
+	}
+
 	data, err := os.ReadFile(*cfgPath)
 	if err != nil {
 		fatal(err)
@@ -162,7 +171,7 @@ func main() {
 		if *onlyTest != "" && test != *onlyTest {
 			return
 		}
-		c, err := measure(dir, cfg, bugName, test, reached, *seeds, *first, *explore)
+		c, err := measure(dir, cfg, bugName, test, reached, *seeds, *first, *explore, fwd)
 		if err != nil {
 			fatal(fmt.Errorf("%s under %s: %w", orBaseline(bugName), test, err))
 		}
@@ -202,8 +211,61 @@ func orBaseline(name string) string {
 	return name
 }
 
-// measure runs one sweep with one bug re-inserted (none for "").
-func measure(dir string, cfg config, bugName, test, reached string, seeds int, first string, explore bool) (cell, error) {
+// dstForward is the -dst.* flags that make sense for every cell's sweep:
+// set on dstbench, they are forwarded to the go test children as set.
+var dstForward = map[string]bool{
+	"dst.parallel":  true,
+	"dst.strict":    true,
+	"dst.budget":    true,
+	"dst.exploreby": true,
+	"dst.bundle":    true,
+}
+
+// dstWhyNot is why a -dst.* flag set on dstbench isn't forwarded: the
+// flag is dstbench's own call to make, or replays a single run.
+var dstWhyNot = map[string]string{
+	"dst.keepgoing": "dstbench sets it: a cell needs every seed, not the first failures",
+	"dst.corpus":    "dstbench sets -dst.corpus=false: a cell measures fresh seeds, not corpus replays",
+	"dst.save":      "dstbench doesn't save: its failures are bugs it re-inserted, not corpus entries",
+	"dst.json":      "dstbench sets it: a cell's records go to its own file",
+	"dst.seeds":     "use dstbench's -seeds",
+	"dst.first":     "use dstbench's -first",
+	"dst.explore":   "use dstbench's -explore (and -seeds for the runs)",
+	"dst.seed":      "a cell is a sweep; replay one seed with go test in the target",
+	"dst.path":      "a cell is a sweep; replay one path with go test in the target",
+	"dst.v":         "the event log is for one seed or path: replay it with go test in the target",
+	"dst.breakat":   "the debugger stop is for one seed or path: replay it with go test in the target",
+	"dst.inprocess": "debugging a sweep in one process: run go test in the target",
+}
+
+// dstArgs is the -dst.* flags the user set, as arguments for the go test
+// children (importing dsttest registered them on dstbench's own flag set,
+// which is why -h shows them). A flag that would mean nothing to a cell —
+// one dstbench sets itself, or one for replaying a single run — is
+// rejected, naming the flag, rather than silently dropped.
+func dstArgs() ([]string, error) {
+	var fwd []string
+	var err error
+	flag.Visit(func(f *flag.Flag) {
+		if !strings.HasPrefix(f.Name, "dst.") {
+			return
+		}
+		switch {
+		case dstForward[f.Name]:
+			fwd = append(fwd, "-"+f.Name+"="+f.Value.String())
+		case dstWhyNot[f.Name] != "":
+			err = errors.Join(err, fmt.Errorf("-%s is dropped by dstbench (%s)", f.Name, dstWhyNot[f.Name]))
+		default:
+			err = errors.Join(err, fmt.Errorf("-%s is unknown to dstbench (the kit and dstbench differ in version?)", f.Name))
+		}
+	})
+	sort.Strings(fwd)
+	return fwd, err
+}
+
+// measure runs one sweep with one bug re-inserted (none for ""), fwd the
+// user's -dst.* flags (dstArgs).
+func measure(dir string, cfg config, bugName, test, reached string, seeds int, first string, explore bool, fwd []string) (cell, error) {
 	tmp, err := os.CreateTemp("", "dstbench-*.jsonl")
 	if err != nil {
 		return cell{}, err
@@ -216,6 +278,7 @@ func measure(dir string, cfg config, bugName, test, reached string, seeds int, f
 	}
 	args = append(args, cfg.Package, "-dst.keepgoing", "-dst.corpus=false", "-dst.json="+tmp.Name(),
 		fmt.Sprintf("-dst.seeds=%d", seeds), "-dst.first="+first)
+	args = append(args, fwd...)
 	if explore {
 		args = append(args, fmt.Sprintf("-dst.explore=%d", seeds))
 	}

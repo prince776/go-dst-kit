@@ -2,9 +2,58 @@ package main
 
 import (
 	"errors"
+	"flag"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// Checks: a -dst.* flag a cell keeps is forwarded to the go test children
+// (-dst.parallel, -dst.bundle); one dstbench sets itself or that replays
+// a single run is rejected naming the flag, as is one the maps don't
+// know; and dstbench's own flags aren't forwarded. Fails if -dst.parallel
+// is silently dropped, a set -dst.seeds passes, or a -dst.* flag dsttest
+// registers (in the binary's real flag set) is unclassified — one added
+// to dsttest must be forwarded or rejected here, not dropped.
+func TestDstArgs(t *testing.T) {
+	saved := flag.CommandLine
+	defer func() { flag.CommandLine = saved }()
+	run := func(args ...string) ([]string, error) {
+		fs := flag.NewFlagSet("dstbench", flag.ContinueOnError)
+		fs.Int("dst.parallel", 0, "")
+		fs.String("dst.bundle", "", "")
+		fs.Int("dst.seeds", 0, "")
+		fs.Bool("dst.keepgoing", false, "")
+		fs.Int("dst.newthing", 0, "") // one the maps don't know
+		fs.Int("seeds", 300, "")    // dstbench's own
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		flag.CommandLine = fs
+		return dstArgs()
+	}
+
+	fwd, err := run()
+	if err != nil || len(fwd) != 0 {
+		t.Errorf("no -dst flags set: %v, %v", fwd, err)
+	}
+	fwd, err = run("-dst.parallel=4", "-dst.bundle=off", "-seeds=10")
+	if err != nil || !slices.Equal(fwd, []string{"-dst.bundle=off", "-dst.parallel=4"}) {
+		t.Errorf("-dst.parallel=4 -dst.bundle=off -seeds=10: %v, %v", fwd, err)
+	}
+	for _, args := range [][]string{{"-dst.seeds=5"}, {"-dst.keepgoing"}, {"-dst.newthing=1"}} {
+		name, _, _ := strings.Cut(args[0], "=")
+		if _, err := run(args...); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v, want an error naming the flag", args[0], err)
+		}
+	}
+
+	saved.VisitAll(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "dst.") && !dstForward[f.Name] && dstWhyNot[f.Name] == "" {
+			t.Errorf("-%s is registered by dsttest and neither forwarded nor rejected", f.Name)
+		}
+	})
+}
 
 // The feature split flags real differences, not small-count noise. Fails
 // if 1/141 against 7/159 (seen on llm-tor) counts, or 0/148 against
