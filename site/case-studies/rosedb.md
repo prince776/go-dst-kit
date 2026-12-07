@@ -212,7 +212,7 @@ disk fault that restores a behaviour v0.3's defaults changed.
 The plants' rates stay comparable: the recovery check caught
 `skip-commit-sync` on 60 of 100 seeds (54 before), and the read window
 check caught `stale-index-update` on 47 (51 before). With a fix on, or a
-plant off, each sweep still has 0 failures from its cause.
+plant off, the sweep passes, apart from the chimera below.
 
 **Checks that changed.** No check was weakened. The edits restored the
 earlier behaviour or fixed test code:

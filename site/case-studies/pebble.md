@@ -19,8 +19,8 @@ of hand edits kept beside it so the migration reruns from the base commit
 draw and file operation Pebble makes goes through a World, and the
 simulated disk replaces the file system. Pebble's own test suite passes
 on the migrated tree, test by test against the base. The migration also
-covered randomness and finalizers (a pooled value freed by a finalizer is
-not deterministic) and `dstlint` over the result.
+covered randomness and finalizers, and `dstlint` reports nothing in
+the library's code.
 
 **One workload, W1.** Per seed it draws a configuration (key count,
 writers, readers, batch sizes, memtable and level sizes, cache,
@@ -40,7 +40,7 @@ an I/O call, directory changes that survive out of order, ENOSPC and EIO
 corruption (a bit flip or a misdirected 4 KB page) in a separate sweep,
 `TestDSTW1Corrupt`.
 
-**Checks.** The harness has 16 numbered checks. Some of them:
+**Checks.** The harness has numbered checks (C1 and up). Some of them:
 
 | Check | What it requires |
 |---|---|
@@ -186,14 +186,14 @@ from 77 to 6,465 and it still could not steer the last push.
 
 ## 3. On v0.3.0
 
-Every known bug with a deterministic test is still caught. 33 of the 33
-unit tests catch their bug with the fix off, and pass with it on, with
-two exceptions that were known on the earlier kit: the second mechanism of
-F8 fails on Pebble with every fix (a known base bug with no candidate
-fix), and F33's fix on exposes the already-parked "Release called on a
-BufferPool with in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
+Every known bug with a deterministic unit test (33 findings and #6229)
+is still caught with its fix off. With the fix on they pass, except two
+cases that were known before: the second mechanism of F8 fails on Pebble
+with every fix (a known base bug with no candidate fix), and with F33's
+fix on the retry hits the parked "Release called on a BufferPool with
+in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
 plain unit test and still fire in the unfixed sweep (F1 at seeds 4, 19,
-32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22; and so on). The
+32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22). The
 baseline passes: 300 seeds of `TestDSTW1` with every fix, 50 seeds of the
 corruption sweep, and the sweep with no plant.
 
@@ -249,12 +249,14 @@ Fix switches are named in the table above and listed as `knownFixes` in
 
 ## 5. What it left open
 
+The fork's record lists these as open:
+
+
 - Seed 2130 (C1: an acknowledged synced excise-ingest lost, with the WAL
   on its own disk, after a failed `Open`) is unexplained.
 - Seven seeds (53, 113, 150, 365, 430, 703 and 956) replay to different
   histories on different runs, though their draws and yields are
   identical. The cause is in Pebble-side data, not the garbage collector,
   per-processor pools or the harness's maps.
-- A seed that fails in the corruption sweep with "Release called on a
-  BufferPool with in-use buffers" (seed 1834) is parked, and may be the
-  blob-rewrite path of F33.
+- Seed 1834 ("Release called on a BufferPool with in-use buffers") is
+  parked, and may be the blob-rewrite path of F33.
