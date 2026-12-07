@@ -462,7 +462,7 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 	if !ok {
 		return nil, pathErr("stat", name, fs.ErrNotExist)
 	}
-	return info{path.Base(c), ino}, nil
+	return newInfo(path.Base(c), ino), nil
 }
 
 func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
@@ -492,7 +492,7 @@ func (f *FS) list(c string) []fs.DirEntry {
 		if strings.Contains(rel, "/") && !f.bugs.NoDelimiter {
 			continue // deeper: not this directory's entry
 		}
-		out = append(out, fs.FileInfoToDirEntry(info{rel, f.live[n]}))
+		out = append(out, fs.FileInfoToDirEntry(newInfo(rel, f.live[n])))
 	}
 	return out
 }
@@ -656,26 +656,33 @@ func (ino *inode) resize(size int64) {
 
 // ---- files ----
 
+// info is what Stat saw when it was made, as os.Stat's FileInfo is: later
+// writes, Chmod and Chtimes don't move it (the device suite's
+// fs/stat-snapshot check).
 type info struct {
-	name string
-	ino  *inode
+	name    string
+	dir     bool
+	size    int64
+	mode    fs.FileMode
+	modTime time.Time
 }
 
-func (i info) Name() string { return i.name }
-func (i info) Size() int64 {
-	if i.ino.dir {
-		return 0
+// newInfo snapshots ino under name.
+func newInfo(name string, ino *inode) info {
+	i := info{name: name, dir: ino.dir, mode: ino.mode, modTime: ino.mtime}
+	if ino.dir {
+		i.mode |= fs.ModeDir
+	} else {
+		i.size = int64(len(ino.data))
 	}
-	return int64(len(i.ino.data))
+	return i
 }
-func (i info) Mode() fs.FileMode {
-	if i.ino.dir {
-		return fs.ModeDir | i.ino.mode
-	}
-	return i.ino.mode
-}
-func (i info) ModTime() time.Time { return i.ino.mtime }
-func (i info) IsDir() bool        { return i.ino.dir }
+
+func (i info) Name() string       { return i.name }
+func (i info) Size() int64        { return i.size }
+func (i info) Mode() fs.FileMode  { return i.mode }
+func (i info) ModTime() time.Time { return i.modTime }
+func (i info) IsDir() bool        { return i.dir }
 func (i info) Sys() any           { return nil }
 
 // file is an open handle.
@@ -848,7 +855,7 @@ func (h *file) Stat() (fs.FileInfo, error) {
 	if err := h.check("stat"); err != nil {
 		return nil, err
 	}
-	return info{path.Base(path.Clean(h.name)), h.ino}, nil
+	return newInfo(path.Base(path.Clean(h.name)), h.ino), nil
 }
 
 // Chmod is (*os.File).Chmod.
