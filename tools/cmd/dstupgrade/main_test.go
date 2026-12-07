@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/modfile"
 )
 
 // Checks: every rewrite, on a module written against the old API
@@ -127,6 +129,54 @@ func TestExpectRewrite(t *testing.T) {
 	changed, problems, err = upgrade(dir, []string{"./..."}, []string{""}, &out)
 	if err != nil || changed != 0 || problems != 2 {
 		t.Errorf("a second run: changed %d, problems %d, err %v, want 0, 2, nil:\n%s", changed, problems, err, out.String())
+	}
+}
+
+// Checks: the go.mod's requirement of the kit is bumped to the release
+// dstupgrade upgrades to and the output says to run `go mod tidy`; a
+// replace, a requirement already there or newer, and a module that
+// doesn't use the kit leave the go.mod and the output alone.
+// Fails if: the bump is lost, a replace is overridden, or the tidy note
+// prints when the go.mod didn't change.
+func TestBumpKit(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		goMod       string
+		wantRequire string
+		wantNote    bool
+	}{
+		{"v0.2.0", "module example.com/m\n\ngo 1.25.0\n\nrequire " + kit + " v0.2.0\n", kitVersion, true},
+		{"replaced", "module example.com/m\n\ngo 1.25.0\n\nrequire " + kit + " v0.2.0\n\nreplace " + kit + " => ../kit\n", "v0.2.0", false},
+		{"replaced elsewhere", "module example.com/m\n\ngo 1.25.0\n\nrequire " + kit + " v0.2.0\n\nreplace example.com/x => ../x\n", kitVersion, true},
+		{"already current", "module example.com/m\n\ngo 1.25.0\n\nrequire " + kit + " " + kitVersion + "\n", kitVersion, false},
+		{"newer", "module example.com/m\n\ngo 1.25.0\n\nrequire " + kit + " v0.4.0\n", "v0.4.0", false},
+		{"no kit", "module example.com/m\n\ngo 1.25.0\n", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, "go.mod"), []byte(c.goMod), 0o644)
+			var out strings.Builder
+			if _, _, err := upgrade(dir, []string{"./..."}, []string{""}, &out); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+			f, err := modfile.Parse("go.mod", data, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, r := range f.Require {
+				if r.Mod.Path == kit {
+					got = r.Mod.Version
+				}
+			}
+			if got != c.wantRequire {
+				t.Errorf("the kit's requirement is %q, want %q (go.mod:\n%s)", got, c.wantRequire, data)
+			}
+			if note := strings.Contains(out.String(), "run `go mod tidy`"); note != c.wantNote {
+				t.Errorf("the go mod tidy note printed %v, want %v:\n%s", note, c.wantNote, out.String())
+			}
+		})
 	}
 }
 

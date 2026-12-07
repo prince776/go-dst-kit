@@ -5,18 +5,19 @@
 // that a program can do. It works from types, not text, so a rename touches only the kit's own names: a Crash method of
 // your own, or a device's, is left alone.
 //
-// Run it in the module to upgrade, after `go get` of the new kit, with
-// the tree committed (review the result with git diff):
+// Run it in the module to upgrade, with the tree committed (review the
+// result with git diff):
 //
 //	dstupgrade [-tags dstbugs] [packages]   (default ./...)
 //
-// It first moves the import paths (a text change in every .go file under
-// the current directory), then type-checks the packages, test files
-// included, and rewrites what the old names left broken, repeating until
-// nothing changes. -tags names build tags whose files are rewritten too,
-// in another load with the tags set. Last it lists what still fails to
-// type-check, with a hint for the kit's names it can't rewrite, and what
-// a rewrite leaves to check.
+// It first bumps the go.mod's requirement of the kit to v0.3.0 (leaving a
+// replace alone) and moves the import paths (a text change in every .go
+// file under the current directory), then type-checks the packages, test
+// files included, and rewrites what the old names left broken, repeating
+// until nothing changes. -tags names build tags whose files are rewritten
+// too, in another load with the tags set. Last it lists what still fails
+// to type-check, with a hint for the kit's names it can't rewrite, and
+// what a rewrite leaves to check.
 //
 // Exit status: 0 if everything type-checks, 1 if problems are left, 2 on
 // a usage or load error.
@@ -36,6 +37,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -84,6 +87,10 @@ func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, e
 		return 0, 0, err
 	}
 	changed := map[string]bool{}
+	modChanged, err := bumpKit(dir)
+	if err != nil {
+		return 0, 0, err
+	}
 	if err := moveImports(dir, changed); err != nil {
 		return 0, 0, err
 	}
@@ -144,10 +151,59 @@ func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, e
 	for _, k := range sortedKeys(notes) {
 		fmt.Fprintln(out, "to check: "+rel(dir, k)+": "+notes[k])
 	}
+	if modChanged {
+		fmt.Fprintln(out, "go.mod now requires "+kit+" "+kitVersion+"; go.sum still has the old hashes: run `go mod tidy`")
+	}
 	return len(changed), problems, nil
 }
 
 func rel(dir, line string) string { return strings.TrimPrefix(line, dir+string(filepath.Separator)) }
+
+// kitVersion is the release dstupgrade upgrades a module to.
+const kitVersion = "v0.3.0"
+
+// bumpKit sets the go.mod's requirement of the kit to the release
+// dstupgrade upgrades to, unless the kit is replaced (a replaced
+// requirement's version means nothing) or the requirement is already that
+// or newer. It returns whether the go.mod changed.
+func bumpKit(dir string) (bool, error) {
+	path := filepath.Join(dir, "go.mod")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	f, err := modfile.Parse(path, data, nil)
+	if err != nil {
+		return false, err
+	}
+	var req *modfile.Require
+	for _, r := range f.Require {
+		if r.Mod.Path == kit {
+			req = r
+			break
+		}
+	}
+	if req == nil {
+		return false, nil // not a kit module
+	}
+	for _, r := range f.Replace {
+		if r.Old.Path == kit && (r.Old.Version == "" || r.Old.Version == req.Mod.Version) {
+			return false, nil
+		}
+	}
+	if semver.Compare(req.Mod.Version, kitVersion) >= 0 {
+		return false, nil
+	}
+	if err := f.AddRequire(kit, kitVersion); err != nil {
+		return false, err
+	}
+	f.Cleanup()
+	out, err := f.Format()
+	if err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(path, out, 0o644)
+}
 
 func load(dir string, patterns []string, tags string) ([]*packages.Package, error) {
 	cfg := &packages.Config{
