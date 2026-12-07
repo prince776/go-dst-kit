@@ -129,6 +129,23 @@ fake of your own that holds much data should implement or register one
   so a map ranged over shows at the range, not where its effect is seen.
   Its four pinpointing reruns write bundles; two that played differently
   are kept as `A` and `B` for `dst diff`.
+- **A powered-off host's World allows only bare filesystem reads and
+  writes** (what inspecting or patching its disk needs); anything else
+  on it — a goroutine, a timer, a listen, and an open or write that
+  fsyncs, which waits out the disk's latency — fails the run as misuse.
+  A `Final` check that reopens a store after the last power loss must do
+  it from a boot, as a real restart would:
+
+  ```go
+  h.Final("restarts clean", func(w *dst.World) error {
+      db.PowerOn() // boots the host: its start func runs the store again
+      // ... let the workload reopen the store, then check it here
+      return nil
+  })
+  ```
+
+  Opening the store on `db.World()` while the host is off instead waits
+  on the open's fsync, and the run reports the misuse.
 - **`dst diff` compares steps.** Bundles are `dst-bundle/2.1` and hold
   every step (`steps.tsv.gz`); `diff` names the first step two runs
   differ at even when every logged event agrees, and says when a bundle
@@ -158,14 +175,29 @@ fake of your own that holds much data should implement or register one
 - Seeds run in **worker processes**, so a setup function's writes to the
   test function's variables aren't seen by the test after the sweep:
   report per-run values with `Harness.Note` and read them from the
-  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). In a worker, the
-  test's earlier `Run`, `Sweep`, `Explore` and `Plants` calls return the
-  reports they returned in the test's process, so a test can assert
-  between sweeps (a planted bug's sweep must fail, then the fix's must
-  pass). A worker whose test takes another path before its sweep (a run
-  more or less, or with other options) fails the sweep, saying which
-  run differed. Reports past 64 MiB in all aren't handed over: there
-  the earlier call returns an empty report.
+  `Report` (`dsttest.NotesOf`, `dsttest.SumNotes`). The run's state is
+  the worker's too: **assert inside the run, not after `Sweep`** — a
+  test that reads a package variable the system wrote during the run
+  (how many records the store kept, say) reads its own process's zero:
+
+  ```go
+  var kept int // the store increments it
+
+  rep := dsttest.Sweep(t, opts, setup)
+  if kept == 0 { /* always: the worker's kept isn't this process's */ }
+  ```
+
+  Fail in the run instead, with `h.Failf` or a `Final` check, or note
+  the count with `h.Note` and read it from the report. `RunSeed` and
+  `RunPath` run in the test's process, so a replay's writes are seen.
+  In a worker, the test's earlier `Run`, `Sweep`, `Explore` and
+  `Plants` calls return the reports they returned in the test's
+  process, so a test can assert between sweeps (a planted bug's sweep
+  must fail, then the fix's must pass). A worker whose test takes
+  another path before its sweep (a run more or less, or with other
+  options) fails the sweep, saying which run differed. Reports past
+  64 MiB in all aren't handed over: there the earlier call returns an
+  empty report.
 - **`dstlint -only rule[,rule]`** reports just the rules named, to adopt
   the linter one rule at a time. With `-disable` too, `-only` chooses
   and `-disable` takes away. An unknown name is an error listing the
@@ -319,7 +351,21 @@ fake of your own that holds much data should implement or register one
   `fault.Enable(faults.StrictPOSIX()...)` turns all three on. **A test
   that relied on the old defaults to find a missing directory fsync or
   a record torn mid-line must add it**: those are portability bugs,
-  which a default Linux file system hides.
+  which a default Linux file system hides. So a v0.2 suite that catches
+  a missing fsync can go green on v0.3 with the bug still there: a
+  write whose directory is never synced now survives every crash, and a
+  record torn mid-line is never seen. Turn the strict faults on where
+  the suite needs them —
+
+  ```go
+  dsttest.Sweep(t, dsttest.Options{
+      Seeds:  100,
+      Faults: fault.Enable(faults.StrictPOSIX()...),
+  }, setup)
+  ```
+
+  — or the one fault it is about, `fault.Enable("disk.fsync-strict")`
+  or `fault.Enable("disk.torn-bytes")`.
   - **An fsync keeps the path to what it covers.** A file's `Sync` now
     also makes the file's name durable, and any `Sync` the creation of
     every directory above that wasn't durable yet. No file system in

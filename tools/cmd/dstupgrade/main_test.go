@@ -182,10 +182,11 @@ func TestSometimesRewrite(t *testing.T) {
 }
 
 // Checks: the go.mod's requirement of the kit is bumped to the release
-// dstupgrade upgrades to and the output says to run `go mod tidy`; a
+// dstupgrade upgrades to and the output points at a go.work replace
+// while that release is unpublished (a `go mod tidy` can't fetch it); a
 // replace, a requirement already there or newer, and a module that
 // doesn't use the kit leave the go.mod and the output alone.
-// Fails if: the bump is lost, a replace is overridden, or the tidy note
+// Fails if: the bump is lost, a replace is overridden, or the note
 // prints when the go.mod didn't change.
 func TestBumpKit(t *testing.T) {
 	for _, c := range []struct {
@@ -222,8 +223,8 @@ func TestBumpKit(t *testing.T) {
 			if got != c.wantRequire {
 				t.Errorf("the kit's requirement is %q, want %q (go.mod:\n%s)", got, c.wantRequire, data)
 			}
-			if note := strings.Contains(out.String(), "run `go mod tidy`"); note != c.wantNote {
-				t.Errorf("the go mod tidy note printed %v, want %v:\n%s", note, c.wantNote, out.String())
+			if note := strings.Contains(out.String(), "go work edit -replace "+kit+"="); note != c.wantNote {
+				t.Errorf("the go.work note printed %v, want %v:\n%s", note, c.wantNote, out.String())
 			}
 		})
 	}

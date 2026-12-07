@@ -155,7 +155,7 @@ func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, e
 		fmt.Fprintln(out, "to check: "+rel(dir, k)+": "+notes[k])
 	}
 	if modChanged {
-		fmt.Fprintln(out, "go.mod now requires "+kit+" "+kitVersion+"; go.sum still has the old hashes: run `go mod tidy`")
+		fmt.Fprintf(out, "go.mod now requires %s %s. Until that release is published `go mod tidy` can't fetch it: point a go.work at a checkout of the kit instead (go work init . && go work edit -replace %s=/path/to/go-dst-kit), and drop the replace once the release is out.\n", kit, kitVersion, kit)
 	}
 	return len(changed), problems, nil
 }
