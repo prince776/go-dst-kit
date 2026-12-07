@@ -33,10 +33,9 @@ host with its own disk, using raft's real `NetworkTransport` over the
 simulated network's TCP-like streams. Each node keeps its log, term and
 vote in a file-backed store whose contract the test states: durable on
 return, a crash during a call keeps a prefix of its entries, and reads
-see every completed call. Snapshots are on the simulated disk. Timeouts
-are raft's defaults divided by 5 in most sweeps, to fit more leader
-changes into a 10 second fault phase, and are drawn per seed. The gray
-sweeps use raft's own defaults, because on a fifth of the defaults a
+see every completed call. Snapshots are on the simulated disk. Most
+sweeps use raft's timeouts divided by 5, to fit more leader changes into
+a 10 second fault phase. The gray sweeps use raft's own defaults, because on a fifth of the defaults a
 round trip over a slow link outlasts an election timeout (6 of 200 gray
 seeds never elected a leader again). A run is a 10 second fault phase and
 a 10 second recovery phase without faults.
@@ -64,7 +63,7 @@ Leadership transfers, and manual outage recovery, were added later.
 |---|---|---|
 | at most one leader per term | after every step | split brain |
 | only voters are elected | after every step | non-voters leading |
-| terms never go back | after every step | a term lowered by a racing handler |
+| terms never go back | after every step | a node's term lowered |
 | the cluster recovers | at the end: a leader, and a probe write committing, within 5 s | lost liveness |
 | the clients' history is linearizable | at the end | stale reads, lost or reordered writes |
 | acknowledged writes survive | at the end, on members of the final configuration | durability |
@@ -113,10 +112,10 @@ fails on upstream `main` and passes with the fix.
 | 6.3 | A demoted leader shuts down (with `ShutdownOnRemove`, the default), while a demoted follower does not | | | a question, not a bug | not reported |
 | 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | `TrailingLogs` 0 (also 4) | seed 11 of `TestDSTEverything`; 2 of 400 when found | overlaps open issue #697 |
 | 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | EIO reading a snapshot | seeds 99 and 190 of the disk-error sweep | not reported |
-| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | scheduling | 13 of 250 seeds | already open: #695 |
+| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | none beyond the ordinary sweeps' | 13 of 250 seeds | already open: #695 |
 | 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | leadership transfers | 3 of 250 seeds | already open: #696 |
 | 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | a failed fsync on a follower | seed 240 of 400 (disk-error sweep) | the root cause of open issue #612 |
-| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | membership changes under disk errors | seed 266 of 400 | already open: #697 |
+| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | the strict membership sweep | seed 266 of 400 | already open: #697 |
 | 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | an fsync EIO while demoting a server | seed 149 of 300 | not reported |
 | 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | power loss with directory changes surviving out of order | 11 of 200 seeds; seeds 1 and 1001 on first run | already open: #744, with a pull request (#745) |
 | 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | kills and an fsync EIO | seed 11 of 300 | a 2016 TODO in the code; not reported |
@@ -134,7 +133,7 @@ voters {A, C, D}, and D can only win with C's vote. C is reconnected, but
 its latest configuration is still {A, B, C}, without D. D, the most up to
 date, asks C for a pre-vote. C rejects it ("node is not a voter": D is not
 one in C's stale configuration). C campaigns in its own configuration,
-where B rejects it because its log is behind. Nobody can win, ever. Plain
+where B rejects it because B's log is longer. Nobody can win, ever. Plain
 Raft has no such rule: C would grant D its vote because D's log is ahead.
 The rule came with a 2022 change to stop nodes that missed a
 configuration change from disrupting elections. The candidate fix applies
