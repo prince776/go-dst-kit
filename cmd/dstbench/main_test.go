@@ -15,6 +15,8 @@ import (
 // is silently dropped, a set -dst.seeds passes, or a -dst.* flag dsttest
 // registers (in the binary's real flag set) is unclassified — one added
 // to dsttest must be forwarded or rejected here, not dropped.
+//
+// Verifies: [dst-flags-forwarded-or-refused]
 func TestDstArgs(t *testing.T) {
 	saved := flag.CommandLine
 	defer func() { flag.CommandLine = saved }()

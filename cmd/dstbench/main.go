@@ -31,6 +31,10 @@
 //     and dstbench exits 1; a sweep that exited with an error but
 //     recorded no failing run (a build error, a crash, a timeout) is an
 //     error, not a cell.
+//   - [dst-flags-forwarded-or-refused] The -dst.* flags a sweep keeps
+//     (-dst.parallel, -dst.strict, -dst.budget, -dst.exploreby,
+//     -dst.bundle) are forwarded to every cell's go test, and setting any
+//     other -dst.* flag is an error naming the flag, not a silent no-op.
 //   - [baseline-failure-exits] A baseline cell with failures makes
 //     dstbench exit 1.
 //   - [explore-counts-roots] With -explore, a cell's interval is over its
