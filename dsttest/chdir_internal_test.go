@@ -215,10 +215,10 @@ type bareFS struct{}
 func (bareFS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
 	return nil, errors.ErrUnsupported
 }
-func (bareFS) Mkdir(name string, perm fs.FileMode) error                  { return errors.ErrUnsupported }
-func (bareFS) MkdirAll(name string, perm fs.FileMode) error               { return errors.ErrUnsupported }
-func (bareFS) Remove(name string) error                                   { return errors.ErrUnsupported }
-func (bareFS) RemoveAll(name string) error                                { return errors.ErrUnsupported }
-func (bareFS) Rename(oldpath, newpath string) error                       { return errors.ErrUnsupported }
-func (bareFS) Stat(name string) (fs.FileInfo, error)                      { return nil, errors.ErrUnsupported }
-func (bareFS) ReadDir(name string) ([]fs.DirEntry, error)                 { return nil, errors.ErrUnsupported }
+func (bareFS) Mkdir(name string, perm fs.FileMode) error    { return errors.ErrUnsupported }
+func (bareFS) MkdirAll(name string, perm fs.FileMode) error { return errors.ErrUnsupported }
+func (bareFS) Remove(name string) error                     { return errors.ErrUnsupported }
+func (bareFS) RemoveAll(name string) error                  { return errors.ErrUnsupported }
+func (bareFS) Rename(oldpath, newpath string) error         { return errors.ErrUnsupported }
+func (bareFS) Stat(name string) (fs.FileInfo, error)        { return nil, errors.ErrUnsupported }
+func (bareFS) ReadDir(name string) ([]fs.DirEntry, error)   { return nil, errors.ErrUnsupported }

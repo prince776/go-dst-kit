@@ -51,6 +51,7 @@ func resolve(ctx context.Context) {
 	os.Pipe()                                 // want `os.Pipe escapes the World; use dst.Pipe\(w\)`
 	os.OpenRoot("/")                          // want `os.OpenRoot escapes the World`
 	os.Getwd()                                // want `os.Getwd escapes the World; use dst.Getwd\(w.FS\(\)\)`
+	os.Chdir("x")                             // want `os.Chdir escapes the World; use dst.Chdir\(w.FS\(\), ...\)`
 	filepath.Abs("x")                         // want `path/filepath.Abs escapes the World; use dst.Abs\(w.FS\(\), ...\)`
 	filepath.EvalSymlinks("x")                // want `path/filepath.EvalSymlinks escapes the World`
 	os.TempDir()                              // want `os.TempDir escapes the World; use dst.MkdirTemp`

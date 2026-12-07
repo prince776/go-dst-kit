@@ -20,14 +20,19 @@ host has a file tree of its own, so an absolute path on the test's
 machine can't mean anything on a simulated host. Such a name fails with
 `path escapes from parent`, which names the remedy.
 
-The root is the process's working directory. `dst.Getwd(w.FS())`
-returns `"."`, and `dst.Abs(w.FS(), name)` returns the name cleaned
-(`"data/../wal"` becomes `"wal"`). A program that makes its paths
-absolute before joining and opening them therefore reaches the same
-files. In production these are `os.Getwd` and `filepath.Abs`,
-unchanged. Code that branches on `filepath.IsAbs` of the result sees
-`false` in a simulation. `os.Chdir` has no World replacement, and
-dstlint reports it.
+The root is the process's working directory, until it moves: each
+simulated process has one of its own, as a real OS process does —
+`dst.Getwd(w.FS())` returns it (`"."` at first, or the start directory
+`dsttest.Dir` gave it), `dst.Chdir(w.FS(), dir)` moves it, and every
+relative name the process's FS calls take resolves against it.
+`dst.Abs(w.FS(), name)` returns the name joined against it, cleaned
+(`"data/../wal"` becomes `"wal"`, or `"data/wal"` after a Chdir to
+`"data"`). A program that makes its paths absolute before joining and
+opening them therefore reaches the same files. In production these are
+`os.Getwd`, `os.Chdir` and `filepath.Abs`, unchanged — the working
+directory is the process's, as os's is. Code that branches on
+`filepath.IsAbs` of the result sees `false` in a simulation. dstlint
+substitutes `os.Chdir` with `dst.Chdir(w.FS(), dir)`.
 
 ## Two layers: the page cache and the platter
 

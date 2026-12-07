@@ -5658,14 +5658,19 @@ host has a file tree of its own, so an absolute path on the test's
 machine can't mean anything on a simulated host. Such a name fails with
 `path escapes from parent`, which names the remedy.
 
-The root is the process's working directory. `dst.Getwd(w.FS())`
-returns `"."`, and `dst.Abs(w.FS(), name)` returns the name cleaned
-(`"data/../wal"` becomes `"wal"`). A program that makes its paths
-absolute before joining and opening them therefore reaches the same
-files. In production these are `os.Getwd` and `filepath.Abs`,
-unchanged. Code that branches on `filepath.IsAbs` of the result sees
-`false` in a simulation. `os.Chdir` has no World replacement, and
-dstlint reports it.
+The root is the process's working directory, until it moves: each
+simulated process has one of its own, as a real OS process does —
+`dst.Getwd(w.FS())` returns it (`"."` at first, or the start directory
+`dsttest.Dir` gave it), `dst.Chdir(w.FS(), dir)` moves it, and every
+relative name the process's FS calls take resolves against it.
+`dst.Abs(w.FS(), name)` returns the name joined against it, cleaned
+(`"data/../wal"` becomes `"wal"`, or `"data/wal"` after a Chdir to
+`"data"`). A program that makes its paths absolute before joining and
+opening them therefore reaches the same files. In production these are
+`os.Getwd`, `os.Chdir` and `filepath.Abs`, unchanged — the working
+directory is the process's, as os's is. Code that branches on
+`filepath.IsAbs` of the result sees `false` in a simulation. dstlint
+substitutes `os.Chdir` with `dst.Chdir(w.FS(), dir)`.
 
 ## Two layers: the page cache and the platter
 
@@ -6193,8 +6198,10 @@ specification](reference/fault-spec.md).
 
 - **File system:** every method of `dst.FS` and `dst.File`, and every
   `dst` function that takes one, is compared with the operating system
-  on random sequences, except `Getwd` and `Abs`. Those touch no file,
-  and their own test pins them (`TestModelCoversTheSurface` lists them
+  on random sequences, except `Getwd`, `Abs` and `Chdir`. The working
+  directory is the World's, not the disk's: the model covers the Stat
+  `Chdir` makes of its directory, and the worldtest contract checks pin
+  the resolution against it (`TestModelCoversTheSurface` lists them
   with that reason).
 - **Network:** the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers. `File`, `SyscallConn`, `AcceptTCP`,
@@ -7057,10 +7064,13 @@ with a World carries it in a simulation; see
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`, `Getwd`
-and `Abs`. In production, `Getwd` and `Abs` are `os.Getwd` and
-`filepath.Abs`. On a simulated disk, the working directory is its root,
-`"."`, and `Abs` cleans a name without making it absolute.
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`, `Getwd`,
+`Chdir` and `Abs`. In production, `Getwd`, `Chdir` and `Abs` are
+`os.Getwd`, `os.Chdir` and `filepath.Abs` (the working directory is the
+process's). On a simulated disk, each process has a working directory of
+its own — the disk's root at first, moved by `dst.Chdir`, and where the
+process was started (`dsttest.Dir`) — and `Abs` joins a name against it,
+cleaned, without making it absolute.
 
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`,
 `DialTimeout`, `Pipe`, `NetPipe`.
@@ -7263,7 +7273,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `os.ReadFile`, `WriteFile`, `Create`, `Open` | `dst.ReadFile(w.FS(), ...)`, ... | `dst.SyncDir(fsys, dir)` to fsync a directory |
 | `os.Chmod`, `Chtimes`, `Truncate`, `MkdirTemp`, `CreateTemp`, `DirFS` | `dst.Chmod(w.FS(), ...)`, ... | os's own in production; simulated temporary names come from a counter, `MkdirTemp("", ...)` goes in `tmp`; modes and times aren't crash-modelled |
 | `filepath.Walk`, `WalkDir`, `Glob` | `dst.Walk(w.FS(), ...)`, ... | filepath's own in production (symbolic links as there) |
-| `os.Getwd`, `filepath.Abs` | `dst.Getwd(w.FS())`, `dst.Abs(w.FS(), name)` | os's and filepath's own in production; on a simulated disk the working directory is its root, `"."`, and `Abs` only cleans a name (an absolute one would escape the disk). `os.Chdir` stays, reported |
+| `os.Getwd`, `os.Chdir`, `filepath.Abs` | `dst.Getwd(w.FS())`, `dst.Chdir(w.FS(), dir)`, `dst.Abs(w.FS(), name)` | os's and filepath's own in production; on a simulated disk each process has a working directory of its own (the disk's root at first, moved by `dst.Chdir`), `Abs` joins a name against it, cleaned, and an absolute name is still rejected |
 | `(*os.File).Chmod`, `Readdir`, `Readdirnames` | `dst.FileChmod(f, m)`, `dst.Readdir(f, n)`, `dst.Readdirnames(f, n)` | the `*os.File`'s own methods in production |
 | `os.Link` (a hard link) | `dst.Link(w.FS(), old, new)` | like a create, durable once its directory is synced |
 | `syscall.Flock(fd, LOCK_EX\|LOCK_NB)` on a lock file (gofrs/flock's `TryLock`) | `unlock, err := dst.LockFile(w.FS(), name)` | `dst.ErrLocked` when held; released by `unlock` or the process's death; unix only in the real World |
@@ -8707,6 +8717,20 @@ reference.
 
 A World's methods are now only what standard-library code does; the
 kit's own helpers are `dst` functions.
+
+New: `dst.Chdir(w.FS(), dir)`. Each simulated process has a working
+directory of its own, as a real OS process does: the disk's root at
+first, moved by `dst.Chdir`, and started (and restarted) where
+`dsttest.Dir(dir)` put it, for `h.Host` and `h.Process`. Every relative
+name the process's FS calls take resolves against it; `dst.Getwd`
+returns it and `dst.Abs` joins against it. On the real World's
+production filesystem `dst.Chdir` is `os.Chdir`, process-wide as os's
+is; a filesystem a program supplies (`realworld.Options.FS`) may have a
+`Chdir` of its own, and one without returns `errors.ErrUnsupported`.
+`dstlint` and `dstmigrate` substitute `os.Chdir` (was: reported, with no
+World form). `dsttest.HostOption` and the new `dsttest.ProcessOption`
+are interfaces now — every option was already this package's
+constructors' — so one value (`Dir`) can be both.
 
 New, for code handed a `context.Context` everywhere (most command-line
 tools): `dst.WithWorld(ctx, w)` makes a context carry the World and
@@ -11352,6 +11376,7 @@ Migrating code is a mechanical substitution:
     crypto/rand.Read        w.Rand().CryptoRead (Reader: dst.CryptoReader(w), Text: dst.CryptoText(w))
     os, net                 w.FS(), w.Net()
     os.Link                 dst.Link(w.FS(), old, new)
+    os.Chdir                dst.Chdir(w.FS(), dir) (a simulated process's working directory; os.Chdir in production)
     os.Chmod, Truncate, ... dst.Chmod(w.FS(), name, mode), ... (os's own in production)
     filepath.WalkDir, Glob  dst.WalkDir(w.FS(), root, fn), dst.Glob(w.FS(), pattern)
     io.Pipe / net.Pipe      dst.Pipe(w) / dst.NetPipe(w)
@@ -11496,12 +11521,12 @@ FUNCTIONS
 
 func Abs(fsys FS, name string) (string, error)
     Abs is filepath.Abs on fsys: filepath's own on the real World's production
-    filesystem. On any other, names are relative to its root, the working
-    directory (Getwd), so the name made absolute is the name itself, cleaned:
-    Abs("data/../wal") is "wal", and a program that makes its paths absolute
-    before joining and opening them names the same files on a simulated disk.
-    filepath.IsAbs of the result is false there: code that branches on it
-    behaves differently in a simulation.
+    filesystem. On any other, names are relative to the process's working
+    directory (Getwd), so the name made absolute is the name joined against it,
+    cleaned: Abs("data/../wal") from the root is "wal", and a program that makes
+    its paths absolute before joining and opening them names the same files on
+    a simulated disk. filepath.IsAbs of the result is false there: code that
+    branches on it behaves differently in a simulation.
 
 func AfterDone(ctx context.Context, f func()) (stop func() bool)
     AfterDone is context.AfterFunc for a World: once ctx is done, f runs in its
@@ -11561,6 +11586,29 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     ([call-crosses-to-services]).
 
     In the real World Call just returns op().
+
+func Chdir(fsys FS, dir string) error
+    Chdir is os.Chdir on fsys: os's own, process-wide, on the real World's
+    production filesystem. On a simulated process's filesystem (or a rooted
+    real one) it moves the process's working directory: every relative name the
+    process's later FS calls take resolves against it, as os's calls resolve
+    against the kernel's. The directory is resolved against the current one
+    (".." works) and must exist: a missing path is ENOENT, a file ENOTDIR,
+    wrapped in a *PathError with Op "chdir". Other processes are untouched.
+    A filesystem a program supplies (realworld.Options.FS) may have a Chdir of
+    its own, found as Getwd's is; one without returns errors.ErrUnsupported.
+
+    Verified:
+      - [chdir] On the real World's production filesystem Chdir is os.Chdir:
+        process-wide, with os's results and errors, and Getwd and Abs follow it.
+        On any other filesystem with a working directory, Chdir moves the
+        calling process's alone: every relative name a later call of that
+        process's FS takes (Open, OpenFile, Stat, Mkdir, MkdirAll, Rename,
+        ReadDir, Remove, RemoveAll, and the dst helpers) resolves against it; a
+        Chdir to a missing path is ENOENT, to a file ENOTDIR, each a *PathError
+        with Op "chdir", and changes nothing; a Chdir by one goroutine is seen
+        by the process's other goroutines. A filesystem without one returns
+        errors.ErrUnsupported.
 
 func Chmod(fsys FS, name string, mode fs.FileMode) error
     Chmod is os.Chmod on fsys. A filesystem that isn't a Chmoder returns
@@ -11652,17 +11700,20 @@ func FreeSpace(fsys FS) (free uint64, ok bool)
 func Getwd(fsys FS) (string, error)
     Getwd is os.Getwd on fsys: os's own on the real World's production
     filesystem (realworld with no Options.Dir or FS). Every other filesystem
-    (a simulated disk, one rooted at a Dir, one a program supplies) names files
-    relative to its root, and that root is the working directory: Getwd is ".",
-    the name of the root such a filesystem accepts. A simulated process has no
-    other working directory; os.Chdir has no World form.
+    (a simulated disk, one rooted at a Dir) names files relative to its root,
+    and the working directory is a directory of that tree: Getwd is its name
+    ("." for the root, as such a filesystem accepts it). Each simulated
+    process has a working directory of its own, moved by Chdir and started
+    (and restarted) where its launcher put it; a filesystem a program supplies
+    (realworld.Options.FS) has its own behaviour.
 
     Verified:
-      - [getwd-abs] On the real World's production filesystem Getwd and Abs
-        are os.Getwd and filepath.Abs, results and errors alike, also after a
-        Chdir. On any other, Getwd is "." and Abs(name) is path.Clean(name):
-        a relative name stays relative, so the filesystem reaches the file the
-        original name did (an absolute path from filepath.Abs escapes its root),
+      - [getwd-abs] On the real World's production filesystem Getwd and Abs are
+        os.Getwd and filepath.Abs, results and errors alike, also after a Chdir.
+        On any other, Getwd is the process's working directory ("." at the root)
+        and Abs(name) is the name joined against it, cleaned and still relative,
+        so the filesystem reaches the file the original name does from that
+        directory (an absolute path from filepath.Abs escapes its root),
         and an absolute or climbing name is still rejected.
 
 func Glob(fsys FS, pattern string) ([]string, error)
@@ -13154,6 +13205,11 @@ Verified:
     device.Disk's methods and an Unwrap keeps what the disk can do: the dst
     helpers (LockFile) and the faults that need a capability (disk.full,
     disk.stall, disk.corrupt) find it through Unwrap.
+  - [start-dir] A process starts in its start directory (Dir, the disk's root
+    by default), and a restart (a kill and PowerOn, a power loss and the boot)
+    relaunches it there, as a parent relaunching a child chooses the directory
+    again: a Chdir of the incarnation that died doesn't survive, and the start
+    directory itself does.
   - [call-crosses-to-services] A dst.Call to a service host (Harness.Service)
     crosses the network to it and back: refused when its request arrives while
     the host is off or its process dead (op not run); its request held by a cut
@@ -13653,6 +13709,20 @@ func DefaultNetwork(env sim.Env) device.Network
     faults (the link faults it asks about). env must be the one dsttest gave
     Options.Network, for a wrapper that adds to ours.
 
+func Dir(dir string) interface {
+	HostOption
+	ProcessOption
+}
+    Dir is the working directory the process starts in at every boot and restart
+    (dst.Getwd, and where its relative names resolve), as a parent launching
+    a child chooses one: the host's tree's root by default. Given to Host,
+    it is the main process's; given to Process, that process's. A Chdir of an
+    incarnation that dies doesn't survive: a restarted process is relaunched
+    here ([start-dir]). dir is relative to the host's tree: Dir panics on
+    an absolute dir or one that escapes it (".."); "" and "." are the root.
+    The directory needn't exist: the process's first relative name fails against
+    it as os's do from a directory that isn't there.
+
 func IsDeadlock(err error) bool
     IsDeadlock reports whether err is a deadlock report: every goroutine blocked
     (a DeadlockError), or workload goroutines stuck for good (a StuckError
@@ -14051,10 +14121,11 @@ func (h *Harness) Phase() Phase
     Phase reports the current phase: Faulty from the start of setup (the faults
     start when setup returns), then Recovery, then Checking.
 
-func (h *Harness) Process(on *Host, name string, start func(w *dst.World)) *Process
+func (h *Harness) Process(on *Host, name string, start func(w *dst.World), opts ...ProcessOption) *Process
     Process adds a process named name to host on, running start (again after
     each restart), and boots it. Its full name is "HOST/name": the name its
-    disks' handles and its sockets are owned by, and fault targets name.
+    disks' handles and its sockets are owned by, and fault targets name. Options
+    configure it (Dir its start directory).
 
 func (h *Harness) Progress(name string, fn func() int64)
     Progress registers a quantity a run can push toward trouble,
@@ -14277,8 +14348,10 @@ func (m *Host) Waiting() []string
 func (m *Host) World() *dst.World
     World is the host's World.
 
-type HostOption func(*Host)
-    HostOption configures a host.
+type HostOption interface {
+	// Has unexported methods.
+}
+    HostOption configures a host. All options are this package's constructors'.
 
 func Device[T any](name string, mk func(env sim.Env) T) HostOption
     Device gives the host a named device: mk makes it, once, before the host
@@ -14647,6 +14720,12 @@ func (p *Process) Waiting() []string
 
 func (p *Process) World() *dst.World
     World is the process's World.
+
+type ProcessOption interface {
+	// Has unexported methods.
+}
+    ProcessOption configures a process of a host (Harness.Process). All options
+    are this package's constructors'; Dir is one.
 
 type RaceError struct {
 	Seed   uint64
@@ -16540,7 +16619,10 @@ type Options struct {
 	// relative to it, and absolute names and names that climb out of it
 	// ("..") are rejected, as a simulated disk rejects them (tests and
 	// examples use this). The check is lexical: a symbolic link inside
-	// Dir can still lead outside it.
+	// Dir can still lead outside it. Like a simulated World's, the
+	// filesystem has a working directory of the World's own (dst.Chdir),
+	// started at the root — where the production filesystem's is the
+	// process's, as os's is.
 	//
 	// Empty, the production default, means no root at all: w.FS() is the
 	// os package, and every name reaches it as the program gave it.

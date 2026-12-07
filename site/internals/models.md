@@ -200,8 +200,10 @@ specification](/reference/fault-spec).
 
 - **File system:** every method of `dst.FS` and `dst.File`, and every
   `dst` function that takes one, is compared with the operating system
-  on random sequences, except `Getwd` and `Abs`. Those touch no file,
-  and their own test pins them (`TestModelCoversTheSurface` lists them
+  on random sequences, except `Getwd`, `Abs` and `Chdir`. The working
+  directory is the World's, not the disk's: the model covers the Stat
+  `Chdir` makes of its directory, and the worldtest contract checks pin
+  the resolution against it (`TestModelCoversTheSurface` lists them
   with that reason).
 - **Network:** the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers. `File`, `SyscallConn`, `AcceptTCP`,
