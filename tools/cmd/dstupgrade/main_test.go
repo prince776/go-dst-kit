@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -273,7 +274,8 @@ func TestDstgrpcRewrite(t *testing.T) {
 
 // fixtureDir sets up a temp module holding one fixture file, with the
 // kit (and, with grpc, dstgrpc and grpc) required and replaced to the
-// repository, offline.
+// repository. grpc's exact versions come from the module cache, fetched
+// there first where the cache lacks them (CI starts with an empty one).
 func fixtureDir(t *testing.T, fixture string, grpc bool) string {
 	t.Helper()
 	here, err := filepath.Abs(".")
@@ -298,10 +300,33 @@ func fixtureDir(t *testing.T, fixture string, grpc bool) string {
 	}
 	goMod += "\nreplace " + kit + " => " + root + "\n\nreplace " + kit + "/integration/dstgrpc => " + filepath.Join(root, "integration", "dstgrpc") + "\n"
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644)
+	if grpc {
+		fetchModules(t, dir)
+	}
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "")
 	t.Setenv("GOPROXY", "off")
 	return dir
+}
+
+// fetchModules makes the fixture module's requirements available to the
+// offline load: a no-op where the module cache already holds them (a
+// developer's), a fetch of the go.mod's exact versions where it doesn't
+// (CI's empty cache). On CI a failed fetch fails the test; elsewhere it
+// skips, saying what to run.
+func fetchModules(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("go", "mod", "download")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return // downloaded, or the cache already had it all
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatalf("go mod download failed on CI (the fixture's grpc must be fetchable): %v\n%s", err, out)
+	}
+	t.Skipf("grpc is not in the module cache and can't be fetched here (%v); run it where the proxy is reachable", err)
 }
 
 // Checks: each moved import path maps to its new one, a subpackage of a
