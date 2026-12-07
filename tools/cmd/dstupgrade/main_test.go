@@ -180,6 +180,130 @@ func TestBumpKit(t *testing.T) {
 	}
 }
 
+// Checks: dsthttp's old calls become the new ones: Serve(w, ln, h) is
+// Serve(w, &http.Server{Handler: h}, ln), ListenAndServe(w, addr, h) is
+// ListenAndServe(w, &http.Server{Addr: addr, Handler: h}), Transport(w)
+// and Client(w) take nil, and the import path moves. A second run
+// changes nothing.
+// Fails if: a rewrite is lost or misordered, or a second run isn't
+// idempotent.
+func TestDsthttpRewrite(t *testing.T) {
+	dir := fixtureDir(t, "testdata/old/dsthttp_test.go", false)
+
+	var out strings.Builder
+	changed, problems, err := upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 || problems != 0 {
+		t.Errorf("changed %d files, %d problems left, want 1 and 0:\n%s", changed, problems, out.String())
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "dsthttp_test.go"))
+	want, err := os.ReadFile("testdata/want/dsthttp_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	out.Reset()
+	changed, problems, err = upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil || changed != 0 || problems != 0 {
+		t.Errorf("a second run: changed %d, problems %d, err %v:\n%s", changed, problems, err, out.String())
+	}
+}
+
+// Checks: dstgrpc's old calls become the new exact ones: the Exact
+// renames, the option constructors' Option suffixes, RealServerOptions
+// and RealDialOptions inlined into NewServer/NewClient, and an explicit
+// insecure credentials option where v0.2's NewClient defaulted to one —
+// with a note saying production now uses whatever credentials the caller
+// passes. A RealDialOptions used as a value can't be inlined: it stays,
+// with a note, and the compile error reports it. A second run changes
+// nothing.
+// Fails if: a rename or the credentials default is lost, a note is
+// missing, or a second run isn't idempotent.
+func TestDstgrpcRewrite(t *testing.T) {
+	dir := fixtureDir(t, "testdata/old/dstgrpc_test.go", true)
+
+	var out strings.Builder
+	changed, problems, err := upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 || problems != 1 {
+		t.Errorf("changed %d files, %d problems left, want 1 and 1:\n%s", changed, problems, out.String())
+	}
+	for _, want := range []string{
+		`undefined: dstgrpc.RealDialOptions`,
+		`to check: dstgrpc_test.go:51: dstgrpc.RealDialOptions is gone: pass the grpc options to NewServer/NewClient directly (a simulated World checks them and applies what it models)`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
+	}
+	// Every old NewClient call gets the explicit insecure credentials
+	// v0.2 defaulted to, and the note, but the Exact one with credentials
+	// (line 36) doesn't.
+	const credsNote = `v0.2's dstgrpc.NewClient defaulted to insecure transport credentials; kept here as an explicit option: production now uses whatever credentials the caller passes — pass real credentials where production does`
+	for _, line := range []string{"31", "41", "46", "52"} {
+		if want := "to check: dstgrpc_test.go:" + line + ": " + credsNote; !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "dstgrpc_test.go:36: "+credsNote) {
+		t.Errorf("the Exact call with credentials got the note:\n%s", out.String())
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "dstgrpc_test.go"))
+	want, err := os.ReadFile("testdata/want/dstgrpc_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	out.Reset()
+	changed, problems, err = upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil || changed != 0 || problems != 1 {
+		t.Errorf("a second run: changed %d, problems %d, err %v, want 0, 1, nil:\n%s", changed, problems, err, out.String())
+	}
+}
+
+// fixtureDir sets up a temp module holding one fixture file, with the
+// kit (and, with grpc, dstgrpc and grpc) required and replaced to the
+// repository, offline.
+func fixtureDir(t *testing.T, fixture string, grpc bool) string {
+	t.Helper()
+	here, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(here, "..", "..", "..")
+	dir := t.TempDir()
+	old, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, filepath.Base(fixture)), old, 0o644)
+	goMod := "module example.com/old\n\ngo 1.25.0\n\nrequire " + kit + " v0.2.0\n"
+	if grpc {
+		sum, err := os.ReadFile(filepath.Join(root, "integration", "dstgrpc", "go.sum"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
+		goMod = "module example.com/old\n\ngo 1.25.0\n\nrequire (\n\t" + kit + " v0.2.0\n\t" + kit + "/integration/dstgrpc v0.2.1\n\tgoogle.golang.org/grpc v1.84.0\n)\n\nrequire (\n\tgolang.org/x/net v0.57.0 // indirect\n\tgolang.org/x/sys v0.47.0 // indirect\n\tgolang.org/x/text v0.40.0 // indirect\n\tgoogle.golang.org/genproto/googleapis/rpc v0.0.0-20260706201446-f0a921348800 // indirect\n\tgoogle.golang.org/protobuf v1.36.11 // indirect\n)\n"
+	}
+	goMod += "\nreplace " + kit + " => " + root + "\n\nreplace " + kit + "/integration/dstgrpc => " + filepath.Join(root, "integration", "dstgrpc") + "\n"
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644)
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOPROXY", "off")
+	return dir
+}
+
 // Checks: each moved import path maps to its new one, a subpackage of a
 // moved prefix too, and nothing else moves.
 // Fails if: a CHANGELOG path row is missing or wrong.

@@ -23,6 +23,11 @@ var pkgRenames = map[string]map[string]string{
 	"fault/faults":   {"Disk": "PowerLossEffects"},
 	"fault":          {"Span": "Uniform"},
 	"device/simdisk": {"FS": "Disk"},
+	"integration/dstgrpc": {
+		"NewServerExact": "NewServer", "NewClientExact": "NewClient",
+		"UnaryInterceptor": "UnaryInterceptorOption", "StreamInterceptor": "StreamInterceptorOption",
+		"WithUnaryInterceptor": "WithUnaryInterceptorOption", "WithStreamInterceptor": "WithStreamInterceptorOption",
+	},
 }
 
 // memberRenames: fields and methods of the kit's types, old name to new.
@@ -201,6 +206,21 @@ func (r *rewrite) stdImport(path string) string {
 	return path
 }
 
+// pkgRef is the file's name for the package at path, adding the import
+// if the file lacks it: the import's name, or the path's last element.
+func (r *rewrite) pkgRef(path string) string {
+	for _, im := range r.file.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); p == path {
+			if im.Name != nil {
+				return im.Name.Name
+			}
+			return path[strings.LastIndex(path, "/")+1:]
+		}
+	}
+	r.f.imports[path] = ""
+	return path[strings.LastIndex(path, "/")+1:]
+}
+
 // testingName is the name of the innermost enclosing function's testing
 // parameter (a *testing.T, B, F or a testing.TB), or "t".
 func (r *rewrite) testingName(stack []ast.Node) string {
@@ -289,6 +309,35 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 	case name == "dsttest.WithMount" && unresolved(r, sel) && len(c.Args) == 2:
 		x := r.src(sel.X)
 		r.replace(c, x+".Mount("+r.src(c.Args[0])+", "+x+".Disk("+r.src(c.Args[1])+"))")
+	case name == "integration/dsthttp.Serve" && len(c.Args) == 3 && r.broken(c.Pos(), c.End()):
+		// dsthttp.Serve(w, ln, h) is dsthttp.Serve(w, &http.Server{Handler: h}, ln).
+		if t := r.info.TypeOf(c.Args[1]); t == nil || !strings.HasSuffix(t.String(), "net/http.Server") {
+			http := r.pkgRef("net/http")
+			r.f.add(edit{r.off(c.Args[1].Pos()), r.off(c.Args[2].End()),
+				"&" + http + ".Server{Handler: " + r.src(c.Args[2]) + "}, " + r.src(c.Args[1])})
+		}
+	case name == "integration/dsthttp.ListenAndServe" && len(c.Args) == 3 && r.broken(c.Pos(), c.End()):
+		// dsthttp.ListenAndServe(w, addr, h) is dsthttp.ListenAndServe(w, &http.Server{Addr: addr, Handler: h}).
+		http := r.pkgRef("net/http")
+		r.f.add(edit{r.off(c.Args[1].Pos()), r.off(c.Args[2].End()),
+			"&" + http + ".Server{Addr: " + r.src(c.Args[1]) + ", Handler: " + r.src(c.Args[2]) + "}"})
+	case (name == "integration/dsthttp.Transport" || name == "integration/dsthttp.Client") && len(c.Args) == 1 && r.broken(c.Pos(), c.End()):
+		// Transport(w) is Transport(w, nil), Client(w) is Client(w, nil).
+		r.insert(c.Args[0].End(), ", nil")
+	case name == "integration/dstgrpc.RealServerOptions" || name == "integration/dstgrpc.RealDialOptions":
+		r.realOptions(c, stack, strings.TrimPrefix(name, "integration/dstgrpc."))
+	case name == "integration/dstgrpc.NewClient" && len(c.Args) >= 2:
+		// v0.2's NewClient prepended insecure transport credentials to
+		// whatever it was given; v0.3.0's adds nothing. Where the call
+		// shows v0.2 (its own option types, now broken) or has no options
+		// at all, keep the default as an explicit option — unless a
+		// credentials option is already there.
+		if !r.hasCredentials(c) && (len(c.Args) == 2 || r.broken(c.Pos(), c.End()) || r.anyUntyped(c.Args[2:])) {
+			grpc := r.pkgRef("google.golang.org/grpc")
+			insecure := r.pkgRef("google.golang.org/grpc/credentials/insecure")
+			r.insert(c.Args[1].End(), ", "+grpc+".WithTransportCredentials("+insecure+".NewCredentials())")
+			r.note(c.Pos(), "v0.2's dstgrpc.NewClient defaulted to insecure transport credentials; kept here as an explicit option: production now uses whatever credentials the caller passes — pass real credentials where production does")
+		}
 	}
 	// A World method that became a dst function: w.Logf(f, a) is
 	// dst.Logf(w, f, a).
@@ -344,6 +393,51 @@ func (r *rewrite) isWorld(e ast.Expr) bool {
 	return n == "dst.World"
 }
 
+// hasCredentials reports whether a NewClient call's arguments name a
+// credentials option.
+func (r *rewrite) hasCredentials(c *ast.CallExpr) bool {
+	for _, a := range c.Args {
+		if strings.Contains(r.src(a), "Credentials") {
+			return true
+		}
+	}
+	return false
+}
+
+// anyUntyped reports whether any of the expressions has no type or the
+// invalid type (its own declaration is broken, as a dstgrpc.DialOption
+// var's is).
+func (r *rewrite) anyUntyped(args []ast.Expr) bool {
+	for _, a := range args {
+		if t := r.info.TypeOf(a); t == nil || t == types.Typ[types.Invalid] {
+			return true
+		}
+	}
+	return false
+}
+
+// realOptions rewrites a RealServerOptions/RealDialOptions call passed
+// straight to NewServer or NewClient into the grpc options themselves;
+// anywhere else it can't (one option held many), and it says so.
+func (r *rewrite) realOptions(c *ast.CallExpr, stack []ast.Node, name string) {
+	if len(c.Args) > 0 && len(stack) > 0 {
+		if outer, ok := stack[len(stack)-1].(*ast.CallExpr); ok {
+			on, _ := r.funcName(outer.Fun)
+			switch on {
+			case "integration/dstgrpc.NewServer", "integration/dstgrpc.NewClient",
+				"integration/dstgrpc.NewServerExact", "integration/dstgrpc.NewClientExact":
+				var args []string
+				for _, a := range c.Args {
+					args = append(args, r.src(a))
+				}
+				r.replace(c, strings.Join(args, ", "))
+				return
+			}
+		}
+	}
+	r.note(c.Pos(), "dstgrpc."+name+" is gone: pass the grpc options to NewServer/NewClient directly (a simulated World checks them and applies what it models)")
+}
+
 // expectReport records what a rewritten Expect left for the user: the
 // marker each Sometimes returned must be called where the behaviour
 // happens, and each name is reported with the variable it suggests.
@@ -389,6 +483,10 @@ func (r *rewrite) selector(sel *ast.SelectorExpr, parent ast.Node, stack []ast.N
 		}
 		if u == "device/simnet" && name == "ErrTimeout" && unresolved(r, sel) {
 			r.replace(sel, r.stdImport("os")+".ErrDeadlineExceeded")
+		}
+		// dstgrpc's own option types are grpc's now.
+		if u == "integration/dstgrpc" && (name == "ServerOption" || name == "DialOption") && unresolved(r, sel) {
+			r.replace(sel, r.pkgRef("google.golang.org/grpc")+"."+name)
 		}
 		return
 	}
