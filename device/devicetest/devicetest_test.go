@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -210,8 +212,21 @@ func (n wrongNet) Attach(m sim.Host) device.HostNet {
 	return attachment{keepOpen{a}, a}
 }
 
+// osFS hands out the OS's filesystem, each on a fresh empty directory:
+// one t.TempDir for the test, a subdirectory of it per filesystem, so a
+// killed run leaves one directory in $TMPDIR, not one per check (a full
+// disk once came of the thousands a run makes).
 func osFS(t *testing.T) func() dst.FS {
-	return func() dst.FS { return realworld.New(realworld.Options{Dir: t.TempDir()}).FS() }
+	root := t.TempDir()
+	n := 0
+	return func() dst.FS {
+		n++
+		dir := filepath.Join(root, strconv.Itoa(n))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return realworld.New(realworld.Options{Dir: dir}).FS()
+	}
 }
 
 // liveStatFS is a real filesystem whose Stat's FileInfo reads through to
@@ -263,9 +278,11 @@ func TestSuiteCatches(t *testing.T) {
 	expect("os network", func(r *recorder) { devicetest.RealNet(r, nil) }, nil)
 	expect("simnet", func(r *recorder) { devicetest.Net(r, dsttest.DefaultNetwork) }, nil)
 
-	wrongReal := func() dst.FS { return wrongFS{osFS(t)()} }
+	wrongFSOf := osFS(t)
+	wrongReal := func() dst.FS { return wrongFS{wrongFSOf()} }
 	expect("os filesystem, rename won't replace", func(r *recorder) { devicetest.RealFS(r, wrongReal) }, []string{"fs/rename"})
-	liveReal := func() dst.FS { return liveStatFS{osFS(t)()} }
+	liveFSOf := osFS(t)
+	liveReal := func() dst.FS { return liveStatFS{liveFSOf()} }
 	expect("os filesystem, Stat not a snapshot", func(r *recorder) { devicetest.RealFS(r, liveReal) }, []string{"fs/stat-snapshot"})
 	expect("simdisk, rename won't replace", func(r *recorder) {
 		devicetest.FS(r, func(env sim.Env) device.Disk {
