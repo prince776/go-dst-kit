@@ -77,7 +77,7 @@ project; the two open ones are protocol decisions.
 
 | # | Bug | Check that caught it | Faults needed | How often | Status |
 |---|---|---|---|---|---|
-| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | none to redelivery; service faults for the lost reply | every redelivery seed; seed 2 of the service-fault sweep | fixed |
+| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed; seed 2 of the service-fault sweep | fixed |
 | 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | seeds 1, 3 and 24 of the mid-request crash sweep | fixed: ETags and conditional replace |
 | 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | seed 11 of the service-fault sweep | fixed: the answer is saved with the charge |
 | 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | seed 1 of the service-fault sweep | fixed: spent before asking, and saving retries |
@@ -109,8 +109,7 @@ sweep. The fix saves 4xx answers and lets 5xx and 429 ask again.
 of 9,000 bytes. A flagged word placed across a boundary was never seen
 whole. This one needs no fault at all. It is rare, because the word has
 to land on the boundary: 4 of 2,000 no-fault seeds (the word at bytes
-8,995, 8,994, 17,996 and 8,999). It was found by a plain sweep, and it
-is the case the benchmark holds out to show how large a sweep has to be.
+8,995, 8,994, 17,996 and 8,999). It was found by a plain sweep.
 
 All ten came from plain sweeps or from reading, with checks and
 workload written first. None needed guided exploration.
