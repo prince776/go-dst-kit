@@ -23,7 +23,12 @@ type Process struct {
 	endTerm func(how string) // ends that termination: the process goes down (a kill)
 	exit    int              // the code of its last World.Exit
 	exited  bool             // it has exited (World.Exit) at least once
+	dir     string           // Dir: its start directory
 }
+
+// ProcessOption configures a process of a host (Harness.Process). All
+// options are this package's constructors'; Dir is one.
+type ProcessOption interface{ applyProcess(*Process) }
 
 // LastExit is the code of the process's last World.Exit, and whether it
 // has ever exited, across its restarts.
@@ -71,12 +76,16 @@ func (h *Harness) supervise(p *Process) {
 // Process adds a process named name to host on, running start (again
 // after each restart), and boots it. Its full name is "HOST/name": the
 // name its disks' handles and its sockets are owned by, and fault targets
-// name.
-func (h *Harness) Process(on *Host, name string, start func(w *dst.World)) *Process {
+// name. Options configure it (Dir its start directory).
+func (h *Harness) Process(on *Host, name string, start func(w *dst.World), opts ...ProcessOption) *Process {
 	nilFunc(start == nil, "Harness.Process("+strconv.Quote(name)+")")
-	sp := on.m.AddProcess(name)
+	p := &Process{h: h, host: on}
+	for _, o := range opts {
+		o.applyProcess(p)
+	}
+	sp := on.m.AddProcess(name, p.dir)
 	sp.Start = start
-	p := &Process{h: h, host: on, p: sp}
+	p.p = sp
 	h.supervise(p)
 	on.procs = append(on.procs, p)
 	if !on.m.Down() {

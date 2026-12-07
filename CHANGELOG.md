@@ -46,6 +46,20 @@ reference.
 A World's methods are now only what standard-library code does; the
 kit's own helpers are `dst` functions.
 
+New: `dst.Chdir(w.FS(), dir)`. Each simulated process has a working
+directory of its own, as a real OS process does: the disk's root at
+first, moved by `dst.Chdir`, and started (and restarted) where
+`dsttest.Dir(dir)` put it, for `h.Host` and `h.Process`. Every relative
+name the process's FS calls take resolves against it; `dst.Getwd`
+returns it and `dst.Abs` joins against it. On the real World's
+production filesystem `dst.Chdir` is `os.Chdir`, process-wide as os's
+is; a filesystem a program supplies (`realworld.Options.FS`) may have a
+`Chdir` of its own, and one without returns `errors.ErrUnsupported`.
+`dstlint` and `dstmigrate` substitute `os.Chdir` (was: reported, with no
+World form). `dsttest.HostOption` and the new `dsttest.ProcessOption`
+are interfaces now — every option was already this package's
+constructors' — so one value (`Dir`) can be both.
+
 New, for code handed a `context.Context` everywhere (most command-line
 tools): `dst.WithWorld(ctx, w)` makes a context carry the World and
 `dst.FromContext(ctx)` reads it back, falling back to the World the code

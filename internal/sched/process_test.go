@@ -23,7 +23,7 @@ func TestPidPerIncarnation(t *testing.T) {
 		var pids []int
 		s := simworld.New(simworld.Options{Seed: seed})
 		a, b := s.Machine("a"), s.Machine("b")
-		side := a.AddProcess("side")
+		side := a.AddProcess("side", "")
 		r := s.Run(func(w *dst.World) {
 			for _, pw := range []*dst.World{a.World, a.World, b.World, side.World} {
 				done := dst.MakeChan[int](w, 1)
@@ -106,7 +106,7 @@ func TestEnvPerIncarnation(t *testing.T) {
 
 	s := simworld.New(simworld.Options{Seed: 1})
 	a, b := s.Machine("a"), s.Machine("b")
-	side := a.AddProcess("side")
+	side := a.AddProcess("side", "")
 	a.M.EnvInit = []string{prefix + "A=1", prefix + "B=2", prefix + "A=ignored"}
 	var got, again []string
 	var other, host, sideHost string

@@ -58,6 +58,13 @@ func (f *osFS) Abs(name string) (string, error) {
 	return path.Clean(name), nil
 }
 
+// Chdir is os.Chdir unrooted: process-wide, as os's is. Rooted it isn't
+// reached: a rooted real World's filesystem is a cwdFS (newWorld), whose
+// working directory is the World's, not the process's.
+func (f *osFS) Chdir(dir string) error {
+	return os.Chdir(dir)
+}
+
 // tempDir is the directory MkdirTemp and CreateTemp use: dir itself
 // unrooted (os.TempDir for ""); under the root rooted, where "" is
 // "tmp", made if missing, as on a simulated disk.

@@ -53,6 +53,15 @@ var (
 	OSNetwork func() any
 )
 
+// CwdFS wraps a simulated process's filesystem (a dst.FS, as any) with a
+// working directory of its own that starts at start ("" for the
+// filesystem's root), so relative names the process's FS calls take
+// resolve against it (dst.Chdir). The result implements
+// interface{ ResetCwd() }, which the process's launcher calls at every
+// boot: a restarted process is relaunched in its start directory. dst
+// sets it in its init function.
+var CwdFS func(fsys any, start string) any
+
 // AfterDoneSync is dst's AfterDone with f run synchronously by whoever
 // ends a simulated context (the library's own network and HTTP plumbing,
 // which must react within the same step); dst.AfterDone runs f in its

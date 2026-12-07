@@ -751,6 +751,7 @@ func TestMigrateCwd(t *testing.T) {
 		t.Fatalf("the original program printed %q", want)
 	}
 	for _, re := range []string{`wd, err := dst\.Getwd\(__w\.FS\(\)\)`, `abs, err := dst\.Abs\(__w\.FS\(\), dir\)`,
+		`dst\.Chdir\(__w\.FS\(\), dir\)`,
 		`filepath\.EvalSymlinks\(dir\)`, `os\.TempDir\(\)`, `os\.UserHomeDir\(\)`, `os\.Executable\(\)`} {
 		if !regexp.MustCompile(re).MatchString(migrated) {
 			t.Errorf("want %s in:\n%s", re, migrated)

@@ -14,18 +14,27 @@ type Process struct {
 	World *dst.World
 	Start func(w *dst.World)
 	Host  *Machine
+	// cwd resets the process's working directory to its start directory
+	// at every boot ([start-dir]).
+	resetCwd func()
 }
 
-// AddProcess adds a process to the host, named "host/name". The caller
+// AddProcess adds a process to the host, named "host/name", starting in
+// the working directory startDir ("" for the tree's root). The caller
 // sets its Start and boots it.
-func (m *Machine) AddProcess(name string) *Process {
-	return m.newProcess(m.sim.S.NewProcess(m.M.Host(), m.Name+"/"+name), m.Name+"/"+name)
+func (m *Machine) AddProcess(name, startDir string) *Process {
+	return m.newProcess(m.sim.S.NewProcess(m.M.Host(), m.Name+"/"+name), m.Name+"/"+name, startDir)
 }
 
-func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
+func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process {
 	s := m.sim
 	p := &Process{Name: name, M: sm, Host: m}
-	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: m.fs, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	// The host's tree is shared by its processes; the working directory
+	// isn't: each process's World wraps the tree with one of its own
+	// (dst.Chdir), so a user-written device gets it for free.
+	fsys := worldhook.CwdFS(m.fs, startDir).(dst.FS)
+	p.resetCwd = fsys.(interface{ ResetCwd() }).ResetCwd
+	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	sm.OnCrash(func() {
 		if !sm.Killed() {
 			return // a power loss: the host's devices hear of it from Crash
@@ -40,8 +49,12 @@ func (m *Machine) newProcess(sm *sched.Machine, name string) *Process {
 	return p
 }
 
-// Boot starts the process's Start in its main goroutine.
+// Boot starts the process's Start in its main goroutine, in the process's
+// start directory: a restarted process is relaunched where its launcher
+// first put it, not where a Chdir of the incarnation that died left it
+// ([start-dir]).
 func (p *Process) Boot() {
+	p.resetCwd()
 	p.Host.sim.S.SpawnRoot(p.M, p.Name+".main", func() { p.Start(p.World) })
 }
 

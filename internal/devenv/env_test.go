@@ -26,7 +26,7 @@ func TestEnvAfterAndCaller(t *testing.T) {
 		disk = env
 		return simdisk.New(env, env.Defaults.(simdisk.Options))
 	}})
-	side := a.AddProcess("side")
+	side := a.AddProcess("side", "")
 	var got []string
 	res := sim.Run(func(w *dst.World) {
 		callers := map[string]string{}

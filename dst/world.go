@@ -29,6 +29,7 @@
 //	crypto/rand.Read        w.Rand().CryptoRead (Reader: dst.CryptoReader(w), Text: dst.CryptoText(w))
 //	os, net                 w.FS(), w.Net()
 //	os.Link                 dst.Link(w.FS(), old, new)
+//	os.Chdir                dst.Chdir(w.FS(), dir) (a simulated process's working directory; os.Chdir in production)
 //	os.Chmod, Truncate, ... dst.Chmod(w.FS(), name, mode), ... (os's own in production)
 //	filepath.WalkDir, Glob  dst.WalkDir(w.FS(), root, fn), dst.Glob(w.FS(), pattern)
 //	io.Pipe / net.Pipe      dst.Pipe(w) / dst.NetPipe(w)
@@ -194,6 +195,7 @@ func init() {
 	worldhook.OSNetwork = func() any { return osNetwork{} }
 	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
 	worldhook.NewWorld = func(sp worldhook.Spec) any { return newWorld(sp) }
+	worldhook.CwdFS = func(fsys any, start string) any { return newCwdFS(fsys.(FS), start) }
 }
 
 // newWorld is the World sp describes.
@@ -207,6 +209,15 @@ func newWorld(sp worldhook.Spec) *World {
 	}
 	if sp.FS != nil {
 		w.fs = sp.FS.(FS)
+		if o, ok := w.fs.(*osFS); ok && o.dir != "" {
+			// A rooted real filesystem (realworld.Options.Dir, a test
+			// convenience) behaves like a simulated one: the World's own
+			// working directory, at the root. A filesystem a program
+			// supplies is never wrapped ([devices-plug-in]); the
+			// unrooted production filesystem stays os's exactly
+			// ([real-is-std]).
+			w.fs = newCwdFS(o, "")
+		}
 	}
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)

@@ -67,6 +67,9 @@ type MachineOptions struct {
 	// Mounts are further disks, each at a directory of the machine's tree
 	// (simdisk's mux): every name at or under it is on that disk.
 	Mounts map[string]simdisk.Options
+	// StartDir is the main process's working directory at every boot
+	// ("" for the tree's root), as a parent launching a child chooses it.
+	StartDir string
 	// NewDisk, if set, makes each of the machine's disks (env.Mount() says
 	// which) instead of simdisk.New(env, its options); env.Defaults is
 	// those options.
@@ -191,7 +194,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	att := s.Net.Attach(hostView{m})
 	m.Net = att
 	m.parts = append(m.parts, Comp{Name: "net", Value: att})
-	p := m.newProcess(sm, name)
+	p := m.newProcess(sm, name, opts.StartDir)
 	m.World = p.World
 	s.machines[name] = m
 	s.order = append(s.order, m)

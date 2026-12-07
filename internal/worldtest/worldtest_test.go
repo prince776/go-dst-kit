@@ -23,14 +23,19 @@ func TestContractReal(t *testing.T) {
 	for _, c := range worldtest.Checks {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
-			if err := runReal(c.Fn); err != nil {
+			if err := runReal(t, c.Fn); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 }
 
-func runReal(fn func(*dst.World)) (err error) {
+// runReal runs a check on a real World rooted at a temporary directory:
+// parallel checks then have working directories of their own (the rooted
+// World's is the World's, not the process's), where the unrooted
+// production filesystem's is the process's one os.Chdir moves — its own
+// test (dsttest's TestGetwdAbs / TestChdirReal) covers it.
+func runReal(t *testing.T, fn func(*dst.World)) (err error) {
 	done := make(chan error)
 	go func() {
 		defer func() {
@@ -38,7 +43,7 @@ func runReal(fn func(*dst.World)) (err error) {
 				done <- fmt.Errorf("%v", r)
 			}
 		}()
-		fn(realworld.New(realworld.Options{}))
+		fn(realworld.New(realworld.Options{Dir: t.TempDir()}))
 		done <- nil
 	}()
 	return <-done
@@ -78,7 +83,7 @@ func TestSuiteCanFail(t *testing.T) {
 	if r := simworld.Run(simworld.Options{Seed: 1}, bad); r.Err == nil {
 		t.Fatal("an out-of-order receive was not reported in the simulated World")
 	}
-	if err := runReal(bad); err == nil {
+	if err := runReal(t, bad); err == nil {
 		t.Fatal("an out-of-order receive was not reported in the real World")
 	}
 }

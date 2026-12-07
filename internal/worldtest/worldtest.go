@@ -9,14 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	mrand "math/rand"
 	mrandv2 "math/rand/v2"
 	"net"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -75,6 +79,226 @@ var Checks = []Check{
 	{"sync/once-func-value-values", onceFuncs},
 	{"io/pipe", ioPipe},
 	{"net/pipe", netPipe},
+	{"fs/chdir-relative-ops-resolve", chdirRelativeOps},
+	{"fs/chdir-errors", chdirErrors},
+	{"fs/getwd-abs-after-chdir", getwdAbs},
+	{"fs/chdir-seen-across-goroutines", chdirShared},
+}
+
+// chdirTree makes a tree of the World's filesystem and moves the process
+// into its "a" directory, for the chdir checks: from there the tree is
+// "a/{f,b/}" and "../c" (the real World's is os's, so a check's names
+// never collide with the test process's, and every name a check uses
+// resolves against the working directory, as a portable program's do).
+// MkdirTemp's answer names the tree from the working directory on some
+// filesystems, by an absolute path on others; the Chdir takes it as it
+// comes, and the returned function moves back.
+func chdirTree(w *dst.World) (back func()) {
+	fsys := w.FS()
+	made, err := dst.MkdirTemp(fsys, "", "cwd")
+	if err != nil {
+		failf("MkdirTemp: %v", err)
+	}
+	abs, err := dst.Abs(fsys, made)
+	if err != nil {
+		failf("Abs(%s): %v", made, err)
+	}
+	for _, d := range []string{"a/b", "c"} {
+		if err := fsys.MkdirAll(abs+"/"+d, 0o755); err != nil {
+			failf("MkdirAll %s: %v", d, err)
+		}
+	}
+	if err := dst.WriteFile(fsys, abs+"/a/f", []byte("f"), 0o644); err != nil {
+		failf("WriteFile: %v", err)
+	}
+	// Where the process started, remembered by name: back returns there.
+	// Getwd's answer is an absolute name on the real World, so Chdir of
+	// it returns there from anywhere; on a simulated disk it is the
+	// working directory's name from the root, so the way back is ".." to
+	// the root, then the name.
+	start, err := dst.Getwd(fsys)
+	if err != nil {
+		failf("Getwd: %v", err)
+	}
+	if err := dst.Chdir(fsys, abs+"/a"); err != nil {
+		failf("Chdir %s/a: %v", abs, err)
+	}
+	return func() {
+		if !path.IsAbs(start) {
+			for i := 0; i < 64; i++ { // to the root, from anywhere in it
+				if wd, _ := dst.Getwd(fsys); wd == "." {
+					break
+				}
+				if err := dst.Chdir(fsys, ".."); err != nil {
+					failf("Chdir .. to the root: %v", err)
+				}
+			}
+		}
+		if err := dst.Chdir(fsys, start); err != nil {
+			failf("Chdir back to %q: %v", start, err)
+		}
+		if err := fsys.RemoveAll(abs); err != nil {
+			failf("RemoveAll(%s): %v", abs, err)
+		}
+	}
+}
+
+// Verifies: [chdir] (relative-name resolution against the working
+// directory, .. resolving lexically, other directories untouched)
+// Fails if: after a Chdir, a relative Open, Stat, Mkdir, Rename, ReadDir
+// or Remove doesn't resolve against the working directory (the name
+// reaches the root, or an operation it didn't touch changes elsewhere),
+// or a ".." name that stays in the tree doesn't resolve as os's does.
+func chdirRelativeOps(w *dst.World) {
+	fsys := w.FS()
+	defer chdirTree(w)()
+	// The working directory is the tree's "a" (chdirTree moved there).
+	// Read by a relative name, from the working directory.
+	if b, err := dst.ReadFile(fsys, "f"); string(b) != "f" || err != nil {
+		failf("ReadFile(f) from the working directory: %q %v", b, err)
+	}
+	if _, err := fsys.Stat("b"); err != nil {
+		failf("Stat(b) from the working directory: %v", err)
+	}
+	// Write by a relative name: it lands in the working directory, not in
+	// the directory above it.
+	if err := fsys.Mkdir("made", 0o755); err != nil {
+		failf("Mkdir(made): %v", err)
+	}
+	if _, err := fsys.Stat("made"); err != nil {
+		failf("the mkdir didn't land in the working directory: %v", err)
+	}
+	if _, err := fsys.Stat("../made"); err == nil {
+		failf("the mkdir reached the directory above instead")
+	}
+	// ".." resolves lexically against it, as os's does.
+	if err := dst.WriteFile(fsys, "../c/g", []byte("g"), 0o644); err != nil {
+		failf("WriteFile(../c/g): %v", err)
+	}
+	if b, err := dst.ReadFile(fsys, "../c/g"); string(b) != "g" || err != nil {
+		failf("the .. write didn't reach ../c/g: %q %v", b, err)
+	}
+	// Rename and Remove too.
+	if err := fsys.Rename("f", "f2"); err != nil {
+		failf("Rename(f, f2): %v", err)
+	}
+	if _, err := fsys.Stat("f2"); err != nil {
+		failf("the rename didn't happen in the working directory: %v", err)
+	}
+	if _, err := fsys.Stat("../f2"); err == nil {
+		failf("the rename moved a file outside the working directory")
+	}
+	if ents, err := fsys.ReadDir("."); err != nil || len(ents) != 3 {
+		failf("ReadDir(.) from the working directory: %d entries %v, want 3", len(ents), err)
+	}
+	if err := fsys.Remove("f2"); err != nil {
+		failf("Remove(f2): %v", err)
+	}
+	if _, err := fsys.Stat("f2"); err == nil {
+		failf("the remove didn't happen in the working directory")
+	}
+	// One directory up, the tree's names are as they were.
+	if err := dst.Chdir(fsys, ".."); err != nil {
+		failf("Chdir(..): %v", err)
+	}
+	if _, err := fsys.Stat("a/b"); err != nil {
+		failf("Stat(a/b) from the tree: %v", err)
+	}
+	if _, err := fsys.Stat("a/made"); err != nil {
+		failf("the working directory's mkdir isn't there from the tree: %v", err)
+	}
+}
+
+// Verifies: [chdir] (the errors: a missing directory ENOENT, a file
+// ENOTDIR, each a *PathError with Op "chdir", changing nothing)
+// Fails if: a Chdir to a missing path or a file succeeds or fails with
+// another error, or a failed Chdir moves the working directory.
+func chdirErrors(w *dst.World) {
+	fsys := w.FS()
+	defer chdirTree(w)()
+	// The names resolve against the working directory (the tree's "a"): a
+	// missing directory is ENOENT, a file ENOTDIR.
+	for name, want := range map[string]error{
+		"missing": fs.ErrNotExist,
+		"f":       syscall.ENOTDIR,
+		"b/gone":  fs.ErrNotExist,
+	} {
+		err := dst.Chdir(fsys, name)
+		var pe *fs.PathError
+		if !errors.As(err, &pe) || pe.Op != "chdir" || !errors.Is(err, want) {
+			failf("Chdir(%s): %v, want a *PathError{Op: chdir} wrapping %v", name, err, want)
+		}
+	}
+	// A failed Chdir changes nothing.
+	if b, err := dst.ReadFile(fsys, "f"); string(b) != "f" || err != nil {
+		failf("after the failed Chdirs, ReadFile(f): %q %v", b, err)
+	}
+	if wd, _ := dst.Getwd(fsys); path.Base(wd) != "a" {
+		failf("after the failed Chdirs, Getwd: %q, want .../a", wd)
+	}
+}
+
+// Verifies: [getwd-abs] (Getwd is the working directory, Abs joins
+// against it, both after Chdirs)
+// Fails if: Getwd isn't the directory Chdir moved to, Abs doesn't join a
+// relative name against it (or cleans a ".." wrongly), or an absolute
+// name doesn't stay absolute.
+func getwdAbs(w *dst.World) {
+	fsys := w.FS()
+	defer chdirTree(w)()
+	wd, err := dst.Getwd(fsys)
+	if err != nil || path.Base(wd) != "a" {
+		failf("Getwd after chdirTree moved here: %q %v, want .../a", wd, err)
+	}
+	// ".." only through directories that exist: on the real World a
+	// ".." name passes through symbolic links the operating system
+	// resolves (os.Getwd's answer may be one), and the name's meaning
+	// changes.
+	for name, want := range map[string]string{
+		"f":      "a/f",
+		"./b":    "a/b",
+		"../c":   "c",
+		"b/../f": "a/f",
+	} {
+		abs, err := dst.Abs(fsys, name)
+		// The real World's Abs is filepath.Abs's own (an absolute path
+		// under the tree); any other filesystem's is the name joined
+		// against the working directory, still relative.
+		if err != nil || path.Base(abs) != path.Base(want) || (filepath.IsAbs(abs) && !strings.HasSuffix(filepath.ToSlash(abs), want)) {
+			failf("Abs(%s) from the tree's a: %q %v, want it to end %s", name, abs, err, want)
+		}
+	}
+	if abs, err := dst.Abs(fsys, "/abs/x"); !filepath.IsAbs(abs) || err != nil {
+		failf("Abs(/abs/x): %q %v, want absolute", abs, err)
+	}
+	// Chdir with ".." too: the working directory is where it resolves.
+	if err := dst.Chdir(fsys, "b/.."); err != nil {
+		failf("Chdir(b/..): %v", err)
+	}
+	if wd, _ := dst.Getwd(fsys); path.Base(wd) != "a" {
+		failf("Getwd after Chdir(b/..): %q, want .../a", wd)
+	}
+}
+
+// Verifies: [chdir] (a Chdir by one goroutine is seen by the process's
+// other goroutines)
+// Fails if: a relative name resolved by another goroutine of the process
+// after a Chdir reaches the old working directory.
+func chdirShared(w *dst.World) {
+	fsys := w.FS()
+	defer chdirTree(w)()
+	done := dst.MakeChan[string](w, 1)
+	// The working directory was moved (by chdirTree) before the other
+	// goroutine runs: it finds itself there, as a second thread finds
+	// itself in the directory a process-wide chdir(2) moved to.
+	w.Go(func() {
+		b, err := dst.ReadFile(fsys, "f") // the tree's a/f, from the moved directory
+		done.Send(fmt.Sprintf("%q %v", b, err))
+	})
+	got, _ := done.Recv()
+	if want := `"f" <nil>`; got != want {
+		failf("the other goroutine's relative read: %s, want %s", got, want)
+	}
 }
 
 const tick = 5 * time.Millisecond

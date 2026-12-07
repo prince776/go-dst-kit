@@ -32,5 +32,15 @@ func main() {
 	_, err = os.UserHomeDir()
 	_, err2 = os.Executable()
 	fmt.Println("home, exe:", err == nil, err2 == nil)
+	// A Chdir is the process's working directory in production, the
+	// simulated process's own there.
+	if err := os.Chdir(dir); err != nil {
+		fmt.Println("chdir:", err)
+	}
+	wd, _ = os.Getwd()
+	fmt.Println("in wal:", wd == dir)
+	if err := os.Chdir(filepath.Dir(dir)); err != nil {
+		fmt.Println("chdir back:", err)
+	}
 	os.RemoveAll(dir)
 }

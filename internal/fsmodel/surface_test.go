@@ -40,8 +40,9 @@ var modelled = map[string][]fsmodel.Kind{
 // model's cover: nothing here is compared with the operating system on
 // random sequences. Only functions that touch no file are here.
 var notModelled = map[string]string{
-	"Getwd": "touches no file: on a simulated disk it is the constant \".\" (dsttest's TestGetwdAbs, [getwd-abs])",
-	"Abs":   "touches no file: on a simulated disk it is path.Clean of the name (dsttest's TestGetwdAbs, [getwd-abs])",
+	"Getwd": "touches no file: it is the process's working directory (worldtest's fs/getwd-abs-after-chdir, [getwd-abs])",
+	"Abs":   "touches no file: it is the name joined against the working directory, cleaned (worldtest's fs/getwd-abs-after-chdir, [getwd-abs])",
+	"Chdir": "the model covers its Stat of the directory; the working directory it moves is the World's, outside the disk (worldtest's fs/chdir checks, [chdir])",
 }
 
 // surface is the file-system surface a World exposes: the methods of

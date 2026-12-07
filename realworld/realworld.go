@@ -40,7 +40,10 @@ type Options struct {
 	// relative to it, and absolute names and names that climb out of it
 	// ("..") are rejected, as a simulated disk rejects them (tests and
 	// examples use this). The check is lexical: a symbolic link inside
-	// Dir can still lead outside it.
+	// Dir can still lead outside it. Like a simulated World's, the
+	// filesystem has a working directory of the World's own (dst.Chdir),
+	// started at the root — where the production filesystem's is the
+	// process's, as os's is.
 	//
 	// Empty, the production default, means no root at all: w.FS() is the
 	// os package, and every name reaches it as the program gave it.

@@ -37,35 +37,72 @@ type Host struct {
 	env        []string                                 // Env
 	disk       func(env sim.Env) device.Disk            // RootDisk
 	mountDisks map[string]func(env sim.Env) device.Disk // Mount's Disk
+	dir        string                                   // Dir: the main process's start directory
 }
 
-// HostOption configures a host.
-type HostOption func(*Host)
+// HostOption configures a host. All options are this package's
+// constructors'.
+type HostOption interface{ applyHost(*Host) }
+
+// hostOpt makes a function a HostOption.
+type hostOpt func(*Host)
+
+func (f hostOpt) applyHost(m *Host) { f(m) }
 
 // NeverCrash exempts a host from the runner's crashes: faults never
 // power it off, kill it or lose it (fault.Host.Spared), and its disks
 // inject no errors and never lose power inside an I/O call. It can still
 // be partitioned and paused, and the test can still power it off with
 // m.PowerOff.
-func NeverCrash() HostOption { return func(m *Host) { m.neverCrash = true } }
+func NeverCrash() HostOption { return hostOpt(func(m *Host) { m.neverCrash = true }) }
+
+// Dir is the working directory the process starts in at every boot and
+// restart (dst.Getwd, and where its relative names resolve), as a parent
+// launching a child chooses one: the host's tree's root by default.
+// Given to Host, it is the main process's; given to Process, that
+// process's. A Chdir of an incarnation that dies doesn't survive: a
+// restarted process is relaunched here ([start-dir]). dir is relative to
+// the host's tree: Dir panics on an absolute dir or one that escapes it
+// (".."); "" and "." are the root. The directory needn't exist: the
+// process's first relative name fails against it as os's do from a
+// directory that isn't there.
+func Dir(dir string) interface {
+	HostOption
+	ProcessOption
+} {
+	clean := path.Clean(dir)
+	if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		panic("dsttest: Dir(" + strconv.Quote(dir) + "): a start directory is a directory inside the host's tree (\"wal\", \"data/wal\")")
+	}
+	if clean == "." {
+		clean = ""
+	}
+	return dirOpt{dir: clean}
+}
+
+// dirOpt is Dir's option, a host's and a process's.
+type dirOpt struct{ dir string }
+
+func (o dirOpt) applyHost(m *Host)       { m.dir = o.dir }
+func (o dirOpt) applyProcess(p *Process) { p.dir = o.dir }
 
 // Env gives each of the host's processes an environment ("KEY=value"
 // entries, as os.Environ lists them), which it starts with at every boot
 // and restart: what dst's Getenv, LookupEnv and Environ read, per
 // process, where os's environment is one for every simulated process.
 func Env(kv ...string) HostOption {
-	return func(m *Host) { m.env = append(m.env, kv...) }
+	return hostOpt(func(m *Host) { m.env = append(m.env, kv...) })
 }
 
 // Labels labels the host (fault.Labeled picks hosts by label:
 // "role": "leader-candidate").
 func Labels(kv map[string]string) HostOption {
-	return func(m *Host) {
+	return hostOpt(func(m *Host) {
 		if m.labels == nil {
 			m.labels = map[string]string{}
 		}
 		maps.Copy(m.labels, kv)
-	}
+	})
 }
 
 // Device gives the host a named device: mk makes it, once, before the
@@ -80,16 +117,16 @@ func Labels(kv map[string]string) HostOption {
 // "root" and "net" are taken: every host has its root disk and the run's
 // network under them (dst.Device[T](w, "root"), dst.Device[T](w, "net")).
 func Device[T any](name string, mk func(env sim.Env) T) HostOption {
-	return func(m *Host) {
+	return hostOpt(func(m *Host) {
 		m.devices = append(m.devices, simworld.DeviceSpec{Name: name, Make: func(env *devenv.Env) any { return mk(env) }})
-	}
+	})
 }
 
 // RootDisk gives the host a root disk of the test's own (package device)
 // instead of DefaultDisk: mk makes it, once, before the host boots. It
 // keeps its contents across restarts, as ours does.
 func RootDisk(mk func(env sim.Env) device.Disk) HostOption {
-	return func(m *Host) { m.disk = mk }
+	return hostOpt(func(m *Host) { m.disk = mk })
 }
 
 // Mount gives the host a second disk (or a third, ...) at dir of its
@@ -109,7 +146,7 @@ func Mount(dir string, opts ...MountOption) HostOption {
 	for _, o := range opts {
 		o(&ms)
 	}
-	return func(m *Host) {
+	return hostOpt(func(m *Host) {
 		if ms.name != "" { // a named device mounted there
 			mk := ms.disk
 			if mk == nil {
@@ -125,7 +162,7 @@ func Mount(dir string, opts ...MountOption) HostOption {
 			}
 			m.mountDisks[clean] = ms.disk
 		}
-	}
+	})
 }
 
 // A MountOption configures a Mount.
@@ -197,7 +234,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 	nilFunc(start == nil, "Harness.Host("+strconv.Quote(name)+")")
 	m := &Host{h: h}
 	for _, o := range opts {
-		o(m)
+		o.applyHost(m)
 	}
 	disk := h.settings.disk()
 	if m.neverCrash {
@@ -206,7 +243,7 @@ func (h *Harness) Host(name string, start func(w *dst.World), opts ...HostOption
 		}
 		h.spared[name] = true // its disks inject no errors, no power loss
 	}
-	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name), Devices: m.devices}
+	mo := simworld.MachineOptions{Disk: disk, Clock: h.drawClock(name), Devices: m.devices, StartDir: m.dir}
 	if len(m.mounts) > 0 {
 		mo.Mounts = map[string]simdisk.Options{}
 		for _, dir := range m.mounts {

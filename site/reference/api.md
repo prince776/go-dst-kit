@@ -60,10 +60,13 @@ with a World carries it in a simulation; see
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
-`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`, `Getwd`
-and `Abs`. In production, `Getwd` and `Abs` are `os.Getwd` and
-`filepath.Abs`. On a simulated disk, the working directory is its root,
-`"."`, and `Abs` cleans a name without making it absolute.
+`Walk`, `WalkDir`, `Glob`, `MkdirTemp`, `CreateTemp`, `DirFS`, `Getwd`,
+`Chdir` and `Abs`. In production, `Getwd`, `Chdir` and `Abs` are
+`os.Getwd`, `os.Chdir` and `filepath.Abs` (the working directory is the
+process's). On a simulated disk, each process has a working directory of
+its own — the disk's root at first, moved by `dst.Chdir`, and where the
+process was started (`dsttest.Dir`) — and `Abs` joins a name against it,
+cleaned, without making it absolute.
 
 **Network** (`Net`): `Listen`, `Dial`, `DialContext`, `ListenPacket`,
 `DialTimeout`, `Pipe`, `NetPipe`.

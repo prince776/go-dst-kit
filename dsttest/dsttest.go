@@ -91,6 +91,11 @@
 //     device.Disk's methods and an Unwrap keeps what the disk can do: the
 //     dst helpers (LockFile) and the faults that need a capability
 //     (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
+//   - [start-dir] A process starts in its start directory (Dir, the
+//     disk's root by default), and a restart (a kill and PowerOn, a power
+//     loss and the boot) relaunches it there, as a parent relaunching a
+//     child chooses the directory again: a Chdir of the incarnation that
+//     died doesn't survive, and the start directory itself does.
 //   - [call-crosses-to-services] A dst.Call to a service host
 //     (Harness.Service) crosses the network to it and back: refused when
 //     its request arrives while the host is off or its process dead (op
