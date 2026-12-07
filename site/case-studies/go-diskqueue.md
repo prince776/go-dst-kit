@@ -24,9 +24,9 @@ randomness. The queue's logic is untouched.
   it to learn what is durable.
 
 Upstream's own tests pass on the real World as before. On upstream's
-726 lines, `dstmigrate` made 57 changes to the queue and 166 to its
-tests. It left the constructor's World and two `sync/atomic` counters in
-the tests, which `dstlint` then flagged.
+726 lines, `dstmigrate` rewrote the queue and its tests. It left the
+constructor's World and two `sync/atomic` counters in the tests, which
+`dstlint` then flagged.
 
 **The contract the tests check.**
 
@@ -71,7 +71,7 @@ a bug re-inserted, its sweep first fails at the seed that found it.
 | 2 | `Close` persisted metadata without fsyncing the data it covers. Power loss soon after a clean shutdown loses acknowledged messages | close then reopen loses nothing | power loss after a clean close | seed 32 of the crash sweep; 10% of seeds | not reported |
 | 3 | A data file left by a crash before the first sync was reused in place. After restart the reader parses the old run's bytes, declares the file corrupt and loses acknowledged messages | no file set aside as bad, and nothing acknowledged lost | a crash in a new queue's first sync interval | seed 236 of the crash sweep; 0.3% of seeds | not reported |
 | 4 | Reading past the end of a file the writer just rolled away from: a false corruption report and a `.bad` file. Nothing is lost | no file set aside as bad | none | seed 18 of the no-fault sweep; 1.7% of seeds in `TestDSTNoFaults`, more with concurrency | known upstream (issue #38) |
-| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 1 in 3,000 seeds on v0.3.0 | not reported |
+| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 2 in 3,000 seeds on v0.3.0 (default faults) | not reported |
 
 Seed counts are from the first sweep that found each bug, on the
 previous kit version. The rates in the last two columns are from the

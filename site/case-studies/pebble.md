@@ -20,7 +20,7 @@ draw and file operation Pebble makes goes through a World, and the
 simulated disk replaces the file system. Pebble's own test suite passes
 on the migrated tree, test by test against the base. The migration also
 covered randomness and finalizers, and `dstlint` reports nothing in
-the library's code.
+the library's code (two lines are excused with `//dst:ok`).
 
 **One workload, W1.** Per seed it draws a configuration (key count,
 writers, readers, batch sizes, memtable and level sizes, cache,
@@ -58,8 +58,9 @@ corruption (a bit flip or a misdirected 4 KB page) in a separate sweep,
 **Planted bugs.** There are 36 plants, each behind a `dstbugs.Bug`
 switch, and `TestDSTPlants` runs them with every known fix on. A plant's
 sweep must fail, and every failing seed must name one of the plant's
-checks. The sweep with no plant (`none`) is the negative case. Examples:
-`wal-sync-noop` (C1, 36 of 50 seeds), `replay-partial-batch` (C2, 32 of
+checks. The sweep with no plant (`none`) is the negative case. Examples, with the
+seeds that failed in the first plant run (later runs moved them
+somewhat as the kit changed): `wal-sync-noop` (C1, 36 of 50 seeds), `replay-partial-batch` (C2, 32 of
 50), `snapshot-off-by-one` (C4, 14 of 50), `close-leaks-delete-pacer` (C9,
 50 of 50), `fatalf-on-read-eio`, and `replay-past-corruption` (C1, C2 and
 C6, 2 of 300 seeds).

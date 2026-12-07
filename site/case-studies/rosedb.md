@@ -6,8 +6,8 @@ merge rewrites old segments to reclaim space. It promises durability
 with `Options.Sync` (a returned write survives any crash), a prefix of
 the writes after a power loss without it, atomic batches, and "the only
 items that may be lost are partially written records at the tail of the
-last file". This page covers both libraries: five of the findings are in
-the WAL.
+last file". This page covers both libraries: several of the findings (1, 3, 10 and
+15 among them) are in the WAL.
 
 ## 1. How it was put under simulation
 
@@ -240,7 +240,8 @@ until it is rerun at full budget.
 
 ## 4. How to replay
 
-From the fork's checkouts (rosedb, with the WAL fork beside it and a
+From the fork's checkouts (rosedb on branch `v03` for findings 12 to 15
+and the v0.3.0 sweeps, with the WAL fork beside it and a
 `go.work` that lists both and a go-dst-kit checkout):
 
 ```sh
@@ -260,6 +261,7 @@ The flags are `-dst.seeds=N`, `-dst.seed=N` (one seed), `-dst.keepgoing`
 The upstream reproductions are plain `go test -run <test> .` on their
 branches (`fix/torn-tail`, `fix/close-during-merge`,
 `fix/bytes-per-sync`, `fix/unfinished-merge-hint`). The chimera's plain
-test, `TestChimeraAfterFirstChunk` and the others in `chimera_test.go`,
-fail on the unmodified WAL by design: their assertions state the correct
-behaviour.
+tests (`TestChimeraAfterFirstChunk` and the others in a `chimera_test.go`
+added to a checkout of rosedblabs/wal master) fail on the unmodified WAL
+by design: their assertions state the correct behaviour. That file was
+written for the verification and is not committed on a fork branch.

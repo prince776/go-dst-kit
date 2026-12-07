@@ -16,8 +16,8 @@ evidence and the commands that replay each finding.
 |---|---|---|
 | [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](/case-studies/raft)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
 | [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](/case-studies/rosedb)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. Of the first 11, 7 were not reported before. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](/case-studies/pebble)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 bugs fixed upstream after the fork's base, the tests found 7 |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](/case-studies/memberlist)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two only by guided exploration |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](/case-studies/pebble)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 items scored blind (later upstream fixes and open issues), the tests found 7, one in part |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](/case-studies/memberlist)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
 | [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](/case-studies/go-diskqueue)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
 | [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](/case-studies/llm-tor)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
 | [tidwall/wal](/case-studies/tidwall-wal) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
@@ -97,29 +97,31 @@ These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
 to each fork's own list of findings. They were taken on the kit version
 of the time. v0.3.0's disk defaults moved every seed's history, so seed
-numbers do not carry over. Each project's page says what held on v0.3.0.
+numbers do not carry over. Each project's page says what held on v0.3.0, except raft's, whose
+numbers are not in yet.
 
 ### Guided exploration against plain sweeps
 
 | Bugs | Result |
 |---|---|
-| memberlist, five common planted bugs (found in 10 to 200 seeds) | guided needed 1,197 runs to first finds, plain sweeps 906 |
-| rosedb, the rarest planted bugs (under one in 1,000 seeds) | guided found them 1.8× to 17× sooner |
+| memberlist, five common planted bugs (1-in-10 to 1-in-100 seeds) | guided needed 1,197 runs to first finds in all, plain sweeps 906 (summed over four first seeds each) |
+| rosedb, the rarest planted bugs (plain sweeps needed thousands of seeds, or found none) | where guided exploration won, with strike forks, it found them 1.8× to 17× sooner; it found 8 of 12 cells within 2,000 runs, plain 6 |
 | raft 6.21 and 6.22; memberlist's revival of a node already detected as lost | found only by guided runs; memberlist's took two forks from a rare cluster state, where two 1,000-seed sweeps never reached it |
 
 - **Strikes.** Most guided finds on raft and rosedb came from strike
   forks. Raft's 6.21 and memberlist's guided-only find did not.
-- **Features that steered.** Progress quantities anchored most finds on
-  raft and rosedb. The log message "failed to restore snapshot", used as
-  a marker, anchored two of raft's.
+- **Features that steered.** Progress quantities and log markers
+  anchored the fork finds on raft and rosedb: two of raft's four came
+  after progress levels and two after log messages ("installing snapshot
+  on", "failed to restore snapshot").
 - **Features that didn't steer.** rosedb's first abstract state had 100
   values and every run reached them all, so it steered nothing. A
   version with a few hundred values found its rarest bugs. memberlist's
-  "concurrent sync handlers" was capped at 128 and every run hit the
-  cap, so guidance did no better than plain sweeps. Its "most refusals
-  at one node" kept climbing, and gave 33% more refusals per run. A
-  pebble near-miss marker was reached in 38 runs and never forked from,
-  because about 100 markers and thousands of interleaving pairs shared
+  "concurrent sync handlers" was capped at 128 and 118 of 200 plain
+  runs hit the cap, so guidance did no better than plain sweeps. Its "most refusals
+  at one node" kept climbing, and gave a third more refusals in all. A
+  pebble near-miss marker was reached in 48 guided runs and never forked from,
+  because about 100 markers and many one-run interleaving pairs shared
   its class.
 - **What it couldn't reach.** One pebble bug needs 8,192 records waiting
   in one log file, but the workload's largest memtable fills first. It
@@ -135,12 +137,11 @@ numbers do not carry over. Each project's page says what held on v0.3.0.
 
 ### Shrinking
 
-| Run | Fault events | Steps |
-|---|---|---|
-| a small system needing one crash | 10 → 1 | 12,198 → 6,771 |
-| raft bug 6.23 | 3 → 2 | unchanged |
-| memberlist seed 292 | 249 → 113 | went *up* |
-| rosedb finds | all needed | unchanged |
+| Run | Result |
+|---|---|
+| a small system needing one crash | fault events 10 → 1, steps 12,198 → 6,771 |
+| memberlist seed 292 | kept 8 of its fault classes and dropped the rest, 144,455 → 144,451 steps: next to nothing |
+| memberlist seed 982 | kept 9 classes, two of which memberlist never uses; 257,579 steps unchanged |
 
 ### Other observations the guides generalize
 
@@ -162,7 +163,7 @@ numbers do not carry over. Each project's page says what held on v0.3.0.
 - **Workload features.** On go-diskqueue, lagging consumers hide one bug
   and expose another.
 - **Migration size.** On upstream go-diskqueue (726 lines), `dstmigrate`
-  made 57 changes to the queue and 166 to its tests. It left the
+  rewrote the queue and its tests. It left the
   constructor's World, and two `sync/atomic` counters in the tests that
   `dstlint` then flagged. The upstream tests gave the same result before
   and after. yamux took one `dstmigrate` command and two hand edits.

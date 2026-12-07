@@ -79,8 +79,13 @@ ack for the previous sequence number is accepted), `confirm-stops-timer`
 
 ## 2. What it found
 
-Each of these has a test that fails on upstream code, and a fix behind a
-`dstbugs.Fix` switch. The default build keeps upstream's behaviour.
+There are 11 findings: S1, S2, S3, S4, S6, S7, S10 and N4 to N7 (S2 and
+S3 share a test). Each has a test that fails on upstream code, and a fix
+behind a `dstbugs.Fix` switch. The default build keeps upstream's
+behaviour. S6 is also open issue #306, so it appears in the second table
+too. N2 and N3 are listed but not counted: N2 is a design limit with no
+fix, and N3 is a doc gap shown by a baseline scenario, not a dedicated
+test. The open issues below are counted separately.
 
 | # | Bug | Test that fails upstream | How often | Found by | Upstream status |
 |---|---|---|---|---|---|
@@ -163,8 +168,8 @@ seeds.
 **Where guidance did not help.** On five common planted bugs, guided
 needed 1,197 runs to first finds against 906 for plain sweeps. Common
 bugs are not what guidance is for. A state measure capped at 128
-saturated (every run hit the cap) and steered nothing, and a refusal
-count that kept climbing did: refusals per run went up by a third.
+saturated (118 of 200 plain runs hit the cap) and steered nothing, and a refusal
+count that kept climbing did: refusals in all went up by a third.
 See [Guided exploration](/guides/guided-exploration).
 
 ## 3. On v0.3.0
