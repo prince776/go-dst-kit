@@ -183,7 +183,33 @@ with wide sweeps.
 
 ## 3. On v0.3.0
 
-Raft's numbers on v0.3.0 are not in yet.
+The fork was upgraded with `dstupgrade`, then every known bug was run again
+at 300 seeds per cell on unmodified upstream code with only the bug's switch
+set.
+
+- **Still caught, mostly more often.** The four-cell bugs are all caught,
+  usually from the first seeds, at higher rates than on v0.2: `vote-twice`
+  went from 0/7/27/18 per 100 seeds to 77/65/141/125 per 300 across Crashes,
+  Partitions, Everything and FourNodes. `quorum-off-by-one` is caught on
+  every FourNodes seed.
+- **Rare bugs stay rare.** `two-changes-in-flight` was caught 3 times in 750
+  Membership seeds (v0.2: 3 in 3,000). The check that fired first, "every
+  member catches up", can also fail without a bug, so each failing seed was
+  replayed with the bug switched off: all three passed, so all three are
+  real catches. Two of them tripped safety invariants ("at most one leader
+  per term", "leaders hold every committed entry").
+- **A first catch.** `commit-previous-term` (the leader counts an entry from
+  an earlier term as committed, the Figure 8 case in the Raft paper) was
+  never caught on v0.2. On v0.3 it still isn't caught in the four
+  fixed-membership cells (9,750 seeds), because the wrong commit only shows
+  once a configuration change lets a later election overwrite it. One
+  targeted Membership run caught it once in 300 seeds, and that seed passes
+  with the bug off.
+- **Two test fixes**, each cited to the code: the snapshot-store contract
+  test now accepts a `Close` that was never acknowledged and retries read
+  errors, and the bug-catching test's window went from 50 to 100 seeds.
+- **Under study:** one deterministic liveness failure with no planted bug
+  (Crashes, seed 165).
 
 ## 4. How to replay
 
