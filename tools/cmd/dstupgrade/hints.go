@@ -28,6 +28,8 @@ var hints = []struct {
 	{regexp.MustCompile(`\b(HostDown|ProcessGone)\b`), "device.Network's Attach returns a device.HostNet with Crash() and ProcessGone(p): move HostDown's body to its Crash()"},
 	{regexp.MustCompile(`\b(OnCrashLoss|OnCrashLost|OnHoles|OnDirsUnordered|OnCorrupt|OnError)\b`), "simdisk's hooks are gone: the crash markers, Harness.OnCorrupt and the error markers report the same"},
 	{regexp.MustCompile(`\bStrictIdentity\b`), "removed: goroutine identity is always checked"},
+	{regexp.MustCompile(`\bdeclared and not used: marker\d*\b`),
+		"a marker dstupgrade left where Expect became Sometimes (the // TODO(dstupgrade) beside it): call it where the behaviour happens, or drop it (h.Mark(name) where the behaviour is only counted)"},
 	{regexp.MustCompile(`\bExploreOptions\b`), "Options.Explore is an ExploreOptions: Runs, By ([]string), Fresh, Strike, Budget, RootBudget, Batch"},
 	{regexp.MustCompile(`\b(Machine|NetEnv|Randomness|Timer|Waiter|Reporting|CrashKind|Spell|SpellReporter|Spells|Cuts|FaultSet|LinkOptions|Describer)\b`),
 		"a device's API is sim.Env now (CHANGELOG, \"Package dsttest\", the second table)"},

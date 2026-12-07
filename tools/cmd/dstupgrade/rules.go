@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -59,6 +61,13 @@ type rewrite struct {
 	file *ast.File
 	f    *fileEdits
 	errs []token.Pos
+}
+
+// note records a caveat of a rewrite at p in f's file: something for the
+// user to check that the rewrite itself couldn't know.
+func (r *rewrite) note(p token.Pos, text string) {
+	pos := r.fset.Position(p)
+	r.f.notes[pos.Filename+":"+strconv.Itoa(pos.Line)] = text
 }
 
 func (r *rewrite) off(p token.Pos) int { return r.fset.Position(p).Offset }
@@ -122,6 +131,44 @@ func (r *rewrite) kitNamed(e ast.Expr) (*types.Named, string) {
 		return nil, ""
 	}
 	return n, u + "." + n.Obj().Name()
+}
+
+// markerName derives the marker variable for a Sometimes from the
+// behaviour's name: "leader elected" is leaderElected, the runner's
+// "fault: link.cut" is faultLinkCut, "host powered off" is
+// hostPoweredOff.
+func markerName(name string) string {
+	var words []string
+	for _, w := range strings.FieldsFunc(name, func(r rune) bool {
+		return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if w == "" {
+			continue
+		}
+		if len(words) > 0 {
+			w = strings.ToUpper(w[:1]) + w[1:]
+		}
+		words = append(words, w)
+	}
+	if s := strings.Join(words, ""); s != "" && !unicode.IsDigit(rune(s[0])) {
+		return s
+	}
+	return "happened"
+}
+
+// markerVar is the variable name for the markers of the Sometimes calls
+// an Expect rewrite leaves, fresh for the file.
+func (r *rewrite) markerVar() string {
+	for i := 0; ; i++ {
+		name := "marker"
+		if i > 0 {
+			name += strconv.Itoa(i)
+		}
+		if !r.f.taken[name] {
+			r.f.taken[name] = true
+			return name
+		}
+	}
 }
 
 func unresolved(r *rewrite, sel *ast.SelectorExpr) bool {
@@ -252,20 +299,34 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 		}
 		r.f.add(edit{r.off(c.Pos()), r.off(c.Lparen) + 1, text})
 	}
-	// h.Expect(a, b) is h.Sometimes(a) and h.Sometimes(b): Sometimes
-	// declares a requirement (in setup, where Expect was called).
+	// h.Expect(a, b) is one Sometimes per name. Sometimes returns the
+	// behaviour's marker, to call where it happens; Expect never knew
+	// that, so the marker goes to a variable with a TODO — never read,
+	// so the file won't compile until the user wires it to the behaviour
+	// or drops it — and the rewrite is reported: an Expect rewritten to
+	// bare h.Sometimes calls would still compile while nothing calls the
+	// markers. The whole call is one edit: replacing the selector first
+	// would leave a Sometimes of several arguments, which no later pass
+	// recognises.
 	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Expect" && unresolved(r, s) && len(c.Args) > 0 && len(stack) > 0 {
 		_, isStmt := stack[len(stack)-1].(*ast.ExprStmt)
 		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" && isStmt {
 			x := r.src(s.X)
+			v := r.markerVar()
 			if c.Ellipsis != token.NoPos {
-				r.f.add(edit{r.off(c.Pos()), r.off(c.Args[0].Pos()), "for _, name := range "})
-				r.f.add(edit{r.off(c.Args[0].End()), r.off(c.End()), " {\n" + x + ".Sometimes(name)\n}"})
+				r.replace(c, "for _, name := range "+r.src(c.Args[0])+" {\n"+v+" := "+x+".Sometimes(name) // TODO(dstupgrade)\n}")
+				r.expectReport(c, []string{r.src(c.Args[0]) + " (a slice, its names unknown at rewrite time)"})
 			} else {
-				r.replace(s.Sel, "Sometimes")
+				text := v + " := " + x + ".Sometimes(" + r.src(c.Args[0]) + ") // TODO(dstupgrade)"
 				for i := 1; i < len(c.Args); i++ {
-					r.f.add(edit{r.off(c.Args[i-1].End()), r.off(c.Args[i].Pos()), ")\n" + x + ".Sometimes("})
+					text += "\n" + v + " = " + x + ".Sometimes(" + r.src(c.Args[i]) + ") // TODO(dstupgrade)"
 				}
+				r.replace(c, text)
+				var names []string
+				for _, a := range c.Args {
+					names = append(names, r.src(a))
+				}
+				r.expectReport(c, names)
 			}
 		}
 	}
@@ -283,6 +344,23 @@ func (r *rewrite) isWorld(e ast.Expr) bool {
 	return n == "dst.World"
 }
 
+// expectReport records what a rewritten Expect left for the user: the
+// marker each Sometimes returned must be called where the behaviour
+// happens, and each name is reported with the variable it suggests.
+func (r *rewrite) expectReport(c *ast.CallExpr, names []string) {
+	var kinds []string
+	for _, n := range names {
+		if lit, err := strconv.Unquote(n); err == nil {
+			n = strconv.Quote(lit) + " (" + markerName(lit) + ")"
+		}
+		kinds = append(kinds, n)
+	}
+	pos := r.fset.Position(c.Pos())
+	r.f.notes[pos.Filename+":"+strconv.Itoa(pos.Line)] = fmt.Sprintf(
+		"Expect rewritten to Sometimes(%s): call each returned marker where the behaviour happens — a name the runner records (a fault, a point, a host's event) is counted by it, so drop that marker — or, where the behaviour is only counted, use h.Mark(name); Sometimes panics called after setup returns",
+		strings.Join(kinds, ", "))
+}
+
 func (r *rewrite) selector(sel *ast.SelectorExpr, parent ast.Node, stack []ast.Node) {
 	called := false
 	if c, ok := parent.(*ast.CallExpr); ok && c.Fun == sel {
@@ -298,6 +376,9 @@ func (r *rewrite) selector(sel *ast.SelectorExpr, parent ast.Node, stack []ast.N
 				text += "()"
 			}
 			r.replace(sel.Sel, text)
+			if u+"/"+name == "fault/faults/Disk" {
+				r.note(sel.Pos(), "v0.2's faults.Disk also enabled disk.dirs-unordered; faults.PowerLossEffects doesn't (v0.3's defaults follow real file systems). To keep it add fault.Enable(\"disk.dirs-unordered\"), or use faults.StrictPOSIX()")
+			}
 			return
 		}
 		// A variable that became a function (faults.Gray, NeverCrash,

@@ -28,13 +28,13 @@ package's row has a `sed` for its import lines.
 | `dst` exit codes: every error 1 | usage errors 2; `diff` exits 1 when the bundles differ (it exited 0), 2 when it can't read one; `dst help`, `-h` |
 | `dst.Locker` | `dst.FileLocker` (not a sync.Locker) |
 | `sim.Env.Now()` | `sim.Env.Elapsed()` (time since the run's start, not a wall time) |
-| `faults.Disk()` | `faults.PowerLossEffects()` |
+| `faults.Disk()` | `faults.PowerLossEffects()`, but the v0.2 mix also enabled `disk.dirs-unordered` (v0.3's defaults follow real file systems, which keep directory changes ordered): to keep it add `fault.Enable("disk.dirs-unordered")`, or use `faults.StrictPOSIX()` |
 | `device.Network`'s `Attach(h) dst.Net`, `HostDown(host)`, `ProcessGone(p)` | `Attach(h) device.HostNet`: the host's attachment is a `dst.Net` with `Crash()` and `ProcessGone(p)`, the lifecycle a `device.Disk` has, and `Restart()` if it is a `sim.Restarter`. A network of your own moves the body of `HostDown(host)` to its per-host type's `Crash()` and `ProcessGone` beside it; a wrapper's `Attach` returns a type that embeds the inner `device.HostNet`. The calls come when they did: after the host's other components |
 | `simdisk.FS` | `simdisk.Disk` (it implements `device.Disk`, as `simnet.Network` implements `device.Network`) |
 | a network's `Latency()` and a disk's `Full()`, found by bare method sets | `device.LatencyReporter` and `device.FullReporter`; the runner finds both through `dst.As`, so a wrapper that Unwraps keeps them |
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
-| `Harness.Expect(names...)` | `Harness.Sometimes(name)` for each name, in setup (`dstupgrade` rewrites it) |
+| `Harness.Expect(names...)` | `Harness.Sometimes(name)` for each name, in setup (`dstupgrade` rewrites it and leaves each returned marker, the call for the behaviour's site, to wire: the code doesn't compile until it is used or dropped) |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
 | `FaultState.Settings` (a string) | `FaultState.Summary`; `Settings` now means only the run's non-fault settings (`Harness.Settings`, `Result.Settings`) |
 | `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |

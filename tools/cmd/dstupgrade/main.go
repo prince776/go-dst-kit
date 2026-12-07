@@ -15,7 +15,8 @@
 // included, and rewrites what the old names left broken, repeating until
 // nothing changes. -tags names build tags whose files are rewritten too,
 // in another load with the tags set. Last it lists what still fails to
-// type-check, with a hint for the kit's names it can't rewrite.
+// type-check, with a hint for the kit's names it can't rewrite, and what
+// a rewrite leaves to check.
 //
 // Exit status: 0 if everything type-checks, 1 if problems are left, 2 on
 // a usage or load error.
@@ -75,8 +76,8 @@ func main() {
 }
 
 // upgrade rewrites the packages under dir, for each build-tag set, and
-// prints what is left. It returns how many files changed and how many
-// problems are left.
+// prints what a rewrite leaves for the user to check and what is left.
+// It returns how many files changed and how many problems are left.
 func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -86,13 +87,14 @@ func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, e
 	if err := moveImports(dir, changed); err != nil {
 		return 0, 0, err
 	}
+	notes := map[string]string{}
 	for _, tags := range tagSets {
 		for pass := 0; ; pass++ {
 			pkgs, err := load(dir, patterns, tags)
 			if err != nil {
 				return 0, 0, err
 			}
-			ed := newEditor(dir)
+			ed := newEditor(dir, notes)
 			for _, p := range pkgs {
 				ed.pkg(p)
 			}
@@ -138,6 +140,9 @@ func upgrade(dir string, patterns, tagSets []string, out io.Writer) (int, int, e
 				}
 			}
 		}
+	}
+	for _, k := range sortedKeys(notes) {
+		fmt.Fprintln(out, "to check: "+rel(dir, k)+": "+notes[k])
 	}
 	return len(changed), problems, nil
 }

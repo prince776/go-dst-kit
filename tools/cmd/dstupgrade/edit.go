@@ -29,15 +29,20 @@ type fileEdits struct {
 	src     []byte
 	edits   []edit
 	imports map[string]string // path to name ("" for the default)
+	notes   map[string]string // "file:line" to what the rewrite there leaves for the user
+	taken   map[string]bool   // variable names a rewrite already used in the file
 }
 
 // An editor collects edits over a load's packages and applies them.
 type editor struct {
 	dir   string
 	files map[string]*fileEdits
+	notes map[string]string // the rewrites' notes, kept across passes
 }
 
-func newEditor(dir string) *editor { return &editor{dir: dir, files: map[string]*fileEdits{}} }
+func newEditor(dir string, notes map[string]string) *editor {
+	return &editor{dir: dir, files: map[string]*fileEdits{}, notes: notes}
+}
 
 func (ed *editor) file(name string) *fileEdits {
 	f := ed.files[name]
@@ -46,7 +51,7 @@ func (ed *editor) file(name string) *fileEdits {
 		if err != nil {
 			return nil
 		}
-		f = &fileEdits{src: src, imports: map[string]string{}}
+		f = &fileEdits{src: src, imports: map[string]string{}, notes: map[string]string{}, taken: map[string]bool{}}
 		ed.files[name] = f
 	}
 	return f
@@ -72,6 +77,9 @@ func (ed *editor) apply() (int, error) {
 	n := 0
 	for _, name := range sortedKeys(ed.files) {
 		f := ed.files[name]
+		for k, v := range f.notes {
+			ed.notes[k] = v
+		}
 		if len(f.edits) == 0 {
 			delete(ed.files, name)
 			continue
