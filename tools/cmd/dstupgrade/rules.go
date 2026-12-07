@@ -356,7 +356,9 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 	// bare h.Sometimes calls would still compile while nothing calls the
 	// markers. The whole call is one edit: replacing the selector first
 	// would leave a Sometimes of several arguments, which no later pass
-	// recognises.
+	// recognises. The replacement's last line ends in the TODO comment,
+	// so a statement that shared the call's line ("; next") would be
+	// commented out: break the line first.
 	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Expect" && unresolved(r, s) && len(c.Args) > 0 && len(stack) > 0 {
 		_, isStmt := stack[len(stack)-1].(*ast.ExprStmt)
 		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" && isStmt {
@@ -370,12 +372,30 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 				for i := 1; i < len(c.Args); i++ {
 					text += "\n" + v + " = " + x + ".Sometimes(" + r.src(c.Args[i]) + ") // TODO(dstupgrade)"
 				}
-				r.replace(c, text)
+				r.replace(c, text+r.lineBreak(c.End()))
 				var names []string
 				for _, a := range c.Args {
 					names = append(names, r.src(a))
 				}
 				r.expectReport(c, names)
+			}
+		}
+	}
+	// h.Sometimes(name) called as a statement is v0.2's counting call,
+	// whose marker is dropped; in v0.3 Sometimes is setup-only and panics
+	// anywhere else, so a behaviour-site call is h.Mark(name). One in the
+	// setup func's own body just declares: leave it (its dropped marker
+	// is fine for a name the runner records, and a TODO otherwise is
+	// what the Expect rewrite already says). For each behaviour-site
+	// name, if no Sometimes or Expect in the setup func's body declares
+	// it, say so: v0.2 only counted it, so declaring it would require a
+	// seed to reach it — the user's call.
+	if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Sometimes" && len(c.Args) == 1 && c.Ellipsis == token.NoPos && len(stack) > 0 {
+		_, isStmt := stack[len(stack)-1].(*ast.ExprStmt)
+		if _, n := r.kitNamed(s.X); n == "dsttest.Harness" && isStmt && !r.inSetupBody(stack) {
+			r.replace(c, r.src(s.X)+".Mark("+r.src(c.Args[0])+")")
+			if lit, err := strconv.Unquote(r.src(c.Args[0])); err == nil && !r.setupDeclares(stack, lit) {
+				r.note(c.Pos(), "Sometimes rewritten to Mark("+strconv.Quote(lit)+"): v0.2 only counted it, so it isn't declared; to require a seed to reach it add h.Sometimes("+strconv.Quote(lit)+") in setup")
 			}
 		}
 	}
@@ -391,6 +411,94 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 func (r *rewrite) isWorld(e ast.Expr) bool {
 	_, n := r.kitNamed(e)
 	return n == "dst.World"
+}
+
+// lineBreak is "\n" plus the line's indentation where a statement follows
+// p on the same line (a multi-line replacement whose last line is a
+// comment would comment it out), and "" at the line's end.
+func (r *rewrite) lineBreak(p token.Pos) string {
+	rest := r.f.src[r.off(p):]
+	i := 0
+	for i < len(rest) && rest[i] != '\n' {
+		i++
+	}
+	if strings.Trim(string(rest[:i]), " \t;") == "" {
+		return ""
+	}
+	pos := r.fset.Position(p)
+	start := r.off(p) - pos.Column + 1
+	j := start
+	for j < len(r.f.src) && (r.f.src[j] == ' ' || r.f.src[j] == '\t') {
+		j++
+	}
+	return "\n" + string(r.f.src[start:j])
+}
+
+// setupFunc is the harness setup func the stack ends in: the func literal
+// passed to dsttest.Sweep, Run or Explore. direct reports whether the
+// stack's end sits in that literal's own body (not in a nested func's, as
+// a host's start func or a check is).
+func (r *rewrite) setupFunc(stack []ast.Node) (lit *ast.FuncLit, direct bool) {
+	for i := len(stack) - 1; i >= 0; i-- {
+		l, ok := stack[i].(*ast.FuncLit)
+		if !ok {
+			continue
+		}
+		if i == 0 {
+			return nil, false
+		}
+		call, ok := stack[i-1].(*ast.CallExpr)
+		if !ok {
+			continue // a func not directly a call's argument: keep looking
+		}
+		name, _ := r.funcName(call.Fun)
+		switch name {
+		case "dsttest.Sweep", "dsttest.Run", "dsttest.Explore":
+			return l, lit == nil
+		}
+		lit = l // a nested func (a host's start func, a check): remember
+	}
+	return nil, false
+}
+
+// inSetupBody reports whether the call the stack ends in sits directly in
+// the harness setup func's body.
+func (r *rewrite) inSetupBody(stack []ast.Node) bool {
+	_, direct := r.setupFunc(stack)
+	return direct
+}
+
+// setupDeclares reports whether the enclosing setup func's body declares
+// the behaviour name with Sometimes or Expect (a top-level statement).
+func (r *rewrite) setupDeclares(stack []ast.Node, name string) bool {
+	lit, _ := r.setupFunc(stack)
+	if lit == nil {
+		return false
+	}
+	for _, stmt := range lit.Body.List {
+		es, ok := stmt.(*ast.ExprStmt)
+		if !ok {
+			continue
+		}
+		call, ok := es.X.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (sel.Sel.Name != "Sometimes" && sel.Sel.Name != "Expect") {
+			continue
+		}
+		for _, a := range call.Args {
+			bl, ok := a.(*ast.BasicLit)
+			if !ok || bl.Kind != token.STRING {
+				continue
+			}
+			if s, err := strconv.Unquote(bl.Value); err == nil && s == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hasCredentials reports whether a NewClient call's arguments name a

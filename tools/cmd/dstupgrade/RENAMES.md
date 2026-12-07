@@ -35,6 +35,7 @@ package's row has a `sed` for its import lines.
 | `Harness.On(name)` (a query) | `Harness.FaultOn(name)`: `On*` names only register callbacks |
 | `Harness.Summary(name)` | `Harness.FaultSummary(name)` |
 | `Harness.Expect(names...)` | `Harness.Sometimes(name)` for each name, in setup (`dstupgrade` rewrites it and leaves each returned marker, the call for the behaviour's site, to wire: the code doesn't compile until it is used or dropped) |
+| a behaviour-site `Harness.Sometimes(name)` (v0.2's counting call, its marker dropped) | `Harness.Mark(name)`: in v0.3 `Sometimes` is setup-only and panics called after setup returns. `dstupgrade` rewrites the call, and where the name isn't declared in the setup func's own body it says to add `h.Sometimes(name)` there if a seed must reach it (v0.2 only counted it, so the requirement is the user's call) |
 | `Harness.Rate(name)` | removed: `Harness.FaultSettings(name).Rate` |
 | `FaultState.Settings` (a string) | `FaultState.Summary`; `Settings` now means only the run's non-fault settings (`Harness.Settings`, `Result.Settings`) |
 | `dsttest.Report.Escapes`, type `dsttest.Escape` | `Report.Stalls`, type `Stall` (they are stall warnings; `EscapeError` is unchanged) |

@@ -133,6 +133,54 @@ func TestExpectRewrite(t *testing.T) {
 	}
 }
 
+// Checks: a behaviour-site h.Sometimes (v0.2's counting call, which
+// panics in v0.3 outside setup) becomes h.Mark, each such name not
+// declared in the setup func's own body reported with the Sometimes to
+// add; one in the setup body stays; and two rewritten statements never
+// share a line (the raft fork's glued pair, the second ending inside
+// the first's TODO comment). A second run changes nothing.
+// Fails if: a behaviour-site call keeps Sometimes, an undeclared name
+// loses its note or a declared one gets one, or a statement lands on a
+// rewritten statement's line.
+func TestSometimesRewrite(t *testing.T) {
+	dir := fixtureDir(t, "testdata/old/sometimes_test.go", false)
+
+	var out strings.Builder
+	changed, problems, err := upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 || problems != 2 {
+		t.Errorf("changed %d files, %d problems left, want 1 and 2:\n%s", changed, problems, out.String())
+	}
+	for _, want := range []string{
+		`to check: sometimes_test.go:12: Expect rewritten to Sometimes("a quorum" (aQuorum))`,
+		`to check: sometimes_test.go:16: Sometimes rewritten to Mark("got a reply"): v0.2 only counted it, so it isn't declared; to require a seed to reach it add h.Sometimes("got a reply") in setup`,
+		`to check: sometimes_test.go:20: Sometimes rewritten to Mark("in a check"): v0.2 only counted it, so it isn't declared; to require a seed to reach it add h.Sometimes("in a check") in setup`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), `Mark("leader elected")`) {
+		t.Errorf("a name the setup's Expect declares got a note:\n%s", out.String())
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "sometimes_test.go"))
+	want, err := os.ReadFile("testdata/want/sometimes_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	out.Reset()
+	changed, problems, err = upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil || changed != 0 {
+		t.Errorf("a second run: changed %d, problems %d, err %v:\n%s", changed, problems, err, out.String())
+	}
+}
+
 // Checks: the go.mod's requirement of the kit is bumped to the release
 // dstupgrade upgrades to and the output says to run `go mod tidy`; a
 // replace, a requirement already there or newer, and a module that

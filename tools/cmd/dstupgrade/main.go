@@ -14,10 +14,13 @@
 // replace alone) and moves the import paths (a text change in every .go
 // file under the current directory), then type-checks the packages, test
 // files included, and rewrites what the old names left broken, repeating
-// until nothing changes. -tags names build tags whose files are rewritten
-// too, in another load with the tags set. Last it lists what still fails
-// to type-check, with a hint for the kit's names it can't rewrite, and
-// what a rewrite leaves to check.
+// until nothing changes. It also rewrites what compiles but no longer
+// means what it did: a behaviour-site h.Sometimes (v0.2's counting call)
+// is h.Mark, with a note where the name still needs declaring in setup.
+// -tags names build tags whose files are rewritten too, in another load
+// with the tags set. Last it lists what still fails to type-check, with
+// a hint for the kit's names it can't rewrite, and what a rewrite leaves
+// to check.
 //
 // Exit status: 0 if everything type-checks, 1 if problems are left, 2 on
 // a usage or load error.
