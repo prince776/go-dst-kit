@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +125,39 @@ func TestOrFallsBack(t *testing.T) {
 	real := dst.Current()
 	if dst.Or(real) != real {
 		t.Errorf("Or(w) isn't w")
+	}
+}
+
+// Verifies: [simulated-takes-nil]
+// Fails if: dst.Simulated(nil) panics; is true outside a simulation; is
+// false on a simulated goroutine; or the nil isn't recorded at the call's
+// file and line, as Or(nil)'s is.
+func TestSimulatedTakesNil(t *testing.T) {
+	if dst.Simulated(nil) {
+		t.Error("outside a simulation Simulated(nil) is true, want false")
+	}
+	setup := func(h *dsttest.Harness) {
+		h.Host("db", func(w *dst.World) {
+			if !dst.Simulated(nil) { // the line the warning must name
+				h.Note("wrong", "Simulated(nil) is false on a simulated goroutine")
+			}
+		})
+	}
+	o := dsttest.Options{Seeds: 2, DeterminismChecks: -1}
+	r := &logRecorder{TB: t}
+	dsttest.Run(r, o, setup)
+	if wrong := r.logs; slices.ContainsFunc(wrong, func(l string) bool { return strings.Contains(l, "wrong") }) {
+		t.Fatalf("%v", wrong)
+	}
+	warned := 0
+	for _, l := range r.logs {
+		if strings.Contains(l, "warning: a nil World fell back to the simulated one at ") &&
+			strings.Contains(l, "TestSimulatedTakesNil") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("warned %d times for Simulated(nil), want once; logs:\n%s", warned, strings.Join(r.logs, "\n"))
 	}
 }
 

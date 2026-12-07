@@ -290,8 +290,14 @@ func Or(w *World) *World {
 // when dst is initialized (before any package that imports it).
 var currentReal = newWorld(worldhook.Spec{FS: newOSFS(""), Net: osNetwork{}, OSNet: true})
 
-// Simulated reports whether w is a simulated World.
-func Simulated(w *World) bool { return w.s != nil }
+// Simulated reports whether w is a simulated World. A nil w is Or's: the
+// calling goroutine's World (recorded in a simulation, as Or records it).
+//
+// Verified:
+//   - [simulated-takes-nil] Simulated(nil) is false outside a simulation;
+//     inside one it is true, the nil recorded at the caller's file and
+//     line, as Or(nil)'s is.
+func Simulated(w *World) bool { return Or(w).s != nil }
 
 // Go starts fn in a new goroutine, as `go fn()` does.
 func (w *World) Go(fn func()) {
