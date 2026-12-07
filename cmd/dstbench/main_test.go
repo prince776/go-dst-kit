@@ -25,7 +25,7 @@ func TestDstArgs(t *testing.T) {
 		fs.Int("dst.seeds", 0, "")
 		fs.Bool("dst.keepgoing", false, "")
 		fs.Int("dst.newthing", 0, "") // one the maps don't know
-		fs.Int("seeds", 300, "")    // dstbench's own
+		fs.Int("seeds", 300, "")      // dstbench's own
 		if err := fs.Parse(args); err != nil {
 			t.Fatal(err)
 		}
