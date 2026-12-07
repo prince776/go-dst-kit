@@ -9188,12 +9188,13 @@ evidence and the commands that replay each finding.
 
 | Project | What it is | Found |
 |---|---|---|
-| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) | Bitcask key-value store and its WAL | **11 bugs**, 7 not reported before, most losing acknowledged data |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 bugs fixed upstream after the fork's base, the tests found 7 |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two only by guided exploration |
-| [go-diskqueue](https://github.com/prince776/go-diskqueue) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
-| [LLM-Tor](https://github.com/prince776/LLM-Tor) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. Of the first 11, 7 were not reported before. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 bugs fixed upstream after the fork's base, the tests found 7 |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two only by guided exploration |
+| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
+| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](case-studies/llm-tor.md)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [tidwall/wal](case-studies/tidwall-wal.md) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
 | [hashicorp/yamux](case-studies/yamux.md) | stream multiplexer | a cut-short stream read as a whole one; [worked example](case-studies/yamux.md) |
 
 ## How a finding is recorded
@@ -9268,7 +9269,9 @@ another node, so a dead node looks alive.
 
 These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
-to each fork's own list of findings.
+to each fork's own list of findings. They were taken on the kit version
+of the time. v0.3.0's disk defaults moved every seed's history, so seed
+numbers do not carry over. Each project's page says what held on v0.3.0.
 
 ### Guided exploration against plain sweeps
 
@@ -9464,6 +9467,1484 @@ workaround.
   exported channel
   ([Migrating](guides/migrating.md#step-3-find-and-fix-what-escaped)).
 - A planted stall names the liveness check `dsttest.WorkloadFinishes`.
+
+---
+
+<!-- page: case-studies/raft.md -->
+
+# Case study: hashicorp/raft
+
+hashicorp/raft is the Raft consensus library under Consul, Nomad and
+Vault. A cluster elects a leader, replicates a log of commands to a
+majority before they commit, applies them to a state machine, takes
+snapshots and compacts the log, and changes its membership one server at
+a time. Its fault model is crash-recovery with reliable storage: a
+node's storage holds everything it acknowledged, or the node is gone for
+good and is replaced through a membership change. Corruption, and a node
+coming back empty under its old identity, are outside it. Inside that
+model it promises one leader per term, that committed entries are never
+lost, and that a cluster with a live majority elects a leader.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** `dstmigrate` did most of the rewrite (about
+120 channel sites and 66 selects), and hand edits did the rest: which
+World a constructor or helper uses, the notify helpers, and the bug
+switches. A script reruns the whole migration from the base commit.
+
+- `Config.World` and `NetworkTransportConfig.World`: nil means the real
+  World. Public channel-typed APIs became `dst.Chan`.
+- Raft ranges over maps while starting goroutines and sending, and Go
+  randomizes map order. A small shim keeps Go's order in the real World,
+  and in a simulation shuffles sorted keys from the World's randomness,
+  so a run replays and the orders are still explored.
+- Raft's own test suite passes on the real World.
+  `TestRaft_ProtocolVersion_Upgrade_2_3` fails about 1 run in 20 on the
+  unmigrated upstream code too.
+
+**The cluster.** One to seven real raft nodes, each on its own simulated
+host with its own disk, using raft's real `NetworkTransport` over the
+simulated network's TCP-like streams. Each node keeps its log, term and
+vote in a file-backed store whose contract the test states: durable on
+return, a crash during a call keeps a prefix of its entries, and reads
+see every completed call. Snapshots are on the simulated disk. Most
+sweeps use raft's timeouts divided by 5, to fit more leader changes into
+a 10 second fault phase. The gray sweeps use raft's own defaults, because on a fifth of the defaults a
+round trip over a slow link outlasts an election timeout (6 of 200 gray
+seeds never elected a leader again). A run is a 10 second fault phase and
+a 10 second recovery phase without faults.
+
+**Faults.** Crash and restart with a random downtime; disk faults (torn
+writes, power loss inside an I/O call, writes reaching the disk out of
+order, EIO, full disks); partitions, symmetric and one way, with traffic
+held and flowing after the heal; latency and connection resets; pauses
+(a GC or VM stall); clock offsets and drift, and start times near day,
+month and year boundaries; permanent loss of a machine with its disk (the
+test is told and replaces it); and gray failure (slow and lossy links,
+slow machines, slow disks).
+
+**Workloads.** A key-value service on each node's state machine, with a
+client in the leader's process issuing puts through the log and gets
+through the log or by ReadIndex. A membership operator, like autopilot or
+a person: it adds servers as non-voters, promotes them once caught up,
+demotes and removes, replaces servers that were lost for good, sometimes
+runs two changes at once, and never drops below three voters.
+Leadership transfers, and manual outage recovery, were added later.
+
+**Checks.**
+
+| Check | When | What it catches |
+|---|---|---|
+| at most one leader per term | after every step | split brain |
+| only voters are elected | after every step | non-voters leading |
+| terms never go back | after every step | a node's term lowered |
+| the cluster recovers | at the end: a leader, and a probe write committing, within 5 s | lost liveness |
+| the clients' history is linearizable | at the end | stale reads, lost or reordered writes |
+| acknowledged writes survive | at the end, on members of the final configuration | durability |
+| the nodes applied the same sequence | at the end | divergent logs, double applies |
+| the members agree on the configuration | at the end | divergent membership |
+| membership changes are linearizable | at the end | lost or reordered changes |
+| every member catches up | after the faults | a follower that stops advancing |
+| leaders hold every committed entry (earlier terms) | after every step | a leader missing committed entries |
+
+**Planted bugs.** Each check is shown to fail on a bug meant for it:
+
+| Plant | Caught by | Seeds failing |
+|---|---|---|
+| `vote-twice` | one leader per term | 9 of 50 |
+| `skip-prev-log-term` | the nodes applied the same sequence | 1 of 50 |
+| `accept-stale-leader` | linearizability | 5 of 50 |
+| `readindex-without-barrier` (a naive ReadIndex) | linearizability | 3 of 50 |
+| a store that skips fsync | acknowledged writes survive | 17 of 50 |
+| `vote-ignores-log` | leaders hold every committed entry | 33 of 300 |
+| `nonvoter-can-lead` | only voters are elected | 4 of 1,000 |
+| `transfer-flag-sticks` | the cluster recovers | half the seeds that draw transfers |
+
+`quorum-off-by-one` (an upstream bug: even configurations commit on half
+their voters) is invisible inside raft's model, because a commit quorum
+of N/2 still intersects every election quorum. It loses writes only if a
+node forgets what it acknowledged, and a scripted test with amnesia shows
+that. Two planted bugs were never found, by plain sweeps, guided
+exploration or signals built from their preconditions:
+`commit-previous-term` (Raft's Figure 8) and `config-change-before-noop`.
+Both need an interleaving of term changes and membership changes that
+the workloads rarely make.
+
+## 2. What it found
+
+15 findings. Each is in the fork with its trace. 14 have a candidate fix
+behind a `dstbugs` switch (6.3 is a question for upstream), and with every
+fix on, a 1,000-seed plain hunt is clean. Nothing has been posted
+upstream. Findings 6.1 and 6.19 to 6.23 have drafts, and 6.20 to 6.23
+each have a test on upstream's own helpers, with no simulation, that
+fails on upstream `main` and passes with the fix.
+
+| # | Bug | Caught by | Faults needed | How often | Upstream status |
+|---|---|---|---|---|---|
+| 6.1 | A lagging voter's stale configuration rejects the only candidate that could win: a live majority, no leader ever | the cluster recovers | one partition, one server replaced, one server lost for good | scripted: 15 of 20 seeds. First seen in the membership sweep; gray seed 175 | not reported. The symptom matches open issue #472 |
+| 6.2 | A crash inside `BootstrapCluster` leaves a node that can never lead (it saved the term, then crashed before the configuration entry) | the cluster recovers | a crash in the one-write window, widened by a slow disk | gray seed 54 | not reported |
+| 6.3 | A demoted leader shuts down (with `ShutdownOnRemove`, the default), while a demoted follower does not | | | a question, not a bug | not reported |
+| 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | `TrailingLogs` 0 (also 4) | seed 11 of `TestDSTEverything`; 2 of 400 when found | overlaps open issue #697 |
+| 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | EIO reading a snapshot | seeds 99 and 190 of the disk-error sweep | not reported |
+| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | none beyond the ordinary sweeps' | 13 of 250 seeds | already open: #695 |
+| 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | leadership transfers | 3 of 250 seeds | already open: #696 |
+| 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | a failed fsync on a follower | seed 240 of 400 (disk-error sweep) | the root cause of open issue #612 |
+| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | the strict membership sweep | seed 266 of 400 | already open: #697 |
+| 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | an fsync EIO while demoting a server | seed 149 of 300 | not reported |
+| 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | power loss with directory changes surviving out of order | 11 of 200 seeds; seeds 1 and 1001 on first run | already open: #744, with a pull request (#745) |
+| 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | kills and an fsync EIO | seed 11 of 300 | a 2016 TODO in the code; not reported |
+| 6.21 | A voter that a pending change removes holds the only copy of it and will not run: no leader, ever | the cluster recovers | a server added then removed, the leader lost for good | guided only; 0 of 300 plain seeds | not reported. Relates to open issue #635 |
+| 6.22 | A transient read error on a snapshot's metadata makes raft forget the snapshot: an empty node votes away committed entries | leaders hold every committed entry | an EIO on a snapshot's `meta.json` after a compaction | guided only; 0 of 300 plain seeds | not reported |
+| 6.23 | A follower's snapshot index goes backwards. As leader it resends one snapshot forever | every member catches up | an `InstallSnapshot` landing while a local snapshot is written | plain seed 13725; 0 of 1,000 plain seeds from seed 1 | not reported |
+
+### Notable findings
+
+**A live majority that can never elect a leader (6.1).** Voters are A, B
+and C, with A leading. C is cut off. Meanwhile A replaces B with D the
+usual way: add D as a non-voter, promote it once caught up, then remove B.
+C misses all of it. A is then lost for good. C and D are two of the three
+voters {A, C, D}, and D can only win with C's vote. C is reconnected, but
+its latest configuration is still {A, B, C}, without D. D, the most up to
+date, asks C for a pre-vote. C rejects it ("node is not a voter": D is not
+one in C's stale configuration). C campaigns in its own configuration,
+where B rejects it because B's log is longer. Nobody can win, ever. Plain
+Raft has no such rule: C would grant D its vote because D's log is ahead.
+The rule came with a 2022 change to stop nodes that missed a
+configuration change from disrupting elections. The candidate fix applies
+the membership checks only when the candidate's log is not ahead of the
+receiver's, and keeps that protection. It sits on a branch based on
+upstream `main`, with two tests in raft's own style. The first fails 3 of
+3 runs before the fix and passes 20 of 20 after.
+
+**A snapshot index that goes backwards (6.23).** `takeSnapshot` sets the
+last snapshot to the one it just wrote, unconditionally. On a follower, an
+`InstallSnapshot` from the leader can land while a local snapshot is being
+written. The leader's snapshot (up to index 18) is installed and the log
+is compacted through 18. Then the local snapshot (index 15) finishes and
+sets the last snapshot back to 15. When this node becomes leader, a
+follower needing entry 18 cannot get it: the node finds no entry 18 and
+its last snapshot is not 18, so it sends snapshot 18, the follower
+installs it and asks for 19, and it goes around for good. In one run it
+reconnected 27,593 times. Found by a plain seed, 13725. The fix is that a
+completed snapshot only moves the last snapshot forward. The fix's first
+version read the last snapshot inside its condition, which takes a lock,
+which is a scheduling point, so the fix-off run changed and the seed
+passed without the fix. The fix switch is tested first now.
+
+**Found only by guided exploration (6.21, 6.22).** 6.21: the leader adds
+n5 as a voter and then removes it. The removal reaches n5 alone, and then
+the leader is lost for good. n5 has the longest log, but its latest
+configuration excludes it, so it will not campaign. The others cannot win
+without its vote. 6.22: n0 takes a snapshot and compacts its log through
+79. On its next restart, reading the snapshot's `meta.json` fails with
+EIO, and raft skips it as if it did not exist. n0 starts as an empty
+node with only its term, votes for n1, which lacks committed entries
+76 to 79, and n1 leads without them. 6.21 came from a fork at an abstract
+state of the cluster, and 6.22 from a chain of forks with fault strikes
+(a kill and a crash just after two forks). Neither was hit in 300 plain
+seeds. On bugs a plain sweep finds about once in 200 seeds, guided
+exploration ties it, since half its runs are forks. See
+[Guided exploration](guides/guided-exploration.md).
+
+**A correct fix that broke something else (6.21).** The first version of
+the fix let any such voter campaign. That brought back the hazard that
+upstream's rule guards against: a server removed long ago, which never
+learned its removal committed, campaigned forever with rising terms and
+deposed every leader (plain seed 898, with pre-vote off). The fix now
+applies only with pre-vote on. A 300-seed sweep had missed the problem.
+It appeared once in about 1,000 seeds, which is why fixes are validated
+with wide sweeps.
+
+## 3. On v0.3.0
+
+Raft's numbers on v0.3.0 are not in yet.
+
+## 4. How to replay
+
+From the fork's checkout, with a `go.work` that points at a go-dst-kit
+checkout. Go 1.25.
+
+```sh
+go test -run TestDST .                                       # every sweep
+go test -run TestDSTMembership . -dst.seeds=200              # more seeds
+go test -run '^TestDSTMembership$' . -dst.seed=6 -dst.v      # replay one seed, with the event log
+DST_RAFT_LOG=1 go test -run ... -dst.seed=N .                # with raft's own log too
+go test -tags dstbugs -run 'TestDSTChecksCatchBugs|TestDSTStaleConfigStall|TestBootstrapCrash|TestDSTMembershipGrayFixed' -v .
+DSTBUG=vote-twice go test -tags dstbugs -run TestDSTPartitions .   # a planted bug
+dstbench -seeds 100                                          # the benchmark
+```
+
+A fixed seed replays only on the code and kit it was found on, so the
+fork's record gives the commands for the later findings as tests instead:
+`TestRaft_FailedAppendAfterTruncationKeepsLastLogStored` (6.20) and
+`TestRaft_RemovedVoterWithNewestLogLetsClusterElect` (6.21) are
+regression tests on raft's own helpers that fail on upstream `main` with
+the fix off. `TestDSTStaleConfigStall` shows 6.1 directly. A failing
+path shrinks with `TestDSTPhase4Shrink`.
+
+---
+
+<!-- page: case-studies/rosedb.md -->
+
+# Case study: rosedb and its WAL
+
+rosedb is a Bitcask-style key-value store in Go. Every write is a batch
+appended to a write-ahead log (the separate `wal` library, rosedblabs/wal); an in-memory index maps each key to its position in the log; a
+merge rewrites old segments to reclaim space. It promises durability
+with `Options.Sync` (a returned write survives any crash), a prefix of
+the writes after a power loss without it, atomic batches, and "the only
+items that may be lost are partially written records at the tail of the
+last file". This page covers both libraries: five of the findings are in
+the WAL.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** `dstmigrate` did most of it, with a script
+of hand edits kept next to it so the migration reruns from the base
+commits.
+
+- `wal` and rosedb each take `Options.World`. Nil means the real World.
+  With none given, rosedb roots a real World so that absolute and
+  relative `DirPath`s keep working.
+- Locks, the watcher goroutine, the TTL goroutine, select, context and
+  the clock go through the World, and so do `os` file calls.
+- `Watch()` returns a `dst.Chan` (`.Raw()` in production).
+- Batch IDs came from a snowflake generator that reads the wall clock and
+  spins on it when 4,096 IDs fall in one millisecond, which would hang a
+  simulation. A local generator with the same layout and the same
+  per-batch state runs on the World's clock.
+- AutoMerge's cron library runs its own goroutines and timers, so it is
+  not migrated. The simulation leaves the cron expression empty, and a
+  workload goroutine calls `Merge(true)` at random times, as the cron job
+  does.
+
+rosedb's and the WAL's own tests pass on the real World.
+
+**The contract, as the checks name it.**
+
+| Name | Promise |
+|---|---|
+| D1 | with `Sync` on, once a write returns, it survives any crash |
+| D2 | with `Sync` off, a process crash loses nothing, and a power loss leaves a prefix of the writes |
+| D3, D4 | `DB.Sync` makes everything before it durable, and `BytesPerSync` bounds what a power loss can take |
+| A1 | a batch is all or nothing after any crash |
+| R1 | `Open` succeeds after any crash |
+| R2 | after recovery the store keeps working and keeps its new writes |
+| C1 to C3 | reads are linearizable and byte-exact, iterators are in order and yield each key once, a deleted key reads as not found |
+| M1, M2 | `Merge` never changes what reads return, and a crash during or after it loses nothing durable |
+| E1 | a second `Open` of an open directory fails |
+| E2 | after `Close`, calls return `ErrDBClosed` |
+
+D/A is the name the recovery check gives itself: the recovered state must
+be a prefix of the acknowledged writes, at least up to the last durable
+one.
+
+**Workloads.** One simulated host runs rosedb and its clients, because
+rosedb is a library and its callers die with it. A model outside the host
+survives crashes. Each seed draws `Sync` on or off, `BytesPerSync`, small
+segments (64 KB to 1 MB, so they roll often), values from empty to about
+100 KB (so they span the WAL's 32 KB blocks), and a small key space of 8
+to 32 keys. Values encode key, writer and sequence, so every read is
+checked byte for byte.
+
+- *Exact mode*: one writer (puts, deletes, batches with commit or
+  rollback, `DB.Sync`) and up to three readers. The model knows the exact
+  state after every write.
+- *Concurrent mode*: two to four writers and readers, checked for
+  linearizability and per-key rules across crashes.
+- Features that a seed may leave out: `Merge(false)`, `Merge(true)`, clean
+  close and reopen, a `Close` racing `Merge(true)`, two merges at once,
+  and iterators held open across writes and merges.
+- A 5 second fault phase, then a recovery phase where the workload
+  finishes, `Merge(true)` runs once, and the full state is checked.
+
+**Faults.** Power loss with torn writes and power loss inside an I/O call
+(`faults.PowerLossEffects()`), process kills, directory changes that
+survive out of order (`disk.dirs-unordered`), slow fsync, and a separate sweep with disk errors (EIO).
+
+**Planted bugs.** `TestDSTChecksCatchBugs` runs each check against a bug
+planted for it, with every known fix on. Examples: `skip-commit-sync` (a
+synced commit skips its fsync; the recovery check), `no-sync-on-rotate`,
+`buffer-until-sync` (the WAL keeps writes in memory until `Sync`; a
+process kill), `merge-copies-stale` (a merge resurrects old values),
+`stale-index-update` (the read window check), `scan-skips-first`,
+`no-dir-lock` (E1). There are 12 rows. A second set of 5 plants was
+written for guided exploration, each a chain of events in one run
+(`install-last-not-idempotent`, `rotate-sync-deferred`,
+`merged-next-segment-skipped`, `torn-first-chunk-kept`,
+`merge-hint-unsynced-multiseg`), with a scripted test that plays the
+chain on purpose.
+
+## 2. What it found
+
+15 findings. Findings 1 to 11 came from plain sweeps: the contract, crash,
+kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
+switch in the `dstbugs` build. Findings 12 to 14 came from a combined
+sweep (the workload and faults of the guided-exploration experiments,
+with every known fix on), at seed 71 for finding 12 and seed 352 for
+finding 14. Finding 15 came from the sweeps on v0.3.0.
+
+| # | Bug | Check that caught it | Faults needed | How often | Upstream status |
+|---|---|---|---|---|---|
+| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss; `disk.fsync-strict` on v0.3.0 | 18 of 40 seeds (17 of 40 on v0.3.0) | reported in part: wal #51 (open) |
+| 2 | Merge output, hint and marker are never fsynced, then installed over synced data. The next open removes the synced originals and renames the unsynced output in; a power loss keeps the renames and loses the data | M2, D1, `TestMergeOutputDurable` | power loss | 19 of 40 (26 of 40) | reported: rosedb #345 (open) |
+| 3 | A torn write at the end of the log makes `Open` fail with `invalid crc`. With a torn header, `Open` panics | R1, `TestTornTailOpens` | power loss that tears a write; `disk.torn-bytes` on v0.3.0 | 19 of 100 (3 of 100) | reported: wal #51 (open) |
+| 4 | Iterators race with `Merge(true)`: keys silently missing from a scan, or `segment file N.SEG not found` | C2, `TestIteratorDuringMerge` | none | 40 of 40 seeds | not reported |
+| 5 | `Close` racing a merge installs an empty merge: every merged key is lost | D1 and R2, `TestCloseDuringMerge` | none | 9 of 40 (12 of 40) | not reported |
+| 6 | `BytesPerSync` does nothing: nothing is synced until a segment rolls or the application calls `DB.Sync` | D4, `TestBytesPerSync` | power loss | 33 of 40 (37 of 40) | not reported (the neighbouring #344 was fixed before the base) |
+| 7 | `Open` installs the hint file of a merge that did not finish, so keys are wrong or missing. A `MERGEFIN` created but not yet written makes `Open` fail with `EOF` | R1 and D1, `TestUnfinishedMergeHint` | process kill during a merge | 10 of 40 (11 of 40) | not reported |
+| 8 | A finished merge left uninstalled is removed non-atomically: a power loss can keep `MERGEFIN` and lose the hint file, so keys whose latest record is in the new segment vanish | D1; the crash and kill sweeps | power loss | seed 159 of 200 | not reported |
+| 9 | A `Merge(true)` that fails reloading (EIO reading the hint file) leaves the database serving an empty or partial index: later reads return `ErrKeyNotFound` | C1, `TestDSTDiskErrors` | disk errors | seed 3 of 50 | not reported. Not fixed |
+| 10 | After a failed fsync the WAL appends on ("fsyncgate"). Later synced commits are acknowledged, and a power loss leaves a hole in the log | D/A, `TestDSTDiskErrors` | disk errors | seed 2 of 50 (still seed 2) | not reported. Not fixed |
+| 11 | Re-running an interrupted merge install deletes the segments it already installed | D1 and R2, a scripted test | power loss during `Merge(true)`'s install | seed 4 of 50 | reported: rosedb #350, PR #348 (open) |
+| 12 | A merge leaves out records that a write during the merge superseded, and the install removes the originals. If that write is unsynced, a power loss loses both versions | `TestScriptedMergeSupersededUnsynced` | power loss | 8 of 40 | not reported |
+| 13 | `Open` creates the data directory and never syncs its parent. With unordered directory changes a power loss takes the whole database | `TestScriptedDataDirSynced` | `disk.fsync-strict` and `disk.dirs-unordered` | 3 of 200 | not reported |
+| 14 | The merge install renames segments, hint and `MERGEFIN` and syncs only at the end. A power loss can keep `MERGEFIN`'s rename and drop the others | `TestScriptedMergeInstallOrdered` | `disk.dirs-unordered` | 5 of 200 | not reported |
+| 15 | Orphaned WAL chunks (the "chimera"): a power loss cuts the log right after a complete first or middle chunk of a multi-chunk record. The reader sees a clean end. After reopen the next record is appended behind the orphans, and the next replay joins them into one record that passes its CRCs. Decoding it panics, or returns a key and value nobody wrote | the crash and kill sweeps; a plain test on the unmodified WAL | power loss that cuts at a page boundary | about 3% of seeds under the crash profiles | not reported. wal #51's last paragraph describes the gap |
+
+"How often" is the earlier rate first, and the v0.3.0 rate in
+parentheses where it changed. Findings 1 to 8 and 11 are rosedb or WAL
+bugs against the numbered contract above. Of the first 11, 7 had not been
+reported upstream; the others overlap open issues. Four have plain Go
+tests on upstream's own code, each on its own branch of the fork with no
+simulation: 3 (`fix/torn-tail`, with a paired branch in the WAL), 5
+(`fix/close-during-merge`), 6 (`fix/bytes-per-sync`, which counts fsyncs
+under `strace`), and 7 (`fix/unfinished-merge-hint`). Findings 1, 2 and 8
+need a power cut, which a plain test cannot make, so they rest on the
+simulation and the code locations. Findings 4, 9 and 10 have no upstream
+test.
+
+### Notable findings
+
+**Every key lost by a `Close` racing a merge (5).** `Close` waits for a
+running merge, but it reads the "merge running" flag without the lock the
+merger sets it under. The merger sets the flag and rotates the log; then
+`Close` takes the lock and closes the WAL, which empties its list of
+older segments. The merger builds its reader and finds nothing to read.
+It writes an empty merge output and a finished marker, and returns nil.
+The next `Open` sees the marker, removes every merged segment and installs
+the empty output. No error appears anywhere. A plain sweep with no faults
+found it (seeds 58 and 190 of 200). A test with two hooks that start a
+merge exactly between `Close`'s check and its lock loses all 1,000 keys,
+10 of 10 times with `-race`.
+
+**A merge output that was never synced (2).** The merge's data, hint and
+marker are written and never fsynced. At the next open the merge
+installs over the synced originals: it removes them and renames the merge
+output in. A power loss keeps the renames and loses the output's data.
+Opening can fail with `EOF`, reading the empty marker. Found by the
+contract sweep with no faults but its final power loss, at seeds 1, 3
+and 5.
+
+**Real bugs that only the rare combination shows (12 to 14).** Each
+needs a power loss after a specific step of a merge's install, with
+directory changes that can survive out of order. They are the
+bugs that need two faults at the right moment. A scripted case plays each
+chain on purpose, fails without its fix on some seeds, and never with it.
+
+**The chimera (15).** Each chunk of a record has its own CRC, and the
+reader's end-of-file path returns `io.EOF` with no sign that a record was
+in progress. After a cut that lands exactly on a chunk boundary, nothing
+is wrong with the file, so the torn-tail fix (which turns half-written
+chunks into CRC errors) never fires. The next records go in behind the
+orphans. At the next replay the orphaned first chunk and the new record's
+chunks are assembled into one buffer, each chunk passing its own CRC.
+rosedb then decodes the stale length bytes from the old record. If the
+old sizes are large, it panics with `slice bounds out of range`. If
+they fit, it returns a key and value that nobody wrote, and the real
+post-crash record never appears in the replay.
+
+It is confirmed against upstream with no simulator. A plain test on the
+unmodified WAL (rosedblabs/wal master at `9f1a618`) writes an
+81,920-byte record, truncates the segment to 32,768 or 65,536 bytes
+(a page-aligned prefix), reopens, writes a small record, and replays. It
+gets one value of 32,788 bytes (the orphan's 32,761 plus the new
+27-byte record) with no error, `Options.Sync` or not. A decode of the
+chimera panicked with `slice bounds out of range [:155189257] with
+capacity 32768`, the same shape as the simulator's panics at crash seed
+20 and kill seed 2. With a different old payload the decode succeeded,
+returning a 70-byte key and a 71-byte value nobody wrote. The window per
+crash is narrow, but chunk boundaries come every 32 KB block. In the
+simulator it is about 3% of seeds under the crash profiles. The
+direction of a fix: recovery must treat a first or middle chunk with no
+last chunk as a torn tail and truncate there, which is record-level
+truncation on the end-of-file path, or the append path must truncate to
+the last complete record before writing.
+
+## 3. On v0.3.0
+
+Every known bug is still caught by the check meant for it, and so is
+every row of the planted-bug table. Findings 1, 3, 13 and 14 now need a
+disk fault that restores a behaviour v0.3's defaults changed.
+
+- **`disk.fsync-strict`** for findings 1 and 13. v0.3's default `Sync` of
+  a file also makes its name and the directories above it durable, as
+  real file systems do, so a missing directory fsync is hidden. The
+  fault gives back the strict behaviour. `disk.data-writeback` is not
+  needed: every put in these tests is fsynced.
+- **`disk.torn-bytes`** for finding 3. v0.3's `disk.torn` never tears what
+  a write appends, so without the fault 0 of 100 seeds tear a write.
+- **`disk.dirs-unordered`**, kept at every call site, for findings 13
+  and 14. v0.2's disk default included it. v0.3's does not.
+  `faults.StrictPOSIX()` contains all three.
+- **Finding 15 is new on v0.3.** v0.3's disk cuts an unsynced append at a
+  page boundary, and a boundary often lands on a chunk boundary, where
+  the older any-byte tear usually left a garbage tail that trips a CRC.
+  So a rare case became about 3% of seeds. The two "fixed" sweeps
+  (`TestDSTCrashesFixed` seed 20 and `TestDSTKillsFixed` seed 2) are red
+  because of it, and it recurs in other sweeps with and without plants.
+  It is left unfixed, with the sweeps red.
+- Findings 9 and 10 stay unfixed by scope, and `TestDSTDiskErrors` fails
+  on them at seed 2. The mechanism of 10 was confirmed again by replay.
+
+The plants' rates stay comparable: the recovery check caught
+`skip-commit-sync` on 60 of 100 seeds (54 before), and the read window
+check caught `stale-index-update` on 47 (51 before). With a fix on, or a
+plant off, the sweep passes, apart from the chimera below.
+
+**Checks that changed.** No check was weakened. The edits restored the
+earlier behaviour or fixed test code:
+
+- the dedicated tests of findings 1, 3 and 13 enable the faults above,
+  and detect the bugs at the rates in the table;
+- `TestCloseDuringMerge` raised its step budget from 10M to 40M, because
+  v0.3's histories need more steps (seed 1 with the fix finishes in 15.3M
+  steps with no data loss);
+- a crash-interception wrapper fails `OpenFile` after the crash, as its
+  other post-crash methods do, because a directory sync after the host is
+  down fails the run as misuse;
+- a check loop reads keys in ascending order, not in map order, because
+  map order let the step sequence vary between runs of one seed.
+
+**Guided exploration partly reproduces.** Of four cells that guided
+exploration won on the earlier kit version, one reproduces (guided finds
+the `merge-hint-unsynced-multiseg` plant at run 242, plain not within
+2,700), one flipped to plain, and two were not found by either arm at the
+old budget. The comparison is no longer the same benchmark: the disk
+defaults moved every seed's history, and the chimera adds panics that
+older records never had. The earlier result (guided found the rarest
+plants 1.8 to 17 times sooner) is a result of the earlier kit version
+until it is rerun at full budget.
+
+## 4. How to replay
+
+From the fork's checkouts (rosedb, with the WAL fork beside it and a
+`go.work` that lists both and a go-dst-kit checkout):
+
+```sh
+go test -run 'TestDST' .                   # default build: upstream's behaviour; sweeps that avoid the known bugs
+go test -tags dstbugs -run 'TestDST' .     # every fix on: full sweeps, one test per finding, the planted bugs
+go test -tags dstbugs -run '^TestDSTCrashesFixed$' -dst.seed=20 -dst.v .   # the chimera (finding 15)
+go test -tags dstbugs -run '^TestDSTKillsFixed$' -dst.seed=2 -dst.v .      # the chimera again, under kills
+go test -tags dstbugs -run '^TestNewSegmentDirSync$' -v .                  # finding 1
+go test -tags dstbugs -run 'TestDSTChecksCatchBugs' -timeout 0 .           # every check against its planted bug
+DSTFIX=merge-sync DSTBUG=no-sync-on-rotate go test -tags dstbugs ...        # choose fixes and plants by hand
+```
+
+Use `GOMAXPROCS=4` or so on a shared machine: the sweeps are CPU-bound.
+The flags are `-dst.seeds=N`, `-dst.seed=N` (one seed), `-dst.keepgoing`
+(report every failing seed) and `-dst.v` (the event log).
+
+The upstream reproductions are plain `go test -run <test> .` on their
+branches (`fix/torn-tail`, `fix/close-during-merge`,
+`fix/bytes-per-sync`, `fix/unfinished-merge-hint`). The chimera's plain
+test, `TestChimeraAfterFirstChunk` and the others in `chimera_test.go`,
+fail on the unmodified WAL by design: their assertions state the correct
+behaviour.
+
+---
+
+<!-- page: case-studies/pebble.md -->
+
+# Case study: cockroachdb/pebble
+
+Pebble is the LSM storage engine under CockroachDB. Writes go to a
+write-ahead log and a memtable, flush to sorted tables, and compact
+across levels. A MANIFEST file records which tables make up the current
+version, and an atomic marker file names the current MANIFEST. Newer
+formats add blob files for large values, remote object catalogs,
+checkpoints, file-only snapshots, ingest with excise, range keys, and
+WAL failover to a second disk. It is the largest system of the
+adoptions, and the one with the most findings. It promises that an
+acknowledged synced write survives a crash, that reads see a consistent
+state, and that errors from the disk are reported, not swallowed.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** `dstmigrate` did one pass, with a script
+of hand edits kept beside it so the migration reruns from the base commit
+(upstream `4b082f41`). Every goroutine, lock, timer, clock read, random
+draw and file operation Pebble makes goes through a World, and the
+simulated disk replaces the file system. Pebble's own test suite passes
+on the migrated tree, test by test against the base. The migration also
+covered randomness and finalizers, and `dstlint` reports nothing in
+the library's code.
+
+**One workload, W1.** Per seed it draws a configuration (key count,
+writers, readers, batch sizes, memtable and level sizes, cache,
+compaction concurrency, `BytesPerSync`, format major version, how often
+writes use `Sync`, `NoSync` and `ApplyNoSyncWait`) and features (clean
+reopen, flush and compact, ingest with and without excise, checkpoints,
+snapshots, file-only snapshots, WAL on a second disk with failover,
+format ratchets, SingleDelete and Merge, range keys, indexed batches with
+iterator refresh, CockroachDB-shaped keys). Writers commit batches. Readers
+do `Get`s, snapshots and iterators. An administrator flushes, compacts,
+closes, reopens, ingests and checkpoints. A model outside the host keeps
+every write at its sequence number.
+
+**Faults.** Crashes, process kills, torn writes, holes, power loss inside
+an I/O call, directory changes that survive out of order, ENOSPC and EIO
+(including timed failures), errors on directory operations, and silent
+corruption (a bit flip or a misdirected 4 KB page) in a separate sweep,
+`TestDSTW1Corrupt`.
+
+**Checks.** The harness has numbered checks (C1 and up). Some of them:
+
+| Check | What it requires |
+|---|---|
+| C1, C2 | recovery: a recovered state is the WAL's batches below some boundary, at least up to the durable floor, with every acknowledged ingest; the same on a clean close and reopen |
+| C4, C5 | live reads: a `Get`, snapshot or iterator matches a state that was visible between just before and just after it was created; iterator moves are replayed on a model |
+| C6 | a checkpoint opens at the next boot and holds a prefix of the writes, at least to its floor |
+| C7 | right after an ingest returns, a `Get` of each ingested key sees it |
+| C8 | the quiet run after the fault phase finishes within 60 seconds of simulated time |
+| C9 | after a `Close`, every goroutine Pebble started returns within 1 second |
+| C10 | `CheckLevels` passes at every boot |
+| C12 | a failing background job backs off: no more than 50 `BackgroundError` events from one database within 100 ms |
+| C13 | no file of the database's directory stays open after a clean `Close` |
+| C15 | corruption is never silent: with the corruption fault, an acknowledged synced write is not missing without Pebble having reported the corruption |
+
+**Planted bugs.** There are 36 plants, each behind a `dstbugs.Bug`
+switch, and `TestDSTPlants` runs them with every known fix on. A plant's
+sweep must fail, and every failing seed must name one of the plant's
+checks. The sweep with no plant (`none`) is the negative case. Examples:
+`wal-sync-noop` (C1, 36 of 50 seeds), `replay-partial-batch` (C2, 32 of
+50), `snapshot-off-by-one` (C4, 14 of 50), `close-leaks-delete-pacer` (C9,
+50 of 50), `fatalf-on-read-eio`, and `replay-past-corruption` (C1, C2 and
+C6, 2 of 300 seeds).
+
+## 2. What it found
+
+38 findings, F1 to F38, and a test for one more upstream issue (#6229).
+Each fix is a `dstbugs.Fix` switch whose off path is the original code, so
+a test fails without its switch and passes with it. "Same on master"
+means the code is unchanged on a later upstream commit (f546ea14). Fixes
+are not proposed upstream, and nothing has been posted.
+
+"Upstream" below says what the fork found when it later read Pebble's
+issues, which it did only after the sweeps were frozen. "None found"
+means no matching upstream issue or fix was found. "Already open" means
+someone else has reported it.
+
+| # | Bug (kind) | Check or test | Found by | Upstream |
+|---|---|---|---|---|
+| F1 | blob writer aborts after a failed `Finish`: nil-pointer panic (crash) | W1 seeds | early sweeps | none found; same on master |
+| F2 | `CheckLevels` ignores `iter.Error`: EIO reported as corruption | C10 | early sweeps | none found |
+| F3 | a failed blob rewrite leaks its rewriter; `Evict` panics (leak, crash) | W1 seeds | early sweeps | none found |
+| F4 | `Open` trusts an unsynced MANIFEST after a failed fsync (durability) | `TestOpenAfterFailedManifestSyncLosesNothing` | early sweeps, seed 93 | none found |
+| F5 | `IngestAndExcise` is not atomic to readers (consistency) | `TestIngestAndExciseIsAtomicToReaders` | baseline sweeps | none open (#6085, closed, is related) |
+| F6 | a checkpoint before the first version edit has an empty MANIFEST | `TestCheckpointAfterFailedOpen` | baseline sweeps | already open: #6254 |
+| F7 | a failed flush is retried with no backoff (hot loop) | C12, plant `background-no-backoff` | baseline sweeps | already open: #6139 |
+| F8 | excise can make a negative unreferenced value size (accounting) | `TestExciseKeeps…BelowValueSize` (two mechanisms) | baseline sweeps | already open: #5064 |
+| F9 | a checkpoint drops a NoSync batch and keeps a later ingest (consistency) | C6 strict | baseline sweeps | already open: #6255 |
+| F10 | `syncingFile.Close` leaks the descriptor when its sync fails (leak) | `TestFailedFlushLeaksNoFile` | C13 | none found |
+| F11 | `copyCheckpointOptions` leaks the OPTIONS descriptor on error | `TestFailedCheckpointLeaksNoFile` | C13 | already open: #6197 |
+| F12 | `ZombieCount` can go negative (metrics) | `TestZombieMemtablesNeverNegative` | baseline sweeps | none found |
+| F13 | the marker becomes durable before its MANIFEST (durability; database and checkpoint) | W1 seeds | unordered directory changes | fixed upstream after the base (#5825: `79b311b8`, `15b500fb`) |
+| F14 | `Open`'s error path closes the file cache under a running compaction (crash) | `TestOpenErrorWaitsForCompactions` | directory-operation errors | none found |
+| F15 | the excise bounds check drops data on a read EIO (data loss) | `TestExciseKeepsDataOnReadError` | timed failures | none found |
+| F16 | a checkpoint leaks marker handles on a failed `Move` | `TestFailedCheckpointMarkerLeaksNoFile` | C13 | fixed upstream after the base (`4e40d1dc`) |
+| F17 | `Marker.Move` can leave no marker after a crash (durability) | `TestMarkerMoveKeepsAMarker` | unordered directory changes | none found |
+| F18 | `WaitForFileOnlySnapshot` ignores its context (hang) | `TestEFOSWaitHonorsContext` | the file-only snapshot workload | none found |
+| F19 | a checkpoint of a database with a separate `WALDir` will not open (availability) | `TestCheckpointOfWALDirOpens` | the second-disk workload | none found |
+| F20 | failover WAL initialization leaks on three error paths | `TestFailedFailoverOpenLeaksNoFile` | WAL failover | none found |
+| F21 | a stuck failover WAL blocks commits forever (hang) | `TestFailoverRecoversAfterBothDirsFail` | WAL failover | none found |
+| F22 | a file-only snapshot's `Get` drops a blob value's read error (silent wrong value) | `TestEFOSGetReportsValueError` | the read workload | none found |
+| F23 | a compaction succeeds and deletes its inputs after a range-key block read error (data loss) | `TestCompactionKeepsDataOnReadError` | the range-key workload | none found |
+| F24 | a catalog write error duplicates a record (reopen fails in invariants builds) | `TestCatalogWriteErrorWritesNoDuplicate` | external ingest | none; #2894 is similar |
+| F25 | `Open` builds on an unsynced MANIFEST tail ("fsyncgate"; durability) | `TestOpenDoesNotBuildOnAnUnsyncedManifest` | F4's root, reached a second way | closed as stale: #984 |
+| F26 | a checkpoint's catalog is deleted by its first rotation (availability) | `TestCheckpointCatalogSurvivesReopens` | external ingest | none found |
+| F27 | a WAL corruption in its last block is read as a torn tail (silent loss) | `TestWALCorruptionInLastBlockIsReported` | the corruption sweep | new |
+| F28 | a WAL created before a format ratchet lacks sync chunks | masked | the corruption sweep | already open: #6268 (known, no fix) |
+| F29 | MANIFEST corruption is undetected (silent loss) | `TestManifestCorruptionIsReported` | the corruption sweep | closed as stale: #4560 |
+| F30 | SingleDelete elision panics on a read error (crash) | `TestCompactionElidingSingleDeleteReturnsReadError` | the 3,000-seed rescore | new; same on master |
+| F31 | a failed `Open` leaks the failover log writer | `TestFailedOpenClosesFailoverWAL` | the rescore | new; same on master |
+| F32 | table stats spin forever on a corrupt blob file (livelock) | `TestTableStatsFinishWithCorruptBlobFile` | the rescore, corruption half | new; same on master |
+| F33 | a failed blob rewrite is never reported and is retried at once (livelock) | `TestBlobRewriteOfCorruptFileIsReported` | the rescore, corruption half | new; same on master |
+| F34 | a failed catalog load leaks the data directory handle | `TestFailedCatalogLoadLeaksNoFile` | **guided exploration** | new; same on master |
+| F35 | a checkpoint under WAL failover misses records moved to a later segment (F9's second path) | `TestCheckpointUnderWALFailoverHoldsAPrefix` | plain sweeps (C6 strict) | a comment for #6255 |
+| F36 | a failed MANIFEST close leaks the marker's directory handle | `TestCloseWithFailedManifestCloseLeaksNoFile` | a plain sweep | new; same on master |
+| F37 | a failed catalog marker `Move` removes the catalog file the marker may name: the database never opens again (availability) | `TestCatalogMarkerErrorKeepsTheDBOpenable` | **guided exploration** | new; same on master |
+| F38 | the catalog's `Checkpoint` leaks its marker's handle on a failed `Move` or `SyncDir` | `TestCatalogCheckpointMarkerErrorLeaksNoFile` | **guided exploration** | the `Move` half was fixed upstream after the base; the `SyncDir` half is new |
+
+Each finding has a draft for upstream in the fork: F23, F25 (as a comment
+on #984), F26, F27, F29 (on #4560), F34, F35 (on #6255), F36, F37, F38,
+and a test and candidate fix for #6229, an open issue about WAL failover.
+None is posted. Backports of upstream's own later fixes were applied so
+sweeps could go past them (for example f546ea14 for #6253, and
+`47a8eb6e`).
+
+The first baseline sweeps were scored blind against 13 items chosen from
+Pebble's history after the base, and its open issues. They found none.
+After the later rounds, which added unordered directory changes, file-only
+snapshots, WAL failover, external ingest, silent corruption and a
+3,000-seed rescore, they found 7 (one in part). Three more were reachable
+but not hit, and three were not applicable or not a bug.
+
+### Notable findings
+
+**Durable writes built on an unsynced record (F25).** Process A writes
+`a=1`. The WAL's sync fails, so Pebble stops: `a=1` is readable in the
+WAL but never durable. Process B opens and replays `a=1`. Its flush
+fails once; meanwhile a move compaction writes a new MANIFEST, and the
+retried flush's edit, which makes A's WAL obsolete, is appended to it and
+its sync fails. Pebble stops again, still inside `Open`, before it made a
+WAL of its own. Process C opens. It reads the MANIFEST with that edit, so
+A's WAL is obsolete and there is nothing to replay. `Open` makes no
+version edit, so it writes no new MANIFEST. C serves `a=1`, and
+acknowledges `b=2` with `Sync`. Power fails. The edit is lost and so is
+the WAL's tail. After recovery `b=2` is there and `a=1`, which C had
+served, is gone. `logAndApply` relies on recovery to generate a new,
+synced MANIFEST after such a failure, and `Open` does that only with its
+first version edit. Upstream described this in 2022 (#984) and closed it
+as stale. The fix opens with a new MANIFEST. A test scripts the sequence
+on in-memory pieces with no simulator.
+
+**A compaction that deletes its inputs (F23).** If the first read of a
+range-key block fails, `compact.Iter.First` does not check the iterator's
+error. It sees an empty input and returns no error. The interleaving
+iterator over the range-key and point iterators keeps its error and its
+`Close` returns only the point iterator's, so the compaction's `Finish`
+does not see it either. The version edit removes the inputs and adds no
+outputs: the event log read `L0 [000061 000066] (12KB) + L6 [000058]
+(3.9KB) -> L6 [] (0B)` right after an EIO on a range-key block. The
+reproduction on a real disk uses two L0 tables with the same 200 keys and
+a range key, a cold cache, and one failing `ReadAt`. `Compact` returns
+nil, and a scan finds 0 of the 200 keys. Without range keys, the same
+test passes. It was found by the range-key workload with disk errors.
+
+**Directory durability, again (F13, F17).** The marker file that names
+the current MANIFEST could become durable before the MANIFEST it names,
+and a `Marker.Move` could leave no marker at all after a crash. Both
+need directory changes that survive out of order. Upstream fixed the
+first after the fork's base, and the simulation found it again once it
+could draw unordered directory changes. A synced file in an unsynced
+directory can lose its name, and with it its data.
+
+**What only guided exploration reached (F34, F37, F38).** All three are
+failures on rare error paths of the remote object catalog: a failed
+catalog load, a failed marker `Move`, a failed `Move` or `SyncDir`
+in the catalog's checkpoint. They are real bugs, and no plain sweep over
+the same windows of seeds hit them. On the five common planted bugs,
+guided exploration tied plain sweeps (1,083 runs to the first find
+against 1,188, over four first seeds; 7 of 20 finds were forks, three of
+them clearly sooner). The rare end is where it paid. A one-push window
+(#6229) is outside what guidance can steer to, because it is a window,
+not a capped state: lifting the caps made the steering quantity climb
+from 77 to 6,465 and it still could not steer the last push.
+
+## 3. On v0.3.0
+
+Every known bug with a deterministic unit test (33 findings and #6229)
+is still caught with its fix off. With the fix on they pass, except two
+cases that were known before: the second mechanism of F8 fails on Pebble
+with every fix (a known base bug with no candidate fix), and with F33's
+fix on the retry hits the parked "Release called on a BufferPool with
+in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
+plain unit test and still fire in the unfixed sweep (F1 at seeds 4, 19,
+32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22). The
+baseline passes: 300 seeds of `TestDSTW1` with every fix, 50 seeds of the
+corruption sweep, and the sweep with no plant.
+
+Of the 36 plants, 33 pass unchanged. The other three:
+
+- **`checkpoint-no-dir-sync` is caught by 0 of 200 seeds, not 9 to 18 of
+  200, by default faults.** v0.3's disk makes a completed fsync of a
+  file make its name durable too, including directories above it (as
+  ext4 and XFS do). The checkpoint's files are fsynced, so skipping the
+  checkpoint directory's own sync loses nothing any more. With
+  `disk.fsync-strict` and `disk.torn-bytes` the plant fails C6 again
+  (seed 150). It is a result, not a regression, and the plant tests
+  nothing under default faults any more. It needs rework or retirement.
+- **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17), but
+  one seed also fires C1 on a WAL torn tail.
+- **`wal-ignore-sync-offset`** is caught by C15 (2 of 200), but its
+  switch is never reached: F27's fix, which is in the set of known fixes,
+  makes the reader scan its own block instead.
+
+Other changes:
+
+- `disk.dirs-unordered` is enabled in the W1 faults by name, because
+  v0.2's `faults.Disk()` included it and v0.3's `PowerLossEffects()` does
+  not. This keeps the fork's earlier behaviour exactly.
+- Seeds run in worker processes on v0.3. A test that reads simulation
+  state back through a shared variable sees zeros. One wiring test did
+  that, and now asserts inside the run with `h.Failf`. The assertions are
+  the same.
+- Two seeds of the corruption sweep (140 and 168 of 300) fail C15 on
+  v0.3. Both are torn-tail losses that C15's allowance is designed to
+  cover, but the allowance only applies when no sstable (data) was
+  corrupted, and both seeds corrupted one as well. The check logic is the
+  fork's own and did not change. Seed 168's loss reached the durable
+  floor and may be a real catch. Seed 140's may be over-strict. They are
+  reported and not changed.
+
+## 4. How to replay
+
+From the fork's checkout. The tests run with `-tags 'dstbugs invariants'`:
+one of F24's checks is an assertion in the invariants build.
+
+```sh
+go test -tags 'dstbugs invariants' -run '^TestDSTW1$' -dst.seeds=300 -dst.keepgoing .   # the W1 sweep
+go test -tags 'dstbugs invariants' -run '^TestDSTW1Corrupt$' .                          # silent corruption
+go test -tags 'dstbugs invariants' -run '^TestDSTPlants$' -dst.parallel=2 .             # the 36 plants
+go test -tags 'dstbugs invariants' -run '^TestCatalogMarkerErrorKeepsTheDBOpenable$' .  # one finding's test
+DSTFIX=open-writes-new-manifest go test -tags 'dstbugs invariants' -run TestOpenDoesNotBuildOnAnUnsyncedManifest .
+```
+
+Each finding's test is deterministic error injection, so it needs no seed.
+Fix switches are named in the table above and listed as `knownFixes` in
+`dst_plants_test.go`, and `DSTFIX` takes a comma-separated list.
+
+## 5. What it left open
+
+The fork's record lists these as open:
+
+
+- Seed 2130 (C1: an acknowledged synced excise-ingest lost, with the WAL
+  on its own disk, after a failed `Open`) is unexplained.
+- Seven seeds (53, 113, 150, 365, 430, 703 and 956) replay to different
+  histories on different runs, though their draws and yields are
+  identical. The cause is in Pebble-side data, not the garbage collector,
+  per-processor pools or the harness's maps.
+- Seed 1834 ("Release called on a BufferPool with in-use buffers") is
+  parked, and may be the blob-rewrite path of F33.
+
+---
+
+<!-- page: case-studies/memberlist.md -->
+
+# Case study: hashicorp/memberlist
+
+memberlist is the gossip library under Serf, Consul and Nomad. Nodes
+find each other with `Join`, probe each other (SWIM, with Lifeguard's
+adaptive timeouts), mark silent nodes suspect and then dead, spread
+membership changes and user data by gossip, and run a periodic push-pull
+state exchange. Its own docs promise little in writing ("eventually
+consistent but converges quickly on average"). What Serf and Consul rely
+on is stated in section 1 as properties a test can check. memberlist
+keeps everything in memory, so there is no disk; the faults are all
+about the network, time and processes.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** `dstmigrate` did the mechanical part and
+hand edits did the rest. Together they cover about 14 goroutine sites,
+the selects, timers and tickers, the clock reads, the locks, the random
+draws, and `crypto/rand` for AES-GCM nonces (`dst.CryptoReader`).
+
+- `Config.World` and `NetTransportConfig.World`: nil means the real
+  World.
+- The real `NetTransport` runs in the simulation, over the simulated
+  TCP-like streams and UDP. It is what Nomad and most Serf users run,
+  so its UDP and TCP handling is part of what is tested.
+- The public `Transport` interface stays as it is.
+- Nodes are named by IP literals (`10.0.0.1` and so on), so no DNS is
+  touched.
+
+**The contract, from its users' side.** Views converge once the network
+is quiet. Events (`NotifyJoin` and `NotifyLeave`) alternate per name and
+agree with `Members()`. A node that failed is marked dead by every live,
+connected node within a bound. A live, reachable node is not declared
+dead (inside the envelope Lifeguard targets). After `Leave`, others mark
+the node left, not failed. `UpdateNode` reaches every node.
+`SendReliable` claims "delivery is guaranteed if no error is returned".
+
+memberlist alone does not re-merge a cluster after a partition that
+outlasts suspicion plus `GossipToTheDeadTime`. Serf's reconnect loop does
+that. So each simulated machine runs a small Serf-like agent: retry-join
+at boot, a reconnect loop, and random `UpdateNode`, `Leave` and restart,
+user broadcasts, user state, and `SendBestEffort` and `SendReliable`.
+"Convergence" is a property of memberlist plus that agent.
+
+**Configurations per seed.** Each seed draws a base (LAN, WAN or local),
+a time scale (1, 1/2, 1/5 or 1/10, applied to every interval so the ratio
+of fault length to protocol time changes), Lifeguard and SWIM settings,
+protocol version (sometimes mixed across nodes), compression, encryption,
+a label, small limits (`HandoffQueueDepth`, `UDPBufferSize`), and a
+cluster of 1 to 9 nodes, sometimes 12 to 16.
+
+**Faults.** Process crash and power loss, permanent loss of a node,
+symmetric and one-way partitions, UDP loss and duplication, TCP resets,
+latency, gray failure (slow and lossy links, slow machines), pauses of 10
+ms to 2 s, a UDP-only blackhole, and a mass restart. Disk faults do not
+apply. Strict accuracy checks apply only to seeds whose faults stay in
+an envelope computed per seed.
+
+**Checks.** The harness has 27 numbered checks. Some examples, named as
+the tests name them:
+
+| Check | What it requires |
+|---|---|
+| C1 | per observer and subject, (incarnation, state) only moves forward |
+| C2 | a node that has not left never holds itself non-alive |
+| C5 | convergence: within a bound after faults stop, every running node's view is exactly the running, not-left nodes, all alive, same incarnation and meta |
+| C6 | completeness: a node lost for good is marked dead by every live node within a bound |
+| C8 | accuracy inside the envelope: no live node is declared dead |
+| C9 | events: `NotifyJoin` and `NotifyLeave` alternate per name and match `Members()` |
+| C14 | `SendReliable` that returned nil to a target that stayed up arrives |
+| C15 | a direct probe of X that `NotifyPingComplete` reports came from X (the ack payload names the responder) |
+
+**Planted bugs.** Each check has a bug planted for it behind a `dstbugs`
+switch, shown to make the check fail before any sweep counts as a
+baseline. There are 32 plants, caught by the plant table
+`TestDSTChecksCatchBugs`. Examples: `alive-equal-inc` (C1: an alive at
+the same incarnation overrides suspect or dead), `ack-any-seq` (C15: an
+ack for the previous sequence number is accepted), `confirm-stops-timer`
+(C6), and `pushpull-revives-dead` (C19).
+
+## 2. What it found
+
+Each of these has a test that fails on upstream code, and a fix behind a
+`dstbugs.Fix` switch. The default build keeps upstream's behaviour.
+
+| # | Bug | Test that fails upstream | How often | Found by | Upstream status |
+|---|---|---|---|---|---|
+| S1 | `Node.State` is never maintained (a shadowed field): `Members()` and events say alive for left and dead nodes | `TestNodeStateInEvents`, every run | always | reading the code; check C21 in sweeps | not reported |
+| S2, S3 | a refutation racing `UpdateNode` or `Leave` makes the update vanish, or `Leave` silently not leave | `TestRefutationRacesUpdateAndLeave`, 5 of 5 | rare in sweeps | reading the code; a scripted test | not reported |
+| S4 | an ack for a restarted node's previous process completes its new process's probe of another node | `TestStaleAckAfterRestart`, 10 of 10 | about 1 in 20 seeds of the combined fault class | plain sweep | not reported |
+| S6 | `Members()` and `LocalNode()` return pointers memberlist later rewrites: a data race | `TestMembersRace`, under `-race` on the real World | | the race detector | known upstream (issue #306) |
+| S7 | `SendReliable` returns nil for messages the receiver drops, against "delivery is guaranteed" | `TestReliableLostAfterStall`, 10 of 10 | 251 losses in the baseline | plain sweep | not reported |
+| S10 | events after `Shutdown` run under the node lock, so a stopped `ChannelEventDelegate` reader leaves the lock held | `TestEventAfterShutdownWedgesNodeLock`, 10 of 10 | events after Shutdown in every class; 52% of graceful shutdowns under all faults | plain sweep | not reported |
+| N4 | a reliable message to a node's old address reaches whoever holds that address now | `TestUserMessageToReusedAddress` | | plain sweep, with nodes that move | not reported |
+| N5 | a probe's TCP fallback can dial with no timeout, stalling the probe loop | `TestFallbackDialWithoutTimeout` | | plain sweep, in the configurations of #149 | not reported (next to #149) |
+| N6 | a meta no gossip packet holds: `UpdateNode` waits for good. Accepted at `Create`, every alive of the node spreads by push-pull alone, and never with push-pull off | `TestUpdateNodeMetaTooLargeForPacket`, 5 of 5; `TestN6CreatePath` | | `UpdateNode`: plain. `Create`: **guided exploration only** | not reported |
+| N7 | a `Join` or push-pull under way at `Shutdown` pushes the shut-down instance's stale state | `TestJoinInFlightAfterShutdown`, 5 of 5 | | plain sweep, in a long hunt | not reported |
+| N2 | incarnations are not persisted. With push-pull off, observers keep a restarted node's old metadata indefinitely | the join-flood seeds, e.g. seed 37 | | plain sweep | not reported. A design limit, masked and counted |
+| N3 | `GossipToTheDeadTime` helps only while a dead message is still queued | a baseline scenario | | plain sweep | a doc gap, not reported |
+
+**Open upstream issues the checks reproduce.** These were chosen before
+the work from memberlist's open issues, and went in as targeted tests.
+
+| Issue | What | Result |
+|---|---|---|
+| #132 | a `MergeDelegate`'s refusal leaves the joiner believing it joined | reproduced (check C16) |
+| #149 | `ProbeTimeout` at or above `ProbeInterval` leaves the TCP fallback no time | reproduced (C17) |
+| #217, #140 | `Join` after `Leave` on the same instance | reproduced (C20), with a contract proposed by the adoption |
+| #306 | the data race in S6 | reproduced under `-race` |
+| #312 | push-pull revives a gone node: a process that reaped it learns it alive from a third party | the mechanism, after a detection: found by **guided exploration only**. Its persistence ("for hours") was not seen |
+
+Of the 11 open issues, 5 were reproduced, #312's mechanism was reached,
+#75 is not a bug, #261 has been fixed upstream since, #229 did not
+reproduce, #259 is out of reach of the hunt mix and #311 is reached but
+does not fail (both below). The sweeps run blind, before the issues were
+read, found none of the 11.
+
+### Notable findings
+
+**An ack for the wrong process (S4).** An ack carries only a sequence
+number, and a process's sequence numbers start at 0. A pings B while B is
+paused. A's process is killed and restarted. The new process pings C, a
+host with no memberlist on it. B resumes and acks the old ping, number 1,
+and A's `Ping` of C succeeds. A dead node looks alive for a probe
+interval. On upstream it happens in 10 of 10 scripted seeds. A plain
+combined sweep reaches it about once in 20 seeds. The candidate fix
+(`fix-random-seq`) starts each process's sequence number at a random
+value. Binding the ack to the probed node would be stronger, but it
+changes the wire format.
+
+**"Delivery is guaranteed if no error is returned" (S7).** `SendReliable`
+returns once the bytes are buffered. The receiver has one read deadline,
+`TCPTimeout`, counted from accept, and drops bytes that come later. So
+after a stall, `SendReliable` returns nil and the message is lost, in 10
+of 10 scripted seeds. The candidate fix (`fix-reliable-ack`) has the
+receiver ack after `NotifyMsg` and the sender wait.
+
+**A node revived after it was reaped (#312, guided only).** A node that
+was declared dead and reaped is learned alive again from a third party's
+push-pull. Two 1,000-seed plain hunts never reached it. Guided
+exploration did: forks from rare abstract states of the cluster, two
+deep, with no fault injected at the fork. A candidate fix, `fix-reaped-tombstone`, keeps a
+reaped node's incarnation and refuses an alive at or below it. It is a
+design change, so it is not on by default.
+
+**A meta that fits no packet (N6).** Gossip skips a message larger than a
+packet. With a meta near `MetaMaxSize` and a 512-byte `UDPBufferSize`,
+`UpdateNode`'s alive is never broadcast, and `UpdateNode(0)` waits for
+good. The creation path has the same hole: a meta accepted at `Create`
+spreads by push-pull alone. A plain sweep found the `UpdateNode` case.
+The `Create` case came out of the join flood, a workload that floods
+the cluster with joins. Guided exploration found it by forking from a
+progress level (the longest a process had held another node's current
+process dead), with the count of refused push-pulls as a second progress
+quantity. 200 plain seeds did not hit it.
+
+**Not found.** Issue #259, handlers piling up under a join flood, needs
+128 concurrent push-pull handlers. The hunt mix tops out near 24
+(`TestDSTJoinFlood` reaches 128 and the refusal path; no node went
+unresponsive). Issue #311 is reached (70 of 1,000 hunt seeds show a stale
+death) but never fails the bound; its plant is caught about once in 100
+seeds.
+
+**Where guidance did not help.** On five common planted bugs, guided
+needed 1,197 runs to first finds against 906 for plain sweeps. Common
+bugs are not what guidance is for. A state measure capped at 128
+saturated (every run hit the cap) and steered nothing, and a refusal
+count that kept climbing did: refusals per run went up by a third.
+See [Guided exploration](guides/guided-exploration.md).
+
+## 3. On v0.3.0
+
+Every plant is still caught by the check meant for it, and all 11
+scripted reproducers pass in both directions (the bug on upstream, gone
+with its fix). All the simulation sweeps pass at their own seed counts, and
+no check or fault mix changed.
+
+- **The plant table.** 30 of 32 plants land in their earlier range, in
+  rates and in the checks that catch them, usually at seed 1.
+  `merge-ignores-dead-self` was 0 of 100 in the table (it was 2 of 100
+  before), but 400 more seeds found it 4 times (C5 at seeds 146, 228 and
+  357, and C18 at 339), about 1%: a weak plant that stays weak, not a lost
+  catch. `join-counts-failures` is caught by its check (C16) on 7 of 20
+  seeds, and seed 11 fails by C5 instead, a check the plant does not
+  name. The plant's own test is strict about that, so it reports it. The
+  same cross-catch showed on the earlier kit version.
+- **A scripted test can pass empty.** Seeds run in worker processes on
+  v0.3, so a scripted test that collected its outcomes in variables
+  captured by the setup closure saw zeros. Four failed loudly, and three
+  passed without testing anything because they had no count guard. They
+  now report their outcomes with `Harness.Note`. See
+  [Migrating](guides/migrating.md).
+- **Five recorded-history regression controls are stale.** They pin a
+  guided path or a hunt seed from the earlier kit version, and assert the
+  run passes as built and fails with a harness switch that reverts a
+  premise. v0.3 changed how steps are numbered, so those paths replay to
+  different histories, and each test reports that the path no longer
+  reaches its situation. The bugs are still covered by the plant table.
+  Re-deriving the pins means rerunning the guided exploration and the join
+  flood.
+- **The combined sweep's seed window moved.** Its first 50 seeds no longer
+  reach three required markers, so the window is 150 seeds. The required
+  markers are unchanged.
+- **One failure is still open.** Seed 498 of the `merge-ignores-dead-self`
+  cell fails the strict accuracy check C8 with the bug off and every fix
+  on: node 6 declared node 2 dead at 8.353 s, when node 2 had been
+  healthy and reachable for the 900 ms before. It is probably a
+  mass-restart false death that C8's envelope does not allow. It was
+  exposed by running past the plant's usual 100 seeds, and has not been
+  classified as a check problem or a system problem.
+
+## 4. How to replay
+
+From the fork's checkout, with `go.work` pointing at a go-dst-kit
+checkout:
+
+```sh
+go test -run '^TestDST(Smoke|Crashes|Partitions|Network|Pauses|Gray|Everything)$' .   # the quick tier
+go test -tags dstbugs -run '^(TestDSTChecksCatchBugs|TestStaleAckAfterRestart)$' .   # plants and S4
+go test -run '^TestDSTGray$' -dst.seed=N -dst.v .                                     # replay one seed
+DST_FULL=1 go test -run TestDSTFull .                                                 # every base and fault class, about 20 minutes
+```
+
+Upstream's own tests need `127.0.0.N` loopback aliases (`make subnet`,
+or Docker). The fork's suite runs with `-tags dstbugs`.
+
+---
+
+<!-- page: case-studies/go-diskqueue.md -->
+
+# Case study: go-diskqueue
+
+go-diskqueue is NSQ's filesystem-backed FIFO queue, about 700 lines. A
+`Put` appends a message to a data file, a reader hands messages to a
+consumer, and a small metadata file records how far reading has got.
+Files roll when they fill up. It promises that messages come out in
+order and that what was synced survives a crash. Upstream does not write
+that contract down; the adoption stated it (below) and tested it. It was
+the kit's first adoption of a real project.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** `dstmigrate` rewrote the goroutine, the
+channels and `select`, the lock, the ticker, the file calls and the
+randomness. The queue's logic is untouched.
+
+- `New(name, dataPath, ...)` keeps its signature and runs on the real
+  World, rooted at `dataPath`.
+- `NewWorld(w, opts, name, dataPath, ...)` takes a World. `dataPath` is
+  relative to the World's file system.
+- `ReadChan()` and `PeekChan()` return `dst.Chan[[]byte]`. In
+  production, `.Raw()` gives the native `<-chan []byte`.
+- `Options.OnSync` is called after each successful sync. The tests use
+  it to learn what is durable.
+
+Upstream's own tests pass on the real World as before. On upstream's
+726 lines, `dstmigrate` made 57 changes to the queue and 166 to its
+tests. It left the constructor's World and two `sync/atomic` counters in
+the tests, which `dstlint` then flagged.
+
+**The contract the tests check.**
+
+- Every delivered message is one that was put, byte for byte.
+- Messages come out in the order they were put. After a crash, delivery
+  may restart from an earlier message, but never skips one.
+- A message put before a sync completed survives a crash, unless it was
+  consumed before that sync. (`Put` returns before its data is synced.)
+- A message whose consumption was synced is never delivered again.
+- Close then reopen loses nothing and redelivers nothing.
+- With no disk faults, no file is set aside as bad.
+- Once faults stop, every surviving message is delivered.
+
+One exemption: after a crash, the message being handed to a consumer at
+that moment may be lost. The queue counts a message as consumed when it
+hands it over.
+
+**Workloads and faults.** A model of what was put and delivered lives
+outside the simulated machine, so it survives crashes.
+
+| Sweep | Workload | Faults |
+|---|---|---|
+| `TestDSTNoFaults` | one producer and one consumer: puts, receives, clean reopens | scheduling only |
+| `TestDSTCrashes` | the same | process crashes with power loss (unsynced writes lost), torn writes, power loss inside I/O calls |
+| `TestDSTConcurrentNoFaults`, `TestDSTConcurrentCrashes` | two producers and two consumers, with clean reopens | none, then crashes |
+| `TestDSTProducersPeekNoFaults`, `TestDSTProducersPeekCrashes` | two producers and one consumer that also peeks | none, then crashes |
+| `TestDSTConcurrentFixedPace` | the concurrent workload at a fixed pace, as a floor | none |
+
+The exact checks on gaps and peeks need one consumer: with two, the
+order of handoffs cannot be observed.
+
+**Planted bugs.** Each of the five bugs below can be put back with
+`DSTBUG=<name>` (build tag `dstbugs`), and `dstbench.json` lists the
+sweeps that should catch each. Bug 5 is held out of the benchmark. With
+a bug re-inserted, its sweep first fails at the seed that found it.
+
+## 2. What it found
+
+| # | Bug | Check that caught it | Faults needed | How often | Upstream status |
+|---|---|---|---|---|---|
+| 1 | No directory fsync after renaming the metadata file into place. Power loss can undo the rename, so consumption that was synced is redelivered | no redelivery of synced consumption, in `TestDSTCrashes` | power loss | seed 1 of the crash sweep; 52% of seeds in the crash sweep | not reported |
+| 2 | `Close` persisted metadata without fsyncing the data it covers. Power loss soon after a clean shutdown loses acknowledged messages | close then reopen loses nothing | power loss after a clean close | seed 32 of the crash sweep; 10% of seeds | not reported |
+| 3 | A data file left by a crash before the first sync was reused in place. After restart the reader parses the old run's bytes, declares the file corrupt and loses acknowledged messages | no file set aside as bad, and nothing acknowledged lost | a crash in a new queue's first sync interval | seed 236 of the crash sweep; 0.3% of seeds | not reported |
+| 4 | Reading past the end of a file the writer just rolled away from: a false corruption report and a `.bad` file. Nothing is lost | no file set aside as bad | none | seed 18 of the no-fault sweep; 1.7% of seeds in `TestDSTNoFaults`, more with concurrency | known upstream (issue #38) |
+| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 1 in 3,000 seeds on v0.3.0 | not reported |
+
+Seed counts are from the first sweep that found each bug, on the
+previous kit version. The rates in the last two columns are from the
+v0.3.0 runs in section 3.
+
+The fork keeps each fix in its own commit, and a branch with the same
+five fixes on upstream's `master`, in upstream's style (plain `os`, no
+go-dst-kit), for proposing upstream. Nothing has been proposed.
+
+### Notable findings
+
+**Bug 3 needs no power loss.** Any crash in a new queue's first sync
+interval (by default its first 2 seconds or 2,500 messages) leaves data
+without metadata. A panic or an OOM kill is enough. It reproduces on
+upstream `master` with real files, in an ordinary test: the reader hits
+`invalid message read size (1094795585)`, which is the old run's `AAAA`,
+and the restarted queue's messages are lost. A plain crash sweep found it at seed 236.
+
+**Bug 4 was found without being told where to look.** The no-fault
+sweep reached a known upstream issue by itself, on seed 18. Its
+upstream test fails on upstream `master` and passes in the fork.
+
+**Bug 5 is bug 3 by another path, and it is rare.** It is the same
+mechanism (a file from a crashed run is written over without being
+truncated), reached through a read error and a second crash. It was held
+out of the benchmark and found once by a plain sweep. In the concurrent
+workload, lagging consumers hide one of these bugs and expose another,
+so the workloads vary the pace.
+
+## 3. On v0.3.0
+
+Every known bug is still caught. The upgrade ran `dstupgrade`, wired the
+coverage markers by hand, and switched the disk fault from
+`faults.Disk()` to `faults.PowerLossEffects()`. v0.3's disk defaults
+follow real file systems, so `disk.dirs-unordered` is no longer in the
+default mix. All seven sweeps pass at 300 seeds with no bug planted.
+
+Failing seeds out of 300, with the previous kit version's rate where the
+fork recorded one ("single" is the one-producer crash sweep, "concurrent"
+the two-and-two sweep):
+
+| Bug | v0.3.0 | Before |
+|---|---|---|
+| 1 rename-without-dir-sync | single 52%, concurrent 53% (default faults) | 45% |
+| 2 close-without-fsync | single 10.3%, concurrent 5.0% | 9.3% single, 0% concurrent |
+| 3 reuse-file-without-metadata | single 0.3%. Concurrent: not caught by default faults, 0.7% with `faults.StrictPOSIX()` | 0.3% single, 0% concurrent |
+| 4 read-past-rolled-file | no faults: 1.7%, concurrent 50.7%, fixed pace 100% | 4%, concurrent 100% |
+| 5 reuse-file-after-read-error (held out) | single: 1 in 3,000 with `faults.StrictPOSIX()`. Concurrent: 2 in 3,000 by default, 1 in 300 with `StrictPOSIX()` | found once |
+
+The upgrade changed one check. In `TestDSTConcurrentCrashes`, seed 71
+failed: a consumer handed a message dies before processing it when the
+power goes. The queue counts that message as consumed at handoff. That is
+the contract's documented exemption, and the single-consumer model
+already had it. The concurrent model now allows up to one lost message
+per consumer, the oldest undelivered acknowledged ones of each producer.
+Every bug is still caught, with losses well past that bound.
+
+## 4. How to replay
+
+From the fork's checkout, `go-diskqueue`:
+
+```sh
+go test -run TestDST                                   # 300 seeds each, a few seconds
+go test -run TestDST -dst.seeds=20000 -dst.first=random
+go test -run '^TestDSTCrashes$' -dst.seed=32 -dst.v    # replay one seed with its event log
+```
+
+With a bug put back:
+
+```sh
+DSTBUG=close-without-fsync go test -tags dstbugs -run '^TestDSTCrashes$' -dst.seed=32
+```
+
+The benchmark of all five, with go-dst-kit's `dstbench`, reads
+`dstbench.json`. The five names are `rename-without-dir-sync`,
+`close-without-fsync`, `reuse-file-without-metadata`,
+`read-past-rolled-file` and `reuse-file-after-read-error`.
+
+---
+
+<!-- page: case-studies/llm-tor.md -->
+
+# Case study: LLM-Tor
+
+LLM-Tor is a backend for paid, anonymous access to language models. It
+takes payments from a payment provider's webhooks, issues blind tokens
+against credits, and redeems a token anonymously for one answer from a
+model provider. Accounts have a permanent abuse token, and short-lived
+transient tokens that clients rotate. Its promises are about money and
+tokens: every payment credits exactly once, every credit charged
+delivers a token, and a token buys one answer. This page is different
+from the storage systems: there is no disk at all, and every finding is
+in application logic, found because the checks state those promises.
+
+## 1. How it was put under simulation
+
+**What ran.** The real HTTP API (a chi router, `Service.Handler`) runs on
+a simulated host that can crash and restart. Clients and the payment
+provider's webhook sender run on hosts that never crash. The cloud
+services around it are fakes outside every host, behind fault points
+(`dst.Call`): the document store (throttling with 429s), the key vault,
+two model providers, and the content-safety service. The fakes inject
+lost replies, latency and outages, and the providers sometimes answer 503.
+Content Safety flags one word, and some prompts, up to 20,000 bytes
+long, contain it.
+
+**Workload.** Two users with two devices each. The first device sets up
+the account's permanent abuse token and stores a backup; the second
+restores it. Clients buy, issue tokens (retrying the same request ID
+until answered), redeem (retrying, and renewing an expired transient
+token), resend redeemed requests expecting the saved answer, try spent
+tokens on new prompts, and rotate their transient abuse token. The
+payment provider delivers webhooks at least once, in any order, retrying
+until it sees a 2xx. A model outside the hosts records payments, tokens
+obtained and answers given.
+
+**Sweeps.**
+
+| Sweep | Faults |
+|---|---|
+| `TestDSTNoFaults` | scheduling only |
+| `TestDSTRedelivery` | webhooks redelivered after delivery |
+| `TestDSTServiceFaults` | cloud service failures, lost replies, latency, outages |
+| `TestDSTCrashes` | server crashes (between requests) |
+| `TestDSTCrashesMidRequest` | server crashes, with every service call slow so crashes land mid-request |
+| `TestDSTEverything` | every fault class, and redelivery |
+| `TestDSTFixedWorkload` | the combined mix at a fixed workload, as a floor |
+
+**Checks, as the tests name them.**
+
+- `[credit-once]`: every payment credits the user exactly once, whatever
+  the webhook's retries, duplicates and reordering.
+- `[charge-delivers]`: every credit charged delivered a token. A retried
+  issuance (same request ID) is charged once.
+- `[one-answer]`: a token is spent on one request (token, model, prompt),
+  and any other request with it is refused. That request is answered by
+  the model provider once, unless its answer was never saved. Then a
+  retry asks again. The decision: the user never loses a credit, and the
+  provider is rarely paid twice.
+- `[live]`: once faults stop, every payment is credited, issuance
+  succeeds and every issued token is redeemed.
+- `[blocked]`: a flagged prompt never reaches a provider, and a harmless
+  one is never blocked.
+- `[backup]`: a device restores a backup some device of its user stored.
+
+**Planted bugs.** The fixed bugs can be put back one at a time (build tag
+`dstbugs`, `DSTBUG=<name>`; normal builds compile them out). Nine are
+listed in `dstbench.json` with the sweeps that should catch each, and two
+of them are held out: `hash-covers-abuse-tokens` and
+`moderation-chunks-cut`. Building this benchmark found a hole in a
+check: `token-spent-after-answer` was at first never found, since the
+contract allows an unsaved answer to be asked for twice. The `[one-answer]`
+check now also fails a token answered for two different prompts.
+
+## 2. What it found
+
+All ten are application logic. Each fixed finding is fixed in the
+project; the two open ones are protocol decisions.
+
+| # | Bug | Check that caught it | Faults needed | How often | Status |
+|---|---|---|---|---|---|
+| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed; seed 2 of the service-fault sweep | fixed |
+| 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | seeds 1, 3 and 24 of the mid-request crash sweep | fixed: ETags and conditional replace |
+| 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | seed 11 of the service-fault sweep | fixed: the answer is saved with the charge |
+| 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | seed 1 of the service-fault sweep | fixed: spent before asking, and saving retries |
+| 5 | The request hash did not cover the prompt: a spent token with a new prompt got the first prompt's answer instead of a refusal | `[one-answer]` | none | by reading the code, then the check's reuse test | fixed |
+| 6 | A regression in fix 4: the request hash covered the abuse tokens, which clients renew between a request and its retry. After a failure the retry was refused forever and the token lost | `[live]` | service faults | seed 7 (315 refusals) | fixed |
+| 7 | The transient epoch is stamped by the client and checked against the server's clock. Near a month boundary, a client whose clock is behind gets a fresh token rejected as expired until its clock rolls over | the no-fault sweep | none (clocks differ by up to 10 ms; the simulation starts at 2030-01-01 00:00 UTC) | seed 16 of the no-fault sweep | **open: protocol decision** |
+| 8 | The epoch inside a transient token is chosen by the client and blinded, so the server signs whatever epoch it holds. A client can mint tokens for future months in one session, up to the rotation cap, so an account-level ban does not stop them | found by reading, while investigating 7 | | | **open: protocol decision** |
+| 9 | A provider error (any non-200) was saved as the token's answer: one 503 from an overloaded provider and the token could never be redeemed, because every retry got the saved error | `[live]` | providers answering 503 sometimes | 19,712 retries got the saved error; found by reading, then service faults | fixed: 5xx and 429 are not saved, so the retry asks again. A 4xx is still saved |
+| 10 | Content Safety sees a prompt in fixed 9,000-byte chunks cut at raw byte offsets. Text that straddles a boundary is never analysed whole, so a flagged word there is missed and the prompt reaches the provider. A cut can also split a multi-byte character | `[blocked]` | none | 4 seeds in 2,000 of a no-fault sweep | fixed: chunks overlap by 500 bytes and are cut between characters |
+
+### Notable findings
+
+**A fix that created a bug (6).** Fix 4 spent the token before asking the
+provider, and put the abuse tokens into the request hash so a different
+request could not reuse it. But clients renew those tokens between a
+request and its retry. After a failure, the retry carried new abuse
+tokens, hashed differently, and was refused for good: the client lost
+the token. The sweep found it at seed 7 with 315 refusals, and the check
+`[live]` caught it as a client that never finished. A bug planted back as
+`hash-covers-abuse-tokens` is the held-out benchmark case for it.
+
+**One 503 spends a token for good (9).** Saving every provider reply as
+the token's answer is right for a refusal and wrong for an overload.
+With a provider answering 503 sometimes, a token redeemed once was
+answered with the saved error on every retry, 19,712 times in one
+sweep. The fix saves 4xx answers and lets 5xx and 429 ask again.
+
+**A word cut in half (10).** The content-safety check was run per chunk
+of 9,000 bytes. A flagged word placed across a boundary was never seen
+whole. This one needs no fault at all. It is rare, because the word has
+to land on the boundary: 4 of 2,000 no-fault seeds (the word at bytes
+8,995, 8,994, 17,996 and 8,999). It was found by a plain sweep.
+
+All ten came from plain sweeps or from reading, with checks and
+workload written first. None needed guided exploration.
+
+## 3. On v0.3.0
+
+Every known bug is still caught, and no check changed. The upgrade ran
+`dstupgrade`, and the only hand edits were the coverage wiring and the
+module resolution. The renames of note were `dsthttp.Serve` taking the
+library's own `*http.Server` and `dsthttp.Client(w, nil)`.
+
+All seven sweeps pass at 300 seeds with no bug planted. With each bug put
+back, failing seeds out of 300, in the order of the sweeps the benchmark
+runs them against:
+
+| Bug | Failing seeds | First failing seed, and the check |
+|---|---|---|
+| `webhook-not-idempotent` | Redelivery 241, Everything 182, FixedWorkload 179 | seed 1, `[credit-once]` |
+| `lost-update` | CrashesMidRequest 243, Everything 15, FixedWorkload 12 | seed 1, `[credit-once]`; `[charge-delivers]` on the other two |
+| `issuance-retry-charged` | ServiceFaults 146, Everything 82, FixedWorkload 73 | seeds 1 to 3, `[charge-delivers]` |
+| `token-spent-after-answer` | ServiceFaults 6, Everything 6, FixedWorkload 0 | seed 5, `[one-answer]` |
+| `prompt-not-hashed` | NoFaults 142, Everything 84, FixedWorkload 159 | seeds 2 to 5, `[one-answer]` |
+| `hash-covers-abuse-tokens` (held out) | ServiceFaults 43, Everything 8, FixedWorkload 26 | seed 5, `[live]` |
+| `rotation-blind-write` | CrashesMidRequest 49, Everything 0, FixedWorkload 1 | seed 4, `[credit-once]` |
+| `provider-error-saved` | ServiceFaults 135, Everything 52, FixedWorkload 54 | seeds 3 to 5, `[live]` |
+| `moderation-chunks-cut` (held out) | 0 at 300 seeds. 3 of 3,000 in the no-fault sweep | seed 823, `[blocked]` |
+
+- **Eight of nine bugs are caught by the default faults at 300 seeds.**
+  None needed a wider fault profile.
+- **`moderation-chunks-cut` needs seeds, not faults.** Its detection
+  depends on where a random prompt puts the flagged word relative to the
+  9,000-byte boundary. The harness mounts no disk, so disk profiles such
+  as `faults.StrictPOSIX()` cannot change it. It sits under the 300-seed
+  floor on both kit versions: found at 4 of 2,000 seeds (the first past
+  seed 1,000) earlier and 3 of 3,000 on v0.3.0, about 0.1%. Use 1,000
+  seeds or more.
+- **The rates of the two benchmark bugs the earlier record names**
+  (`rotation-blind-write` 49/0/1 and `token-spent-after-answer` 6/6/0)
+  reproduce exactly. The first baseline predates three workload changes
+  that traded the easy bugs' rates for the hard ones' (failure-path
+  behaviours, swarm features, the fixed workload), so its percentages for
+  the others are from an older workload and not comparable.
+- **Timing checks hold.** `[live]` runs in the 20-second recovery phase
+  after the faults stop, and passes 300 of 300 on all seven sweeps with
+  no bug and the default faults, which include the link faults.
+
+## 4. How to replay
+
+From the fork's checkout:
+
+```sh
+go test ./src/svc -run TestDST                         # every sweep, 100 seeds each (about a minute)
+go test ./src/svc -run TestDSTEverything -dst.seeds=2000 -dst.first=random
+go test ./src/svc -run '^TestDSTServiceFaults$' -dst.seed=7 -dst.v   # replay one seed, with its event log
+DST_ALL=1 go test ./src/svc -run TestDSTCrashesMidRequest -v         # list every failing seed
+```
+
+The benchmark of the planted bugs, with go-dst-kit's `dstbench`:
+
+```sh
+go run github.com/prince776/go-dst-kit/cmd/dstbench -seeds 300
+```
+
+---
+
+<!-- page: case-studies/tidwall-wal.md -->
+
+# Case study: tidwall/wal
+
+tidwall/wal is a write-ahead log for Go, about 1,000 lines. You `Write`
+an entry at an index (or `WriteBatch` several), `Read` it back by index,
+and truncate from the front or the back. Entries live in segment files
+that roll when they fill. The README promises "high durability", and the
+default options fsync after every write. So an entry whose `Write`
+returned nil must survive a crash, and a reopened log must hold the
+entries written, in order, and nothing else. This was a small adoption:
+one test file, three planted bugs, two findings.
+
+## 1. How it was put under simulation
+
+**What moved onto the World.** The log takes its World in
+`Options.World`. Nil means the World the code runs on (`dst.Or`), which is
+the real World in production. Its goroutines, timers, clock and file
+operations go through the World. The public API is otherwise unchanged,
+and the package's own tests pass on the real World.
+
+**Workload.** One simulated host runs the log with small segments (512
+bytes, so segments roll often). After each boot the log is opened and the
+recovered state is judged; then a loop appends, one entry or a batch of
+up to four, with random sizes up to 200 bytes, and reads back a random
+entry. A model outside the host records every entry before it is sent
+and marks it acknowledged when the write returns, so it survives crashes.
+If a write fails, the boot stops writing until the next restart.
+
+**Faults.** Power loss (`host.power-loss`) and what it does to the disk
+(`faults.PowerLossEffects()`), in a 5 second fault phase and a 1 second
+recovery phase. Each run ends with a deliberate final power loss, and the
+recovered state is judged against the model.
+
+**Checks.**
+
+- `acknowledged writes survive a crash`: what a reopened log holds is
+  the entries written, in order. Everything acknowledged is there, and
+  nothing else.
+- `the log opens after a crash`: `Open` succeeds after a power loss.
+- `a read returns the entry written at that index`: `Read(i)` returns
+  entry `i`. This check is registered first, so a wrong read is
+  reported as itself and not as a wrong recovery.
+
+Coverage markers make a sweep fail if it never reached an acknowledged
+append, an acknowledged batch, a reopen after a crash, or a crash that
+dropped unacknowledged entries.
+
+**Planted bugs.** Each is a `dstbugs.Bug` switch in `wal.go`. The test
+`TestChecksCatchTheirBugs` runs each with the candidate fixes on and
+requires the named check to fail:
+
+| Plant | Caught by | What it does |
+|---|---|---|
+| `write-skips-fsync` | `acknowledged writes survive a crash` | a write is acknowledged before its fsync and lost in a power loss |
+| `no-tail-repair` | `the log opens after a crash` | a torn last write makes `Open` fail with `ErrCorrupt` (upstream's behaviour) |
+| `read-off-by-one-in-old-segment` | `a read returns the entry written at that index` | a read from a closed segment returns the neighbouring entry |
+
+## 2. What it found
+
+| | Bug | Check that caught it | Faults needed | How often | Upstream status |
+|---|---|---|---|---|---|
+| A | A power loss during a `Write` leaves part of the entry at the end of the last segment. `Open` then fails with `ErrCorrupt`, and the acknowledged entries before it cannot be read | `the log opens after a crash` | power loss that tears a write (on v0.3.0: `disk.torn-bytes`) | 106 of 2,000 seeds, first at seed 11 (earlier kit version); 19 of 300, first at seed 11 on v0.3.0 | not reported. An open upstream issue (#21) already describes it |
+| B | A new segment file is never made durable: `cycle()` creates it and never fsyncs the log directory. After a power loss its name can be gone, and with it every acknowledged entry in it. If a middle segment's name is lost and a later one survives, `Open` succeeds and `Read` of an index in the gap panics | `acknowledged writes survive a crash` (a panic surfaces directly) | a file system that does not commit a directory entry with the file's fsync (`faults.StrictPOSIX()`) | 1,005 of 2,000 seeds with strict POSIX (870 lost writes, 135 `Read` panics); 126 of 300 on v0.3.0 | not reported. An open upstream issue (#43) already describes the missing directory fsync |
+
+Each has a candidate fix behind a `dstbugs.Fix` switch, off by default
+and compiled out without the `dstbugs` tag:
+
+- A: `truncate-torn-tail`. Loading the tail segment stops at the first
+  entry that does not parse, truncates the file to the end of the last
+  whole entry, fsyncs, and continues. The format has no checksum, so this
+  repairs a short tail only, not garbage inside the file.
+  With it, 2,000 of 2,000 seeds pass.
+- B: `sync-dir`. Fsync the log directory after creating a segment, and
+  the parent after `MkdirAll`. With it, 0 of 2,000 seeds fail.
+
+Both come with a draft comment for the matching upstream issue; neither
+has been posted. Bug A also has an ordinary test with no simulation,
+`TestOpenAfterTornLastWrite`, which fails on unfixed code with `Open after
+a torn last write: log corrupt`. Bug B needs a crash model, so only the
+simulation reproduces it.
+
+### Notable findings
+
+**The disk model decides whether bug B exists.** On the simulated disk's
+"ordered" mode (like ext4 `data=ordered`, where any fsync commits earlier
+metadata) it does not happen: 0 failures in 2,000 seeds. In strict POSIX
+mode it does. POSIX says an fsync of a file need not make its directory
+entry durable, and file systems differ. The finding is "this log is not
+portable", and it names the fix that makes it so. The same shape exists
+in `TruncateFront`, `TruncateBack` and the start and end cleanup of
+`load()`, which this test does not exercise.
+
+**A missing gap check hides behind the lost name.** `load()` does not
+check that segments are contiguous. A lost middle segment name gives a
+log whose `LastIndex` comes from the last segment, so the log looks
+whole until a `Read` lands in the gap and panics with `index out of
+range`. Both a short log and a panic come from one cause, and the check
+`acknowledged writes survive a crash` reports both.
+
+Both findings came from plain sweeps, with no guided exploration.
+
+## 3. On v0.3.0
+
+Every known bug is still caught, with two of them now needing a fault
+that v0.3's defaults do not enable. v0.3's disk follows real file
+systems, so a plain power loss no longer covers what POSIX merely allows.
+
+| Bug | Default faults | With `faults.StrictPOSIX()` |
+|---|---|---|
+| A, torn last write | not caught (0 of 300) | 19 of 300 (6.3%), first seed 11 |
+| B, segment names not durable | not caught (0 of 300) | 126 of 300 (42%): 93 lost writes, 16 `Read` panics, 6 shortened logs (`first index N, want 1`), 11 that are bug A |
+| plant `write-skips-fsync` | 213 of 300 (71%), first seed 1 | |
+| plant `read-off-by-one-in-old-segment` | 300 of 300, first seed 1 | |
+
+- **Bug A needs `disk.torn-bytes`.** v0.3's `disk.torn` tears a crashed
+  write at a page boundary only, and a write inside one page is whole or
+  absent. This workload's appends are 10 to 220 bytes into segments of
+  at most about 700 bytes, so they never cross a page. Byte-granular
+  tears are what POSIX allows and what the crash oracle did not see on
+  default Linux file systems, so they sit in `faults.StrictPOSIX()`. In
+  production the segment is 20 MB and entries do span pages, so the
+  scenario is real either way. The `no-tail-repair` plant now declares
+  `faults.StrictPOSIX()` in its options.
+- **Bug B needs `disk.fsync-strict` and `disk.dirs-unordered`**, both in
+  `StrictPOSIX()`, as before.
+- **Bug A's rate matches the earlier kit version** under strict POSIX:
+  6.3% against 5%, with the same first seed (11).
+- **The two findings separate cleanly.** With only the `sync-dir` fix
+  on, under strict POSIX, bug B disappears (0 lost writes, 0 panics) and
+  exactly bug A's 19 seeds remain. With both fixes on, 0 of 300 fail.
+  The base sweep with no bug passes 300 of 300.
+
+One check changed shape. The final check used to power the host off and
+then open the log on the powered-off host's World. In v0.3 that World is
+for its disk only: an `Open` that fsyncs the directory (which the
+`sync-dir` fix makes it do) waits on the dead host and fails the run as
+misuse. The final check now powers the host off and on, and the new
+boot's own `Open` and recovery are judged. That is also what a real
+machine does. What is asserted is unchanged: the same three checks, the
+same violations, and every run still ends in a power loss judged against
+the model. Per-seed identities moved, so the rates above were measured
+again.
+
+## 4. How to replay
+
+From the fork's checkout:
+
+```sh
+go test -run '^TestSimWAL$'                       # 100 seeds, default faults
+go test -run '^TestSimWAL$' -dst.seed=1           # replay one seed
+go test -tags dstbugs -run TestChecksCatchTheirBugs   # the three plants
+go test -run TestOpenAfterTornLastWrite            # bug A, no simulation: fails on unfixed code
+DSTFIX=truncate-torn-tail go test -tags dstbugs -run TestOpenAfterTornLastWrite -count=100
+```
+
+To see bug A or bug B on v0.3.0, add `faults.StrictPOSIX()` to the fault
+mix in the test's options. A seed replays only on the exact code and kit
+version it was found on. With `DSTFIX=sync-dir,truncate-torn-tail` the
+base sweep passes.
 
 ---
 

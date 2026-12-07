@@ -117,7 +117,15 @@ export default defineConfig({
         text: 'Field notes',
         items: [
           { text: 'What it found', link: '/case-studies/' },
-          { text: 'Worked example: yamux', link: '/case-studies/yamux' },
+                    { text: 'Worked example: yamux', link: '/case-studies/yamux' },
+          { text: 'hashicorp/raft', link: '/case-studies/raft' },
+          { text: 'rosedb and its WAL', link: '/case-studies/rosedb' },
+          { text: 'cockroachdb/pebble', link: '/case-studies/pebble' },
+          { text: 'hashicorp/memberlist', link: '/case-studies/memberlist' },
+          { text: 'go-diskqueue', link: '/case-studies/go-diskqueue' },
+          { text: 'LLM-Tor', link: '/case-studies/llm-tor' },
+          { text: 'tidwall/wal', link: '/case-studies/tidwall-wal' },
+
           { text: 'Limits', link: '/limits' },
           { text: 'Related work', link: '/related-work' },
         ],

@@ -76,6 +76,13 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 - [What it found](case-studies/index.md): Each of these adoptions took a real open-source project and:
 - [Worked example: yamux](case-studies/yamux.md): yamux multiplexes many streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
+- [hashicorp/raft](case-studies/raft.md): hashicorp/raft is the Raft consensus library under Consul, Nomad and Vault.
+- [rosedb and its WAL](case-studies/rosedb.md): rosedb is a Bitcask-style key-value store in Go.
+- [cockroachdb/pebble](case-studies/pebble.md): Pebble is the LSM storage engine under CockroachDB.
+- [hashicorp/memberlist](case-studies/memberlist.md): memberlist is the gossip library under Serf, Consul and Nomad.
+- [go-diskqueue](case-studies/go-diskqueue.md): go-diskqueue is NSQ's filesystem-backed FIFO queue, about 700 lines.
+- [LLM-Tor](case-studies/llm-tor.md): LLM-Tor is a backend for paid, anonymous access to language models.
+- [tidwall/wal](case-studies/tidwall-wal.md): tidwall/wal is a write-ahead log for Go, about 1,000 lines.
 - [Limits](limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
 - [Related work](related-work.md): Each project's claims below were checked against its own documentation in December 2026.
 

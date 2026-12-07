@@ -14,12 +14,13 @@ evidence and the commands that replay each finding.
 
 | Project | What it is | Found |
 |---|---|---|
-| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) | Bitcask key-value store and its WAL | **11 bugs**, 7 not reported before, most losing acknowledged data |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 bugs fixed upstream after the fork's base, the tests found 7 |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two only by guided exploration |
-| [go-diskqueue](https://github.com/prince776/go-diskqueue) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
-| [LLM-Tor](https://github.com/prince776/LLM-Tor) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](/case-studies/raft)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](/case-studies/rosedb)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. Of the first 11, 7 were not reported before. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](/case-studies/pebble)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 bugs fixed upstream after the fork's base, the tests found 7 |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](/case-studies/memberlist)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream; two only by guided exploration |
+| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](/case-studies/go-diskqueue)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
+| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](/case-studies/llm-tor)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [tidwall/wal](/case-studies/tidwall-wal) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
 | [hashicorp/yamux](/case-studies/yamux) | stream multiplexer | a cut-short stream read as a whole one; [worked example](/case-studies/yamux) |
 
 ## How a finding is recorded
@@ -94,7 +95,9 @@ another node, so a dead node looks alive.
 
 These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
-to each fork's own list of findings.
+to each fork's own list of findings. They were taken on the kit version
+of the time. v0.3.0's disk defaults moved every seed's history, so seed
+numbers do not carry over. Each project's page says what held on v0.3.0.
 
 ### Guided exploration against plain sweeps
 
