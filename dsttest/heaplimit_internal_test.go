@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"errors"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -199,5 +200,19 @@ func TestHeapLimitSparesRecordingReruns(t *testing.T) {
 				t.Fatalf("no bundle under a 3 MiB heap limit: %q, %v", dir, err)
 			}
 		})
+	}
+}
+
+// Verifies: [heap-limit]
+// Fails if: a limit so large that base+limit passes 2^64-1 wraps to a
+// small ceiling and fails a run that grew by 100 bytes; or, the negative
+// case, a small limit doesn't fail it.
+func TestHeapCheckSaturates(t *testing.T) {
+	use := func() uint64 { return 1200 }
+	if err := (&heapCheck{limit: math.MaxUint64 - 10, base: 1100, every: 1, inUse: use}).sample(); err != nil {
+		t.Fatalf("a limit past what memory holds: %v", err)
+	}
+	if err := (&heapCheck{limit: 50, base: 1100, every: 1, inUse: use}).sample(); err == nil {
+		t.Fatal("grown by 100 bytes under a 50-byte limit: no failure")
 	}
 }

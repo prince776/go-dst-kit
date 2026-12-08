@@ -97,6 +97,10 @@
 //     the rest. It fails the test, saying it was cut short: seeds not run
 //     are never a pass. A determinism rerun not started by then never
 //     starts.
+//   - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose
+//     seeds from FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0
+//     fails the test before running any, saying so and where to start
+//     instead; a range ending at 2^64-1 runs.
 //   - [bundle-in-test-outputs] With TEST_UNDECLARED_OUTPUTS_DIR set and
 //     no -dst.bundle, a failing seed's bundle is written under that
 //     directory's dst-bundles/, which Bazel keeps under the test's

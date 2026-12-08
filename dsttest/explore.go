@@ -111,6 +111,9 @@ func (r *runner) explore() Report {
 	}
 	feats := map[string]*feature{}
 	step := uint64(max(r.shard.Total, 1))
+	if err := seedRange(opts.FirstSeed+uint64(r.shard.Index), n, step); err != nil { // at most n fresh seeds
+		r.t.Fatalf("%v", err)
+	}
 	nextSeed := opts.FirstSeed + uint64(r.shard.Index)
 	fresh := func() Path { p := Path{Seed: nextSeed}; nextSeed += step; return p }
 	open := func(f *feature) bool {

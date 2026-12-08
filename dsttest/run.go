@@ -3,6 +3,7 @@ package dsttest
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"runtime"
@@ -45,6 +46,19 @@ func firstSeedFlag() uint64 {
 		firstSeed = n
 	})
 	return firstSeed
+}
+
+// seedRange refuses a sweep of n seeds from first, step apart, that would
+// pass 2^64-1 and wrap to 0 (which is no seed: a run not started) and on
+// ([seed-range-no-wrap]).
+func seedRange(first uint64, n int, step uint64) error {
+	if n <= 1 {
+		return nil
+	}
+	if span := uint64(n-1) * step; step != 0 && span/step != uint64(n-1) || first > math.MaxUint64-span {
+		return fmt.Errorf("dsttest: %d seeds from %d (FirstSeed, -dst.first) pass the last seed, 2^64-1, and would wrap to 0: start the sweep at %d or lower, or run fewer seeds", n, first, uint64(math.MaxUint64)-uint64(n-1)*max(step, 1))
+	}
+	return nil
 }
 
 // ---- running ----
@@ -534,6 +548,9 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 
 func (r *runner) sweep() Report {
 	opts := r.opts
+	if err := seedRange(opts.FirstSeed, opts.Seeds, 1); err != nil {
+		r.t.Fatalf("%v", err)
+	}
 	start := time.Now()
 	paths := make([]Path, 0, r.shard.count(opts.Seeds))
 	for i := range opts.Seeds {

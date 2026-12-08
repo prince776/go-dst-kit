@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -706,3 +707,45 @@ func TestHungSeedSaysSo(t *testing.T) {
 
 // hangsForGood blocks outside the World (a name to find in the stacks).
 func hangsForGood() { <-make(chan struct{}) }
+
+// Verifies: [seed-range-no-wrap]
+// Fails if: a sweep of 3 seeds from 2^64-2 (the third would wrap to 0, a
+// seed that marks a run not started) or an exploration whose fresh seeds
+// would wrap runs instead of failing the test saying it wraps; or, the
+// negative case, 3 seeds from 2^64-3, ending at 2^64-1, don't all run.
+func TestSeedRangeNoWrap(t *testing.T) {
+	quick := Options{Seeds: 3, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, inProcess: true}
+	idle := func(h *Harness) { h.Go(func(*dst.World) {}) }
+	fatal := func(run func(tb testing.TB)) string {
+		ft := &fatalTB{TB: t}
+		func() {
+			defer func() {
+				if r := recover(); r != nil && r != ft {
+					panic(r)
+				}
+			}()
+			run(ft)
+		}()
+		return ft.fatal
+	}
+	wrap := quick
+	wrap.FirstSeed = math.MaxUint64 - 1
+	if msg := fatal(func(tb testing.TB) { Sweep(tb, wrap, idle) }); !strings.Contains(msg, "wrap to 0") {
+		t.Errorf("a sweep that wraps: %q; want it refused", msg)
+	}
+	ex := wrap
+	ex.Explore.Runs = 3
+	if msg := fatal(func(tb testing.TB) { Explore(tb, ex, idle) }); !strings.Contains(msg, "wrap to 0") {
+		t.Errorf("an exploration that wraps: %q; want it refused", msg)
+	}
+	last := quick
+	last.FirstSeed = math.MaxUint64 - 2
+	rep := Sweep(t, last, idle)
+	var seeds []uint64
+	for _, r := range rep.Results {
+		seeds = append(seeds, r.Seed)
+	}
+	if want := []uint64{math.MaxUint64 - 2, math.MaxUint64 - 1, math.MaxUint64}; !slices.Equal(seeds, want) || len(rep.Failed) > 0 {
+		t.Errorf("3 seeds ending at 2^64-1: ran %v (failed %v), want %v", seeds, rep.Failed, want)
+	}
+}

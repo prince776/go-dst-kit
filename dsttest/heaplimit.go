@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 
 	"github.com/prince776/go-dst-kit/internal/execution"
@@ -47,12 +48,16 @@ func (h *heapCheck) step() error {
 
 // sample fails the run if its memory in use is past the limit.
 func (h *heapCheck) sample() error {
-	if h.inUse() < h.base+h.limit {
+	ceil := h.base + h.limit
+	if ceil < h.base { // a limit past what memory can hold: saturate, never wrap
+		ceil = math.MaxUint64
+	}
+	if h.inUse() < ceil {
 		return nil
 	}
 	runtime.GC() // what is over the limit may be garbage
 	now := h.inUse()
-	if now < h.base+h.limit {
+	if now < ceil {
 		h.next = h.steps + 16*h.every // hovering near the limit: a collection each time costs more than it tells
 		return nil
 	}

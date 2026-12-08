@@ -16,6 +16,7 @@
 package injector
 
 import (
+	"cmp"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -398,16 +399,21 @@ func (l *Loop) Run(sleep func(time.Duration)) {
 	// the order planned, each Next too ([faults-in-phase]).
 	l.running, l.triggers, l.fired = false, nil, nil
 	for len(l.turns) > 0 {
-		slices.SortStableFunc(l.turns, func(a, b turn) int {
-			if a.at != b.at {
-				return int(a.at - b.at)
-			}
-			return a.ord - b.ord
-		})
+		slices.SortStableFunc(l.turns, planned)
 		t := l.turns[0]
 		l.turns = l.turns[1:]
 		if t.fn != nil && !t.strike {
 			t.fn()
 		}
 	}
+}
+
+// planned orders turns by time, then in the order they were planned. It
+// compares, never subtracts: a difference of times past int's range (over
+// about 2.1s where int is 32 bits) would flip its sign.
+func planned(a, b turn) int {
+	if c := cmp.Compare(a.at, b.at); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.ord, b.ord)
 }
