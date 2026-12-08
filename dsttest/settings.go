@@ -31,11 +31,14 @@ import (
 // process.terminate, process.pause and host.crash (process lifecycles a
 // test opts into), link.cut-one-way (link.cut's own cuts are one way in
 // half the runs), clock.step and clock.boot-step (clocks stepped, for
-// systems that read the wall clock), and points.latency (for a Mix
-// without fault points). Gray failure is in: a correct system's timeouts
-// must outlast its slowest path, and slow links and disks stay slow in
-// the recovery phase. It is a Mix, so a test extends it:
-// DefaultFaults().Enable("host.lose").Off("link.slow").
+// systems that read the wall clock), points.latency (for a Mix without
+// fault points), and the episodes (faults.Episodes(): degradation with
+// windows that heals — a different axis from gray failure: a system that
+// survives the default mix need not recover from episodes, and one that
+// does can be checked with them alone). Gray failure is in: a correct
+// system's timeouts must outlast its slowest path, and slow links and
+// disks stay slow in the recovery phase. It is a Mix, so a test extends
+// it: DefaultFaults().Enable("host.lose").Off("link.slow").
 func DefaultFaults() fault.Mix {
 	return fault.Enable(
 		"host.power-loss", "link.cut", "host.pause", fault.Points, "service.outage",

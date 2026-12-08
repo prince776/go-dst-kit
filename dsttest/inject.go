@@ -29,7 +29,11 @@ func (e injEnv) Injected(in injector.Injection) {
 	for _, t := range in.On {
 		h.noteHit(in.Fault, t)
 		rec.targets = append(rec.targets, t.Name())
-		if _, ok := t.(devT); ok {
+		// What began on the target now (a device's period, a link a
+		// Shaper began shaping) is this injection's: a device.TimelineReporter
+		// or a network reports it with no fault of its own to name.
+		switch t.(type) {
+		case devT, linkT:
 			h.tag(t.Name())
 		}
 	}
