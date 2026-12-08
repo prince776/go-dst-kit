@@ -241,6 +241,7 @@ var dstWhyNot = map[string]string{
 	"dst.v":         "the event log is for one seed or path: replay it with go test in the target",
 	"dst.breakat":   "the debugger stop is for one seed or path: replay it with go test in the target",
 	"dst.inprocess": "debugging a sweep in one process: run go test in the target",
+	"dst.shard":     "a cell measures every seed it asks for; slicing them across shards would leave cells short",
 }
 
 // dstArgs is the -dst.* flags the user set, as arguments for the go test
