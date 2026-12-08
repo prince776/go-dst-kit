@@ -51,7 +51,7 @@ type faultyBank struct{ inner *Bank }
 var transferErrs = dst.Errors{Before: func() error { return payments.ErrUnavailable }}
 
 func (f faultyBank) Transfer(ctx context.Context, order, key string) error {
-	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", transferErrs, func() (struct{}, error) {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", transferErrs, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, f.inner.Transfer(ctx, order, key)
 	})
 	return err

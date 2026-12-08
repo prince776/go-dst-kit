@@ -89,7 +89,7 @@ type faultyBank struct{ inner *FakeBank }
 func (f faultyBank) Transfer(ctx context.Context, order string) error {
 	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
 		dst.Errors{Before: func() error { return ErrUnavailable }}, // the error a refused call returns
-		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
 	return err
 }
 

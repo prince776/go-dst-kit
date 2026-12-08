@@ -30,8 +30,11 @@ type Service struct {
 // NewService returns an empty store.
 func NewService() *Service { return &Service{objects: map[string]*object{}} }
 
-// Bucket returns a client of the store for code running in w.
-func (s *Service) Bucket(w *dst.World) *Bucket { return &Bucket{w: w, s: s} }
+// Bucket returns a client of the store. Its methods take the request's
+// context: the World of the machine serving the request (the service
+// host's, handed to the fault wrapper's operation by dst.Call), so the
+// store's latency and work belong to the service, not the caller.
+func (s *Service) Bucket() *Bucket { return &Bucket{s: s} }
 
 // Peek returns an object's data without going through a client (for
 // test checks; call it where no goroutine can run in between).
@@ -43,15 +46,15 @@ func (s *Service) Peek(key string) []byte {
 }
 
 // Bucket is a client of the fake store. It never fails; the wrapper adds
-// failures. Like a server that has received a request, it ignores the
-// caller's ctx.
+// failures. Like a server that has received a request, it works on the
+// machine its context belongs to (the service's), ignoring the caller's
+// cancellation.
 type Bucket struct {
-	w *dst.World
 	s *Service
 }
 
-func (b *Bucket) Get(_ context.Context, key string) ([]byte, string, error) {
-	b.w.Sleep(Latency)
+func (b *Bucket) Get(ctx context.Context, key string) ([]byte, string, error) {
+	dst.FromContext(ctx).Sleep(Latency)
 	b.s.mu.Lock()
 	defer b.s.mu.Unlock()
 	o := b.s.objects[key]
@@ -61,8 +64,8 @@ func (b *Bucket) Get(_ context.Context, key string) ([]byte, string, error) {
 	return bytes.Clone(o.data), strconv.FormatUint(o.etag, 10), nil
 }
 
-func (b *Bucket) Put(_ context.Context, key string, data []byte, ifMatch string) (string, error) {
-	b.w.Sleep(Latency)
+func (b *Bucket) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
+	dst.FromContext(ctx).Sleep(Latency)
 	b.s.mu.Lock()
 	defer b.s.mu.Unlock()
 	o := b.s.objects[key]
@@ -99,7 +102,7 @@ func (f faulty) Get(ctx context.Context, key string) ([]byte, string, error) {
 		data []byte
 		etag string
 	}
-	r, err := dst.Call(dst.FromContext(ctx), ctx, "objstore.get", readErrs, func() (reply, error) {
+	r, err := dst.Call(dst.FromContext(ctx), ctx, "objstore.get", readErrs, func(ctx context.Context) (reply, error) {
 		data, etag, err := f.s.Get(ctx, key)
 		return reply{data, etag}, err
 	})
@@ -107,7 +110,7 @@ func (f faulty) Get(ctx context.Context, key string) ([]byte, string, error) {
 }
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func(ctx context.Context) (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }

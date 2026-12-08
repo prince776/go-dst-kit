@@ -23,7 +23,7 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func(ctx context.Context) (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }

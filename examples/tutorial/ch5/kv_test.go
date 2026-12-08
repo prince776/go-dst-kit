@@ -150,7 +150,7 @@ type faultyIndex struct{ inner fakeIndex }
 
 func (f faultyIndex) Add(ctx context.Context, docKey, key, val string) error {
 	_, err := dst.Call(dst.FromContext(ctx), ctx, "index.add", dst.Errors{Before: func() error { return kv.ErrRefused }},
-		func() (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
 	return err
 }
 

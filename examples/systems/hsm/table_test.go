@@ -28,7 +28,7 @@ func (t *Table) Get(key string) (string, bool) { v, ok := t.rows[key]; return v,
 type faultyTable struct{ inner *Table }
 
 func (f faultyTable) Put(ctx context.Context, key, val string) error {
-	_, err := dst.Call(dst.FromContext(ctx), ctx, "azuretable.put", dst.Errors{}, func() (struct{}, error) {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "azuretable.put", dst.Errors{}, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, f.inner.Put(ctx, key, val)
 	})
 	return err
