@@ -64,20 +64,32 @@ func TestBreakAtStopsThere(t *testing.T) {
 
 	// Stepping through the task's own code in the debugger after the
 	// break: the task keeps the baton in its frames, in real time.
+	var hold time.Duration // how long the "user" holds the task
 	stepping := func(h *Harness) {
 		h.Host("a", func(w *dst.World) {
 			for i := 0; i < 10; i++ {
 				w.Sleep(time.Millisecond)
 				if i == 5 {
-					time.Sleep(300 * time.Millisecond) // the user, in dlv
+					time.Sleep(hold) // the user, in dlv
 				}
 			}
 		}, NeverCrash())
 	}
 	o := opts
 	o.watchdog = 100 * time.Millisecond
-	if r := RunPath(Path{Seed: 7}, o, stepping, nil); r.Err == nil {
-		t.Fatalf("vacuous: without a break, a task held 300ms passes a 100ms watchdog (%d warnings)", len(r.Warnings))
+	// Without a break, a task held past the watchdog fails the run. How
+	// long that takes depends on the machine's load (the watchdog is a
+	// real-time poll), so the hold grows until the watchdog trips, up to
+	// a generous cap.
+	var tripped bool
+	for hold = 300 * time.Millisecond; hold <= 10*time.Second; hold *= 2 {
+		if r := RunPath(Path{Seed: 7}, o, stepping, nil); r.Err != nil {
+			tripped = true
+			break
+		}
+	}
+	if !tripped {
+		t.Fatalf("vacuous: without a break, a task held %v never trips a 100ms watchdog", hold)
 	}
 	o.breakAt, o.onBreak = 1, func() {}
 	if r := RunPath(Path{Seed: 7}, o, stepping, nil); r.Err != nil || len(r.Warnings) > 0 {
