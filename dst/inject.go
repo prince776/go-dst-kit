@@ -122,7 +122,7 @@ func (e Errors) after() error {
 // shouldn't give up because ctx is done. A ctx already done when Call
 // starts means the request is never sent: op doesn't run.
 //
-// The op's context. When the service (name's part before the first ".":
+// Services you run as hosts. When the service (name's part before the first ".":
 // "azuretable" for "azuretable.put") is a host of the simulation
 // (dsttest's Harness.Service), the call also crosses the network to it and
 // back: a request arriving at a service host that is off (service.outage)
