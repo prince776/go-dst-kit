@@ -29,7 +29,7 @@ three quarters of their buffer. So each worker **clears the process-wide
 pools before every seed** — it runs `runtime.GC()` twice, which empties
 them ([pools-emptied-between-seeds]) — and each seed carves its writes as
 it would in a fresh process, whatever ran before it in that worker. The
-two GCs cost about 2 ms per seed on small heaps and more on large ones.
+two GCs cost a few milliseconds per seed on small heaps (about 5 ms on the tutorial examples) and more on large ones.
 `Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
 seeds instead, when you've measured that cost as significant and your code
 has no pooled writers.

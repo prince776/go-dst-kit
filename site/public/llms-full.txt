@@ -6406,7 +6406,7 @@ three quarters of their buffer. So each worker **clears the process-wide
 pools before every seed** — it runs `runtime.GC()` twice, which empties
 them ([pools-emptied-between-seeds]) — and each seed carves its writes as
 it would in a fresh process, whatever ran before it in that worker. The
-two GCs cost about 2 ms per seed on small heaps and more on large ones.
+two GCs cost a few milliseconds per seed on small heaps (about 5 ms on the tutorial examples) and more on large ones.
 `Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
 seeds instead, when you've measured that cost as significant and your code
 has no pooled writers.
@@ -8126,7 +8126,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part |
-| `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, about 2 ms) (`Options.KeepPools`) |
+| `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (`Options.KeepPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
@@ -14518,7 +14518,7 @@ type Options struct {
 	DeterminismChecks int
 	// KeepPools lets the process-wide pools carry state from one seed to
 	// the next in a worker. By default each worker clears the
-	// process-wide pools before every seed (two GCs, about 2 ms), so a
+	// process-wide pools before every seed (two GCs, a few milliseconds), so a
 	// seed's schedule doesn't depend on which seeds ran before it in
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).

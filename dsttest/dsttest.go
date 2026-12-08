@@ -616,6 +616,6 @@ var (
 	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
-	flagKeepPools = flag.Bool("dst.keeppools", false, "let the process-wide pools (sync.Pools in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, about 2 ms) (Options.KeepPools)")
+	flagKeepPools = flag.Bool("dst.keeppools", false, "let the process-wide pools (sync.Pools in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (Options.KeepPools)")
 	flagBudget    = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
 )

@@ -96,7 +96,7 @@ type Options struct {
 	DeterminismChecks int
 	// KeepPools lets the process-wide pools carry state from one seed to
 	// the next in a worker. By default each worker clears the
-	// process-wide pools before every seed (two GCs, about 2 ms), so a
+	// process-wide pools before every seed (two GCs, a few milliseconds), so a
 	// seed's schedule doesn't depend on which seeds ran before it in
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).
