@@ -32,6 +32,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 - [Designing the workload](guides/workload.md): The **workload** is the code in your test that plays the system's clients.
 - [Checks that mean something](guides/checks.md): A simulation finds bugs only through its checks.
+- [Assertions and your test helpers](guides/assertions.md): Your existing test helpers and assertion libraries work inside a simulation.
 - [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake** in your tests: an ordinary Go type, written by you, with the same interface as the real client.
 - [Rare paths: Buggify](guides/buggify.md): Faults break things around your code, such as a crash, a cut link or a failed call.
 - [Proving your checks work](guides/proving-checks.md): A passing sweep can mean that the system is correct, or that the checks can't see the bug.

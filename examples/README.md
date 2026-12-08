@@ -36,3 +36,4 @@ Three groups, one module:
 | [hubnet](systems/hubnet): a network of one switch | a third-party network device, run against the Net contract suites, with a fault of its own |
 | [sidecar](systems/sidecar): a lock server behind a proxy | a second process on the same host, killed alone |
 | [consumer](systems/consumer): a queue consumer | graceful shutdown under `process.terminate` |
+| [ledger](systems/ledger): money moved between accounts | testify assertions reused inside the simulation through `h.T(check)`: one T per check, shared by every goroutine; a split lock and a lost update, each caught by the check its assertions name |

@@ -6,21 +6,12 @@ simulation. Code that takes a `testing.TB` (testify's `assert` and
 ...)`) runs unchanged when you hand it `h.T(check)`: a `testing.TB` that
 belongs to one seed.
 
-```go
-dsttest.Run(t, opts, func(h *dsttest.Harness) {
-	tr := h.T("transfer")                // one T per check, made once in setup
-	inv := h.T("ledger-invariant")
-	for range 3 {
-		h.Go(func(w *dst.World) {
-			require.NoError(tr, l.Transfer("alice", "bob", 5))
-		})
-	}
-	h.Final("total", func(*dst.World) error {
-		assert.Equal(inv, 300, l.Total())
-		return nil
-	})
-})
-```
+<<< @/../examples/systems/ledger/ledger_test.go#harness
+
+The helper is an ordinary one, typed `testing.TB`, so the same function
+serves a plain unit test and the simulation:
+
+<<< @/../examples/systems/ledger/ledger_test.go#helper
 
 ## The model
 

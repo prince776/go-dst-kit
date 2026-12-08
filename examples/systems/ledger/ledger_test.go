@@ -16,6 +16,7 @@ import (
 
 var opening = map[string]int{"alice": 100, "bob": 100, "carol": 100}
 
+// #region helper
 // transferSome is an ordinary test helper, written for a testing.TB: the
 // same helper serves a plain unit test and the simulation.
 func transferSome(t testing.TB, w *dst.World, l *ledger.Ledger, n int) {
@@ -28,6 +29,9 @@ func transferSome(t testing.TB, w *dst.World, l *ledger.Ledger, n int) {
 	}
 }
 
+// #endregion helper
+
+// #region harness
 func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		l := ledger.New(h.World(), opening, bugs)
@@ -47,6 +51,8 @@ func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
 		})
 	}
 }
+
+// #endregion harness
 
 var opts = dsttest.Options{Seeds: 100, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 200 * time.Millisecond}
 

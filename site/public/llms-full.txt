@@ -2332,6 +2332,15 @@ More in [Related work](related-work.md).
   fake. See [Migrating: how hard will it be?](guides/migrating.md#how-hard-will-it-be)
 - **Databases:** see the next question.
 
+## Can I use testify, `require` and my existing test helpers?
+
+Yes. `h.T("check")` is a `testing.TB` for one seed: hand it to
+`require.NoError`, `assert.Equal` or your own helpers, from any
+goroutine of the simulation. A failure fails the seed under that check
+name; `require` ends the simulated goroutine that called it. Don't
+capture the test function's own `t` in simulated code. See
+[Assertions and your test helpers](guides/assertions.md).
+
 ## How do I test code that uses a database such as Postgres?
 
 A real Postgres can't run inside the simulation. It is another process,
@@ -3931,6 +3940,12 @@ including the system's own code: a host that boots and finds its
 recovered state wrong can fail the run as the check `name`, and a plant
 can name that check like an `Always` or a `Final`.
 
+**`T(name)`** is the same named failure through a `testing.TB`, for
+assertion libraries and the test helpers you already have:
+`require.NoError(h.T("transfer"), err)` from any goroutine of the run
+fails the seed as the check `"transfer"`. See [Assertions and your test
+helpers](guides/assertions.md).
+
 **`Sometimes`** checks coverage, not correctness. `h.Sometimes(name)`
 declares in the setup function that something must happen in at least
 one seed of the sweep, and returns a function that you call where it
@@ -4124,6 +4139,124 @@ The runner fails a run on its own for:
   the first step where they differ.
 
 Next: [Proving your checks work](guides/proving-checks.md).
+
+---
+
+<!-- page: guides/assertions.md -->
+
+# Assertions and your test helpers
+
+Your existing test helpers and assertion libraries work inside a
+simulation. Code that takes a `testing.TB` (testify's `assert` and
+`require`, gotest.tools, quicktest, `t.Fatalf`, your own `mustOpen(t,
+...)`) runs unchanged when you hand it `h.T(check)`: a `testing.TB` that
+belongs to one seed.
+
+```go
+func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
+	return func(h *dsttest.Harness) {
+		l := ledger.New(h.World(), opening, bugs)
+		// One T per check, shared by every goroutine that asserts for it.
+		transfers := h.T("transfer")
+		conserved := h.T("ledger-invariant")
+		for range 3 {
+			h.Go(func(w *dst.World) { transferSome(transfers, w, l, 20) })
+		}
+		h.Always("total between steps", func() error {
+			assert.Equal(conserved, 300, l.Total(), "money appeared or vanished mid-transfer")
+			return nil
+		})
+		h.Final("total at the end", func(*dst.World) error {
+			assert.Equal(conserved, 300, l.Total(), "money appeared or vanished")
+			return nil
+		})
+	}
+}
+```
+The helper is an ordinary one, typed `testing.TB`, so the same function
+serves a plain unit test and the simulation:
+
+```go
+// transferSome is an ordinary test helper, written for a testing.TB: the
+// same helper serves a plain unit test and the simulation.
+func transferSome(t testing.TB, w *dst.World, l *ledger.Ledger, n int) {
+	t.Helper()
+	accounts := l.Accounts()
+	for range n {
+		from, to := accounts[w.Rand().IntN(len(accounts))], accounts[w.Rand().IntN(len(accounts))]
+		require.NoError(t, l.Transfer(from, to, 1+w.Rand().IntN(20)))
+		w.Sleep(time.Duration(w.Rand().IntN(3)) * time.Millisecond)
+	}
+}
+```
+## The model
+
+- **A `*T` is safe to share.** Make it once in setup and capture it in any
+  number of `h.Go` goroutines, nested `w.Go` children, fakes and service
+  code. Calling `h.T` again with the same name returns the same `*T`.
+- **`Error` from any simulated goroutine fails the seed** under the T's
+  check name: an `*InvariantError` named `"transfer"`, which
+  [Plants](guides/proving-checks.md) match like an `Always` or a `Final`.
+  The failure's first line is the assertion's `file:line` and its message
+  (for testify, its `Error:` field), and the seed's report ends with the
+  last 20 lines its T values logged.
+- **`FailNow`, `Fatal` and `require.*` end the simulated goroutine that
+  called them**, whichever one it is. That differs from `testing.T`,
+  whose `FailNow` is legal only on the test's own goroutine. Here it is
+  safe because every simulated goroutine is the simulation's. In an
+  `Always` check they end the check.
+- **Use several names only to label failures by role**: `h.T("client")`,
+  `h.T("ledger-invariant")`. One per check, not one per goroutine.
+- **Production code never takes a TB.** Only test-side code does:
+  workloads, fakes, checks.
+
+The rest of `testing.TB`:
+
+| Method | Inside a simulation |
+|---|---|
+| `Log`, `Logf`, `Output`, `Attr` | the run's event log (`-dst.v`, the bundle); a failing seed's report shows the last 20 lines |
+| `Helper` | as testing's: the reported line is the helper's caller's |
+| `Failed` | whether the seed has failed, by any check |
+| `Skip`, `Skipf`, `SkipNow` | **fail the seed**: a seed can't be skipped, so a skip would count as a pass. Skip before `dsttest.Run` instead |
+| `Cleanup` | runs after the seed's Final checks pass, last registered first, and may use the World. A seed that failed runs none: its goroutines stop where they are, as a killed process's do |
+| `TempDir` | a new, empty directory on the **calling goroutine's host's** simulated disk, made durably, named the same in every run of the seed. From setup, which runs on no host, it fails the seed: call it in the host's start function or a workload |
+| `Context` | carries the calling goroutine's World; canceled before the cleanups |
+| `Setenv`, `Chdir` | the calling process's environment and working directory, not the test process's |
+| `Name` | `TestStore/seed=5` |
+
+A host's start function runs again at every boot, so a `TempDir` made
+there is new each time. A data directory that must outlive restarts is a
+fixed path on the host's disk.
+
+## Helpers typed `*testing.T`
+
+`h.T` is a `testing.TB`, not a `*testing.T`. A helper declared `func
+mustOpen(t *testing.T, ...)` won't take it. Change the parameter to
+`testing.TB`: every `*testing.T` is one, so the real tests keep working.
+The compiler points at each: `cannot use tr (variable of type
+*dsttest.T) as *testing.T value in argument to mustOpen`. A helper
+that calls `t.Run`, `t.Parallel` or `t.Deadline` can't be a `testing.TB`
+one. Keep that part in the test function. testify's `suite.Suite`, which
+needs a `*testing.T`, can't run inside a simulation.
+
+## Never capture the test's own `t`
+
+The `t` your test function receives isn't the seed's. Used from
+simulated code it would fail the test without naming a seed, and in a
+worker process (the default) the failure would never reach the test at
+all. The kit catches both:
+
+- **`t.FailNow`, `t.Fatal`, `require.*` or a bare `runtime.Goexit`** on a
+  simulated goroutine ends it with `runtime.Goexit`, which the scheduler
+  reports as a failure of the seed, naming the line and pointing at
+  `h.T`. In an `Always` check it fails the seed too, and the run returns.
+- **`t.Error` or `t.Errorf`** leaves no trace in the run, so the runner
+  watches the test's `t`: a run during which it fails is a failure of
+  that seed, and a worker whose `t` failed is replaced. This only works
+  while the test hasn't failed already. Use `h.T`.
+
+`t.Log` on the test's `t` from simulated code is lost in a worker. Use
+`h.T(...).Log`.
 
 ---
 
@@ -5835,6 +5968,15 @@ runtime can't:
   operation (below).
 - **Step and time limits:** a run that goes on too long fails, naming
   its busiest goroutines.
+- **A goroutine ended by `runtime.Goexit`:** `t.FailNow`, `t.Fatal` or
+  `require.*` on the test's own `*testing.T`, or a library's Goexit. A
+  killed goroutine never ends (it stays parked for good), so a goroutine
+  of the run that ends without returning was ended by the program, and
+  the run fails with the line that called it. The one exception is
+  `dsttest.T`'s `FailNow`, which tells the scheduler first (its failure
+  is already recorded). The loop runs on a goroutine of its own, which
+  `Run` waits for: a Goexit in an `Always` check ends that goroutine
+  rather than the caller's, and fails the run instead of hanging it.
 
 ## Knowing which goroutine
 
@@ -7099,6 +7241,20 @@ outside the World for 10 seconds is caught sooner, by the
 fails the seed that ran then, and no other, with a `RaceError`
 ([worker-races-reported]).
 
+**The test's own `t`, failed by simulated code.** A worker runs the test
+function again, so a `t` the setup captured is the worker's own
+`*testing.T`, and the worker never reports its failures: a
+`t.Errorf` from simulated code would pass silently. So the runner reads
+the test's `t` before and after each run. A run during which it went from
+passing to failed fails as a `MisuseError` that points at
+[`h.T`](guides/assertions.md), and the worker, whose `t` stays failed,
+reports itself poisoned and is replaced, whatever its budget
+([outer-tb-flip]). In this process (`-dst.inprocess`) the same check
+blames the run, but only the first: the test's `t` stays failed, and
+testing fails the test anyway. A worker mirrors the test's failures
+made before its sweep (see above), so a test that had already failed
+gets no such report.
+
 ## Determinism across workers
 
 A seed's Result is the same in any worker, and in the parent with
@@ -7482,7 +7638,7 @@ callers pass none.
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck` |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](guides/assertions.md)) |
 | coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Now`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `FaultOn`, `FaultSummary` |
@@ -9062,6 +9218,15 @@ through x/tools).
 A test is hosts, processes and services, declared with the runner
 (`dsttest`). Each host boots its processes; the workload drives them;
 checks (`Always`, `Final`, `Sometimes`, `Failf`) judge what happens.
+Assertions and existing test helpers run inside the simulation through
+`h.T(check)`, a `testing.TB` for one seed: testify's `require` and
+`assert`, `t.Fatalf`, a helper's `t.Helper` and `t.Cleanup` fail the
+seed under the check's name, and `FailNow` ends the simulated goroutine
+that called it. Simulated code that misuses the test function's own `t`
+fails the seed rather than passing: a `runtime.Goexit` (`t.FailNow`,
+`require.*`) from a goroutine of the run, including an `Always` check,
+which used to hang the run, and a `t.Errorf`, which a worker process
+used to drop.
 Faults are declared in package `fault` and enabled by name
 (`fault.Enable("host.power-loss", "link.cut")`, or groups such as
 `faults.PowerLossEffects()`). Every seed runs in a worker process and
@@ -14568,6 +14733,12 @@ func (h *Harness) State(fn func() uint64)
     Several State functions are kept apart: equal values from two of them are
     two states.
 
+func (h *Harness) T(check string) *T
+    T returns the run's testing.TB whose failures are the check name (see T).
+    Calling it again with the name returns the same *T. Make one per check
+    you want failures labelled by (h.T("client"), h.T("ledger-invariant")),
+    not one per goroutine. An empty name panics.
+
 func (h *Harness) Timeline() Timeline
     Timeline is the run's timeline so far: every power loss, kill, pause and cut
     (the faults', and the test's own), each service outage, each period a device
@@ -15237,6 +15408,10 @@ type Result struct {
 	NilWorlds []NilWorld
 	// Notes are the observations the run recorded (Harness.Note), in order.
 	Notes []Note
+	// TLog is a failed run's last lines (up to 20) logged by its T values
+	// (Harness.T), their failures included, as testing shows a failing
+	// test's log; nil for a run that passed.
+	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process);
@@ -15376,6 +15551,162 @@ type SummaryRecord struct {
     SummaryRecord is the last line a Run call writes to -dst.json. Failures
     counts the "fail" seed records; OK is true when the call found nothing wrong
     (Report.OK).
+
+type T struct {
+	// Has unexported fields.
+}
+    T is a testing.TB scoped to one run (a seed, or an explored path) of a
+    simulation: hand it to test-side code that takes a testing.TB (a test
+    helper, testify's assert and require, gotest.tools, quicktest) and that code
+    runs inside the simulation unchanged. Harness.T makes it.
+
+    A *T is safe to share: make it once in setup and capture it in any number
+    of h.Go goroutines, nested w.Go children, fakes and service code. Error from
+    any goroutine of the run fails the seed as the check the T is named for;
+    FailNow, Fatal and require.* end the simulated goroutine that called them,
+    whichever it is. That differs from testing.T, whose FailNow is legal only on
+    the test's goroutine: here every simulated goroutine is the simulation's,
+    so ending one is safe. Production code never takes a TB; only the test's
+    side does (workloads, fakes, checks).
+
+    Its methods, as testing.TB's, with these meanings:
+
+      - Error, Errorf, Fail: the seed fails as the check (an *InvariantError of
+        the T's name, which Plants match), with the caller's file:line ahead
+        of the message. The run stops at its next step, as at any failure;
+        only its first failure is the seed's error, a later one is logged ("also
+        failed").
+      - FailNow, Fatal, Fatalf: fail as Error does, then end the calling
+        goroutine (runtime.Goexit: its deferred calls run, and no recover stops
+        it). In an Always check, a State or Progress function, they end the
+        check instead.
+      - Skip, Skipf, SkipNow: a seed can't be skipped, so the seed fails (a
+        *MisuseError: skip before dsttest.Run, outside the simulation) and the
+        goroutine ends as with FailNow. Skipped is then true.
+      - Failed: whether the seed has failed, by any check.
+      - Log, Logf, Output, Attr: the run's event log (-dst.v, bundles), with the
+        caller's file:line; a failing seed's report shows the last lines its T
+        values logged (Result.TLog).
+      - Helper: as testing's: file:line is the helper's caller's.
+      - Cleanup: run once the seed's Final checks pass, last registered first,
+        on the test's host (a cleanup may use the World; its Error fails the
+        seed). A seed that fails runs none: its goroutines stop where they are,
+        as a killed process's do, and what a run makes is simulated, so nothing
+        real is left behind.
+      - TempDir: a new empty directory on the calling goroutine's host's disk,
+        made durably (it survives a crash, as a directory made before the
+        system started would), named tmp/dsttest/<check>/NNN on that process's
+        filesystem: the same in every run of the seed. It is simulated,
+        so the disk's faults reach it; a host's start function runs at each
+        boot, so a data directory that must outlive restarts is a fixed path,
+        not a TempDir. Called from setup, which runs on no host of the system,
+        it fails the seed: a directory there would be on the test's own host,
+        where no host's code finds it.
+      - Context: a context carrying the calling goroutine's World, canceled just
+        before the cleanups run.
+      - Setenv, Chdir: the calling process's environment and working directory
+        (World.Setenv, dst.Chdir), never the test process's.
+      - Name: the test's name and the run's path ("TestStore/seed=5").
+
+    From a goroutine the World didn't start, a T fails the seed (a *MisuseError)
+    rather than reach the run's state; used after its run has ended, it panics.
+
+    Verified:
+      - [tb-error-fails-seed] Error, Errorf and Fail from any goroutine of the
+        run (setup, h.Go, a nested w.Go, a host's process, a Final check) fail
+        exactly the seeds that call them, in worker processes and in-process, as
+        an *InvariantError of the T's name whose first line holds the caller's
+        file:line; the T's name counts as a check Plants match.
+      - [tb-failnow-ends-goroutine] FailNow, Fatal and a require-style helper
+        fail the seed as the check and end the calling goroutine: the code after
+        the call never runs, and its deferred calls do. In an Always check they
+        fail the seed and the run returns. (That EndGoroutine's Goexit isn't
+        reported as a stray one is the scheduler's [goexit-reported].)
+      - [tb-helper-site] Helper moves the reported file:line to the helper's
+        caller, as testing's does.
+      - [tb-cleanup-lifo] Cleanups run after the Final checks of a seed that
+        hasn't failed, last registered first, on a simulated goroutine that may
+        use the World; a cleanup's Error fails the seed and the cleanups after
+        it don't run; a failed seed runs none.
+      - [tb-tempdir-simulated] TempDir makes a new, empty, durable directory on
+        the calling process's simulated filesystem, unique within the run and
+        named the same in every run of the seed; nothing is made on the real
+        disk. From setup it fails the seed.
+      - [tb-context] Context carries the calling goroutine's World and is
+        canceled before the cleanups run.
+      - [tb-skip-fails] Skip fails the seed with a *MisuseError and ends the
+        goroutine; Skipped is then true.
+      - [tb-foreign-misuse] A T used from a goroutine the World didn't start
+        fails the seed with a *MisuseError.
+      - [tb-after-run] A T used after its run has ended panics, naming it.
+      - [tb-headline] A failure's first line is the caller's file:line and
+        the message's first line, or, for a testify message, its Error field:
+        two different assertions have two Signatures.
+      - [tb-complete] T defines every method of testing.TB itself: none reaches
+        the nil testing.TB it embeds.
+      - [tb-shared] Harness.T with one name returns the same *T, and the run's T
+        values share Failed, cleanups and temporary directories.
+      - [tb-log-and-process] A failed run's Result.TLog is the last 20 lines
+        its T values logged (Log, Logf, Output; its failure included); a run
+        that passed has none. Setenv and Chdir change the calling process's
+        environment and directory, not the test process's. Name is the test's
+        name and the run's path.
+      - [outer-tb-flip] A run during which the test's own testing.TB (the
+        one given to Run or Sweep, which a setup closure may capture) went
+        from passing to failed fails as a *MisuseError pointing at h.T,
+        unless it failed on its own; a worker process where that happened
+        reports itself poisoned and is replaced, so a later run there is judged
+        on a t that hadn't failed. In this process the test's t stays failed:
+        only the first such run is caught (testing fails the test anyway),
+        and the determinism check doesn't call its rerun, which can't see it,
+        a divergence. A t that had failed before the run (a worker mirrors the
+        test's earlier failures) gives no report.
+
+func (t *T) Attr(key, value string)
+
+func (t *T) Chdir(dir string)
+
+func (t *T) Cleanup(fn func())
+
+func (t *T) Context() context.Context
+
+func (t *T) Error(args ...any)
+
+func (t *T) Errorf(format string, args ...any)
+
+func (t *T) Fail()
+
+func (t *T) FailNow()
+
+func (t *T) Failed() bool
+
+func (t *T) Fatal(args ...any)
+
+func (t *T) Fatalf(format string, args ...any)
+
+func (t *T) Helper()
+
+func (t *T) Log(args ...any)
+
+func (t *T) Logf(format string, args ...any)
+
+func (t *T) Name() string
+
+func (t *T) Output() io.Writer
+    Output is a writer to the event log, as Log: each line written is logged
+    once it ends.
+
+func (t *T) Setenv(key, value string)
+
+func (t *T) Skip(args ...any)
+
+func (t *T) SkipNow()
+
+func (t *T) Skipf(format string, args ...any)
+
+func (t *T) Skipped() bool
+
+func (t *T) TempDir() string
 
 type Timeline []Entry
     Timeline is the run's entries so far, in order of From (then Target,
