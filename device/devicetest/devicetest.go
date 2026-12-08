@@ -188,15 +188,27 @@ func RealNet(t testing.TB, network dst.Net) {
 // realCheck runs c on a real World, turning its panic into an error; it
 // reports why it was skipped, if it was.
 func realCheck(c Check, opts realworld.Options) (skipped string, err error) {
-	done := make(chan error)
+	done := make(chan error, 1) // buffered: a check that outlives its timeout can still finish
+	var skip string
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				done <- fmt.Errorf("%v", r)
 			}
 		}()
-		skipped = runCheck(c, realworld.New(opts)) //dst:ok real-world: the suite's real-World run, never inside a simulation
+		skip = runCheck(c, realworld.New(opts)) //dst:ok real-world: the suite's real-World run, never inside a simulation
 		done <- nil
 	}()
-	return skipped, <-done
+	// A check that hangs is a failure that names it, not a suite that
+	// stalls until the test binary's timeout.
+	select {
+	case err = <-done:
+		return skip, err
+	case <-time.After(realCheckTimeout): //dst:ok real-world: the suite's real-World run, never inside a simulation
+		return "", fmt.Errorf("check %s did not finish within %v", c.Name, realCheckTimeout)
+	}
 }
+
+// realCheckTimeout bounds one check on the real World: generous, for a
+// loaded machine.
+const realCheckTimeout = 2 * time.Minute

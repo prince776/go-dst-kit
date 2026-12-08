@@ -518,23 +518,43 @@ func udpClose(w *dst.World) {
 // on a closed listener.
 func netDialTimeout(w *dst.World) {
 	ln := listen(w)
+	// Serves every connection, not just the first: on a real network
+	// another process's connection can reach this port (a loopback client
+	// reusing it, a stale dial) and take an Accept, and the check's own
+	// connection must still be served.
 	w.Go(func() {
-		if c, err := ln.Accept(); err == nil {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
 			c.Write([]byte("hi"))
 			c.Close()
 		}
 	})
 	c, err := dst.DialTimeout(w, "tcp", ln.Addr().String(), time.Minute)
 	must(err)
-	b, _ := io.ReadAll(c)
+	c.SetReadDeadline(w.Now().Add(30 * time.Second)) // a hang is a failure, not a stuck suite
+	b, err := io.ReadAll(c)
 	c.Close()
 	if string(b) != "hi" {
-		failf("read %q over DialTimeout's connection", b)
+		failf("read %q (%v) over DialTimeout's connection", b, err)
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	if _, err := dst.DialTimeout(w, "tcp", addr, time.Minute); err == nil {
-		failf("DialTimeout to a closed listener succeeded")
+	// Nothing listens now. On a real network a stranger may bind the
+	// freed port at once, so a connection is tried a few times: only a
+	// refusal every time is the behaviour, and a success every time is not.
+	for i := 0; ; i++ {
+		c, err := dst.DialTimeout(w, "tcp", addr, time.Minute)
+		if err != nil {
+			return
+		}
+		c.Close()
+		if i == 4 {
+			failf("DialTimeout to a closed listener succeeded")
+		}
+		w.Sleep(10 * time.Millisecond)
 	}
 }
 
