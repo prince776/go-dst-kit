@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -54,4 +56,69 @@ func DefaultWorkers(mem uint64, procs int) (n int, capped bool) {
 		return max(fit, 1), true
 	}
 	return procs, false
+}
+
+// cgroupLimit is the memory limit in bytes of the cgroup a process is in,
+// or 0 for none (or none that can be read). self is the process's
+// /proc/self/cgroup, root the cgroup file system's mount (/sys/fs/cgroup)
+// and read how a file is read. A v2 cgroup's memory.max is read for the
+// process's own cgroup and each ancestor up to the root (the least
+// counts); failing that, a v1 memory controller's memory.limit_in_bytes.
+// "max", and any value past 1 PiB (what v1 says for no limit), are no
+// limit.
+func cgroupLimit(self, root string, read func(path string) (string, error)) uint64 {
+	var v2, v1 string
+	for _, line := range strings.Split(self, "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		switch {
+		case f[0] == "0" && f[1] == "":
+			v2 = f[2]
+		case slices.Contains(strings.Split(f[1], ","), "memory"):
+			v1 = f[2]
+		}
+	}
+	var limit uint64
+	take := func(s string, err error) {
+		if err != nil {
+			return
+		}
+		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+		if err != nil || n == 0 || n > 1<<50 {
+			return
+		}
+		if limit == 0 || n < limit {
+			limit = n
+		}
+	}
+	if v2 != "" {
+		for dir := path.Clean("/" + v2); ; dir = path.Dir(dir) {
+			take(read(path.Join(root, dir, "memory.max")))
+			if dir == "/" {
+				break
+			}
+		}
+		if limit != 0 {
+			return limit
+		}
+	}
+	if v1 != "" {
+		for dir := path.Clean("/" + v1); ; dir = path.Dir(dir) {
+			take(read(path.Join(root, "memory", dir, "memory.limit_in_bytes")))
+			if dir == "/" {
+				break
+			}
+		}
+	}
+	return limit
+}
+
+// limitedBy is memory mem (0: unknown) cut to a cgroup's limit (0: none).
+func limitedBy(mem, limit uint64) uint64 {
+	if limit == 0 || mem != 0 && mem <= limit {
+		return mem
+	}
+	return limit
 }

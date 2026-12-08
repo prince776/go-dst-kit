@@ -176,8 +176,12 @@ The default heap share is a quarter of the machine's physical memory,
 divided among the workers, with at least 128 MiB and at most 1 GiB each
 ([worker-heap-default]). On 16 GB that is 1 GiB each for 4 workers, or
 512 MiB each for 8. Where physical memory can't be read (on systems
-other than macOS and Linux), it is 1 GiB. A container's memory limit
-isn't read, so set `heap` yourself in a container.
+other than macOS and Linux), it is 1 GiB. On Linux, "physical
+memory" is the least of the machine's and the process's cgroup limit (a
+container's: cgroup v2 `memory.max` of its cgroup or an ancestor's, else v1
+`memory.limit_in_bytes`; "max" is no limit), so a 4 GB container on a 64 GB
+host counts as 4 GB, for the worker count as well. A limit set another way
+(a VM's, `ulimit`) isn't read: set `heap` and `-dst.parallel` yourself.
 
 `parked` stays at 4,000 whatever the memory size. The memory a parked
 goroutine costs (its stack and what it holds) is already counted in

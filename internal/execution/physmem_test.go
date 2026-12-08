@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"os"
 	"runtime"
 	"testing"
 )
@@ -82,5 +83,62 @@ func TestDefaultWorkers(t *testing.T) {
 		if h := DefaultHeap(mem, n); h < WorkerHeapRef-WorkerHeapRef/16 {
 			t.Errorf("%d GiB: %d workers get %d MiB each, under the reference", mem/gib, n, h>>20)
 		}
+	}
+}
+
+// Verifies: [worker-heap-default]
+// Fails if: a cgroup's memory limit is ignored (v2 memory.max of the
+// process's cgroup or an ancestor's, else v1 memory.limit_in_bytes), or
+// "max", a v1 "no limit" value, a missing or unreadable file or a
+// non-memory v1 line is taken as a limit, or the memory in use isn't the
+// least of the machine's and the cgroup's.
+func TestCgroupLimit(t *testing.T) {
+	const gib = 1 << 30
+	files := func(m map[string]string) func(string) (string, error) {
+		return func(p string) (string, error) {
+			if s, ok := m[p]; ok {
+				return s, nil
+			}
+			return "", os.ErrNotExist
+		}
+	}
+	v2 := "0::/kubepods/pod1/ctr\n"
+	v1 := "12:cpu,cpuacct:/a\n4:memory:/docker/abc\n1:name=systemd:/x\n"
+	for _, c := range []struct {
+		name  string
+		self  string
+		files map[string]string
+		want  uint64
+	}{
+		{"v2 own", v2, map[string]string{"/r/kubepods/pod1/ctr/memory.max": "4294967296\n"}, 4 * gib},
+		{"v2 ancestor is tighter", v2, map[string]string{"/r/kubepods/pod1/ctr/memory.max": "max\n", "/r/kubepods/pod1/memory.max": "2147483648\n"}, 2 * gib},
+		{"v2 least of own and ancestor", v2, map[string]string{"/r/kubepods/pod1/ctr/memory.max": "1073741824", "/r/kubepods/memory.max": "8589934592"}, gib},
+		{"v2 root of a cgroup namespace", "0::/\n", map[string]string{"/r/memory.max": "4294967296"}, 4 * gib},
+		{"v2 max", v2, map[string]string{"/r/kubepods/pod1/ctr/memory.max": "max\n"}, 0},
+		{"v1", v1, map[string]string{"/r/memory/docker/abc/memory.limit_in_bytes": "2147483648\n"}, 2 * gib},
+		{"v1 no limit", v1, map[string]string{"/r/memory/docker/abc/memory.limit_in_bytes": "9223372036854771712\n"}, 0},
+		{"v1 without a memory line", "12:cpu:/a\n", map[string]string{"/r/memory/a/memory.limit_in_bytes": "1073741824"}, 0},
+		{"v2 wins over v1", v2 + v1, map[string]string{"/r/kubepods/pod1/ctr/memory.max": "1073741824", "/r/memory/docker/abc/memory.limit_in_bytes": "4294967296"}, gib},
+		{"none", v2, nil, 0},
+		{"garbage", "x\n\n0::/c\n", map[string]string{"/r/c/memory.max": "lots"}, 0},
+	} {
+		if got := cgroupLimit(c.self, "/r", files(c.files)); got != c.want {
+			t.Errorf("%s: limit %d, want %d", c.name, got, c.want)
+		}
+	}
+	for _, c := range []struct{ mem, limit, want uint64 }{
+		{64 * gib, 4 * gib, 4 * gib}, // a container on a big host
+		{4 * gib, 64 * gib, 4 * gib},
+		{64 * gib, 0, 64 * gib},
+		{0, 4 * gib, 4 * gib}, // meminfo unreadable
+		{0, 0, 0},
+	} {
+		if got := limitedBy(c.mem, c.limit); got != c.want {
+			t.Errorf("limitedBy(%d, %d) = %d, want %d", c.mem, c.limit, got, c.want)
+		}
+	}
+	// What the workers then do with a 4 GB container on a 64 GB host.
+	if n, capped := DefaultWorkers(limitedBy(64*gib, 4*gib), 16); n != 2 || !capped {
+		t.Errorf("4 GB container on a 64 GB host, 16 cores: %d workers (capped %v), want 2", n, capped)
 	}
 }
