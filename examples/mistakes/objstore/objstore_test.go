@@ -17,6 +17,8 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		outcomeUnknown := h.Sometimes("an append's outcome is unknown")
 		svc := NewService() // the cloud service: outside every machine
+		// The endpoint objstore.* calls cross; its process only stays up.
+		h.Service("objstore", func(w *dst.World) { w.Sleep(time.Hour) })
 		outcomes := map[string]objstore.Outcome{}
 		for _, name := range []string{"c0", "c1", "c2"} {
 			boots := 0
@@ -71,8 +73,13 @@ func harness(bugs objstore.Bugs) func(h *dsttest.Harness) {
 
 func opts() dsttest.Options {
 	return dsttest.Options{
-		Seeds:         300,
-		Faults:        dsttest.DefaultFaults(),
+		Seeds: 300,
+		// As the tutorial's service chapters: the faults a client with a
+		// 100ms per-request deadline can meet. Not the gray ones: a slow
+		// link adds 5-300ms a way and stays slow in the recovery phase,
+		// outlasting every deadline, and a correct system's timeouts must
+		// outlast its slowest path (dsttest's DefaultFaults note).
+		Faults:        fault.Enable("link.cut", "link.reset", "host.power-loss", "service.outage", fault.Points),
 		FaultPhase:    5 * time.Second,
 		RecoveryPhase: 2 * time.Second,
 	}
@@ -111,10 +118,12 @@ func TestPlantedBugs(t *testing.T) {
 }
 
 // The ambiguity bugs only show when a write can time out after taking
-// effect. Without fault points or latency nothing times out, and they pass
-// every seed; with latency alone (points.latency: fault points that only
-// slow down) a slow write lands after the caller gave up, and both are
-// caught.
+// effect. With no faults nothing times out, and they pass every seed;
+// with a lost reply alone (FailAfter on objstore.put: the write happens,
+// the caller sees a timeout) both are caught. Across a service host a
+// slowed call is service-side working the caller waits out (dst's Call),
+// so latency does not time one out; the other source, a cut holding the
+// reply, is in TestPlantedBugs' mix too.
 func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 	// In a fixed order: a sweep's worker finds its sweep by the order of
 	// the test's calls (see dsttest's "Worker processes").
@@ -125,15 +134,24 @@ func TestAmbiguityBugsNeedFaultPoints(t *testing.T) {
 		name, bugs := c.name, c.bugs
 		o := opts()
 		o.Seeds, o.DeterminismChecks = 100, -1
-		all := o.Faults
-		o.Faults = all.Off(fault.Points, "service.outage", "host.power-loss") // nor points.latency, which isn't in DefaultFaults()
-		rep := dsttest.Sweep(t, o, harness(bugs))                             // (its coverage expectations go unmet: no points)
+		// No faults at all: no points, no cut links, so nothing times
+		// out and the plants must pass. (The harness's coverage
+		// expectations go unmet: no points, no outage.) A cut would be a
+		// source of timeouts: one holding a reply leaves the write
+		// applied and the caller none the wiser, which is what the plants
+		// must not see here.
+		o.Faults = fault.Enable()
+		rep := dsttest.Sweep(t, o, harness(bugs))
 		if len(rep.Failed) > 0 {
-			t.Errorf("%s caught without fault points or latency: %v", name, rep.Failed[0].Err)
+			t.Errorf("%s caught with no faults at all: %v", name, rep.Failed[0].Err)
 		}
-		o.Faults = all.Off(fault.Points, "service.outage").Enable("points.latency") // and latency on fault points, in two thirds of seeds
+		// And the point's one ambiguous decision alone: a lost reply to a
+		// put. The other points stay quiet (a zero Point never fires), so
+		// nothing else reaches the caller.
+		o.Faults = fault.Enable(fault.Points)
+		o.Points = map[string]dsttest.Point{"objstore.": {}, "objstore.put": {FailAfter: 0.5}}
 		if rep := dsttest.Sweep(t, o, harness(bugs)); len(rep.Failed) == 0 {
-			t.Errorf("%s not caught with latency alone in %d seeds", name, rep.Runs)
+			t.Errorf("%s not caught with a lost reply alone in %d seeds", name, rep.Runs)
 		}
 	}
 }

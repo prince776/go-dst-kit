@@ -3,11 +3,12 @@
 // store's client through its constructor and has no fault code.
 //
 // The test's fake (fake_test.go) is a plain, correct store usable in any
-// test, with a fault wrapper around it (dst.Call), so a simulation can
-// make the store refuse requests (nothing happens), lose the reply to a
-// write that took effect, slow calls down past the caller's deadline, or
-// go down entirely. The client must cope: a write that timed out may or
-// may not have happened.
+// test, on a service host (dsttest's Harness.Service) so its calls cross
+// the simulated network, with a fault wrapper around it (dst.Call), so a
+// simulation can make the store refuse requests (nothing happens), leave
+// the caller without the reply to a write that took effect, or go down
+// entirely. The client must cope: a write that timed out may or may not
+// have happened.
 //
 // The log appends by read-modify-write with an ETag precondition (a lost
 // race is retried), and each entry has a unique ID: after an ambiguous

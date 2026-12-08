@@ -18,7 +18,7 @@ Three groups, one module:
 |---|---|
 | [wal](mistakes/wal): checksummed write-ahead log | no fsync, no directory fsync, appending after a torn tail, a checksum that doesn't cover the length (zeros read as records; found only with holes) |
 | [dedupe](mistakes/dedupe): exactly-once over retries | dedupe set in memory, "seen" logged separately from the effect |
-| [objstore](mistakes/objstore): a log client on an object store, tested with a fake and a fault wrapper | blind retry after a timeout (duplicates), timeout reported as failure (lost ack), writes without an ETag precondition (lost update) |
+| [objstore](mistakes/objstore): a log client on an object store, tested with a fake, a fault wrapper and a service host | blind retry after a timeout (duplicates), timeout reported as failure (lost ack), writes without an ETag precondition (lost update) |
 | [heartbeat](mistakes/heartbeat): UDP failure detector | no sequence numbers (found only with UDP faults), sequence numbers that restart with the process, a monitor that learns members from heartbeats |
 | [lease](mistakes/lease): lock service with leases and fenced writes | lease timed from the reply, no step-down, restarted server forgets, no drift margin, trusting the server's timestamp, no fencing (found only with pauses) |
 | [gcounter](mistakes/gcounter): gossiped CRDT counter | merge by sum, rename without fsync |
