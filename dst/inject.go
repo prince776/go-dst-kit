@@ -130,7 +130,17 @@ func (e Errors) after() error {
 // link or a paused service
 // holds the request (op not yet run) or the reply (op ran) until it can
 // cross, or ctx is done (ctx.Err()); a slow link slows each way
-// ([call-crosses-to-services]).
+// ([call-crosses-to-services]). The service's side of the call -- the
+// decision, the latency, op and its Steps, the reply's crossing -- then
+// runs on in a goroutine of the caller's process while the caller waits
+// for the reply or its context: a ctx ending while the service works
+// ends the call with the context's error, the work carrying on (its
+// effect lands after the caller gave up, or dies with the run). The work
+// belongs to the caller's process, not the service's: a fault on the
+// service host doesn't interrupt work already in flight, and the
+// caller's host going down ends it -- an op without a service host runs
+// inline in the caller's goroutine, which a crash of the caller would
+// stop the same way.
 //
 // In the real World Call just returns op().
 func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func() (T, error)) (T, error) {
@@ -193,6 +203,18 @@ func chooseStop(w *World, name string) *stepping {
 // a slow link; a request arriving at a service that is off or dead is
 // refused. The fault
 // point's own decision applies too, as Call's does.
+//
+// Once the request has arrived, the service's side of the call -- the
+// decision, the latency, op and its Steps, the reply's crossing -- runs
+// as a detached goroutine of the caller's process (detached: no task's
+// child, so leftover work is the run's to report, not the caller's), and
+// the caller waits for the reply or its context: a ctx ending while the
+// service works ends the call with the context's error, and the work
+// carries on -- its effect lands after the caller gave up, or dies with
+// the run -- as a real service finishes a request whose client gave up.
+// Without a service host there is no process to hand the work to, so
+// callSim waits the latency inline, watching the context, and runs op in
+// the caller's goroutine.
 func callService[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error), gate points.Gate) (T, error) {
 	var zero T
 	cross := func(back bool) bool { // false: ctx was done first
@@ -213,34 +235,52 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 		w.Gosched()
 		return zero, errs.before()
 	}
-	f, lat := decide(w, name)
-	if lat > 0 {
-		w.Sleep(lat) // the service working: it finishes even if the caller gives up
+	type reply struct {
+		res T
+		err error
 	}
-	if f == Fail {
-		return zero, errs.before()
-	}
-	c := &stepping{point: name}
-	if f != FailAfter {
-		c = chooseStop(w, name)
-	}
-	res, err := runOp(w, c, op)
-	if c.stopped {
-		if c.crash { // the service died there: no reply comes
-			gate.Crash()
-			for waitOrDone(ctx, w, serviceRetry) {
-			}
-			return zero, ctx.Err()
+	ch := MakeChan[reply](w, 1) // buffered: a reply to a caller that gave up is dropped, not held
+	w.s.SpawnRoot(w.m, "serve "+name, func() {
+		f, lat := decide(w, name)
+		if lat > 0 {
+			w.Sleep(lat) // the service working: it finishes even if the caller gives up
 		}
-		return zero, errs.before()
+		if f == Fail {
+			ch.Send(reply{err: errs.before()})
+			return
+		}
+		c := &stepping{point: name}
+		if f != FailAfter {
+			c = chooseStop(w, name)
+		}
+		res, err := runOp(w, c, op)
+		switch {
+		case c.stopped && c.crash: // the service died there: no reply comes
+			gate.Crash()
+		case c.stopped:
+			ch.Send(reply{err: errs.before()})
+		case f == FailAfter || c.stop:
+			ch.Send(reply{err: errs.after()})
+		default:
+			// The reply crosses back: a cut holds it until the path
+			// clears, the service keeping on trying (the caller may have
+			// given up by then; the send never blocks).
+			if d := gate.Delay(true); d > 0 {
+				w.Sleep(d)
+			}
+			for gate.Held(true) {
+				w.Sleep(serviceRetry)
+			}
+			ch.Send(reply{res: res, err: err})
+		}
+	})
+	var got reply
+	slept := false
+	Select2(w, OnRecv(ch, func(r reply, ok bool) { got, slept = r, ok }), OnDone(ctx, func() {}))
+	if !slept {
+		return zero, ctx.Err() // the caller gave up: the service's work carries on
 	}
-	if f == FailAfter || c.stop {
-		return zero, errs.after()
-	}
-	if !cross(true) {
-		return zero, ctx.Err() // it happened; the reply is lost
-	}
-	return res, err
+	return got.res, got.err
 }
 
 // serviceRetry is how often a request held on a path to a service host

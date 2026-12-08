@@ -1141,8 +1141,11 @@ func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
 	return s.spawn(m.Inc(), name, s.cur, fn)
 }
 
-// SpawnRoot is Spawn with no parent: a machine's boot, which is no task's
-// work wherever it is started from.
+// SpawnRoot is Spawn with no parent: work that belongs to no task -- a
+// machine's boot, wherever it is started from, or work another task hands
+// off and may give up on (dst's callService runs a service's side of a
+// call on one), which the run reports as leftover work of its own rather
+// than the spawner's.
 func (s *Scheduler) SpawnRoot(m *Machine, name string, fn func()) *Task {
 	return s.spawn(m.Inc(), name, nil, fn)
 }
