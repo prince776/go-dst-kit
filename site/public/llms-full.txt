@@ -9212,6 +9212,21 @@ fake of your own that holds much data should implement or register one
   fails when a change moves any. From here on a change that moves seeds
   says so in this file.
 
+### Fixed
+
+- **A timer, `Sleep` or context deadline of a huge duration no longer
+  fires at once in a simulation.** grpc uses `time.Duration(math.MaxInt64)`
+  for a keepalive of "never": adding it to the clock overflowed into the
+  past, so the timer fired immediately where Go's runtime saturates it
+  (`runtime/time.go`'s `when` pins a too-far fire time to `maxWhen`) and
+  it never fires. The same wrap hit a far-future `context.WithTimeout`,
+  a clock with an offset or drift (where the conversion itself could
+  overflow), and a disk `Stall`. Timers, tickers, sleeps, context and net
+  deadlines now saturate the way std does: one std would never fire
+  doesn't fire within the run, and one short of the bound fires at its
+  true time ([huge-durations-saturate]). Ordinary durations are
+  unchanged, and the determinism golden's seeds' histories are unmoved.
+
 ---
 
 <!-- page: case-studies/index.md -->
@@ -12745,6 +12760,12 @@ type Timer struct {
         waits for its receiver and Stop or Reset discards it.
       - [ticker-reset-positive] Ticker.Reset panics for a non-positive period in
         both Worlds, as time.Ticker's does.
+      - [huge-durations-saturate] A timer, ticker, Sleep or context or net
+        deadline of a duration std's runtime would saturate (runtime/time.go's
+        when pins a too-far fire time to maxWhen, so it never fires) doesn't
+        fire within a run: the duration or deadline can't overflow into the
+        past. One short of the bound fires at its true time, and every duration
+        in range behaves exactly as before.
 
 func (t *Timer) Reset(d time.Duration) bool
     Reset is (*time.Timer).Reset.
