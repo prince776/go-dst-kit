@@ -48,6 +48,14 @@ The fake stays simple and correct, and every failure comes from the
 wrapper, at times the seed chooses. The wrapper takes its World from the
 context the program derived from its own World.
 
+The test gives the service a **service host** too, the endpoint its
+calls cross; its process does nothing but stay up:
+
+<<< @/snippets/fakes/wrapper_test.go#service
+
+`service.outage` powers the host off, and a cut link holds a request or
+its reply ([Services you don't run](/guides/services)).
+
 If an operation has effects in several steps, such as a debit and then
 a credit, mark each place where it could stop with `dst.Step`, inside
 the fake's method ([half-done
