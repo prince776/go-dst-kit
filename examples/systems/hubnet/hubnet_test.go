@@ -27,7 +27,7 @@ func hub(bugs hubnet.Bugs) func(env sim.Env) device.Network {
 
 // udpChecks are the contract suite's datagram checks, which a network
 // without datagrams has skipped.
-var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected", "udp/echo", "udp/read-deadline", "udp/typed"}
+var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected", "udp/echo", "udp/past-deadline-wins", "udp/read-deadline", "udp/typed"}
 
 // Verifies: [hubnet-behaves-like-net] [hubnet-lifecycle]
 // Fails if: hubnet fails a check of the Net suite or of the NetLifecycle

@@ -153,6 +153,12 @@
 //     still a byte stream (nothing lost, repeated, reordered or made
 //     up), and a datagram is received at most once, whole; a datagram
 //     arrives twice only with link.udp-dup on.
+//   - [deadline-wins] As in Go, a read deadline already past fails a
+//     Read or ReadFrom with a timeout even with data waiting (the data
+//     stays, for a read after the deadline is lifted), and
+//     SetWriteDeadline wakes a Write parked on a full window to recheck
+//     at once: one whose deadline it moved into the past returns what it
+//     wrote and a timeout.
 //   - [accept-deadline] A listener's SetDeadline makes an Accept that
 //     waits, or is made, past it fail with a timeout; the zero time
 //     lifts it, and a connection that arrives in time is accepted.

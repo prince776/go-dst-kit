@@ -369,6 +369,11 @@ func (e *endpoint) live(op string) {
 func (e *endpoint) Read(p []byte) (int, error) {
 	e.live("read")
 	e.n.w.Gosched()
+	if !e.closed && len(p) > 0 && !e.rdl.IsZero() && e.h.passed(e.rdl) {
+		// A deadline already past wins over buffered data, as Go checks
+		// it before reading ([deadline-wins]).
+		return 0, e.opErr("read", os.ErrDeadlineExceeded)
+	}
 	for {
 		switch {
 		case e.closed:
@@ -595,6 +600,7 @@ func (e *endpoint) SetReadDeadline(t time.Time) error {
 
 func (e *endpoint) SetWriteDeadline(t time.Time) error {
 	e.wdl = t
+	e.w.Broadcast() // a Write parked on a full window rechecks against it
 	return nil
 }
 

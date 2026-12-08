@@ -145,12 +145,12 @@ func (a attachment) Crash()               { a.life.Crash() }
 func (a attachment) ProcessGone(p string) { a.life.ProcessGone(p) }
 
 // udpChecks are the suite's datagram checks.
-var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected", "udp/echo", "udp/read-deadline", "udp/typed"}
+var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected", "udp/echo", "udp/past-deadline-wins", "udp/read-deadline", "udp/typed"}
 
 // Verifies: [no-datagrams-skips]
 // Fails if: for a simulated network or a real one whose ListenPacket says
 // errors.ErrUnsupported, the suite fails any check, or doesn't log each
-// of the six datagram checks as skipped, once, or logs another; for one
+// of the seven datagram checks as skipped, once, or logs another; for one
 // whose ListenPacket fails with another error, it fails anything but the
 // six, or skips one; or the built-in network or the OS's has a check
 // skipped (a ListenPacket of theirs that said ErrUnsupported by mistake

@@ -25,12 +25,15 @@ var netChecks = []Check{
 	{"net/refused", netRefused},
 	{"net/dial-timeout", netDialTimeout},
 	{"net/read-deadline", netDeadline},
+	{"net/past-deadline-wins", netPastDeadline},
+	{"net/write-deadline-wakes", netWriteDeadlineWakes},
 	{"net/close", netClose},
 	{"udp/echo", udpEcho},
 	{"udp/typed", udpTyped},
 	{"udp/boundaries", udpBoundaries},
 	{"udp/connected", udpConnected},
 	{"udp/read-deadline", udpDeadline},
+	{"udp/past-deadline-wins", udpPastDeadline},
 	{"udp/close-unblocks", udpClose},
 }
 
@@ -256,6 +259,97 @@ func netDeadline(w *dst.World) {
 	}
 }
 
+// netPastDeadline: a read deadline already past wins over data waiting
+// to be read, as Go checks the deadline before it reads; lifting it, the
+// data is still there.
+func netPastDeadline(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	w.Go(func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Write([]byte("hello"))
+			w.Sleep(time.Second)
+			c.Close()
+		}
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	defer c.Close()
+	c.SetReadDeadline(w.Now().Add(5 * time.Second))
+	buf := make([]byte, 1)
+	_, err = io.ReadFull(c, buf) // "h": the rest has arrived with it
+	must(err)
+	c.SetReadDeadline(w.Now().Add(-time.Second))
+	if n, err := c.Read(make([]byte, 8)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		failf("read with data waiting and a deadline past: %d bytes, %v; want a deadline error", n, err)
+	}
+	c.SetReadDeadline(w.Now().Add(5 * time.Second))
+	rest := make([]byte, 4)
+	_, err = io.ReadFull(c, rest)
+	must(err)
+	if string(rest) != "ello" {
+		failf("after lifting the deadline read %q, want \"ello\"", rest)
+	}
+}
+
+// netWriteDeadlineWakes: a Write blocked because the peer doesn't read
+// returns at once (what it wrote, and a timeout) when SetWriteDeadline
+// moves its deadline into the past, as Go wakes it. (A network that
+// buffers without bound never blocks a Write, and passes.)
+func netWriteDeadlineWakes(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	accepted := dst.MakeChan[net.Conn](w, 1)
+	w.Go(func() {
+		c, _ := ln.Accept() // and never read
+		accepted.Send(c)
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	type result struct {
+		n   int
+		err error
+		at  time.Time
+	}
+	done := dst.MakeChan[result](w, 1)
+	// 64MiB, more than any socket buffer or window, in Writes of one
+	// reused 1MiB buffer: the run holds no more than the network does.
+	const size = 64 << 20
+	chunk := make([]byte, 1<<20)
+	w.Go(func() {
+		total := 0
+		for total < size {
+			n, err := c.Write(chunk)
+			total += n
+			if err != nil {
+				done.Send(result{total, err, w.Now()})
+				return
+			}
+		}
+		done.Send(result{total, nil, w.Now()})
+	})
+	w.Sleep(20 * time.Millisecond) // the Write fills the buffers and blocks
+	set := w.Now()
+	c.SetWriteDeadline(set)
+	r, _ := done.Recv()
+	// A clean end: the peer reads what was sent, then EOF, leaving
+	// nothing in flight.
+	c.Close()
+	if peer, _ := accepted.Recv(); peer != nil {
+		io.Copy(io.Discard, peer)
+		peer.Close()
+	}
+	if r.err == nil && r.n == size {
+		return // the network holds it all: no Write blocks, nothing to wake
+	}
+	if !errors.Is(r.err, os.ErrDeadlineExceeded) || r.n >= size {
+		failf("a Write blocked on a peer that doesn't read: %d bytes, %v after its deadline was set to now; want fewer than %d and a deadline error", r.n, r.err, size)
+	}
+	if late := r.at.Sub(set); late > 50*time.Millisecond {
+		failf("the blocked Write returned %v after SetWriteDeadline moved its deadline to now; want at once", late)
+	}
+}
+
 func netClose(w *dst.World) {
 	ln := listen(w)
 	defer ln.Close()
@@ -373,6 +467,36 @@ func udpDeadline(w *dst.World) {
 	}
 	if w.Since(start) < 50*time.Millisecond {
 		failf("deadline fired after %v, want 50ms", w.Since(start))
+	}
+}
+
+// udpPastDeadline: a read deadline already past wins over a datagram
+// waiting to be read, as Go checks the deadline before it reads; lifting
+// it, the datagram is still there.
+func udpPastDeadline(w *dst.World) {
+	srv := listenUDP(w)
+	defer srv.Close()
+	cl := listenUDP(w)
+	defer cl.Close()
+	for _, msg := range []string{"a", "b"} {
+		_, err := cl.WriteTo([]byte(msg), srv.LocalAddr())
+		must(err)
+	}
+	buf := make([]byte, 8)
+	srv.SetReadDeadline(w.Now().Add(5 * time.Second))
+	n, _, err := srv.ReadFrom(buf)
+	must(err)
+	first := string(buf[:n])
+	w.Sleep(20 * time.Millisecond) // the other has arrived
+	srv.SetReadDeadline(w.Now().Add(-time.Second))
+	if n, _, err := srv.ReadFrom(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+		failf("ReadFrom with a datagram waiting and a deadline past: %q, %v; want a deadline error", buf[:n], err)
+	}
+	srv.SetReadDeadline(w.Now().Add(5 * time.Second))
+	n, _, err = srv.ReadFrom(buf)
+	must(err)
+	if got := first + string(buf[:n]); got != "ab" && got != "ba" {
+		failf("after lifting the deadline read %q, %q; want the other datagram", first, buf[:n])
 	}
 }
 

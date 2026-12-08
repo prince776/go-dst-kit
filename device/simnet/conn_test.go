@@ -289,6 +289,8 @@ func TestSYNRetransmits(t *testing.T) {
 	}
 	if err, _ := run(true, false); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("a host back without a listener: dial %v; want refused", err)
+	} else if oe := (*net.OpError)(nil); !errors.As(err, &oe) || oe.Addr == nil || oe.Addr.String() != "srv:7" {
+		t.Errorf("a refused dial's OpError doesn't name the address: %#v", oe)
 	}
 	const giveUp = 132544 * time.Millisecond
 	if err, took := run(false, true); !errors.Is(err, syscall.ETIMEDOUT) || (took-giveUp).Abs() > 100*time.Millisecond {
@@ -471,5 +473,121 @@ func TestConnsForgotten(t *testing.T) {
 	}
 	if want := strings.Repeat("x", 400) + strings.Repeat("y", 10) + "live"; string(got) != want {
 		t.Errorf("the server read %d bytes ending %q; want 400 x's and 10 y's (one per closed connection, the y's held by a partition until Heal), then the live one's %q", len(got), got[max(0, len(got)-20):], "live")
+	}
+}
+
+// Verifies: [deadline-wins]
+// Fails if: a Read (TCP) or ReadFrom (UDP) with data waiting and a read
+// deadline already past returns the data, not a timeout; the data isn't
+// there once the deadline is lifted (the negative: with a deadline in
+// the future the same read returns it); or a Write parked on a full
+// window doesn't return at once, with a timeout, when SetWriteDeadline
+// moves its deadline to now.
+func TestDeadlineWins(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1, Net: simnet.Options{MinLatency: 50 * time.Microsecond, MeanLatency: time.Millisecond, Window: 64 << 10}})
+	srv := sim.Machine("srv")
+	srv.Start = func(w *dst.World) {
+		ln, _ := w.Net().Listen("tcp", "srv:7")
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Write([]byte("hello"))
+		}
+	}
+	var failures []string
+	fail := func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }
+	res := sim.Run(func(w *dst.World) {
+		srv.Boot()
+		w.Sleep(time.Millisecond)
+		for _, past := range []bool{true, false} {
+			c, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Sleep(50 * time.Millisecond) // "hello" has arrived
+			if past {
+				c.SetReadDeadline(w.Now().Add(-time.Second))
+			} else {
+				c.SetReadDeadline(w.Now().Add(time.Second))
+			}
+			buf := make([]byte, 8)
+			n, err := c.Read(buf)
+			switch {
+			case past && (n != 0 || !errors.Is(err, os.ErrDeadlineExceeded)):
+				fail("TCP, deadline past, data waiting: %q, %v; want a timeout", buf[:n], err)
+			case !past && (err != nil || string(buf[:n]) != "hello"):
+				fail("TCP, deadline ahead: %q, %v; want \"hello\"", buf[:n], err)
+			}
+			if past {
+				c.SetReadDeadline(w.Now().Add(time.Second)) // lifted past it
+				if n, err := c.Read(buf); err != nil || string(buf[:n]) != "hello" {
+					fail("TCP, deadline lifted: %q, %v; want \"hello\" still there", buf[:n], err)
+				}
+			}
+			c.Close()
+		}
+		// UDP: a datagram sent to ourselves.
+		pc, err := w.Net().ListenPacket("udp", "localhost:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, past := range []bool{true, false} {
+			if _, err := pc.WriteTo([]byte("dgram"), pc.LocalAddr()); err != nil {
+				t.Fatal(err)
+			}
+			w.Sleep(50 * time.Millisecond)
+			if past {
+				pc.SetReadDeadline(w.Now().Add(-time.Second))
+			} else {
+				pc.SetReadDeadline(w.Now().Add(time.Second))
+			}
+			buf := make([]byte, 8)
+			n, _, err := pc.ReadFrom(buf)
+			switch {
+			case past && !errors.Is(err, os.ErrDeadlineExceeded):
+				fail("UDP, deadline past, datagram waiting: %q, %v; want a timeout", buf[:n], err)
+			case !past && (err != nil || string(buf[:n]) != "dgram"):
+				fail("UDP, deadline ahead: %q, %v; want \"dgram\"", buf[:n], err)
+			}
+			if past {
+				pc.SetReadDeadline(w.Now().Add(time.Second)) // lifted past it
+				if n, _, err := pc.ReadFrom(buf); err != nil || string(buf[:n]) != "dgram" {
+					fail("UDP, deadline lifted: %q, %v; want \"dgram\" still there", buf[:n], err)
+				}
+			}
+		}
+		pc.Close()
+		// A Write parked on a full window: srv writes "hello" and never
+		// reads, so 1MiB fills the window.
+		c, err := w.Net().Dial("tcp", "srv:7")
+		if err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			n   int
+			err error
+			at  time.Time
+		}
+		done := dst.MakeChan[result](w, 1)
+		w.Go(func() {
+			n, err := c.Write(make([]byte, 1<<20))
+			done.Send(result{n, err, w.Now()})
+		})
+		w.Sleep(50 * time.Millisecond)
+		set := w.Now()
+		c.SetWriteDeadline(set)
+		r, _ := done.Recv()
+		if !errors.Is(r.err, os.ErrDeadlineExceeded) || r.n != 64<<10 || r.at.Sub(set) > time.Millisecond {
+			fail("a Write parked on a full window, its deadline set to now: %d bytes, %v, %v later; want the window, a timeout, at once", r.n, r.err, r.at.Sub(set))
+		}
+		c.Close()
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	for _, f := range failures {
+		t.Error(f)
 	}
 }

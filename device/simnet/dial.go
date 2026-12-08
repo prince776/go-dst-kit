@@ -77,6 +77,8 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 	if n.hosts[to.host] == nil {
 		return nil, opErr(&net.DNSError{Err: "no such host", Name: to.host, IsNotFound: true})
 	}
+	// Resolved: the errors from here on name the address, as Go's do.
+	opErr = func(err error) error { return &net.OpError{Op: "dial", Net: network, Addr: to.tcp(), Err: err} }
 	if err := ctx.Err(); err != nil {
 		return nil, opErr(err)
 	}

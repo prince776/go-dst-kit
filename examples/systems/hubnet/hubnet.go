@@ -529,6 +529,11 @@ func (c *conn) wait(deadline time.Time, why string) bool {
 
 func (c *conn) Read(p []byte) (int, error) {
 	c.n.env.World().Gosched()
+	if !c.closed && len(p) > 0 && !c.rdl.IsZero() && c.h.h.World().Until(c.rdl) <= 0 {
+		// A deadline already past wins over what has arrived, as Go
+		// checks it before reading.
+		return 0, c.opErr("read", os.ErrDeadlineExceeded)
+	}
 	for {
 		switch {
 		case c.closed:

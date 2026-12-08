@@ -113,6 +113,11 @@ func (pc *packetConn) live(op string) {
 func (pc *packetConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	pc.live("read")
 	pc.n.w.Gosched()
+	if !pc.closed && !pc.rdl.IsZero() && pc.h.passed(pc.rdl) {
+		// A deadline already past wins over queued datagrams, as Go
+		// checks it before reading ([deadline-wins]).
+		return 0, nil, pc.opErr("read", os.ErrDeadlineExceeded)
+	}
 	for {
 		switch {
 		case pc.closed:
