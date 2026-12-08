@@ -1643,13 +1643,13 @@ The test passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.641s (1219x), 4547284 steps
+    100 seeds from 1: 33m20s simulated in 1.397s (1431x), 4822728 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      370 times
-          point index.add: fail-after                         24 seeds ( 24.0%)      276 times
-          point index.add: slow                               28 seeds ( 28.0%)      605 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2114 times
+          point index.add: fail                               29 seeds ( 29.0%)      371 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      282 times
+          point index.add: slow                               28 seeds ( 28.0%)      612 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2129 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -1753,7 +1753,7 @@ TestPlanted 6 failed: unfinished
   workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
   workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
   ...
-  at step 21503, 21.33s simulated
+  at step 23122, 21.33s simulated
   ...
 
 faults active around it:
@@ -1771,11 +1771,11 @@ kind or time:
 
 ```text
 $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restart
-   16720   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
-   16724   7.088372562s  test       inject/ioloss        fault  inject: restart kv
+   18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
+   18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   21431   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
-   21456  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   23042   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   23071  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
 `kv` lost power at 5.9s while it had requests in hand. Like a real power
@@ -1846,7 +1846,7 @@ The default is then 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 285ms (703x), 450584 steps
+    10 seeds from 1: 3m20s simulated in 228ms (876x), 464840 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -1913,8 +1913,8 @@ The test reports the gauge to the runner as a progress quantity:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 11.467s (523x), 20760707 steps
-          a fork struck                                       64 seeds ( 21.3%)       76 times
+    300 seeds from 1: 1h40m0s simulated in 12.676s (473x), 21015239 steps
+          a fork struck                                       70 seeds ( 23.3%)       75 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -3033,10 +3033,18 @@ call then goes through four stages:
    The operation **happened**, but the caller's context may end before
    the reply arrives.
 
+These stages run in the caller's process -- the service's in-flight
+work belongs to the caller, so a fault on the service host doesn't
+interrupt work already started, and a crash of the caller's host ends
+it, as it would an operation run inline in the caller.
+
 Stage 4 breaks a retry that has no idempotency key, as in the payments
-example's planted bug for timed-out transfers. `link.cut-one-way` and
-`link.cut` catch that bug, but `service.outage` alone never does,
-because an outage refuses calls before anything happens.
+example's planted bug for timed-out transfers. `link.cut-one-way`,
+`link.cut` and `points.latency` catch that bug -- the first two by
+losing the reply, the last by making the caller give up while the
+transfer runs, so the retry pays again while the first is still going --
+but `service.outage` alone never does, because an outage refuses calls
+before anything happens.
 
 ## Half-done operations: `dst.Step`
 
@@ -9287,6 +9295,25 @@ fake of your own that holds much data should implement or register one
   true time ([huge-durations-saturate]). Ordinary durations are
   unchanged, and the determinism golden's seeds' histories are unmoved.
 
+- **Service calls now honour the caller's context while the service
+  works.** In `dst.Call` to a service host the injected latency slept in
+  the caller's goroutine, so a caller with a short deadline could never
+  give up while the service "worked" — timeout-but-it-happened was only
+  reachable through `FailAfter`, never through timing, against
+  `dst.Call`'s own promise. The service's side of the call — the
+  decision, the latency, the operation and its Steps, the reply's
+  crossing — now runs on in a goroutine of the caller's process while
+  the caller waits for the reply or its context: a context ending while
+  the service works ends the call with the context's error, and the work
+  carries on, its effect landing after the caller gave up or dying with
+  the run. The work belongs to the caller's process: a fault on the
+  service host doesn't interrupt work already in flight, and a crash of
+  the caller's host ends it, as it ends an inline operation. Work still
+  running at the run's end is killed with the run and counted the way
+  other leftover work is. Service-host seed histories change (the
+  determinism golden's are unmoved: its torture has no service hosts)
+  ([call-latency-honours-ctx], [call-crosses-to-services]).
+
 ---
 
 <!-- page: case-studies/index.md -->
@@ -11579,7 +11606,11 @@ Verified:
     returns the After error, not its result.
   - [call-latency-honours-ctx] Injected latency ends when the caller's context
     does: Call returns its error then, having run the operation unless the
-    request was refused.
+    request was refused. For a call to a service host the operation runs on in
+    a goroutine of the caller's process: it lands after the caller gave up,
+    or dies with the run (a fault on the service host doesn't interrupt work
+    already in flight; the caller's host going down ends it, as it would an
+    inline operation).
   - [call-done-ctx-never-runs] In a simulation, Call with a context already done
     doesn't run its operation and returns the context's error, whether or not
     the run has fault points.
@@ -11704,7 +11735,16 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     dead is refused (errs.Before(), op not run); a cut link or a paused
     service holds the request (op not yet run) or the reply (op ran) until
     it can cross, or ctx is done (ctx.Err()); a slow link slows each way
-    ([call-crosses-to-services]).
+    ([call-crosses-to-services]). The service's side of the call -- the
+    decision, the latency, op and its Steps, the reply's crossing -- then runs
+    on in a goroutine of the caller's process while the caller waits for the
+    reply or its context: a ctx ending while the service works ends the call
+    with the context's error, the work carrying on (its effect lands after the
+    caller gave up, or dies with the run). The work belongs to the caller's
+    process, not the service's: a fault on the service host doesn't interrupt
+    work already in flight, and the caller's host going down ends it -- an op
+    without a service host runs inline in the caller's goroutine, which a crash
+    of the caller would stop the same way.
 
     In the real World Call just returns op().
 
@@ -13342,8 +13382,13 @@ Verified:
     the host is off or its process dead (op not run); its request held by a cut
     from the caller's host (op not yet run), its reply by a cut back (op ran),
     and both by a paused service, until the path clears or ctx ends; another
-    host's calls cross on their own paths. Host and process faults don't choose
-    service hosts; service.outage does.
+    host's calls cross on their own paths. A ctx ending while the service
+    works (the latency, the op, or the reply's crossing) ends the call with
+    the context's error, and the work carries on in the caller's process --
+    its effect lands after the caller gave up, or dies with the run: the work
+    belongs to the caller's process, so a fault on the service host doesn't
+    interrupt it and the caller's host going down ends it. Host and process
+    faults don't choose service hosts; service.outage does.
   - [killed-defers-dont-write] A process killed (or its host powered off) runs
     none of its deferred functions mid-run: a deferred write and sync is never
     on disk for its restart, or for a Final check. They never run at all:

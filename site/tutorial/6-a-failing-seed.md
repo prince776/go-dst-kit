@@ -50,7 +50,7 @@ TestPlanted 6 failed: unfinished
   workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
   workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
   ...
-  at step 21503, 21.33s simulated
+  at step 23122, 21.33s simulated
   ...
 
 faults active around it:
@@ -69,11 +69,11 @@ kind or time:
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restart
-   16720   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
-   16724   7.088372562s  test       inject/ioloss        fault  inject: restart kv
+   18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
+   18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   21431   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
-   21456  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   23042   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   23071  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
 `kv` lost power at 5.9s while it had requests in hand. Like a real power

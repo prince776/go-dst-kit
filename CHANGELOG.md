@@ -567,3 +567,22 @@ fake of your own that holds much data should implement or register one
   doesn't fire within the run, and one short of the bound fires at its
   true time ([huge-durations-saturate]). Ordinary durations are
   unchanged, and the determinism golden's seeds' histories are unmoved.
+
+- **Service calls now honour the caller's context while the service
+  works.** In `dst.Call` to a service host the injected latency slept in
+  the caller's goroutine, so a caller with a short deadline could never
+  give up while the service "worked" — timeout-but-it-happened was only
+  reachable through `FailAfter`, never through timing, against
+  `dst.Call`'s own promise. The service's side of the call — the
+  decision, the latency, the operation and its Steps, the reply's
+  crossing — now runs on in a goroutine of the caller's process while
+  the caller waits for the reply or its context: a context ending while
+  the service works ends the call with the context's error, and the work
+  carries on, its effect landing after the caller gave up or dying with
+  the run. The work belongs to the caller's process: a fault on the
+  service host doesn't interrupt work already in flight, and a crash of
+  the caller's host ends it, as it ends an inline operation. Work still
+  running at the run's end is killed with the run and counted the way
+  other leftover work is. Service-host seed histories change (the
+  determinism golden's are unmoved: its torture has no service hosts)
+  ([call-latency-honours-ctx], [call-crosses-to-services]).

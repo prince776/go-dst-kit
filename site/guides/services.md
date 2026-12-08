@@ -62,10 +62,18 @@ call then goes through four stages:
    The operation **happened**, but the caller's context may end before
    the reply arrives.
 
+These stages run in the caller's process -- the service's in-flight
+work belongs to the caller, so a fault on the service host doesn't
+interrupt work already started, and a crash of the caller's host ends
+it, as it would an operation run inline in the caller.
+
 Stage 4 breaks a retry that has no idempotency key, as in the payments
-example's planted bug for timed-out transfers. `link.cut-one-way` and
-`link.cut` catch that bug, but `service.outage` alone never does,
-because an outage refuses calls before anything happens.
+example's planted bug for timed-out transfers. `link.cut-one-way`,
+`link.cut` and `points.latency` catch that bug -- the first two by
+losing the reply, the last by making the caller give up while the
+transfer runs, so the retry pays again while the first is still going --
+but `service.outage` alone never does, because an outage refuses calls
+before anything happens.
 
 ## Half-done operations: `dst.Step`
 
