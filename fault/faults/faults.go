@@ -1017,11 +1017,15 @@ func (f *episode[T]) ForRun(settings *rand.Rand, run fault.Run) fault.Injector {
 	// Chance(v, v) binds Some without moving the share: the run's own,
 	// reported by Settings.
 	where := f.where.Some(fault.Chance(rate, rate)).ForRun(settings).All()
+	var sev episodeSev // a host episode has no severity: its beats are fixed physics
+	if f.severity != nil {
+		sev = f.severity(settings)
+	}
 	r := &episodeRun[T]{
 		f: f, where: where, rate: rate,
 		winMean: logUniformDur(settings, f.window[0], f.window[1]),
 		gapMean: time.Duration((f.gap[0] + (f.gap[1]-f.gap[0])*settings.Float64()) * float64(run.FaultPhase)),
-		sev:     f.severity(settings),
+		sev:     sev,
 		win:     map[string]time.Duration{}, until: map[string]time.Duration{},
 	}
 	if f.beats {
