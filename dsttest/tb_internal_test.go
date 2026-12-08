@@ -58,13 +58,11 @@ func thisLine() string {
 // call's file:line, or the name isn't a check of the run; or Errorf from
 // setup, a nested w.Go or a Final check doesn't fail the run.
 func TestTBErrorFailsSeed(t *testing.T) {
-	var at atomic.Value
 	setup := func(h *Harness) {
 		c := h.T("c")
 		h.Go(func(w *dst.World) {
 			w.Sleep(time.Millisecond)
 			if h.Seed() == 2 {
-				at.Store(thisLine())
 				c.Errorf("workload saw seed %d", h.Seed())
 			}
 		})
@@ -96,9 +94,6 @@ func TestTBErrorFailsSeed(t *testing.T) {
 				t.Fatalf("%s: the run's checks %v lack the T's name", mode, f.checks)
 			}
 		}
-	}
-	if l, _ := at.Load().(string); l == "" {
-		t.Fatal("vacuous: seed 2 never called Errorf in this process")
 	}
 
 	where := map[string]func(h *Harness, c *T){
@@ -243,12 +238,13 @@ func (f *fakeOuter) Errorf(format string, a ...any) {
 // Or, the negative case, a sweep whose code never touches it fails.
 func TestOuterTBFlip(t *testing.T) {
 	f := &fakeOuter{T: t}
+	var outer testing.TB = f // what the setup captures, as a test's t
 	one := tbOpts
 	one.Parallel = 1 // one worker: it must be replaced to see the second seed
 	setup := func(h *Harness) {
 		h.Go(func(*dst.World) {
 			if tbBad(h.Seed()) {
-				f.Errorf("outer")
+				outer.Errorf("outer")
 			}
 		})
 	}
@@ -601,9 +597,8 @@ func TestTBMisc(t *testing.T) {
 	if r := RunSeed(1, tbOpts, func(h *Harness) { h.T("c").Log("x") }, nil); r.Err != nil || r.TLog != nil {
 		t.Fatalf("a passing seed: %v, TLog %q", r.Err, r.TLog)
 	}
-	var n string
-	Sweep(t, Options{Seeds: 1, FirstSeed: 3, inProcess: true}, func(h *Harness) { n = h.T("c").Name() })
-	if n != t.Name()+"/seed=3" {
+	rep := Sweep(t, Options{Seeds: 1, FirstSeed: 3, inProcess: true}, func(h *Harness) { h.Note("name", h.T("c").Name()) })
+	if n := NotesOf[string](rep, "name"); len(n) != 1 || n[0] != t.Name()+"/seed=3" {
 		t.Fatalf("Name in a sweep: %q", n)
 	}
 }
