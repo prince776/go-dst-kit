@@ -1,0 +1,28 @@
+name: stall-loop (throwaway, branch ci-stall-loop only)
+on:
+  push:
+    branches: [ci-stall-loop]
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [alone, loaded]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: stable
+      - name: build test binary
+        run: go test -race -c -o stall.test ./internal/sched
+      - name: loop the test
+        run: |
+          if [ "${{ matrix.mode }}" = loaded ]; then (go test -race -short -count=1 ./internal/worldtest ./dsttest >/dev/null 2>&1 &) ; fi
+          fails=0
+          for i in $(seq 1 150); do
+            if ! ./stall.test -test.run '^TestStallFindsItsOwnRun$' -test.count=1 -test.v > out.txt 2>&1; then
+              fails=$((fails+1)); echo "=== FAIL iteration $i"; tail -20 out.txt
+            fi
+          done
+          echo "FAILS: $fails / 150"
