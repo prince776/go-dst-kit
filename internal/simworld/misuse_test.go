@@ -38,6 +38,11 @@ func TestRawGoroutineMisuse(t *testing.T) {
 			w.Sleep(time.Microsecond)
 		}
 	})
+	// The run may end (the misuse aborts it) before the raw goroutine,
+	// which goes on, has recorded its Send: wait for it here.
+	for end := time.Now().Add(realBound); sentAt.Load() == 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	if sentAt.Load() == 0 {
 		t.Fatalf("the raw goroutine never made its Send within %v: %v", realBound, r.Err)
 	}
