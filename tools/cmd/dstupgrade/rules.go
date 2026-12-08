@@ -861,8 +861,10 @@ func (r *rewrite) deleteLine(n ast.Node) {
 	r.f.add(edit{start, end, ""})
 }
 
-// takeTB: a helper of the module's own tests that takes a *testing.T,
-// called with a *dsttest.T (h.T(check)), takes a testing.TB instead:
+// takeTB: a helper (a function or a method) of the module's own tests
+// that takes a *testing.T, called with a *dsttest.T (h.T(check)) or with
+// a testing.TB (a helper this rewrote passing its t on: upgrade's next
+// pass, so a chain converts in one run), takes a testing.TB instead:
 // every *testing.T is one, and so is the simulation's T. Only a function
 // declared in a _test.go file is changed (test-side code; production code
 // never takes a TB), and only where the call doesn't type-check. One that
@@ -872,12 +874,16 @@ func (r *rewrite) takeTB(c *ast.CallExpr) {
 	if !r.broken(c.Pos(), c.End()) {
 		return
 	}
-	id, ok := c.Fun.(*ast.Ident)
-	if !ok {
-		return
+	var fn *types.Func
+	switch f := c.Fun.(type) {
+	case *ast.Ident: // a function
+		fn, _ = r.info.Uses[f].(*types.Func)
+	case *ast.SelectorExpr: // a method (a function of another package is never the module's test file's)
+		if sel, ok := r.info.Selections[f]; ok && sel.Kind() == types.MethodVal {
+			fn, _ = sel.Obj().(*types.Func)
+		}
 	}
-	fn, ok := r.info.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() != r.p.Types {
+	if fn == nil || fn.Pkg() != r.p.Types {
 		return
 	}
 	var decl *ast.FuncDecl
@@ -909,7 +915,9 @@ func (r *rewrite) takeTB(c *ast.CallExpr) {
 		if i >= len(params) {
 			break
 		}
-		if _, kt := r.kitNamed(a); kt != "dsttest.T" {
+		// A *dsttest.T, or a testing.TB: a helper this rewrote passing its
+		// t on (the next pass, so a chain of helpers converts in one run).
+		if _, kt := r.kitNamed(a); kt != "dsttest.T" && types.TypeString(r.info.TypeOf(a), nil) != "testing.TB" {
 			continue
 		}
 		fld := params[i]

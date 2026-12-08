@@ -20,6 +20,14 @@ func subtests(t *testing.T) {
 	t.Run("x", func(t *testing.T) {})
 }
 
+func outerHelper(t *testing.T) { innerHelper(t) }
+
+func innerHelper(t *testing.T) { t.Helper() }
+
+type fixture struct{}
+
+func (fixture) check(t *testing.T) { t.Log("a method helper") }
+
 func untouched(t *testing.T) { t.Log("only ever given the test's t") }
 
 func TestTB(t *testing.T) {
@@ -31,6 +39,8 @@ func TestTB(t *testing.T) {
 			mustPositive(c, 1)
 			both(t, c)
 			subtests(c)
+			outerHelper(c)
+			fixture{}.check(c)
 		})
 	})
 }
