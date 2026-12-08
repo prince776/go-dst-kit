@@ -458,13 +458,13 @@ func BenchmarkRandSim(b *testing.B)  { inSim(b, func(w *dst.World) { rands(w, b.
 // ---- a call to a service you don't run (dst.Call around the call) ----
 
 //go:noinline
-func serviceOp() (int, error) { return 1, nil }
+func serviceOp(context.Context) (int, error) { return 1, nil }
 
 func BenchmarkCallRaw(b *testing.B) {
 	ctx := context.Background()
 	for i := 0; i < b.N; i++ {
 		if ctx.Err() == nil {
-			serviceOp()
+			serviceOp(ctx)
 		}
 	}
 }

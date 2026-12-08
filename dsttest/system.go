@@ -121,6 +121,10 @@ func (g gate) Refused() bool { return g.m.Dead() || g.m.lost }
 
 func (g gate) Crash() { g.m.Kill() }
 
+// ServeWorld is the service host's main process's World, for the
+// goroutine a call's service side runs as (points.Gate).
+func (g gate) ServeWorld() any { return g.m.procs[0].World() }
+
 func (g gate) Held(back bool) bool {
 	from, to := g.caller, g.svc
 	if back {

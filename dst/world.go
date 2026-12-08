@@ -119,10 +119,10 @@
 //   - [call-latency-honours-ctx] Injected latency ends when the caller's
 //     context does: Call returns its error then, having run the operation
 //     unless the request was refused. For a call to a service host the
-//     operation runs on in a goroutine of the caller's process: it lands
-//     after the caller gave up, or dies with the run (a fault on the
-//     service host doesn't interrupt work already in flight; the
-//     caller's host going down ends it, as it would an inline operation).
+//     operation runs on in a goroutine of the service host's process: it
+//     lands after the caller gave up, or dies with the service host (a
+//     fault on the service host interrupts work already in flight; a crash
+//     of the caller's host doesn't).
 //   - [call-done-ctx-never-runs] In a simulation, Call with a context
 //     already done doesn't run its operation and returns the context's
 //     error, whether or not the run has fault points.

@@ -87,6 +87,11 @@ type Gate interface {
 	// Crash kills the service host's process: a call stopped partway
 	// that took the service down with it.
 	Crash()
+	// ServeWorld is the service host's main process's World (as any: a
+	// *dst.World; points can't import dst), for the goroutine the call's
+	// service side runs as. It is read once the request has arrived and
+	// the service wasn't refused, so the host is up and its process live.
+	ServeWorld() any
 }
 
 type Registry struct {

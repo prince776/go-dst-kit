@@ -378,7 +378,7 @@ func TestCallDoneCtxNeverRuns(t *testing.T) {
 	var err1, err2 error
 	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		ctx, cancel := dst.WithCancel(w, context.Background())
-		op := func() (int, error) { ran++; return 1, nil }
+		op := func(context.Context) (int, error) { ran++; return 1, nil }
 		_, err2 = dst.Call(w, ctx, "svc.op", dst.Errors{}, op) // negative: runs
 		cancel()
 		_, err1 = dst.Call(w, ctx, "svc.op", dst.Errors{}, op)

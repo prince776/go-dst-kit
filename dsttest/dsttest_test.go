@@ -784,7 +784,7 @@ func TestRealNeverInjects(t *testing.T) {
 	if ran != 1000 {
 		t.Fatalf("Do ran its operation %d of 1000 times", ran)
 	}
-	if v, err := dst.Call(w, context.Background(), "svc.op", dst.Errors{}, func() (int, error) { return 7, nil }); v != 7 || err != nil {
+	if v, err := dst.Call(w, context.Background(), "svc.op", dst.Errors{}, func(context.Context) (int, error) { return 7, nil }); v != 7 || err != nil {
 		t.Fatalf("Call in the real World: %d, %v", v, err)
 	}
 	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 1, Faults: fault.Enable(fault.Points), Points: map[string]dsttest.Point{"svc.": {FailAfter: 1}},
@@ -931,7 +931,7 @@ func TestCall(t *testing.T) {
 			bg := context.Background()
 			for range 50 {
 				ran := 0
-				op := func() (int, error) { ran++; return 42, nil }
+				op := func(context.Context) (int, error) { ran++; return 42, nil }
 				if v, err := dst.Call(w, bg, "svc.fail", errs, op); v != 0 || err != errRefused || ran != 0 {
 					h.Failf("Fail: got %d, %v; op ran %d times, want 0", v, err, ran)
 				}

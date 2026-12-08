@@ -38,8 +38,11 @@ func stepName(eff string, err error) string {
 // ErrStopped, "?" for any other error.
 func stepCall(w *dst.World, ctx context.Context, steps, honour bool, trace ...*string) string {
 	eff := ""
-	step := func(name string) error {
-		err := dst.Step(w, name)
+	// step takes the World the operation runs on: the service host's for a
+	// call that crossed to one, the caller's otherwise (its context's, not
+	// the caller's captured one).
+	step := func(ow *dst.World, name string) error {
+		err := dst.Step(ow, name)
 		for _, r := range trace {
 			switch {
 			case err == nil:
@@ -52,16 +55,17 @@ func stepCall(w *dst.World, ctx context.Context, steps, honour bool, trace ...*s
 		}
 		return err
 	}
-	_, err := dst.Call(w, ctx, "svc.op", stepErrs, func() (struct{}, error) {
+	_, err := dst.Call(w, ctx, "svc.op", stepErrs, func(opCtx context.Context) (struct{}, error) {
+		ow := dst.FromContext(opCtx)
 		eff += "1"
 		if steps {
-			if err := step("s1"); err != nil && honour {
+			if err := step(ow, "s1"); err != nil && honour {
 				return struct{}{}, err
 			}
 		}
 		eff += "2"
 		if steps {
-			if err := step("s2"); err != nil && honour {
+			if err := step(ow, "s2"); err != nil && honour {
 				return struct{}{}, err
 			}
 		}

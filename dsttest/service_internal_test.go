@@ -42,7 +42,7 @@ func TestCallCrossesToServices(t *testing.T) {
 				ctx, cancel = dst.WithTimeout(w, ctx, d)
 				defer cancel()
 			}
-			return dst.Call(w, ctx, "svc.put", errs, func() (int, error) { ran++; return 42, nil })
+			return dst.Call(w, ctx, "svc.put", errs, func(context.Context) (int, error) { ran++; return 42, nil })
 		}
 		var other error = errors.New("never called")
 		h.Host("d", func(w *dst.World) {

@@ -54,8 +54,9 @@ func TestServiceCallHonoursCallerDeadline(t *testing.T) {
 			start := w.Now()
 			ctx, cancel := dst.WithTimeout(w, context.Background(), 50*time.Millisecond)
 			defer cancel()
-			v, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func() (int, error) {
+			v, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
 				effected = w.Since(start)
+				_ = opCtx
 				return 42, nil
 			})
 			gaveUp = w.Since(start)
@@ -66,7 +67,7 @@ func TestServiceCallHonoursCallerDeadline(t *testing.T) {
 			// (capped at 2s) can't beat.
 			ctx2, cancel2 := dst.WithTimeout(w, context.Background(), 10*time.Second)
 			defer cancel2()
-			v2, err2 := dst.Call(w, ctx2, "svc.put", callCtxErrs, func() (int, error) { return 42, nil })
+			v2, err2 := dst.Call(w, ctx2, "svc.put", callCtxErrs, func(context.Context) (int, error) { return 42, nil })
 			if err2 != nil || v2 != 42 {
 				t.Errorf("the waiting caller: v=%d err=%v, want 42 nil", v2, err2)
 			}
@@ -104,8 +105,8 @@ func TestServiceWorkKilledAtRunEnd(t *testing.T) {
 			defer cancel()
 			// The service's op never finishes: it is still working when
 			// the run ends.
-			_, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func() (int, error) {
-				w.Sleep(time.Hour)
+			_, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
+				dst.FromContext(opCtx).Sleep(time.Hour) // the service working, on its own machine
 				return 42, nil
 			})
 			if !errors.Is(err, context.DeadlineExceeded) {
@@ -145,8 +146,8 @@ func TestServiceWorkKilledAtRunEnd(t *testing.T) {
 			w.Sleep(time.Millisecond)
 			ctx, cancel := dst.WithTimeout(w, context.Background(), 10*time.Millisecond)
 			defer cancel()
-			dst.Call(w, ctx, "svc.put", callCtxErrs, func() (int, error) {
-				w.Sleep(time.Hour)
+			dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
+				dst.FromContext(opCtx).Sleep(time.Hour)
 				return 42, nil
 			})
 		})
@@ -180,8 +181,8 @@ func TestServiceCrashMidOpGetsNoReply(t *testing.T) {
 				w.Sleep(time.Millisecond)
 				for range 3 {
 					ctx, cancel := dst.WithTimeout(w, context.Background(), 100*time.Millisecond)
-					_, err := dst.Call(w, ctx, "svc.op", callCtxErrs, func() (int, error) {
-						if err := dst.Step(w, "half"); err != nil {
+					_, err := dst.Call(w, ctx, "svc.op", callCtxErrs, func(opCtx context.Context) (int, error) {
+						if err := dst.Step(dst.FromContext(opCtx), "half"); err != nil {
 							return 0, err
 						}
 						return 42, nil
@@ -232,8 +233,8 @@ func TestServiceEffectLandsAfterCallerGivesUp(t *testing.T) {
 			start := w.Now()
 			ctx, cancel := dst.WithTimeout(w, context.Background(), 10*time.Millisecond)
 			defer cancel()
-			_, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func() (int, error) {
-				w.Sleep(100 * time.Millisecond) // the service working past the caller's deadline
+			_, err := dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
+				dst.FromContext(opCtx).Sleep(100 * time.Millisecond) // the service working past the caller's deadline, on its own machine
 				effected = w.Since(start)
 				return 42, nil
 			})
@@ -265,5 +266,87 @@ func TestServiceEffectLandsAfterCallerGivesUp(t *testing.T) {
 	}, nil)
 	if res.Err != nil {
 		t.Fatal(res.Err)
+	}
+}
+
+// Verifies: [call-crosses-to-services]
+// Fails if: a service host killed while a call's operation is running on
+// it doesn't end the in-flight work -- the operation runs to completion
+// anyway, its effect landing -- instead of dying with its host, the
+// effect never landing and the caller's context ending the call. (The
+// work belongs to the service host's process: a crash of the service host
+// interrupts it, which option A's caller-side work never did.)
+func TestServiceHostCrashMidOpEndsTheWork(t *testing.T) {
+	var effected bool
+	var callerErr error
+	res := runSeed(1, Options{
+		FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond,
+	}, func(h *Harness) {
+		var svc *Host
+		svc = h.Service("svc", func(w *dst.World) { w.Sleep(time.Hour) })
+		h.Go(func(w *dst.World) {
+			w.Sleep(time.Millisecond)
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 500*time.Millisecond)
+			defer cancel()
+			started := dst.MakeChan[struct{}](w, 1)
+			w.Go(func() {
+				started.Recv() // wait for the op to be running
+				w.Sleep(time.Millisecond)
+				svc.Kill() // the service host dies mid-op
+			})
+			_, callerErr = dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
+				started.Send(struct{}{})
+				dst.FromContext(opCtx).Sleep(200 * time.Millisecond) // the service working
+				effected = true                                      // the effect: it never lands
+				return 42, nil
+			})
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if effected {
+		t.Errorf("the effect landed although the service host was killed mid-op: the in-flight work wasn't ended with its host")
+	}
+	if !errors.Is(callerErr, context.DeadlineExceeded) {
+		t.Errorf("the caller whose service died mid-op got %v, want context.DeadlineExceeded (no reply comes)", callerErr)
+	}
+}
+
+// Verifies: [call-crosses-to-services]
+// Fails if: a caller's host crashing while the service works ends the
+// service's in-flight work -- its effect never landing -- instead of the
+// work carrying on on the service host (the reply dropped, the effect
+// landing), as a real service finishes a request whose client died.
+func TestCallerHostCrashLeavesServiceWorking(t *testing.T) {
+	var effected bool
+	res := runSeed(1, Options{
+		FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond,
+	}, func(h *Harness) {
+		h.Service("svc", func(w *dst.World) { w.Sleep(time.Hour) })
+		var caller *Host
+		caller = h.Host("caller", func(w *dst.World) {
+			w.Sleep(time.Millisecond)
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 500*time.Millisecond)
+			defer cancel()
+			started := dst.MakeChan[struct{}](w, 1)
+			w.Go(func() {
+				started.Recv() // wait for the op to be running
+				w.Sleep(time.Millisecond)
+				caller.Kill() // the caller's host dies mid-op
+			})
+			dst.Call(w, ctx, "svc.put", callCtxErrs, func(opCtx context.Context) (int, error) {
+				started.Send(struct{}{})
+				dst.FromContext(opCtx).Sleep(200 * time.Millisecond) // the service working
+				effected = true                                      // the effect lands though the caller died
+				return 42, nil
+			})
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if !effected {
+		t.Errorf("the effect never landed although only the caller's host crashed: the service's work wrongly died with the caller")
 	}
 }

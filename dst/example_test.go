@@ -212,7 +212,7 @@ type faultyBank struct{ inner *Bank }
 func (f faultyBank) Transfer(ctx context.Context, order string) error {
 	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer",
 		dst.Errors{Before: func() error { return errUnavailable }},
-		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
 	return err
 }
 

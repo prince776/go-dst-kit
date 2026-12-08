@@ -122,35 +122,41 @@ func (e Errors) after() error {
 // shouldn't give up because ctx is done. A ctx already done when Call
 // starts means the request is never sent: op doesn't run.
 //
-// When the service (name's part before the first ".": "azuretable" for
-// "azuretable.put") is a host of the simulation (dsttest's
-// Harness.Service), the call also crosses the network to it and back: a
-// request arriving at a service host that is off (service.outage) or
-// whose process is dead is refused (errs.Before(), op not run); a cut
+// The op's context. When the service (name's part before the first ".":
+// "azuretable" for "azuretable.put") is a host of the simulation
+// (dsttest's Harness.Service), the call also crosses the network to it and
+// back: a request arriving at a service host that is off (service.outage)
+// or whose process is dead is refused (errs.Before(), op not run); a cut
 // link or a paused service
 // holds the request (op not yet run) or the reply (op ran) until it can
 // cross, or ctx is done (ctx.Err()); a slow link slows each way
 // ([call-crosses-to-services]). The service's side of the call -- the
 // decision, the latency, op and its Steps, the reply's crossing -- then
-// runs on in a goroutine of the caller's process while the caller waits
-// for the reply or its context: a ctx ending while the service works
-// ends the call with the context's error, the work carrying on (its
-// effect lands after the caller gave up, or dies with the run). The work
-// belongs to the caller's process, not the service's: a fault on the
-// service host doesn't interrupt work already in flight, and the
-// caller's host going down ends it -- an op without a service host runs
-// inline in the caller's goroutine, which a crash of the caller would
-// stop the same way.
+// runs as a goroutine of the service host's process, and op is handed a
+// context of its own: it carries the service host's World (so
+// dst.FromContext and dst.Step in op belong to the service's machine) and
+// no cancellation from the caller -- a request the service received is
+// finished even if the caller gives up -- with the caller's other values
+// kept. Use op's ctx, not the captured caller's: a fake should act like a
+// server that received the request, on the machine that received it. The
+// caller waits for the reply or its own ctx: a ctx ending while the
+// service works ends the call with the context's error, the work carrying
+// on on the service host (its effect lands after the caller gave up), or
+// dying with the service host -- a crash, power loss or kill of the
+// service host ends the in-flight work (the effect never lands; the
+// caller's ctx ends the call), while a crash of the caller's host doesn't
+// (the reply is dropped, the effect still lands). For a call with no
+// service host (callSim), op gets the caller's ctx.
 //
-// In the real World Call just returns op().
-func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func() (T, error)) (T, error) {
-	if w.s == nil { // the real World: small enough to inline, so op() is the call
-		return op()
+// In the real World Call just returns op(ctx).
+func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error) {
+	if w.s == nil { // the real World: small enough to inline, so op(ctx) is the call
+		return op(ctx)
 	}
 	return callSim(ctx, w, name, errs, op)
 }
 
-func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error)) (T, error) {
+func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err // never sent ([call-done-ctx-never-runs])
@@ -165,7 +171,7 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 	f, lat := decide(w, name)
 	if lat > 0 && !waitOrDone(ctx, w, lat) {
 		if f != Fail {
-			runOp(w, &stepping{point: name}, op)
+			runOp(w, ctx, &stepping{point: name}, op)
 		}
 		return zero, ctx.Err()
 	}
@@ -173,11 +179,11 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 	case Fail:
 		return zero, errs.before()
 	case FailAfter:
-		runOp(w, &stepping{point: name}, op)
+		runOp(w, ctx, &stepping{point: name}, op)
 		return zero, errs.after()
 	}
 	c := chooseStop(w, name)
-	res, err := runOp(w, c, op)
+	res, err := runOp(w, ctx, c, op)
 	switch {
 	case c.stopped: // no service host to crash: a stop either way
 		return zero, errs.before()
@@ -206,16 +212,19 @@ func chooseStop(w *World, name string) *stepping {
 //
 // Once the request has arrived, the service's side of the call -- the
 // decision, the latency, op and its Steps, the reply's crossing -- runs
-// as a detached goroutine of the caller's process (detached: no task's
-// child, so leftover work is the run's to report, not the caller's), and
-// the caller waits for the reply or its context: a ctx ending while the
-// service works ends the call with the context's error, and the work
-// carries on -- its effect lands after the caller gave up, or dies with
-// the run -- as a real service finishes a request whose client gave up.
-// Without a service host there is no process to hand the work to, so
-// callSim waits the latency inline, watching the context, and runs op in
-// the caller's goroutine.
-func callService[T any](ctx context.Context, w *World, name string, errs Errors, op func() (T, error), gate points.Gate) (T, error) {
+// as a detached goroutine of the service host's process (detached: no
+// task's child, so leftover work is the run's to report, not the
+// caller's), on the service host's machine and clock, and op is handed a
+// context carrying the service host's World with no cancellation from the
+// caller. The caller waits for the reply or its context: a ctx ending
+// while the service works ends the call with the context's error, and the
+// work carries on -- its effect lands after the caller gave up, or dies
+// with the service host -- as a real service finishes a request whose
+// client gave up, and dies with its machine. Without a service host there
+// is no process to hand the work to, so callSim waits the latency inline,
+// watching the context, and runs op in the caller's goroutine with the
+// caller's ctx.
+func callService[T any](ctx context.Context, w *World, name string, errs Errors, op func(ctx context.Context) (T, error), gate points.Gate) (T, error) {
 	var zero T
 	cross := func(back bool) bool { // false: ctx was done first
 		if d := gate.Delay(back); d > 0 && !waitOrDone(ctx, w, d) {
@@ -235,15 +244,18 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 		w.Gosched()
 		return zero, errs.before()
 	}
+	// The service host's main process's World: the work runs on its
+	// machine, and op's context carries it.
+	sw, _ := gate.ServeWorld().(*World)
 	type reply struct {
 		res T
 		err error
 	}
 	ch := MakeChan[reply](w, 1) // buffered: a reply to a caller that gave up is dropped, not held
-	w.s.SpawnRoot(w.m, "serve "+name, func() {
-		f, lat := decide(w, name)
+	sw.s.SpawnRoot(sw.m, "serve "+name, func() {
+		f, lat := decide(sw, name)
 		if lat > 0 {
-			w.Sleep(lat) // the service working: it finishes even if the caller gives up
+			sw.Sleep(lat) // the service working: it finishes even if the caller gives up
 		}
 		if f == Fail {
 			ch.Send(reply{err: errs.before()})
@@ -251,9 +263,9 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 		}
 		c := &stepping{point: name}
 		if f != FailAfter {
-			c = chooseStop(w, name)
+			c = chooseStop(sw, name)
 		}
-		res, err := runOp(w, c, op)
+		res, err := runOp(sw, newServiceCtx(ctx, sw), c, op)
 		switch {
 		case c.stopped && c.crash: // the service died there: no reply comes
 			gate.Crash()
@@ -266,10 +278,10 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 			// clears, the service keeping on trying (the caller may have
 			// given up by then; the send never blocks).
 			if d := gate.Delay(true); d > 0 {
-				w.Sleep(d)
+				sw.Sleep(d)
 			}
 			for gate.Held(true) {
-				w.Sleep(serviceRetry)
+				sw.Sleep(serviceRetry)
 			}
 			ch.Send(reply{res: res, err: err})
 		}
@@ -323,9 +335,10 @@ var ErrStopped = errors.New("dst: the call stopped at this step")
 //	}
 //
 //	// Its fault wrapper (test code), which the program gets in place of
-//	// the real client.
+//	// the real client. The operation takes the context Call hands it: its
+//	// World is the service's, so the fake's Steps belong to the service.
 //	func (f faultyBank) Transfer(ctx context.Context, from, to string, n int) error {
-//		_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", errs, func() (struct{}, error) {
+//		_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", errs, func(ctx context.Context) (struct{}, error) {
 //			return struct{}{}, f.inner.Transfer(ctx, from, to, n)
 //		})
 //		return err
@@ -386,15 +399,41 @@ func stepSim(w *World, name string) error {
 }
 
 // runOp runs a Call's operation with its stepping state on the task, so
-// its Steps find it: chosen to stop or not, the point learns it steps.
-func runOp[T any](w *World, c *stepping, op func() (T, error)) (T, error) {
+// its Steps find it: chosen to stop or not, the point learns it steps. The
+// op is handed opCtx: the caller's ctx for a call with no service host, or
+// the service's context (serviceCtx) for one that crossed to a host.
+func runOp[T any](w *World, opCtx context.Context, c *stepping, op func(ctx context.Context) (T, error)) (T, error) {
 	t := w.s.Running()
 	if t == nil {
-		return op()
+		return op(opCtx)
 	}
 	prev := t.SetCall(c)
 	defer t.SetCall(prev)
-	return op()
+	return op(opCtx)
+}
+
+// serviceCtx is the context a Call's operation is handed when the call
+// crossed to a service host: the caller's ctx with no cancellation (a
+// request the service received is finished even if the caller gives up),
+// every other value kept, and the World rebound to the service host's, so
+// dst.FromContext and dst.Step in the operation belong to the service's
+// machine ([ctx-world-is-the-callers]).
+type serviceCtx struct {
+	context.Context
+	svc *World
+}
+
+// newServiceCtx returns the caller's ctx as the service sees it: detached
+// from the caller's cancellation, carrying the service host's World.
+func newServiceCtx(ctx context.Context, svc *World) serviceCtx {
+	return serviceCtx{context.WithoutCancel(ctx), svc}
+}
+
+func (c serviceCtx) Value(key any) any {
+	if _, ok := key.(worldKey); ok {
+		return c.svc
+	}
+	return c.Context.Value(key)
 }
 
 // Do is Call for an operation that returns only an error, with no
@@ -403,7 +442,7 @@ func Do(w *World, name string, op func() error) error {
 	if w.s == nil {
 		return op()
 	}
-	_, err := Call(w, context.Background(), name, Errors{}, func() (struct{}, error) { return struct{}{}, op() })
+	_, err := Call(w, context.Background(), name, Errors{}, func(context.Context) (struct{}, error) { return struct{}{}, op() })
 	return err
 }
 
