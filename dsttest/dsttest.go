@@ -103,7 +103,13 @@
 //     request held by a cut from the caller's host (op not yet run), its
 //     reply by a cut back (op ran), and both by a paused service, until
 //     the path clears or ctx ends; another host's calls cross on their
-//     own paths. Host and process faults don't choose service hosts;
+//     own paths. A ctx ending while the service works (the latency, the
+//     op, or the reply's crossing) ends the call with the context's
+//     error, and the work carries on in the caller's process -- its
+//     effect lands after the caller gave up, or dies with the run: the
+//     work belongs to the caller's process, so a fault on the service
+//     host doesn't interrupt it and the caller's host going down ends
+//     it. Host and process faults don't choose service hosts;
 //     service.outage does.
 //   - [killed-defers-dont-write] A process killed (or its host powered
 //     off) runs none of its deferred functions mid-run: a deferred write
