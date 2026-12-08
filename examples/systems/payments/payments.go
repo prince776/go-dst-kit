@@ -9,8 +9,10 @@
 // A transfer isn't idempotent: done twice, it moves the money twice. The
 // bank deduplicates by an idempotency key. Bugs plants the classic
 // mistake of retrying a timed-out transfer without one; the test shows
-// a cut catches it (the reply lost after the transfer happened), and
-// that without link faults nothing can. It also plants trusting
+// a cut catches it (the reply lost after the transfer happened) and so
+// does a slow call (the caller gives up while the transfer runs, and
+// the first lands after it left), but that an outage alone can't, since
+// it refuses calls before anything happens. It also plants trusting
 // "unavailable" to mean nothing happened: the bank can stop partway, after
 // paying (the fake's transfer takes dst.Steps), and a retry under a new key then
 // pays again; only fault points' stops catch it.

@@ -93,13 +93,29 @@ func TestNewKeyOnUnavailableNeedsStops(t *testing.T) {
 	}
 }
 
-// Outages refuse requests before anything happens: without link faults
-// the plant passes.
-func TestRetryWithoutKeyNeedsCuts(t *testing.T) {
-	o := opts(fault.Enable("service.outage", "points.latency"))
+// A slow call catches the plant as a cut does: the caller gives up at
+// its 100ms deadline while the transfer runs, retries under no key, and
+// the first transfer lands after the caller left.
+func TestRetryWithoutKeyCaughtByLatency(t *testing.T) {
+	o := opts(fault.Enable("points.latency"))
+	o.Seeds = 100
+	o.DeterminismChecks = -1
+	rep := dsttest.Sweep(t, o, harness(payments.Bugs{RetryWithoutKey: true}))
+	if len(rep.Failed) == 0 {
+		t.Fatalf("%d seeds never caught RetryWithoutKey", rep.Runs)
+	}
+	if f := rep.Failed[0]; !strings.Contains(f.Err.Error(), `"every order paid once"`) {
+		t.Fatalf("caught at seed %d for another reason: %v", f.Seed, f.Err)
+	}
+}
+
+// Outages refuse requests before anything happens: on their own they
+// never catch the plant (cuts and latency above do).
+func TestRetryWithoutKeyNeedsCutsOrLatency(t *testing.T) {
+	o := opts(fault.Enable("service.outage"))
 	o.Seeds = 100 // a control: with the fault class it lacks, these 100 seeds catch the plant
 	o.DeterminismChecks = -1
 	if rep := dsttest.Sweep(t, o, harness(payments.Bugs{RetryWithoutKey: true})); len(rep.Failed) > 0 {
-		t.Fatalf("RetryWithoutKey failed without cuts: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
+		t.Fatalf("RetryWithoutKey failed without cuts or latency: seed %d: %v", rep.Failed[0].Seed, rep.Failed[0].Err)
 	}
 }
