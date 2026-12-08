@@ -60,6 +60,7 @@ var exploreFields = map[string]string{
 var takeT = map[string]int{"dsttest.Sweep": 2, "dsttest.Explore": 2, "dsttest/shrink.Run": 4}
 
 type rewrite struct {
+	ed   *editor
 	p    *packages.Package
 	info *types.Info
 	fset *token.FileSet
@@ -294,6 +295,7 @@ func (r *rewrite) funcName(fun ast.Expr) (string, *ast.SelectorExpr) {
 }
 
 func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
+	r.takeTB(c)
 	name, sel := r.funcName(c.Fun)
 	switch {
 	case name == "dst.Call" && len(c.Args) >= 2:
@@ -857,4 +859,70 @@ func (r *rewrite) deleteLine(n ast.Node) {
 		start, end = s, end+1
 	}
 	r.f.add(edit{start, end, ""})
+}
+
+// takeTB: a helper of the module's own tests that takes a *testing.T,
+// called with a *dsttest.T (h.T(check)), takes a testing.TB instead:
+// every *testing.T is one, and so is the simulation's T. Only a function
+// declared in a _test.go file is changed (test-side code; production code
+// never takes a TB), and only where the call doesn't type-check. One that
+// then uses what testing.TB lacks (Run, Parallel, Deadline) is left to
+// the user, with a hint.
+func (r *rewrite) takeTB(c *ast.CallExpr) {
+	if !r.broken(c.Pos(), c.End()) {
+		return
+	}
+	id, ok := c.Fun.(*ast.Ident)
+	if !ok {
+		return
+	}
+	fn, ok := r.info.Uses[id].(*types.Func)
+	if !ok || fn.Pkg() != r.p.Types {
+		return
+	}
+	var decl *ast.FuncDecl
+	var file *ast.File
+	for _, f := range r.p.Syntax {
+		if f.Pos() <= fn.Pos() && fn.Pos() < f.End() {
+			file = f
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Pos() == fn.Pos() {
+					decl = fd
+				}
+			}
+		}
+	}
+	if decl == nil {
+		return
+	}
+	name := r.fset.File(file.Pos()).Name()
+	if !strings.HasSuffix(name, "_test.go") {
+		return
+	}
+	var params []*ast.Field // one per parameter
+	for _, fld := range decl.Type.Params.List {
+		for range max(1, len(fld.Names)) {
+			params = append(params, fld)
+		}
+	}
+	for i, a := range c.Args {
+		if i >= len(params) {
+			break
+		}
+		if _, kt := r.kitNamed(a); kt != "dsttest.T" {
+			continue
+		}
+		fld := params[i]
+		if types.TypeString(r.info.TypeOf(fld.Type), nil) != "*testing.T" {
+			continue
+		}
+		f := r.ed.file(name)
+		if f == nil {
+			continue
+		}
+		start, end := r.fset.Position(fld.Type.Pos()).Offset, r.fset.Position(fld.Type.End()).Offset
+		f.add(edit{start, end, strings.TrimSuffix(string(f.src[start:end]), ".T")[1:] + ".TB"})
+		f.notes[r.fset.Position(decl.Pos()).Filename+":"+strconv.Itoa(r.fset.Position(decl.Pos()).Line)] =
+			decl.Name.Name + " takes a testing.TB, not a *testing.T, so it can take h.T(check): a simulation's T fails the seed, and FailNow ends the simulated goroutine that calls it"
+	}
 }

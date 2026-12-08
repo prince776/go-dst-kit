@@ -427,3 +427,43 @@ func TestHint(t *testing.T) {
 		}
 	}
 }
+
+// Checks: a helper of the module's tests that takes a *testing.T, called
+// with h.T(check), takes a testing.TB (each such parameter, a field with
+// two names whole); a helper only ever given the test's t keeps its
+// *testing.T; one that then calls t.Run is the problem left, with the hint
+// that says why; a second run changes nothing.
+// Fails if: the rewrite is lost, touches a helper no h.T reaches, or the
+// Run problem has no hint.
+func TestTakeTB(t *testing.T) {
+	dir := fixtureDir(t, "testdata/old/tb_test.go", false)
+	var out strings.Builder
+	changed, problems, err := upgrade(dir, []string{"./..."}, []string{""}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 || problems != 1 {
+		t.Errorf("changed %d files, %d problems left, want 1 and 1:\n%s", changed, problems, out.String())
+	}
+	for _, want := range []string{
+		"t.Run undefined (type testing.TB has no field or method Run)",
+		"testing.TB has no Run, Parallel or Deadline",
+		"to check: tb_test.go:10: mustPositive takes a testing.TB",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "tb_test.go"))
+	want, err := os.ReadFile("testdata/want/tb_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	out.Reset()
+	if changed, _, err = upgrade(dir, []string{"./..."}, []string{""}, &out); err != nil || changed != 0 {
+		t.Errorf("a second run: changed %d, err %v:\n%s", changed, err, out.String())
+	}
+}

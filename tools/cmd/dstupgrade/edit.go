@@ -172,7 +172,7 @@ func (ed *editor) pkg(p *packages.Package) {
 		if f == nil {
 			continue
 		}
-		r := &rewrite{p: p, info: p.TypesInfo, fset: p.Fset, file: file, f: f}
+		r := &rewrite{ed: ed, p: p, info: p.TypesInfo, fset: p.Fset, file: file, f: f}
 		for _, e := range p.TypeErrors {
 			if e.Fset == p.Fset || e.Fset == nil {
 				r.errs = append(r.errs, e.Pos)

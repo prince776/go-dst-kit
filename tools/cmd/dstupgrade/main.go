@@ -17,6 +17,10 @@
 // until nothing changes. It also rewrites what compiles but no longer
 // means what it did: a behaviour-site h.Sometimes (v0.2's counting call)
 // is h.Mark, with a note where the name still needs declaring in setup.
+// And a helper declared in a _test.go file that takes a *testing.T, called
+// with a simulation's T (h.T(check)), takes a testing.TB instead, with a
+// note; one that then calls t.Run, t.Parallel or t.Deadline is left, with
+// a hint.
 // -tags names build tags whose files are rewritten too, in another load
 // with the tags set. Last it lists what still fails to type-check, with
 // a hint for the kit's names it can't rewrite, and what a rewrite leaves
