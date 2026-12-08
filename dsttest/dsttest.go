@@ -343,7 +343,10 @@
 //     every seed at once). Memory the collector would free doesn't
 //     count. The failure depends on the machine, so it is never
 //     rerun for determinism, never bundled, and adds nothing to the
-//     run's fingerprint; a replay may not reproduce it.
+//     run's fingerprint; a replay may not reproduce it. A recording
+//     rerun (a bundle's, a nondeterministic seed's pinpoint reruns) runs
+//     under no limit: what it records would push it past the limit the
+//     run it repeats kept to, and lose the bundle.
 //   - [worker-recycle] A worker whose runs left its budget of goroutines
 //     parked for good, or of heap, or of runs, is replaced.
 //   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,

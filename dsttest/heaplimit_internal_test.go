@@ -157,3 +157,47 @@ func TestHeapCheckSampling(t *testing.T) {
 	}
 	runtime.KeepAlive(h)
 }
+
+// chatty logs about 30 MiB of lines over 600 sleeps (nothing kept unless
+// a recorder takes the log), then fails a Final check.
+func chatty(h *Harness) {
+	line := strings.Repeat("x", 400)
+	h.Host("a", func(w *dst.World) {
+		for i := range 60000 {
+			dst.Logf(w, "line %d %s", i, line)
+			if i%100 == 0 {
+				w.Sleep(time.Millisecond)
+			}
+		}
+	})
+	h.Final("always fails", func(w *dst.World) error { return errors.New("final failed") })
+}
+
+// Verifies: [heap-limit]
+// Fails if: a seed that keeps to a 3 MiB heap limit and fails a Final
+// check gets no bundle (in a worker and in this process) because the
+// recording rerun, which keeps every log line, grew past the limit.
+func TestHeapLimitSparesRecordingReruns(t *testing.T) {
+	withBundleDir(t)
+	for _, mode := range []string{"worker", "in-process"} {
+		t.Run(mode, func(t *testing.T) {
+			inProc := mode == "in-process"
+			if !inProc {
+				needWorkers(t)
+			}
+			o := heapOpts(execution.Budget{Heap: 3 << 20}, inProc)
+			o.FaultPhase = 5 * time.Second
+			r := newRunner(t, o, chatty)
+			defer r.Close()
+			res, _ := r.runAll([]Path{{Seed: 1}}, 1, false)
+			var fin *FinalError
+			if !errors.As(res[0].Err, &fin) {
+				t.Fatalf("the seed: err = %v, want the Final check's failure (under the limit)", res[0].Err)
+			}
+			dir, err := r.bundle(res[0])
+			if err != nil || dir == "" {
+				t.Fatalf("no bundle under a 3 MiB heap limit: %q, %v", dir, err)
+			}
+		})
+	}
+}

@@ -524,6 +524,12 @@ func (r *runner) handle(body []byte) []byte {
 	o := q.Variant.apply(r.opts)
 	o.heapLimit = r.heapLimit
 	o.recordPairs = q.Pairs
+	if q.Want == wantSteps || q.Want == wantBundle {
+		// A recording rerun (a bundle's, a pin's) holds every step and log
+		// line: it grows past what the run it repeats used, and a heap
+		// failure would lose the bundle as "didn't reproduce" ([heap-limit]).
+		o.heapLimit = 0
+	}
 	switch q.Want {
 	case wantSteps:
 		o.recordSteps = true
