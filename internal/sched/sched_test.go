@@ -68,11 +68,11 @@ func TestSeedReplays(t *testing.T) {
 	}
 	// Negative: a leak of real nondeterminism changes the fingerprint.
 	seen := map[uint64]bool{}
-	for range 30 {
+	for range 200 { // 30 runs falsely failed about 2 in 10,000; 200 about 1e-25
 		seen[simworld.Run(simworld.Options{Seed: 7}, leaky).Fingerprint] = true
 	}
 	if len(seen) < 2 {
-		t.Fatal("map-order nondeterminism didn't change the fingerprint in 30 runs")
+		t.Fatal("map-order nondeterminism didn't change the fingerprint in 200 runs")
 	}
 }
 
