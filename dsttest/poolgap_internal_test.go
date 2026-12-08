@@ -72,7 +72,7 @@ func TestPoolsEmptiedBetweenSeeds(t *testing.T) {
 	if *flagKeepPools {
 		// The suite runs with the opt-out: the GCs this test verifies are
 		// off for every run, defaults()'s included.
-		t.Skip("running with -dst.keepools: the pools are meant to carry state")
+		t.Skip("running with -dst.keeppools: the pools are meant to carry state")
 	}
 	needWorkers(t)
 	const nSeeds = 8

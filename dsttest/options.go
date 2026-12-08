@@ -94,13 +94,12 @@ type Options struct {
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
 	DeterminismChecks int
-	// KeepPools lets process-wide pools carry state from one seed to the
-	// next in a worker. By default the runner runs runtime.GC() twice
-	// before each seed, emptying them, so a library that keeps
-	// schedule-deciding buffers there (encoding/json/v2's streaming
-	// encoders) carves each seed's writes as it would in a fresh process
-	// (-dst.keepools). Set it when you measure the per-seed GCs too
-	// costly and no pooled buffer decides a schedule.
+	// KeepPools lets the process-wide pools carry state from one seed to
+	// the next in a worker. By default each worker clears the
+	// process-wide pools before every seed (two GCs, about 2 ms), so a
+	// seed's schedule doesn't depend on which seeds ran before it in
+	// that process; set KeepPools to skip that when you've measured the
+	// cost and your code has no pooled writers (-dst.keeppools).
 	KeepPools bool
 	// Parallel is how many seeds run at once (default GOMAXPROCS).
 	Parallel int
