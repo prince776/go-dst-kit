@@ -176,6 +176,10 @@ var (
 	profBuf []runtime.StackRecord
 )
 
+// sampleRequests, for tests: how many labelled samples watchers asked
+// for, to set against how many profiles the sampler took.
+var sampleRequests atomic.Int32
+
 // sampleHolder finds the holder's goroutine: where this run is the only
 // one running in the process, as the one task goroutine of any run
 // outside the scheduler in a plain goroutine profile (cheap: no labels,
@@ -194,7 +198,141 @@ func (s *Scheduler) sampleHolder() sample {
 			return sm
 		}
 	}
-	return s.labelledSample()
+	sampleRequests.Add(1)
+	return s.sharedLabelledSample()
+}
+
+// The shared sampler. A labelled goroutine profile is process-wide and
+// costs the same however many runs read it (a stop-the-world and a stack
+// walk of every goroutine, text with labels), so when several runs share
+// the process (dst.inprocess, a test that runs seeds itself) their
+// watchers take one profile between them, not one each: three concurrent
+// runs at StallWarn would otherwise serialize three walks a tick on the
+// stop-the-world, each amplifying the others, until a sample outlasts
+// the step it was for and is dropped ([sample-is-the-step]) and a real
+// stall is never warned of.
+//
+// One sampler goroutine exists while at least one watcher wants samples.
+// A watcher registers (samplerRegister), which starts it on the first,
+// and unregisters when its Run returns; the sampler stops when the last
+// is gone. Each watcher requests a profile when its step crosses
+// StallWarn; concurrent requests share the profile then in flight. A
+// watcher reads only a profile whose stop-the-world started after its
+// request (an earlier one may predate its step), and parses it for its
+// own run's label.
+var sampler = struct {
+	mu       sync.Mutex
+	serving  int  // watchers registered
+	inflight bool // a profile is being taken
+	seq      uint64
+	latest   labelledProfile
+	changed  *sync.Cond
+}{}
+
+// labelledProfile is one shared profile: the goroutine profile's text
+// (labels and PCs, re-symbolized a stack at a time by its reader) and
+// when its stop-the-world started.
+type labelledProfile struct {
+	text  string
+	start time.Time
+	seq   uint64
+}
+
+func init() {
+	sampler.changed = sync.NewCond(&sampler.mu)
+}
+
+// samplerRegister adds a watcher, starting the sampler on the first, and
+// returns how to unregister (the sampler stops when the last is gone).
+func samplerRegister() func() {
+	sampler.mu.Lock()
+	sampler.serving++
+	if sampler.serving == 1 {
+		go samplerRun()
+	}
+	sampler.mu.Unlock()
+	return func() {
+		sampler.mu.Lock()
+		sampler.serving--
+		if sampler.serving == 0 {
+			sampler.changed.Broadcast() // no one to serve: the sampler stops
+		}
+		sampler.mu.Unlock()
+	}
+}
+
+// profileHook, set by tests only, runs when the sampler has taken a
+// profile (to count them).
+var profileHook func()
+
+// samplerRun takes profiles as watchers ask for them, one at a time,
+// until no watcher is served.
+func samplerRun() {
+	sampler.mu.Lock()
+	defer sampler.mu.Unlock()
+	for sampler.serving > 0 {
+		for sampler.serving > 0 && !sampler.inflight {
+			sampler.changed.Wait()
+		}
+		if sampler.serving == 0 {
+			return
+		}
+		sampler.mu.Unlock()
+		start := time.Now()
+		var buf bytes.Buffer
+		pprof.Lookup("goroutine").WriteTo(&buf, 1)
+		if profileHook != nil {
+			profileHook()
+		}
+		sampler.mu.Lock()
+		sampler.seq++
+		sampler.latest = labelledProfile{text: buf.String(), start: start, seq: sampler.seq}
+		sampler.inflight = false
+		sampler.changed.Broadcast()
+	}
+}
+
+// samplerGet returns the latest profile taken after reqTime, requesting
+// one if none is in flight or current enough. It never returns a profile
+// whose stop-the-world started before reqTime (such a profile may predate
+// the caller's step). A caller with no sampler running (a Scheduler whose
+// Run never started: a test sampling directly) takes its own.
+func samplerGet(reqTime time.Time) labelledProfile {
+	sampler.mu.Lock()
+	for {
+		if p := sampler.latest; p.seq != 0 && p.start.After(reqTime) {
+			sampler.mu.Unlock()
+			return p
+		}
+		if sampler.serving == 0 { // no sampler: serve myself
+			sampler.mu.Unlock()
+			start := time.Now()
+			var buf bytes.Buffer
+			pprof.Lookup("goroutine").WriteTo(&buf, 1)
+			if profileHook != nil {
+				profileHook()
+			}
+			sampler.mu.Lock()
+			sampler.seq++
+			sampler.latest = labelledProfile{text: buf.String(), start: start, seq: sampler.seq}
+			p := sampler.latest
+			sampler.mu.Unlock()
+			return p
+		}
+		if !sampler.inflight {
+			sampler.inflight = true
+			sampler.changed.Broadcast() // wake the sampler to take one
+		}
+		sampler.changed.Wait()
+	}
+}
+
+// sharedLabelledSample is labelledSample from the shared profile: this
+// run's watcher requests one (taken after now, so after its step's gen
+// was first seen) and parses it for its own label.
+func (s *Scheduler) sharedLabelledSample() sample {
+	p := samplerGet(time.Now())
+	return s.parseLabelled(p.text)
 }
 
 // plainSample is sampleHolder from a plain goroutine profile: ok if
@@ -220,13 +358,11 @@ func plainSample() (sample, bool) {
 	}
 }
 
-// labelledSample finds the run's one task goroutine not parked in the
-// scheduler, by the run's label, in a goroutine profile. The profile's
-// text hides the runtime's frames (gopark, selectgo), which tell blocked
-// from busy, so each stack is read from its PCs instead.
-func (s *Scheduler) labelledSample() sample {
-	var buf bytes.Buffer
-	pprof.Lookup("goroutine").WriteTo(&buf, 1)
+// parseLabelled finds the run's one task goroutine not parked in the
+// scheduler, by the run's label, in a goroutine profile's text. The
+// profile's text hides the runtime's frames (gopark, selectgo), which
+// tell blocked from busy, so each stack is read from its PCs instead.
+func (s *Scheduler) parseLabelled(text string) sample {
 	want := `"` + runLabel + `":"` + s.st.id + `"`
 	var out sample
 	var pcs []uintptr
@@ -239,7 +375,7 @@ func (s *Scheduler) labelledSample() sample {
 		}
 		pcs, label = nil, false
 	}
-	sc := bufio.NewScanner(&buf)
+	sc := bufio.NewScanner(strings.NewReader(text))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()

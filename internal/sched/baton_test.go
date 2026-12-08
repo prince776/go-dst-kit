@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,5 +183,75 @@ func TestRunOutlivesWatcher(t *testing.T) {
 	}
 	if busy != 0 {
 		t.Fatal("Run returned while its watcher was still sampling: it may read the run's Tasks after Run, as Release clears them")
+	}
+}
+
+// Verifies: [sample-is-the-step]
+// Fails if: N runs stalled at once take N goroutine profiles (their
+// watchers share one: the profile is process-wide, and one walk a tick
+// serves them all); a watcher reads a profile whose stop-the-world
+// started before its request (it may predate the step, naming the wrong
+// task); or the sampler goroutine is left running once no run's watcher
+// wants samples.
+func TestStallSamplesShared(t *testing.T) {
+	base := runtime.NumGoroutine()
+	var profiles atomic.Int32
+	profileHook = func() { profiles.Add(1) }
+	defer func() { profileHook = nil }()
+
+	// Several runs, each stalled past StallWarn in a raw wait over the
+	// same window. Their watchers ask for many labelled samples but share
+	// the profiles the sampler takes; without sharing every sample is its
+	// own profile. Every blocked warning lands.
+	runs := 6
+	var all sync.WaitGroup
+	warned := make(chan []Warning, runs)
+	for range runs {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			var release sync.WaitGroup
+			release.Add(1)
+			s := New(Options{Seed: 1, StallWarn: 40 * time.Millisecond, BusyAfter: 10 * time.Second})
+			root := s.Spawn(s.NewMachine("m"), "waiter", release.Wait)
+			done := make(chan error, 1)
+			go func() { done <- s.Run(root.Done) }()
+			time.AfterFunc(500*time.Millisecond, release.Done)
+			<-done
+			warned <- s.Warnings()
+			s.Shutdown()
+		}()
+	}
+	sampleRequests.Store(0)
+	all.Wait()
+	for range runs {
+		ws := <-warned
+		if len(ws) != 1 || ws[0].Kind != "blocked" || ws[0].What != "lock or WaitGroup" {
+			t.Fatalf("a stalled run's watcher, sharing the profile: warned of %+v", ws)
+		}
+	}
+	if got, wantLess := profiles.Load(), sampleRequests.Load(); got >= wantLess {
+		t.Fatalf("%d labelled samples took %d goroutine profiles; the watchers share them", wantLess, got)
+	} else {
+		t.Logf("%d labelled samples shared %d goroutine profiles", wantLess, got)
+	}
+
+	// A profile whose stop-the-world started before the request is never
+	// the step's: a stale latest isn't enough, a fresh one is taken.
+	sampler.mu.Lock()
+	stale := sampler.latest
+	sampler.latest.start = time.Now().Add(-time.Hour)
+	sampler.mu.Unlock()
+	before := sampler.seq
+	if got := samplerGet(time.Now()); got.seq == stale.seq || sampler.seq == before {
+		t.Fatalf("a profile predating the request was used (seq %d, requested after %d)", got.seq, before)
+	}
+
+	// No run left: the sampler has stopped, leaving nothing running.
+	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > base && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > base {
+		t.Fatalf("%d goroutines outlive the last run's watcher (base %d): the sampler didn't stop", n, base)
 	}
 }

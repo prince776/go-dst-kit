@@ -324,6 +324,17 @@ fake of your own that holds much data should implement or register one
   as the step's, so a run blocked outside the World was never warned
   of. The watcher now looks again next tick, and warns once the holder
   is visible, as it promises to.
+- **Runs sharing a process share the stall watcher's goroutine
+  profile.** The profile is process-wide and costs the same however many
+  runs read it (a stop-the-world and a stack walk of every goroutine),
+  but each run's watcher used to take its own, so several runs in one
+  process (`-dst.inprocess`, or a test that runs seeds itself) serialized
+  several walks a tick on the stop-the-world. On a loaded machine a
+  sample could then outlast the step it was for and be dropped — a sample
+  is only taken as a step's if the step is still holding the baton when
+  it is done — so a real stall went unwarned. One sampler, up while any
+  run is, now takes the profile for every run's watcher, and each parses
+  it for its own run's label.
 - **`disk.holes` hits a never-synced file at its configured rate.** In
   an ordered disk's crash, a file that had never been synced drew
   `disk.holes` once per unsynced write, so it got holes in almost every

@@ -189,6 +189,17 @@ detectors read it:
 
   A real wait shorter than `StallWarn` slips under the watcher, and
   `dstlint` is the safety net for those.
+
+  The profile is process-wide and costs the same however many runs read
+  it (a stop-the-world and a stack walk of every goroutine), so the runs
+  sharing a process take one profile between them, not one each: a
+  single sampler, up while any run is, serves every run's watcher, and
+  each watcher parses it for its own run's label. Without that, three
+  concurrent runs would serialize three walks a tick on the
+  stop-the-world, each amplifying the others, until a sample outlasts
+  the step it was for — and a sample is only taken as a step's if the
+  step is still holding the baton when the sample is done, so a slow
+  enough sample means a real stall is never warned of.
 - **Foreign goroutines.** A goroutine started outside the World that
   waits on a simulated context fails the run.
 

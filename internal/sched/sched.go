@@ -2041,6 +2041,10 @@ func (s *Scheduler) Run(done func() bool) error {
 		close(stopWatch)
 		<-watched // nothing of the run is read once Run returns ([run-outlives-watcher])
 	}()
+	// The shared labelled-profile sampler runs while this run's watcher
+	// may want samples; it stops when the last run's watcher is gone.
+	deregister := samplerRegister()
+	defer deregister()
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
 	go func() {
 		defer close(watched)
