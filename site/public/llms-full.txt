@@ -1646,13 +1646,13 @@ The test passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.397s (1431x), 4822728 steps
+    100 seeds from 1: 33m20s simulated in 3.042s (658x), 4834474 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      371 times
+          point index.add: fail                               29 seeds ( 29.0%)      370 times
           point index.add: fail-after                         24 seeds ( 24.0%)      282 times
-          point index.add: slow                               28 seeds ( 28.0%)      612 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2129 times
+          point index.add: slow                               28 seeds ( 28.0%)      611 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2130 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -1849,7 +1849,7 @@ The default is then 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 228ms (876x), 464840 steps
+    10 seeds from 1: 3m20s simulated in 463ms (432x), 465043 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -1916,8 +1916,8 @@ The test reports the gauge to the runner as a progress quantity:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 12.676s (473x), 21015239 steps
-          a fork struck                                       70 seeds ( 23.3%)       75 times
+    300 seeds from 1: 1h40m0s simulated in 29.675s (202x), 20447918 steps
+          a fork struck                                       73 seeds ( 24.3%)       83 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -11768,19 +11768,19 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     ctx is done. A ctx already done when Call starts means the request is never
     sent: op doesn't run.
 
-    The op's context. When the service (name's part before the first ".":
-    "azuretable" for "azuretable.put") is a host of the simulation (dsttest's
-    Harness.Service), the call also crosses the network to it and back:
-    a request arriving at a service host that is off (service.outage) or whose
-    process is dead is refused (errs.Before(), op not run); a cut link or a
-    paused service holds the request (op not yet run) or the reply (op ran)
-    until it can cross, or ctx is done (ctx.Err()); a slow link slows each
-    way ([call-crosses-to-services]). The service's side of the call -- the
-    decision, the latency, op and its Steps, the reply's crossing -- then runs
-    as a goroutine of the service host's process, and op is handed a context
-    of its own: it carries the service host's World (so dst.FromContext and
-    dst.Step in op belong to the service's machine) and no cancellation from
-    the caller -- a request the service received is finished even if the
+    Services you run as hosts. When the service (name's part before the first
+    ".": "azuretable" for "azuretable.put") is a host of the simulation
+    (dsttest's Harness.Service), the call also crosses the network to it and
+    back: a request arriving at a service host that is off (service.outage)
+    or whose process is dead is refused (errs.Before(), op not run);
+    a cut link or a paused service holds the request (op not yet run) or the
+    reply (op ran) until it can cross, or ctx is done (ctx.Err()); a slow link
+    slows each way ([call-crosses-to-services]). The service's side of the call
+    -- the decision, the latency, op and its Steps, the reply's crossing --
+    then runs as a goroutine of the service host's process, and op is handed a
+    context of its own: it carries the service host's World (so dst.FromContext
+    and dst.Step in op belong to the service's machine) and no cancellation
+    from the caller -- a request the service received is finished even if the
     caller gives up -- with the caller's other values kept. Use op's ctx,
     not the captured caller's: a fake should act like a server that received the
     request, on the machine that received it. The caller waits for the reply
