@@ -144,8 +144,9 @@ func (e Errors) after() error {
 // on on the service host (its effect lands after the caller gave up), or
 // dying with the service host -- a crash, power loss or kill of the
 // service host ends the in-flight work (the effect never lands; the
-// caller's ctx ends the call), while a crash of the caller's host doesn't
-// (the reply is dropped, the effect still lands). For a call with no
+// caller's ctx ends the call, or, for a ctx that is never done, as Do's,
+// the death itself does, with errs.Before()), while a crash of the
+// caller's host doesn't (the reply is dropped, the effect still lands). For a call with no
 // service host (callSim), op gets the caller's ctx.
 //
 // In the real World Call just returns op(ctx).
@@ -286,6 +287,25 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 			ch.Send(reply{res: res, err: err})
 		}
 	})
+	if ctx.Done() == nil {
+		// A ctx that never ends (Do's): nothing but the reply would end the
+		// wait, and a service host that dies sends none. It looks now and
+		// then, and a death ends the call as a refusal does.
+		inc := sw.m.Inc()
+		for {
+			var got reply
+			replied := false
+			t := w.NewTimer(serviceRetry)
+			Select2(w, OnRecv(ch, func(r reply, ok bool) { got, replied = r, ok }), OnRecv(t.C, func(time.Time, bool) {}))
+			t.Stop()
+			if replied {
+				return got.res, got.err
+			}
+			if !inc.Alive() {
+				return zero, errs.before() // the service host died: no reply comes
+			}
+		}
+	}
 	var got reply
 	slept := false
 	Select2(w, OnRecv(ch, func(r reply, ok bool) { got, slept = r, ok }), OnDone(ctx, func() {}))
@@ -437,7 +457,9 @@ func (c serviceCtx) Value(key any) any {
 }
 
 // Do is Call for an operation that returns only an error, with no
-// context and ErrInjected for both faults.
+// context and ErrInjected for both faults. With no context to end the
+// wait, a service host that dies while it works ends the call with
+// ErrInjected, as a refused request does.
 func Do(w *World, name string, op func() error) error {
 	if w.s == nil {
 		return op()

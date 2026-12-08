@@ -350,3 +350,51 @@ func TestCallerHostCrashLeavesServiceWorking(t *testing.T) {
 		t.Errorf("the effect never landed although only the caller's host crashed: the service's work wrongly died with the caller")
 	}
 }
+
+// Verifies: [call-crosses-to-services]
+// Fails if: dst.Do (whose context is never done) to a service host killed
+// while the operation runs on it waits for good -- the call never returns
+// -- instead of ending with dst.ErrInjected, the effect never landing; or,
+// the negative case, a Do to a service host that lives returns other than
+// the operation's nil, or its effect doesn't land.
+func TestDoEndsWhenServiceHostDies(t *testing.T) {
+	for _, kill := range []bool{true, false} {
+		var effected, returned bool
+		var doErr error
+		res := runSeed(1, Options{
+			FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond,
+		}, func(h *Harness) {
+			var svc *Host
+			svc = h.Service("svc", func(w *dst.World) { w.Sleep(time.Hour) })
+			h.Go(func(w *dst.World) {
+				w.Sleep(time.Millisecond)
+				started := dst.MakeChan[struct{}](w, 1)
+				if kill {
+					w.Go(func() {
+						started.Recv() // the op is running
+						w.Sleep(time.Millisecond)
+						svc.Kill() // the service host dies mid-op
+					})
+				}
+				doErr = dst.Do(w, "svc.put", func() error {
+					started.TrySend(struct{}{})
+					w.Sleep(200 * time.Millisecond) // the service working
+					effected = true
+					return nil
+				})
+				returned = true
+			})
+		}, nil)
+		if res.Err != nil {
+			t.Fatalf("kill %v: %v", kill, res.Err)
+		}
+		switch {
+		case !returned:
+			t.Errorf("kill %v: dst.Do never returned", kill)
+		case kill && (!errors.Is(doErr, dst.ErrInjected) || effected):
+			t.Errorf("a Do whose service host died mid-op: err %v, effect landed %v; want ErrInjected and no effect", doErr, effected)
+		case !kill && (doErr != nil || !effected):
+			t.Errorf("a Do to a live service host: err %v, effect landed %v; want nil and the effect", doErr, effected)
+		}
+	}
+}

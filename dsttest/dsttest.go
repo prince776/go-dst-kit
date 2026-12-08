@@ -140,8 +140,10 @@
 //     effect lands after the caller gave up, or dies with the service
 //     host: the work belongs to the service host's process, so a fault on
 //     the service host interrupts it, and a crash of the caller's host
-//     doesn't. Host and process faults don't choose service hosts;
-//     service.outage does.
+//     doesn't. A call whose ctx is never done (dst.Do's) ends with
+//     errs.Before() (ErrInjected) once the service host dies under it,
+//     never waiting for good. Host and process faults don't choose
+//     service hosts; service.outage does.
 //   - [killed-defers-dont-write] A process killed (or its host powered
 //     off) runs none of its deferred functions mid-run: a deferred write
 //     and sync is never on disk for its restart, or for a Final check.
