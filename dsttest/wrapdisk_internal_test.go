@@ -19,12 +19,18 @@ type unwrapping struct{ thinDisk }
 
 func (u unwrapping) Unwrap() any { return u.Disk }
 
+// fsUnwrapping is thinDisk saying what it wraps as a dst.FS (the shape a
+// wrapper of the filesystem alone has).
+type fsUnwrapping struct{ thinDisk }
+
+func (u fsUnwrapping) Unwrap() dst.FS { return u.Disk }
+
 // Verifies: [wrapper-keeps-capabilities]
 // Fails if: a disk wrapped by a type with only device.Disk's methods, but
-// an Unwrap, loses LockFile, or never fills, stalls or corrupts (its own
-// full and stalled periods, OnCorrupt) over 20 seeds that turn disk.full,
-// disk.stall and disk.corrupt on; or (the negative) the same wrapper
-// without Unwrap does any of them.
+// an Unwrap (Unwrap() any, or Unwrap() dst.FS), loses LockFile, or never
+// fills, stalls or corrupts (its own full and stalled periods, OnCorrupt)
+// over 20 seeds that turn disk.full, disk.stall and disk.corrupt on; or
+// (the negative) the same wrapper without Unwrap does any of them.
 func TestWrapperKeepsCapabilities(t *testing.T) {
 	run := func(wrap func(device.Disk) device.Disk) (map[string]int, []string) {
 		hits := map[string]int{}
@@ -58,16 +64,21 @@ func TestWrapperKeepsCapabilities(t *testing.T) {
 		}
 		return hits, bad
 	}
-	hits, bad := run(func(d device.Disk) device.Disk { return unwrapping{thinDisk{d}} })
-	for _, e := range bad {
-		t.Error(e)
-	}
-	for _, f := range []string{"disk.full", "disk.stall", "disk.corrupt"} {
-		if hits[f] == 0 {
-			t.Errorf("%s never acted on the wrapped disk in 20 seeds", f)
+	for name, wrap := range map[string]func(device.Disk) device.Disk{
+		"Unwrap() any":    func(d device.Disk) device.Disk { return unwrapping{thinDisk{d}} },
+		"Unwrap() dst.FS": func(d device.Disk) device.Disk { return fsUnwrapping{thinDisk{d}} },
+	} {
+		hits, bad := run(wrap)
+		for _, e := range bad {
+			t.Errorf("%s: %s", name, e)
+		}
+		for _, f := range []string{"disk.full", "disk.stall", "disk.corrupt"} {
+			if hits[f] == 0 {
+				t.Errorf("%s: %s never acted on the wrapped disk in 20 seeds", name, f)
+			}
 		}
 	}
-	hits, _ = run(func(d device.Disk) device.Disk { return thinDisk{d} })
+	hits, _ := run(func(d device.Disk) device.Disk { return thinDisk{d} })
 	if hits["disk.full"]+hits["disk.stall"]+hits["disk.corrupt"] > 0 {
 		t.Errorf("without Unwrap, the wrapper was acted on: %v (the test can't tell Unwrap matters)", hits)
 	}

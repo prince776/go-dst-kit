@@ -118,9 +118,10 @@
 //     when its main process isn't running (dead or terminating), or it is
 //     frozen or lost; another process's death or pause doesn't count.
 //   - [wrapper-keeps-capabilities] A disk wrapped by a type that has only
-//     device.Disk's methods and an Unwrap keeps what the disk can do: the
-//     dst helpers (LockFile) and the faults that need a capability
-//     (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
+//     device.Disk's methods and an Unwrap (Unwrap() any, or Unwrap()
+//     dst.FS) keeps what the disk can do: the dst helpers (LockFile) and
+//     the faults that need a capability (disk.full, disk.stall,
+//     disk.corrupt) find it through Unwrap.
 //   - [start-dir] A process starts in its start directory (Dir, the
 //     disk's root by default), and a restart (a kill and PowerOn, a power
 //     loss and the boot) relaunches it there, as a parent relaunching a

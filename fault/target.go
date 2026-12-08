@@ -3,6 +3,7 @@ package fault
 import (
 	"hash/fnv"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -302,22 +303,48 @@ func AnyService() Chooser[Host] {
 }
 
 // As reports whether v, or what it wraps, is a T, and returns the first
-// T along v's Unwrap() any chain: a wrapper of a device keeps what the
-// device can do. It is dst.As for components (which also follows
-// Unwrap() dst.FS and dst.File), in a package that imports only std.
+// T along v's Unwrap chain: a wrapper of a device keeps what the device
+// can do. It follows the Unwrap shapes dst.As does (Unwrap() any,
+// Unwrap() dst.FS, Unwrap() dst.File), so a fault finds a capability
+// wherever the dst helpers do; the dst ones by their names, as this
+// package imports only std ([std-only]).
 func As[T any](v any) (T, bool) {
 	for range 64 { // a cycle can't hang it
 		if t, ok := v.(T); ok {
 			return t, true
 		}
-		u, ok := v.(interface{ Unwrap() any })
-		if !ok {
+		if v = unwrap(v); v == nil {
 			break
 		}
-		v = u.Unwrap()
 	}
 	var zero T
 	return zero, false
+}
+
+// dstPath is package dst's import path.
+const dstPath = "github.com/prince776/go-dst-kit/dst"
+
+// unwrap is what v wraps (nil: nothing): its Unwrap() any, or its Unwrap
+// returning a dst.FS or a dst.File.
+func unwrap(v any) any {
+	if u, ok := v.(interface{ Unwrap() any }); ok {
+		return u.Unwrap()
+	}
+	if v == nil {
+		return nil
+	}
+	m, ok := reflect.TypeOf(v).MethodByName("Unwrap")
+	if !ok || m.Type.NumIn() != 1 || m.Type.NumOut() != 1 {
+		return nil
+	}
+	if out := m.Type.Out(0); out.Kind() != reflect.Interface || out.PkgPath() != dstPath || out.Name() != "FS" && out.Name() != "File" {
+		return nil
+	}
+	r := reflect.ValueOf(v).Method(m.Index).Call(nil)[0]
+	if r.IsNil() {
+		return nil
+	}
+	return r.Interface()
 }
 
 // Devices is the devices whose Value (or what it wraps: As) is a T, on hosts that are up and not
