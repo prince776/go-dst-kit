@@ -146,7 +146,7 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 // context in a World (Select with OnDone, or Done(ctx).Recv()).
 func Done(ctx context.Context) Chan[struct{}] {
 	if c, ok := ctx.(*simCtx); ok {
-		return Chan[struct{}]{sim: c.sig, kind: recvOnly}
+		return Chan[struct{}]{sim: c.sig}
 	}
 	d := ctx.Done()
 	if d == nil {
@@ -154,7 +154,7 @@ func Done(ctx context.Context) Chan[struct{}] {
 	}
 	if sched.Active() { // no Value walk in production ([real-done-is-ctx-done])
 		if c, ok := ctx.Value(simCtxKey{}).(*simCtx); ok && c.inner.Done() == d {
-			return Chan[struct{}]{sim: c.sig, kind: recvOnly}
+			return Chan[struct{}]{sim: c.sig}
 		}
 		if sched.CurrentTask() != nil {
 			panic(fmt.Sprintf("dst: a simulated World can't wait on a %T; derive contexts with dst.WithCancel, WithTimeout or WithDeadline", ctx))
@@ -197,6 +197,7 @@ func newSimCtx(w *World, parent context.Context, api string) *simCtx {
 	}
 	claimCheck(w, parent, api) // the new context carries w ([ctx-helper-world-wins])
 	c := &simCtx{parent: parent, w: w, sig: sched.NewChan[struct{}](w.s, 0)}
+	c.sig.Kind = recvOnly // Done hands it out receive-only
 	c.inner, c.innerCancel = context.WithCancelCause(context.Background())
 	c.link()
 	return c

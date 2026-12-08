@@ -23,7 +23,16 @@ type Chan[T any] struct {
 	closed bool
 	recvq  []*Waiter[T]
 	sendq  []*Waiter[T]
+	// Kind marks a channel handed out receive-only or as a timer's; set
+	// by its maker, before anyone else holds it.
+	Kind uint8
 }
+
+// Chan.Kind's bits.
+const (
+	ChanRecvOnly uint8 = 1 << iota // handed out receive-only (a timer's C, a context's Done)
+	ChanTimer                      // a timer's or ticker's: Len and Cap are 0
+)
 
 // SelState is shared by every waiter of one select: the first to fire wins.
 type SelState struct {

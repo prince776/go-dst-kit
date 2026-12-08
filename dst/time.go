@@ -39,7 +39,7 @@ func (w *World) NewTimer(d time.Duration) *Timer {
 		return &Timer{C: RecvOnly(t.C), real: t}
 	}
 	w.deadUse("start a timer")
-	t := &Timer{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w}
+	t := &Timer{C: Chan[time.Time]{sim: newTimerChan(w.s)}, w: w}
 	if w.s.Owns() { // else another run's World ([misuse-reported])
 		t.arm(d)
 	}
@@ -150,7 +150,7 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 		return &Ticker{C: RecvOnly(t.C), real: t}
 	}
 	w.deadUse("start a ticker")
-	t := &Ticker{C: Chan[time.Time]{sim: sched.NewChan[time.Time](w.s, 1), kind: recvOnly | timerChan}, w: w, d: d}
+	t := &Ticker{C: Chan[time.Time]{sim: newTimerChan(w.s)}, w: w, d: d}
 	if w.s.Owns() {
 		t.arm()
 	}
@@ -207,4 +207,11 @@ func (t *Ticker) Reset(d time.Duration) {
 	t.Stop()
 	t.d = d
 	t.arm()
+}
+
+// newTimerChan is a timer's or ticker's C: simulated, receive-only.
+func newTimerChan(s *sched.Scheduler) *sched.Chan[time.Time] {
+	c := sched.NewChan[time.Time](s, 1)
+	c.Kind = recvOnly | timerChan
+	return c
 }

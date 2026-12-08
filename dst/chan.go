@@ -11,26 +11,33 @@ import (
 // channel: sends and receives block forever, and it's never ready in a
 // Select.
 type Chan[T any] struct {
-	rw   chan T   // real, bidirectional
-	ro   <-chan T // real, receive side
-	sim  *sched.Chan[T]
-	kind chanKind // a simulated channel's: receive-only, a timer's
+	rw  chan T   // real, bidirectional
+	ro  <-chan T // real, receive side
+	sim *sched.Chan[T]
 }
 
-// chanKind marks a simulated channel handed out receive-only (a timer's
-// C, a context's Done), as Go's types make the real ones
-// ([timer-chans-receive-only]), and a timer's, whose Len and Cap are
-// Go 1.23's ([timer-chans-unbuffered]).
-type chanKind uint8
-
+// A simulated channel handed out receive-only (a timer's C, a context's
+// Done) is marked on the simulated channel itself (sched.Chan.Kind), as
+// Go's types make the real ones ([timer-chans-receive-only]); a timer's
+// has Go 1.23's Len and Cap ([timer-chans-unbuffered]). The mark is not
+// a field of Chan: that would make every Chan, and so every Op a Select2
+// passes, bigger on the real World's path too.
 const (
-	recvOnly chanKind = 1 << iota
-	timerChan
+	recvOnly  = sched.ChanRecvOnly
+	timerChan = sched.ChanTimer
 )
+
+// kind is a simulated channel's mark, and 0 for any other.
+func (c Chan[T]) kind() uint8 {
+	if c.sim == nil {
+		return 0
+	}
+	return c.sim.Kind
+}
 
 // sendable panics for a receive-only channel, simulated or real.
 func (c Chan[T]) sendable(op string) {
-	if c.kind&recvOnly != 0 || (c.rw == nil && c.ro != nil) {
+	if c.kind()&recvOnly != 0 || (c.rw == nil && c.ro != nil) {
 		panic("dst: " + op + " a receive-only channel")
 	}
 }
@@ -166,7 +173,7 @@ func (c Chan[T]) All() iter.Seq[T] {
 // Len is len(c).
 func (c Chan[T]) Len() int {
 	switch {
-	case c.kind&timerChan != 0:
+	case c.kind()&timerChan != 0:
 		return 0 // Go 1.23's timer channels are synchronous
 	case c.sim != nil:
 		return c.sim.Len()
@@ -179,7 +186,7 @@ func (c Chan[T]) Len() int {
 // Cap is cap(c).
 func (c Chan[T]) Cap() int {
 	switch {
-	case c.kind&timerChan != 0:
+	case c.kind()&timerChan != 0:
 		return 0
 	case c.sim != nil:
 		return c.sim.Cap()
