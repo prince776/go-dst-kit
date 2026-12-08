@@ -313,6 +313,98 @@ func TestParallelSimulationsShareAGlobalLock(t *testing.T) {
 	t.Logf("%d of 4 runs failed for the sharing", shared)
 }
 
+// Verifies: [shared-lock-is-misuse]
+// A lock remembers the simulation that last used it, not the one that
+// holds it, so a waiter's checks can miss the holder. Simulation Y passes
+// its Lock's check (Y used the lock last) and is paused, for real, at the
+// Lock's scheduling point; simulation Z then uses the lock (its misuse)
+// and ends; X uses it after Z (an ended run: nothing to report) and frees
+// it again; Y's Lock goes on and takes it; X waits for it seeing only
+// itself as the lock's last user. X deadlocks on a lock Y holds: the run
+// must fail as the sharing misuse, not as a deadlock.
+// Fails if X's run reports a deadlock (or anything but the misuse), or
+// the interleaving is never reached (the test would prove nothing).
+func TestSharedLockTakenOutOfSight(t *testing.T) {
+	t.Run("Mutex", func(t *testing.T) { lockTakenOutOfSight(t, func() sync.Locker { return &dst.Mutex{} }) })
+	t.Run("RWMutex", func(t *testing.T) { lockTakenOutOfSight(t, func() sync.Locker { return &dst.RWMutex{} }) })
+}
+
+func lockTakenOutOfSight(t *testing.T, newLock func() sync.Locker) {
+	for seed := uint64(1); seed <= 32; seed++ {
+		m := newLock()
+		var window, noWindow, yPaused, xUsed, yHolds, xEnded atomic.Bool
+		yDone := make(chan error, 1)
+		go func() {
+			yDone <- simworld.Run(simworld.Options{Seed: seed}, func(w *dst.World) {
+				m.Lock() // Y is the lock's last user
+				m.Unlock()
+				atLock, locked := false, false
+				w.Go(func() {
+					for !atLock {
+						w.Gosched()
+					}
+					if locked {
+						return // main took the lock first: no window with this seed
+					}
+					// Run at main's Lock's scheduling point, after its check
+					// (no scheduling point between atLock and the check).
+					window.Store(true)
+					yPaused.Store(true)
+					for !xUsed.Load() {
+						time.Sleep(time.Millisecond) // Y paused, for real
+					}
+				})
+				atLock = true
+				m.Lock()
+				locked = true
+				if !window.Load() {
+					noWindow.Store(true)
+					m.Unlock()
+					return
+				}
+				yHolds.Store(true)
+				for !xEnded.Load() {
+					w.Sleep(time.Millisecond)
+				}
+				m.Unlock()
+			}).Err
+			yHolds.Store(true) // (if Y ended early, X isn't left waiting)
+		}()
+		for !yPaused.Load() && !noWindow.Load() {
+			time.Sleep(time.Millisecond)
+		}
+		if noWindow.Load() {
+			if err := <-yDone; err != nil {
+				t.Fatalf("seed %d: Y: %v", seed, err)
+			}
+			continue
+		}
+		if r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) { m.Lock(); m.Unlock() }); !sharedErr(r.Err) {
+			t.Fatalf("seed %d: Z, using the lock Y used last: %v, want the sharing misuse", seed, r.Err)
+		}
+		r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
+			m.Lock() // after Z, which has ended: nothing to report
+			m.Unlock()
+			xUsed.Store(true)
+			for !yHolds.Load() {
+				w.Sleep(time.Millisecond)
+			}
+			m.Lock() // Y holds it; X is the lock's last user
+			m.Unlock()
+		})
+		xUsed.Store(true) // (if X ended early, Y isn't left paused)
+		xEnded.Store(true)
+		if !sharedErr(r.Err) {
+			t.Errorf("seed %d: X, waiting for the lock Y holds: %v, want the sharing misuse", seed, r.Err)
+		}
+		if err := <-yDone; err != nil && !sharedErr(err) {
+			t.Errorf("seed %d: Y: %v", seed, err)
+		}
+		return
+	}
+	t.Fatal("no seed reached the window: the test proves nothing")
+}
+
 // sharedWG and sharedCond are package-level too: every Wait on them
 // checks the run they were last waited on in.
 var (

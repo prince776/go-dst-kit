@@ -759,6 +759,11 @@ type Task struct {
 	// it runs: a kill before then passes the wake-up on
 	// ([wakeup-survives-kill]).
 	wokenBy any
+	// heldBy, while the task waits in ParkOnLock, says whether what it
+	// waits for (the queue's key) is held by a goroutine of another run
+	// ([shared-lock-is-misuse]).
+	heldBy  func(key any, s *Scheduler) string
+	parkKey any
 	// call is the dst.Call whose operation the task is running (dst.Step
 	// finds it here), or nil.
 	call any
@@ -1872,6 +1877,23 @@ func (s *Scheduler) ParkOn(key any, why string) {
 	s.Park(why)
 }
 
+// ParkOnLock is ParkOn for a wait on a lock: if the run deadlocks while
+// the task waits there, heldBy(key, s) is asked whether a goroutine of
+// another run holds the lock (a message, else ""), and if one does the
+// run fails as misuse with that message, not as a deadlock
+// ([shared-lock-is-misuse]). heldBy is a plain function, not a
+// closure, so a wait allocates nothing more.
+func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Scheduler) string) {
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	t.heldBy, t.parkKey = heldBy, key
+	s.queues[key] = append(s.queues[key], t)
+	s.Park(why)
+	t.heldBy, t.parkKey = nil, nil
+}
+
 // WakeOne readies the longest-waiting live task parked on key.
 func (s *Scheduler) WakeOne(key any) bool {
 	q := s.queues[key]
@@ -2455,7 +2477,20 @@ func (s *Scheduler) afterStep() {
 	})
 }
 
+// deadlock is the run's failure when no goroutine can run and no timer
+// is pending. It is misuse instead when a goroutine waits for a lock a
+// goroutine of another run holds ([shared-lock-is-misuse]): the
+// checks made as it began to wait can miss such a holder (a lock knows
+// the run that used it last, not the one holding it), and the deadlock
+// isn't this run's.
 func (s *Scheduler) deadlock() error {
+	for _, t := range s.tasks {
+		if t.state == parked && !t.killed && t.heldBy != nil {
+			if msg := t.heldBy(t.parkKey, s); msg != "" {
+				return &MisuseError{msg: fmt.Sprintf("goroutine %s waits for a lock no goroutine of this run holds: %s", t, msg)}
+			}
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "deadlock at t=%v: no goroutine can run and no timer is pending", s.now)
 	for _, t := range s.tasks {

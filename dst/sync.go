@@ -50,6 +50,15 @@ import (
 //     shared with a dead process ([globals-outlive-processes]), which
 //     would otherwise hang as a deadlock. (Read locks a killed goroutine
 //     holds aren't tracked.)
+//   - [shared-lock-is-misuse] In a simulation, a run that deadlocks while
+//     one of its goroutines waits for a Mutex (or an RWMutex's write lock)
+//     that a goroutine of another simulation holds fails as misuse naming
+//     the sharing, not as a deadlock: the lock is shared between
+//     simulations (a package-level lock and parallel seeds). The checks
+//     made as a goroutine begins to wait can miss such a holder, as a
+//     lock knows the simulation that used it last, not the one holding
+//     it; the run's end can't. (A lock held by real code, or read locks,
+//     aren't tracked: that stays a deadlock naming the lock.)
 type Mutex struct {
 	obj     sched.ObjID // its number in a run recording its steps
 	mu      sync.Mutex
@@ -88,7 +97,7 @@ func (m *Mutex) Lock() {
 				checkShared(s, "dst.Mutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.Mutex", m.holder.Load())
 				m.waiters.Add(1)
-				s.ParkOn(m, "lock")
+				s.ParkOnLock(m, "lock", mutexHeldElsewhere)
 				m.waiters.Add(-1)
 			}
 			m.holder.Store(s.Running())
@@ -110,18 +119,45 @@ func (m *Mutex) Lock() {
 // deadlock later.
 func checkShared(s *sched.Scheduler, what string, lock bool, seen ...*sched.Scheduler) {
 	for _, o := range seen {
-		switch {
-		case o == nil || o == s:
-		case o.Live():
-			s.Misuse(what + " shared between simulations running at once (a package-level variable?): " +
-				"one simulation can't wake another's goroutines, and the seeds would depend on each other. " +
-				"Make it per instance (a field of the system under test), or run the seeds one at a time (Parallel: 1)")
-		case lock:
-			s.Misuse(what + " held by a goroutine of another simulation, which has ended (a package-level variable " +
-				"shared between simulations?): no goroutine of this one can release it. " +
-				"Make it per instance (a field of the system under test)")
+		if msg := sharedMsg(s, what, lock, o); msg != "" {
+			s.Misuse(msg)
 		}
 	}
+}
+
+// sharedMsg is checkShared's verdict on one scheduler o: the misuse, or
+// "" if o is s (or none).
+func sharedMsg(s *sched.Scheduler, what string, lock bool, o *sched.Scheduler) string {
+	switch {
+	case o == nil || o == s:
+	case o.Live():
+		return what + " shared between simulations running at once (a package-level variable?): " +
+			"one simulation can't wake another's goroutines, and the seeds would depend on each other. " +
+			"Make it per instance (a field of the system under test), or run the seeds one at a time (Parallel: 1)"
+	case lock:
+		return what + " held by a goroutine of another simulation, which has ended (a package-level variable " +
+			"shared between simulations?): no goroutine of this one can release it. " +
+			"Make it per instance (a field of the system under test)"
+	}
+	return ""
+}
+
+// mutexHeldElsewhere and rwHeldElsewhere tell a run that has deadlocked
+// with a goroutine waiting for the lock (key) whether a goroutine of
+// another simulation holds it ([shared-lock-is-misuse]).
+func mutexHeldElsewhere(key any, s *sched.Scheduler) string {
+	return heldElsewhere(s, "dst.Mutex", key.(*Mutex).holder.Load())
+}
+
+func rwHeldElsewhere(key any, s *sched.Scheduler) string {
+	return heldElsewhere(s, "dst.RWMutex", key.(*RWMutex).writer.Load())
+}
+
+func heldElsewhere(s *sched.Scheduler, what string, holder *sched.Task) string {
+	if holder == nil {
+		return "" // free, held by real code, or a callback's: not known
+	}
+	return sharedMsg(s, what, true, holder.Sched())
 }
 
 // checkHolder is called by a goroutine of s about to wait for a lock that
@@ -238,7 +274,7 @@ func (m *RWMutex) Lock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
-				s.ParkOn(m, "lock (write)")
+				s.ParkOnLock(m, "lock (write)", rwHeldElsewhere)
 				m.waiters.Add(-1)
 			}
 			m.writersWaiting.Add(-1)
@@ -283,7 +319,7 @@ func (m *RWMutex) RLock() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
-				s.ParkOn(m, "lock (read)")
+				s.ParkOnLock(m, "lock (read)", rwHeldElsewhere)
 				m.waiters.Add(-1)
 			}
 			return
