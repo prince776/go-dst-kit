@@ -6,7 +6,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/prince776/go-dst-kit/integration/dsthttp"
 	"github.com/prince776/go-dst-kit/realworld"
@@ -79,6 +81,83 @@ func TestRealWorldPassthrough(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Verifies: [no-unpassable-option], [own-net-through-it]
+// Fails if: with a network of the program's own (realworld.Options.Net),
+// Client drops any field of the client given (Timeout, Jar,
+// CheckRedirect), drops its *http.Transport's settings, or replaces a
+// RoundTripper of its own; or its transport dials anything but that
+// network (the negative: a request through it reaches the network, which
+// refuses it).
+func TestOwnNetClientKeepsFields(t *testing.T) {
+	n := &refuseNet{}
+	w := realworld.New(realworld.Options{Net: n})
+	jar := &memJar{}
+	redirected := false
+	base := &http.Transport{MaxIdleConnsPerHost: 7, DisableCompression: true, ResponseHeaderTimeout: 3 * time.Second}
+	c := &http.Client{
+		Timeout:       42 * time.Second,
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { redirected = true; return nil },
+		Transport:     base,
+	}
+	got := dsthttp.Client(w, c)
+	if got.Timeout != c.Timeout || got.Jar != http.CookieJar(jar) || got.CheckRedirect == nil {
+		t.Fatalf("Client dropped a field: Timeout %v, Jar %v, CheckRedirect set %v", got.Timeout, got.Jar, got.CheckRedirect != nil)
+	}
+	got.CheckRedirect(nil, nil)
+	if !redirected {
+		t.Error("Client's CheckRedirect isn't the one given")
+	}
+	tr, ok := got.Transport.(*http.Transport)
+	if !ok || tr == base {
+		t.Fatalf("Client's Transport is %T (the given one: %v); want a clone dialing the World's network", got.Transport, tr == base)
+	}
+	if tr.MaxIdleConnsPerHost != 7 || !tr.DisableCompression || tr.ResponseHeaderTimeout != 3*time.Second {
+		t.Errorf("the Transport's settings were dropped: %+v", tr)
+	}
+	if _, err := got.Get("http://127.0.0.1:1/"); !errors.Is(err, errRefusedNet) || n.dials != 1 {
+		t.Errorf("a request: %v after %d dials, want the World's network's refusal", err, n.dials)
+	}
+	if base.DialContext != nil {
+		t.Error("the caller's Transport was changed")
+	}
+
+	// No Transport: DefaultTransport's settings, through the network.
+	got = dsthttp.Client(w, &http.Client{Timeout: time.Second})
+	if got.Timeout != time.Second {
+		t.Errorf("Timeout dropped: %v", got.Timeout)
+	}
+	if _, err := got.Get("http://127.0.0.1:1/"); !errors.Is(err, errRefusedNet) || n.dials != 2 {
+		t.Errorf("a request with no Transport: %v after %d dials, want the World's network's refusal", err, n.dials)
+	}
+
+	// A RoundTripper of the caller's own is kept.
+	errMarked := errors.New("marked round trip")
+	rt := roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, errMarked })
+	if _, err := dsthttp.Client(w, &http.Client{Transport: rt}).Get("http://x/"); !errors.Is(err, errMarked) {
+		t.Errorf("a client's own RoundTripper was replaced: %v", err)
+	}
+}
+
+// refuseNet is a network of the program's own that refuses every dial.
+type refuseNet struct{ dials int }
+
+var errRefusedNet = errors.New("refuseNet: refused")
+
+func (n *refuseNet) Listen(string, string) (net.Listener, error) { return nil, errRefusedNet }
+func (n *refuseNet) Dial(string, string) (net.Conn, error)       { n.dials++; return nil, errRefusedNet }
+func (n *refuseNet) DialContext(context.Context, string, string) (net.Conn, error) {
+	n.dials++
+	return nil, errRefusedNet
+}
+func (n *refuseNet) ListenPacket(string, string) (net.PacketConn, error) { return nil, errRefusedNet }
+
+// memJar is a cookie jar that keeps nothing.
+type memJar struct{}
+
+func (*memJar) SetCookies(*url.URL, []*http.Cookie) {}
+func (*memJar) Cookies(*url.URL) []*http.Cookie     { return nil }
 
 type ctxKey struct{}
 

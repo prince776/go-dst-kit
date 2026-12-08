@@ -44,7 +44,10 @@
 //     untouched: Serve is srv.Serve(ln), Shutdown srv.Shutdown(ctx),
 //     Transport the transport given (nil: http.DefaultTransport),
 //     Client the client given (nil: http.DefaultClient), DefaultClient
-//     http.DefaultClient itself. No production option is dropped or
+//     http.DefaultClient itself. With a network of the program's own
+//     (realworld.Options.Net), Client keeps every field of the client
+//     given (Timeout, Jar, CheckRedirect, and its Transport's settings),
+//     only dialing through that network. No production option is dropped or
 //     excused to run in simulation: the simulated World models what it
 //     cheaply can (above) and ignores the rest.
 //   - [server-options-modelled] In both Worlds a handler that takes
@@ -72,7 +75,8 @@
 //   - [own-net-through-it] With a network of the program's own
 //     (realworld.Options.Net), Transport, Client, DefaultClient (one
 //     per World) and the listeners dial and listen through it only,
-//     never the operating system's.
+//     never the operating system's (a client's RoundTripper of its own,
+//     not an *http.Transport, is kept as given: it dials as it does).
 //
 // Depends on: dst
 package dsthttp
@@ -705,9 +709,13 @@ type transportKey struct {
 }
 
 // Client is the http.Client c for w. In the real World on the
-// operating system's network it is c itself (nil: http.DefaultClient);
-// on a network of the program's own it is one client per World,
-// dialing through w.Net(). In a simulated World it is a copy of c
+// operating system's network it is c itself (nil: http.DefaultClient).
+// On a network of the program's own it is a copy of c with every field
+// kept (Timeout, Jar, CheckRedirect) and its Transport's dial swapped
+// for w.Net()'s: an *http.Transport (nil: http.DefaultTransport) as
+// Transport(w, it) makes it, keeping its settings; a RoundTripper of
+// the caller's own is kept as it is, since only it knows how it dials
+// (nil c: DefaultClient(w)). In a simulated World it is a copy of c
 // whose Transport is w's (Transport(w, nil)), keeping c's
 // CheckRedirect and Jar; c's Timeout bounds the whole request on the
 // World's clock.
@@ -719,9 +727,19 @@ func Client(w *dst.World, c *http.Client) *http.Client {
 			}
 			return c
 		}
-		// A network of the program's own: one client per World, as
-		// DefaultClient.
-		return DefaultClient(w)
+		// A network of the program's own: c's settings, dialing
+		// through it.
+		if c == nil {
+			return DefaultClient(w)
+		}
+		out := *c
+		switch t := c.Transport.(type) {
+		case nil:
+			out.Transport = ownNetTransport(w, nil)
+		case *http.Transport:
+			out.Transport = ownNetTransport(w, t)
+		}
+		return &out
 	}
 	if c == nil {
 		c = http.DefaultClient
