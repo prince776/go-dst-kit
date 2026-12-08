@@ -31,6 +31,17 @@
 //     (blocked outside the World) fails the run, naming the task.
 //   - [panic-reported] A panic in a task fails the run with the task's name
 //     and the panic site.
+//   - [goexit-reported] A task that ends by runtime.Goexit (t.FailNow,
+//     t.Fatal or a require.* on the test's own *testing.T, or a library's
+//     Goexit) fails the run with a MisuseError naming the task and the
+//     Goexit's caller, pointing at h.T: never a pass. A task ended by
+//     EndGoroutine (dsttest.T's FailNow, whose failure is already
+//     recorded) and one a kill stopped (parked, never ending) are not
+//     reported.
+//   - [loop-goexit-no-hang] A runtime.Goexit in a callback the scheduler
+//     runs between steps (an Always check, a State or Progress function)
+//     fails the run with a MisuseError, and Run returns:
+//     it never hangs, and the goroutine that called Run goes on.
 //   - [crash-is-final] A crashed machine's tasks never run again.
 //   - [pct-is-legal] PCT scheduling produces only outcomes Go's channel
 //     and select semantics allow.
@@ -48,7 +59,9 @@
 //     run (a raw go statement, a finalizer, a cleanup, a C thread's
 //     callback) fails the run and returns, a no-op: the goroutine goes on
 //     (a later finalizer runs; a C thread's callback doesn't kill the
-//     process). The kit never ends a goroutine with runtime.Goexit.
+//     process). The kit never ends a goroutine with runtime.Goexit on its
+//     own: only EndGoroutine does, when the program asks (dsttest.T's
+//     FailNow).
 //   - [foreign-reads-fail] So does a read of the run's state from one (a
 //     World's clock or randomness, a channel's length, a host's or a
 //     process's Dead or Paused): it gets a harmless value (the run's
@@ -348,8 +361,8 @@ type Scheduler struct {
 	streak   int // consecutive picks of lastPick while others could run
 	pausedN  int // machines paused now
 	eligible []int
-	// loopGoid is the goroutine that calls Run (kept after it returns, to
-	// tell the test's own goroutine from a foreign one); looping is set
+	// loopGoid is the goroutine that runs Run's loop (0 once it has
+	// ended: its goid may be reused); looping is set
 	// while Run runs, for OnLoop, which any goroutine may ask.
 	loopGoid atomic.Uint64
 	looping  atomic.Bool
@@ -748,6 +761,9 @@ type Task struct {
 	spinAddr  uintptr
 	spinN     int
 	softSpin  bool // parked in spinners by AtomicPoint, not YieldToOthers
+	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
+	// (dsttest.T's FailNow), not a stray one ([goexit-reported]).
+	exiting bool
 }
 
 // SetCall sets the call whose operation the task runs (dst.Call's, for
@@ -1201,12 +1217,19 @@ func (t *Task) main(fn func(), labels context.Context) {
 	t.goidShared.Store(t.goid)
 	register(t)
 	t.breakHere()
+	returned := false
 	defer func() {
-		r := recover() // nil for a Goexit: a kill or a misuse
+		// nil for a runtime.Goexit too, which never comes from the kit: a
+		// kill parks the goroutine for good instead and never gets here.
+		r := recover()
 		// Still registered while it ends: what its end runs (OnPanic's
 		// kill and its crash hooks, OnDrain) is within its step, as any
 		// of its code is (a Cond it signals, a lock it releases).
 		defer t.finish()
+		if r == nil && !returned && !t.exiting {
+			t.s.Fail(&MisuseError{msg: fmt.Sprintf("goroutine %s ended with runtime.Goexit: t.FailNow, t.Fatal, t.SkipNow or a require.* on the test's own *testing.T, "+
+				"or a library calling runtime.Goexit. Inside a simulation, assert with h.T(check), whose failures fail the seed ([goexit-reported])", t), Stack: goexitStack()})
+		}
 		if r != nil {
 			if t.Machine != nil && t.s.OnPanic != nil && t.s.OnPanic(t, r) {
 				t.state = finished // this goroutine is ending already
@@ -1229,10 +1252,31 @@ func (t *Task) main(fn func(), labels context.Context) {
 		}
 	}()
 	if t.killed {
+		returned = true
 		return
 	}
 	fn()
+	returned = true
 }
+
+// EndGoroutine ends the calling goroutine on purpose, as dsttest.T's FailNow
+// does: runtime.Goexit for a task of this run (its deferred calls run,
+// and the run doesn't report it as a stray Goexit), a panic that the
+// callback guard takes as a failure already recorded on the loop (an
+// Always check, a timer callback: a Goexit there would end the loop), and
+// a plain runtime.Goexit anywhere else. It never returns.
+func (s *Scheduler) EndGoroutine() {
+	if s.OnLoop() {
+		panic(loopExit{})
+	}
+	if t := CurrentTask(); t != nil && t.s == s {
+		t.exiting = true
+	}
+	runtime.Goexit()
+}
+
+// loopExit is EndGoroutine's panic on the loop goroutine.
+type loopExit struct{}
 
 // finish is the last of a task's goroutine: it forgets the goroutine and
 // hands the baton back. A panic in the ending itself (a crash hook run by
@@ -1485,7 +1529,8 @@ func (s *Scheduler) Misuse(msg string) {
 // finalizer or cleanup, a C thread's callback) it returns: ending it
 // would end every later finalizer in the process, or the process itself
 // on a C thread ([foreign-caller-survives]). The kit never ends a
-// goroutine with runtime.Goexit.
+// goroutine with runtime.Goexit on its own (EndGoroutine is the
+// program's).
 func (s *Scheduler) raise(err error) {
 	s.Fail(err)
 	if goid.Cheap() == s.loopGoid.Load() {
@@ -1505,7 +1550,7 @@ func (s *Scheduler) raise(err error) {
 // failure raise already recorded.
 func loopFailure(r any) bool {
 	switch r.(type) {
-	case *MisuseError, *EscapeError:
+	case *MisuseError, *EscapeError, loopExit:
 		return true
 	}
 	return false
@@ -2038,7 +2083,52 @@ func (s *Scheduler) Resume(m *Machine) {
 
 // Run runs tasks until done reports true, a task fails, or the run
 // deadlocks. done is checked between steps.
+//
+// The loop runs on a goroutine of its own, which Run waits for: a
+// callback between steps (an Always check) that ends
+// its goroutine with runtime.Goexit (t.FailNow on the test's
+// *testing.T) ends that one, and Run reports it as a failure of the run
+// and returns, rather than hanging or ending the caller's goroutine
+// ([loop-goexit-no-hang]). A panic that escapes the loop goes on in the
+// caller, as it did when the loop ran there.
 func (s *Scheduler) Run(done func() bool) error {
+	var (
+		err      error
+		returned bool
+		panicked any
+	)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = r
+				return
+			}
+			if !returned {
+				s.Fail(&MisuseError{msg: "a callback run between steps (an Always check, a State or Progress function) ended the scheduler's goroutine with runtime.Goexit: " +
+					"t.FailNow, t.Fatal, t.SkipNow or a require.* on the test's own *testing.T, or a library calling runtime.Goexit. Inside a simulation, assert with h.T(check), whose failures fail the seed ([loop-goexit-no-hang])", Stack: goexitStack()})
+			}
+		}()
+		// The loop's goroutine ends with Run: its goid may be reused by any
+		// goroutine after, which must not pass for this run's loop.
+		defer s.loopGoid.Store(0)
+		err = s.loop(done)
+		returned = true
+	}()
+	<-ended
+	if panicked != nil {
+		panic(panicked)
+	}
+	if !returned {
+		s.cur = nil // between steps: no task holds the baton; Shutdown parks them all
+		return s.Err()
+	}
+	return err
+}
+
+// loop is Run's loop, on its own goroutine.
+func (s *Scheduler) loop(done func() bool) error {
 	stopWatch, watched := make(chan struct{}), make(chan struct{})
 	defer func() {
 		close(stopWatch)

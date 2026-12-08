@@ -139,6 +139,32 @@ func userStack() string {
 	return strings.Join(out, "\n")
 }
 
+// goexitStack is userStack for a goroutine ending by runtime.Goexit,
+// called from its deferred function: the frames from Goexit's caller,
+// library frames above the user's code left out.
+func goexitStack() string {
+	lines := strings.Split(strings.TrimSpace(string(debug.Stack())), "\n")
+	start := 1
+	for i := 1; i+1 < len(lines); i += 2 {
+		if strings.HasPrefix(lines[i], "runtime.Goexit(") {
+			start = i + 2
+			break
+		}
+	}
+	var out []string
+	for i := start; i+1 < len(lines); i += 2 {
+		fn := lines[i]
+		if len(out) == 0 && (isLibraryFrame(fn) || strings.HasPrefix(fn, "testing.")) {
+			continue // the kit's or testing's frames above the user's code (FailNow's)
+		}
+		if strings.HasPrefix(fn, "github.com/prince776/go-dst-kit/internal/sched.(*Task).main") {
+			break
+		}
+		out = append(out, fn, lines[i+1])
+	}
+	return strings.Join(out, "\n")
+}
+
 // libraryPackages are the packages whose frames are hidden above the
 // user's code in a panic report.
 var libraryPackages = []string{
