@@ -28,7 +28,7 @@ func TestNondeterminismUnlocatable(t *testing.T) {
 			w.Sleep(time.Millisecond)
 		})
 		h.Final("took", func(*dst.World) error {
-			finals.Add(1)
+			finals.Add(1) //dst:ok setup-state: the test runs in process (InProcessForTest); it counts runs across the sweep
 			return fmt.Errorf("took %d", took)
 		})
 	}

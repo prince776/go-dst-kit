@@ -37,7 +37,7 @@ func counterSetup(h *dsttest.Harness) {
 			m.Unlock()
 			locks[i] = m
 		}
-		took = int(nondetAttempts.Add(1) % 8) // the nondeterminism
+		took = int(nondetAttempts.Add(1) % 8) //dst:ok setup-state: process-wide state is the nondeterminism under test
 		locks[took].Lock()
 		locks[took].Unlock()
 		w.Sleep(time.Millisecond)
