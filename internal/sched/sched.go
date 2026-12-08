@@ -41,7 +41,9 @@
 //   - [loop-goexit-no-hang] A runtime.Goexit in a callback the scheduler
 //     runs between steps (an Always check, a State or Progress function)
 //     fails the run with a MisuseError, and Run returns:
-//     it never hangs, and the goroutine that called Run goes on.
+//     it never hangs, and the goroutine that called Run goes on. A panic
+//     that escapes the loop reaches that goroutine as a *LoopPanic with
+//     the value and the loop's stack.
 //   - [crash-is-final] A crashed machine's tasks never run again.
 //   - [pct-is-legal] PCT scheduling produces only outcomes Go's channel
 //     and select semantics allow.
@@ -146,6 +148,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -365,7 +368,11 @@ type Scheduler struct {
 	// ended: its goid may be reused); looping is set
 	// while Run runs, for OnLoop, which any goroutine may ask.
 	loopGoid atomic.Uint64
-	looping  atomic.Bool
+	// callerGoid is the goroutine that called Run (kept after it returns):
+	// the test's own goroutine, which a World operation after the run
+	// panics on, as on the loop.
+	callerGoid atomic.Uint64
+	looping    atomic.Bool
 	// hooking: crash hooks are running ([hooks-dont-wait]).
 	hooking bool
 	// cbOwner is the incarnation whose callback the loop is running (the
@@ -1350,6 +1357,13 @@ func (s *Scheduler) Current() *Task {
 
 const hookMisuse = "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)"
 
+// loopOrCaller reports whether the calling goroutine is the run's loop, or
+// the goroutine that called Run (the test's own, during or after it).
+func (s *Scheduler) loopOrCaller() bool {
+	g := goid.Cheap()
+	return g == s.loopGoid.Load() || g == s.callerGoid.Load()
+}
+
 // stranger reports a World operation of this run made by a goroutine that
 // isn't the task holding its baton, and returns only to a goroutine of no
 // run:
@@ -1366,7 +1380,7 @@ const hookMisuse = "a crash hook (OnCrash: a component's ProcessGone, Crash) mad
 //     itself on a C thread ([foreign-caller-survives]).
 func (s *Scheduler) stranger() {
 	stack := callerStack()
-	if goid.Cheap() == s.loopGoid.Load() {
+	if s.loopOrCaller() {
 		if s.hooking {
 			s.raise(&MisuseError{msg: hookMisuse, Stack: stack})
 		}
@@ -1533,7 +1547,7 @@ func (s *Scheduler) Misuse(msg string) {
 // program's).
 func (s *Scheduler) raise(err error) {
 	s.Fail(err)
-	if goid.Cheap() == s.loopGoid.Load() {
+	if s.loopOrCaller() {
 		panic(err)
 	}
 	t := CurrentTask()
@@ -2090,19 +2104,21 @@ func (s *Scheduler) Resume(m *Machine) {
 // *testing.T) ends that one, and Run reports it as a failure of the run
 // and returns, rather than hanging or ending the caller's goroutine
 // ([loop-goexit-no-hang]). A panic that escapes the loop goes on in the
-// caller, as it did when the loop ran there.
+// caller, as it did when the loop ran there, as a *LoopPanic that keeps
+// the loop's stack.
 func (s *Scheduler) Run(done func() bool) error {
 	var (
 		err      error
 		returned bool
 		panicked any
 	)
+	s.callerGoid.Store(goid.Cheap())
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
 		defer func() {
 			if r := recover(); r != nil {
-				panicked = r
+				panicked = &LoopPanic{Value: r, Stack: string(debug.Stack())}
 				return
 			}
 			if !returned {
@@ -2118,12 +2134,30 @@ func (s *Scheduler) Run(done func() bool) error {
 	}()
 	<-ended
 	if panicked != nil {
-		panic(panicked)
+		panic(panicked) // a *LoopPanic: the value, with the loop's stack
 	}
 	if !returned {
 		s.cur = nil // between steps: no task holds the baton; Shutdown parks them all
 		return s.Err()
 	}
+	return err
+}
+
+// LoopPanic is a panic that escaped Run's loop, raised again in the
+// goroutine that called Run: the value, and the loop goroutine's stack
+// where it panicked (the caller's own says only that Run re-raised it).
+type LoopPanic struct {
+	Value any
+	Stack string
+}
+
+func (p *LoopPanic) Error() string {
+	return fmt.Sprintf("%v\n\n[the scheduler's loop, where it panicked]\n%s", p.Value, p.Stack)
+}
+
+// Unwrap is the value when it is an error.
+func (p *LoopPanic) Unwrap() error {
+	err, _ := p.Value.(error)
 	return err
 }
 

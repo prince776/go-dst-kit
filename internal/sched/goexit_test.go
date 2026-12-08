@@ -130,3 +130,46 @@ func TestLoopGoexitNoHang(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [misuse-reported] (the test's own goroutine after Run)
+// Fails if: a World operation from the goroutine that called Run, once it
+// has returned, returns as a no-op instead of panicking with a
+// MisuseError (the loop runs on a goroutine of its own, so the caller
+// must still be known); or, the negative case, the same operation on the
+// run's own goroutine fails it.
+func TestWorldAfterRunPanics(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	var w0 *dst.World
+	r := sim.Run(func(w *dst.World) { w0 = w; w.Sleep(time.Millisecond) })
+	if r.Err != nil {
+		t.Fatalf("the run's own Sleep: %v", r.Err)
+	}
+	func() {
+		defer func() {
+			var me *sched.MisuseError
+			if p := recover(); p == nil {
+				t.Fatal("a Sleep from the test's goroutine after Run returned")
+			} else if err, ok := p.(error); !ok || !errors.As(err, &me) {
+				t.Fatalf("it panicked with %v; want a MisuseError", p)
+			}
+		}()
+		w0.Sleep(time.Millisecond)
+	}()
+}
+
+// Verifies: [loop-goexit-no-hang] (a panic escaping the loop)
+// Fails if: a panic that escapes Run's loop doesn't reach the caller as a
+// *LoopPanic carrying the value and the loop goroutine's stack.
+func TestLoopPanicKeepsStack(t *testing.T) {
+	sim := simworld.New(simworld.Options{Seed: 1})
+	defer func() {
+		lp, ok := recover().(*sched.LoopPanic)
+		if !ok || lp.Value != "done" || !strings.Contains(lp.Stack, "loopDone") {
+			t.Fatalf("got %#v; want a LoopPanic with the value and loopDone in the loop's stack", lp)
+		}
+	}()
+	sim.S.Spawn(sim.Machine("m").M, "main", func() {})
+	sim.S.Run(func() bool { loopDone(); return false })
+}
+
+func loopDone() { panic("done") }
