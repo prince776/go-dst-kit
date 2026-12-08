@@ -104,6 +104,15 @@ More in [Related work](/related-work).
   fake. See [Migrating: how hard will it be?](/guides/migrating#how-hard-will-it-be)
 - **Databases:** see the next question.
 
+## Can I use testify, `require` and my existing test helpers?
+
+Yes. `h.T("check")` is a `testing.TB` for one seed: hand it to
+`require.NoError`, `assert.Equal` or your own helpers, from any
+goroutine of the simulation. A failure fails the seed under that check
+name; `require` ends the simulated goroutine that called it. Don't
+capture the test function's own `t` in simulated code. See
+[Assertions and your test helpers](/guides/assertions).
+
 ## How do I test code that uses a database such as Postgres?
 
 A real Postgres can't run inside the simulation. It is another process,

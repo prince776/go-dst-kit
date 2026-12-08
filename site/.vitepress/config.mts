@@ -62,6 +62,7 @@ export default defineConfig({
         items: [
           { text: 'Designing the workload', link: '/guides/workload' },
           { text: 'Checks that mean something', link: '/guides/checks' },
+          { text: 'Assertions and your test helpers', link: '/guides/assertions' },
           { text: 'Faking the services you call', link: '/guides/fakes' },
           { text: 'Rare paths: Buggify', link: '/guides/buggify' },
           { text: 'Proving your checks work', link: '/guides/proving-checks' },

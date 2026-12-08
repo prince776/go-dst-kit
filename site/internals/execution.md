@@ -266,6 +266,20 @@ outside the World for 10 seconds is caught sooner, by the
 fails the seed that ran then, and no other, with a `RaceError`
 ([worker-races-reported]).
 
+**The test's own `t`, failed by simulated code.** A worker runs the test
+function again, so a `t` the setup captured is the worker's own
+`*testing.T`, and the worker never reports its failures: a
+`t.Errorf` from simulated code would pass silently. So the runner reads
+the test's `t` before and after each run. A run during which it went from
+passing to failed fails as a `MisuseError` that points at
+[`h.T`](/guides/assertions), and the worker, whose `t` stays failed,
+reports itself poisoned and is replaced, whatever its budget
+([outer-tb-flip]). In this process (`-dst.inprocess`) the same check
+blames the run, but only the first: the test's `t` stays failed, and
+testing fails the test anyway. A worker mirrors the test's failures
+made before its sweep (see above), so a test that had already failed
+gets no such report.
+
 ## Determinism across workers
 
 A seed's Result is the same in any worker, and in the parent with

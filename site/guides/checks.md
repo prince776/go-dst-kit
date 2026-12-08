@@ -45,6 +45,12 @@ including the system's own code: a host that boots and finds its
 recovered state wrong can fail the run as the check `name`, and a plant
 can name that check like an `Always` or a `Final`.
 
+**`T(name)`** is the same named failure through a `testing.TB`, for
+assertion libraries and the test helpers you already have:
+`require.NoError(h.T("transfer"), err)` from any goroutine of the run
+fails the seed as the check `"transfer"`. See [Assertions and your test
+helpers](/guides/assertions).
+
 **`Sometimes`** checks coverage, not correctness. `h.Sometimes(name)`
 declares in the setup function that something must happen in at least
 one seed of the sweep, and returns a function that you call where it

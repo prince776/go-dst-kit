@@ -116,7 +116,7 @@ callers pass none.
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck` |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](/guides/assertions)) |
 | coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Now`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `FaultOn`, `FaultSummary` |

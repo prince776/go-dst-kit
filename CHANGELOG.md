@@ -33,6 +33,15 @@ through x/tools).
 A test is hosts, processes and services, declared with the runner
 (`dsttest`). Each host boots its processes; the workload drives them;
 checks (`Always`, `Final`, `Sometimes`, `Failf`) judge what happens.
+Assertions and existing test helpers run inside the simulation through
+`h.T(check)`, a `testing.TB` for one seed: testify's `require` and
+`assert`, `t.Fatalf`, a helper's `t.Helper` and `t.Cleanup` fail the
+seed under the check's name, and `FailNow` ends the simulated goroutine
+that called it. Simulated code that misuses the test function's own `t`
+fails the seed rather than passing: a `runtime.Goexit` (`t.FailNow`,
+`require.*`) from a goroutine of the run, including an `Always` check,
+which used to hang the run, and a `t.Errorf`, which a worker process
+used to drop.
 Faults are declared in package `fault` and enabled by name
 (`fault.Enable("host.power-loss", "link.cut")`, or groups such as
 `faults.PowerLossEffects()`). Every seed runs in a worker process and

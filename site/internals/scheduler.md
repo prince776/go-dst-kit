@@ -144,6 +144,15 @@ runtime can't:
   operation (below).
 - **Step and time limits:** a run that goes on too long fails, naming
   its busiest goroutines.
+- **A goroutine ended by `runtime.Goexit`:** `t.FailNow`, `t.Fatal` or
+  `require.*` on the test's own `*testing.T`, or a library's Goexit. A
+  killed goroutine never ends (it stays parked for good), so a goroutine
+  of the run that ends without returning was ended by the program, and
+  the run fails with the line that called it. The one exception is
+  `dsttest.T`'s `FailNow`, which tells the scheduler first (its failure
+  is already recorded). The loop runs on a goroutine of its own, which
+  `Run` waits for: a Goexit in an `Always` check ends that goroutine
+  rather than the caller's, and fails the run instead of hanging it.
 
 ## Knowing which goroutine
 
