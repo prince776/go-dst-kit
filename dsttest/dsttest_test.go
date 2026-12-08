@@ -493,11 +493,13 @@ func TestKeepGoingHelper(t *testing.T) {
 }
 
 // Verifies: [keepgoing-lists-all]
+// (-dst.parallel=3: the sweep stops after the failures of the seeds in
+// flight, so fewer than three at once would list fewer.)
 // Fails if: -dst.keepgoing lists fewer than all six failing seeds, or
 // without it more than three are listed.
 func TestKeepGoingFlag(t *testing.T) {
 	listed := func(args ...string) int {
-		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestKeepGoingHelper$", "-dst.bundle=off"}, args...)...)
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestKeepGoingHelper$", "-dst.bundle=off", "-dst.parallel=3"}, args...)...)
 		cmd.Env = append(os.Environ(), "DSTTEST_HELPER=1")
 		out, _ := cmd.CombinedOutput() // it fails, by design
 		return len(regexp.MustCompile(`seed \d+ failed`).FindAllIndex(out, -1))
