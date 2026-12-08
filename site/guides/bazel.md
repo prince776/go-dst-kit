@@ -159,6 +159,8 @@ What this means for sizing: shards spread your test *functions*, not one
 function's seeds. To spread one big sweep, split it into test targets or
 functions of their own seed ranges (`-dst.first=` and `-dst.seeds=` in
 the target's `args`), each failing with a replay line for its seed.
+Generated per-shard test functions, so that each shard runs its own slice of
+one sweep under rules_go, are a possible future helper.
 
 When the test runner does not shard by function (a runner that gives
 every shard every test, a wrapper script around the test binary), `Run`
