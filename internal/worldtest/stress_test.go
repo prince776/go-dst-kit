@@ -1536,7 +1536,7 @@ func TestStressRealFaultPoints(t *testing.T) {
 						if r%2 == 0 {
 							ctx = done
 						}
-						v, err := dst.Call(w, ctx, "svc.op", dst.Errors{}, func() (int, error) { runs.Add(1); return i*n + r, nil })
+						v, err := dst.Call(w, ctx, "svc.op", dst.Errors{}, func(context.Context) (int, error) { runs.Add(1); return i*n + r, nil })
 						errDo := dst.Do(w, "svc.do", func() error { runs.Add(1); return os.ErrExist })
 						if v != i*n+r || err != nil || !errors.Is(errDo, os.ErrExist) || runs.Load() != 2 {
 							panic(fmt.Sprintf("Call gave %d %v, Do %v, operations ran %d times (want 2)", v, err, errDo, runs.Load()))
