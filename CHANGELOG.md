@@ -120,6 +120,34 @@ release:
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
 
+### The episodes: degradation with windows
+
+New faults: `link.slow-episode`, `link.lossy-episode`,
+`disk.slow-episode`, `host.slow-episode`, enabled by name or with
+`faults.Episodes()`. Each degrades a drawn subset of its targets for a
+drawn window — a link slower or lossier, a disk's syncs many times
+slower, a host running in short beats — then restores it, and episodes
+recur (a gap between them), so a system sees the quiet → degraded →
+quiet cycle that trips failure detectors, hysteresis and retry storms.
+Every episode ends by the fault phase's end; a strike starts one at the
+fork; an episode never compounds with a property fault on the same
+dimension of the same target (the device refuses; the turn is skipped,
+unmarked). They are a different axis from gray failure and are **not in
+`dsttest.DefaultFaults()` or `faults.Gray()`**: a system that survives
+the default mix need not survive episodes, and one that does can be
+checked with them alone.
+
+The runner reaches them through two new optional device interfaces,
+`device.Slower` (a disk: `Slow(factor)`, `Fast`) and `device.Shaper`
+(a network: shaping one link's latency or loss one way, and healing it)
+— the built-in `simdisk` and `simnet` implement them; nothing else in
+the kit does. A user-written device that implements neither simply never
+takes an episode on that target.
+
+Seeds' histories moved for runs that enable the episodes: the
+determinism golden's torture program enables `faults.All()`, and its
+histories are re-recorded. Runs on `dsttest.DefaultFaults()` are unmoved.
+
 ### Releasing a finished run
 
 Goroutines still blocked when a run ends stay parked for good, and keep
