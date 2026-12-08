@@ -16,6 +16,14 @@ import (
 
 const stallFor = 400 * time.Millisecond // above StallWarn's 100ms here, well under the watchdog
 
+// stallForOwnRun is how long TestStallFindsItsOwnRun's three runs stall.
+// It is long so a slow labelled sample — the goroutine profile's walk
+// grows with the process's leftover goroutines, about 100µs per goroutine
+// under -race — still lands well inside the stall and is taken as the
+// step's ([sample-is-the-step]); a shorter stall risks every sample
+// outlasting it, so the run's own wait is never warned of (a CI flake).
+const stallForOwnRun = 1500 * time.Millisecond
+
 func stallOpts(strict bool) simworld.Options {
 	return simworld.Options{Seed: 1, StallWarn: 100 * time.Millisecond, BusyAfter: 300 * time.Millisecond, StrictEscapes: strict}
 }
@@ -136,12 +144,12 @@ func TestBusyIsNotEscape(t *testing.T) {
 // goroutine is blocked in.
 func TestStallFindsItsOwnRun(t *testing.T) {
 	waits := map[string]func(){
-		"time.Sleep":   func() { time.Sleep(stallFor) },
-		"chan receive": func() { ch := make(chan int); go func() { time.Sleep(stallFor); ch <- 1 }(); <-ch },
+		"time.Sleep":   func() { time.Sleep(stallForOwnRun) },
+		"chan receive": func() { ch := make(chan int); go func() { time.Sleep(stallForOwnRun); ch <- 1 }(); <-ch },
 		"lock or WaitGroup": func() {
 			var wg sync.WaitGroup
 			wg.Add(1)
-			go func() { time.Sleep(stallFor); wg.Done() }()
+			go func() { time.Sleep(stallForOwnRun); wg.Done() }()
 			wg.Wait()
 		},
 	}
@@ -165,7 +173,7 @@ func TestStallFindsItsOwnRun(t *testing.T) {
 		}
 	}
 	o := stallOpts(false)
-	o.Watchdog = 600 * time.Millisecond
+	o.Watchdog = 5 * time.Second
 	ch := make(chan int)
 	r := simworld.Run(o, func(w *dst.World) {
 		w.Sleep(time.Millisecond)

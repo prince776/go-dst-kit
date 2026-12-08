@@ -223,7 +223,9 @@ func (s *Scheduler) sampleHolder() sample {
 var sampler = struct {
 	mu       sync.Mutex
 	serving  int  // watchers registered
+	running  bool // the sampler goroutine is up
 	inflight bool // a profile is being taken
+	pending  int  // requests waiting for the in-flight profile
 	seq      uint64
 	latest   labelledProfile
 	changed  *sync.Cond
@@ -247,7 +249,8 @@ func init() {
 func samplerRegister() func() {
 	sampler.mu.Lock()
 	sampler.serving++
-	if sampler.serving == 1 {
+	if !sampler.running {
+		sampler.running = true
 		go samplerRun()
 	}
 	sampler.mu.Unlock()
@@ -265,11 +268,18 @@ func samplerRegister() func() {
 // profile (to count them).
 var profileHook func()
 
+// holdProfiles, set by tests only, holds the sampler before each profile
+// until the channel is closed or sent on (to gather concurrent requests).
+var holdProfiles chan struct{}
+
 // samplerRun takes profiles as watchers ask for them, one at a time,
 // until no watcher is served.
 func samplerRun() {
 	sampler.mu.Lock()
-	defer sampler.mu.Unlock()
+	defer func() {
+		sampler.running = false
+		sampler.mu.Unlock()
+	}()
 	for sampler.serving > 0 {
 		for sampler.serving > 0 && !sampler.inflight {
 			sampler.changed.Wait()
@@ -278,6 +288,9 @@ func samplerRun() {
 			return
 		}
 		sampler.mu.Unlock()
+		if holdProfiles != nil {
+			<-holdProfiles
+		}
 		start := time.Now()
 		var buf bytes.Buffer
 		pprof.Lookup("goroutine").WriteTo(&buf, 1)
@@ -323,7 +336,9 @@ func samplerGet(reqTime time.Time) labelledProfile {
 			sampler.inflight = true
 			sampler.changed.Broadcast() // wake the sampler to take one
 		}
+		sampler.pending++
 		sampler.changed.Wait()
+		sampler.pending--
 	}
 }
 
