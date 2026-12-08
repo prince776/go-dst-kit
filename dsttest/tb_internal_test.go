@@ -740,3 +740,117 @@ func lastLines(s string, n int) string {
 	l := strings.Split(s, "\n")
 	return strings.Join(l[max(0, len(l)-n):], "\n")
 }
+
+type tbFinObj struct{ b [64]byte }
+
+// Verifies: [tb-foreign-misuse]
+// Fails if: FailNow, Fatalf or SkipNow from Go's finalizer goroutine
+// during a run doesn't fail the seed with a *MisuseError, or ends that
+// goroutine: the finalizer's code after each call doesn't run, or a
+// finalizer set afterwards never runs.
+func TestTBFailNowFromFinalizer(t *testing.T) {
+	var fired, past atomic.Int32
+	r := RunSeed(1, tbOpts, func(h *Harness) {
+		c := h.T("c")
+		h.Go(func(w *dst.World) {
+			func() {
+				o := &tbFinObj{}
+				runtime.SetFinalizer(o, func(*tbFinObj) {
+					fired.Add(1)
+					c.FailNow()
+					past.Add(1)
+					c.Fatalf("from a finalizer")
+					past.Add(1)
+					c.SkipNow()
+					past.Add(1)
+				})
+			}()
+			for i := 0; i < 1000 && fired.Load() == 0; i++ {
+				runtime.GC()
+				w.Sleep(time.Millisecond)
+			}
+		})
+	}, nil)
+	for i := 0; i < 1000 && fired.Load() == 1 && past.Load() < 3; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if fired.Load() != 1 {
+		t.Fatal("the finalizer never ran during the run")
+	}
+	var me *MisuseError
+	if !errors.As(r.Err, &me) || !strings.Contains(me.Message, "didn't start") {
+		t.Fatalf("FailNow from a finalizer: %v; want a MisuseError", r.Err)
+	}
+	if past.Load() != 3 {
+		t.Fatalf("the finalizer went on past %d of FailNow, Fatalf and SkipNow, want 3: they ended Go's finalizer goroutine", past.Load())
+	}
+	done := make(chan struct{})
+	func() {
+		o := &tbFinObj{}
+		runtime.SetFinalizer(o, func(*tbFinObj) { close(done) })
+	}()
+	for i := 0; ; i++ {
+		runtime.GC()
+		select {
+		case <-done:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+		if i == 500 {
+			t.Fatal("a finalizer set after the run never ran: the finalizer goroutine was ended")
+		}
+	}
+}
+
+// Verifies: [tb-after-run]
+// Fails if: seed 1's T, used from a finalizer that runs while its worker
+// runs seed 2, ends the worker (a panic on the finalizer goroutine): seed
+// 2 or 3 then fails ("ended the process") or is called nondeterministic;
+// or the finalizer never ran (the test proves nothing), or didn't go on
+// past the call.
+func TestTBAfterRunForeignDropped(t *testing.T) {
+	needWorkers(t)
+	const env = "DSTTEST_TB_AFTER_DIR"
+	dir := os.Getenv(env) // the test process's, in its workers too
+	if dir == "" {
+		dir = t.TempDir()
+		t.Setenv(env, dir)
+	}
+	mark := func(name string) { os.WriteFile(dir+"/"+name, nil, 0o644) }
+	o := tbOpts
+	o.Seeds, o.Parallel, o.DeterminismChecks = 3, 1, 3
+	rep := Sweep(t, o, func(h *Harness) {
+		if h.Seed() == 1 { // a finalizer keeps the T past the run
+			c := h.T("c")
+			obj := &tbFinObj{}
+			runtime.SetFinalizer(obj, func(*tbFinObj) {
+				mark("fired")
+				c.Errorf("seed 1's T, after its run")
+				mark("survived")
+			})
+			h.Final("keep", func(*dst.World) error { runtime.KeepAlive(obj); return nil })
+			return
+		}
+		h.Host("a", func(w *dst.World) { // long enough, in real time, for the finalizer to run
+			for range 50 {
+				runtime.GC()
+				w.Sleep(time.Millisecond)
+			}
+		})
+	})
+	for _, f := range rep.Failed {
+		if f.Seed != 1 {
+			t.Errorf("seed %d failed: %v", f.Seed, f.Err)
+		}
+	}
+	for _, d := range rep.Nondeterministic {
+		if d.Seed != 1 {
+			t.Errorf("seed %d called nondeterministic: %v", d.Seed, d)
+		}
+	}
+	for _, name := range []string{"fired", "survived"} {
+		if _, err := os.Stat(dir + "/" + name); err != nil {
+			t.Errorf("the finalizer: no %q mark: %v", name, err)
+		}
+	}
+}

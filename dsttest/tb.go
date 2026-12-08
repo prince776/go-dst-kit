@@ -75,8 +75,10 @@ import (
 //   - Name: the test's name and the run's path ("TestStore/seed=5").
 //
 // From a goroutine the World didn't start, a T fails the seed (a
-// *MisuseError) rather than reach the run's state; used after its run
-// has ended, it panics.
+// *MisuseError) rather than reach the run's state, and FailNow, Fatal and
+// Skip return instead of ending that goroutine, which isn't the run's.
+// Used after its run has ended, it panics on the test's own goroutine;
+// from any other (a finalizer, a raw goroutine) the call is dropped.
 //
 // Verified:
 //   - [tb-error-fails-seed] Error, Errorf and Fail from any goroutine of
@@ -107,8 +109,15 @@ import (
 //   - [tb-skip-fails] Skip fails the seed with a *MisuseError and ends the
 //     goroutine; Skipped is then true.
 //   - [tb-foreign-misuse] A T used from a goroutine the World didn't start
-//     fails the seed with a *MisuseError.
-//   - [tb-after-run] A T used after its run has ended panics, naming it.
+//     fails the seed with a *MisuseError, and the goroutine goes on:
+//     FailNow, Fatal and Skip from it return, never ending a goroutine
+//     that isn't the run's (a finalizer's ends Go's finalizer goroutine,
+//     [foreign-caller-survives]).
+//   - [tb-after-run] A T used after its run has ended panics, naming it,
+//     on the test's own goroutine (one running a test, subtest, benchmark
+//     or fuzz function); from any other goroutine (a finalizer, a raw
+//     goroutine, another run's) the call is dropped: a panic there would
+//     end the process, and with it whatever seed it runs next.
 //   - [tb-headline] A failure's first line is the caller's file:line and
 //     the message's first line, or, for a testify message, its Error
 //     field: two different assertions have two Signatures.
@@ -189,10 +198,14 @@ func (h *Harness) T(check string) *T {
 
 // where says on which goroutine a T method runs: a task of its run, the
 // run's loop (a check between steps), or neither (misused). Used after
-// the run, it panics.
+// the run, it panics on the test's own goroutine, and is not ok (the call
+// dropped) on any other ([tb-after-run]).
 func (t *T) where(method string) (task *sched.Task, loop bool, ok bool) {
 	r := t.r
 	if r.ended.Load() {
+		if !onTestGoroutine() {
+			return nil, false, false
+		}
 		panic(fmt.Sprintf("dsttest: T(%q).%s of seed %d used after its run ended", t.check, method, r.h.seed))
 	}
 	s := r.h.sim.S
@@ -204,6 +217,32 @@ func (t *T) where(method string) (task *sched.Task, loop bool, ok bool) {
 	}
 	r.h.Fail(&MisuseError{Message: fmt.Sprintf("dsttest: T(%q).%s from a goroutine the World didn't start (a raw go statement, a finalizer, another run's goroutine): use the T only on the run's own goroutines ([tb-foreign-misuse])", t.check, method), Stack: string(debug.Stack())})
 	return nil, false, false
+}
+
+// onTestGoroutine reports whether the caller is a goroutine testing runs
+// a test function on (a test's, a subtest's, a benchmark's, a fuzz
+// target's): its stack holds testing's runner of it.
+func onTestGoroutine() bool {
+	pcs := make([]uintptr, 64)
+	for {
+		n := runtime.Callers(1, pcs)
+		if n < len(pcs) {
+			pcs = pcs[:n]
+			break
+		}
+		pcs = make([]uintptr, 2*len(pcs))
+	}
+	frames := runtime.CallersFrames(pcs)
+	for {
+		f, more := frames.Next()
+		switch f.Function {
+		case "testing.tRunner", "testing.fRunner", "testing.(*B).runN":
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 // site is the caller's file:line, past T's own methods and the functions
@@ -297,7 +336,8 @@ func (r *tbRun) keep(line string) {
 	}
 }
 
-// end ends the calling goroutine ([tb-failnow-ends-goroutine]).
+// end ends the calling goroutine ([tb-failnow-ends-goroutine]) if it is
+// the run's; to any other it returns ([tb-foreign-misuse]).
 func (t *T) end() {
 	t.r.h.sim.S.EndGoroutine()
 }
@@ -454,12 +494,14 @@ func (t *T) mkdir(method string, name func() string) string {
 	w := t.world(method)
 	if w == nil {
 		t.end()
+		return "" // a goroutine not the run's goes on
 	}
 	h := t.r.h
 	if !h.setupDone && sched.CurrentTask() == h.root {
 		h.Fail(&MisuseError{Message: fmt.Sprintf("dsttest: T(%q).%s in setup: setup runs on no host of the system, and a directory made here would be on the test's own host, where no host's code finds it. "+
 			"Call %s in the host's start function or a workload goroutine, or give the host a fixed path ([tb-tempdir-simulated])", t.check, method, method), Stack: string(debug.Stack())})
 		t.end()
+		return ""
 	}
 	dir := name()
 	fsys := w.FS()

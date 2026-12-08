@@ -63,7 +63,8 @@
 //     (a later finalizer runs; a C thread's callback doesn't kill the
 //     process). The kit never ends a goroutine with runtime.Goexit on its
 //     own: only EndGoroutine does, when the program asks (dsttest.T's
-//     FailNow).
+//     FailNow), and only a task of the run; it returns to any other
+//     goroutine.
 //   - [foreign-reads-fail] So does a read of the run's state from one (a
 //     World's clock or randomness, a channel's length, a host's or a
 //     process's Dead or Paused): it gets a harmless value (the run's
@@ -1267,18 +1268,22 @@ func (t *Task) main(fn func(), labels context.Context) {
 }
 
 // EndGoroutine ends the calling goroutine on purpose, as dsttest.T's FailNow
-// does: runtime.Goexit for a task of this run (its deferred calls run,
-// and the run doesn't report it as a stray Goexit), a panic that the
-// callback guard takes as a failure already recorded on the loop (an
-// Always check, a timer callback: a Goexit there would end the loop), and
-// a plain runtime.Goexit anywhere else. It never returns.
+// does: runtime.Goexit for a task of this run holding the baton (its
+// deferred calls run, and the run doesn't report it as a stray Goexit),
+// and a panic that the callback guard takes as a failure already recorded
+// on the loop (an Always check, a timer callback: a Goexit there would end
+// the loop). Any other goroutine (a raw go statement's, a finalizer, a
+// task of another run) isn't the run's to end: EndGoroutine returns to
+// it, doing nothing ([foreign-caller-survives]).
 func (s *Scheduler) EndGoroutine() {
 	if s.OnLoop() {
 		panic(loopExit{})
 	}
-	if t := CurrentTask(); t != nil && t.s == s {
-		t.exiting = true
+	t := CurrentTask()
+	if t == nil || t.s != s || !s.HeldByCaller() {
+		return
 	}
+	t.exiting = true
 	runtime.Goexit()
 }
 
