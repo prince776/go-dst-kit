@@ -63,8 +63,41 @@ release.
 ## Not modelled yet
 
 - **Bandwidth limits.** Links have latency and loss, not throughput caps.
-- **A failed fsync's pages being evicted.** After a failed fsync, reads
-  still return the written data until a crash.
+- **Reads that split a Write.** A Read returns what has arrived, but a
+  Write the window holds arrives whole, so a Read with room for it never
+  returns part of one. Code that assumes "one Read returns the whole
+  message" passes here and fails on a real network, where TCP may split
+  it anywhere. A fault that splits reads is planned.
+- **A reset of an idle connection.** `link.reset` fires only inside a
+  `Write`. A connection nobody writes to is never reset by it (a
+  reboot of the peer, a kill or `SetLinger(0)` still reset one).
+- **Ephemeral ports and the listen backlog.** Ephemeral ports never run
+  out, and a listener's backlog is unbounded: a dial to a listener that
+  doesn't accept still connects, where a kernel would drop the SYN
+  after its backlog (`somaxconn`) fills.
+- **A connected UDP socket has its own buffer.** On a real system a
+  connected UDP socket receives only from its peer. Here it does too, but
+  its receive buffer is shared with datagrams other senders sent to its
+  address, which it drops on read instead of the kernel dropping them
+  on arrival.
+- **File and directory permissions.** Modes are stored and reported
+  (`Stat`, `Chmod`), but not enforced: a file with mode 0o000 can still
+  be opened, and a read-only directory written into.
+- **Long names.** No path or name is too long: there is no
+  `ENAMETOOLONG`.
+- **Large files.** A simulated file holds at most 1 GiB, since the
+  disk keeps its bytes in memory. A write, truncate or `Preallocate`
+  past that fails with `EFBIG` (a real file system allows terabytes).
+- **What a failed fsync leaves.** A failed fsync drops all of the file's
+  pending writes from what can become durable, as Linux does. Not
+  modelled: some of them reaching the disk anyway, a disk cache that
+  acknowledges an fsync it lost, the file system remounting read-only
+  after the error, or the failed pages being evicted (after a failed
+  fsync, reads still return the written data until a crash).
+- **The order context children are cancelled in.** Cancelling a
+  context cancels its children in the order they were made, every
+  seed. Go's order is a map's, so code that depends on it passes here
+  and may fail in production.
 
 ## Socket methods of the net package's concrete types
 

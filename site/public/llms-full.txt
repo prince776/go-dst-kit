@@ -9387,6 +9387,12 @@ change its schedule: two GCs per seed, a few milliseconds
 (`-dst.keeppools` skips them). The determinism check reruns a seed in a
 worker that has run nothing else.
 
+Seed histories changed on 2026-12-09, before the release: a disk Sync
+now covers only what was issued before it started (a write made while
+it is in flight is no longer made durable by it), and `OpenFile` with
+`O_TRUNC` is a power-loss point, as `Truncate` is. 3 of the golden's 32
+seeds run differently, and a seed recorded before then may not replay.
+
 ---
 
 <!-- page: case-studies/index.md -->
@@ -11525,8 +11531,41 @@ release.
 ## Not modelled yet
 
 - **Bandwidth limits.** Links have latency and loss, not throughput caps.
-- **A failed fsync's pages being evicted.** After a failed fsync, reads
-  still return the written data until a crash.
+- **Reads that split a Write.** A Read returns what has arrived, but a
+  Write the window holds arrives whole, so a Read with room for it never
+  returns part of one. Code that assumes "one Read returns the whole
+  message" passes here and fails on a real network, where TCP may split
+  it anywhere. A fault that splits reads is planned.
+- **A reset of an idle connection.** `link.reset` fires only inside a
+  `Write`. A connection nobody writes to is never reset by it (a
+  reboot of the peer, a kill or `SetLinger(0)` still reset one).
+- **Ephemeral ports and the listen backlog.** Ephemeral ports never run
+  out, and a listener's backlog is unbounded: a dial to a listener that
+  doesn't accept still connects, where a kernel would drop the SYN
+  after its backlog (`somaxconn`) fills.
+- **A connected UDP socket has its own buffer.** On a real system a
+  connected UDP socket receives only from its peer. Here it does too, but
+  its receive buffer is shared with datagrams other senders sent to its
+  address, which it drops on read instead of the kernel dropping them
+  on arrival.
+- **File and directory permissions.** Modes are stored and reported
+  (`Stat`, `Chmod`), but not enforced: a file with mode 0o000 can still
+  be opened, and a read-only directory written into.
+- **Long names.** No path or name is too long: there is no
+  `ENAMETOOLONG`.
+- **Large files.** A simulated file holds at most 1 GiB, since the
+  disk keeps its bytes in memory. A write, truncate or `Preallocate`
+  past that fails with `EFBIG` (a real file system allows terabytes).
+- **What a failed fsync leaves.** A failed fsync drops all of the file's
+  pending writes from what can become durable, as Linux does. Not
+  modelled: some of them reaching the disk anyway, a disk cache that
+  acknowledges an fsync it lost, the file system remounting read-only
+  after the error, or the failed pages being evicted (after a failed
+  fsync, reads still return the written data until a crash).
+- **The order context children are cancelled in.** Cancelling a
+  context cancels its children in the order they were made, every
+  seed. Go's order is a map's, so code that depends on it passes here
+  and may fail in production.
 
 ## Socket methods of the net package's concrete types
 
@@ -13345,6 +13384,12 @@ type WaitGroup struct {
       - [wait-follows-done] Outside a simulation, Wait returns only after every
         Done has returned, as sync.WaitGroup's does, so a group reused straight
         after Wait (Pebble's batches) stays consistent.
+      - [wg-reuse-panics] In a simulation, an Add that comes after the count
+        reached zero and before a waiting Wait has returned makes that Wait
+        panic with sync.WaitGroup's own message ("sync: WaitGroup is reused
+        before previous Wait has returned"), a panic the run reports with its
+        seed, rather than wait again; an Add after Wait returned is ordinary
+        reuse.
 
 func (g *WaitGroup) Add(delta int)
     Add is (*sync.WaitGroup).Add.
@@ -16330,6 +16375,14 @@ Verified:
     around it (mean the run's value), the run's value itself (Fixed),
     the run's value times a factor in [a, b] (Around), or log-uniform in [lo,
     the run's value] (UpTo).
+  - [params-checked] A schedule or parameter that can't mean anything panics
+    where it is written (a declaration, a Set), naming the call and what it
+    wants: Every with hi <= 0, lo < 0 or lo > hi; Periodic with d <= 0; Once
+    with lo < 0 or lo > hi; Burst with n < 1 or within < 0; Lasting or Size with
+    lo < 0 or lo > hi; Level with lo > hi; Ends outside [0, 0.5]; Chance outside
+    0 <= lo <= hi <= 1; OffShare outside [0, 1]; Around with a < 0 or a > b; Cap
+    with max <= 0. Every's per-run mean is at least MinEveryMean, so Every(0,
+    hi) never injects without end. Valid ones are taken as before.
   - [std-only] Package fault imports only the standard library: the built-in
     faults (package faults) and a test's own are declared with nothing the
     runner doesn't also give everyone.
@@ -16350,6 +16403,10 @@ Verified:
     a group without Subset turns nothing off.
 
 CONSTANTS
+
+const MinEveryMean = time.Millisecond
+    MinEveryMean is the least mean gap Every draws for a run: one drawn below it
+    (Every(0, hi) may draw about zero) is raised to it.
 
 const Points = "points"
     Points, as an Enable pattern, enables every fault point and Buggify point
@@ -16691,7 +16748,8 @@ type Limit struct {
     A Limit bounds how bad things may get at once.
 
 func Cap(name string, max time.Duration) Limit
-    Cap bounds the named faults' Size (and a property's) by max.
+    Cap bounds the named faults' Size (and a property's) by max. It panics
+    unless max > 0 ([params-checked]).
 
 func MaxCut(n int) Limit
     MaxCut keeps at most n links cut at once (each direction counts): a Cut
@@ -16920,17 +16978,20 @@ func AtBoot() Schedule
 
 func Every(lo, hi time.Duration) Schedule
     Every fires at random intervals: exponential gaps whose mean is drawn per
-    run, uniformly in [lo, hi].
+    run, uniformly in [lo, hi], and is at least MinEveryMean (a mean of about
+    zero would inject without end at one instant). It panics unless 0 <= lo <=
+    hi and hi > 0 ([params-checked]).
 
 func Once(lo, hi time.Duration) Schedule
     Once fires once, at a time drawn uniformly in [lo, hi) into the fault phase.
+    It panics unless 0 <= lo <= hi ([params-checked]).
 
 func Periodic(d time.Duration) Schedule
-    Periodic fires every d exactly.
+    Periodic fires every d exactly. It panics unless d > 0 ([params-checked]).
 
 func (s Schedule) Burst(n int, within time.Duration) Schedule
     Burst makes each turn n injections, spread uniformly within the window from
-    the turn.
+    the turn. It panics unless n >= 1 and within >= 0 ([params-checked]).
 
 type ScheduledFault struct {
 	// Has unexported fields.
@@ -17558,9 +17619,12 @@ Verified:
     and in the real World is the library call with them, untouched: Serve
     is srv.Serve(ln), Shutdown srv.Shutdown(ctx), Transport the transport
     given (nil: http.DefaultTransport), Client the client given (nil:
-    http.DefaultClient), DefaultClient http.DefaultClient itself. No production
-    option is dropped or excused to run in simulation: the simulated World
-    models what it cheaply can (above) and ignores the rest.
+    http.DefaultClient), DefaultClient http.DefaultClient itself. With a
+    network of the program's own (realworld.Options.Net), Client keeps every
+    field of the client given (Timeout, Jar, CheckRedirect, and its Transport's
+    settings), only dialing through that network. No production option is
+    dropped or excused to run in simulation: the simulated World models what it
+    cheaply can (above) and ignores the rest.
   - [server-options-modelled] In both Worlds a handler that takes too long
     reads or writes against the server's clock: a ReadHeaderTimeout ends
     a slow request with no response, a ReadTimeout fails a slow body read
@@ -17583,7 +17647,8 @@ Verified:
   - [own-net-through-it] With a network of the program's own
     (realworld.Options.Net), Transport, Client, DefaultClient (one per World)
     and the listeners dial and listen through it only, never the operating
-    system's.
+    system's (a client's RoundTripper of its own, not an *http.Transport,
+    is kept as given: it dials as it does).
 
 Depends on: dst
 
@@ -17591,11 +17656,15 @@ FUNCTIONS
 
 func Client(w *dst.World, c *http.Client) *http.Client
     Client is the http.Client c for w. In the real World on the operating
-    system's network it is c itself (nil: http.DefaultClient); on a network
-    of the program's own it is one client per World, dialing through w.Net().
-    In a simulated World it is a copy of c whose Transport is w's (Transport(w,
-    nil)), keeping c's CheckRedirect and Jar; c's Timeout bounds the whole
-    request on the World's clock.
+    system's network it is c itself (nil: http.DefaultClient). On a network
+    of the program's own it is a copy of c with every field kept (Timeout,
+    Jar, CheckRedirect) and its Transport's dial swapped for w.Net()'s: an
+    *http.Transport (nil: http.DefaultTransport) as Transport(w, it) makes it,
+    keeping its settings; a RoundTripper of the caller's own is kept as it is,
+    since only it knows how it dials (nil c: DefaultClient(w)). In a simulated
+    World it is a copy of c whose Transport is w's (Transport(w, nil)),
+    keeping c's CheckRedirect and Jar; c's Timeout bounds the whole request on
+    the World's clock.
 
 func Close(w *dst.World, srv *http.Server) error
     Close is srv.Close() for w: it stops the server accepting and cuts the
@@ -17979,7 +18048,10 @@ It is adversarial but legal. Live operations behave exactly like os (the
 contract suite runs against both). What survives a crash is anything POSIX and
 real journaling filesystems allow, chosen by the seed:
 
-  - Data written to a file is durable only after the file's Sync.
+  - Data written to a file is durable only after the file's Sync. A Sync,
+    of a file or a directory, covers what was issued before it started: a write
+    or directory change made while it is in flight (SyncLatency) isn't covered,
+    as fsync(2) promises only the writes made before the call.
   - Directory changes (create, mkdir, link, rename, remove) form one ordered
     journal: a crash keeps a prefix of the unsynced ones, and a Sync of a
     directory makes the journal durable up to that directory's last change.
@@ -18077,6 +18149,11 @@ a byte of a file flips (bit rot), or one of its pages holds another page's
 content (a write that landed at the wrong offset), in what reads see and what
 survives a crash alike, with no error.
 
+A file holds at most 1 GiB (maxFileSize): the disk keeps a file's bytes in
+memory, so a write, truncate or Preallocate that would take a file past that
+fails with EFBIG and changes nothing, as on a file system whose largest file is
+1 GiB (a real one allows terabytes).
+
 Modes and times (Chmod, Chtimes) are durable at once. Not modelled: a lost
 chmod, a failed fsync's pages being evicted (so reads return the old data).
 
@@ -18123,6 +18200,10 @@ Verified:
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
+  - [sync-covers-before] A Sync covers only what was issued before it started:
+    a write to the file, or a change to the directory, made while the Sync is
+    in flight may be lost by a crash after it returns; what came before it is
+    durable.
   - [fsync-keeps-path] Unless disk.fsync-strict is on, a completed Sync of a
     file makes its names durable, and a completed Sync of a file or a directory
     makes durable the creation of every directory above what it covers, in
@@ -18220,6 +18301,10 @@ Verified:
     with an error wrapping ErrUnsupportedFlag that names the bits. It models
     the access mode, O_APPEND, O_CREATE, O_EXCL, O_TRUNC, O_SYNC and O_DSYNC,
     and accepts O_CLOEXEC (and O_LARGEFILE on Linux), which os sets itself.
+  - [file-size-capped] A write, truncate (through a handle or by name) or
+    Preallocate that would take a file past 1 GiB fails with EFBIG, writing
+    nothing and moving no offset, and allocates nothing (a write at 1<<40
+    doesn't exhaust memory); one under it succeeds.
   - [meta-error-does-nothing] A create, Link, Rename, Remove or directory Sync
     that fails changes nothing: the live tree, and what a crash may leave,
     are what they were before the call; a failed Close closes the handle and
@@ -18550,6 +18635,11 @@ Verified:
     slow and lossy and datagrams lost, a connection is still a byte stream
     (nothing lost, repeated, reordered or made up), and a datagram is received
     at most once, whole; a datagram arrives twice only with link.udp-dup on.
+  - [deadline-wins] As in Go, a read deadline already past fails a Read or
+    ReadFrom with a timeout even with data waiting (the data stays, for a read
+    after the deadline is lifted), and SetWriteDeadline wakes a Write parked on
+    a full window to recheck at once: one whose deadline it moved into the past
+    returns what it wrote and a timeout.
   - [accept-deadline] A listener's SetDeadline makes an Accept that waits, or is
     made, past it fail with a timeout; the zero time lifts it, and a connection
     that arrives in time is accepted.
