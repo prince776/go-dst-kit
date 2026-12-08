@@ -185,14 +185,15 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 		}
 		d := n.latency()
 		if l != nil {
-			d += l.extra
+			extra, loss := l.eff()
+			d += extra
 			// The link's loss draws come from their own stream, after the
 			// network's, so they move no other draw.
-			if l.loss > 0 && !n.calm {
+			if loss > 0 && !n.calm {
 				if n.udpRng == nil {
 					n.udpRng = n.env.Rand("udp-links")
 				}
-				if n.udpRng.Float64() < l.loss {
+				if n.udpRng.Float64() < loss {
 					n.env.Logf("network: lossy link %s -> %s lost a datagram", pc.h.name, dst.host)
 					n.note("link lost a datagram")
 					continue

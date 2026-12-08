@@ -393,6 +393,8 @@ type Disk struct {
 	stalls     []sim.Span // each stall, merged with the ones it overlaps
 	fulls      []sim.Span // each time it was full (Fill to StopFaults)
 	slow       bool       // faults.DiskSlow(): fsync slower all run
+	epSlow     float64    // a device.Slower episode's factor (0: none)
+	slows      []sim.Span // each episode's slow span (Fast or StopFaults ends it)
 	// open: the handles opened and not closed, since the last crash.
 	open map[*file]struct{}
 }
@@ -406,6 +408,7 @@ var (
 	_ device.Filler           = (*Disk)(nil)
 	_ device.FullReporter     = (*Disk)(nil)
 	_ device.Staller          = (*Disk)(nil)
+	_ device.Slower           = (*Disk)(nil)
 	_ device.TimelineReporter = (*Disk)(nil)
 	_ device.Corrupter        = (*Disk)(nil)
 	_ device.OpenFileLister   = (*Disk)(nil)
@@ -776,12 +779,16 @@ func satAdd(a, b time.Duration) time.Duration {
 
 // Timeline is when the disk misbehaved, for the runner's timeline: each
 // stall ("stalled", overlapping stalls merged, Open while it lasts), each
-// time it was full ("full": Fill to StopFaults), and, for a slow disk
-// (faults.DiskSlow()), the whole run ("slow").
+// time it was full ("full": Fill to StopFaults), each episode's slowing
+// ("slow", the runner naming the injection; Slower), and, for a slow
+// disk (faults.DiskSlow()), the whole run ("slow").
 func (f *Disk) Timeline() []device.Period {
 	var out []device.Period
 	if f.slow {
 		out = append(out, device.Period{What: "slow", Fault: faults.DiskSlow().Name(), Span: sim.Span{Open: true}})
+	}
+	for _, sp := range f.slows {
+		out = append(out, device.Period{What: "slow", Span: sp})
 	}
 	for _, sp := range f.stalls {
 		if sp.To > f.env.Elapsed() {
@@ -1359,6 +1366,9 @@ func (f *Disk) sync(x *inode) error {
 	f.powerLoss()
 	if f.opts.SyncLatency > 0 {
 		mean := float64(f.opts.SyncLatency)
+		if f.epSlow > 0 { // a Slower's episode (a property-slow disk never gets one)
+			mean *= f.epSlow
+		}
 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
 		f.env.World().Sleep(d)
 	}
@@ -2285,17 +2295,18 @@ func (h *file) Close() error {
 	return nil
 }
 
-// StopFaults lifts a full disk's cap and ends a stall at once
-// ([stop-faults-ends-stall]; the runner's recovery phase; the runner
-// itself stops the per-call faults, power loss inside I/O calls and
-// injected errors, as the fault phase ends). Crashes the runner still
-// causes keep their usual effect.
+// StopFaults lifts a full disk's cap and ends a stall and a Slower's
+// episode at once ([stop-faults-ends-stall]; the runner's recovery phase;
+// the runner itself stops the per-call faults, power loss inside I/O
+// calls and injected errors, as the fault phase ends). Crashes the
+// runner still causes keep their usual effect.
 func (f *Disk) StopFaults() {
 	if n := len(f.fulls); n > 0 && f.fulls[n-1].Open {
 		f.fulls[n-1].To, f.fulls[n-1].Open = f.env.Elapsed(), false
 	}
 	f.full = false
 	f.endStall()
+	f.endSlow()
 }
 
 // endStall ends a stall now (a power loss, StopFaults): operations
@@ -2308,6 +2319,36 @@ func (f *Disk) endStall() {
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To > f.env.Elapsed() {
 		f.stalls[n-1].To = f.env.Elapsed()
 	}
+}
+
+// Slow makes each Sync take factor times as long until Fast (or
+// StopFaults): reads and writes are untouched, as with the disk.slow
+// property. It reports false, changing nothing, if the disk is slow by
+// that property or an episode is still slowing it (episodes don't
+// compound). It reports the episode on its Timeline ("slow").
+func (f *Disk) Slow(factor float64) bool {
+	if f.slow || f.epSlow > 0 || factor <= 1 {
+		return false
+	}
+	f.epSlow = factor
+	f.slows = append(f.slows, sim.Span{From: f.env.Elapsed(), Open: true})
+	f.env.Logf("disk %s: Syncs %gx slower for a while", f.name, factor)
+	return true
+}
+
+// Fast ends an episode's slowing (device.Slower), if one runs.
+func (f *Disk) Fast() { f.endSlow() }
+
+// endSlow ends an episode's slowing at once: Syncs are normal from now
+// and its span on the timeline ends here (Fast, StopFaults).
+func (f *Disk) endSlow() {
+	if f.epSlow == 0 {
+		return
+	}
+	if n := len(f.slows); n > 0 && f.slows[n-1].Open {
+		f.slows[n-1].To, f.slows[n-1].Open = f.env.Elapsed(), false
+	}
+	f.epSlow = 0
 }
 
 // lockRec is a LockFile lock: which, and the process holding it.

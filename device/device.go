@@ -100,6 +100,18 @@ type (
 	// Stall reports whether it did anything: false if the disk was
 	// stalled already until at least then (disk.stall then skips).
 	Staller interface{ Stall(d time.Duration) bool }
+	// Slower can make its Syncs slower for a while: each Sync takes
+	// factor times its usual (reads and writes are untouched) until
+	// Fast or StopFaults. It reports an episode's slow spans on its
+	// Timeline ("slow", the runner naming the injection that began
+	// each). Slow reports whether it did anything: false if the disk
+	// is already slow by a property (disk.slow) or by an episode still
+	// running (episodes never compound; disk.slow-episode then
+	// skips).
+	Slower interface {
+		Slow(factor float64) bool
+		Fast()
+	}
 	// Corrupter can corrupt data at rest, silently: ok is false if it
 	// holds nothing it could corrupt.
 	Corrupter interface {
@@ -172,6 +184,25 @@ type LatencyReporter interface {
 // link heals while others stay cut. Without it, the runner lifts one by
 // Heal and blocking the rest again.
 type Unblocker interface{ Unblock(from, to string) }
+
+// Shaper is a network that can degrade one link for a while: Slow adds
+// extra latency to the link from one host to another (one way) until
+// HealSlow, and Lossy makes it lose a share level of its segments and
+// datagrams until HealLoss, the way the link.slow and link.lossy
+// properties do while they last. Each says whether it did anything:
+// false if that link is degraded in that dimension already, by a
+// property (link.slow, link.lossy) or an episode still running
+// (episodes never compound; the fault skips). The Heal methods are
+// always safe to call. A network without a Shaper never gets the link
+// episodes: its links stay as they are. A Shaper reports an episode's
+// spans on its Timeline ("slow", "lossy", the runner naming the
+// injection that began each).
+type Shaper interface {
+	Slow(from, to string, extra time.Duration) bool
+	HealSlow(from, to string)
+	Lossy(from, to string, level float64) bool
+	HealLoss(from, to string)
+}
 
 // TimelineReporter is a device (a disk, a network) that reports when it
 // misbehaved, for the runner's timeline (dsttest's Harness.Timeline and

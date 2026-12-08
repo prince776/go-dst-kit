@@ -156,10 +156,11 @@ func (p *pipe) push(seg segment) {
 	d := n.latency()
 	{
 		l := n.link(p.from.h.name, p.to.h.name)
-		if l.extra > 0 {
-			d += l.extra
+		extra, loss := l.eff()
+		if extra > 0 {
+			d += extra
 		}
-		if l.loss > 0 && !n.calm && n.rng.Float64() < l.loss {
+		if loss > 0 && !n.calm && n.rng.Float64() < loss {
 			// Lost, and retransmitted after a timeout that doubles while
 			// losses repeat: the stream waits, in order.
 			p.rto = min(max(200*time.Millisecond, 2*p.rto), 3200*time.Millisecond)

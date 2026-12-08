@@ -280,7 +280,17 @@ type link struct {
 	loss       float64       // a lossy link's chance of losing a segment or datagram
 	udpBlocked bool          // drops every datagram (TCP flows)
 	noted      bool          // its markers are counted (its first use)
+	epExtra    time.Duration // a Shaper's episode: added latency until HealSlow (0: none)
+	epLoss     float64       // a Shaper's episode: loss chance until HealLoss
+	slowEp     []sim.Span    // each episode's slow span (HealSlow or StopFaults ends it)
+	lossEp     []sim.Span    // each episode's lossy span (HealLoss or StopFaults ends it)
 }
+
+// eff is the link's added latency and loss chance as traffic sees them:
+// the property's plus an episode's (a Shaper refuses to shape a link a
+// property already degrades, so never both at once). With no episode
+// this is the link as it was, draw for draw.
+func (l *link) eff() (time.Duration, float64) { return l.extra + l.epExtra, l.loss + l.epLoss }
 
 // link returns the link from one host to another, decided on first use by
 // the link properties (faults.LinkSlow(), LinkLossy, LinkUDPBlock), each
@@ -596,6 +606,96 @@ func (n *Network) Unblock(from, to string) {
 	}
 }
 
+// Slow adds extra latency to the link from one host to another (one way)
+// until HealSlow (device.Shaper, for the link episodes): every send
+// through the link is delayed by it, as a link.slow property's, but the
+// episode ends and the link is normal again. It reports false, changing
+// nothing, if the link is slow by the property or an episode is still
+// slowing it (episodes never compound). The link's behaviour is decided
+// now if nothing used it yet (as Link does), and every link may differ
+// from here on (the network is no longer plain).
+func (n *Network) Slow(from, to string, extra time.Duration) bool {
+	l := n.shape(from, to)
+	if l.extra > 0 || l.epExtra > 0 || extra <= 0 {
+		return false
+	}
+	l.epExtra = extra
+	l.slowEp = append(l.slowEp, sim.Span{From: n.env.Elapsed(), Open: true})
+	n.env.Logf("network: link %s -> %s %v slower for a while", from, to, extra)
+	return true
+}
+
+// HealSlow ends an episode's added latency on the link (device.Shaper),
+// if one shapes it; a property's slowness is not the episode's to end.
+func (n *Network) HealSlow(from, to string) {
+	l, ok := n.links[[2]string{from, to}]
+	if !ok || l.epExtra == 0 {
+		return
+	}
+	l.epExtra = 0
+	endEpSpan(&l.slowEp, n.env.Elapsed())
+	n.env.Logf("network: link %s -> %s no longer slow", from, to)
+}
+
+// Lossy makes the link from one host to another (one way) lose a share
+// level of its segments and datagrams until HealLoss (device.Shaper, for
+// the link episodes): TCP retransmits, a datagram is gone, as a link.lossy
+// property's, but the episode ends and the link is normal again. It
+// reports false, changing nothing, if the link is lossy by the property
+// or an episode is still losing on it (episodes never compound).
+func (n *Network) Lossy(from, to string, level float64) bool {
+	l := n.shape(from, to)
+	if l.loss > 0 || l.epLoss > 0 || level <= 0 {
+		return false
+	}
+	l.epLoss = level
+	l.lossEp = append(l.lossEp, sim.Span{From: n.env.Elapsed(), Open: true})
+	n.env.Logf("network: link %s -> %s loses %v for a while", from, to, level)
+	return true
+}
+
+// HealLoss ends an episode's losses on the link (device.Shaper), if one
+// shapes it; a property's lossiness is not the episode's to end.
+func (n *Network) HealLoss(from, to string) {
+	l, ok := n.links[[2]string{from, to}]
+	if !ok || l.epLoss == 0 {
+		return
+	}
+	l.epLoss = 0
+	endEpSpan(&l.lossEp, n.env.Elapsed())
+	n.env.Logf("network: link %s -> %s no longer lossy", from, to)
+}
+
+// shape is the link from one host to another as a Shaper shapes it:
+// decided (its properties answered now, if any is on) and, the network
+// no longer plain, every link free to differ from here on.
+func (n *Network) shape(from, to string) *link {
+	n.linky = true
+	return n.decide(from, to)
+}
+
+// endEpSpan ends an episode's open span at now (Heal, StopFaults).
+func endEpSpan(spans *[]sim.Span, now time.Duration) {
+	if s := len(*spans); s > 0 && (*spans)[s-1].Open {
+		(*spans)[s-1].To, (*spans)[s-1].Open = now, false
+	}
+}
+
+// endEpisodes ends every link's episode shaping at once (StopFaults, a
+// backstop to the phase's drain): the links are as the properties left
+// them, and the episodes' spans on the timeline end here.
+func (n *Network) endEpisodes() {
+	for _, k := range slices.SortedFunc(maps.Keys(n.links), func(a, b [2]string) int { return cmp.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
+		l := n.links[k]
+		if l.epExtra > 0 || l.epLoss > 0 {
+			l.epExtra, l.epLoss = 0, 0
+			endEpSpan(&l.slowEp, n.env.Elapsed())
+			endEpSpan(&l.lossEp, n.env.Elapsed())
+			n.env.Logf("network: link %s -> %s no longer shaped by an episode", k[0], k[1])
+		}
+	}
+}
+
 // Timeline is when links misbehaved, for the runner's timeline: a slow link
 // all run ("slow"), a lossy one ("lossy") and one blocking UDP
 // ("udp-blocked") until StopFaults, and, with a latency spike, every link
@@ -631,6 +731,12 @@ func (n *Network) Timeline() []device.Period {
 		}
 		if l.udpBlocked {
 			out = append(out, device.Period{What: "udp-blocked", Target: key, Fault: faults.LinkUDPBlock().Name(), Span: calm})
+		}
+		for _, sp := range l.slowEp { // a Shaper's episodes: the runner names the injection
+			out = append(out, device.Period{What: "slow", Target: key, Span: sp})
+		}
+		for _, sp := range l.lossEp {
+			out = append(out, device.Period{What: "lossy", Target: key, Span: sp})
 		}
 	}
 	return out
@@ -717,19 +823,22 @@ func checkNetwork(network string) error {
 // What the runner reads of a simnet.
 var (
 	_ device.Network          = (*Network)(nil)
+	_ device.Shaper           = (*Network)(nil)
 	_ device.LinkReporter     = (*Network)(nil)
 	_ device.TimelineReporter = (*Network)(nil)
 	_ device.LatencyReporter  = (*Network)(nil)
 	_ device.Releaser         = (*Network)(nil)
 )
 
-// StopFaults turns off random connection resets (the runner's recovery
-// phase).
+// StopFaults turns off random connection resets and ends every episode's
+// shaping (the runner's recovery phase; the phase's drain heals each
+// episode, this a backstop).
 func (n *Network) StopFaults() {
 	if !n.calm {
 		n.calmAt = n.env.Elapsed()
 	}
 	n.calm = true // lossy links stop losing, UDP blocks lift; slow links stay slow (a property, not a fault)
+	n.endEpisodes()
 }
 
 func newCond() *dst.Cond { return dst.NewCond(sim.NoLock{}) }
