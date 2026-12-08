@@ -12,7 +12,9 @@
 //   - a worker is replaced once its budget is spent (jobs, goroutines its
 //     runs left parked, heap), which frees what those runs left behind;
 //   - a job can be kept off a given worker (Job.Avoid), so a rerun runs in
-//     another process.
+//     another process;
+//   - a job can ask for a worker that has run no job (Job.Fresh), so it
+//     runs in a process whose history is only its own start.
 //
 // The coordinator (the process calling Do) holds all state across jobs;
 // a worker holds nothing but what its budget measures.
@@ -81,11 +83,16 @@ import (
 
 // Job is one unit of work. Avoid, if not 0, is a worker (Outcome.Worker)
 // the job must not run on: a rerun that has to run in another process.
-// In-process, every job runs in this process and Avoid is ignored.
+// Fresh asks for a worker that has run no job — a process whose history is
+// only its own start — which a worker that has run jobs can't be: it may
+// carry what they left behind. Under Workers a Fresh job runs on a new
+// worker as its first job; in-process, every job runs in this process and
+// Avoid and Fresh are ignored.
 type Job struct {
 	ID    uint64
 	Body  []byte
 	Avoid int
+	Fresh bool
 }
 
 // Outcome is a job's result: Body, the handler's answer; or Crash, when
@@ -370,10 +377,10 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			}
 			assigned := false
 			for _, w := range idle {
-				if !q.find(func(j Job) bool { return j.Avoid != w.id }) {
+				if !q.find(func(j Job) bool { return j.Avoid != w.id && !j.Fresh }) {
 					continue
 				}
-				j := q.next(func(j Job) bool { return j.Avoid != w.id })
+				j := q.next(func(j Job) bool { return j.Avoid != w.id && !j.Fresh })
 				if err := e.send(w, j); err != nil {
 					return err
 				}
@@ -388,6 +395,27 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			for _, w := range e.live {
 				if !w.retired {
 					active++
+				}
+			}
+			// A fresh job runs on a worker that has run no job: spawn one
+			// under n, or retire an idle worker so its replacement — fresh
+			// — takes it; with every worker busy, wait.
+			if q.find(func(j Job) bool { return j.Fresh }) {
+				if active < e.n {
+					w, err := e.start()
+					if err != nil {
+						return fmt.Errorf("execution: starting a worker: %w", err)
+					}
+					j := q.next(func(j Job) bool { return j.Fresh })
+					if err := e.send(w, j); err != nil {
+						return err
+					}
+					running++
+					continue
+				}
+				if len(idle) > 0 {
+					e.retire(idle[0])
+					continue
 				}
 			}
 			// A new worker: under n, or when every worker is one the

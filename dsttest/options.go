@@ -94,6 +94,14 @@ type Options struct {
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
 	DeterminismChecks int
+	// KeepPools lets process-wide pools carry state from one seed to the
+	// next in a worker. By default the runner runs runtime.GC() twice
+	// before each seed, emptying them, so a library that keeps
+	// schedule-deciding buffers there (encoding/json/v2's streaming
+	// encoders) carves each seed's writes as it would in a fresh process
+	// (-dst.keepools). Set it when you measure the per-seed GCs too
+	// costly and no pooled buffer decides a schedule.
+	KeepPools bool
 	// Parallel is how many seeds run at once (default GOMAXPROCS).
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
@@ -186,6 +194,9 @@ func (o *Options) defaults() {
 	}
 	if o.DeterminismChecks == 0 {
 		o.DeterminismChecks = 5
+	}
+	if *flagKeepPools {
+		o.KeepPools = true
 	}
 	if *flagExplore > 0 {
 		o.Explore.Runs = *flagExplore

@@ -282,10 +282,12 @@ func (r *runner) Run(paths []Path, v variant) []Result {
 }
 
 // followUp is a request to run next, in another worker than the one whose
-// result asked for it if avoid.
+// result asked for it if avoid, and in a worker that has run no job if
+// fresh.
 type followUp struct {
 	request
 	avoid bool
+	fresh bool
 }
 
 // run runs reqs. Each one's result goes to out, with i its index: in
@@ -296,16 +298,16 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 	index := map[uint64]int{}
 	paths := map[uint64]string{}
 	n := 0
-	job := func(q request, avoid int) execution.Job {
+	job := func(q request, avoid int, fresh bool) execution.Job {
 		id := r.nextID
 		r.nextID++
 		index[id], paths[id] = n, q.Path
 		n++
-		return execution.Job{ID: id, Body: encodeRequest(q), Avoid: avoid}
+		return execution.Job{ID: id, Body: encodeRequest(q), Avoid: avoid, Fresh: fresh}
 	}
 	jobs := make([]execution.Job, len(reqs))
 	for i, q := range reqs {
-		jobs[i] = job(q, 0)
+		jobs[i] = job(q, 0, false)
 	}
 	err := r.ex.Do(jobs, func(o execution.Outcome) ([]execution.Job, bool) {
 		var rr resultRecord
@@ -331,7 +333,7 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			if f.avoid {
 				avoid = o.Worker
 			}
-			mj = append(mj, job(f.request, avoid))
+			mj = append(mj, job(f.request, avoid, f.fresh))
 		}
 		return mj, stop
 	})
@@ -342,6 +344,17 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 
 // handle runs one request: the same in a worker and in-process.
 func (r *runner) handle(body []byte) []byte {
+	if !r.opts.KeepPools { // [pools-emptied-between-seeds]
+		// Two GCs empty every process-wide pool (the second empties what
+		// the first moved to the victim cache), so the run starts with the
+		// pools a library keeps buffers in — encoding/json/v2's streaming
+		// encoders — as empty as in a fresh process, whatever the seeds
+		// this process ran before left in them. The kit's own encoding of
+		// the request and result uses pools of its own, below, and the run
+		// never reads them.
+		runtime.GC()
+		runtime.GC()
+	}
 	var rr resultRecord
 	q, err := decodeRequest(body)
 	if err != nil {
@@ -386,10 +399,12 @@ func (r *runner) handle(body []byte) []byte {
 }
 
 // runAll runs paths (opts.Parallel at once); the first checks of them,
-// and every failing one, run again in another process to check
-// determinism, and a nondeterministic one more times, recording every
-// step, to find where (pinpoint): a batch of four, then more batches
-// while every rerun played the same, up to pinRuns runs in all
+// and every failing one, run again — in a fresh worker process, one that
+// has run no job, so a seed whose run depended on what its worker's
+// earlier seeds left behind is caught too ([rerun-fresh-process]) — to
+// check determinism, and a nondeterministic one more times, recording
+// every step, to find where (pinpoint): a batch of four, then more
+// batches while every rerun played the same, up to pinRuns runs in all
 // ([nondeterminism-located]). Without KeepGoing it stops starting runs
 // after a failure: those not run have a zero Seed.
 func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Divergence) {
@@ -432,7 +447,7 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 				if base != "" { // each pin writes its bundle ([nondeterministic-bundles])
 					q.BundleDir, q.Test = filepath.Join(base, fmt.Sprintf("run%d", n)), r.t.Name()
 				}
-				add(followUp{q, false}, "pin")
+				add(followUp{request: q}, "pin")
 			}
 		}
 		res := rr.R
@@ -440,7 +455,11 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 		case "run":
 			results[k.of] = res
 			if res.Err != nil || k.of < checks {
-				add(followUp{request{Path: res.Path.String(), Pairs: pairs}, true}, "rerun")
+				// Fresh, not just avoided: a worker that has run other
+				// seeds may carry what they left behind (process-wide
+				// pools, package state), and the check must not land on
+				// one ([rerun-fresh-process]).
+				add(followUp{request: request{Path: res.Path.String(), Pairs: pairs}, avoid: true, fresh: true}, "rerun")
 			}
 			return more, res.Err != nil && !r.opts.KeepGoing
 		case "rerun":

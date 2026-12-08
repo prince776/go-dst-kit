@@ -176,6 +176,18 @@
 //     (saying which), with each run's goroutine there and the code that
 //     ran just before it (the goroutine, the site it resumed at and the
 //     site it handed off at).
+//   - [pools-emptied-between-seeds] In a worker process, a seed's run
+//     starts with the process-wide pools empty: the runner runs
+//     runtime.GC() twice before each seed, so a library that keeps
+//     buffers there (encoding/json/v2's streaming encoders) carves the
+//     seed's writes as it would in a fresh process, whatever seeds ran
+//     before it in the worker (Options.KeepPools, -dst.keepools, lets
+//     the pools carry state between seeds).
+//   - [rerun-fresh-process] A determinism check's rerun runs in a worker
+//     process that has run no job: a seed whose run depended on what its
+//     worker's earlier seeds left behind (process-wide pools, package
+//     state) is reported nondeterministic, not one whose rerun happened
+//     to land on a worker that was already warm.
 //   - [always-checked] An Always invariant that breaks at any step fails
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every process of every
@@ -604,5 +616,6 @@ var (
 	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
+	flagKeepPools = flag.Bool("dst.keepools", false, "let process-wide pools (sync.Pools in libraries) carry state between seeds: skip the two runtime.GC()s the runner runs before each seed (Options.KeepPools)")
 	flagBudget    = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
 )
