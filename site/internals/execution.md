@@ -46,8 +46,11 @@ chapter 5 ran 14 to 20% slower with 2 or 8 Ps than with 1.
   budget, and everything its runs left behind goes with it (below).
 - **Parallelism without sharing.** Seeds that run at the same time are
   in separate processes, and share no package variable, `sync.Pool` or
-  cache. Seeds that run one after another in the same worker do share
-  them, which is why `dst.Pool` never pools across seeds.
+  cache. Seeds that run one after another in the same worker share
+  package variables, but not pools: the worker runs `runtime.GC()` twice
+  before each seed, emptying the process-wide ones
+  ([pools-emptied-between-seeds]), which is why `dst.Pool` never pools
+  across seeds either.
 
 ## Why one process fills up: kill semantics
 

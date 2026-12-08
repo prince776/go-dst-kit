@@ -101,4 +101,9 @@ promised from v1: the packages, the flags, the JSON records, the corpus
 format, and the laws (each `Verified:` statement in the package docs,
 with a test that fails if it stops holding). A seed replays exactly
 with the same code, kit version, Go release and architecture; the
-determinism golden pins 32 seeds' histories across platforms.
+determinism golden pins 32 seeds' histories across platforms. Each seed
+starts from emptied process-wide pools (`sync.Pool`s such as
+`encoding/json/v2`'s encoders), so earlier seeds in a worker can't
+change its schedule: two GCs per seed, a few milliseconds
+(`-dst.keeppools` skips them). The determinism check reruns a seed in a
+worker that has run nothing else.

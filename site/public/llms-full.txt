@@ -6392,19 +6392,24 @@ A simulated World controls every source but two:
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort the keys if order decides behaviour |
-| process-wide pools in libraries | **not controlled.** See below |
+| process-wide pools in libraries | cleared before each seed in worker mode. See below |
 
 **Pools that decide how writes are chunked.** A library that keeps buffers
 in a process-wide `sync.Pool` and writes when its buffer fills makes the
 number of writes depend on the buffer it was handed, and so on the seeds
 that ran earlier in the same process. Each write into a World stream is a
-scheduling point, so the seed's schedule then depends on that history: a
-failure found in a sweep may run differently in a fresh process. The known
-case is `encoding/json/v2`'s `MarshalWrite` into a `dst.Pipe` or a
-connection. Its streaming encoders are pooled and flush at three quarters
-of their buffer. `encoding/json`'s `Encoder`, `bufio.Writer` with a fixed
-size, and the compression packages are not affected. Either marshal to
-bytes and write once, or put a fixed-size `bufio.Writer` in between.
+scheduling point, so the seed's schedule would then depend on that
+history: a failure found in a sweep could run differently in a fresh
+process. The known case is `encoding/json/v2`'s `MarshalWrite` into a
+`dst.Pipe` or a connection: its streaming encoders are pooled and flush at
+three quarters of their buffer. So each worker **clears the process-wide
+pools before every seed** — it runs `runtime.GC()` twice, which empties
+them ([pools-emptied-between-seeds]) — and each seed carves its writes as
+it would in a fresh process, whatever ran before it in that worker. The
+two GCs cost about 2 ms per seed on small heaps and more on large ones.
+`Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
+seeds instead, when you've measured that cost as significant and your code
+has no pooled writers.
 
 Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 `math/rand` or real I/O, is out of its control.
@@ -6415,8 +6420,11 @@ The **first few seeds** of a sweep (`Options.DeterminismChecks`, 5 by
 default) and **every failing seed** run twice. The runner compares the
 two runs' [fingerprints](internals/scheduler.md#the-fingerprint), which
 are hashes of every decision, checkpointed every 1,000 steps. The second
-run is in **another process**, which also catches inputs that differ per
-process, such as keys generated when the test starts.
+run is in **another process** — one that has run no job at all, so it
+starts with fresh pools and package state ([rerun-fresh-process]) —
+which also catches inputs that differ per process, such as keys generated
+when the test starts, and seeds whose first run depended on what the
+worker's earlier seeds left behind.
 
 ## Locating a divergence
 
@@ -6445,8 +6453,8 @@ repeats within a process, as a map's iteration order or package-level
 state usually does — there is nothing to compare, and the report says
 so, and says why a source decided per process then needs a run with
 worker processes (fresh hash seeds, fresh package state) to be located.
-In the default worker-process mode each rerun already avoids the worker
-whose run it rechecks, so reruns spread over fresh processes.
+The reruns that found the divergence each ran in a fresh worker process;
+the locating reruns run where workers are free.
 
 ## Paths
 
@@ -6627,8 +6635,11 @@ chapter 5 ran 14 to 20% slower with 2 or 8 Ps than with 1.
   budget, and everything its runs left behind goes with it (below).
 - **Parallelism without sharing.** Seeds that run at the same time are
   in separate processes, and share no package variable, `sync.Pool` or
-  cache. Seeds that run one after another in the same worker do share
-  them, which is why `dst.Pool` never pools across seeds.
+  cache. Seeds that run one after another in the same worker share
+  package variables, but not pools: the worker runs `runtime.GC()` twice
+  before each seed, emptying the process-wide ones
+  ([pools-emptied-between-seeds]), which is why `dst.Pool` never pools
+  across seeds either.
 
 ## Why one process fills up: kill semantics
 
@@ -8115,6 +8126,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part |
+| `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, about 2 ms) (`Options.KeepPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
@@ -8159,6 +8171,7 @@ and `dsttest.SummaryRecord`.
 		BusyAfter:         2 * time.Second,            // real time one step may compute before a "busy" warning
 		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
 		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
+		KeepPools:         false,                      // let process-wide pools carry state between seeds (-dst.keeppools)
 		Parallel:          0,                          // worker processes; default GOMAXPROCS
 		KeepGoing:         false,                      // report every failing seed
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
@@ -8832,7 +8845,12 @@ promised from v1: the packages, the flags, the JSON records, the corpus
 format, and the laws (each `Verified:` statement in the package docs,
 with a test that fails if it stops holding). A seed replays exactly
 with the same code, kit version, Go release and architecture; the
-determinism golden pins 32 seeds' histories across platforms.
+determinism golden pins 32 seeds' histories across platforms. Each seed
+starts from emptied process-wide pools (`sync.Pool`s such as
+`encoding/json/v2`'s encoders), so earlier seeds in a worker can't
+change its schedule: two GCs per seed, a few milliseconds
+(`-dst.keeppools` skips them). The determinism check reruns a seed in a
+worker that has run nothing else.
 
 ---
 
@@ -13229,6 +13247,17 @@ Verified:
     that ran, the random draws or the time differ (saying which), with each
     run's goroutine there and the code that ran just before it (the goroutine,
     the site it resumed at and the site it handed off at).
+  - [pools-emptied-between-seeds] In a worker process, a seed's run starts with
+    the process-wide pools empty: the runner runs runtime.GC() twice before each
+    seed, so a library that keeps buffers there (encoding/json/v2's streaming
+    encoders) carves the seed's writes as it would in a fresh process, whatever
+    seeds ran before it in the worker (Options.KeepPools, -dst.keeppools,
+    lets the pools carry state between seeds).
+  - [rerun-fresh-process] A determinism check's rerun runs in a worker process
+    that has run no job: a seed whose run depended on what its worker's
+    earlier seeds left behind (process-wide pools, package state) is reported
+    nondeterministic, not one whose rerun happened to land on a worker that was
+    already warm.
   - [always-checked] An Always invariant that breaks at any step fails the seed
     at that step.
   - [recovery-phase] After the fault phase, every process of every host that
@@ -14487,6 +14516,13 @@ type Options struct {
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
 	DeterminismChecks int
+	// KeepPools lets the process-wide pools carry state from one seed to
+	// the next in a worker. By default each worker clears the
+	// process-wide pools before every seed (two GCs, about 2 ms), so a
+	// seed's schedule doesn't depend on which seeds ran before it in
+	// that process; set KeepPools to skip that when you've measured the
+	// cost and your code has no pooled writers (-dst.keeppools).
+	KeepPools bool
 	// Parallel is how many seeds run at once (default GOMAXPROCS).
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the

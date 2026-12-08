@@ -15,19 +15,24 @@ A simulated World controls every source but two:
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort the keys if order decides behaviour |
-| process-wide pools in libraries | **not controlled.** See below |
+| process-wide pools in libraries | cleared before each seed in worker mode. See below |
 
 **Pools that decide how writes are chunked.** A library that keeps buffers
 in a process-wide `sync.Pool` and writes when its buffer fills makes the
 number of writes depend on the buffer it was handed, and so on the seeds
 that ran earlier in the same process. Each write into a World stream is a
-scheduling point, so the seed's schedule then depends on that history: a
-failure found in a sweep may run differently in a fresh process. The known
-case is `encoding/json/v2`'s `MarshalWrite` into a `dst.Pipe` or a
-connection. Its streaming encoders are pooled and flush at three quarters
-of their buffer. `encoding/json`'s `Encoder`, `bufio.Writer` with a fixed
-size, and the compression packages are not affected. Either marshal to
-bytes and write once, or put a fixed-size `bufio.Writer` in between.
+scheduling point, so the seed's schedule would then depend on that
+history: a failure found in a sweep could run differently in a fresh
+process. The known case is `encoding/json/v2`'s `MarshalWrite` into a
+`dst.Pipe` or a connection: its streaming encoders are pooled and flush at
+three quarters of their buffer. So each worker **clears the process-wide
+pools before every seed** — it runs `runtime.GC()` twice, which empties
+them ([pools-emptied-between-seeds]) — and each seed carves its writes as
+it would in a fresh process, whatever ran before it in that worker. The
+two GCs cost about 2 ms per seed on small heaps and more on large ones.
+`Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
+seeds instead, when you've measured that cost as significant and your code
+has no pooled writers.
 
 Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 `math/rand` or real I/O, is out of its control.
@@ -38,8 +43,11 @@ The **first few seeds** of a sweep (`Options.DeterminismChecks`, 5 by
 default) and **every failing seed** run twice. The runner compares the
 two runs' [fingerprints](/internals/scheduler#the-fingerprint), which
 are hashes of every decision, checkpointed every 1,000 steps. The second
-run is in **another process**, which also catches inputs that differ per
-process, such as keys generated when the test starts.
+run is in **another process** — one that has run no job at all, so it
+starts with fresh pools and package state ([rerun-fresh-process]) —
+which also catches inputs that differ per process, such as keys generated
+when the test starts, and seeds whose first run depended on what the
+worker's earlier seeds left behind.
 
 ## Locating a divergence
 
@@ -68,8 +76,8 @@ repeats within a process, as a map's iteration order or package-level
 state usually does — there is nothing to compare, and the report says
 so, and says why a source decided per process then needs a run with
 worker processes (fresh hash seeds, fresh package state) to be located.
-In the default worker-process mode each rerun already avoids the worker
-whose run it rechecks, so reruns spread over fresh processes.
+The reruns that found the divergence each ran in a fresh worker process;
+the locating reruns run where workers are free.
 
 ## Paths
 
