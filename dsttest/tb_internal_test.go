@@ -7,10 +7,12 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -218,12 +220,23 @@ func TestStrayGoexitFailsSeed(t *testing.T) {
 type fakeOuter struct {
 	*testing.T
 	failed atomic.Bool
+	// keep: the kit's own failures are kept here rather than failing the
+	// real test (a test of the backstop's report).
+	keep bool
+	mu   sync.Mutex
+	kept []string
 }
 
 func (f *fakeOuter) Failed() bool { return f.failed.Load() || f.T.Failed() }
 func (f *fakeOuter) Errorf(format string, a ...any) {
 	if format == "outer" {
 		f.failed.Store(true)
+		return
+	}
+	if f.keep {
+		f.mu.Lock()
+		f.kept = append(f.kept, fmt.Sprintf(format, a...))
+		f.mu.Unlock()
 		return
 	}
 	f.T.Helper()
@@ -601,4 +614,129 @@ func TestTBMisc(t *testing.T) {
 	if n := NotesOf[string](rep, "name"); len(n) != 1 || n[0] != t.Name()+"/seed=3" {
 		t.Fatalf("Name in a sweep: %q", n)
 	}
+}
+
+// Verifies: [outer-tb-flip] (beside other runs)
+// Fails if: in this process with eight runs at once, a flip of the test's
+// t during seed 2 alone is blamed on any other seed, or on none without
+// the test being told which runs were in flight (with seed 2 among them)
+// and to rerun with -dst.parallel=1.
+func TestOuterTBFlipParallel(t *testing.T) {
+	f := &fakeOuter{T: t, keep: true}
+	var outer testing.TB = f
+	o := Options{Seeds: 24, Parallel: 8, KeepGoing: true, inProcess: true, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond}
+	rep := Sweep(f, o, func(h *Harness) {
+		h.Go(func(w *dst.World) {
+			for range 20 {
+				w.Sleep(time.Millisecond)
+			}
+			if h.Seed() == 2 {
+				outer.Errorf("outer")
+			}
+		})
+	})
+	var blamed []uint64
+	for _, r := range rep.Failed {
+		if outerFlip(r.Err) {
+			blamed = append(blamed, r.Seed)
+		}
+	}
+	f.mu.Lock()
+	kept := f.kept
+	f.mu.Unlock()
+	switch {
+	case slices.Equal(blamed, []uint64{2}) && len(kept) == 0: // seed 2 happened to run alone
+	case len(blamed) == 0 && len(kept) == 1 && strings.Contains(kept[0], "-dst.parallel=1") && slices.Contains(strings.Split(strings.SplitN(strings.SplitN(kept[0], "during one of the runs ", 2)[1], ", which", 2)[0], ", "), "2"):
+	default:
+		t.Fatalf("blamed seeds %v, told the test %q; want seed 2 alone blamed, or none and the runs in flight (2 among them) told", blamed, kept)
+	}
+}
+
+// treeProbe is TestOuterTBTree's child: the probe it runs.
+const treeProbe = "DSTTEST_TB_TREE_PROBE"
+
+// fakeCtrl is a mock controller (gomock's shape): it holds the t it was
+// made with and fails it when an expected call is missing.
+type fakeCtrl struct{ t testing.TB }
+
+func (c *fakeCtrl) missing(what string) { c.t.Errorf("missing call(s) to %s", what) }
+
+// Verifies: [outer-tb-flip] (a t other than the sweep's)
+// Fails if: simulated code failing a t other than the one the sweep was
+// given (the parent of the subtest that called it, with Errorf or Fail; a
+// mock controller made with the parent) passes the seed in a worker
+// process (both failing seeds must be reported) or in this process (the
+// first); or, the negative case, a probe touching no t reports a seed.
+// The probes fail their test, so each runs in a child process.
+func TestOuterTBTree(t *testing.T) {
+	if probe := os.Getenv(treeProbe); probe != "" {
+		runTreeProbe(t, probe)
+		return
+	}
+	if testing.Short() {
+		t.Skip("spawns test processes")
+	}
+	needWorkers(t)
+	for _, c := range []struct {
+		probe     string
+		inProcess bool
+		want      []uint64
+	}{
+		{"errorf", false, []uint64{2, 5}},
+		{"fail", false, []uint64{2, 5}},
+		{"mock", false, []uint64{2, 5}},
+		{"errorf", true, []uint64{2}},
+		{"none", false, nil},
+	} {
+		args := []string{"-test.run=^TestOuterTBTree$"}
+		if c.inProcess {
+			args = append(args, "-dst.inprocess")
+		}
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env = append(os.Environ(), treeProbe+"="+c.probe)
+		out, _ := cmd.CombinedOutput()
+		var got []uint64
+		for _, l := range strings.Split(string(out), "\n") {
+			var seed uint64
+			if i := strings.Index(l, "seed "); i >= 0 && strings.Contains(l, "test's own *testing.T") {
+				if _, err := fmt.Sscanf(l[i:], "seed %d failed", &seed); err == nil {
+					got = append(got, seed)
+				}
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s (in-process %v): seeds blamed %v, want %v:\n%s", c.probe, c.inProcess, got, c.want, lastLines(string(out), 30))
+		}
+	}
+}
+
+// runTreeProbe is the child's test: a sweep in a subtest, whose
+// simulated code fails the parent t (or a controller holding it) on seeds
+// 2 and 5.
+func runTreeProbe(t *testing.T, probe string) {
+	ctrl := &fakeCtrl{t: t}
+	t.Run("x", func(st *testing.T) {
+		o := tbOpts
+		o.Parallel = 1
+		Run(st, o, func(h *Harness) {
+			h.Go(func(*dst.World) {
+				if !tbBad(h.Seed()) {
+					return
+				}
+				switch probe {
+				case "errorf":
+					t.Errorf("parent fails, seed %d", h.Seed())
+				case "fail":
+					t.Fail()
+				case "mock":
+					ctrl.missing("Store")
+				}
+			})
+		})
+	})
+}
+
+func lastLines(s string, n int) string {
+	l := strings.Split(s, "\n")
+	return strings.Join(l[max(0, len(l)-n):], "\n")
 }

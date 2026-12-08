@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -66,6 +67,12 @@ type runner struct {
 	// a worker's heap budget, or in this process the budget of every
 	// seed at once; 0: no limit.
 	heapLimit uint64
+	// failed reports whether the test's tree has failed ([outer-tb-flip]):
+	// treeFailed's.
+	failed func() bool
+	// unattributed: a flip in this process with other runs in flight was
+	// reported to the test (once).
+	unattributed atomic.Bool
 }
 
 // The worker's target: the test (by name) and which of its Runners.
@@ -140,7 +147,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
 	opts.testName = t.Name()
-	r := &runner{t: t, opts: opts, setup: setup}
+	r := &runner{t: t, opts: opts, setup: setup, failed: treeFailed(t, execution.IsWorker())}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()
 	n := runners[key]
@@ -289,8 +296,102 @@ func outerFlip(err error) bool {
 	return errors.As(err, &me) && me.Message == outerMessage
 }
 
-const outerMessage = "dsttest: simulated code failed the test's own *testing.T (t.Error, t.Errorf or t.Fail on the t the test function captured, from h.Go, a host or a check): " +
+const outerMessage = "dsttest: simulated code failed the test's own *testing.T (t.Error, t.Errorf or t.Fail, from h.Go, a host or a check, on a t of the test: the one given to Run, its parent, or one a mock controller holds): " +
 	"that failure isn't the seed's, and in a worker process it is never reported. Inside a simulation, assert with h.T(check), whose failures fail the seed ([outer-tb-flip])"
+
+// outerUnattributed is the test's failure when the test's tree failed
+// during a run in this process with other runs in flight: which run did it
+// is unknown, so none is blamed ([outer-tb-flip]).
+func outerUnattributed(paths []string) error {
+	return &MisuseError{Message: fmt.Sprintf("dsttest: simulated code failed the test's own *testing.T (t.Error, t.Errorf or t.Fail on a t the test captured, from h.Go, a host or a check) during one of the runs %s, which ran at once in this process: "+
+		"no seed is blamed. Rerun with -dst.parallel=1 to find it, or assert with h.T(check), whose failures fail the seed ([outer-tb-flip])", strings.Join(paths, ", "))}
+}
+
+// inFlight are the runs this process is running: a flip of the test's
+// tree is a run's only if no other ran beside it.
+var inFlight flights
+
+type flights struct {
+	mu     sync.Mutex
+	now    map[int]string // running: start number to path
+	starts []string       // every start's path, by number
+}
+
+// flight is one run's record: its start number, and the runs in flight
+// when it started.
+type flight struct {
+	n      int
+	before []string
+}
+
+func (f *flights) start(path string) flight {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.now == nil {
+		f.now = map[int]string{}
+	}
+	fl := flight{n: len(f.starts)}
+	for _, k := range slices.Sorted(maps.Keys(f.now)) {
+		fl.before = append(fl.before, f.now[k])
+	}
+	f.now[fl.n] = path
+	f.starts = append(f.starts, path)
+	return fl
+}
+
+// end reports whether the run was alone (none in flight when it started,
+// none started since), and every run beside it, its own first.
+func (f *flights) end(fl flight) (alone bool, during []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.now, fl.n)
+	during = append([]string{f.starts[fl.n]}, fl.before...)
+	during = append(during, f.starts[fl.n+1:]...)
+	return len(during) == 1, during
+}
+
+// treeFailed returns whether the test tree tb is in has failed: in a
+// worker (root), any test of the process, which runs this one test alone;
+// otherwise tb's top-level test, which a subtest's failure marks failed
+// too (testing marks parents failed, never children). So a failure on a t
+// other than tb (the parent of the subtest that called Sweep, a mock
+// controller's) is seen ([outer-tb-flip]). It reads testing's tree by
+// reflection; where that fails (a TB of no *testing.T, a testing that
+// changed), it is tb.Failed.
+func treeFailed(tb testing.TB, root bool) func() bool {
+	v := reflect.ValueOf(realTB(tb))
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return tb.Failed
+	}
+	c := v.Elem().FieldByName("common")
+	if !c.IsValid() || c.Kind() != reflect.Struct {
+		return tb.Failed
+	}
+	cur := reflect.NewAt(c.Type(), unsafe.Pointer(c.UnsafeAddr())) // *common
+	parent := func(x reflect.Value) reflect.Value {
+		f := x.Elem().FieldByName("parent")
+		if !f.IsValid() || f.Kind() != reflect.Pointer || f.Type() != x.Type() {
+			return reflect.Value{}
+		}
+		p := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
+		if p.IsNil() {
+			return reflect.Value{}
+		}
+		return reflect.NewAt(p.Type().Elem(), p.UnsafePointer())
+	}
+	for {
+		p := parent(cur)
+		if !p.IsValid() || !root && !parent(p).IsValid() {
+			break // the root, or (not root) cur is a top-level test
+		}
+		cur = p
+	}
+	m := cur.MethodByName("Failed")
+	if !m.IsValid() || m.Type().NumIn() != 0 || m.Type().NumOut() != 1 || m.Type().Out(0).Kind() != reflect.Bool {
+		return tb.Failed
+	}
+	return func() bool { return tb.Failed() || m.Call(nil)[0].Bool() }
+}
 
 // usage is a worker's report after each run: what the runs left parked
 // for good, and the plant switches' counters.
@@ -411,6 +512,15 @@ func (r *runner) handle(body []byte) []byte {
 		rr.R.Err = fmt.Errorf("dsttest: a request's path: %v", err)
 		return encodeResult(rr)
 	}
+	// Every run is in flight from here (a bundle's and a pin's too), so
+	// a flip of the test's tree is blamed on a run only if it ran alone.
+	fl := inFlight.start(p.String())
+	ended := false
+	defer func() {
+		if !ended {
+			inFlight.end(fl)
+		}
+	}()
 	o := q.Variant.apply(r.opts)
 	o.heapLimit = r.heapLimit
 	o.recordPairs = q.Pairs
@@ -435,12 +545,20 @@ func (r *runner) handle(body []byte) []byte {
 		return encodeResult(rr)
 	}
 	t0 := time.Now()
-	f0 := r.t.Failed()
+	f0 := r.failed()
 	rr.R = runPath(p, o, r.setup, nil)
 	rr.R.Wall = time.Since(t0)
-	if !f0 && r.t.Failed() { // [outer-tb-flip]
+	flipped := !f0 && r.failed()
+	alone, during := inFlight.end(fl)
+	ended = true
+	if flipped { // [outer-tb-flip]
 		outerPoisoned.Store(true) // a worker's t stays failed: it is replaced
-		if rr.R.Err == nil {
+		switch {
+		case !alone: // in this process, beside other runs: whose it was is unknown
+			if r.unattributed.CompareAndSwap(false, true) {
+				r.t.Errorf("%v", outerUnattributed(during))
+			}
+		case rr.R.Err == nil:
 			rr.R.Err, rr.R.Kind = outerFailed(), "misuse"
 		}
 	}

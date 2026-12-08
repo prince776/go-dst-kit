@@ -597,9 +597,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		opts.breakAt = *flagBreakAt
 		opts.testName = t.Name()
-		f0 := t.Failed()
+		failed := treeFailed(t, false)
+		f0 := failed()
 		r := RunPath(path, opts, setup, logf)
-		if !f0 && r.Err == nil && t.Failed() {
+		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed()
 		}
 		if *flagJSON != "" {

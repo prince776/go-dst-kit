@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -120,16 +121,20 @@ import (
 //     that passed has none. Setenv and Chdir change the calling process's
 //     environment and directory, not the test process's. Name is the
 //     test's name and the run's path.
-//   - [outer-tb-flip] A run during which the test's own testing.TB (the
-//     one given to Run or Sweep, which a setup closure may capture) went
-//     from passing to failed fails as a *MisuseError pointing at h.T,
-//     unless it failed on its own; a worker process where that happened
-//     reports itself poisoned and is replaced, so a later run there is
-//     judged on a t that hadn't failed. In this process the test's t stays
-//     failed: only the first such run is caught (testing fails the test
-//     anyway), and the determinism check doesn't call its rerun, which
-//     can't see it, a divergence. A t that had failed before the run (a
-//     worker mirrors the test's earlier failures) gives no report.
+//   - [outer-tb-flip] A run during which the test's tree went from
+//     passing to failed fails as a *MisuseError pointing at h.T, unless it
+//     failed on its own. The tree, in a worker process (which runs this one
+//     test), is every test of the process: the t given to Run or Sweep, its
+//     parent, a mock controller's t; in this process, that t's top-level
+//     test. A worker where it happened reports itself poisoned and is
+//     replaced, so a later run there is judged on a tree that hadn't
+//     failed. In this process the run is blamed only if it ran alone; with
+//     others in flight no seed is blamed, and the test fails naming the
+//     runs in flight and -dst.parallel=1. There the tree stays failed: only
+//     the first such run is caught (testing fails the test anyway), and the
+//     determinism check doesn't call its rerun, which can't see it, a
+//     divergence. A tree that had failed before the run (a worker mirrors
+//     the test's earlier failures) gives no report.
 type T struct {
 	tb    // nil: a testing.TB method T doesn't define panics, never reaching a real *testing.T ([tb-complete])
 	r     *tbRun
@@ -156,7 +161,7 @@ type tbRun struct {
 	log      []string // the last tbLogKeep lines logged
 	ctx      context.Context
 	cancel   context.CancelFunc
-	ended    bool // the run's Result is built: a T used now is misused
+	ended    atomic.Bool // the run's Result is built: a T used now is misused (read from any goroutine)
 	mu       sync.Mutex
 }
 
@@ -187,7 +192,7 @@ func (h *Harness) T(check string) *T {
 // the run, it panics.
 func (t *T) where(method string) (task *sched.Task, loop bool, ok bool) {
 	r := t.r
-	if r.ended {
+	if r.ended.Load() {
 		panic(fmt.Sprintf("dsttest: T(%q).%s of seed %d used after its run ended", t.check, method, r.h.seed))
 	}
 	s := r.h.sim.S
@@ -428,8 +433,10 @@ func (t *T) world(method string) *dst.World {
 }
 
 func (t *T) TempDir() string {
-	t.r.temps++
-	return t.mkdir("TempDir", path.Join("tmp", "dsttest", sanitizeName(t.check), fmt.Sprintf("%03d", t.r.temps)))
+	return t.mkdir("TempDir", func() string { // numbered once the call is known sound
+		t.r.temps++
+		return path.Join("tmp", "dsttest", sanitizeName(t.check), fmt.Sprintf("%03d", t.r.temps))
+	})
 }
 
 // ArtifactDir is testing.TB's from Go 1.26: as testing's without
@@ -438,12 +445,12 @@ func (t *T) TempDir() string {
 // simulated, as TempDir's is, and ends with the seed: an artifact to keep
 // is written by the test after the run.
 func (t *T) ArtifactDir() string {
-	return t.mkdir("ArtifactDir", path.Join("tmp", "dsttest-artifacts", sanitizeName(t.check)))
+	return t.mkdir("ArtifactDir", func() string { return path.Join("tmp", "dsttest-artifacts", sanitizeName(t.check)) })
 }
 
 // mkdir makes dir, durably, on the calling process's filesystem, for
 // TempDir and ArtifactDir ([tb-tempdir-simulated]).
-func (t *T) mkdir(method, dir string) string {
+func (t *T) mkdir(method string, name func() string) string {
 	w := t.world(method)
 	if w == nil {
 		t.end()
@@ -454,6 +461,7 @@ func (t *T) mkdir(method, dir string) string {
 			"Call %s in the host's start function or a workload goroutine, or give the host a fixed path ([tb-tempdir-simulated])", t.check, method, method), Stack: string(debug.Stack())})
 		t.end()
 	}
+	dir := name()
 	fsys := w.FS()
 	if err := fsys.MkdirAll(dir, 0o777); err != nil {
 		t.Fatalf("%s: %v", method, err)
@@ -537,7 +545,7 @@ func (r *tbRun) finish() []string {
 	if n := len(r.cleanups); n > 0 {
 		r.h.Logf("%d T cleanups not run: the seed failed", n)
 	}
-	r.ended = true
+	r.ended.Store(true)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.log...)
