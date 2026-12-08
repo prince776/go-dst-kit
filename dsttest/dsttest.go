@@ -336,7 +336,10 @@
 //   - [exec-same] A path's Result is the same, in every field but those
 //     measuring real time (Wall, Warnings), run in the test's process or
 //     in worker processes, one or several at once; a Result crosses
-//     processes whole, the kit's errors as their own types.
+//     processes whole, the kit's errors as their own types. The exception
+//     is [heap-limit]: a heap failure depends on what the process holds
+//     (its budget, the other seeds running in it, the Go runtime), so a
+//     seed may fail it in one place and pass in another.
 //   - [process-end-is-one-seed] A seed whose run ends its worker process
 //     (os.Exit, os.Exit(0) too, log.Fatal, a fatal runtime error, a
 //     signal) is one failed seed, "seed N ended the process", with what

@@ -18,10 +18,10 @@ import (
 //
 // Verified:
 //   - [devices-by-name] Device finds a World's device by name, as a T or
-//     through its Unwrap chain; Devices lists every T in name order; Get
-//     returns the only one; each panics, naming what it wanted, when
-//     there is none (or, Get, more than one) or it isn't a T, where
-//     LookupDevice reports false. A host's processes see the same
+//     through its Unwrap chain; Devices lists every T in name order;
+//     OnlyDevice returns the only one; each panics, naming what it wanted,
+//     when there is none (or, OnlyDevice, more than one) or it isn't a T,
+//     where LookupDevice reports false. A host's processes see the same
 //     devices. In a simulation a fault chooses one by its name alone
 //     (fault.Devices[T]("hsm-a")), on a host or a service host;
 //     fault.DevicesAtRest also while its host is down or its service in

@@ -42,7 +42,7 @@ func panics(fn func()) (msg string) {
 
 // Verifies: [devices-by-name]
 // Fails if: dst.Device misses a host's named device or returns another
-// host's or another name's; Devices isn't every T in name order; Get
+// host's or another name's; Devices isn't every T in name order; OnlyDevice
 // doesn't panic with two, or doesn't find the one; a missing name or a
 // wrong type doesn't panic naming it (or LookupDevice reports one); a second process sees other
 // devices; a device isn't told of a power loss, a process's death (by
