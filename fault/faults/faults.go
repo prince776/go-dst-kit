@@ -17,6 +17,7 @@
 //	service.outage
 //	clock.step clock.boot-step
 //	points.latency                                            (fault points' latency alone)
+//	link.slow-episode link.lossy-episode disk.slow-episode host.slow-episode (episodes)
 //
 // dsttest.DefaultFaults() enables most of them; its doc lists those it
 // leaves out.
@@ -160,6 +161,44 @@ var hostSlow fault.Fault = &rhythm[fault.Host]{
 		}}
 	},
 	lasting: [2]time.Duration{2 * time.Millisecond, 50 * time.Millisecond},
+}
+
+// HostSlowEpisode makes some hosts slow for a while, now and then: each
+// episode is a window (a mean in [0.5s, 4s], each episode's exponential
+// around it) within which the host runs in short beats — host.slow's
+// physics (pauses of a mean in [2ms, 50ms], a gap of a mean in
+// [10ms, 100ms]) — and is fully normal between the beats and outside
+// the windows: the quiet → flapping → quiet cycle that trips failure
+// detectors, hysteresis and retry storms, where host.slow beats forever
+// and never is quiet. One episode per host at a time; host.slow's beats
+// and an episode's coexist (a Pause on a paused host is refused, and
+// dedupes). Episodes heal by the fault phase's end ([episode-heals]);
+// host.pause stays a freeze. Opt-in: not in DefaultFaults or Gray —
+// enable with [Episodes] or by name.
+func HostSlowEpisode() fault.Fault { return hostSlowEpisode }
+
+var hostSlowEpisode fault.Fault = &episode[fault.Host]{
+	name: "host.slow-episode", beats: true,
+	window:  [2]time.Duration{500 * time.Millisecond, 4 * time.Second},
+	gap:     [2]float64{1.0 / 8, 1.0 / 2},
+	beatLen: [2]time.Duration{2 * time.Millisecond, 50 * time.Millisecond},
+	beatGap: [2]time.Duration{10 * time.Millisecond, 100 * time.Millisecond},
+	share:   [2]float64{0, 0.4},
+	where:   fault.AnyHost(),
+	act: func(r *episodeRun[fault.Host], h fault.Host, _ time.Duration, rr *rand.Rand) fault.Undo {
+		if !h.Pause() { // refused: paused already (an overlapping beat) or down
+			return fault.Undo{}
+		}
+		b := expDur(rr, r.beatMean)
+		if end := r.win[h.Name()]; end > r.now {
+			b = min(b, end-r.now) // the beat ends with its window
+		}
+		return fault.Undo{After: b, Do: func() {
+			if !h.Lost() {
+				h.Resume()
+			}
+		}}
+	},
 }
 
 // HostMassRestart takes most hosts down at once now and then, each back
@@ -306,6 +345,72 @@ var (
 	linkUDPBlock     = fault.Property("link.udp-block", fault.Chance(0, 0.3), fault.OffShare(0.75))
 	linkLatencySpike = fault.Property("link.latency-spike", fault.Chance(1, 1), fault.OffShare(0.75))
 )
+
+// LinkSlowEpisode makes one link slow for a while, now and then: each
+// episode adds latency to a drawn link (link.slow's own severity: a run's
+// mean in [5ms, 300ms], each episode a factor in [0.5, 1.5] of it) for a
+// drawn window (a mean in [0.3s, 3s], each episode's exponential around
+// it), then the link is normal again — an episode, where link.slow's
+// slowness is a property that stays, recovery and all. Episodes never
+// compound: a link link.slow already slows is skipped, not shaped
+// further ([episode-skip]). A network without device.Shaper never gets
+// the fault. Opt-in: not in DefaultFaults or Gray — enable with
+// [Episodes] or by name.
+func LinkSlowEpisode() fault.Fault { return linkSlowEpisode }
+
+var linkSlowEpisode fault.Fault = &episode[fault.Link]{
+	name:   "link.slow-episode",
+	window: [2]time.Duration{300 * time.Millisecond, 3 * time.Second},
+	gap:    [2]float64{1.0 / 8, 1.0 / 2},
+	share:  [2]float64{0, 0.5},
+	shapes: true,
+	severity: func(settings *rand.Rand) episodeSev {
+		return episodeSev{size: logUniformDur(settings, 5*time.Millisecond, 300*time.Millisecond)}
+	},
+	where: fault.AnyLink(),
+	act: func(r *episodeRun[fault.Link], l fault.Link, w time.Duration, rr *rand.Rand) fault.Undo {
+		extra := time.Duration(float64(r.sev.size) * uniformFloat(rr, 0.5, 1.5))
+		if !r.shaper.Slow(l.From(), l.To(), extra) { // a property or an episode shapes it already
+			if sk, ok := l.(fault.Skipper); ok {
+				sk.Skip("link.slow-episode", "already slow")
+			}
+			return fault.Undo{}
+		}
+		return fault.Undo{After: w, Do: func() { r.shaper.HealSlow(l.From(), l.To()) }}
+	},
+}
+
+// LinkLossyEpisode makes one link lose segments and datagrams for a
+// while, now and then: each episode loses a drawn share of them (a run's
+// level in [0.01, 0.2], link.lossy's) on a drawn link for a drawn window
+// (a mean in [0.3s, 3s], each episode's exponential around it), then the
+// link is normal again — TCP retransmits, a datagram is gone, as under
+// link.lossy, which stays. Episodes never compound: a link link.lossy
+// already lossy is skipped, not shaped further ([episode-skip]). A
+// network without device.Shaper never gets the fault. Opt-in: not in
+// DefaultFaults or Gray — enable with [Episodes] or by name.
+func LinkLossyEpisode() fault.Fault { return linkLossyEpisode }
+
+var linkLossyEpisode fault.Fault = &episode[fault.Link]{
+	name:   "link.lossy-episode",
+	window: [2]time.Duration{300 * time.Millisecond, 3 * time.Second},
+	gap:    [2]float64{1.0 / 8, 1.0 / 2},
+	share:  [2]float64{0, 0.5},
+	shapes: true,
+	severity: func(settings *rand.Rand) episodeSev {
+		return episodeSev{level: uniformFloat(settings, 0.01, 0.2)}
+	},
+	where: fault.AnyLink(),
+	act: func(r *episodeRun[fault.Link], l fault.Link, w time.Duration, _ *rand.Rand) fault.Undo {
+		if !r.shaper.Lossy(l.From(), l.To(), r.sev.level) { // a property or an episode shapes it already
+			if sk, ok := l.(fault.Skipper); ok {
+				sk.Skip("link.lossy-episode", "already lossy")
+			}
+			return fault.Undo{}
+		}
+		return fault.Undo{After: w, Do: func() { r.shaper.HealLoss(l.From(), l.To()) }}
+	},
+}
 
 // ---- disks ----
 
@@ -480,6 +585,38 @@ var (
 	diskSlow          = fault.Property("disk.slow", fault.Chance(0, 0.4), fault.Level(10, 100))
 )
 
+// DiskSlowEpisode makes one disk's fsyncs much slower for a while, now
+// and then: each episode slows a drawn disk's Syncs by a drawn factor
+// (a run's in [10, 100], disk.slow's) for a drawn window (a mean in
+// [0.5s, 4s], each episode's exponential around it), then the disk syncs
+// at its usual speed again — reads and writes untouched, as under
+// disk.slow, which stays. Episodes never compound: a disk disk.slow
+// already slows is skipped, not slowed further ([episode-skip]). A disk
+// without device.Slower is never chosen. Opt-in: not in DefaultFaults or
+// Gray — enable with [Episodes] or by name.
+func DiskSlowEpisode() fault.Fault { return diskSlowEpisode }
+
+var diskSlowEpisode fault.Fault = &episode[fault.Device]{
+	name:   "disk.slow-episode",
+	window: [2]time.Duration{500 * time.Millisecond, 4 * time.Second},
+	gap:    [2]float64{1.0 / 8, 1.0 / 2},
+	share:  [2]float64{0, 0.4},
+	severity: func(settings *rand.Rand) episodeSev {
+		return episodeSev{level: uniformFloat(settings, 10, 100)}
+	},
+	where: fault.Devices[device.Slower](""),
+	act: func(r *episodeRun[fault.Device], d fault.Device, w time.Duration, _ *rand.Rand) fault.Undo {
+		s, ok := fault.As[device.Slower](d.Value())
+		if !ok || !s.Slow(r.sev.level) { // a property or an episode slows it already
+			if sk, ok := d.(fault.Skipper); ok {
+				sk.Skip("disk.slow-episode", "already slow")
+			}
+			return fault.Undo{}
+		}
+		return fault.Undo{After: w, Do: s.Fast}
+	},
+}
+
 // ---- services and points ----
 
 // ServiceOutage takes a whole service down: every point of it fails until
@@ -511,6 +648,7 @@ func All() []fault.Fault {
 		linkReset, linkUDPLoss, linkUDPDup, linkHealReset,
 		linkSlow, linkLossy, linkUDPBlock, linkLatencySpike,
 		pointsLatency, clockStep, clockBootStep, hostCrash, processPause,
+		linkSlowEpisode, linkLossyEpisode, diskSlowEpisode, hostSlowEpisode,
 	}
 }
 
@@ -563,6 +701,16 @@ func StrictPOSIX() []string {
 // and duplicated, latency spikes.
 func Network() []string {
 	return []string{"link.reset", "link.udp-loss", "link.udp-dup", "link.latency-spike"}
+}
+
+// Episodes is degradation with windows: one link slow, one link lossy,
+// one disk's fsyncs slow, one host slow, each for a drawn window and then
+// normal again, able to recur — the flapping that trips failure
+// detectors, hysteresis and retry storms, where the gray properties stay
+// degraded. Opt-in: not in DefaultFaults or Gray (a system that survives
+// the gray mix need not survive episodes, and vice versa).
+func Episodes() []string {
+	return []string{"link.slow-episode", "link.lossy-episode", "disk.slow-episode", "host.slow-episode"}
 }
 
 // ---- helpers, on the public API ----
@@ -800,4 +948,236 @@ func (r *rhythmRun[T]) Summary() string {
 		return s + ", stalls up to " + r.max.String()
 	}
 	return s + ", for ~" + r.last.Round(100*time.Microsecond).String()
+}
+
+// ---- episodes: degradation with windows ----
+
+// Verified:
+//   - [episode-window] An episode degrades its drawn target from the
+//     injection's start for its drawn window: the degradation is on the
+//     timeline for that span, attributed to the fault (the device's own
+//     period, the runner's tag for the injection that began it), and the
+//     target is fully normal outside the windows (a check that filters
+//     the timeline sees the episodes and nothing else on that target).
+//   - [episode-heals] Every episode ends by the end of the fault phase
+//     (the loop's drain ends its Undo, the devices' StopFaults a backstop):
+//     after the phase nothing an episode touched is degraded — a shaped
+//     link flows at its usual speed, a slowed disk syncs at its usual
+//     speed, a beaten host runs — unlike the property faults' degradation,
+//     which stays, recovery and all.
+//   - [episode-strike] A fork that strikes lands an episode fault's
+//     episode within strikePoll of the fork when the fault is on and some
+//     candidate is not in an episode (the episode starts at the strike,
+//     the fault's schedule unmoved); if every candidate is in an episode,
+//     the fault declines the strike and the loop tries the next fault.
+//   - [episode-skip] An episode never compounds with a property that
+//     degrades the same dimension of the same target (link.slow,
+//     link.lossy, disk.slow) or with an episode still running on it: the
+//     device refuses, the injection is skipped ([skip-is-a-refusal]: no
+//     marker, no Injected event) and the standing degradation is all there
+//     is. host.slow's beats and an episode's beats are the exception:
+//     additive, Pause deduping an overlapping beat.
+type episode[T fault.Target] struct {
+	name     string
+	off      float64          // the share of runs it is off (0: a third)
+	window   [2]time.Duration // an episode's mean window's range (log-uniform per run)
+	gap      [2]float64       // the mean gap's share of the fault phase (uniform per run)
+	share    [2]float64       // the target subset's share range (uniform per run)
+	beats    bool             // a host episode: short pauses within each window
+	beatLen  [2]time.Duration // a beat's mean length's range (uniform per run)
+	beatGap  [2]time.Duration // the mean gap between beats' range (uniform per run)
+	shapes   bool             // its act shapes links (needs a device.Shaper)
+	severity func(settings *rand.Rand) episodeSev
+	where    fault.Chooser[T]
+	act      func(r *episodeRun[T], t T, w time.Duration, rr *rand.Rand) fault.Undo
+}
+
+// episodeSev is a run's severity, drawn from the settings stream: the
+// Size a slow-episode's latency is around, or the Level a lossy
+// episode's loss or a slow disk's factor is.
+type episodeSev struct {
+	size  time.Duration
+	level float64
+}
+
+func (f *episode[T]) Name() string { return f.name }
+
+func (f *episode[T]) ForRun(settings *rand.Rand, run fault.Run) fault.Injector {
+	off := f.off
+	if off == 0 {
+		off = 1.0 / 3
+	}
+	if settings.Float64() < off {
+		return nil
+	}
+	if run.FaultPhase <= 0 {
+		return nil
+	}
+	rate := f.share[0] + (f.share[1]-f.share[0])*settings.Float64()
+	// Chance(v, v) binds Some without moving the share: the run's own,
+	// reported by Settings.
+	where := f.where.Some(fault.Chance(rate, rate)).ForRun(settings).All()
+	r := &episodeRun[T]{
+		f: f, where: where, rate: rate,
+		winMean: logUniformDur(settings, f.window[0], f.window[1]),
+		gapMean: time.Duration((f.gap[0] + (f.gap[1]-f.gap[0])*settings.Float64()) * float64(run.FaultPhase)),
+		sev:     f.severity(settings),
+		win:     map[string]time.Duration{}, until: map[string]time.Duration{},
+	}
+	if f.beats {
+		r.beatMean = f.beatLen[0] + time.Duration(settings.Int64N(int64(f.beatLen[1]-f.beatLen[0])))
+		r.beatGapMean = f.beatGap[0] + time.Duration(settings.Int64N(int64(f.beatGap[1]-f.beatGap[0])))
+	}
+	return r
+}
+
+// episodeRun is one run's episodes: per target, the window running (its
+// end) and the next turn. A turn starts an episode (links, disks: the
+// whole window is one degradation, its Undo restoring the target) or,
+// for a host, is a beat within a window — Pause now, Resume with the
+// beat or the window's end, whichever comes first. The turn that finds
+// a window ended schedules the next episode a gap after the window's end
+// and acts nothing (the window's Undo restored the target); a strike (a
+// turn the runner fires earlier: fault.System.Elapsed tells) starts an
+// episode on any candidate not in one, the schedule unmoved, or declines
+// when every candidate is in one.
+type episodeRun[T fault.Target] struct {
+	f           *episode[T]
+	where       fault.Chooser[T]
+	rate        float64
+	winMean     time.Duration
+	gapMean     time.Duration
+	beatMean    time.Duration
+	beatGapMean time.Duration
+	sev         episodeSev
+	win         map[string]time.Duration // each target's window end (0: none)
+	until       map[string]time.Duration // each target's next turn
+	init        bool
+	now         time.Duration // this turn's time (Choose set it)
+	at          time.Duration // the scheduled turn's time (Wait set it)
+	pending     string        // the target the scheduled turn is for (Wait picked)
+	w           time.Duration // this episode's window (Choose drew it)
+	shaper      device.Shaper // the run's network, once it can shape links
+}
+
+func (r *episodeRun[T]) Wait(rr *rand.Rand) (time.Duration, bool) {
+	if !r.init {
+		return 0, true // a first turn learns the targets
+	}
+	if len(r.until) == 0 {
+		return 0, false
+	}
+	best := ""
+	for _, n := range slices.Sorted(maps.Keys(r.until)) {
+		if best == "" || r.until[n] < r.until[best] {
+			best = n
+		}
+	}
+	r.pending, r.at = best, r.until[best]
+	return r.until[best] - r.now, true
+}
+
+func (r *episodeRun[T]) Choose(sys fault.System, rr *rand.Rand) []fault.Target {
+	r.now = sys.Elapsed()
+	if r.f.shapes && r.shaper == nil {
+		for _, d := range sys.Devices() { // the run's network, as any host has it ("HOST/net")
+			if s, ok := fault.As[device.Shaper](d.Value()); ok {
+				r.shaper = s
+				break
+			}
+		}
+		if r.shaper == nil {
+			return nil // a network that cannot shape links: the fault never injects
+		}
+	}
+	cands := r.where.Choose(sys, rr)
+	if !r.init {
+		r.init = true
+		for _, t := range cands {
+			r.until[t.Name()] = r.now + expDur(rr, r.gapMean) // the first episode after one gap
+		}
+		return nil
+	}
+	if r.now < r.at { // a strike: an episode now, on any target not in one
+		var free []T
+		for _, ct := range cands {
+			if t, ok := ct.(T); ok && r.win[t.Name()] <= r.now {
+				free = append(free, t)
+			}
+		}
+		if len(free) == 0 {
+			return nil // every candidate is in an episode: decline, the loop tries the next fault
+		}
+		t := free[rr.IntN(len(free))]
+		r.w = expDur(rr, r.winMean)
+		r.win[t.Name()] = r.now + r.w
+		return []fault.Target{t}
+	}
+	name := r.pending
+	switch {
+	case !r.f.beats: // a turn starts an episode: its window, then a gap
+		r.w = expDur(rr, r.winMean)
+		r.win[name] = r.now + r.w
+		r.until[name] = r.now + r.w + expDur(rr, r.gapMean)
+	case r.win[name] > r.now: // a beat within a running window
+		r.until[name] = r.now + expDur(rr, r.beatGapMean)
+	case r.win[name] > 0: // the window ended: its Undo restored the target; a gap from its end
+		r.until[name] = r.win[name] + expDur(rr, r.gapMean)
+		r.win[name] = 0
+		return nil
+	default: // a new window: this turn is its first beat
+		r.w = expDur(rr, r.winMean)
+		r.win[name] = r.now + r.w
+		r.until[name] = r.now + expDur(rr, r.beatGapMean)
+	}
+	for _, t := range cands {
+		if t.Name() == name {
+			return []fault.Target{t}
+		}
+	}
+	return nil // down now: its next turn comes as drawn
+}
+
+func (r *episodeRun[T]) Inject(on []fault.Target, rr *rand.Rand) fault.Undo {
+	t, ok := on[0].(T)
+	if !ok {
+		return fault.Undo{}
+	}
+	return r.f.act(r, t, r.w, rr)
+}
+
+// Settings: an episode's mean gap and mean window, the run's severity,
+// and the share of targets in the run's subset.
+func (r *episodeRun[T]) Settings() fault.RunSettings {
+	return fault.RunSettings{Every: r.gapMean, Lasting: r.winMean, Size: r.sev.size, Level: r.sev.level, Rate: r.rate}
+}
+
+func (r *episodeRun[T]) Summary() string {
+	s := "some targets, an episode every ~" + r.gapMean.Round(10*time.Millisecond).String() +
+		", each ~" + r.winMean.Round(10*time.Millisecond).String()
+	if r.f.beats {
+		return s + ", the target slow in beats within each"
+	}
+	return s
+}
+
+// expDur is one draw's length: exponential around a mean.
+func expDur(r *rand.Rand, mean time.Duration) time.Duration {
+	return time.Duration(r.ExpFloat64() * float64(mean))
+}
+
+// logUniformDur draws log-uniformly in [lo, hi] (a Range's default shape).
+func logUniformDur(r *rand.Rand, lo, hi time.Duration) time.Duration {
+	if hi <= lo {
+		return lo
+	}
+	return time.Duration(float64(lo) * math.Pow(float64(hi)/float64(lo), r.Float64()))
+}
+
+// uniformFloat draws uniformly in [lo, hi].
+func uniformFloat(r *rand.Rand, lo, hi float64) float64 {
+	if hi <= lo {
+		return lo
+	}
+	return lo + (hi-lo)*r.Float64()
 }
