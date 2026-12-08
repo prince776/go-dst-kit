@@ -41,6 +41,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [When a seed fails](guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
 - [Finding rare bugs](guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
 - [Running in CI](guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
+- [Using Bazel](guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
 
 ## Guides: extending
 

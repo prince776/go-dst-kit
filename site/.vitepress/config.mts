@@ -74,6 +74,7 @@ export default defineConfig({
           { text: 'When a seed fails', link: '/guides/debugging' },
           { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
           { text: 'Running in CI', link: '/guides/ci' },
+          { text: 'Using Bazel', link: '/guides/bazel' },
         ],
       },
       {

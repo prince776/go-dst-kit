@@ -45,6 +45,9 @@ from milliseconds to seconds, so a single N runs a cheap test too
 briefly and an expensive one far past its budget. Size each count to a
 few minutes.
 
+Under Bazel, see [Using Bazel](/guides/bazel) for shards, the test
+timeout and where bundles go.
+
 ## Keeping what failed: the corpus
 
 ```sh

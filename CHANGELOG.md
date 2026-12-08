@@ -93,6 +93,28 @@ for gRPC. Your own filesystems, networks and devices plug in through
 public interfaces, checked by contract suites (`device/devicetest`).
 Your own faults plug into the same machinery as the built-ins.
 
+### Bazel
+
+A new guide, [Using Bazel](/guides/bazel), covers dstlint as a nogo
+analyzer, the `dstbugs` tag with Gazelle (`# gazelle:build_tags
+dstbugs`), and what follows. `dsttest` now reads Bazel's test
+environment:
+
+- `TEST_TOTAL_SHARDS` and `TEST_SHARD_INDEX`: `Run` takes the seeds whose
+  offset from the first is the index modulo the total (an exploring `Run`
+  its share of the runs) and touches `TEST_SHARD_STATUS_FILE`, unless the
+  runner already sharded by test function (rules_go's test main, which
+  has touched the status file): then `Run` stays whole. New flag
+  `-dst.shard=auto|seeds|off`. A replay with `-dst.seed` ignores shards.
+- `TEST_TIMEOUT` and `-test.timeout` (`t.Deadline`): a sweep stops
+  starting seeds a margin before the deadline and **fails the test**,
+  naming how many seeds ran (new `Report.NotRun`). It used to be killed
+  at the deadline with no report: a sweep that would have been killed by
+  the test timeout now reports what it did.
+- `TEST_UNDECLARED_OUTPUTS_DIR`: failure bundles go under its
+  `dst-bundles/` when `-dst.bundle` is unset, so Bazel keeps them in
+  `outputs.zip`.
+
 ### Compatibility
 
 Until v1.0.0 a minor release may break the API; the CHANGELOG lists
