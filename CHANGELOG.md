@@ -38,6 +38,7 @@ reference.
 | Was | Now |
 |---|---|
 | `dst.Call(ctx, w, name, errs, op)` | `dst.Call(w, ctx, name, errs, op)`: the World first, as in every `dst` function |
+| `dst.Call`'s `op` is `func() (T, error)` | `op` is `func(ctx context.Context) (T, error)`: the operation takes the context `Call` hands it (see "Behaviour that changed") |
 | `dst.Inject` returns a `dst.Fault` | it returns a `dst.Decision` (`None`, `Fail`, `FailAfter`); `dst.Fault` is gone, clear of `fault.Fault` |
 | `w.Buggify(name)` | `dst.Buggify(w, name)` |
 | `w.Logf(format, ...)` | `dst.Logf(w, format, ...)` |
@@ -132,6 +133,34 @@ fake of your own that holds much data should implement or register one
 
 ### Behaviour that changed under the same name
 
+- **A `dst.Call` to a service host runs its operation on the service
+  host, and the operation takes a context.** `dst.Call`'s `op` is now
+  `func(ctx context.Context) (T, error)`. For a call that crosses to a
+  service host (`Harness.Service`), the service's side of the call — the
+  latency, `op` and its `dst.Step`s, the reply — runs as a process of the
+  service host, and `op`'s context carries the service host's World (so
+  `dst.FromContext` and `dst.Step` in it belong to the service's machine)
+  with no cancellation from the caller: a request the service received is
+  finished even if the caller gives up, and the caller's other values are
+  kept. The caller still gives up at its own deadline. A crash, power
+  loss or kill of the service host now ends the in-flight work (the
+  effect never lands); a crash of the caller's host doesn't. For a call
+  with no service host, `op` gets the caller's context; the real World is
+  an exact passthrough (`op(ctx)`).
+  **Upgrading:** run `dstupgrade`; it rewrites `func() (T, error)`
+  operation literals to `func(ctx context.Context) (T, error)`, naming
+  the parameter after the context the body captures so the body picks up
+  the operation's context through shadowing, and reports an operation
+  passed as a named function or method value with the fix (rewriting a
+  named function's signature could break its other callers). dstlint's
+  new `call-op-ctx` rule reports an operation that ignores its context
+  parameter but captures an outer one reaching `dst.FromContext`. A fake
+  whose work must belong to the service should take its World from the
+  operation's context, not from construction (a fake that sleeps or steps
+  on the caller's World now fails the run as the misuse it is). Seed
+  histories of runs that use service hosts move for a second time in this
+  cycle (the work is scheduled on the service host now); they stay
+  deterministic per seed.
 - **`h.Sometimes(name)`** now declares, in setup, that some seed of the
   sweep must reach name, and returns the marker to call where it
   happens (`elected := h.Sometimes("leader elected")`, then `elected()`);

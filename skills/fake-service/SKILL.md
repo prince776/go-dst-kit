@@ -55,7 +55,7 @@ type Faulty struct{ inner *Fake }
 var writeErrs = dst.Errors{Before: func() error { return ErrUnavailable }, After: func() error { return ErrTimeout }}
 
 func (f Faulty) Transfer(ctx context.Context, from, to string, n int) error {
-	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", writeErrs, func() (struct{}, error) {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", writeErrs, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, f.inner.Transfer(ctx, from, to, n)
 	})
 	return err

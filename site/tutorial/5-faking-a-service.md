@@ -20,7 +20,10 @@ interface. Its method is one `dst.Call` around the fake's method:
 
 <<< @/../examples/tutorial/ch5/kv_test.go#wrapper
 
-`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In a
+`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. `op` takes
+the context `dst.Call` hands it: on a service host it carries the
+service's World and isn't cancelled when the caller gives up, so the
+fake's work belongs to the service. In a
 simulation, the seed picks one of these outcomes for each call:
 
 - The call is refused before the index acts. `op` doesn't run, and the
@@ -80,13 +83,13 @@ The test passes with every kind of point failure:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 1.397s (1431x), 4822728 steps
+    100 seeds from 1: 33m20s simulated in 3.042s (658x), 4834474 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      371 times
+          point index.add: fail                               29 seeds ( 29.0%)      370 times
           point index.add: fail-after                         24 seeds ( 24.0%)      282 times
-          point index.add: slow                               28 seeds ( 28.0%)      612 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2129 times
+          point index.add: slow                               28 seeds ( 28.0%)      611 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2130 times
 --- PASS: TestStore (4.60s)
 ```
 

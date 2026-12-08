@@ -510,7 +510,7 @@ type faultyBank struct{ inner *FakeBank }
 func (f faultyBank) Transfer(ctx context.Context, order string) error {
 	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", // the fault point's name: service "bank", operation "transfer"
 		dst.Errors{Before: func() error { return ErrUnavailable }}, // the error a refused call returns
-		func() (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, f.inner.Transfer(ctx, order) })
 	return err
 }
 ```
@@ -1529,11 +1529,14 @@ type faultyIndex struct{ inner fakeIndex }
 
 func (f faultyIndex) Add(ctx context.Context, docKey, key, val string) error {
 	_, err := dst.Call(dst.FromContext(ctx), ctx, "index.add", dst.Errors{Before: func() error { return kv.ErrRefused }},
-		func() (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
+		func(ctx context.Context) (struct{}, error) { return struct{}{}, f.inner.Add(ctx, docKey, key, val) })
 	return err
 }
 ```
-`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. In a
+`dst.Call(w, ctx, "index.add", errs, op)` is a fault point. `op` takes
+the context `dst.Call` hands it: on a service host it carries the
+service's World and isn't cancelled when the caller gives up, so the
+fake's work belongs to the service. In a
 simulation, the seed picks one of these outcomes for each call:
 
 - The call is refused before the index acts. `op` doesn't run, and the
@@ -2996,17 +2999,20 @@ type faultyBank struct{ inner *Bank }
 var transferErrs = dst.Errors{Before: func() error { return payments.ErrUnavailable }}
 
 func (f faultyBank) Transfer(ctx context.Context, order, key string) error {
-	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", transferErrs, func() (struct{}, error) {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", transferErrs, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, f.inner.Transfer(ctx, order, key)
 	})
 	return err
 }
 ```
 The name is `service.operation`. The function passed last calls the
-fake. `dst.Errors` gives the error the caller sees when a call fails
-before the operation (`Before`) or after it (`After`). A real client
-usually can't tell these two apart. The wrapper takes its World from the
-context, which the payer made with `dst.WithTimeout`.
+fake, and takes the context `dst.Call` hands it: on a service host that
+context carries the service's World and isn't cancelled when the caller
+gives up, so the fake's work belongs to the service. `dst.Errors` gives
+the error the caller sees when a call fails before the operation
+(`Before`) or after it (`After`). A real client usually can't tell these
+two apart. The wrapper takes its World from the context, which the payer
+made with `dst.WithTimeout`.
 
 ## The service host
 
@@ -3033,10 +3039,12 @@ call then goes through four stages:
    The operation **happened**, but the caller's context may end before
    the reply arrives.
 
-These stages run in the caller's process -- the service's in-flight
-work belongs to the caller, so a fault on the service host doesn't
-interrupt work already started, and a crash of the caller's host ends
-it, as it would an operation run inline in the caller.
+Stages 2 to 4 run on the service host, as a process of it: the service's
+in-flight work belongs to the service, so a crash, power loss or kill of
+the service host interrupts it (the effect never lands), while a crash
+of the caller's host doesn't (the effect lands, the reply dropped). A
+caller whose context ends while the service works gets the context's
+error, and the service finishes the request anyway.
 
 Stage 4 breaks a retry that has no idempotency key, as in the payments
 example's planted bug for timed-out transfers. `link.cut-one-way`,
@@ -4176,7 +4184,7 @@ var (
 )
 
 func (f faulty) Put(ctx context.Context, key string, data []byte, ifMatch string) (string, error) {
-	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func() (string, error) {
+	return dst.Call(dst.FromContext(ctx), ctx, "objstore.put", writeErrs, func(ctx context.Context) (string, error) {
 		return f.s.Put(ctx, key, data, ifMatch)
 	})
 }
@@ -4227,7 +4235,11 @@ first, `Call` returns the context's error, but the operation still
 happens unless the decision was Fail. If the context has already ended
 when the call starts, the request is never sent. The fake should
 therefore act like a server that has received the request, and not give
-up because the caller's context is done.
+up because the caller's context is done: its work runs with the context
+`Call` hands the operation, which carries the service's World and no
+cancellation from the caller. On a service host that work is the service
+host's, so a crash of the service host interrupts it and a crash of the
+caller's host doesn't.
 
 If you already write wrappers with error hooks before and after the
 call, Fail is the error before the call and FailAfter the one after it.
@@ -8765,6 +8777,7 @@ reference.
 | Was | Now |
 |---|---|
 | `dst.Call(ctx, w, name, errs, op)` | `dst.Call(w, ctx, name, errs, op)`: the World first, as in every `dst` function |
+| `dst.Call`'s `op` is `func() (T, error)` | `op` is `func(ctx context.Context) (T, error)`: the operation takes the context `Call` hands it (see "Behaviour that changed") |
 | `dst.Inject` returns a `dst.Fault` | it returns a `dst.Decision` (`None`, `Fail`, `FailAfter`); `dst.Fault` is gone, clear of `fault.Fault` |
 | `w.Buggify(name)` | `dst.Buggify(w, name)` |
 | `w.Logf(format, ...)` | `dst.Logf(w, format, ...)` |
@@ -8859,6 +8872,34 @@ fake of your own that holds much data should implement or register one
 
 ### Behaviour that changed under the same name
 
+- **A `dst.Call` to a service host runs its operation on the service
+  host, and the operation takes a context.** `dst.Call`'s `op` is now
+  `func(ctx context.Context) (T, error)`. For a call that crosses to a
+  service host (`Harness.Service`), the service's side of the call — the
+  latency, `op` and its `dst.Step`s, the reply — runs as a process of the
+  service host, and `op`'s context carries the service host's World (so
+  `dst.FromContext` and `dst.Step` in it belong to the service's machine)
+  with no cancellation from the caller: a request the service received is
+  finished even if the caller gives up, and the caller's other values are
+  kept. The caller still gives up at its own deadline. A crash, power
+  loss or kill of the service host now ends the in-flight work (the
+  effect never lands); a crash of the caller's host doesn't. For a call
+  with no service host, `op` gets the caller's context; the real World is
+  an exact passthrough (`op(ctx)`).
+  **Upgrading:** run `dstupgrade`; it rewrites `func() (T, error)`
+  operation literals to `func(ctx context.Context) (T, error)`, naming
+  the parameter after the context the body captures so the body picks up
+  the operation's context through shadowing, and reports an operation
+  passed as a named function or method value with the fix (rewriting a
+  named function's signature could break its other callers). dstlint's
+  new `call-op-ctx` rule reports an operation that ignores its context
+  parameter but captures an outer one reaching `dst.FromContext`. A fake
+  whose work must belong to the service should take its World from the
+  operation's context, not from construction (a fake that sleeps or steps
+  on the caller's World now fails the run as the misuse it is). Seed
+  histories of runs that use service hosts move for a second time in this
+  cycle (the work is scheduled on the service host now); they stay
+  deterministic per seed.
 - **`h.Sometimes(name)`** now declares, in setup, that some seed of the
   sweep must reach name, and returns the marker to call where it
   happens (`elected := h.Sometimes("leader elected")`, then `elected()`);
@@ -11606,11 +11647,10 @@ Verified:
     returns the After error, not its result.
   - [call-latency-honours-ctx] Injected latency ends when the caller's context
     does: Call returns its error then, having run the operation unless the
-    request was refused. For a call to a service host the operation runs on in
-    a goroutine of the caller's process: it lands after the caller gave up,
-    or dies with the run (a fault on the service host doesn't interrupt work
-    already in flight; the caller's host going down ends it, as it would an
-    inline operation).
+    request was refused. For a call to a service host the operation runs on in a
+    goroutine of the service host's process: it lands after the caller gave up,
+    or dies with the service host (a fault on the service host interrupts work
+    already in flight; a crash of the caller's host doesn't).
   - [call-done-ctx-never-runs] In a simulation, Call with a context already done
     doesn't run its operation and returns the context's error, whether or not
     the run has fault points.
@@ -11709,7 +11749,7 @@ func Buggify(w *World, name string) bool
     quarter of seeds and then fires on about a quarter of calls, only during the
     fault phase.
 
-func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func() (T, error)) (T, error)
+func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error)
     Call runs op, a call to a service you don't run, behind the fault point
     name: the building block of a fault-injecting wrapper around a fake.
 
@@ -11728,25 +11768,31 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     ctx is done. A ctx already done when Call starts means the request is never
     sent: op doesn't run.
 
-    When the service (name's part before the first ".": "azuretable" for
-    "azuretable.put") is a host of the simulation (dsttest's Harness.Service),
-    the call also crosses the network to it and back: a request arriving
-    at a service host that is off (service.outage) or whose process is
-    dead is refused (errs.Before(), op not run); a cut link or a paused
-    service holds the request (op not yet run) or the reply (op ran) until
-    it can cross, or ctx is done (ctx.Err()); a slow link slows each way
-    ([call-crosses-to-services]). The service's side of the call -- the
+    The op's context. When the service (name's part before the first ".":
+    "azuretable" for "azuretable.put") is a host of the simulation (dsttest's
+    Harness.Service), the call also crosses the network to it and back:
+    a request arriving at a service host that is off (service.outage) or whose
+    process is dead is refused (errs.Before(), op not run); a cut link or a
+    paused service holds the request (op not yet run) or the reply (op ran)
+    until it can cross, or ctx is done (ctx.Err()); a slow link slows each
+    way ([call-crosses-to-services]). The service's side of the call -- the
     decision, the latency, op and its Steps, the reply's crossing -- then runs
-    on in a goroutine of the caller's process while the caller waits for the
-    reply or its context: a ctx ending while the service works ends the call
-    with the context's error, the work carrying on (its effect lands after the
-    caller gave up, or dies with the run). The work belongs to the caller's
-    process, not the service's: a fault on the service host doesn't interrupt
-    work already in flight, and the caller's host going down ends it -- an op
-    without a service host runs inline in the caller's goroutine, which a crash
-    of the caller would stop the same way.
+    as a goroutine of the service host's process, and op is handed a context
+    of its own: it carries the service host's World (so dst.FromContext and
+    dst.Step in op belong to the service's machine) and no cancellation from
+    the caller -- a request the service received is finished even if the
+    caller gives up -- with the caller's other values kept. Use op's ctx,
+    not the captured caller's: a fake should act like a server that received the
+    request, on the machine that received it. The caller waits for the reply
+    or its own ctx: a ctx ending while the service works ends the call with
+    the context's error, the work carrying on on the service host (its effect
+    lands after the caller gave up), or dying with the service host -- a crash,
+    power loss or kill of the service host ends the in-flight work (the effect
+    never lands; the caller's ctx ends the call), while a crash of the caller's
+    host doesn't (the reply is dropped, the effect still lands). For a call with
+    no service host (callSim), op gets the caller's ctx.
 
-    In the real World Call just returns op().
+    In the real World Call just returns op(ctx).
 
 func Chdir(fsys FS, dir string) error
     Chdir is os.Chdir on fsys: os's own, process-wide, on the real World's
@@ -12108,9 +12154,10 @@ func Step(w *World, name string) error
         }
 
         // Its fault wrapper (test code), which the program gets in place of
-        // the real client.
+        // the real client. The operation takes the context Call hands it: its
+        // World is the service's, so the fake's Steps belong to the service.
         func (f faultyBank) Transfer(ctx context.Context, from, to string, n int) error {
-        	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", errs, func() (struct{}, error) {
+        	_, err := dst.Call(dst.FromContext(ctx), ctx, "bank.transfer", errs, func(ctx context.Context) (struct{}, error) {
         		return struct{}{}, f.inner.Transfer(ctx, from, to, n)
         	})
         	return err
@@ -13383,12 +13430,12 @@ Verified:
     from the caller's host (op not yet run), its reply by a cut back (op ran),
     and both by a paused service, until the path clears or ctx ends; another
     host's calls cross on their own paths. A ctx ending while the service
-    works (the latency, the op, or the reply's crossing) ends the call with
-    the context's error, and the work carries on in the caller's process --
-    its effect lands after the caller gave up, or dies with the run: the work
-    belongs to the caller's process, so a fault on the service host doesn't
-    interrupt it and the caller's host going down ends it. Host and process
-    faults don't choose service hosts; service.outage does.
+    works (the latency, the op, or the reply's crossing) ends the call with the
+    context's error, and the work carries on in the service host's process --
+    its effect lands after the caller gave up, or dies with the service host:
+    the work belongs to the service host's process, so a fault on the service
+    host interrupts it, and a crash of the caller's host doesn't. Host and
+    process faults don't choose service hosts; service.outage does.
   - [killed-defers-dont-write] A process killed (or its host powered off) runs
     none of its deferred functions mid-run: a deferred write and sync is never
     on disk for its restart, or for a Final check. They never run at all:

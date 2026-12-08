@@ -35,10 +35,13 @@ In the test, a wrapper has the client's interface. Each method is one
 <<< @/../examples/systems/payments/bank_test.go#wrapper
 
 The name is `service.operation`. The function passed last calls the
-fake. `dst.Errors` gives the error the caller sees when a call fails
-before the operation (`Before`) or after it (`After`). A real client
-usually can't tell these two apart. The wrapper takes its World from the
-context, which the payer made with `dst.WithTimeout`.
+fake, and takes the context `dst.Call` hands it: on a service host that
+context carries the service's World and isn't cancelled when the caller
+gives up, so the fake's work belongs to the service. `dst.Errors` gives
+the error the caller sees when a call fails before the operation
+(`Before`) or after it (`After`). A real client usually can't tell these
+two apart. The wrapper takes its World from the context, which the payer
+made with `dst.WithTimeout`.
 
 ## The service host
 
@@ -62,10 +65,12 @@ call then goes through four stages:
    The operation **happened**, but the caller's context may end before
    the reply arrives.
 
-These stages run in the caller's process -- the service's in-flight
-work belongs to the caller, so a fault on the service host doesn't
-interrupt work already started, and a crash of the caller's host ends
-it, as it would an operation run inline in the caller.
+Stages 2 to 4 run on the service host, as a process of it: the service's
+in-flight work belongs to the service, so a crash, power loss or kill of
+the service host interrupts it (the effect never lands), while a crash
+of the caller's host doesn't (the effect lands, the reply dropped). A
+caller whose context ends while the service works gets the context's
+error, and the service finishes the request anyway.
 
 Stage 4 breaks a retry that has no idempotency key, as in the payments
 example's planted bug for timed-out transfers. `link.cut-one-way`,

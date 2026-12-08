@@ -84,7 +84,11 @@ first, `Call` returns the context's error, but the operation still
 happens unless the decision was Fail. If the context has already ended
 when the call starts, the request is never sent. The fake should
 therefore act like a server that has received the request, and not give
-up because the caller's context is done.
+up because the caller's context is done: its work runs with the context
+`Call` hands the operation, which carries the service's World and no
+cancellation from the caller. On a service host that work is the service
+host's, so a crash of the service host interrupts it and a crash of the
+caller's host doesn't.
 
 If you already write wrappers with error hooks before and after the
 call, Fail is the error before the call and FailAfter the one after it.
