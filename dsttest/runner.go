@@ -387,16 +387,22 @@ func (r *runner) handle(body []byte) []byte {
 
 // runAll runs paths (opts.Parallel at once); the first checks of them,
 // and every failing one, run again in another process to check
-// determinism, and a nondeterministic one four more times, recording
-// every step, to find where (pinpoint). Without KeepGoing it stops
-// starting runs after a failure: those not run have a zero Seed.
+// determinism, and a nondeterministic one more times, recording every
+// step, to find where (pinpoint): a batch of four, then more batches
+// while every rerun played the same, up to pinRuns runs in all
+// ([nondeterminism-located]). Without KeepGoing it stops starting runs
+// after a failure: those not run have a zero Seed.
 func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Divergence) {
 	results := make([]Result, len(paths))
 	divs := make([]*Divergence, len(paths))
 	if r.skip {
 		return results, divs
 	}
-	const tries = 4
+	const (
+		batch   = 4         // pinpoint reruns at a time
+		pinRuns = 3 * batch // the most a seed is pinpoint-rerun
+		retried = "\n  the pinpoint reruns all played the same in this process: what decided the run is probably process-wide here (a map's order, package-level state, a value fixed at init). For reruns in fresh processes, run the test with worker processes (not -dst.inprocess)."
+	)
 	type kind struct {
 		what string // "run", "rerun", "pin"
 		of   int    // the path's index
@@ -417,6 +423,18 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 			more = append(more, f)
 			kinds = append(kinds, kind{what, k.of, f.BundleDir})
 		}
+		addPins := func(p Path) {
+			base := nondetDir(r.t.Name(), p)
+			n := len(pinDirs[k.of]) // the batch's runs number on from the pins so far
+			for range batch {
+				n++
+				q := request{Path: p.String(), Pairs: pairs, Want: wantSteps}
+				if base != "" { // each pin writes its bundle ([nondeterministic-bundles])
+					q.BundleDir, q.Test = filepath.Join(base, fmt.Sprintf("run%d", n)), r.t.Name()
+				}
+				add(followUp{q, false}, "pin")
+			}
+		}
 		res := rr.R
 		switch k.what {
 		case "run":
@@ -428,21 +446,22 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 		case "rerun":
 			if d := compare(results[k.of], res); d != nil {
 				divs[k.of] = d
-				base := nondetDir(r.t.Name(), res.Path)
-				for n := range tries {
-					q := request{Path: res.Path.String(), Pairs: pairs, Want: wantSteps}
-					if base != "" { // each pin writes its bundle ([nondeterministic-bundles])
-						q.BundleDir, q.Test = filepath.Join(base, fmt.Sprintf("run%d", n+1)), r.t.Name()
-					}
-					add(followUp{q, false}, "pin")
-				}
+				addPins(res.Path)
 			}
 		case "pin":
 			pins[k.of] = append(pins[k.of], res)
 			pinDirs[k.of] = append(pinDirs[k.of], k.dir)
-			if len(pins[k.of]) == tries {
-				at, a, b := pinpoint(pins[k.of])
+			if len(pins[k.of])%batch != 0 {
+				break
+			}
+			at, a, b := pinpoint(pins[k.of])
+			switch {
+			case b >= 0: // two reruns played differently: located
 				divs[k.of].At = at + keepPinBundles(nondetDir(r.t.Name(), res.Path), pinDirs[k.of], a, b)
+			case len(pins[k.of]) < pinRuns: // all agreed so far: try another batch
+				addPins(res.Path)
+			default: // every rerun agreed: nothing to locate
+				divs[k.of].At = retried + keepPinBundles(nondetDir(r.t.Name(), res.Path), pinDirs[k.of], 0, -1)
 			}
 		}
 		return more, false
@@ -501,14 +520,14 @@ func (r *runner) reached(names []string) []int64 {
 
 // pinpointOf describes the first step where the first of runs (which
 // recorded every step) and a later one that played differently differ
-// ("" if they all agreed).
+// ("" if every pair's step logs agreed).
 func pinpointOf(runs []Result) string {
 	at, _, _ := pinpoint(runs)
 	return at
 }
 
 // pinpoint is pinpointOf, and the indices of the two runs it compared
-// (0 and -1 if they all agreed).
+// (0 and -1 if every pair's step logs agreed).
 func pinpoint(runs []Result) (string, int, int) {
 	names := map[uint64]string{}
 	for _, r := range runs {
@@ -519,7 +538,9 @@ func pinpoint(runs []Result) (string, int, int) {
 	first := runs[0]
 	for i, r := range runs[1:] {
 		if r.Fingerprint != first.Fingerprint || outcome(r) != outcome(first) {
-			return firstDifference(first.stepLog, r.stepLog, names), 0, i + 1
+			if at, same := firstDifference(first.stepLog, r.stepLog, names); !same {
+				return at, 0, i + 1
+			}
 		}
 	}
 	return "", 0, -1

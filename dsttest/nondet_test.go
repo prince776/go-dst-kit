@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,35 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/internal/bundle"
 )
+
+// nondetAttempts is process-wide state the workload below reads: an escape
+// on the kit's own list (package-level state decided outside the World).
+// Every run of the test — the sweeps', the determinism reruns' and the
+// pinpoint reruns' — takes the next value, so any two runs of a seed
+// disagree, at the Lock chosen from it.
+var nondetAttempts atomic.Int64
+
+// counterSetup's workload holds a lock on eight locks in a fixed order,
+// then takes one of them again, chosen from nondetAttempts (a scheduling
+// point: which one it waits at is the run's outcome, and where two runs
+// first differ).
+func counterSetup(h *dsttest.Harness) {
+	locks := map[int]*dst.Mutex{}
+	var took int
+	h.Go(func(w *dst.World) {
+		for i := range 8 { // met in a fixed order first: each gets its number
+			m := &dst.Mutex{}
+			m.Lock()
+			m.Unlock()
+			locks[i] = m
+		}
+		took = int(nondetAttempts.Add(1) % 8) // the nondeterminism
+		locks[took].Lock()
+		locks[took].Unlock()
+		w.Sleep(time.Millisecond)
+	})
+	h.Final("took", func(*dst.World) error { return fmt.Errorf("took lock %d", took) })
+}
 
 // mapOrderSetup is yamux's Session.Close in small: goroutines each
 // holding a lock are met in a fixed order, then one goroutine ranges
@@ -42,10 +72,10 @@ func mapOrderSetup(h *dsttest.Harness) {
 
 // Verifies: [nondeterministic-bundles], [nondeterminism-located],
 // [steps-name-objects]
-// A seed whose outcome is a map's order, in Run, Sweep and Plants'
-// reports: each says where its runs first differed, naming the lock the
-// goroutine took at the map range (the object, not only the code), and
-// Run and Sweep name two bundles, of runs that played differently, whose
+// A seed whose outcome is decided by package-level state, in Run, Sweep
+// and Plants' reports: each says where its runs first differed, naming
+// the lock the goroutine took (the object, not only the code), and Run
+// and Sweep name two bundles, of runs that played differently, whose
 // step logs differ there. Fails if a report lacks the first difference
 // or the object, Sweep logs nothing, the bundles are missing, or their
 // step logs agree; against vacuity, if no seed is found nondeterministic.
@@ -59,7 +89,7 @@ func TestNondeterminismLocated(t *testing.T) {
 	diff := regexp.MustCompile(`dst diff (\S+) (\S+)`)
 
 	rec := &namedRecorder{recorder{TB: t}}
-	dsttest.Run(rec, opts, mapOrderSetup)
+	dsttest.Run(rec, opts, counterSetup)
 	var divs []string
 	for _, e := range rec.errs {
 		if strings.Contains(e, "is nondeterministic") {
@@ -93,7 +123,7 @@ func TestNondeterminismLocated(t *testing.T) {
 	}
 
 	srec := &namedRecorder{recorder{TB: t}}
-	rep := dsttest.Sweep(srec, opts, mapOrderSetup)
+	rep := dsttest.Sweep(srec, opts, counterSetup)
 	if len(rep.Nondeterministic) == 0 {
 		t.Fatal("Sweep found no seed nondeterministic")
 	}
@@ -102,5 +132,21 @@ func TestNondeterminismLocated(t *testing.T) {
 		if !strings.Contains(logged, d.String()) || !located.MatchString(d.String()) {
 			t.Errorf("Sweep doesn't log where seed %d's runs differed, as Run does:\n%s", d.Seed, logged)
 		}
+	}
+}
+
+// Verifies: [nondeterminism-located] (a map's order)
+// A seed whose outcome is a map's iteration order is reported
+// nondeterministic. Where its runs differed is located when two pinpoint
+// reruns play differently, which a map's order doesn't promise (in one
+// process it usually repeats), so this test asserts only the report, not
+// the location; TestNondeterminismLocated proves the location.
+// Fails if map-order nondeterminism isn't reported.
+func TestNondeterminismMapOrder(t *testing.T) {
+	opts := dsttest.InProcessForTest(dsttest.Options{Seeds: 6, DeterminismChecks: 6, KeepGoing: true, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond})
+	rec := &namedRecorder{recorder{TB: t}}
+	rep := dsttest.Sweep(rec, opts, mapOrderSetup)
+	if len(rep.Nondeterministic) == 0 {
+		t.Fatalf("no seed of 6 found nondeterministic: the test proves nothing\n%s", strings.Join(rec.logs, "\n"))
 	}
 }

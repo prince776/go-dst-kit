@@ -540,6 +540,21 @@ fake of your own that holds much data should implement or register one
 
 ### Fixed
 
+- **A nondeterministic seed's pinpoint reruns try harder, and say why
+  when they can't locate the divergence.** The reruns that record every
+  step now come in batches of four, with more batches while they all play
+  the same, up to twelve in all (they run only for seeds already found
+  nondeterministic, so a deterministic sweep pays nothing). When every
+  rerun still plays the same — which a source decided per process does
+  in one process (a map's order, package-level state, a value fixed at
+  init) — the report now says so, and says that a run with worker
+  processes (fresh hash seeds, fresh package state) can locate it;
+  before, it named no first difference and gave no reason. Two runs whose
+  outcomes differ with identical step logs (package-level state that
+  moves the outcome, not the schedule) also no longer get a bogus
+  "the runs agree" line as their location
+  ([nondeterminism-located]).
+
 - **A timer, `Sleep` or context deadline of a huge duration no longer
   fires at once in a simulation.** grpc uses `time.Duration(math.MaxInt64)`
   for a keepalive of "never": adding it to the clock overflowed into the

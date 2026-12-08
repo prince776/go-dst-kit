@@ -6387,11 +6387,12 @@ process, such as keys generated when the test starts.
 ## Locating a divergence
 
 Checkpoints narrow a divergence down to 1,000 steps. The runner then
-reruns the seed four times with **step recording**. For each step
-it records the fingerprint, the goroutine that ran, the code site where
-that goroutine resumed, the site where the previous goroutine handed
-off, and the state of every random stream. Recording costs a stack walk
-per step and changes no decision.
+reruns the seed with **step recording**: a batch of four reruns, then
+more batches while they all play the same, up to twelve in all. For
+each step it records the fingerprint, the goroutine that ran, the code
+site where that goroutine resumed, the site where the previous goroutine
+handed off, and the state of every random stream. Recording costs a
+stack walk per step and changes no decision.
 
 The runner reports the first step that differs, with each run's
 goroutine and code sites around it, and what differs:
@@ -6404,6 +6405,14 @@ goroutine and code sites around it, and what differs:
 
 The code that ran just before that step decided something the seed
 didn't.
+
+If all twelve reruns play the same — possible when what decided the run
+repeats within a process, as a map's iteration order or package-level
+state usually does — there is nothing to compare, and the report says
+so, and says why a source decided per process then needs a run with
+worker processes (fresh hash seeds, fresh package state) to be located.
+In the default worker-process mode each rerun already avoids the worker
+whose run it rechecks, so reruns spread over fresh processes.
 
 ## Paths
 
@@ -6465,8 +6474,8 @@ A passing sweep records nothing, and a failing one pays for one rerun
 If it doesn't, no bundle is written and the test says why
 ([bundle-replays]).
 
-A **nondeterministic** seed is rerun four more times, recording every
-step, and each rerun writes a bundle. Two runs that played differently
+A **nondeterministic** seed is rerun more times (up to twelve), recording
+every step, and each rerun writes a bundle. Two runs that played differently
 are kept as `A` and `B` beside the seed's bundle directory, for `dst
 diff` ([nondeterministic-bundles]).
 
@@ -9235,6 +9244,21 @@ fake of your own that holds much data should implement or register one
   says so in this file.
 
 ### Fixed
+
+- **A nondeterministic seed's pinpoint reruns try harder, and say why
+  when they can't locate the divergence.** The reruns that record every
+  step now come in batches of four, with more batches while they all play
+  the same, up to twelve in all (they run only for seeds already found
+  nondeterministic, so a deterministic sweep pays nothing). When every
+  rerun still plays the same — which a source decided per process does
+  in one process (a map's order, package-level state, a value fixed at
+  init) — the report now says so, and says that a run with worker
+  processes (fresh hash seeds, fresh package state) can locate it;
+  before, it named no first difference and gave no reason. Two runs whose
+  outcomes differ with identical step logs (package-level state that
+  moves the outcome, not the schedule) also no longer get a bogus
+  "the runs agree" line as their location
+  ([nondeterminism-located]).
 
 - **A timer, `Sleep` or context deadline of a huge duration no longer
   fires at once in a simulation.** grpc uses `time.Duration(math.MaxInt64)`
@@ -13531,7 +13555,11 @@ Verified:
     step played differently (the step; what differed there: the scheduler's
     decisions, the code that ran, the lock or channel it waited at, the
     goroutines woken before it, the draws, the time; and each run's goroutine
-    and code).
+    and code). The reruns come in batches of four, with more batches while they
+    all play the same, up to twelve in all; if every one of them played the
+    same, the report says so, and why a source decided per process (a map's
+    order, package-level state, a value fixed at init) then needs a run with
+    worker processes to be located.
   - [nondeterministic-bundles] A nondeterministic seed's reruns write their
     bundles (bundles on): two runs that played differently are kept, as A and B
     beside the seed's bundle directory, and the report names them for dst diff;

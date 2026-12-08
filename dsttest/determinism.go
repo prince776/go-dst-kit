@@ -32,13 +32,15 @@ func (d Divergence) String() string {
 
 // firstDifference describes the first step at which two step logs differ
 // (names: their sites' names, from the processes they ran in), as
-// bundle.FirstDifference does for two bundles.
-func firstDifference(a, b []sched.StepRecord, names map[uint64]string) string {
-	text, same := bundle.FirstDifference(bundleSteps(a, names), bundleSteps(b, names))
+// bundle.FirstDifference does for two bundles; same is set when they
+// agree for every step, and then text is "" (there is nothing to
+// locate: what decided the runs didn't leave a trace in their steps).
+func firstDifference(a, b []sched.StepRecord, names map[uint64]string) (text string, same bool) {
+	text, same = bundle.FirstDifference(bundleSteps(a, names), bundleSteps(b, names))
 	if same {
-		return fmt.Sprintf("  the runs agree for all %d steps", len(a))
+		return "", true
 	}
-	return text
+	return text, false
 }
 
 // bundleSteps is a step log as a bundle holds it, its sites named from

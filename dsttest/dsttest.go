@@ -353,6 +353,11 @@
 //     (the step; what differed there: the scheduler's decisions, the code
 //     that ran, the lock or channel it waited at, the goroutines woken
 //     before it, the draws, the time; and each run's goroutine and code).
+//     The reruns come in batches of four, with more batches while they
+//     all play the same, up to twelve in all; if every one of them played
+//     the same, the report says so, and why a source decided per process
+//     (a map's order, package-level state, a value fixed at init) then
+//     needs a run with worker processes to be located.
 //   - [nondeterministic-bundles] A nondeterministic seed's reruns write
 //     their bundles (bundles on): two runs that played differently are
 //     kept, as A and B beside the seed's bundle directory, and the report

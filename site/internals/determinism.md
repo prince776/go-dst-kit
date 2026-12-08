@@ -44,11 +44,12 @@ process, such as keys generated when the test starts.
 ## Locating a divergence
 
 Checkpoints narrow a divergence down to 1,000 steps. The runner then
-reruns the seed four times with **step recording**. For each step
-it records the fingerprint, the goroutine that ran, the code site where
-that goroutine resumed, the site where the previous goroutine handed
-off, and the state of every random stream. Recording costs a stack walk
-per step and changes no decision.
+reruns the seed with **step recording**: a batch of four reruns, then
+more batches while they all play the same, up to twelve in all. For
+each step it records the fingerprint, the goroutine that ran, the code
+site where that goroutine resumed, the site where the previous goroutine
+handed off, and the state of every random stream. Recording costs a
+stack walk per step and changes no decision.
 
 The runner reports the first step that differs, with each run's
 goroutine and code sites around it, and what differs:
@@ -61,6 +62,14 @@ goroutine and code sites around it, and what differs:
 
 The code that ran just before that step decided something the seed
 didn't.
+
+If all twelve reruns play the same — possible when what decided the run
+repeats within a process, as a map's iteration order or package-level
+state usually does — there is nothing to compare, and the report says
+so, and says why a source decided per process then needs a run with
+worker processes (fresh hash seeds, fresh package state) to be located.
+In the default worker-process mode each rerun already avoids the worker
+whose run it rechecks, so reruns spread over fresh processes.
 
 ## Paths
 
@@ -122,8 +131,8 @@ A passing sweep records nothing, and a failing one pays for one rerun
 If it doesn't, no bundle is written and the test says why
 ([bundle-replays]).
 
-A **nondeterministic** seed is rerun four more times, recording every
-step, and each rerun writes a bundle. Two runs that played differently
+A **nondeterministic** seed is rerun more times (up to twelve), recording
+every step, and each rerun writes a bundle. Two runs that played differently
 are kept as `A` and `B` beside the seed's bundle directory, for `dst
 diff` ([nondeterministic-bundles]).
 
