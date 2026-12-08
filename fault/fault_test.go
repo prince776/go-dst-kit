@@ -313,6 +313,84 @@ func TestSchedules(t *testing.T) {
 	}
 }
 
+// Verifies: [params-checked]
+// Fails if: a schedule or parameter that can't mean anything (a zero or
+// negative period, an inverted range, a share outside [0, 1], ...) is
+// taken without a panic naming the call; a valid one, the edge values
+// included (Every(0, hi), Once(0, 0), Chance(0, 1), Burst(1, 0)),
+// panics; or Every(0, hi)'s gaps average below MinEveryMean in a run
+// that draws a mean near zero.
+func TestParamsChecked(t *testing.T) {
+	panics := func(name string, f func()) {
+		t.Helper()
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Errorf("%s didn't panic", name)
+				return
+			}
+			call, _, _ := strings.Cut(name, "(")
+			if msg, _ := r.(string); !strings.Contains(msg, "fault."+call) || !strings.Contains(msg, "want") {
+				t.Errorf("%s panicked with %v, not naming the call and what it wants", name, r)
+			}
+		}()
+		f()
+	}
+	accepts := func(name string, f func()) {
+		t.Helper()
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("%s panicked: %v", name, r)
+			}
+		}()
+		f()
+	}
+	panics("Every(0, 0)", func() { fault.Every(0, 0) })
+	panics("Every(-1s, 1s)", func() { fault.Every(-time.Second, time.Second) })
+	panics("Every(2s, 1s)", func() { fault.Every(2*time.Second, time.Second) })
+	panics("Periodic(0)", func() { fault.Periodic(0) })
+	panics("Periodic(-1s)", func() { fault.Periodic(-time.Second) })
+	panics("Once(-1s, 1s)", func() { fault.Once(-time.Second, time.Second) })
+	panics("Once(2s, 1s)", func() { fault.Once(2*time.Second, time.Second) })
+	panics("Schedule.Burst(0, 1s)", func() { fault.Periodic(time.Second).Burst(0, time.Second) })
+	panics("Schedule.Burst(2, -1s)", func() { fault.Periodic(time.Second).Burst(2, -time.Second) })
+	panics("Lasting(-1s, 1s)", func() { fault.Lasting(-time.Second, time.Second) })
+	panics("Lasting(2s, 1s)", func() { fault.Lasting(2*time.Second, time.Second) })
+	panics("Size(-1s, 0)", func() { fault.Size(-time.Second, 0) })
+	panics("Level(1, 0)", func() { fault.Level(1, 0) })
+	panics("LevelRange.Ends(0.6)", func() { fault.Level(0, 1).Ends(0.6) })
+	panics("Chance(-0.1, 0.5)", func() { fault.Chance(-0.1, 0.5) })
+	panics("Chance(0.5, 1.5)", func() { fault.Chance(0.5, 1.5) })
+	panics("Chance(0.6, 0.5)", func() { fault.Chance(0.6, 0.5) })
+	panics("OffShare(-1)", func() { fault.OffShare(-1) })
+	panics("Around(-1, 1)", func() { fault.Around(-1, 1) })
+	panics("Around(2, 1)", func() { fault.Around(2, 1) })
+	panics("Cap(x, 0)", func() { fault.Cap("x", 0) })
+	accepts("Every(0, 1s)", func() { fault.Every(0, time.Second) })
+	accepts("Every(1s, 1s)", func() { fault.Every(time.Second, time.Second) })
+	accepts("Once(0, 0)", func() { fault.Once(0, 0) })
+	accepts("Burst(1, 0)", func() { fault.Periodic(time.Second).Burst(1, 0) })
+	accepts("Lasting(0, 0)", func() { fault.Lasting(0, 0) })
+	accepts("Chance(0, 1)", func() { fault.Chance(0, 1) })
+	accepts("OffShare(0), OffShare(1)", func() { fault.OffShare(0); fault.OffShare(1) })
+	accepts("Level(0, 1).Ends(0.5)", func() { fault.Level(0, 1).Ends(0.5) })
+
+	// Every(0, 1ns) can only draw a mean near zero: its gaps average
+	// MinEveryMean, not ~0.
+	act := func(h fault.Host, inj *fault.Injection) fault.Undo { return fault.Undo{} }
+	f := fault.Scheduled("s", fault.Every(0, time.Nanosecond), fault.AnyHost(), act, fault.OffShare(0))
+	inj := f.ForRun(settings(1), fault.Run{})
+	r := rand.New(rand.NewPCG(1, 2))
+	var sum time.Duration
+	for range 20000 {
+		d, _ := inj.Wait(r)
+		sum += d
+	}
+	if mean := sum / 20000; mean < fault.MinEveryMean*9/10 {
+		t.Errorf("Every(0, 1ns) gaps average %v, want at least about MinEveryMean (%v)", mean, fault.MinEveryMean)
+	}
+}
+
 // Verifies: [choosers]
 // Fails if: a chooser picks a host that is down, lost or a service;
 // Hosts, Labeled, Where or All pick wrongly; Some isn't fixed for a run or

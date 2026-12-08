@@ -34,15 +34,37 @@ type Schedule struct {
 func (s Schedule) apply(p *params) { p.sched = &s }
 
 // Every fires at random intervals: exponential gaps whose mean is drawn
-// per run, uniformly in [lo, hi].
-func Every(lo, hi time.Duration) Schedule { return Schedule{kind: schedEvery, lo: lo, hi: hi} }
+// per run, uniformly in [lo, hi], and is at least MinEveryMean (a mean
+// of about zero would inject without end at one instant). It panics
+// unless 0 <= lo <= hi and hi > 0 ([params-checked]).
+func Every(lo, hi time.Duration) Schedule {
+	if lo < 0 || hi < lo || hi <= 0 {
+		panic(fmt.Sprintf("fault.Every(%v, %v): want 0 <= lo <= hi and hi > 0", lo, hi))
+	}
+	return Schedule{kind: schedEvery, lo: lo, hi: hi}
+}
 
-// Periodic fires every d exactly.
-func Periodic(d time.Duration) Schedule { return Schedule{kind: schedPeriodic, lo: d, hi: d} }
+// MinEveryMean is the least mean gap Every draws for a run: one drawn
+// below it (Every(0, hi) may draw about zero) is raised to it.
+const MinEveryMean = time.Millisecond
+
+// Periodic fires every d exactly. It panics unless d > 0
+// ([params-checked]).
+func Periodic(d time.Duration) Schedule {
+	if d <= 0 {
+		panic(fmt.Sprintf("fault.Periodic(%v): want a period > 0", d))
+	}
+	return Schedule{kind: schedPeriodic, lo: d, hi: d}
+}
 
 // Once fires once, at a time drawn uniformly in [lo, hi) into the fault
-// phase.
-func Once(lo, hi time.Duration) Schedule { return Schedule{kind: schedOnce, lo: lo, hi: hi} }
+// phase. It panics unless 0 <= lo <= hi ([params-checked]).
+func Once(lo, hi time.Duration) Schedule {
+	if lo < 0 || hi < lo {
+		panic(fmt.Sprintf("fault.Once(%v, %v): want 0 <= lo <= hi", lo, hi))
+	}
+	return Schedule{kind: schedOnce, lo: lo, hi: hi}
+}
 
 // AtBoot fires on a host each time it restarts during the fault phase
 // (its target is that host; the chooser filters it).
@@ -54,8 +76,12 @@ func AtBoot() Schedule { return Schedule{kind: schedAtBoot} }
 func After(marker string) Schedule { return Schedule{kind: schedAfter, marker: marker} }
 
 // Burst makes each turn n injections, spread uniformly within the window
-// from the turn.
+// from the turn. It panics unless n >= 1 and within >= 0
+// ([params-checked]).
 func (s Schedule) Burst(n int, within time.Duration) Schedule {
+	if n < 1 || within < 0 {
+		panic(fmt.Sprintf("fault.Schedule.Burst(%d, %v): want n >= 1 and within >= 0", n, within))
+	}
 	s.burstN, s.within = n, within
 	return s
 }
@@ -65,7 +91,7 @@ func (s *Schedule) forRun(settings *rand.Rand, run Run) *Schedule {
 	b.pending = nil
 	switch b.kind {
 	case schedEvery:
-		b.mean = time.Duration(uniform(settings, float64(b.lo), float64(b.hi)))
+		b.mean = max(time.Duration(uniform(settings, float64(b.lo), float64(b.hi))), MinEveryMean)
 	case schedPeriodic:
 		b.mean = b.lo
 	}

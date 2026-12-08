@@ -70,6 +70,16 @@
 //     value), the run's value itself (Fixed), the run's value times a
 //     factor in [a, b] (Around), or log-uniform in [lo, the run's value]
 //     (UpTo).
+//   - [params-checked] A schedule or parameter that can't mean anything
+//     panics where it is written (a declaration, a Set), naming the call
+//     and what it wants: Every with hi <= 0, lo < 0 or lo > hi;
+//     Periodic with d <= 0; Once with lo < 0 or lo > hi; Burst with
+//     n < 1 or within < 0; Lasting or Size with lo < 0 or lo > hi;
+//     Level with lo > hi; Ends outside [0, 0.5]; Chance outside
+//     0 <= lo <= hi <= 1; OffShare outside [0, 1]; Around with a < 0 or
+//     a > b; Cap with max <= 0. Every's per-run mean is at least
+//     MinEveryMean, so Every(0, hi) never injects without end. Valid
+//     ones are taken as before.
 //   - [std-only] Package fault imports only the standard library: the
 //     built-in faults (package faults) and a test's own are declared
 //     with nothing the runner doesn't also give everyone.

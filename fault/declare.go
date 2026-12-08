@@ -126,23 +126,53 @@ func UpTo() Spread { return Spread{kind: spreadUpTo} }
 
 // Around is the run's value times a factor drawn uniformly in [a, b]
 // (Around(0.5, 1.5): half to one and a half times it).
-func Around(a, b float64) Spread { return Spread{kind: spreadAround, a: a, b: b} }
+func Around(a, b float64) Spread {
+	if !(0 <= a && a <= b) {
+		panic(fmt.Sprintf("fault.Around(%v, %v): want 0 <= a <= b", a, b))
+	}
+	return Spread{kind: spreadAround, a: a, b: b}
+}
 
 // Lasting is how long an injection lasts (Injection.For): a mean drawn per
 // run in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // length exponential around it (unless .PerEvent).
-func Lasting(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: Exponential()} }
+func Lasting(lo, hi time.Duration) Range {
+	checkRange("Lasting", lo, hi)
+	return Range{lo: lo, hi: hi, per: Exponential()}
+}
+
+// checkRange panics unless 0 <= lo <= hi ([params-checked]).
+func checkRange(name string, lo, hi time.Duration) {
+	if lo < 0 || hi < lo {
+		panic(fmt.Sprintf("fault.%s(%v, %v): want 0 <= lo <= hi", name, lo, hi))
+	}
+}
+
+// checkShare panics unless 0 <= lo <= hi <= 1 ([params-checked]).
+func checkShare(name string, lo, hi float64) {
+	if !(0 <= lo && lo <= hi && hi <= 1) {
+		panic(fmt.Sprintf("fault.%s(%v, %v): want 0 <= lo <= hi <= 1", name, lo, hi))
+	}
+}
 
 // Size is how strong an injection is (Injection.Size): a per-run maximum
 // drawn in [lo, hi] (log-uniformly unless .Uniform()), each injection's
 // size log-uniform in [lo, that maximum] (unless .PerEvent); Cap bounds
 // it.
-func Size(lo, hi time.Duration) Range { return Range{lo: lo, hi: hi, per: UpTo(), size: true} }
+func Size(lo, hi time.Duration) Range {
+	checkRange("Size", lo, hi)
+	return Range{lo: lo, hi: hi, per: UpTo(), size: true}
+}
 
 // Level is a ratio fixed for the run (Injection.Level), drawn uniformly in
 // [lo, hi]: a lossy link's loss, a slow disk's factor. Ends makes a share
 // of runs take either end exactly.
-func Level(lo, hi float64) LevelRange { return LevelRange{lo: lo, hi: hi} }
+func Level(lo, hi float64) LevelRange {
+	if !(lo <= hi) {
+		panic(fmt.Sprintf("fault.Level(%v, %v): want lo <= hi", lo, hi))
+	}
+	return LevelRange{lo: lo, hi: hi}
+}
 
 // A LevelRange is Level's draw: uniform in [lo, hi], or, with Ends, at
 // either end in a share of runs. It is a Param.
@@ -154,7 +184,13 @@ type LevelRange struct {
 // rest uniform in between: Level(0, 1).Ends(0.25), a mix of two kinds
 // where a quarter of runs have only the one, a quarter only the other
 // (Either's share).
-func (l LevelRange) Ends(share float64) LevelRange { l.ends = share; return l }
+func (l LevelRange) Ends(share float64) LevelRange {
+	if !(0 <= share && share <= 0.5) {
+		panic(fmt.Sprintf("fault.LevelRange.Ends(%v): want a share in [0, 0.5]", share))
+	}
+	l.ends = share
+	return l
+}
 
 func (l LevelRange) apply(p *params) {
 	p.level, p.levelEnds, p.hasLevel = [2]float64{l.lo, l.hi}, l.ends, true
@@ -178,12 +214,14 @@ func (l LevelRange) draw(settings *rand.Rand) float64 {
 // targets, or a scheduled fault's share of its turns that inject (a share
 // of boots, for AtBoot), drawn per run uniformly in [lo, hi].
 func Chance(lo, hi float64) Param {
+	checkShare("Chance", lo, hi)
 	return paramFunc(func(p *params) { p.chance, p.hasCh = [2]float64{lo, hi}, true })
 }
 
 // OffShare is the share of runs the swarm turns the fault off in (default
 // a third; 0 keeps it on in every run it is enabled in).
 func OffShare(share float64) Param {
+	checkShare("OffShare", share, share)
 	return paramFunc(func(p *params) { p.off, p.hasOff = share, true })
 }
 

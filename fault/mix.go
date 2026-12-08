@@ -1,6 +1,7 @@
 package fault
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -171,7 +172,13 @@ func MaxDown(n int) Limit { return Limit{kind: 1, n: n} }
 func MaxCut(n int) Limit { return Limit{kind: 2, n: n} }
 
 // Cap bounds the named faults' Size (and a property's) by max.
-func Cap(name string, max time.Duration) Limit { return Limit{kind: 3, name: name, max: max} }
+// It panics unless max > 0 ([params-checked]).
+func Cap(name string, max time.Duration) Limit {
+	if max <= 0 {
+		panic(fmt.Sprintf("fault.Cap(%q, %v): want max > 0", name, max))
+	}
+	return Limit{kind: 3, name: name, max: max}
+}
 
 // MaxDown is the tightest MaxDown limit, if any.
 func (m Mix) MaxDown() (int, bool) { return m.tightest(1) }
