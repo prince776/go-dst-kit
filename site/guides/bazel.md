@@ -83,14 +83,12 @@ analyzer", so a mistyped rule name fails loudly. To excuse one line, use
 ### Which x/tools
 
 nogo analyzers are compiled against the `golang.org/x/tools` in your
-`go.mod`, and `dstlint` requires v0.53.0 (with `go 1.26.0`), so
-`go mod tidy` raises a project on an older one. What dstlint's analyzer
-package uses is `go/analysis` and `go/types/typeutil`. We built the
-analyzer package, `dstlint` and `dstmigrate` against x/tools v0.51.0 and
-the analyzer package's tests pass there. The v0.53 floor comes from
-supporting Go 1.27, not from an API newer than v0.51. If you must stay
-on v0.51, point a `replace` at a copy of the `dstlint` directory whose
-`go.mod` requires `golang.org/x/tools v0.51.0`.
+`go.mod`. `dstlint` requires v0.51.0 (with `go 1.26.0`), the oldest
+version its tests pass against; your own `go.mod` may be newer. What the
+analyzer package uses is `go/analysis` and `go/types/typeutil`. Its
+tests, and those of `dstmigrate`, pass against v0.51.0. The Go 1.27
+tool runs (the `dstlint` command on a newer Go) want a newer x/tools, so
+build the command with `go install` against your own `go.mod`'s version.
 
 ## Planted-bug switches (`dst/dstbugs`)
 
