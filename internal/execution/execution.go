@@ -61,6 +61,11 @@
 //     GOMAXPROCS, but no more than fit in a quarter of physical memory
 //     at 512 MiB each (rounded to the nearest, at least 1); GOMAXPROCS
 //     where memory can't be read (DefaultWorkers).
+//   - [fresh-first] Under Workers, a Fresh job starts ahead of every job
+//     that isn't Fresh: on a new worker if fewer than n are live, else on
+//     the replacement of the first worker to come free. Under either, a
+//     job whose NotAfter has passed before it started never starts and has
+//     no outcome.
 //   - [worker-heap-default] With no heap budget given, a worker's is a
 //     quarter of the machine's physical memory shared by the n workers,
 //     at least 128 MiB and at most 1 GiB (DefaultHeap); 1 GiB where
@@ -79,6 +84,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/metrics"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,13 +98,17 @@ import (
 // Fresh asks for a worker that has run no job — a process whose history is
 // only its own start — which a worker that has run jobs can't be: it may
 // carry what they left behind. Under Workers a Fresh job runs on a new
-// worker as its first job; in-process, every job runs in this process and
-// Avoid and Fresh are ignored.
+// worker as its first job, ahead of every job that isn't Fresh; in-process,
+// every job runs in this process and Avoid and Fresh are ignored. NotAfter,
+// if not zero, is when the job may no longer start: one still waiting then
+// is dropped, with no outcome (a determinism rerun past the test's
+// deadline cut).
 type Job struct {
-	ID    uint64
-	Body  []byte
-	Avoid int
-	Fresh bool
+	ID       uint64
+	Body     []byte
+	Avoid    int
+	Fresh    bool
+	NotAfter time.Time
 }
 
 // Outcome is a job's result: Body, the handler's answer; or Crash, when
@@ -163,7 +173,7 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 		go func() {
 			for {
 				mu.Lock()
-				for !finished && q.empty() {
+				for !finished && q.expire(time.Now()).empty() {
 					cond.Wait()
 				}
 				if finished {
@@ -179,7 +189,7 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 	}
 	for {
 		mu.Lock()
-		if q.empty() && running == 0 {
+		if q.expire(time.Now()).empty() && running == 0 {
 			finished = true
 			cond.Broadcast()
 			mu.Unlock()
@@ -202,6 +212,14 @@ type queue struct {
 }
 
 func (q *queue) empty() bool { return len(q.urgent) == 0 && len(q.pending) == 0 }
+
+// expire drops the jobs whose NotAfter has passed, and returns q.
+func (q *queue) expire(now time.Time) *queue {
+	for _, l := range []*[]Job{&q.urgent, &q.pending} {
+		*l = slices.DeleteFunc(*l, func(j Job) bool { return !j.NotAfter.IsZero() && !now.Before(j.NotAfter) })
+	}
+	return q
+}
 
 func (q *queue) add(more []Job, stop bool) {
 	q.urgent = append(q.urgent, more...)
@@ -377,28 +395,12 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 	running := 0
 	var failure error
 	dispatch := func() error {
-		for !q.empty() {
+		for !q.expire(time.Now()).empty() {
 			var idle []*worker
 			for _, w := range e.live {
 				if w.job == nil && !w.retired {
 					idle = append(idle, w)
 				}
-			}
-			assigned := false
-			for _, w := range idle {
-				if !q.find(func(j Job) bool { return j.Avoid != w.id && !j.Fresh }) {
-					continue
-				}
-				j := q.next(func(j Job) bool { return j.Avoid != w.id && !j.Fresh })
-				if err := e.send(w, j); err != nil {
-					return err
-				}
-				running++
-				assigned = true
-				break
-			}
-			if assigned {
-				continue
 			}
 			active := 0
 			for _, w := range e.live {
@@ -406,9 +408,11 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 					active++
 				}
 			}
-			// A fresh job runs on a worker that has run no job: spawn one
-			// under n, or retire an idle worker so its replacement — fresh
-			// — takes it; with every worker busy, wait.
+			// A fresh job first, ahead of the others (a determinism rerun
+			// must not wait for the sweep's end): it runs on a worker that
+			// has run no job, so spawn one under n, or retire an idle worker
+			// so its replacement — fresh — takes it; with every worker busy,
+			// it waits for the first to come free.
 			if q.find(func(j Job) bool { return j.Fresh }) {
 				if active < e.n {
 					w, err := e.start()
@@ -426,6 +430,23 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 					e.retire(idle[0])
 					continue
 				}
+				return nil // wait for a worker
+			}
+			assigned := false
+			for _, w := range idle {
+				if !q.find(func(j Job) bool { return j.Avoid != w.id && !j.Fresh }) {
+					continue
+				}
+				j := q.next(func(j Job) bool { return j.Avoid != w.id && !j.Fresh })
+				if err := e.send(w, j); err != nil {
+					return err
+				}
+				running++
+				assigned = true
+				break
+			}
+			if assigned {
+				continue
 			}
 			// A new worker: under n, or when every worker is one the
 			// next job must avoid (n of them, all avoided: one more).

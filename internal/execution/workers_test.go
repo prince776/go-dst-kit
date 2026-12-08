@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,7 +25,10 @@ func TestFakeWorker(t *testing.T) {
 		return
 	}
 	echo := func(b []byte) []byte { return append([]byte("echo:"), b...) }
-	if mode == "serve" {
+	if mode == "slow" { // each job takes 30ms
+		echo = func(b []byte) []byte { time.Sleep(30 * time.Millisecond); return append([]byte("echo:"), b...) }
+	}
+	if mode == "serve" || mode == "slow" {
 		if err := Serve("tag", echo, nil); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
@@ -296,5 +300,63 @@ func TestRaceReportIsNeverDropped(t *testing.T) {
 	r = do(t, "serve", 1, 1, patience)
 	if r.hung || r.err != nil || len(r.outcomes) != 1 || r.outcomes[0].Race != "" {
 		t.Fatalf("no race counted: hung %v, err %v, outcomes %+v", r.hung, r.err, r.outcomes)
+	}
+}
+
+// Verifies: [fresh-first]
+// Fails if: a Fresh follow-up asked for by the first of 24 slow jobs on 2
+// workers doesn't start ahead of the jobs not yet started (it finishes
+// among the last few, after the sweep, as it did when idle workers took
+// every other job first); or a job whose NotAfter has passed starts (it
+// has an outcome), in a worker or in this process; or, the negative
+// case, one whose NotAfter is ahead doesn't run.
+func TestFreshFirst(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	const n = 24
+	ex := Workers(Spawn{Test: "TestFakeWorker", Env: []string{fakeEnv + "=slow"}, Tag: "tag"}, 2, Budget{})
+	defer ex.Close()
+	var js []Job
+	for i := 1; i <= n; i++ {
+		js = append(js, Job{ID: uint64(i), Body: []byte(fmt.Sprint(i))})
+	}
+	var order []uint64
+	asked := false
+	err := ex.Do(js, func(o Outcome) ([]Job, bool) {
+		order = append(order, o.ID)
+		if asked {
+			return nil, false
+		}
+		asked = true
+		return []Job{{ID: 100, Body: []byte("fresh"), Fresh: true, Avoid: o.Worker}}, false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(order, 100)
+	if at < 0 || len(order) != n+1 {
+		t.Fatalf("outcomes %v: want all %d jobs and the fresh one", order, n)
+	}
+	if after := len(order) - 1 - at; after < n/3 {
+		t.Fatalf("the fresh job finished with only %d jobs after it (order %v): it waited behind the ordinary jobs", after, order)
+	}
+
+	past, ahead := time.Now().Add(-time.Second), time.Now().Add(time.Hour)
+	for _, ex := range []Executor{ex, InProcess(2, func(b []byte) []byte { return b })} {
+		var got []uint64
+		err := ex.Do([]Job{{ID: 1, Body: []byte("1")}}, func(o Outcome) ([]Job, bool) {
+			got = append(got, o.ID)
+			if o.ID == 1 {
+				return []Job{{ID: 2, Body: []byte("2"), Fresh: true, NotAfter: past}, {ID: 3, Body: []byte("3"), Fresh: true, NotAfter: ahead}}, false
+			}
+			return nil, false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Sort(got); !slices.Equal(got, []uint64{1, 3}) {
+			t.Errorf("%T: outcomes %v, want 1 and 3 (2's NotAfter had passed)", ex, got)
+		}
 	}
 }

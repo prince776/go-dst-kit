@@ -438,11 +438,13 @@ func (r *runner) Run(paths []Path, v variant) []Result {
 
 // followUp is a request to run next, in another worker than the one whose
 // result asked for it if avoid, and in a worker that has run no job if
-// fresh.
+// fresh (ahead of the jobs that aren't); with beforeCut, only if it can
+// start before the sweep's cutoff.
 type followUp struct {
 	request
-	avoid bool
-	fresh bool
+	avoid     bool
+	fresh     bool
+	beforeCut bool
 }
 
 // run runs reqs. Each one's result goes to out, with i its index: in
@@ -453,16 +455,16 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 	index := map[uint64]int{}
 	paths := map[uint64]string{}
 	n := 0
-	job := func(q request, avoid int, fresh bool) execution.Job {
+	job := func(q request, avoid int, fresh bool, notAfter time.Time) execution.Job {
 		id := r.nextID
 		r.nextID++
 		index[id], paths[id] = n, q.Path
 		n++
-		return execution.Job{ID: id, Body: encodeRequest(q), Avoid: avoid, Fresh: fresh}
+		return execution.Job{ID: id, Body: encodeRequest(q), Avoid: avoid, Fresh: fresh, NotAfter: notAfter}
 	}
 	jobs := make([]execution.Job, len(reqs))
 	for i, q := range reqs {
-		jobs[i] = job(q, 0, false)
+		jobs[i] = job(q, 0, false, time.Time{})
 	}
 	err := r.ex.Do(jobs, func(o execution.Outcome) ([]execution.Job, bool) {
 		var rr resultRecord
@@ -488,7 +490,11 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			if f.avoid {
 				avoid = o.Worker
 			}
-			mj = append(mj, job(f.request, avoid, f.fresh))
+			var notAfter time.Time
+			if f.beforeCut {
+				notAfter = r.cutoff
+			}
+			mj = append(mj, job(f.request, avoid, f.fresh, notAfter))
 		}
 		return mj, stop
 	})
@@ -590,8 +596,9 @@ func (r *runner) handle(body []byte) []byte {
 // runAll runs paths (opts.Parallel at once); the first checks of them,
 // and every failing one, run again — in a fresh worker process, one that
 // has run no job, so a seed whose run depended on what its worker's
-// earlier seeds left behind is caught too ([rerun-fresh-process]) — to
-// check determinism, and a nondeterministic one more times, recording
+// earlier seeds left behind is caught too ([rerun-fresh-process]); ahead
+// of the seeds not yet started, and never once the sweep's deadline cut
+// came ([sweep-honours-deadline]) — to check determinism, and a nondeterministic one more times, recording
 // every step, to find where (pinpoint): a batch of four, then more
 // batches while every rerun played the same, up to pinRuns runs in all
 // ([nondeterminism-located]). Without KeepGoing it stops starting runs
@@ -650,7 +657,7 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 				// seeds may carry what they left behind (process-wide
 				// pools, package state), and the check must not land on
 				// one ([rerun-fresh-process]).
-				add(followUp{request: request{Path: res.Path.String(), Pairs: pairs}, avoid: true, fresh: true}, "rerun")
+				add(followUp{request: request{Path: res.Path.String(), Pairs: pairs}, avoid: true, fresh: true, beforeCut: true}, "rerun")
 			}
 			if !r.cutoff.IsZero() && !time.Now().Before(r.cutoff) {
 				r.cut = true // no more seeds start: the sweep reports what it ran ([sweep-honours-deadline])

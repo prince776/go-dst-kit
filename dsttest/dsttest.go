@@ -95,7 +95,8 @@
 //     before it (a tenth of the time, 1s to 30s), finishes those in
 //     flight, and returns the seeds it ran with Report.NotRun counting
 //     the rest. It fails the test, saying it was cut short: seeds not run
-//     are never a pass.
+//     are never a pass. A determinism rerun not started by then never
+//     starts.
 //   - [bundle-in-test-outputs] With TEST_UNDECLARED_OUTPUTS_DIR set and
 //     no -dst.bundle, a failing seed's bundle is written under that
 //     directory's dst-bundles/, which Bazel keeps under the test's
@@ -212,7 +213,9 @@
 //     process that has run no job: a seed whose run depended on what its
 //     worker's earlier seeds left behind (process-wide pools, package
 //     state) is reported nondeterministic, not one whose rerun happened
-//     to land on a worker that was already warm.
+//     to land on a worker that was already warm. It starts ahead of the
+//     seeds not yet started, as soon as a worker can be made fresh for it,
+//     never waiting for the sweep's end.
 //   - [always-checked] An Always invariant that breaks at any step fails
 //     the seed at that step.
 //   - [recovery-phase] After the fault phase, every process of every
