@@ -8,7 +8,11 @@
 // contract suite runs against both). What survives a crash is anything
 // POSIX and real journaling filesystems allow, chosen by the seed:
 //
-//   - Data written to a file is durable only after the file's Sync.
+//   - Data written to a file is durable only after the file's Sync. A
+//     Sync, of a file or a directory, covers what was issued before it
+//     started: a write or directory change made while it is in flight
+//     (SyncLatency) isn't covered, as fsync(2) promises only the writes
+//     made before the call.
 //   - Directory changes (create, mkdir, link, rename, remove) form one ordered
 //     journal: a crash keeps a prefix of the unsynced ones, and a Sync of
 //     a directory makes the journal durable up to that directory's last
@@ -120,6 +124,11 @@
 // offset), in what reads see and what survives a crash alike, with no
 // error.
 //
+// A file holds at most 1 GiB (maxFileSize): the disk keeps a file's
+// bytes in memory, so a write, truncate or Preallocate that would take a
+// file past that fails with EFBIG and changes nothing, as on a file
+// system whose largest file is 1 GiB (a real one allows terabytes).
+//
 // Modes and times (Chmod, Chtimes) are durable at once. Not modelled: a
 // lost chmod, a failed fsync's pages being evicted (so reads return the
 // old data).
@@ -172,6 +181,10 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [sync-covers-before] A Sync covers only what was issued before
+//     it started: a write to the file, or a change to the directory,
+//     made while the Sync is in flight may be lost by a crash after it
+//     returns; what came before it is durable.
 //   - [fsync-keeps-path] Unless disk.fsync-strict is on, a completed Sync
 //     of a file makes its names durable, and a completed Sync of a file
 //     or a directory makes durable the creation of every directory
@@ -282,6 +295,10 @@
 //     bits. It models the access mode, O_APPEND, O_CREATE, O_EXCL,
 //     O_TRUNC, O_SYNC and O_DSYNC, and accepts O_CLOEXEC (and
 //     O_LARGEFILE on Linux), which os sets itself.
+//   - [file-size-capped] A write, truncate (through a handle or by
+//     name) or Preallocate that would take a file past 1 GiB fails with
+//     EFBIG, writing nothing and moving no offset, and allocates nothing
+//     (a write at 1<<40 doesn't exhaust memory); one under it succeeds.
 //   - [meta-error-does-nothing] A create, Link, Rename, Remove or
 //     directory Sync that fails changes nothing: the live tree, and what
 //     a crash may leave, are what they were before the call; a failed
@@ -340,6 +357,14 @@ type Options struct {
 	// mount panic on an absolute one, ".", or one escaping the tree.
 	Dir string
 }
+
+// maxFileSize is the largest a file can be ([file-size-capped]): the
+// disk keeps a file's bytes in memory, written or not.
+const maxFileSize = 1 << 30
+
+// tooBig reports whether a file of size bytes is past maxFileSize, for
+// sizes computed as off + n without overflowing.
+func tooBig(off, n int64) bool { return off > maxFileSize || n > maxFileSize-off }
 
 // ErrStale is returned by a file handle opened before a crash.
 var ErrStale = syscall.ESTALE
@@ -925,6 +950,7 @@ func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, erro
 		ino.live = ino.live[:0:0]
 		ino.modTime = f.now()
 		f.issue(&op{kind: opTruncate, ino: ino, size: 0})
+		f.powerLoss() // as a Truncate's
 	}
 	return h, nil
 }
@@ -1198,6 +1224,9 @@ func (f *Disk) Truncate(name string, size int64) error {
 	if size < 0 {
 		return pathErr("truncate", name, syscall.EINVAL)
 	}
+	if tooBig(size, 0) {
+		return pathErr("truncate", name, syscall.EFBIG)
+	}
 	if room := f.room(); room >= 0 && size-int64(len(ino.live)) > room {
 		f.noSpace()
 		return pathErr("truncate", name, syscall.ENOSPC)
@@ -1354,17 +1383,22 @@ func (i info) Sys() any           { return nil }
 
 // ---- durability ----
 
-// sync makes durable every pending operation that a Sync of x covers.
+// sync makes durable every pending operation that a Sync of x covers:
+// those issued before it started ([sync-covers-before]). One issued
+// while it takes its time (SyncLatency) isn't covered, as fsync(2)
+// promises only the writes made before the call.
 func (f *Disk) sync(x *inode) error {
 	f.powerLoss()
+	upto := f.seq // what the Sync covers: the operations issued so far
 	if f.opts.SyncLatency > 0 {
 		mean := float64(f.opts.SyncLatency)
 		d := time.Duration(min(f.rng.ExpFloat64()*mean, 10*mean))
 		f.env.World().Sleep(d)
 	}
+	before := func(o *op) bool { return o.seq <= upto }
 	failing := map[*op]bool{} // the file's unsynced writes as the Sync starts
 	for _, o := range f.pending {
-		if !x.dir && o.isData() && o.ino == x {
+		if !x.dir && o.isData() && o.ino == x && before(o) {
 			failing[o] = true
 		}
 	}
@@ -1376,13 +1410,13 @@ func (f *Disk) sync(x *inode) error {
 		f.pending = slices.DeleteFunc(f.pending, func(o *op) bool { return failing[o] })
 		return syscall.EIO
 	}
-	if x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) }) &&
+	if x.dir && slices.ContainsFunc(f.pending, func(o *op) bool { return !o.isData() && o.touches(x) && before(o) }) &&
 		f.metaError(faults.DiskErrorsDirFsync(), "dirsync", "directory sync") {
 		return syscall.EIO // nothing made durable; the changes stay pending
 	}
 	last := -1
 	for i, o := range f.pending {
-		if o.touches(x) {
+		if o.touches(x) && before(o) {
 			last = i
 		}
 	}
@@ -1395,7 +1429,7 @@ func (f *Disk) sync(x *inode) error {
 	// directories on its path that aren't durable yet ([fsync-keeps-path]).
 	var path map[int]bool
 	if !f.strictFsync && !f.opts.Ordered {
-		path = f.pathOf(x)
+		path = f.pathOf(x, upto)
 	}
 	var keep []*op
 	for i, o := range f.pending {
@@ -1410,7 +1444,7 @@ func (f *Disk) sync(x *inode) error {
 		default:
 			durable = o.isData() && o.ino == x || path[i]
 		}
-		if durable {
+		if durable && before(o) {
 			f.makeDurable(o)
 		} else {
 			keep = append(keep, o)
@@ -1443,8 +1477,8 @@ func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 	return covered
 }
 
-// pathOf is what a Sync of x makes durable above x, by index in
-// f.pending: the changes that gave x its names (a create, a link, a
+// pathOf is what a Sync of x makes durable above x, of the operations
+// issued up to upto (the Sync's start), by index in f.pending: the changes that gave x its names (a create, a link, a
 // rename) and those that made each directory on the way to them, as far
 // up as one isn't durable yet; and, so that each name's durable changes
 // stay a prefix of its changes, every earlier change to a name any of
@@ -1452,7 +1486,7 @@ func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
 // oracle ran on does at least this (tools/oracle/crash, workload nest):
 // after fsync of a file in a directory made just before, neither the
 // file's name nor the directory was ever lost.
-func (f *Disk) pathOf(x *inode) map[int]bool {
+func (f *Disk) pathOf(x *inode, upto uint64) map[int]bool {
 	covered := map[int]bool{}
 	want := map[*inode]bool{x: true} // inodes whose names must be durable
 	names := map[dent]bool{}
@@ -1460,7 +1494,7 @@ func (f *Disk) pathOf(x *inode) map[int]bool {
 		changed = false
 		for i := len(f.pending) - 1; i >= 0; i-- {
 			o := f.pending[i]
-			if o.isData() || covered[i] {
+			if o.isData() || covered[i] || o.seq > upto {
 				continue
 			}
 			gives := (o.kind == opCreate || o.kind == opRename) && want[o.ino]
@@ -2139,6 +2173,9 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 			off = int64(len(h.ino.live))
 		}
 	}
+	if tooBig(off, int64(len(p))) {
+		return 0, 0, pathErr(opName, h.name, syscall.EFBIG)
+	}
 	n := len(p)
 	if room := h.fs.room(); room >= 0 {
 		// Bytes past the end (and any hole before them) need space.
@@ -2195,6 +2232,9 @@ func (h *file) Truncate(size int64) error {
 	}
 	if h.flag&(os.O_WRONLY|os.O_RDWR) == 0 || size < 0 { // ftruncate(2): EINVAL
 		return pathErr("truncate", h.name, syscall.EINVAL)
+	}
+	if tooBig(size, 0) {
+		return pathErr("truncate", h.name, syscall.EFBIG)
 	}
 	if room := h.fs.room(); room >= 0 && size-int64(len(h.ino.live)) > room {
 		h.fs.noSpace()

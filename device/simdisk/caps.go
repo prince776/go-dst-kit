@@ -40,6 +40,9 @@ func (h *file) Preallocate(off, n int64) error {
 	if off < 0 || n <= 0 {
 		return pathErr("fallocate", h.name, syscall.EINVAL)
 	}
+	if tooBig(off, n) {
+		return pathErr("fallocate", h.name, syscall.EFBIG)
+	}
 	if grow := off + n - int64(len(h.ino.live)); grow > 0 {
 		if r := h.fs.room(); r >= 0 && grow > r {
 			h.fs.noSpace()

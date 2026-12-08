@@ -157,3 +157,9 @@ starts from emptied process-wide pools (`sync.Pool`s such as
 change its schedule: two GCs per seed, a few milliseconds
 (`-dst.keeppools` skips them). The determinism check reruns a seed in a
 worker that has run nothing else.
+
+Seed histories changed on 2026-12-09, before the release: a disk Sync
+now covers only what was issued before it started (a write made while
+it is in flight is no longer made durable by it), and `OpenFile` with
+`O_TRUNC` is a power-loss point, as `Truncate` is. 3 of the golden's 32
+seeds run differently, and a seed recorded before then may not replay.
