@@ -38,6 +38,12 @@ jobs:
       # scheduler's implementation doesn't.)
       - if: matrix.go == 'stable'
         run: go test -race -short -count=1 -timeout 20m ./...
+      # The determinism golden checks 32 seeds' histories; -short checks
+      # 8, so the lane above checks the full set on no push under this
+      # release (1.25.x runs every test in full): run it here, without
+      # -short and -race.
+      - if: matrix.go == 'stable'
+        run: go test -count=1 ./internal/determinism
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
