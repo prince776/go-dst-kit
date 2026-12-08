@@ -64,21 +64,49 @@ that calls `t.Run`, `t.Parallel` or `t.Deadline` can't be a `testing.TB`
 one. Keep that part in the test function. testify's `suite.Suite`, which
 needs a `*testing.T`, can't run inside a simulation.
 
+## testify's `Eventually`, `Never` and `EventuallyWithT`
+
+These can't be used inside a simulation. They poll the condition on a
+goroutine of their own, waiting on real tickers. A condition that uses
+the World there (reads its clock, takes a World lock, sends on a World
+channel) fails the seed as misuse, since the World didn't start that
+goroutine. One that doesn't waits in real time, which the seed can't
+replay, and a long wait is reported as a goroutine blocked outside the
+World. Wait in simulated time instead: a loop on `w.Sleep` with a
+deadline from the World's clock, failing through the T (the ledger
+example's):
+
+<<< @/../examples/systems/ledger/ledger_test.go#eventually
+
 ## Never capture the test's own `t`
 
-The `t` your test function receives isn't the seed's. Used from
-simulated code it would fail the test without naming a seed, and in a
-worker process (the default) the failure would never reach the test at
-all. The kit catches both:
+The `t` your test function receives isn't the seed's, and neither is any
+other `*testing.T` of the test: a subtest's parent, or one a mock
+controller (gomock's `NewController(t)`) was made with. Used from
+simulated code, a failure on it fails the test without naming a seed,
+and in a worker process (the default) it would never reach the test at
+all. The kit turns most of these into a failure of the seed, but not
+all of them, so use `h.T`:
 
 - **`t.FailNow`, `t.Fatal`, `require.*` or a bare `runtime.Goexit`** on a
   simulated goroutine ends it with `runtime.Goexit`, which the scheduler
-  reports as a failure of the seed, naming the line and pointing at
-  `h.T`. In an `Always` check it fails the seed too, and the run returns.
-- **`t.Error` or `t.Errorf`** leaves no trace in the run, so the runner
-  watches the test's `t`: a run during which it fails is a failure of
-  that seed, and a worker whose `t` failed is replaced. This only works
-  while the test hasn't failed already. Use `h.T`.
+  always reports as a failure of the seed, naming the line and pointing
+  at `h.T`. In an `Always` check it fails the seed too, and the run
+  returns.
+- **`t.Error`, `t.Errorf` or `t.Fail`** leave no trace in the run, so the
+  runner watches the test's tree around each run. In a worker process,
+  which runs this one test, any failure in the process counts (the
+  sweep's `t`, its parent, a mock's); in this process (`-dst.inprocess`),
+  a failure of the sweep's top-level test does. A run during which the
+  tree went from passing to failed fails as a misuse, and a worker whose
+  tree failed is replaced. The limits:
+  - Nothing is seen once the test has already failed, for any reason.
+  - In this process, a run is blamed only when it ran alone. With
+    several runs at once (`Parallel` above 1) no seed is blamed: the
+    test fails saying which runs were in flight, and to rerun with
+    `-dst.parallel=1`.
+  - In this process the test's `t` stays failed, so only the first such
+    failure is seen.
 
 `t.Log` on the test's `t` from simulated code is lost in a worker. Use
 `h.T(...).Log`.

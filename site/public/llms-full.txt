@@ -4159,9 +4159,11 @@ func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
 		// One T per check, shared by every goroutine that asserts for it.
 		transfers := h.T("transfer")
 		conserved := h.T("ledger-invariant")
+		done := 0
 		for range 3 {
-			h.Go(func(w *dst.World) { transferSome(transfers, w, l, 20) })
+			h.Go(func(w *dst.World) { transferSome(transfers, w, l, 20); done++ })
 		}
+		h.Go(func(w *dst.World) { waitFor(transfers, w, 5*time.Second, func() bool { return done == 3 }) })
 		h.Always("total between steps", func() error {
 			assert.Equal(conserved, 300, l.Total(), "money appeared or vanished mid-transfer")
 			return nil
@@ -4240,21 +4242,62 @@ that calls `t.Run`, `t.Parallel` or `t.Deadline` can't be a `testing.TB`
 one. Keep that part in the test function. testify's `suite.Suite`, which
 needs a `*testing.T`, can't run inside a simulation.
 
+## testify's `Eventually`, `Never` and `EventuallyWithT`
+
+These can't be used inside a simulation. They poll the condition on a
+goroutine of their own, waiting on real tickers. A condition that uses
+the World there (reads its clock, takes a World lock, sends on a World
+channel) fails the seed as misuse, since the World didn't start that
+goroutine. One that doesn't waits in real time, which the seed can't
+replay, and a long wait is reported as a goroutine blocked outside the
+World. Wait in simulated time instead: a loop on `w.Sleep` with a
+deadline from the World's clock, failing through the T (the ledger
+example's):
+
+```go
+// waitFor is testify's Eventually in simulated time: Eventually polls on
+// a goroutine of its own with real timers, which a simulation reports as
+// misuse; this waits on the World's clock and fails through the T.
+func waitFor(t testing.TB, w *dst.World, within time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := w.Now().Add(within)
+	for !cond() {
+		if w.Now().After(deadline) {
+			t.Fatalf("condition not met within %v", within)
+		}
+		w.Sleep(10 * time.Millisecond)
+	}
+}
+```
 ## Never capture the test's own `t`
 
-The `t` your test function receives isn't the seed's. Used from
-simulated code it would fail the test without naming a seed, and in a
-worker process (the default) the failure would never reach the test at
-all. The kit catches both:
+The `t` your test function receives isn't the seed's, and neither is any
+other `*testing.T` of the test: a subtest's parent, or one a mock
+controller (gomock's `NewController(t)`) was made with. Used from
+simulated code, a failure on it fails the test without naming a seed,
+and in a worker process (the default) it would never reach the test at
+all. The kit turns most of these into a failure of the seed, but not
+all of them, so use `h.T`:
 
 - **`t.FailNow`, `t.Fatal`, `require.*` or a bare `runtime.Goexit`** on a
   simulated goroutine ends it with `runtime.Goexit`, which the scheduler
-  reports as a failure of the seed, naming the line and pointing at
-  `h.T`. In an `Always` check it fails the seed too, and the run returns.
-- **`t.Error` or `t.Errorf`** leaves no trace in the run, so the runner
-  watches the test's `t`: a run during which it fails is a failure of
-  that seed, and a worker whose `t` failed is replaced. This only works
-  while the test hasn't failed already. Use `h.T`.
+  always reports as a failure of the seed, naming the line and pointing
+  at `h.T`. In an `Always` check it fails the seed too, and the run
+  returns.
+- **`t.Error`, `t.Errorf` or `t.Fail`** leave no trace in the run, so the
+  runner watches the test's tree around each run. In a worker process,
+  which runs this one test, any failure in the process counts (the
+  sweep's `t`, its parent, a mock's); in this process (`-dst.inprocess`),
+  a failure of the sweep's top-level test does. A run during which the
+  tree went from passing to failed fails as a misuse, and a worker whose
+  tree failed is replaced. The limits:
+  - Nothing is seen once the test has already failed, for any reason.
+  - In this process, a run is blamed only when it ran alone. With
+    several runs at once (`Parallel` above 1) no seed is blamed: the
+    test fails saying which runs were in flight, and to rerun with
+    `-dst.parallel=1`.
+  - In this process the test's `t` stays failed, so only the first such
+    failure is seen.
 
 `t.Log` on the test's `t` from simulated code is lost in a worker. Use
 `h.T(...).Log`.
@@ -15655,16 +15698,19 @@ type T struct {
         that passed has none. Setenv and Chdir change the calling process's
         environment and directory, not the test process's. Name is the test's
         name and the run's path.
-      - [outer-tb-flip] A run during which the test's own testing.TB (the
-        one given to Run or Sweep, which a setup closure may capture) went
-        from passing to failed fails as a *MisuseError pointing at h.T,
-        unless it failed on its own; a worker process where that happened
-        reports itself poisoned and is replaced, so a later run there is judged
-        on a t that hadn't failed. In this process the test's t stays failed:
-        only the first such run is caught (testing fails the test anyway),
-        and the determinism check doesn't call its rerun, which can't see it,
-        a divergence. A t that had failed before the run (a worker mirrors the
-        test's earlier failures) gives no report.
+      - [outer-tb-flip] A run during which the test's tree went from passing to
+        failed fails as a *MisuseError pointing at h.T, unless it failed on its
+        own. The tree, in a worker process (which runs this one test), is every
+        test of the process: the t given to Run or Sweep, its parent, a mock
+        controller's t; in this process, that t's top-level test. A worker where
+        it happened reports itself poisoned and is replaced, so a later run
+        there is judged on a tree that hadn't failed. In this process the run is
+        blamed only if it ran alone; with others in flight no seed is blamed,
+        and the test fails naming the runs in flight and -dst.parallel=1. There
+        the tree stays failed: only the first such run is caught (testing fails
+        the test anyway), and the determinism check doesn't call its rerun,
+        which can't see it, a divergence. A tree that had failed before the run
+        (a worker mirrors the test's earlier failures) gives no report.
 
 func (t *T) ArtifactDir() string
     ArtifactDir is testing.TB's from Go 1.26: as testing's without -artifacts,

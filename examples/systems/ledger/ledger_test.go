@@ -31,6 +31,23 @@ func transferSome(t testing.TB, w *dst.World, l *ledger.Ledger, n int) {
 
 // #endregion helper
 
+// #region eventually
+// waitFor is testify's Eventually in simulated time: Eventually polls on
+// a goroutine of its own with real timers, which a simulation reports as
+// misuse; this waits on the World's clock and fails through the T.
+func waitFor(t testing.TB, w *dst.World, within time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := w.Now().Add(within)
+	for !cond() {
+		if w.Now().After(deadline) {
+			t.Fatalf("condition not met within %v", within)
+		}
+		w.Sleep(10 * time.Millisecond)
+	}
+}
+
+// #endregion eventually
+
 // #region harness
 func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
@@ -38,9 +55,11 @@ func harness(bugs ledger.Bugs) func(h *dsttest.Harness) {
 		// One T per check, shared by every goroutine that asserts for it.
 		transfers := h.T("transfer")
 		conserved := h.T("ledger-invariant")
+		done := 0
 		for range 3 {
-			h.Go(func(w *dst.World) { transferSome(transfers, w, l, 20) })
+			h.Go(func(w *dst.World) { transferSome(transfers, w, l, 20); done++ })
 		}
+		h.Go(func(w *dst.World) { waitFor(transfers, w, 5*time.Second, func() bool { return done == 3 }) })
 		h.Always("total between steps", func() error {
 			assert.Equal(conserved, 300, l.Total(), "money appeared or vanished mid-transfer")
 			return nil
