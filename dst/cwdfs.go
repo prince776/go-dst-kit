@@ -58,6 +58,12 @@ func (f *cwdFS) join(name string) string {
 	f.mu.Lock()
 	dir := f.dir
 	f.mu.Unlock()
+	if dir == "." {
+		// path.Join(".", name) is path.Clean(name), and Clean allocates
+		// nothing for a name already clean: the common case (the root
+		// as working directory, a plain name) costs no allocation.
+		return path.Clean(name)
+	}
 	return path.Join(dir, name)
 }
 
