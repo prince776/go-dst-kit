@@ -667,6 +667,10 @@ func (c *fakeCtrl) missing(what string) { c.t.Errorf("missing call(s) to %s", wh
 // mock controller made with the parent) passes the seed in a worker
 // process (both failing seeds must be reported) or in this process (the
 // first); or, the negative case, a probe touching no t reports a seed.
+// In this process, a seed blamed for a flip only above its t (the parent;
+// a parallel sibling subtest failing during seed 2's run) isn't told that
+// another subtest or a race report may be the cause, or one blamed for a
+// flip of its own t is.
 // The probes fail their test, so each runs in a child process.
 func TestOuterTBTree(t *testing.T) {
 	if probe := os.Getenv(treeProbe); probe != "" {
@@ -681,12 +685,15 @@ func TestOuterTBTree(t *testing.T) {
 		probe     string
 		inProcess bool
 		want      []uint64
+		maybe     bool // in-process: the message says another subtest or a race may be the cause
 	}{
-		{"errorf", false, []uint64{2, 5}},
-		{"fail", false, []uint64{2, 5}},
-		{"mock", false, []uint64{2, 5}},
-		{"errorf", true, []uint64{2}},
-		{"none", false, nil},
+		{"errorf", false, []uint64{2, 5}, false},
+		{"fail", false, []uint64{2, 5}, false},
+		{"mock", false, []uint64{2, 5}, false},
+		{"errorf", true, []uint64{2}, true},
+		{"own", true, []uint64{2}, false},
+		{"sibling", true, []uint64{2}, true},
+		{"none", false, nil, false},
 	} {
 		args := []string{"-test.run=^TestOuterTBTree$"}
 		if c.inProcess {
@@ -707,6 +714,9 @@ func TestOuterTBTree(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s (in-process %v): seeds blamed %v, want %v:\n%s", c.probe, c.inProcess, got, c.want, lastLines(string(out), 30))
 		}
+		if maybe := strings.Contains(string(out), "another subtest or a race report may be the cause"); maybe != c.maybe {
+			t.Errorf("%s (in-process %v): the message says another subtest or a race may be the cause: %v, want %v:\n%s", c.probe, c.inProcess, maybe, c.maybe, lastLines(string(out), 30))
+		}
 	}
 }
 
@@ -715,6 +725,36 @@ func TestOuterTBTree(t *testing.T) {
 // 2 and 5.
 func runTreeProbe(t *testing.T, probe string) {
 	ctrl := &fakeCtrl{t: t}
+	if probe == "sibling" { // a parallel sibling fails during seed 2's run
+		var once sync.Once
+		start := make(chan struct{})
+		var failed atomic.Bool
+		t.Run("group", func(g *testing.T) {
+			g.Run("sibling", func(s *testing.T) {
+				s.Parallel()
+				<-start
+				s.Errorf("the sibling fails")
+				failed.Store(true)
+			})
+			g.Run("x", func(st *testing.T) {
+				st.Parallel()
+				o := tbOpts
+				o.Parallel = 1
+				Run(st, o, func(h *Harness) {
+					h.Go(func(*dst.World) {
+						if h.Seed() != 2 {
+							return
+						}
+						once.Do(func() { close(start) })
+						for i := 0; i < 1000 && !failed.Load(); i++ { // a real wait, holding the baton
+							time.Sleep(time.Millisecond)
+						}
+					})
+				})
+			})
+		})
+		return
+	}
 	t.Run("x", func(st *testing.T) {
 		o := tbOpts
 		o.Parallel = 1
@@ -726,6 +766,8 @@ func runTreeProbe(t *testing.T, probe string) {
 				switch probe {
 				case "errorf":
 					t.Errorf("parent fails, seed %d", h.Seed())
+				case "own":
+					st.Errorf("own t fails, seed %d", h.Seed())
 				case "fail":
 					t.Fail()
 				case "mock":

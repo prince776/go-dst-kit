@@ -143,7 +143,12 @@ import (
 //     the first such run is caught (testing fails the test anyway), and the
 //     determinism check doesn't call its rerun, which can't see it, a
 //     divergence. A tree that had failed before the run (a worker mirrors
-//     the test's earlier failures) gives no report.
+//     the test's earlier failures) gives no report. In this process, a
+//     flip of only a t above the one given to Run or Sweep (which a
+//     subtest running in parallel beside it, or a race report, fails too)
+//     says so: its message is that the test tree failed during the seed's
+//     run and another subtest or a race report may be the cause; a flip of
+//     that t itself, or in a worker, says the seed's code failed it.
 type T struct {
 	tb    // nil: a testing.TB method T doesn't define panics, never reaching a real *testing.T ([tb-complete])
 	r     *tbRun

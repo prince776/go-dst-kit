@@ -285,16 +285,25 @@ var outerPoisoned atomic.Bool
 // outerFailed is the failure of a run that failed the test's own
 // *testing.T: simulated code called t.Errorf (or Fail) on the t the test
 // function has, which the run can't tie to anything it checks, and which a
-// worker process never reports ([outer-tb-flip]).
-func outerFailed() error {
+// worker process never reports ([outer-tb-flip]). own: the t given to the
+// runner (or a subtest of it) failed; else only a t above it did, which in
+// this process another test running beside it (a parallel subtest) or a
+// race report fails too, so the message says it may not be the seed's.
+func outerFailed(own bool) error {
+	if !own {
+		return &MisuseError{Message: outerTreeMessage}
+	}
 	return &MisuseError{Message: outerMessage}
 }
 
 // outerFlip reports whether err is outerFailed's.
 func outerFlip(err error) bool {
 	var me *MisuseError
-	return errors.As(err, &me) && me.Message == outerMessage
+	return errors.As(err, &me) && (me.Message == outerMessage || me.Message == outerTreeMessage)
 }
+
+const outerTreeMessage = "dsttest: the test tree failed during this seed's run (another subtest or a race report may be the cause): not the t given to Run, but a t above it (its parent, which a subtest running in parallel beside it or a race report also fails). " +
+	"If it was simulated code failing the test's own *testing.T (the parent t, one a mock controller holds), that failure isn't the seed's: inside a simulation, assert with h.T(check), whose failures fail the seed. Replay the seed alone (-dst.seed) to tell ([outer-tb-flip])"
 
 const outerMessage = "dsttest: simulated code failed the test's own *testing.T (t.Error, t.Errorf or t.Fail, from h.Go, a host or a check, on a t of the test: the one given to Run, its parent, or one a mock controller holds): " +
 	"that failure isn't the seed's, and in a worker process it is never reported. Inside a simulation, assert with h.T(check), whose failures fail the seed ([outer-tb-flip])"
@@ -551,10 +560,13 @@ func (r *runner) handle(body []byte) []byte {
 		return encodeResult(rr)
 	}
 	t0 := time.Now()
-	f0 := r.failed()
+	f0, own0 := r.failed(), r.t.Failed()
 	rr.R = runPath(p, o, r.setup, nil)
 	rr.R.Wall = time.Since(t0)
 	flipped := !f0 && r.failed()
+	// In a worker, which runs this one test, any flip is the run's; in this
+	// process, one only above the runner's t may be a sibling's or a race's.
+	own := execution.IsWorker() || !own0 && r.t.Failed()
 	alone, during := inFlight.end(fl)
 	ended = true
 	if flipped { // [outer-tb-flip]
@@ -565,7 +577,7 @@ func (r *runner) handle(body []byte) []byte {
 				r.t.Errorf("%v", outerUnattributed(during))
 			}
 		case rr.R.Err == nil:
-			rr.R.Err, rr.R.Kind = outerFailed(), "misuse"
+			rr.R.Err, rr.R.Kind = outerFailed(own), "misuse"
 		}
 	}
 	rr.Checks = rr.R.checks
