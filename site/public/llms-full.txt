@@ -7009,8 +7009,12 @@ The default heap share is a quarter of the machine's physical memory,
 divided among the workers, with at least 128 MiB and at most 1 GiB each
 ([worker-heap-default]). On 16 GB that is 1 GiB each for 4 workers, or
 512 MiB each for 8. Where physical memory can't be read (on systems
-other than macOS and Linux), it is 1 GiB. A container's memory limit
-isn't read, so set `heap` yourself in a container.
+other than macOS and Linux), it is 1 GiB. On Linux, "physical
+memory" is the least of the machine's and the process's cgroup limit (a
+container's: cgroup v2 `memory.max` of its cgroup or an ancestor's, else v1
+`memory.limit_in_bytes`; "max" is no limit), so a 4 GB container on a 64 GB
+host counts as 4 GB, for the worker count as well. A limit set another way
+(a VM's, `ulimit`) isn't read: set `heap` and `-dst.parallel` yourself.
 
 `parked` stays at 4,000 whatever the memory size. The memory a parked
 goroutine costs (its stack and what it holds) is already counted in
@@ -7031,17 +7035,56 @@ whichever is fewer. For example:
   goroutines parked. `parked` binds at about 170 seeds, near 30 MB.
 
 The worker reports these numbers **after each run's answer**, and the
-parent checks them then. Nothing is measured during a run. So:
+parent checks them then.
 
-- **A single run is not bounded.** One run can grow past the heap
-  budget, and the worker is retired after it answers.
-- **A worker is bounded by its budget plus its last run.** It was under
-  its heap share when its last run started, and grows by at most that
-  run's peak.
-- **The total** is about N × (heap share + the largest run's peak), plus
-  the parent's Reports. By default that is about a quarter of memory,
-  plus the peaks. A retired worker exits as its replacement starts, so
-  both exist for a moment.
+**The default number of workers** is GOMAXPROCS, but no more than a
+quarter of physical memory holds at 512 MiB each, rounded to the
+nearest, and at least 1 ([default-workers]):
+
+| Memory | 2 cores | 4 cores | 8 cores | 16 cores |
+|---|---|---|---|---|
+| 4 GB | 2 | 2 | 2 | 2 |
+| 8 GB | 2 | 4 | 4 | 4 |
+| 16 GB | 2 | 4 | 8 | 8 |
+| 64 GB | 2 | 4 | 8 | 16 |
+
+The heap share above is then at least about 512 MiB when memory set the
+count. When it did, the sweep's summary line says so. `-dst.parallel`
+overrides the count; where physical memory can't be read, it is GOMAXPROCS.
+
+**A run is bounded while it runs too** ([heap-limit]). Every 256 steps
+(and at steps 1, 2, 4, ... before that, and once at the end) the run
+reads the memory the Go runtime has in use. If it grew past the worker's
+heap budget since the run began, the run collects garbage and reads
+again; if it is still past, the seed fails with a `LimitError`:
+
+```
+heap: the run's memory in use grew by 612 MiB, to 700 MiB, past the 512 MiB a worker's heap budget allows (-dst.budget heap:); ...
+```
+
+The check is a read of three runtime counters, so its cost is far below
+a step's. A step that allocates the whole excess between two samples is
+caught at the next one, so a runaway allocation in a single step (one
+`make` of many GiB) can still take the worker down; that is reported as
+the usual crash. In `-dst.inprocess` the limit is the budget of every
+seed at once, since the memory is shared.
+
+What the machine does with memory is not the seed's doing, so a heap
+failure is not rerun to check determinism, has no bundle, and may not
+fail again on replay (`-dst.seed` runs with no limit); it is not part
+of the run's fingerprint. To see what a seed holds, replay it and take a
+heap profile, or raise `heap` and run it. `heap:0` turns the limit off.
+
+So:
+
+- **A single run is bounded** by its worker's heap budget, past the
+  memory it started with, up to the sampling interval.
+- **A worker is bounded by its budget plus one run's limit**: it was
+  under its heap share when its last run started, and that run can grow
+  by at most the limit.
+- **The total** is about N × (heap share + a run's growth), plus the
+  parent's Reports: at most about half of memory by default. A retired
+  worker exits as its replacement starts, so both exist for a moment.
 
 **Hung workers.** A worker's `-test.timeout` is the test's remaining
 time minus a margin (a tenth, between 1 and 30 seconds). A run that
@@ -8366,8 +8409,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 
 | Flag | Default | Does |
 |---|---|---|
-| `-dst.parallel=N` | GOMAXPROCS | worker processes running seeds at once (`Options.Parallel`) |
-| `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part |
+| `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
+| `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
 | `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (`Options.KeepPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
@@ -9035,6 +9078,23 @@ the service host's: a crash, power loss or kill of the service host
 ends the in-flight work and its effect never lands; a crash of the
 caller's host doesn't. Faults on the call decide whether it fails
 before or after acting, or slows down.
+
+### Workers and memory
+
+The default number of workers is GOMAXPROCS, but no more than a quarter
+of the machine's memory holds at 512 MiB each (at least 1): an 8-core
+16 GB laptop runs 8, a 4 GB box 2. On Linux the memory counted is the
+least of the machine's and the process's cgroup limit (v2 `memory.max`,
+else v1), so a 4 GB container on a 64 GB host counts as 4 GB. A sweep
+the memory capped says so in its summary line; `-dst.parallel` sets the
+count. A worker is replaced when it has used up its budget
+(`-dst.budget`: runs, parked goroutines, heap), and a seed whose memory
+grows past the worker's heap budget while it runs fails as a
+`LimitError` starting `heap:`, with its size and the limit and the usual
+replay line, instead of taking the worker down. That failure depends on
+the machine: it is not rerun for determinism, has no bundle, may not
+reproduce on replay, and never enters a fingerprint. `-dst.budget=heap:0`
+turns the limit off.
 
 ### Finding bugs
 
@@ -13661,6 +13721,14 @@ Verified:
     its timeout (a little before the test's -test.timeout) is one failed seed,
     "seed N hung: its worker gave no answer before the test's timeout", with the
     worker's goroutines.
+  - [heap-limit] A seed whose memory in use grows, while it runs, by more than
+    its worker's heap budget (-dst.budget heap:, which is also what replaces
+    the worker; 0 for no limit) fails as a LimitError whose message starts
+    "heap:" and names its size and the limit, in a worker process and in this
+    one (the budget of every seed at once). Memory the collector would free
+    doesn't count. The failure depends on the machine, so it is never rerun
+    for determinism, never bundled, and adds nothing to the run's fingerprint;
+    a replay may not reproduce it.
   - [worker-recycle] A worker whose runs left its budget of goroutines parked
     for good, or of heap, or of runs, is replaced.
   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,
@@ -14720,9 +14788,14 @@ type JSONFailure struct {
     (the process ended), misuse, limit, or fail (h.Fail, and any other error).
     Message is the error, as the report prints it (lines and all).
 
-type LimitError struct{ Message string }
+type LimitError struct {
+	Message string
+
+	// Has unexported fields.
+}
     LimitError fails a run past its limits (Options.MaxSteps, or the simulated
-    time's): it didn't finish.
+    time's): it didn't finish. A run whose heap grew past its worker's heap
+    limit ([heap-limit]) fails with one too, its message starting "heap:".
 
 func (e *LimitError) Error() string
 
@@ -14812,7 +14885,10 @@ type Options struct {
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).
 	KeepPools bool
-	// Parallel is how many seeds run at once (default GOMAXPROCS).
+	// Parallel is how many seeds run at once (-dst.parallel). The default
+	// is GOMAXPROCS, but no more workers than fit in a quarter of the
+	// machine's memory at 512 MiB each (at least 1): 8 on 16 GB, 2 on
+	// 4 GB. A run capped says so in its summary line.
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
 	// first few; -dst.keepgoing sets it for Run alone.
