@@ -321,9 +321,17 @@ func outerUnattributed(paths []string) error {
 var inFlight flights
 
 type flights struct {
-	mu     sync.Mutex
-	now    map[int]string // running: start number to path
-	starts []string       // every start's path, by number
+	mu   sync.Mutex
+	now  map[int]*flightRec // running, by start number
+	next int                // the next start's number
+}
+
+// flightRec is a running run's: its path, and the paths of the runs
+// started since it did. A run's record goes when it ends, so the set holds
+// only what is in flight.
+type flightRec struct {
+	path  string
+	since []string
 }
 
 // flight is one run's record: its start number, and the runs in flight
@@ -337,25 +345,28 @@ func (f *flights) start(path string) flight {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.now == nil {
-		f.now = map[int]string{}
+		f.now = map[int]*flightRec{}
 	}
-	fl := flight{n: len(f.starts)}
+	fl := flight{n: f.next}
+	f.next++
 	for _, k := range slices.Sorted(maps.Keys(f.now)) {
-		fl.before = append(fl.before, f.now[k])
+		fl.before = append(fl.before, f.now[k].path)
+		f.now[k].since = append(f.now[k].since, path)
 	}
-	f.now[fl.n] = path
-	f.starts = append(f.starts, path)
+	f.now[fl.n] = &flightRec{path: path}
 	return fl
 }
 
 // end reports whether the run was alone (none in flight when it started,
-// none started since), and every run beside it, its own first.
+// none started since), and every run beside it, its own first; it forgets
+// the run.
 func (f *flights) end(fl flight) (alone bool, during []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	rec := f.now[fl.n]
 	delete(f.now, fl.n)
-	during = append([]string{f.starts[fl.n]}, fl.before...)
-	during = append(during, f.starts[fl.n+1:]...)
+	during = append([]string{rec.path}, fl.before...)
+	during = append(during, rec.since...)
 	return len(during) == 1, during
 }
 

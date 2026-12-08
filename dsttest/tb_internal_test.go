@@ -896,3 +896,33 @@ func TestTBAfterRunForeignDropped(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [outer-tb-flip] (the runs in flight)
+// Fails if: a run that ran alone isn't reported alone, one that overlapped
+// another (in flight when it started, or started during it) is, or its
+// runs beside it are wrong; or the record keeps runs that have ended
+// (it grew with every run a process made).
+func TestFlightsForgetEndedRuns(t *testing.T) {
+	var f flights
+	for i := range 1000 {
+		fl := f.start(fmt.Sprint(i))
+		if alone, during := f.end(fl); !alone || !slices.Equal(during, []string{fmt.Sprint(i)}) {
+			t.Fatalf("run %d alone: alone %v, during %v", i, alone, during)
+		}
+	}
+	a := f.start("a")
+	b := f.start("b") // b starts during a
+	if alone, during := f.end(a); alone || !slices.Equal(during, []string{"a", "b"}) {
+		t.Fatalf("a: alone %v, during %v; want b beside it", alone, during)
+	}
+	c := f.start("c") // during b, after a ended
+	if alone, during := f.end(b); alone || !slices.Equal(during, []string{"b", "a", "c"}) {
+		t.Fatalf("b: alone %v, during %v; want a (before) and c (since)", alone, during)
+	}
+	if alone, during := f.end(c); alone || !slices.Equal(during, []string{"c", "b"}) {
+		t.Fatalf("c: alone %v, during %v; want b", alone, during)
+	}
+	if len(f.now) != 0 {
+		t.Fatalf("%d runs still recorded after every run ended", len(f.now))
+	}
+}
