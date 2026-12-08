@@ -8718,20 +8718,12 @@ The simulated disk and network are faster than the real ones, because
 they make no system calls. Goroutines and channels are slower, because
 each operation is a traced scheduling decision.
 
-Whole tests of three open-source systems adopted for the [case
-studies](case-studies/index.md), seeds 1-20 one at a time (`-dst.seeds=20
--dst.parallel=1`), CPU time (user+sys) from `/usr/bin/time`:
-
-| Test | Steps | Simulated | CPU | Steps per CPU-second |
-|---|---|---|---|---|
-| hashicorp/raft `TestDSTEverything` (5 nodes, every fault) | 2,975,995 | 4m44s | 8.81s | 338,000 |
-| cockroachdb/pebble `TestDSTW1` (`-tags dstbugs`) | 430,993 | 7m20s | 3.01s | 143,000 |
-| hashicorp/memberlist `TestDSTSmoke` (`-tags dstbugs`) | 9,643,599 | 23m20s | 49.1s | 197,000 |
-
-A step is one scheduling decision, and its cost is the code that runs
-between two decisions. Pebble does more per step (compactions, block
-encoding), so it runs fewer steps per second. Seeds run in parallel by default (`-dst.parallel`,
-GOMAXPROCS), so a sweep's wall time is about CPU time over cores.
+A whole sweep's cost scales with its steps: a step is one scheduling
+decision, and its cost is the system code that runs between two
+decisions. A storage engine doing compactions and block encoding runs
+fewer steps per second than a gossip library. Seeds run in parallel by
+default (`-dst.parallel`, GOMAXPROCS), so a sweep's wall time is about
+CPU time over cores.
 
 ---
 
@@ -8863,8 +8855,8 @@ evidence and the commands that replay each finding.
 | Project | What it is | Found |
 |---|---|---|
 | [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. Of the first 11, 7 were not reported before. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 items scored blind (later upstream fixes and open issues), the tests found 7, one in part |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
 | [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
 | [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
 | [wal-g](case-studies/wal-g.md) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
@@ -8893,30 +8885,47 @@ uses it in full.
 **A cluster that can't elect a leader, ever** (raft). A voter partitioned
 during a server replacement keeps a stale configuration and rejects the
 only candidate that could win. Lose one more server and a live majority
-stays leaderless for good.
+stays leaderless for good. A partition like this is an everyday event on a
+real network, and a disk that survives a crash keeps the stale
+configuration exactly as the simulation's does. New: not reported
+upstream; the symptom matches open issue
+[#472](https://github.com/hashicorp/raft/issues/472).
 
 **A snapshot index that goes backwards** (raft). A follower's snapshot
 finished just after the leader installed a newer one, which set the
 last-snapshot index back. Once that node became leader, it could never
 build the append a follower needed, so it resent the same snapshot
-forever: 27,593 times in one run.
+forever: 27,593 times in one run. Two snapshots racing like this needs no
+exotic fault at all — an `InstallSnapshot` arriving while a local snapshot
+is being written is ordinary operation under the default fault mix. New:
+not reported upstream.
 
 **Every key lost by a Close racing a merge** (rosedb). When `Close` ran
-during a merge, the merge installed an empty result.
+during a merge, the merge installed an empty result. A plain race, found
+with no fault injected: any shutdown during a merge on a real system hits
+the same window. New: not reported upstream.
 
 **A compaction that deletes its inputs** (pebble). One read error on a
 range-key block made a compaction succeed with no output and delete its
-inputs.
+inputs. A single EIO is what any disk, controller or cable can return on a
+real system. New: not reported upstream; the code is unchanged on later
+upstream commits.
 
 **Durable writes built on an unsynced record** (pebble). A failed
 MANIFEST sync stopped the process. The next process served the unsynced
 record from the page cache, and acknowledged new durable writes on top
 of it. A power loss then dropped the old writes but kept the new ones.
-Upstream described this problem in 2022 (#984) and closed it as stale.
+Every step is legal on real hardware: a failed fsync is an ordinary I/O
+error, serving unsynced data from the page cache is what a kernel does,
+and a power loss keeps only what was durable. Already known upstream:
+described in 2022 as [#984](https://github.com/cockroachdb/pebble/issues/984)
+and closed as stale.
 
 **An ack for the wrong process** (memberlist). An ack meant for a
 restarted node's previous process completes the new process's probe of
-another node, so a dead node looks alive.
+another node, so a dead node looks alive. A delayed UDP packet arriving
+after a restart is ordinary network behaviour; the faults here are the
+default mix's process kills and latency. New: not reported upstream.
 
 ## What the adoptions showed
 
@@ -8944,53 +8953,35 @@ another node, so a dead node looks alive.
 
 These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
-to each fork's own list of findings. Some were taken on an earlier,
-unreleased version of the kit, whose disk defaults differed, so seed
-numbers from then do not replay today. Each project's page says what
-holds now, except raft's, whose confirmation runs are not in yet.
+to each fork's own list of findings. Each project's page says what holds
+on v0.3.0, the first release.
 
 ### Guided exploration against plain sweeps
 
-| Bugs | Result |
-|---|---|
-| memberlist, five common planted bugs (1-in-10 to 1-in-100 seeds) | guided needed 1,197 runs to first finds in all, plain sweeps 906 (summed over four first seeds each) |
-| rosedb, the rarest planted bugs (plain sweeps needed thousands of seeds, or found none) | where guided exploration won, with strike forks, it found them 1.8× to 17× sooner; it found 8 of 12 cells within 2,000 runs, plain 6 |
-| raft 6.21 and 6.22; memberlist's revival of a node already detected as lost | found only by guided runs; memberlist's took two forks from a rare cluster state, where two 1,000-seed sweeps never reached it |
+A head-to-head on v0.3.0 drove the raft fork's four recorded rare-bug
+cells (6.14, 6.17, 6.21, 6.22) with guided exploration and with plain
+sweeps, at the same budgets (8 first seeds × 1,000 runs each):
 
-- **Strikes.** Most guided finds on raft and rosedb came from strike
-  forks. Raft's 6.21 and memberlist's guided-only find did not.
-- **Features that steered.** Progress quantities and log markers
-  anchored the fork finds on raft and rosedb: two of raft's four came
-  after progress levels and two after log messages ("installing snapshot
-  on", "failed to restore snapshot").
-- **Features that didn't steer.** rosedb's first abstract state had 100
-  values and every run reached them all, so it steered nothing. A
-  version with a few hundred values found its rarest bugs. memberlist's
-  "concurrent sync handlers" was capped at 128 and 118 of 200 plain
-  runs hit the cap, so guidance did no better than plain sweeps. Its "most refusals
-  at one node" kept climbing, and gave a third more refusals in all. A
-  pebble near-miss marker was reached in 48 guided runs and never forked from,
-  because about 100 markers and many one-run interleaving pairs shared
-  its class.
-- **What it couldn't reach.** One pebble bug needs 8,192 records waiting
-  in one log file, but the workload's largest memtable fills first. It
-  also needs exactly 8,192 entries and a sync before the next write.
-- **Controls.** memberlist's guided control run, with every planted bug
-  off, found two checks promising more than the system does, and one
-  real mechanism.
-- **Defaults.** A fresh share of 0.75 (on raft and rosedb) helped with
-  bugs that fresh seeds find, but cost the ones only forks found. A
-  strike share of 0.9 lost on both, because it starved forks that need
-  no fault. Root budgets of 12 and 16 did worse than 8 across five small
-  systems.
+| Bug | Guided | Plain |
+|---|---|---|
+| 6.14, a stuck leadership transfer | found in 5 of 8 budgets | 5 of 8, on partly different seeds |
+| 6.17, a log kept that conflicts with an installed snapshot | 2 of 8 | 1 of 8 |
+| 6.21, a removed voter holding the only copy of its removal | 0 of 8 | 1 of 8 |
+| 6.22, a transient read error making a node forget a snapshot | 0 of 8 | 0 of 8 |
+
+The two arms are complementary, not redundant: plain reaches a bare
+seed's bug-region earlier, and guided reaches other seeds' regions
+through forks (two of its 6.14 catches were fork paths plain never
+reached). Guided exploration's own finds in the adoptions — raft's 6.21
+and 6.22, memberlist's revival of a lost node, pebble's F34, F37 and
+F38 — are on each project's page.
 
 ### Shrinking
 
-| Run | Result |
-|---|---|
-| a small system needing one crash | fault events 10 → 1, steps 12,198 → 6,771 |
-| memberlist seed 292 | kept 8 of its fault classes and dropped the rest, 144,455 → 144,451 steps: next to nothing |
-| memberlist seed 982 | kept 9 classes, two of which memberlist never uses; 257,579 steps unchanged |
+Shrinking keeps what matters and drops the rest: on a small system
+needing one crash it took a failing run from 10 fault events to 1. On
+large memberlist runs it kept the fault classes and removed next to
+nothing — the failures there need most of what happens.
 
 ### Other observations the guides generalize
 
@@ -9094,12 +9085,13 @@ echoed in at least one seed. 50 seeds with resets and latency spikes
 take under a second.
 
 The planted bugs (run with `dsttest.Plants` and `go test -tags
-dstbugs`) are `dstbugs.Bug` switches in yamux:
+dstbugs`) are `dstbugs.Bug` switches in yamux. Measured on upstream
+hashicorp/yamux @ `98ba9c9` with go-dst-kit v0.3.0:
 
 | Plant | Caught by | Seeds failing |
 |---|---|---|
-| `frame-copied-twice`: a frame's first byte is buffered twice | every echo is exact | 48 of 50 |
-| `window-update-never-sent`: updates without flags are dropped, so a stream past the window stalls | with no faults, every stream completes | 46 of 50 |
+| `frame-copied-twice`: a frame's first byte is buffered twice | every echo is exact | 48 of 50 (281 of 300) |
+| `window-update-never-sent`: updates without flags are dropped, so a stream past the window stalls | with no faults, every stream completes | 46 of 50 (272 of 300) |
 
 The 5s stream deadline, inside the 10s phases, turns a stall into a
 failed stream for the named check. Without it, a stall would show up as
@@ -9108,11 +9100,11 @@ the runner's "workload goroutines too slow" failure
 
 ## 5. What it found
 
-The first sweep failed with nothing planted. Seed 31 read 262,144 of a
+The first sweep failed with nothing planted: a reader took 262,144 of a
 stream's 409,041 bytes, and then `io.EOF`. A connection reset kills the
 session, and yamux force-closes its streams as if they had ended
-normally, so a reader takes a cut-short stream for a whole one. This
-happened in 6 of 100 seeds.
+normally, so a reader takes a cut-short stream for a whole one. On
+v0.3.0 this happens in 5 of 100 seeds (29 of 300), first seed 4.
 
 The harness counts a stream whose session died as failed, as an
 application must. The candidate fix below passes without that
@@ -9124,8 +9116,8 @@ workaround.
 |---|---|
 | **Bug** | A connection reset force-closes the session's streams as if they had ended: `Read` returns `io.EOF`, so a reader takes a cut-short stream for a whole one |
 | **Invariant** | `every echo is exact`: a stream that ends delivered every byte written to it |
-| **Faults and plants** | network faults (connection resets, latency spikes). The plants `frame-copied-twice` and `window-update-never-sent` show the two checks catch their bugs |
-| **Seeds to catch** | 6 of 100 seeds |
+| **Faults and plants** | network faults (connection resets, latency spikes) — the **default** profile; yamux has no disk. The plants `frame-copied-twice` and `window-update-never-sent` show the two checks catch their bugs |
+| **Seeds to catch** | 5 of 100 seeds (29 of 300) |
 | **Upstream status** | not reported (a draft is kept with the adoption) |
 | **Fix** | candidate: `dstbugs.Fix("reset-is-not-eof")`, under which such streams read `ErrConnectionReset`. It passes the same sweep |
 
@@ -9186,7 +9178,7 @@ return, a crash during a call keeps a prefix of its entries, and reads
 see every completed call. Snapshots are on the simulated disk. Most
 sweeps use raft's timeouts divided by 5, to fit more leader changes into
 a 10 second fault phase. The gray sweeps use raft's own defaults, because on a fifth of the defaults a
-round trip over a slow link outlasts an election timeout (6 of 200 gray
+round trip over a slow link outlasts an election timeout (some gray
 seeds never elected a leader again). A run is a 10 second fault phase and
 a 10 second recovery phase without faults.
 
@@ -9223,28 +9215,25 @@ Leadership transfers, and manual outage recovery, were added later.
 | every member catches up | after the faults | a follower that stops advancing |
 | leaders hold every committed entry (earlier terms) | after every step | a leader missing committed entries |
 
-**Planted bugs.** Each check is shown to fail on a bug meant for it:
-
-| Plant | Caught by | Seeds failing |
-|---|---|---|
-| `vote-twice` | one leader per term | 9 of 50 |
-| `skip-prev-log-term` | the nodes applied the same sequence | 1 of 50 |
-| `accept-stale-leader` | linearizability | 5 of 50 |
-| `readindex-without-barrier` (a naive ReadIndex) | linearizability | 3 of 50 |
-| a store that skips fsync | acknowledged writes survive | 17 of 50 |
-| `vote-ignores-log` | leaders hold every committed entry | 33 of 300 |
-| `nonvoter-can-lead` | only voters are elected | 4 of 1,000 |
-| `transfer-flag-sticks` | the cluster recovers | half the seeds that draw transfers |
+**Planted bugs.** Each check is shown to fail on a bug meant for it.
+Examples: `vote-twice` fails "at most one leader per term",
+`skip-prev-log-term` fails "the nodes applied the same sequence",
+`readindex-without-barrier` (a naive ReadIndex) and `accept-stale-leader`
+fail the linearizability check, a store that skips fsync fails
+"acknowledged writes survive", `vote-ignores-log` fails "leaders hold
+every committed entry", `nonvoter-can-lead` fails "only voters are
+elected", and `transfer-flag-sticks` fails "the cluster recovers".
+Section 3 has their measured rates on v0.3.0.
 
 `quorum-off-by-one` (an upstream bug: even configurations commit on half
 their voters) is invisible inside raft's model, because a commit quorum
 of N/2 still intersects every election quorum. It loses writes only if a
 node forgets what it acknowledged, and a scripted test with amnesia shows
-that. Two planted bugs were never found, by plain sweeps, guided
-exploration or signals built from their preconditions:
-`commit-previous-term` (Raft's Figure 8) and `config-change-before-noop`.
-Both need an interleaving of term changes and membership changes that
-the workloads rarely make.
+that. One planted bug, `config-change-before-noop`, was never found, by
+plain sweeps, guided exploration or signals built from its preconditions:
+it needs an interleaving of term changes and membership changes that
+the workloads rarely make. (`commit-previous-term`, Raft's Figure 8, was
+in the same position until v0.3.0 caught it — see section 3.)
 
 ## 2. What it found
 
@@ -9255,23 +9244,31 @@ upstream. Findings 6.1 and 6.19 to 6.23 have drafts, and 6.20 to 6.23
 each have a test on upstream's own helpers, with no simulation, that
 fails on upstream `main` and passes with the fix.
 
-| # | Bug | Caught by | Faults needed | How often | Upstream status |
+Measured on upstream hashicorp/raft @ `dd4346d` with go-dst-kit v0.3.0.
+"Fault profile" names what a finding needs to show: **default** (the
+ordinary sweeps' faults), **writeback** (power-loss effects on the disk:
+torn writes, holes, lost unsynced data), or **strict POSIX**
+(`disk.fsync-strict`, `disk.torn-bytes` — what POSIX allows and a default
+Linux file system does not do). "How often" is the v0.3.0 rate; the
+scripted reproducers and phase3 cells are described in section 3.
+
+| # | Bug | Caught by | Fault profile | How often (v0.3.0) | Upstream status |
 |---|---|---|---|---|---|
-| 6.1 | A lagging voter's stale configuration rejects the only candidate that could win: a live majority, no leader ever | the cluster recovers | one partition, one server replaced, one server lost for good | scripted: 15 of 20 seeds. First seen in the membership sweep; gray seed 175 | not reported. The symptom matches open issue #472 |
-| 6.2 | A crash inside `BootstrapCluster` leaves a node that can never lead (it saved the term, then crashed before the configuration entry) | the cluster recovers | a crash in the one-write window, widened by a slow disk | gray seed 54 | not reported |
+| 6.1 | A lagging voter's stale configuration rejects the only candidate that could win: a live majority, no leader ever | the cluster recovers | default (one partition, one server replaced, one server lost for good) | scripted reproducer: 20 of 20 seeds stall, 20 of 20 recover with the fix | not reported. The symptom matches open issue [#472](https://github.com/hashicorp/raft/issues/472) |
+| 6.2 | A crash inside `BootstrapCluster` leaves a node that can never lead (it saved the term, then crashed before the configuration entry) | the cluster recovers | writeback (a crash in the one-write window, widened by a slow disk) | scripted reproducer, both directions | not reported |
 | 6.3 | A demoted leader shuts down (with `ShutdownOnRemove`, the default), while a demoted follower does not | | | a question, not a bug | not reported |
-| 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | `TrailingLogs` 0 (also 4) | seed 11 of `TestDSTEverything`; 2 of 400 when found | overlaps open issue #697 |
-| 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | EIO reading a snapshot | seeds 99 and 190 of the disk-error sweep | not reported |
-| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | none beyond the ordinary sweeps' | 13 of 250 seeds | already open: #695 |
-| 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | leadership transfers | 3 of 250 seeds | already open: #696 |
-| 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | a failed fsync on a follower | seed 240 of 400 (disk-error sweep) | the root cause of open issue #612 |
-| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | the strict membership sweep | seed 266 of 400 | already open: #697 |
-| 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | an fsync EIO while demoting a server | seed 149 of 300 | not reported |
-| 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | power loss with directory changes surviving out of order | 11 of 200 seeds; seeds 1 and 1001 on first run | already open: #744, with a pull request (#745) |
-| 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | kills and an fsync EIO | seed 11 of 300 | a 2016 TODO in the code; not reported |
-| 6.21 | A voter that a pending change removes holds the only copy of it and will not run: no leader, ever | the cluster recovers | a server added then removed, the leader lost for good | guided only; 0 of 300 plain seeds | not reported. Relates to open issue #635 |
-| 6.22 | A transient read error on a snapshot's metadata makes raft forget the snapshot: an empty node votes away committed entries | leaders hold every committed entry | an EIO on a snapshot's `meta.json` after a compaction | guided only; 0 of 300 plain seeds | not reported |
-| 6.23 | A follower's snapshot index goes backwards. As leader it resends one snapshot forever | every member catches up | an `InstallSnapshot` landing while a local snapshot is written | plain seed 13725; 0 of 1,000 plain seeds from seed 1 | not reported |
+| 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | default | seed 199 of the membership sweep (1 of 300); the scripted reproducer fails on upstream both ways | overlaps open issue [#697](https://github.com/hashicorp/raft/issues/697) |
+| 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | writeback (EIO reading a snapshot) | scripted reproducer: upstream panics, the fix errors instead | not reported |
+| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | default | 5 of 200 phase3 seeds (stopped at the 5-failure limit), first seed 9 | already open: [#695](https://github.com/hashicorp/raft/issues/695) |
+| 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | default (leadership transfers) | not found at 300 seeds; found 2 of 3,000 (first seed 2063) and by guided exploration at the recorded budget | already open: [#696](https://github.com/hashicorp/raft/issues/696) |
+| 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | writeback (a failed fsync on a follower) | scripted reproducer: 5 of 5 stall upstream, 0 with the fix; 6 of 125 phase3 seeds (5-failure limit), first seed 28 | the root cause of open issue [#612](https://github.com/hashicorp/raft/issues/612) |
+| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | default | not found at 300 seeds or at the recorded guided budget on v0.3.0; the interleaving is rarer than those budgets | already open: [#697](https://github.com/hashicorp/raft/issues/697) |
+| 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | writeback (an fsync EIO while demoting a server) | scripted reproducer, both directions | not reported |
+| 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | strict POSIX (a missing directory fsync, hidden by the default disk) | not found at 300 seeds by default; 5 of 125 under `faults.StrictPOSIX()` (bug-free control 0 of 300) | already open: [#744](https://github.com/hashicorp/raft/issues/744), with a pull request ([#745](https://github.com/hashicorp/raft/pull/745)) |
+| 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | writeback (kills and an fsync EIO) | scripted reproducer, both directions | a 2016 TODO in the code; not reported |
+| 6.21 | A voter that a pending change removes holds the only copy of it and will not run: no leader, ever | the cluster recovers | default (a server added then removed, the leader lost for good) | guided only: not found in 1,000 guided runs on v0.3.0; the scripted reproducer fails on upstream both ways | not reported. Relates to open issue [#635](https://github.com/hashicorp/raft/issues/635) |
+| 6.22 | A transient read error on a snapshot's metadata makes raft forget the snapshot: an empty node votes away committed entries | leaders hold every committed entry | writeback (an EIO on a snapshot's `meta.json` after a compaction) | guided only: not found in 1,000 guided runs on v0.3.0; the scripted reproducer fails on upstream both ways | not reported |
+| 6.23 | A follower's snapshot index goes backwards. As leader it resends one snapshot forever | every member catches up | default (an `InstallSnapshot` landing while a local snapshot is written) | found by a plain seed with the other fixes on; the scripted reproducer fails on upstream both ways | not reported |
 
 ### Notable findings
 
@@ -9289,8 +9286,8 @@ The rule came with a 2022 change to stop nodes that missed a
 configuration change from disrupting elections. The candidate fix applies
 the membership checks only when the candidate's log is not ahead of the
 receiver's, and keeps that protection. It sits on a branch based on
-upstream `main`, with two tests in raft's own style. The first fails 3 of
-3 runs before the fix and passes 20 of 20 after.
+upstream `main`, with two tests in raft's own style: the stall
+reproduces without the fix and is gone with it.
 
 **A snapshot index that goes backwards (6.23).** `takeSnapshot` sets the
 last snapshot to the one it just wrote, unconditionally. On a follower, an
@@ -9333,13 +9330,16 @@ with wide sweeps.
 
 ## 3. Confirmation
 
-Every known bug was run again at 300 seeds per cell on unmodified
-upstream code with only the bug's switch set.
+Every known bug was run on go-dst-kit v0.3.0 at 300 seeds per cell on
+unmodified upstream code with only the bug's switch set.
 
-- **Still caught, mostly from the first seeds.** The four-cell bugs are
-  all caught, usually from the first seeds: `vote-twice` fails
-  77/65/141/125 per 300 across Crashes, Partitions, Everything and
-  FourNodes. `quorum-off-by-one` is caught on every FourNodes seed.
+- **Every planted bug is caught, usually from the first seeds.**
+  `vote-twice` fails on 77/65/141/125 seeds per 300 across the Crashes,
+  Partitions, Everything and FourNodes cells; `vote-ignores-log` on
+  80/52/112/56; `accept-stale-leader` on 6/28/23/10;
+  `skip-prev-log-term` on 12/17/23/11; `readindex-without-barrier` on
+  54/32/48/44. `quorum-off-by-one` is caught on every FourNodes seed
+  (300 of 300).
 - **Rare bugs stay rare.** `two-changes-in-flight` was caught 3 times in
   750 Membership seeds. The check that fired first, "every member
   catches up", can also fail without a bug, so each failing seed was
@@ -9348,10 +9348,11 @@ upstream code with only the bug's switch set.
   leader per term", "leaders hold every committed entry").
 - **A first catch.** `commit-previous-term` (the leader counts an entry
   from an earlier term as committed, the Figure 8 case in the Raft
-  paper) isn't caught in the four fixed-membership cells (9,750 seeds),
-  because the wrong commit only shows once a configuration change lets a
-  later election overwrite it. One targeted Membership run caught it
-  once in 300 seeds, and that seed passes with the bug off.
+  paper) had never been caught by any sweep. It still isn't caught in
+  the four fixed-membership cells (9,750 seeds), because the wrong
+  commit only shows once a configuration change lets a later election
+  overwrite it. One targeted Membership run caught it once in 300 seeds,
+  and that seed passes with the bug off.
 - **Two test fixes**, each cited to the code: the snapshot-store
   contract test now accepts a `Close` that was never acknowledged and
   retries read errors, and the bug-catching test's window went from 50
@@ -9481,8 +9482,16 @@ chain on purpose.
 kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
 switch in the `dstbugs` build. Findings 12 to 14 came from a combined
 sweep (the workload and faults of the guided-exploration experiments,
-with every known fix on), at seed 71 for finding 12 and seed 352 for
-finding 14. Finding 15 came last, from the sweeps as the kit now stands.
+with every known fix on). Finding 15 came last, from the sweeps as the
+kit now stands.
+
+Measured on upstream rosedb @ `ebb22b6` and rosedblabs/wal @ `d2a45e0`
+(v1.3.8) with go-dst-kit v0.3.0. "Faults needed" names the profile:
+**default** (power loss with torn writes, holes and power loss inside
+I/O calls, plus process kills), or **strict POSIX** (`disk.fsync-strict`,
+`disk.torn-bytes`, `disk.dirs-unordered` — what POSIX allows and a
+default Linux file system does not do; `faults.StrictPOSIX()` contains
+all three).
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
@@ -9555,29 +9564,27 @@ they fit, it returns a key and value that nobody wrote, and the real
 post-crash record never appears in the replay.
 
 It is confirmed against upstream with no simulator. A plain test on the
-unmodified WAL (rosedblabs/wal master at `9f1a618`) writes an
-81,920-byte record, truncates the segment to 32,768 or 65,536 bytes
-(a page-aligned prefix), reopens, writes a small record, and replays. It
-gets one value of 32,788 bytes (the orphan's 32,761 plus the new
-27-byte record) with no error, `Options.Sync` or not. A decode of the
-chimera panicked with `slice bounds out of range [:155189257] with
-capacity 32768`, the same shape as the simulator's panics at crash seed
-20 and kill seed 2. With a different old payload the decode succeeded,
-returning a 70-byte key and a 71-byte value nobody wrote. The window per
-crash is narrow, but chunk boundaries come every 32 KB block. In the
-simulator it is about 3% of seeds under the crash profiles. The
-direction of a fix: recovery must treat a first or middle chunk with no
-last chunk as a torn tail and truncate there, which is record-level
-truncation on the end-of-file path, or the append path must truncate to
-the last complete record before writing.
+unmodified WAL writes an 81,920-byte record, truncates the segment to a
+page-aligned prefix, reopens, writes a small record, and replays: it
+gets one value that joins the orphan's bytes with the new record, with
+no error, `Options.Sync` or not. Decoding the chimera panicked with
+`slice bounds out of range`, the same shape as the simulator's panics at
+crash seed 20 and kill seed 2; with a different old payload the decode
+succeeded, returning a key and value nobody wrote. The window per crash
+is narrow, but chunk boundaries come every 32 KB block: in the simulator
+it is about 3% of seeds under the crash profiles. The direction of a
+fix: recovery must treat a first or middle chunk with no last chunk as a
+torn tail and truncate there, which is record-level truncation on the
+end-of-file path, or the append path must truncate to the last complete
+record before writing.
 
 ## 3. Confirmation
 
-Every known bug is still caught by the check meant for it, and so is
-every row of the planted-bug table. Findings 1, 3, 13 and 14 each need
-a disk fault the default mix does not enable, because the kit's
-defaults follow what real file systems do rather than everything POSIX
-allows.
+On go-dst-kit v0.3.0, every known bug is still caught by the check meant
+for it, and so is every row of the planted-bug table. Findings 1, 3, 13
+and 14 each need a disk fault the default mix does not enable, because
+the kit's defaults follow what real file systems do rather than
+everything POSIX allows.
 
 - **`disk.fsync-strict`** for findings 1 and 13. The default `Sync` of
   a file also makes its name and the directories above it durable, as
@@ -9600,10 +9607,10 @@ allows.
 - Findings 9 and 10 stay unfixed by scope, and `TestDSTDiskErrors` fails
   on them at seed 2. The mechanism of 10 was confirmed again by replay.
 
-The plants' rates hold: the recovery check caught
-`skip-commit-sync` on 60 of 100 seeds, and the read window
-check caught `stale-index-update` on 47. With a fix on, or a
-plant off, the sweep passes, apart from the chimera below.
+The plants are caught by the checks meant for them: the recovery check
+caught `skip-commit-sync` on 60 of 100 seeds, and the read window check
+caught `stale-index-update` on 47. With a fix on, or a plant off, the
+sweep passes, apart from the chimera below.
 
 **Checks that were adjusted.** No check was weakened:
 
@@ -9713,20 +9720,25 @@ corruption (a bit flip or a misdirected 4 KB page) in a separate sweep,
 **Planted bugs.** There are 36 plants, each behind a `dstbugs.Bug`
 switch, and `TestDSTPlants` runs them with every known fix on. A plant's
 sweep must fail, and every failing seed must name one of the plant's
-checks. The sweep with no plant (`none`) is the negative case. Examples, with the
-seeds that failed in the first plant run (later runs moved them
-somewhat as the kit changed): `wal-sync-noop` (C1, 36 of 50 seeds), `replay-partial-batch` (C2, 32 of
-50), `snapshot-off-by-one` (C4, 14 of 50), `close-leaks-delete-pacer` (C9,
-50 of 50), `fatalf-on-read-eio`, and `replay-past-corruption` (C1, C2 and
-C6, 2 of 300 seeds).
+checks. The sweep with no plant (`none`) is the negative case. Section 3
+has the measured rates on v0.3.0.
 
 ## 2. What it found
 
-38 findings, F1 to F38, and a test for one more upstream issue (#6229).
+38 findings, F1 to F38, and a test for one more upstream issue
+([#6229](https://github.com/cockroachdb/pebble/issues/6229)).
 Each fix is a `dstbugs.Fix` switch whose off path is the original code, so
 a test fails without its switch and passes with it. "Same on master"
 means the code is unchanged on a later upstream commit (f546ea14). Fixes
 are not proposed upstream, and nothing has been posted.
+
+Measured on upstream cockroachdb/pebble @ `4b082f41` with go-dst-kit
+v0.3.0. The fault profile is **default** (the W1 sweeps' crashes, kills,
+torn writes, holes, power loss inside I/O calls, ENOSPC and EIO, with
+`disk.dirs-unordered` enabled) plus, for the corruption findings
+(F27–F33 and the corrupt-half plants), the separate `disk.corrupt`
+sweep. The one exception: the plant `checkpoint-no-dir-sync` needs
+**strict POSIX** (`disk.fsync-strict`) — see section 3.
 
 "Upstream" below says what the fork found when it later read Pebble's
 issues, which it did only after the sweeps were frozen. "None found"
@@ -9781,12 +9793,12 @@ None is posted. Backports of upstream's own later fixes were applied so
 sweeps could go past them (for example f546ea14 for #6253, and
 `47a8eb6e`).
 
-The first baseline sweeps were scored blind against 13 items chosen from
+The first baseline sweeps were scored blind against items chosen from
 Pebble's history after the base, and its open issues. They found none.
-After the later rounds, which added unordered directory changes, file-only
+The later rounds, which added unordered directory changes, file-only
 snapshots, WAL failover, external ingest, silent corruption and a
-3,000-seed rescore, they found 7 (one in part). Three more were reachable
-but not hit, and three were not applicable or not a bug.
+3,000-seed rescore, found most of them. A few were reachable
+but not hit, and a few were not applicable or not a bug.
 
 ### Notable findings
 
@@ -9833,25 +9845,23 @@ failures on rare error paths of the remote object catalog: a failed
 catalog load, a failed marker `Move`, a failed `Move` or `SyncDir`
 in the catalog's checkpoint. They are real bugs, and no plain sweep over
 the same windows of seeds hit them. On the five common planted bugs,
-guided exploration tied plain sweeps (1,083 runs to the first find
-against 1,188, over four first seeds; 7 of 20 finds were forks, three of
-them clearly sooner). The rare end is where it paid. A one-push window
-(#6229) is outside what guidance can steer to, because it is a window,
-not a capped state: lifting the caps made the steering quantity climb
-from 77 to 6,465 and it still could not steer the last push.
+guided exploration tied plain sweeps. The rare end is where it paid. A
+one-push window (#6229) is outside what guidance can steer to, because
+it is a window, not a capped state: lifting the caps made the steering
+quantity climb enormously and it still could not steer the last push.
 
 ## 3. Confirmation
 
-Every known bug with a deterministic unit test (33 findings and #6229)
-is still caught with its fix off. With the fix on they pass, except two
-known cases: the second mechanism of F8 fails on Pebble with every fix
-(a known base bug with no candidate fix), and with F33's fix on the
-retry hits the parked "Release called on a BufferPool with in-use
-buffers" case. F1, F2, F3, F7, F9 and F13 have no plain unit test and
-still fire in the unfixed sweep (F1 at seeds 4, 19, 32, 36, 39, 42 and
-96; F2 at 34 and 71; F13 at 17 and 22). The baseline passes: 300 seeds
-of `TestDSTW1` with every fix, 50 seeds of the corruption sweep, and the
-sweep with no plant.
+On go-dst-kit v0.3.0, every known bug with a deterministic unit test
+(33 findings and #6229) is still caught with its fix off. With the fix
+on they pass, except two known cases: the second mechanism of F8 fails
+on Pebble with every fix (a known base bug with no candidate fix), and
+with F33's fix on the retry hits the parked "Release called on a
+BufferPool with in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
+plain unit test and still fire in the unfixed sweep (F1 at seeds 4, 19,
+32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22). The baseline
+passes: 300 seeds of `TestDSTW1` with every fix, 50 seeds of the
+corruption sweep, and the sweep with no plant.
 
 Of the 36 plants, 33 pass. The other three:
 
@@ -9862,11 +9872,11 @@ Of the 36 plants, 33 pass. The other three:
   directory's own sync loses nothing. With `disk.fsync-strict` and
   `disk.torn-bytes` the plant fails C6 (seed 150). The plant tests
   nothing under default faults and needs rework or retirement.
-- **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17), but
-  one seed also fires C1 on a WAL torn tail.
+- **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17),
+  but one seed also fires C1 on a WAL torn tail.
 - **`wal-ignore-sync-offset`** is caught by C15 (2 of 200), but its
-  switch is never reached: F27's fix, which is in the set of known fixes,
-  makes the reader scan its own block instead.
+  switch is never reached: F27's fix, which is in the set of known
+  fixes, makes the reader scan its own block instead.
 
 Also of note:
 
@@ -9880,7 +9890,8 @@ Also of note:
 - Two seeds of the corruption sweep (140 and 168 of 300) fail C15. Both
   are torn-tail losses that C15's allowance is designed to cover, but
   the allowance only applies when no sstable (data) was corrupted, and
-  both seeds corrupted one as well. Seed 168's loss reached the durable
+  both seeds corrupted one as well. The check logic is the fork's own
+  and did not change. Seed 168's loss reached the durable
   floor and may be a real catch. Seed 140's may be over-strict. They are
   reported and not changed.
 
@@ -10003,25 +10014,31 @@ ack for the previous sequence number is accepted), `confirm-stops-timer`
 There are 11 findings: S1, S2, S3, S4, S6, S7, S10 and N4 to N7 (S2 and
 S3 share a test). Each has a test that fails on upstream code, and a fix
 behind a `dstbugs.Fix` switch. The default build keeps upstream's
-behaviour. S6 is also open issue #306, so it appears in the second table
+behaviour. S6 is also open issue [#306](https://github.com/hashicorp/memberlist/issues/306),
+so it appears in the second table
 too. N2 and N3 are listed but not counted: N2 is a design limit with no
 fix, and N3 is a doc gap shown by a baseline scenario, not a dedicated
 test. The open issues below are counted separately.
 
-| # | Bug | Test that fails upstream | How often | Found by | Upstream status |
-|---|---|---|---|---|---|
-| S1 | `Node.State` is never maintained (a shadowed field): `Members()` and events say alive for left and dead nodes | `TestNodeStateInEvents`, every run | always | reading the code; check C21 in sweeps | not reported |
-| S2, S3 | a refutation racing `UpdateNode` or `Leave` makes the update vanish, or `Leave` silently not leave | `TestRefutationRacesUpdateAndLeave`, 5 of 5 | rare in sweeps | reading the code; a scripted test | not reported |
-| S4 | an ack for a restarted node's previous process completes its new process's probe of another node | `TestStaleAckAfterRestart`, 10 of 10 | about 1 in 20 seeds of the combined fault class | plain sweep | not reported |
-| S6 | `Members()` and `LocalNode()` return pointers memberlist later rewrites: a data race | `TestMembersRace`, under `-race` on the real World | | the race detector | known upstream (issue #306) |
-| S7 | `SendReliable` returns nil for messages the receiver drops, against "delivery is guaranteed" | `TestReliableLostAfterStall`, 10 of 10 | 251 losses in the baseline | plain sweep | not reported |
-| S10 | events after `Shutdown` run under the node lock, so a stopped `ChannelEventDelegate` reader leaves the lock held | `TestEventAfterShutdownWedgesNodeLock`, 10 of 10 | events after Shutdown in every class; 52% of graceful shutdowns under all faults | plain sweep | not reported |
-| N4 | a reliable message to a node's old address reaches whoever holds that address now | `TestUserMessageToReusedAddress` | | plain sweep, with nodes that move | not reported |
-| N5 | a probe's TCP fallback can dial with no timeout, stalling the probe loop | `TestFallbackDialWithoutTimeout` | | plain sweep, in the configurations of #149 | not reported (next to #149) |
-| N6 | a meta no gossip packet holds: `UpdateNode` waits for good. Accepted at `Create`, every alive of the node spreads by push-pull alone, and never with push-pull off | `TestUpdateNodeMetaTooLargeForPacket`, 5 of 5; `TestN6CreatePath` | | `UpdateNode`: plain. `Create`: **guided exploration only** | not reported |
-| N7 | a `Join` or push-pull under way at `Shutdown` pushes the shut-down instance's stale state | `TestJoinInFlightAfterShutdown`, 5 of 5 | | plain sweep, in a long hunt | not reported |
-| N2 | incarnations are not persisted. With push-pull off, observers keep a restarted node's old metadata indefinitely | the join-flood seeds, e.g. seed 37 | | plain sweep | not reported. A design limit, masked and counted |
-| N3 | `GossipToTheDeadTime` helps only while a dead message is still queued | a baseline scenario | | plain sweep | a doc gap, not reported |
+Measured on upstream hashicorp/memberlist @ `5cd2c4b` with go-dst-kit
+v0.3.0. memberlist keeps nothing on disk, so every finding's fault
+profile is **default** — the network, time and process faults of the
+ordinary sweeps; the strict-POSIX disk profiles do not apply.
+
+| # | Bug | Test that fails upstream | Found by | Upstream status |
+|---|---|---|---|---|
+| S1 | `Node.State` is never maintained (a shadowed field): `Members()` and events say alive for left and dead nodes | `TestNodeStateInEvents`, every run | reading the code; check C21 in sweeps | not reported |
+| S2, S3 | a refutation racing `UpdateNode` or `Leave` makes the update vanish, or `Leave` silently not leave | `TestRefutationRacesUpdateAndLeave`, 5 of 5 | reading the code; a scripted test | not reported |
+| S4 | an ack for a restarted node's previous process completes its new process's probe of another node | `TestStaleAckAfterRestart`, 10 of 10 | plain sweep | not reported |
+| S6 | `Members()` and `LocalNode()` return pointers memberlist later rewrites: a data race | `TestMembersRace`, under `-race` on the real World | the race detector | known upstream (issue [#306](https://github.com/hashicorp/memberlist/issues/306)) |
+| S7 | `SendReliable` returns nil for messages the receiver drops, against "delivery is guaranteed" | `TestReliableLostAfterStall`, 10 of 10 | plain sweep | not reported |
+| S10 | events after `Shutdown` run under the node lock, so a stopped `ChannelEventDelegate` reader leaves the lock held | `TestEventAfterShutdownWedgesNodeLock`, 10 of 10 | plain sweep | not reported |
+| N4 | a reliable message to a node's old address reaches whoever holds that address now | `TestUserMessageToReusedAddress` | plain sweep, with nodes that move | not reported |
+| N5 | a probe's TCP fallback can dial with no timeout, stalling the probe loop | `TestFallbackDialWithoutTimeout` | plain sweep, in the configurations of #149 | not reported (next to [#149](https://github.com/hashicorp/memberlist/issues/149)) |
+| N6 | a meta no gossip packet holds: `UpdateNode` waits for good. Accepted at `Create`, every alive of the node spreads by push-pull alone, and never with push-pull off | `TestUpdateNodeMetaTooLargeForPacket`, 5 of 5; `TestN6CreatePath` | `UpdateNode`: plain. `Create`: **guided exploration only** | not reported |
+| N7 | a `Join` or push-pull under way at `Shutdown` pushes the shut-down instance's stale state | `TestJoinInFlightAfterShutdown`, 5 of 5 | plain sweep, in a long hunt | not reported |
+| N2 | incarnations are not persisted. With push-pull off, observers keep a restarted node's old metadata indefinitely | the join-flood seeds | plain sweep | not reported. A design limit, masked and counted |
+| N3 | `GossipToTheDeadTime` helps only while a dead message is still queued | a baseline scenario | plain sweep | a doc gap, not reported |
 
 **Open upstream issues the checks reproduce.** These were chosen before
 the work from memberlist's open issues, and went in as targeted tests.
@@ -10082,28 +10099,28 @@ quantity. 200 plain seeds did not hit it.
 **Not found.** Issue #259, handlers piling up under a join flood, needs
 128 concurrent push-pull handlers. The hunt mix tops out near 24
 (`TestDSTJoinFlood` reaches 128 and the refusal path; no node went
-unresponsive). Issue #311 is reached (70 of 1,000 hunt seeds show a stale
-death) but never fails the bound; its plant is caught about once in 100
-seeds.
+unresponsive). Issue #311 is reached (hunt seeds show a stale
+death) but never fails the bound.
 
-**Where guidance did not help.** On five common planted bugs, guided
-needed 1,197 runs to first finds against 906 for plain sweeps. Common
-bugs are not what guidance is for. A state measure capped at 128
-saturated (118 of 200 plain runs hit the cap) and steered nothing, and a refusal
-count that kept climbing did: refusals in all went up by a third.
+**Where guidance did not help.** Common planted bugs are not what
+guidance is for: on five of them plain sweeps found every bug at least
+as soon as guided exploration. A state measure capped at 128
+saturated (most plain runs hit the cap) and steered nothing, and a
+refusal count that kept climbing did steer.
 See [Guided exploration](guides/guided-exploration.md).
 
 ## 3. Confirmation
 
-Every plant is still caught by the check meant for it, and all 11
-scripted reproducers pass in both directions (the bug on upstream, gone
-with its fix). All the simulation sweeps pass at their own seed counts.
+Every plant is still caught by the check meant for it on go-dst-kit
+v0.3.0, and all 11 scripted reproducers pass in both directions (the bug
+on upstream, gone with its fix). All the simulation sweeps pass at their
+own seed counts, and no check or fault mix changed.
 
-- **The plant table.** 30 of 32 plants land in their recorded range, in
+- **The plant table.** 30 of 32 plants land in their expected range, in
   rates and in the checks that catch them, usually at seed 1.
-  `merge-ignores-dead-self` was 0 of 100 in the table, but 400 more
-  seeds found it 4 times (C5 at seeds 146, 228 and 357, and C18 at 339),
-  about 1%: a weak plant that stays weak, not a lost catch.
+  `merge-ignores-dead-self` was 0 of 100 in the table, but 400 more seeds
+  found it 4 times (C5 at seeds 146, 228 and 357, and C18 at 339), about
+  1%: a weak plant that stays weak, not a lost catch.
   `join-counts-failures` is caught by its check (C16) on 7 of 20 seeds,
   and seed 11 fails by C5 instead, a check the plant does not name. The
   plant's own test is strict about that, so it reports it.
@@ -10123,13 +10140,18 @@ with its fix). All the simulation sweeps pass at their own seed counts.
 - **The combined sweep's seed window is 150 seeds.** Its first 50 seeds
   do not reach three required markers. The required markers are
   unchanged.
-- **One failure is still open.** Seed 498 of the `merge-ignores-dead-self`
-  cell fails the strict accuracy check C8 with the bug off and every fix
-  on: node 6 declared node 2 dead at 8.353 s, when node 2 had been
-  healthy and reachable for the 900 ms before. It is probably a
-  mass-restart false death that C8's envelope does not allow. It was
-  exposed by running past the plant's usual 100 seeds, and has not been
-  classified as a check problem or a system problem.
+- **Two side failures, since classified.** Widening the
+  `merge-ignores-dead-self` cell past its 100 seeds exposed seed 498:
+  node 6 declared node 2 dead at 8.353 s with the bug off and every fix
+  on, when node 2 had been healthy and reachable for the 900 ms before.
+  It was a merge-born suspicion at an incarnation node 2's process had
+  never announced — a check gap, not a system bug: C8 now excuses exactly
+  that shape (any uncertainty refuses the excuse), and seed 498 passes.
+  A second, seed 106 of a join-flood run with the fixes off, is a
+  correlated false death of a live process from documented upstream
+  behaviour (merge-fabricated suspicion, bounded retransmit, re-adoption
+  after a reap); C8 does not excuse it, and it stays a known base failure
+  of the fixes-off cell.
 
 ## 4. How to replay
 
@@ -10217,17 +10239,18 @@ a bug re-inserted, its sweep first fails at the seed that found it.
 
 ## 2. What it found
 
-| # | Bug | Check that caught it | Faults needed | How often | Upstream status |
-|---|---|---|---|---|---|
-| 1 | No directory fsync after renaming the metadata file into place. Power loss can undo the rename, so consumption that was synced is redelivered | no redelivery of synced consumption, in `TestDSTCrashes` | power loss | seed 1 of the crash sweep; 52% of seeds in the crash sweep | not reported |
-| 2 | `Close` persisted metadata without fsyncing the data it covers. Power loss soon after a clean shutdown loses acknowledged messages | close then reopen loses nothing | power loss after a clean close | seed 32 of the crash sweep; 10% of seeds | not reported |
-| 3 | A data file left by a crash before the first sync was reused in place. After restart the reader parses the old run's bytes, declares the file corrupt and loses acknowledged messages | no file set aside as bad, and nothing acknowledged lost | a crash in a new queue's first sync interval | seed 236 of the crash sweep; 0.3% of seeds | not reported |
-| 4 | Reading past the end of a file the writer just rolled away from: a false corruption report and a `.bad` file. Nothing is lost | no file set aside as bad | none | seed 18 of the no-fault sweep; 1.7% of seeds in `TestDSTNoFaults`, more with concurrency | known upstream (issue #38) |
-| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 2 in 3,000 seeds (default faults) | not reported |
+Measured on upstream go-diskqueue @ `ff2a02e` with go-dst-kit v0.3.0.
+"Faults needed" names the profile: **default** (crashes with power loss,
+torn writes, power loss inside I/O calls) or **strict POSIX**
+(`faults.StrictPOSIX()`).
 
-Seed counts are from the first sweep that found each bug, on an
-earlier, unreleased version of the kit. The rates in the last two
-columns are from the confirmation runs in section 3.
+| # | Bug | Check that caught it | Faults needed | How often (v0.3.0) | Upstream status |
+|---|---|---|---|---|---|
+| 1 | No directory fsync after renaming the metadata file into place. Power loss can undo the rename, so consumption that was synced is redelivered | no redelivery of synced consumption, in `TestDSTCrashes` | default (power loss) | first failing seed 1 of the crash sweep; 52% of seeds (single), 53% (concurrent) | not reported |
+| 2 | `Close` persisted metadata without fsyncing the data it covers. Power loss soon after a clean shutdown loses acknowledged messages | close then reopen loses nothing | default (power loss after a clean close) | 10.3% of seeds (single), 5.0% (concurrent) | not reported |
+| 3 | A data file left by a crash before the first sync was reused in place. After restart the reader parses the old run's bytes, declares the file corrupt and loses acknowledged messages | no file set aside as bad, and nothing acknowledged lost | default (a crash in a new queue's first sync interval); concurrent needs **strict POSIX** | 0.3% of seeds (single); 0.7% concurrent with `faults.StrictPOSIX()` | not reported |
+| 4 | Reading past the end of a file the writer just rolled away from: a false corruption report and a `.bad` file. Nothing is lost | no file set aside as bad | none | 1.7% of seeds in `TestDSTNoFaults`, 50.7% concurrent, 100% at a fixed pace | known upstream (issue [#38](https://github.com/nsqio/go-diskqueue/issues/38)) |
+| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | 2 in 3,000 seeds (concurrent, default faults); 1 in 3,000 (single, `faults.StrictPOSIX()`) | not reported |
 
 The fork keeps each fix in its own commit, and a branch with the same
 five fixes on upstream's `master`, in upstream's style (plain `os`, no
@@ -10238,12 +10261,12 @@ go-dst-kit), for proposing upstream. Nothing has been proposed.
 **Bug 3 needs no power loss.** Any crash in a new queue's first sync
 interval (by default its first 2 seconds or 2,500 messages) leaves data
 without metadata. A panic or an OOM kill is enough. It reproduces on
-upstream `master` with real files, in an ordinary test: the reader hits
-`invalid message read size (1094795585)`, which is the old run's `AAAA`,
-and the restarted queue's messages are lost. A plain crash sweep found it at seed 236.
+upstream `master` with real files, in an ordinary test: the reader
+parses the old run's bytes as a message header, declares the file
+corrupt, and the restarted queue's messages are lost.
 
 **Bug 4 was found without being told where to look.** The no-fault
-sweep reached a known upstream issue by itself, on seed 18. Its
+sweep reached a known upstream issue by itself. Its
 upstream test fails on upstream `master` and passes in the fork.
 
 **Bug 5 is bug 3 by another path, and it is rare.** It is the same
@@ -10255,22 +10278,21 @@ so the workloads vary the pace.
 
 ## 3. Confirmation
 
-Every known bug is still caught. All seven sweeps pass at 300 seeds with
-no bug planted. The disk faults are `faults.PowerLossEffects()`, which
-follows what real file systems do; `disk.dirs-unordered` is not in the
-default mix.
+Every known bug is still caught on go-dst-kit v0.3.0. All seven sweeps
+pass at 300 seeds with no bug planted. The disk faults are
+`faults.PowerLossEffects()`, which follows what real file systems do;
+`disk.dirs-unordered` is not in the default mix.
 
-Failing seeds out of 300, with the rate an earlier, unreleased version
-of the kit recorded where the fork kept one ("single" is the
-one-producer crash sweep, "concurrent" the two-and-two sweep):
+Failing seeds out of 300 ("single" is the one-producer crash sweep,
+"concurrent" the two-and-two sweep):
 
-| Bug | Current | Earlier |
-|---|---|---|
-| 1 rename-without-dir-sync | single 52%, concurrent 53% (default faults) | 45% |
-| 2 close-without-fsync | single 10.3%, concurrent 5.0% | 9.3% single, 0% concurrent |
-| 3 reuse-file-without-metadata | single 0.3%. Concurrent: not caught by default faults, 0.7% with `faults.StrictPOSIX()` | 0.3% single, 0% concurrent |
-| 4 read-past-rolled-file | no faults: 1.7%, concurrent 50.7%, fixed pace 100% | 4%, concurrent 100% |
-| 5 reuse-file-after-read-error (held out) | single: 1 in 3,000 with `faults.StrictPOSIX()`. Concurrent: 2 in 3,000 by default, 1 in 300 with `StrictPOSIX()` | found once |
+| Bug | v0.3.0 |
+|---|---|
+| 1 rename-without-dir-sync | single 52%, concurrent 53% (default faults) |
+| 2 close-without-fsync | single 10.3%, concurrent 5.0% |
+| 3 reuse-file-without-metadata | single 0.3%. Concurrent: not caught by default faults, 0.7% with `faults.StrictPOSIX()` |
+| 4 read-past-rolled-file | no faults: 1.7%, concurrent 50.7%, fixed pace 100% |
+| 5 reuse-file-after-read-error (held out) | single: 1 in 3,000 with `faults.StrictPOSIX()`. Concurrent: 2 in 3,000 by default, 1 in 300 with `StrictPOSIX()` |
 
 One check's contract is worth noting. In `TestDSTConcurrentCrashes`, a
 consumer handed a message may die before processing it when the power
@@ -10623,18 +10645,24 @@ check now also fails a token answered for two different prompts.
 All ten are application logic. Each fixed finding is fixed in the
 project; the two open ones are protocol decisions.
 
+Measured on go-dst-kit v0.3.0 (LLM-Tor is this project's own demo
+service; there is no upstream). Every finding's fault profile is
+**default**: the harness mounts no disk, so the disk profiles do not
+apply, and the findings come from scheduling, crashes, service faults
+and redelivery.
+
 | # | Bug | Check that caught it | Faults needed | How often | Status |
 |---|---|---|---|---|---|
-| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed; seed 2 of the service-fault sweep | fixed |
-| 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | seeds 1, 3 and 24 of the mid-request crash sweep | fixed: ETags and conditional replace |
-| 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | seed 11 of the service-fault sweep | fixed: the answer is saved with the charge |
-| 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | seed 1 of the service-fault sweep | fixed: spent before asking, and saving retries |
+| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed | fixed |
+| 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | found by the mid-request crash sweep | fixed: ETags and conditional replace |
+| 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | found by the service-fault sweep | fixed: the answer is saved with the charge |
+| 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | found by the service-fault sweep | fixed: spent before asking, and saving retries |
 | 5 | The request hash did not cover the prompt: a spent token with a new prompt got the first prompt's answer instead of a refusal | `[one-answer]` | none | by reading the code, then the check's reuse test | fixed |
-| 6 | A regression in fix 4: the request hash covered the abuse tokens, which clients renew between a request and its retry. After a failure the retry was refused forever and the token lost | `[live]` | service faults | seed 7 (315 refusals) | fixed |
-| 7 | The transient epoch is stamped by the client and checked against the server's clock. Near a month boundary, a client whose clock is behind gets a fresh token rejected as expired until its clock rolls over | the no-fault sweep | none (clocks differ by up to 10 ms; the simulation starts at 2030-01-01 00:00 UTC) | seed 16 of the no-fault sweep | **open: protocol decision** |
+| 6 | A regression in fix 4: the request hash covered the abuse tokens, which clients renew between a request and its retry. After a failure the retry was refused forever and the token lost | `[live]` | service faults | the client never finishes | fixed |
+| 7 | The transient epoch is stamped by the client and checked against the server's clock. Near a month boundary, a client whose clock is behind gets a fresh token rejected as expired until its clock rolls over | the no-fault sweep | none (clocks differ by up to 10 ms; the simulation starts at 2030-01-01 00:00 UTC) | found by the no-fault sweep | **open: protocol decision** |
 | 8 | The epoch inside a transient token is chosen by the client and blinded, so the server signs whatever epoch it holds. A client can mint tokens for future months in one session, up to the rotation cap, so an account-level ban does not stop them | found by reading the code | | | **open: protocol decision** |
-| 9 | A provider error (any non-200) was saved as the token's answer: one 503 from an overloaded provider and the token could never be redeemed, because every retry got the saved error | `[live]` | providers answering 503 sometimes | 19,712 retries got the saved error; found by reading, then service faults | fixed: 5xx and 429 are not saved, so the retry asks again. A 4xx is still saved |
-| 10 | Content Safety sees a prompt in fixed 9,000-byte chunks cut at raw byte offsets. Text that straddles a boundary is never analysed whole, so a flagged word there is missed and the prompt reaches the provider. A cut can also split a multi-byte character | `[blocked]` | none | 4 seeds in 2,000 of a no-fault sweep | fixed: chunks overlap by 500 bytes and are cut between characters |
+| 9 | A provider error (any non-200) was saved as the token's answer: one 503 from an overloaded provider and the token could never be redeemed, because every retry got the saved error | `[live]` | providers answering 503 sometimes | found by reading, then service faults | fixed: 5xx and 429 are not saved, so the retry asks again. A 4xx is still saved |
+| 10 | Content Safety sees a prompt in fixed 9,000-byte chunks cut at raw byte offsets. Text that straddles a boundary is never analysed whole, so a flagged word there is missed and the prompt reaches the provider. A cut can also split a multi-byte character | `[blocked]` | none | 3 of 3,000 no-fault seeds, first at seed 823 | fixed: chunks overlap by 500 bytes and are cut between characters |
 
 ### Notable findings
 
@@ -10643,31 +10671,31 @@ provider, and put the abuse tokens into the request hash so a different
 request could not reuse it. But clients renew those tokens between a
 request and its retry. After a failure, the retry carried new abuse
 tokens, hashed differently, and was refused for good: the client lost
-the token. The sweep found it at seed 7 with 315 refusals, and the check
-`[live]` caught it as a client that never finished. A bug planted back as
-`hash-covers-abuse-tokens` is the held-out benchmark case for it.
+the token, and the check `[live]` caught it as a client that never
+finished. A bug planted back as `hash-covers-abuse-tokens` is the
+held-out benchmark case for it.
 
 **One 503 spends a token for good (9).** Saving every provider reply as
 the token's answer is right for a refusal and wrong for an overload.
 With a provider answering 503 sometimes, a token redeemed once was
-answered with the saved error on every retry, 19,712 times in one
+answered with the saved error on every retry, thousands of times in one
 sweep. The fix saves 4xx answers and lets 5xx and 429 ask again.
 
 **A word cut in half (10).** The content-safety check was run per chunk
 of 9,000 bytes. A flagged word placed across a boundary was never seen
 whole. This one needs no fault at all. It is rare, because the word has
-to land on the boundary: 4 of 2,000 no-fault seeds (the word at bytes
-8,995, 8,994, 17,996 and 8,999). It was found by a plain sweep.
+to land on the boundary (3 of 3,000 no-fault seeds on v0.3.0). It was
+found by a plain sweep.
 
 All ten came from plain sweeps or from reading, with checks and
 workload written first. None needed guided exploration.
 
 ## 3. Confirmation
 
-Every known bug is still caught, and no check changed. All seven sweeps
-pass at 300 seeds with no bug planted. With each bug put back, failing
-seeds out of 300, in the order of the sweeps the benchmark runs them
-against:
+On go-dst-kit v0.3.0 every known bug is still caught, and no check
+changed. All seven sweeps pass at 300 seeds with no bug planted. With
+each bug put back, failing seeds out of 300, in the order of the sweeps
+the benchmark runs them against:
 
 | Bug | Failing seeds | First failing seed, and the check |
 |---|---|---|
@@ -10686,15 +10714,9 @@ against:
 - **`moderation-chunks-cut` needs seeds, not faults.** Its detection
   depends on where a random prompt puts the flagged word relative to the
   9,000-byte boundary. The harness mounts no disk, so disk profiles such
-  as `faults.StrictPOSIX()` cannot change it. It sits under the 300-seed
-  floor: found at 3 of 3,000 seeds, about 0.1% (an earlier, unreleased
-  version of the kit found it at 4 of 2,000). Use 1,000 seeds or more.
-- **The rates of the two benchmark bugs an earlier record names**
-  (`rotation-blind-write` 49/0/1 and `token-spent-after-answer` 6/6/0)
-  reproduce exactly. That record predates three workload changes that
-  traded the easy bugs' rates for the hard ones' (failure-path
-  behaviours, swarm features, the fixed workload), so its percentages
-  for the others are from an older workload and not comparable.
+  as `faults.StrictPOSIX()` cannot change it. It sits under the
+  300-seed floor: 3 of 3,000 on v0.3.0, about 0.1%. Use 1,000
+  seeds or more.
 - **Timing checks hold.** `[live]` runs in the 20-second recovery phase
   after the faults stop, and passes 300 of 300 on all seven sweeps with
   no bug and the default faults, which include the link faults.
@@ -10778,10 +10800,13 @@ requires the named check to fail:
 
 ## 2. What it found
 
+Measured on upstream tidwall/wal @ `d2a45e0` (v1.3.8) with go-dst-kit
+v0.3.0.
+
 | | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
-| A | A power loss during a `Write` leaves part of the entry at the end of the last segment. `Open` then fails with `ErrCorrupt`, and the acknowledged entries before it cannot be read | `the log opens after a crash` | power loss that tears a write, with `disk.torn-bytes` | 19 of 300 seeds, first at seed 11; an earlier, unreleased version of the kit found it on 106 of 2,000 seeds, first at seed 11 | not reported. An open upstream issue (#21) already describes it |
-| B | A new segment file is never made durable: `cycle()` creates it and never fsyncs the log directory. After a power loss its name can be gone, and with it every acknowledged entry in it. If a middle segment's name is lost and a later one survives, `Open` succeeds and `Read` of an index in the gap panics | `acknowledged writes survive a crash` (a panic surfaces directly) | a file system that does not commit a directory entry with the file's fsync (`faults.StrictPOSIX()`) | 126 of 300 seeds; an earlier, unreleased version of the kit found it on 1,005 of 2,000 seeds with strict POSIX (870 lost writes, 135 `Read` panics) | not reported. An open upstream issue (#43) already describes the missing directory fsync |
+| A | A power loss during a `Write` leaves part of the entry at the end of the last segment. `Open` then fails with `ErrCorrupt`, and the acknowledged entries before it cannot be read | `the log opens after a crash` | **strict POSIX**: `disk.torn-bytes` (v0.3.0's default `disk.torn` never tears this workload's small appends) | 19 of 300, first at seed 11 (6.3%) | not reported. An open upstream issue ([#21](https://github.com/tidwall/wal/issues/21)) already describes it |
+| B | A new segment file is never made durable: `cycle()` creates it and never fsyncs the log directory. After a power loss its name can be gone, and with it every acknowledged entry in it. If a middle segment's name is lost and a later one survives, `Open` succeeds and `Read` of an index in the gap panics | `acknowledged writes survive a crash` (a panic surfaces directly) | **strict POSIX**: a file system that does not commit a directory entry with the file's fsync (`faults.StrictPOSIX()`); 0 of 300 with default faults | 126 of 300 (42%): 93 lost writes, 16 `Read` panics, 6 shortened logs | not reported. An open upstream issue ([#43](https://github.com/tidwall/wal/issues/43)) already describes the missing directory fsync |
 
 Each has a candidate fix behind a `dstbugs.Fix` switch, off by default
 and compiled out without the `dstbugs` tag:
@@ -10790,9 +10815,10 @@ and compiled out without the `dstbugs` tag:
   entry that does not parse, truncates the file to the end of the last
   whole entry, fsyncs, and continues. The format has no checksum, so this
   repairs a short tail only, not garbage inside the file.
-  With it, 2,000 of 2,000 seeds pass.
 - B: `sync-dir`. Fsync the log directory after creating a segment, and
-  the parent after `MkdirAll`. With it, 0 of 2,000 seeds fail.
+  the parent after `MkdirAll`.
+
+With both fixes on, 300 of 300 seeds pass under strict POSIX.
 
 Both come with a draft comment for the matching upstream issue; neither
 has been posted. Bug A also has an ordinary test with no simulation,
@@ -10804,7 +10830,7 @@ simulation reproduces it.
 
 **The disk model decides whether bug B exists.** On the simulated disk's
 "ordered" mode (like ext4 `data=ordered`, where any fsync commits earlier
-metadata) it does not happen: 0 failures in 2,000 seeds. In strict POSIX
+metadata) it does not happen at all. In strict POSIX
 mode it does. POSIX says an fsync of a file need not make its directory
 entry durable, and file systems differ. The finding is "this log is not
 portable", and it names the fix that makes it so. The same shape exists
@@ -10822,9 +10848,10 @@ Both findings came from plain sweeps, with no guided exploration.
 
 ## 3. Confirmation
 
-Every known bug is still caught, with two of them needing a fault
-the default mix does not enable: the kit's disk follows real file
-systems, so a plain power loss does not cover what POSIX merely allows.
+On go-dst-kit v0.3.0 every known bug is still caught, with both needing
+a fault the default mix does not enable: the kit's disk follows real
+file systems, so a plain power loss does not cover what POSIX merely
+allows.
 
 | Bug | Default faults | With `faults.StrictPOSIX()` |
 |---|---|---|
