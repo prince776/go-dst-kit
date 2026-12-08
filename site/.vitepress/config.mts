@@ -123,6 +123,7 @@ export default defineConfig({
           { text: 'cockroachdb/pebble', link: '/case-studies/pebble' },
           { text: 'hashicorp/memberlist', link: '/case-studies/memberlist' },
           { text: 'go-diskqueue', link: '/case-studies/go-diskqueue' },
+          { text: 'wal-g', link: '/case-studies/wal-g' },
           { text: 'LLM-Tor', link: '/case-studies/llm-tor' },
           { text: 'tidwall/wal', link: '/case-studies/tidwall-wal' },
 

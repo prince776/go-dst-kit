@@ -81,6 +81,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [cockroachdb/pebble](case-studies/pebble.md): Pebble is the LSM storage engine under CockroachDB.
 - [hashicorp/memberlist](case-studies/memberlist.md): memberlist is the gossip library under Serf, Consul and Nomad.
 - [go-diskqueue](case-studies/go-diskqueue.md): go-diskqueue is NSQ's filesystem-backed FIFO queue, about 700 lines.
+- [wal-g](case-studies/wal-g.md): wal-g is a backup and restore tool for PostgreSQL (and other databases), written in Go.
 - [LLM-Tor](case-studies/llm-tor.md): LLM-Tor is a backend for paid, anonymous access to language models.
 - [tidwall/wal](case-studies/tidwall-wal.md): tidwall/wal is a write-ahead log for Go, about 1,000 lines.
 - [Limits](limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
