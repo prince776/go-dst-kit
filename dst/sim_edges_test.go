@@ -153,6 +153,43 @@ func TestDoubleUnlockPanics(t *testing.T) {
 	}
 }
 
+// Verifies: [wg-reuse-panics]
+// Fails if: an Add that brings a WaitGroup back up after its count
+// reached zero, before the woken Wait has returned, leaves that Wait
+// waiting again (or passing) instead of panicking with sync's message,
+// reported with the run's seed; or, the negative case, an Add after the
+// Wait returned (ordinary reuse) fails the run.
+func TestWaitGroupReusePanics(t *testing.T) {
+	const want = "sync: WaitGroup is reused before previous Wait has returned"
+	for _, early := range []bool{true, false} {
+		r := simworld.Run(simworld.Options{Seed: 7}, func(w *dst.World) {
+			var wg dst.WaitGroup
+			wg.Add(1)
+			returned := dst.MakeChan[struct{}](w, 1)
+			w.Go(func() {
+				wg.Wait()
+				returned.Send(struct{}{})
+			})
+			w.Sleep(time.Millisecond) // the Wait is parked
+			wg.Done()
+			if !early {
+				returned.Recv()
+			}
+			wg.Add(1) // early: before the woken Wait has run
+			w.Sleep(time.Millisecond)
+			wg.Done()
+			wg.Wait()
+		})
+		var pe *sched.PanicError
+		switch {
+		case early && (!errors.As(r.Err, &pe) || fmt.Sprint(pe.Value) != want || r.Seed != 7):
+			t.Errorf("Add before the woken Wait returned: got %v, want a PanicError %q", r.Err, want)
+		case !early && r.Err != nil:
+			t.Errorf("Add after the Wait returned: %v", r.Err)
+		}
+	}
+}
+
 // Verifies: [dead-holder-reported]
 // Fails if: a process waiting for a Mutex (or RWMutex) shared with
 // another process (as a package-level one is), which a killed goroutine

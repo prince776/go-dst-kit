@@ -388,6 +388,12 @@ func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake bool) {
 //   - [wait-follows-done] Outside a simulation, Wait returns only after
 //     every Done has returned, as sync.WaitGroup's does, so a group
 //     reused straight after Wait (Pebble's batches) stays consistent.
+//   - [wg-reuse-panics] In a simulation, an Add that comes after the
+//     count reached zero and before a waiting Wait has returned makes
+//     that Wait panic with sync.WaitGroup's own message ("sync:
+//     WaitGroup is reused before previous Wait has returned"), a panic
+//     the run reports with its seed, rather than wait again; an Add
+//     after Wait returned is ordinary reuse.
 type WaitGroup struct {
 	wg      sync.WaitGroup                  // the real World's
 	n       atomic.Int64                    // a simulation's count
@@ -474,6 +480,11 @@ func (g *WaitGroup) Wait() {
 			for g.n.Load() != 0 {
 				checkShared(s, "dst.WaitGroup", false, prev, g.s.Load())
 				g.park(s)
+				if g.n.Load() != 0 {
+					// Woken at zero, and an Add came before this Wait
+					// returned: sync.WaitGroup's panic ([wg-reuse-panics]).
+					panic("sync: WaitGroup is reused before previous Wait has returned")
+				}
 			}
 			return
 		}
