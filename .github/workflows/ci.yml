@@ -313,3 +313,23 @@ jobs:
       - if: success() || failure()
         working-directory: examples
         run: go test -race -count=1 -timeout 30m ./...
+
+  nightly-explore:
+    # Guided exploration of the examples that wire exploration features
+    # (a progress quantity, an abstract state, markers of their own), from
+    # a fresh random first seed. It reaches the rare-state bugs the plain
+    # sweep of nightly-sweep samples too slowly; a couple of minutes.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version-file: examples/go.mod
+          key: nightly
+      - run: set -o pipefail; tools/explore.sh 2>&1 | tee "$RUNNER_TEMP/explore.txt"
+      - if: failure()
+        run: |
+          { echo "## nightly-explore: failed"; echo '```'
+            grep -E '^(== |--- FAIL|FAIL|panic)|seed [0-9]+ failed|replay: ' "$RUNNER_TEMP/explore.txt" | head -200
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"

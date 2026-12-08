@@ -68,9 +68,9 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Fault specification](reference/fault-spec.md): Two properties are checked for each device:
 - [Flags and options](reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
 - [CLI tools](reference/tools.md): The bundle's format and the command's output are experimental.
-- [Compatibility](reference/compatibility.md): This page says what go-dst-kit promises before v1, what it will promise from v1.0.0, and what it doesn't promise.
+- [Compatibility](reference/compatibility.md): This page says what go-dst-kit promises from v0.3.0, what it will promise from v1.0.0, and what it doesn't promise.
 - [Performance](reference/performance.md): This page measures what production code pays for using a World, and how fast a simulation runs.
-- [Changelog](reference/changelog.md): v0.3.0 is the first public release of go-dst-kit.
+- [Changelog](reference/changelog.md): v0.3.0 is the first release of go-dst-kit.
 
 ## Field notes
 

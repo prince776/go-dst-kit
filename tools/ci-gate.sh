@@ -17,7 +17,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 
 LANES="library macos modules lint-examples docs"
-NIGHTLY="nightly-race nightly-sweep"
+NIGHTLY="nightly-race nightly-sweep nightly-explore"
 CI_ONLY="install" # needs the commit on GitHub (go get @sha)
 
 if [ "${1:-}" = --check ]; then
@@ -139,6 +139,9 @@ nightly_sweep() {
 	step "nightly-sweep" env GOTOOLCHAIN=$G tools/nightly.sh
 	step "nightly-sweep: examples -race" env GOTOOLCHAIN=$G bash -c 'cd examples && go test -race -count=1 -timeout 30m ./...'
 }
+nightly_explore() {
+	step "nightly-explore" env GOTOOLCHAIN=$G tools/explore.sh
+}
 
 lanes=("$@")
 [ ${#lanes[@]} -eq 0 ] && read -ra lanes <<<"$LANES"
@@ -148,6 +151,7 @@ for l in "${lanes[@]}"; do
 	lint-examples) lint_examples ;;
 	nightly-race) nightly_race ;;
 	nightly-sweep) nightly_sweep ;;
+	nightly-explore) nightly_explore ;;
 	install) echo "skip install: CI only (it needs the commit on GitHub)" ;;
 	*) echo "no lane $l (lanes: $LANES $NIGHTLY)"; exit 2 ;;
 	esac
