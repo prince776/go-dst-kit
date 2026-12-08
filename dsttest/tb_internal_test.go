@@ -362,12 +362,13 @@ func TestTBCleanupLIFO(t *testing.T) {
 // filesystem (it's on another host's, or on the real disk), isn't empty
 // and new at each call, is named differently in a second run of the
 // seed, doesn't survive a power loss, or TempDir from setup doesn't fail
-// the seed.
+// the seed; or ArtifactDir isn't one directory, the same at each call.
 func TestTBTempDirSimulated(t *testing.T) {
 	type got struct {
 		dirs           []string
 		onHost, onTest bool
 		empty, durable bool
+		artifacts      bool
 	}
 	run := func() (got, Result) {
 		var g got
@@ -380,6 +381,9 @@ func TestTBTempDirSimulated(t *testing.T) {
 				if boots == 1 {
 					a, b := c.TempDir(), c.TempDir()
 					g.dirs = append(g.dirs, a, b)
+					art := c.ArtifactDir()
+					_, aerr := w.FS().Stat(art)
+					g.artifacts = aerr == nil && c.ArtifactDir() == art && art != a && art != b
 					_, err := w.FS().Stat(a)
 					ents, err2 := w.FS().ReadDir(b)
 					g.onHost, g.empty = err == nil, err2 == nil && len(ents) == 0
@@ -403,7 +407,7 @@ func TestTBTempDirSimulated(t *testing.T) {
 	g1, r1 := run()
 	g2, _ := run()
 	_, realErr := os.Stat(g1.dirs[0])
-	if r1.Err != nil || !g1.onHost || g1.onTest || !g1.empty || !g1.durable || g1.dirs[0] == g1.dirs[1] || !slices.Equal(g1.dirs, g2.dirs) || realErr == nil {
+	if r1.Err != nil || !g1.artifacts || !g1.onHost || g1.onTest || !g1.empty || !g1.durable || g1.dirs[0] == g1.dirs[1] || !slices.Equal(g1.dirs, g2.dirs) || realErr == nil {
 		t.Fatalf("got %v, %+v (second run %v), on the real disk %v; want two new empty durable dirs on the host's disk alone, named alike in both runs",
 			r1.Err, g1, g2.dirs, realErr == nil)
 	}

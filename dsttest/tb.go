@@ -55,6 +55,9 @@ import (
 //     fails the seed). A seed that fails runs none: its goroutines stop
 //     where they are, as a killed process's do, and what a run makes is
 //     simulated, so nothing real is left behind.
+//   - ArtifactDir (Go 1.26's): as TempDir, but one directory per check,
+//     the same at every call; it ends with the seed, as everything
+//     simulated does.
 //   - TempDir: a new empty directory on the calling goroutine's host's
 //     disk, made durably (it survives a crash, as a directory made before
 //     the system started would), named tmp/dsttest/<check>/NNN on that
@@ -96,7 +99,8 @@ import (
 //   - [tb-tempdir-simulated] TempDir makes a new, empty, durable directory
 //     on the calling process's simulated filesystem, unique within the
 //     run and named the same in every run of the seed; nothing is made on
-//     the real disk. From setup it fails the seed.
+//     the real disk; ArtifactDir gives the same directory at every
+//     call. From setup either fails the seed.
 //   - [tb-context] Context carries the calling goroutine's World and is
 //     canceled before the cleanups run.
 //   - [tb-skip-fails] Skip fails the seed with a *MisuseError and ends the
@@ -424,25 +428,39 @@ func (t *T) world(method string) *dst.World {
 }
 
 func (t *T) TempDir() string {
-	w := t.world("TempDir")
+	t.r.temps++
+	return t.mkdir("TempDir", path.Join("tmp", "dsttest", sanitizeName(t.check), fmt.Sprintf("%03d", t.r.temps)))
+}
+
+// ArtifactDir is testing.TB's from Go 1.26: as testing's without
+// -artifacts, a directory for the test's output files, the same one at
+// every call (for the check, on the calling process's filesystem). It is
+// simulated, as TempDir's is, and ends with the seed: an artifact to keep
+// is written by the test after the run.
+func (t *T) ArtifactDir() string {
+	return t.mkdir("ArtifactDir", path.Join("tmp", "dsttest-artifacts", sanitizeName(t.check)))
+}
+
+// mkdir makes dir, durably, on the calling process's filesystem, for
+// TempDir and ArtifactDir ([tb-tempdir-simulated]).
+func (t *T) mkdir(method, dir string) string {
+	w := t.world(method)
 	if w == nil {
 		t.end()
 	}
 	h := t.r.h
 	if !h.setupDone && sched.CurrentTask() == h.root {
-		h.Fail(&MisuseError{Message: fmt.Sprintf("dsttest: T(%q).TempDir in setup: setup runs on no host of the system, and a directory made here would be on the test's own host, where no host's code finds it. "+
-			"Call TempDir in the host's start function or a workload goroutine, or give the host a fixed path ([tb-tempdir-simulated])", t.check), Stack: string(debug.Stack())})
+		h.Fail(&MisuseError{Message: fmt.Sprintf("dsttest: T(%q).%s in setup: setup runs on no host of the system, and a directory made here would be on the test's own host, where no host's code finds it. "+
+			"Call %s in the host's start function or a workload goroutine, or give the host a fixed path ([tb-tempdir-simulated])", t.check, method, method), Stack: string(debug.Stack())})
 		t.end()
 	}
-	t.r.temps++
-	dir := path.Join("tmp", "dsttest", sanitizeName(t.check), fmt.Sprintf("%03d", t.r.temps))
 	fsys := w.FS()
 	if err := fsys.MkdirAll(dir, 0o777); err != nil {
-		t.Fatalf("TempDir: %v", err)
+		t.Fatalf("%s: %v", method, err)
 	}
 	for d := dir; ; d = path.Dir(d) { // durable: each new name is in its parent's synced entries
 		if err := dst.SyncDir(fsys, path.Dir(d)); err != nil {
-			t.Fatalf("TempDir: %v", err)
+			t.Fatalf("%s: %v", method, err)
 		}
 		if path.Dir(d) == "." {
 			break

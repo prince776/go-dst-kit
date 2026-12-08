@@ -44,6 +44,7 @@ The rest of `testing.TB`:
 | `Skip`, `Skipf`, `SkipNow` | **fail the seed**: a seed can't be skipped, so a skip would count as a pass. Skip before `dsttest.Run` instead |
 | `Cleanup` | runs after the seed's Final checks pass, last registered first, and may use the World. A seed that failed runs none: its goroutines stop where they are, as a killed process's do |
 | `TempDir` | a new, empty directory on the **calling goroutine's host's** simulated disk, made durably, named the same in every run of the seed. From setup, which runs on no host, it fails the seed: call it in the host's start function or a workload |
+| `ArtifactDir` (Go 1.26) | as `TempDir`, but one directory per check, the same at every call. It is simulated: an artifact to keep is written by the test after the run |
 | `Context` | carries the calling goroutine's World; canceled before the cleanups |
 | `Setenv`, `Chdir` | the calling process's environment and working directory, not the test process's |
 | `Name` | `TestStore/seed=5` |
