@@ -1962,7 +1962,7 @@ rate that the seed picks. You enable faults by name in
 
 - `dsttest.DefaultFaults()` is a broad set to start with.
 - `faults.PowerLossEffects()`, `faults.Network()` and `faults.Gray()`
-  each enable a group.
+  each enable a group; `faults.Episodes()` enables the episodes below.
 
 Even when enabled, each fault is off in some seeds and runs at a random
 rate in others, so a sweep covers both quiet runs and stormy ones
@@ -2000,6 +2000,20 @@ rate in others, so a sweep covers both quiet runs and stormy ones
 | `link.reset`, `link.heal-reset` | connections reset, mid-stream or as a partition heals | reconnect logic, half-sent messages |
 | `link.udp-loss`, `link.udp-dup`, `link.udp-block` | datagrams lost, duplicated, or all dropped while TCP flows | gossip and heartbeats that assume delivery |
 | `link.slow`, `link.lossy`, `link.latency-spike` | added latency, lost segments, latency times twenty | gray failure: slow enough to break assumptions, not down |
+
+### Episodes (`faults.Episodes()`, opt-in)
+
+The faults above stay degraded or go down; an episode degrades for a
+window, then heals — the quiet → degraded → quiet cycle real systems
+cycle through. Not in `DefaultFaults()`: a system that survives the
+default mix need not survive episodes, and one that does can be checked
+with them alone.
+
+| Fault | What happens | What it catches |
+|---|---|---|
+| `link.slow-episode`, `link.lossy-episode` | one link gains latency, or loses datagrams, for a window | detectors and replanners that flap when a link is slow for a while, then fine |
+| `disk.slow-episode` | a disk's fsyncs slow 10 to 100× for a window | timeouts and leader steps that give up on storage that is slow, not down |
+| `host.slow-episode` | a host runs in short beats for a window | failure detectors and hysteresis a flapping host trips |
 
 ### Clocks, services and fault points
 
@@ -6311,7 +6325,7 @@ draws, so a test can grow without losing the seeds that found bugs.
 `w.Rand()`, the World's replacement for `math/rand`, is seeded from the
 run's seed on each host too, so your system's random choices replay.
 
-## Three kinds of fault
+## Kinds of fault
 
 Every built-in fault is declared with package `fault`'s public API,
 which is the same API tests use to declare their own faults ([Your own
@@ -6322,6 +6336,7 @@ faults](guides/custom-faults.md)):
 | **Scheduled** | the runner, at drawn times, on a target it picks | `host.power-loss`, `process.kill`, `link.cut`, `host.pause`, `service.outage`, `clock.step` |
 | **Per call** | a device, inside a call, when `env.Happens(f)` says so | `disk.errors.fsync`, `disk.power-loss-in-io`, `link.udp-loss`, `points` |
 | **Property** | fixed per target for the run | `link.slow`, `disk.slow`, `host.slow` |
+| **Episode** | the runner, in drawn windows: degrade a target for a while, heal it, recur | `link.slow-episode`, `disk.slow-episode`, `host.slow-episode` ([the episodes](reference/fault-model.md#the-episodes)) |
 
 Scheduled faults compose:
 
@@ -6344,7 +6359,9 @@ every pending injection. Hosts that are down restart (except lost ones),
 cuts heal and pauses end. Disk errors stop, a full disk's limit lifts as
 if an operator had added space, and fault points go quiet. Slow links
 and slow disks stay slow, because they are properties of the run, and a
-correct system's timeouts must outlast them.
+correct system's timeouts must outlast them. Episodes are the exception
+in the other direction: every episode ends by the phase's end, so
+nothing an episode touched is degraded in recovery.
 
 ## Which faults to turn on
 
@@ -6357,6 +6374,7 @@ correct system's timeouts must outlast them.
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
 | `faults.Gray()` | anything with timeouts |
+| `faults.Episodes()` | failure detectors, hysteresis, retry storms and leader steps — anything that reacts to a target being slow or lossy for a while: degradation with windows that heals, the quiet → degraded → quiet cycle |
 | `process.kill`, `process.terminate`, `host.crash`, `host.mass-restart` | processes that restart under a supervisor, graceful shutdown, and clusters that restart together |
 | `host.lose` | systems that replace dead servers via membership changes |
 | `disk.corrupt` | systems that checksum their data |
@@ -6368,7 +6386,8 @@ pauses, fault points, outages and gray failure. These faults are opt-in
 ([the full table](reference/flags.md#faults)): `process.kill`,
 `process.terminate`, `process.pause`, `host.crash`, `host.mass-restart`,
 `host.lose`, `disk.corrupt`, `clock.step`, `clock.boot-step`,
-`link.cut-one-way` and `points.latency`. They need a system built for
+`link.cut-one-way`, `points.latency` and the episodes
+(`faults.Episodes()`). They need a system built for
 them, and turning them on changes what existing seeds do.
 
 ---
@@ -7417,10 +7436,13 @@ opt-in, because they need a system built for them.
 | `link.slow`, `link.lossy` | a link gets latency, or loses segments (TCP retransmits) and datagrams | yes |
 | `link.latency-spike` | the network's mean latency is 20× for the run | yes |
 | `link.udp-loss`, `link.udp-dup`, `link.udp-block` | datagrams lost, duplicated, or blocked while TCP flows | yes |
+| `link.slow-episode`, `link.lossy-episode` | one link gets latency, or loses datagrams, for a window — then normal again, and again (below) | |
 | `disk.full` | the disk holds no more bytes until the faults stop | yes |
 | `disk.errors.*` | `fsync`, `write`, `read`, `meta` (directory operations), `no-space`, `dir-fsync`, `close` fail with EIO or ENOSPC | yes |
 | `disk.stall` | a disk stops answering for a while | yes |
 | `disk.slow` | a disk's fsyncs are 10 to 100× slower | yes |
+| `disk.slow-episode` | a disk's fsyncs are 10 to 100× slower for a window — then normal again, and again (below) | |
+| `host.slow-episode` | a host runs in short beats for a window — then normal again, and again (below) | |
 | `disk.torn`, `disk.holes`, `disk.power-loss-in-io` | what a power loss does to a disk under a default Linux file system (below) | yes |
 | `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` | what POSIX also allows a power loss to do, and those file systems don't (below) | |
 | `disk.data-writeback` | a power loss on a file system that doesn't order data before size | |
@@ -7434,9 +7456,49 @@ Families: `faults.PowerLossEffects()` (`disk.torn`,
 `disk.power-loss-in-io`, `disk.holes`), `faults.StrictPOSIX()`
 (`disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes`),
 `faults.Network()` (`link.reset`, `link.udp-loss`, `link.udp-dup`,
-`link.latency-spike`) and `faults.Gray()` (`link.slow`, `link.lossy`,
+`link.latency-spike`), `faults.Gray()` (`link.slow`, `link.lossy`,
 `link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`,
-`disk.stall`).
+`disk.stall`) and `faults.Episodes()` (`link.slow-episode`,
+`link.lossy-episode`, `disk.slow-episode`, `host.slow-episode`).
+
+### The episodes
+
+The faults above degrade a target and keep it degraded (a property,
+fixed for the run) or take it down (a scheduled fault, undone by its own
+timer). An episode is a third shape: **degradation with a window.**
+Each degrades a drawn subset of its targets for a drawn window — an
+episode's link gains latency or loses datagrams one way, an episode's
+disk's fsyncs slow 10 to 100×, an episode's host runs in short beats —
+then restores the target, and episodes recur after a gap, so a system
+sees the quiet → degraded → quiet cycle that trips failure detectors,
+hysteresis and retry storms. They are opt-in and not in
+`dsttest.DefaultFaults()` or `faults.Gray()`: a different axis from gray
+failure — a system that survives the default mix need not survive
+episodes, and one that does can be checked with them alone.
+
+- **Windows.** A window's mean is drawn per run per fault (links
+  0.3–3s, disks and hosts 0.5–4s), each episode's window exponential
+  around it; the gap between a target's episodes is exponential around a
+  mean of an eighth to a half of the fault phase.
+- **Healing.** Every episode ends by the fault phase's end (the runner's
+  drain ends its undo, the devices a backstop): unlike a property's
+  degradation, which stays through recovery, nothing an episode touched
+  is degraded after the phase.
+- **No compounding.** An episode never stacks with a property fault on
+  the same dimension of the same target (`link.slow`, `link.lossy`,
+  `disk.slow`): the device refuses, the turn is skipped — logged,
+  unmarked, with the standing degradation all there is. A host's beats
+  and `host.slow`'s are the exception: additive, a pause on a paused
+  host deduping.
+- **Strikes.** A fork that strikes (`Fork{Strike: true}`) starts an
+  episode at the fork when the fault is on and some candidate is not in
+  one; otherwise the fault declines the strike and the loop tries the
+  next fault.
+- **Devices.** The runner reaches episodes through two optional device
+  interfaces, `device.Slower` (a disk) and `device.Shaper` (a network
+  shaping one link one way): the built-in `simdisk` and `simnet`
+  implement them; a device that implements neither simply never takes an
+  episode on that target.
 
 ## How faults are drawn (`fault`, `dsttest`)
 
@@ -8858,6 +8920,34 @@ release:
 | `device.Spell`, `SpellReporter`, `FS.Spells`, `FS.Stalls`, `Network.Cuts`, `Network.Spells` | `device.Period` and `device.TimelineReporter`; intervals are `sim.Span` |
 | `device.FaultSet`, `device.LinkOptions`, `simnet.LinkOptions` | faults in package `fault`, enabled by name |
 | `device.Describer` | `sim.Describer` |
+
+### The episodes: degradation with windows
+
+New faults: `link.slow-episode`, `link.lossy-episode`,
+`disk.slow-episode`, `host.slow-episode`, enabled by name or with
+`faults.Episodes()`. Each degrades a drawn subset of its targets for a
+drawn window — a link slower or lossier, a disk's syncs many times
+slower, a host running in short beats — then restores it, and episodes
+recur (a gap between them), so a system sees the quiet → degraded →
+quiet cycle that trips failure detectors, hysteresis and retry storms.
+Every episode ends by the fault phase's end; a strike starts one at the
+fork; an episode never compounds with a property fault on the same
+dimension of the same target (the device refuses; the turn is skipped,
+unmarked). They are a different axis from gray failure and are **not in
+`dsttest.DefaultFaults()` or `faults.Gray()`**: a system that survives
+the default mix need not survive episodes, and one that does can be
+checked with them alone.
+
+The runner reaches them through two new optional device interfaces,
+`device.Slower` (a disk: `Slow(factor)`, `Fast`) and `device.Shaper`
+(a network: shaping one link's latency or loss one way, and healing it)
+— the built-in `simdisk` and `simnet` implement them; nothing else in
+the kit does. A user-written device that implements neither simply never
+takes an episode on that target.
+
+Seeds' histories moved for runs that enable the episodes: the
+determinism golden's torture program enables `faults.All()`, and its
+histories are re-recorded. Runs on `dsttest.DefaultFaults()` are unmoved.
 
 ### Releasing a finished run
 
@@ -13921,11 +14011,15 @@ func DefaultFaults() fault.Mix
     (for systems that expect them), process.kill, process.terminate,
     process.pause and host.crash (process lifecycles a test opts into),
     link.cut-one-way (link.cut's own cuts are one way in half the runs),
-    clock.step and clock.boot-step (clocks stepped, for systems that read the
-    wall clock), and points.latency (for a Mix without fault points). Gray
-    failure is in: a correct system's timeouts must outlast its slowest path,
-    and slow links and disks stay slow in the recovery phase. It is a Mix,
-    so a test extends it: DefaultFaults().Enable("host.lose").Off("link.slow").
+    clock.step and clock.boot-step (clocks stepped, for systems that read
+    the wall clock), points.latency (for a Mix without fault points),
+    and the episodes (faults.Episodes(): degradation with windows that
+    heals — a different axis from gray failure: a system that survives
+    the default mix need not recover from episodes, and one that does can
+    be checked with them alone). Gray failure is in: a correct system's
+    timeouts must outlast its slowest path, and slow links and disks
+    stay slow in the recovery phase. It is a Mix, so a test extends it:
+    DefaultFaults().Enable("host.lose").Off("link.slow").
 
 func DefaultNetwork(env sim.Env) device.Network
     DefaultNetwork is the network dsttest gives a run: a simnet with this run's
@@ -16498,6 +16592,7 @@ families a test enables (fault.Enable):
     service.outage
     clock.step clock.boot-step
     points.latency                                            (fault points' latency alone)
+    link.slow-episode link.lossy-episode disk.slow-episode host.slow-episode (episodes)
 
 dsttest.DefaultFaults() enables most of them; its doc lists those it leaves out.
 
@@ -16624,6 +16719,17 @@ func DiskPowerLossInIO() *fault.CallFault
 func DiskSlow() *fault.PropertyFault
     DiskSlow makes a disk's fsyncs 10 to 100 times slower.
 
+func DiskSlowEpisode() fault.Fault
+    DiskSlowEpisode makes one disk's fsyncs much slower for a while,
+    now and then: each episode slows a drawn disk's Syncs by a drawn factor (a
+    run's in [10, 100], disk.slow's) for a drawn window (a mean in [0.5s, 4s],
+    each episode's exponential around it), then the disk syncs at its usual
+    speed again — reads and writes untouched, as under disk.slow, which stays.
+    Episodes never compound: a disk disk.slow already slows is skipped,
+    not slowed further ([episode-skip]). A disk without device.Slower is never
+    chosen. Opt-in: not in DefaultFaults or Gray — enable with Episodes or by
+    name.
+
 func DiskStall() fault.Fault
     DiskStall makes some disks stop answering now and then, each on its own
     rhythm: every 1/4 to 1x of the fault phase on average, each stall up to
@@ -16646,6 +16752,14 @@ func DiskTornBytes() *fault.CallFault
     and the crash oracle can't see (it works above the block layer). Not part of
     PowerLossEffects: enable it, or StrictPOSIX, for code that must survive such
     a device. It replaces DiskTorn for the write it tears.
+
+func Episodes() []string
+    Episodes is degradation with windows: one link slow, one link lossy,
+    one disk's fsyncs slow, one host slow, each for a drawn window and then
+    normal again, able to recur — the flapping that trips failure detectors,
+    hysteresis and retry storms, where the gray properties stay degraded.
+    Opt-in: not in DefaultFaults or Gray (a system that survives the gray mix
+    need not survive episodes, and vice versa).
 
 func Gray() []string
     Gray is gray failure: slow or flaky rather than down. In a third of runs
@@ -16691,6 +16805,19 @@ func HostSlow() fault.Fault
     HostSlow makes some hosts slow, fixed for the run: each stalls for short
     spells now and then, on its own rhythm (a starved CPU).
 
+func HostSlowEpisode() fault.Fault
+    HostSlowEpisode makes some hosts slow for a while, now and then:
+    each episode is a window (a mean in [0.5s, 4s], each episode's exponential
+    around it) within which the host runs in short beats — host.slow's physics
+    (pauses of a mean in [2ms, 50ms], a gap of a mean in [10ms, 100ms]) — and is
+    fully normal between the beats and outside the windows: the quiet → flapping
+    → quiet cycle that trips failure detectors, hysteresis and retry storms,
+    where host.slow beats forever and never is quiet. One episode per host at
+    a time; host.slow's beats and an episode's coexist (a Pause on a paused
+    host is refused, and dedupes). Episodes heal by the fault phase's end
+    ([episode-heals]); host.pause stays a freeze. Opt-in: not in DefaultFaults
+    or Gray — enable with Episodes or by name.
+
 func LinkCut() fault.Fault
     LinkCut partitions the hosts: every link across a random split, both ways,
     until it heals; in half the runs half the cuts are one way (traffic flows
@@ -16712,11 +16839,33 @@ func LinkLossy() *fault.PropertyFault
     LinkLossy loses a share of a link's segments and datagrams: TCP retransmits,
     so a loss delays the stream; a datagram is gone.
 
+func LinkLossyEpisode() fault.Fault
+    LinkLossyEpisode makes one link lose segments and datagrams for a while, now
+    and then: each episode loses a drawn share of them (a run's level in [0.01,
+    0.2], link.lossy's) on a drawn link for a drawn window (a mean in [0.3s,
+    3s], each episode's exponential around it), then the link is normal again
+    — TCP retransmits, a datagram is gone, as under link.lossy, which stays.
+    Episodes never compound: a link link.lossy already lossy is skipped,
+    not shaped further ([episode-skip]). A network without device.Shaper never
+    gets the fault. Opt-in: not in DefaultFaults or Gray — enable with Episodes
+    or by name.
+
 func LinkReset() *fault.CallFault
     LinkReset resets a connection, per segment written (an RST mid-stream).
 
 func LinkSlow() *fault.PropertyFault
     LinkSlow adds latency to a link.
+
+func LinkSlowEpisode() fault.Fault
+    LinkSlowEpisode makes one link slow for a while, now and then: each episode
+    adds latency to a drawn link (link.slow's own severity: a run's mean in
+    [5ms, 300ms], each episode a factor in [0.5, 1.5] of it) for a drawn window
+    (a mean in [0.3s, 3s], each episode's exponential around it), then the link
+    is normal again — an episode, where link.slow's slowness is a property that
+    stays, recovery and all. Episodes never compound: a link link.slow already
+    slows is skipped, not shaped further ([episode-skip]). A network without
+    device.Shaper never gets the fault. Opt-in: not in DefaultFaults or Gray —
+    enable with Episodes or by name.
 
 func LinkUDPBlock() *fault.PropertyFault
     LinkUDPBlock drops every datagram on a link while TCP still flows (a
@@ -17266,6 +17415,35 @@ type Releaser interface{ Release() }
     it), and nil maps or slices are fine. A run the watchdog aborted is not
     released: its last goroutine may still be running.
 
+type Shaper interface {
+	Slow(from, to string, extra time.Duration) bool
+	HealSlow(from, to string)
+	Lossy(from, to string, level float64) bool
+	HealLoss(from, to string)
+}
+    Shaper is a network that can degrade one link for a while: Slow adds extra
+    latency to the link from one host to another (one way) until HealSlow,
+    and Lossy makes it lose a share level of its segments and datagrams until
+    HealLoss, the way the link.slow and link.lossy properties do while they
+    last. Each says whether it did anything: false if that link is degraded in
+    that dimension already, by a property (link.slow, link.lossy) or an episode
+    still running (episodes never compound; the fault skips). The Heal methods
+    are always safe to call. A network without a Shaper never gets the link
+    episodes: its links stay as they are. A Shaper reports an episode's spans
+    on its Timeline ("slow", "lossy", the runner naming the injection that began
+    each).
+
+type Slower interface {
+	Slow(factor float64) bool
+	Fast()
+}
+    Slower can make its Syncs slower for a while: each Sync takes factor times
+    its usual (reads and writes are untouched) until Fast or StopFaults.
+    It reports an episode's slow spans on its Timeline ("slow", the runner
+    naming the injection that began each). Slow reports whether it did anything:
+    false if the disk is already slow by a property (disk.slow) or by an episode
+    still running (episodes never compound; disk.slow-episode then skips).
+
 type Staller interface{ Stall(d time.Duration) bool }
     Staller can stop answering: every call reaching it blocks for d from now
     (or until a later stall's end); a power loss ends it. It reports its stalls
@@ -17712,6 +17890,9 @@ func (f *Disk) CreateTemp(dir, pattern string) (dst.File, error)
 func (f *Disk) Dir() string
     Dir is the directory the disk is mounted at ("" for a root disk).
 
+func (f *Disk) Fast()
+    Fast ends an episode's slowing (device.Slower), if one runs.
+
 func (f *Disk) Fill() bool
     Fill makes the disk full from now on: it holds no more bytes than it does
     now, until StopFaults (see the package doc). It reports false, changing
@@ -17785,6 +17966,13 @@ func (f *Disk) Rename(oldpath, newpath string) error
     Rename is os.Rename: atomic, replacing a file at newpath, and refusing a
     directory there (EEXIST), as os.Rename does on every platform.
 
+func (f *Disk) Slow(factor float64) bool
+    Slow makes each Sync take factor times as long until Fast (or StopFaults):
+    reads and writes are untouched, as with the disk.slow property. It reports
+    false, changing nothing, if the disk is slow by that property or an episode
+    is still slowing it (episodes don't compound). It reports the episode on its
+    Timeline ("slow").
+
 func (f *Disk) Stall(d time.Duration) bool
     Stall makes the disk stop answering for d from now (or until a later stall's
     end): every operation that reaches it blocks until then. A power loss ends
@@ -17795,16 +17983,17 @@ func (f *Disk) Stat(name string) (fs.FileInfo, error)
     Stat is os.Stat.
 
 func (f *Disk) StopFaults()
-    StopFaults lifts a full disk's cap and ends a stall at once
-    ([stop-faults-ends-stall]; the runner's recovery phase; the runner itself
-    stops the per-call faults, power loss inside I/O calls and injected errors,
-    as the fault phase ends). Crashes the runner still causes keep their usual
-    effect.
+    StopFaults lifts a full disk's cap and ends a stall and a Slower's episode
+    at once ([stop-faults-ends-stall]; the runner's recovery phase; the runner
+    itself stops the per-call faults, power loss inside I/O calls and injected
+    errors, as the fault phase ends). Crashes the runner still causes keep their
+    usual effect.
 
 func (f *Disk) Timeline() []device.Period
     Timeline is when the disk misbehaved, for the runner's timeline:
     each stall ("stalled", overlapping stalls merged, Open while it lasts),
-    each time it was full ("full": Fill to StopFaults), and, for a slow disk
+    each time it was full ("full": Fill to StopFaults), each episode's slowing
+    ("slow", the runner naming the injection; Slower), and, for a slow disk
     (faults.DiskSlow()), the whole run ("slow").
 
 func (f *Disk) Truncate(name string, size int64) error
@@ -18087,6 +18276,14 @@ func (n *Network) Heal()
     Heal removes every block; held traffic flows again, in order, except on
     connections link.heal-reset resets.
 
+func (n *Network) HealLoss(from, to string)
+    HealLoss ends an episode's losses on the link (device.Shaper), if one shapes
+    it; a property's lossiness is not the episode's to end.
+
+func (n *Network) HealSlow(from, to string)
+    HealSlow ends an episode's added latency on the link (device.Shaper),
+    if one shapes it; a property's slowness is not the episode's to end.
+
 func (n *Network) Latency() (min, mean time.Duration)
     Latency is the network's latency: the floor and the tail's mean
     (link.latency-spike's included).
@@ -18096,6 +18293,14 @@ func (n *Network) Link(from, to string) device.LinkInfo
     latency, its chance of losing a segment, and whether it drops datagrams
     (while the network isn't calm).
 
+func (n *Network) Lossy(from, to string, level float64) bool
+    Lossy makes the link from one host to another (one way) lose a share level
+    of its segments and datagrams until HealLoss (device.Shaper, for the link
+    episodes): TCP retransmits, a datagram is gone, as a link.lossy property's,
+    but the episode ends and the link is normal again. It reports false,
+    changing nothing, if the link is lossy by the property or an episode is
+    still losing on it (episodes never compound).
+
 func (n *Network) Release()
     Release empties the network once the run's Result is complete
     (device.Releaser): every connection it can reach (live, pruned but still
@@ -18104,8 +18309,20 @@ func (n *Network) Release()
     A goroutine the run left parked may hold a connection in its frame; it keeps
     a shell. Nothing uses the network again ([released-runs-hollow]).
 
+func (n *Network) Slow(from, to string, extra time.Duration) bool
+    Slow adds extra latency to the link from one host to another (one way) until
+    HealSlow (device.Shaper, for the link episodes): every send through the
+    link is delayed by it, as a link.slow property's, but the episode ends and
+    the link is normal again. It reports false, changing nothing, if the link
+    is slow by the property or an episode is still slowing it (episodes never
+    compound). The link's behaviour is decided now if nothing used it yet (as
+    Link does), and every link may differ from here on (the network is no longer
+    plain).
+
 func (n *Network) StopFaults()
-    StopFaults turns off random connection resets (the runner's recovery phase).
+    StopFaults turns off random connection resets and ends every episode's
+    shaping (the runner's recovery phase; the phase's drain heals each episode,
+    this a backstop).
 
 func (n *Network) Timeline() []device.Period
     Timeline is when links misbehaved, for the runner's timeline: a slow link

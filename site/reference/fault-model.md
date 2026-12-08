@@ -38,10 +38,13 @@ opt-in, because they need a system built for them.
 | `link.slow`, `link.lossy` | a link gets latency, or loses segments (TCP retransmits) and datagrams | yes |
 | `link.latency-spike` | the network's mean latency is 20× for the run | yes |
 | `link.udp-loss`, `link.udp-dup`, `link.udp-block` | datagrams lost, duplicated, or blocked while TCP flows | yes |
+| `link.slow-episode`, `link.lossy-episode` | one link gets latency, or loses datagrams, for a window — then normal again, and again (below) | |
 | `disk.full` | the disk holds no more bytes until the faults stop | yes |
 | `disk.errors.*` | `fsync`, `write`, `read`, `meta` (directory operations), `no-space`, `dir-fsync`, `close` fail with EIO or ENOSPC | yes |
 | `disk.stall` | a disk stops answering for a while | yes |
 | `disk.slow` | a disk's fsyncs are 10 to 100× slower | yes |
+| `disk.slow-episode` | a disk's fsyncs are 10 to 100× slower for a window — then normal again, and again (below) | |
+| `host.slow-episode` | a host runs in short beats for a window — then normal again, and again (below) | |
 | `disk.torn`, `disk.holes`, `disk.power-loss-in-io` | what a power loss does to a disk under a default Linux file system (below) | yes |
 | `disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes` | what POSIX also allows a power loss to do, and those file systems don't (below) | |
 | `disk.data-writeback` | a power loss on a file system that doesn't order data before size | |
@@ -55,9 +58,49 @@ Families: `faults.PowerLossEffects()` (`disk.torn`,
 `disk.power-loss-in-io`, `disk.holes`), `faults.StrictPOSIX()`
 (`disk.fsync-strict`, `disk.dirs-unordered`, `disk.torn-bytes`),
 `faults.Network()` (`link.reset`, `link.udp-loss`, `link.udp-dup`,
-`link.latency-spike`) and `faults.Gray()` (`link.slow`, `link.lossy`,
+`link.latency-spike`), `faults.Gray()` (`link.slow`, `link.lossy`,
 `link.heal-reset`, `link.udp-block`, `host.slow`, `disk.slow`,
-`disk.stall`).
+`disk.stall`) and `faults.Episodes()` (`link.slow-episode`,
+`link.lossy-episode`, `disk.slow-episode`, `host.slow-episode`).
+
+### The episodes
+
+The faults above degrade a target and keep it degraded (a property,
+fixed for the run) or take it down (a scheduled fault, undone by its own
+timer). An episode is a third shape: **degradation with a window.**
+Each degrades a drawn subset of its targets for a drawn window — an
+episode's link gains latency or loses datagrams one way, an episode's
+disk's fsyncs slow 10 to 100×, an episode's host runs in short beats —
+then restores the target, and episodes recur after a gap, so a system
+sees the quiet → degraded → quiet cycle that trips failure detectors,
+hysteresis and retry storms. They are opt-in and not in
+`dsttest.DefaultFaults()` or `faults.Gray()`: a different axis from gray
+failure — a system that survives the default mix need not survive
+episodes, and one that does can be checked with them alone.
+
+- **Windows.** A window's mean is drawn per run per fault (links
+  0.3–3s, disks and hosts 0.5–4s), each episode's window exponential
+  around it; the gap between a target's episodes is exponential around a
+  mean of an eighth to a half of the fault phase.
+- **Healing.** Every episode ends by the fault phase's end (the runner's
+  drain ends its undo, the devices a backstop): unlike a property's
+  degradation, which stays through recovery, nothing an episode touched
+  is degraded after the phase.
+- **No compounding.** An episode never stacks with a property fault on
+  the same dimension of the same target (`link.slow`, `link.lossy`,
+  `disk.slow`): the device refuses, the turn is skipped — logged,
+  unmarked, with the standing degradation all there is. A host's beats
+  and `host.slow`'s are the exception: additive, a pause on a paused
+  host deduping.
+- **Strikes.** A fork that strikes (`Fork{Strike: true}`) starts an
+  episode at the fork when the fault is on and some candidate is not in
+  one; otherwise the fault declines the strike and the loop tries the
+  next fault.
+- **Devices.** The runner reaches episodes through two optional device
+  interfaces, `device.Slower` (a disk) and `device.Shaper` (a network
+  shaping one link one way): the built-in `simdisk` and `simnet`
+  implement them; a device that implements neither simply never takes an
+  episode on that target.
 
 ## How faults are drawn (`fault`, `dsttest`)
 

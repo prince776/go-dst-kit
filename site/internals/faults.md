@@ -37,7 +37,7 @@ draws, so a test can grow without losing the seeds that found bugs.
 `w.Rand()`, the World's replacement for `math/rand`, is seeded from the
 run's seed on each host too, so your system's random choices replay.
 
-## Three kinds of fault
+## Kinds of fault
 
 Every built-in fault is declared with package `fault`'s public API,
 which is the same API tests use to declare their own faults ([Your own
@@ -48,6 +48,7 @@ faults](/guides/custom-faults)):
 | **Scheduled** | the runner, at drawn times, on a target it picks | `host.power-loss`, `process.kill`, `link.cut`, `host.pause`, `service.outage`, `clock.step` |
 | **Per call** | a device, inside a call, when `env.Happens(f)` says so | `disk.errors.fsync`, `disk.power-loss-in-io`, `link.udp-loss`, `points` |
 | **Property** | fixed per target for the run | `link.slow`, `disk.slow`, `host.slow` |
+| **Episode** | the runner, in drawn windows: degrade a target for a while, heal it, recur | `link.slow-episode`, `disk.slow-episode`, `host.slow-episode` ([the episodes](/reference/fault-model#the-episodes)) |
 
 Scheduled faults compose:
 
@@ -70,7 +71,9 @@ every pending injection. Hosts that are down restart (except lost ones),
 cuts heal and pauses end. Disk errors stop, a full disk's limit lifts as
 if an operator had added space, and fault points go quiet. Slow links
 and slow disks stay slow, because they are properties of the run, and a
-correct system's timeouts must outlast them.
+correct system's timeouts must outlast them. Episodes are the exception
+in the other direction: every episode ends by the phase's end, so
+nothing an episode touched is degraded in recovery.
 
 ## Which faults to turn on
 
@@ -83,6 +86,7 @@ correct system's timeouts must outlast them.
 | `link.cut`, `link.cut-one-way`, `faults.Network()`, `host.pause` | anything distributed |
 | `points`, `service.outage` | anything calling services you fake |
 | `faults.Gray()` | anything with timeouts |
+| `faults.Episodes()` | failure detectors, hysteresis, retry storms and leader steps — anything that reacts to a target being slow or lossy for a while: degradation with windows that heals, the quiet → degraded → quiet cycle |
 | `process.kill`, `process.terminate`, `host.crash`, `host.mass-restart` | processes that restart under a supervisor, graceful shutdown, and clusters that restart together |
 | `host.lose` | systems that replace dead servers via membership changes |
 | `disk.corrupt` | systems that checksum their data |
@@ -94,5 +98,6 @@ pauses, fault points, outages and gray failure. These faults are opt-in
 ([the full table](/reference/flags#faults)): `process.kill`,
 `process.terminate`, `process.pause`, `host.crash`, `host.mass-restart`,
 `host.lose`, `disk.corrupt`, `clock.step`, `clock.boot-step`,
-`link.cut-one-way` and `points.latency`. They need a system built for
+`link.cut-one-way`, `points.latency` and the episodes
+(`faults.Episodes()`). They need a system built for
 them, and turning them on changes what existing seeds do.

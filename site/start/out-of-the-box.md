@@ -12,7 +12,7 @@ rate that the seed picks. You enable faults by name in
 
 - `dsttest.DefaultFaults()` is a broad set to start with.
 - `faults.PowerLossEffects()`, `faults.Network()` and `faults.Gray()`
-  each enable a group.
+  each enable a group; `faults.Episodes()` enables the episodes below.
 
 Even when enabled, each fault is off in some seeds and runs at a random
 rate in others, so a sweep covers both quiet runs and stormy ones
@@ -50,6 +50,20 @@ rate in others, so a sweep covers both quiet runs and stormy ones
 | `link.reset`, `link.heal-reset` | connections reset, mid-stream or as a partition heals | reconnect logic, half-sent messages |
 | `link.udp-loss`, `link.udp-dup`, `link.udp-block` | datagrams lost, duplicated, or all dropped while TCP flows | gossip and heartbeats that assume delivery |
 | `link.slow`, `link.lossy`, `link.latency-spike` | added latency, lost segments, latency times twenty | gray failure: slow enough to break assumptions, not down |
+
+### Episodes (`faults.Episodes()`, opt-in)
+
+The faults above stay degraded or go down; an episode degrades for a
+window, then heals — the quiet → degraded → quiet cycle real systems
+cycle through. Not in `DefaultFaults()`: a system that survives the
+default mix need not survive episodes, and one that does can be checked
+with them alone.
+
+| Fault | What happens | What it catches |
+|---|---|---|
+| `link.slow-episode`, `link.lossy-episode` | one link gains latency, or loses datagrams, for a window | detectors and replanners that flap when a link is slow for a while, then fine |
+| `disk.slow-episode` | a disk's fsyncs slow 10 to 100× for a window | timeouts and leader steps that give up on storage that is slow, not down |
+| `host.slow-episode` | a host runs in short beats for a window | failure detectors and hysteresis a flapping host trips |
 
 ### Clocks, services and fault points
 
