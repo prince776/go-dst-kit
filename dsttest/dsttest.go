@@ -98,8 +98,10 @@
 //     are never a pass.
 //   - [bundle-in-test-outputs] With TEST_UNDECLARED_OUTPUTS_DIR set and
 //     no -dst.bundle, a failing seed's bundle is written under that
-//     directory's dst-bundles/, which Bazel keeps in outputs.zip, and the
-//     failure says so; -dst.bundle still decides when it is set.
+//     directory's dst-bundles/, which Bazel keeps under the test's
+//     test.outputs (outputs.zip with --zip_undeclared_test_outputs), and
+//     the failure says where. The replay line is then a bazel test
+//     command naming the target (TEST_TARGET), not a go test one; -dst.bundle still decides when it is set.
 //   - [host-and-process] A host's processes (Harness.Process) share its
 //     clock, disks and address and fail apart: a kill ends one process,
 //     whose disks release its locks and handles (keeping the page cache,

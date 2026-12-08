@@ -24,6 +24,21 @@ func TestReplayCommand(t *testing.T) {
 	}
 }
 
+// Verifies: [replay-command] (under Bazel)
+// With TEST_TARGET set (Bazel sets it for every test) the replay line is
+// a bazel test command: the target, --test_filter for the test, the
+// path and -dst.v as --test_arg. Fails if it is a go test line (a
+// package path Bazel can't run), or leaves out the target, the filter or
+// the path.
+func TestBazelReplayCommand(t *testing.T) {
+	t.Setenv(envTestTarget, "//store:store_test")
+	got := replayCommand("TestStore/sub", Path{Seed: 42})
+	want := "bazel test //store:store_test --test_filter='^TestStore$' --test_arg=-dst.seed=42 --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
+	if got != want {
+		t.Errorf("replayCommand under Bazel = %q, want %q", got, want)
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

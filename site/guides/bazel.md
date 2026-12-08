@@ -101,7 +101,9 @@ false", and so generates a `go_library` for `dst/dstbugs` whose `srcs`
 list `off.go` only: `on.go` is not in the target, so the tag can never be
 switched on from the Bazel command line. Tell Gazelle to defer the tag to
 Bazel (`build_tags`: "List of Go build tags Gazelle will defer to Bazel
-for evaluation"). For go-dst-kit as an external module:
+for evaluation"). Without it a build with the tag fails to compile, with
+`undefined: dstbugs.Bug` (we saw it). For go-dst-kit as an external
+module:
 
 ```python
 # MODULE.bazel
@@ -113,8 +115,8 @@ go_deps.gazelle_override(
 
 and in your own repository, which calls `dstbugs.Bug` from its code, add
 `# gazelle:build_tags dstbugs` to the root `BUILD.bazel`. Gazelle then
-lists both files and the dependency `on.go` imports (we ran Gazelle
-v0.50 on the package to check):
+lists both files and the dependency `on.go` imports (checked with Gazelle
+v0.54 under Bzlmod, as generated for the external module):
 
 ```python
 go_library(
@@ -126,12 +128,13 @@ go_library(
 ```
 
 Turn the tag on for a build with rules_go's `tags` setting (a
-`string_list_flag` in `@io_bazel_rules_go//go/config`), and run with the
-switch in the environment:
+`string_list_flag` in `go/config`; under Bzlmod rules_go is `@rules_go`,
+with a `WORKSPACE` it is `@io_bazel_rules_go`), and run with the switch in
+the environment:
 
 ```sh
 bazel test //store:store_test \
-    --@io_bazel_rules_go//go/config:tags=dstbugs \
+    --@rules_go//go/config:tags=dstbugs \
     --test_env=DSTBUG=lost-update
 ```
 
@@ -170,6 +173,11 @@ exploring `Run` (`-dst.explore`) gives each shard its share of the runs,
 from fresh seeds of its own residue class, explored independently: guided
 search can't be cut into disjoint pieces, but it can be run as several.
 `-dst.shard=seeds` slices even when the status file exists, `off` never.
+Under rules_go's own function sharding, `seeds` is a mistake: we ran
+four test functions with `shard_count = 2` and
+`--test_arg=-dst.shard=seeds`, and each ran half its seeds (1, 3, 5, 7)
+in the one shard that has the function; in `auto`, each ran all of its
+eight, in exactly one shard.
 `Sweep`, `Explore` and `Plants` are never sliced, as they run the
 options they were given.
 
@@ -197,15 +205,29 @@ raising `timeout` or `size` of the target.
 
 ## Failure bundles
 
-Bazel keeps only files under `TEST_UNDECLARED_OUTPUTS_DIR`: it zips them
-into `outputs.zip` beside the test log, and the sandbox's temp dir is
-gone. Without `-dst.bundle`, dsttest writes bundles to
+Bazel keeps only files under `TEST_UNDECLARED_OUTPUTS_DIR`; the sandbox's
+temp dir is gone. Without `-dst.bundle`, dsttest writes bundles to
 `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/...` when that is set. The
-failure message says where, relative to the zip:
+path in the failure message is a sandbox path, and says where the bundle
+is kept: in `bazel-testlogs/<package>/<target>/test.outputs/`, or, with
+`--zip_undeclared_test_outputs`, in `outputs.zip` there (the files are
+then no longer loose). Without that flag:
 
 ```sh
-unzip bazel-testlogs/store/store_test/test.outputs/outputs.zip -d /tmp/out
-dst explain /tmp/out/dst-bundles/<package>/<test>/<path>
+dst explain bazel-testlogs/store/store_test/test.outputs/dst-bundles/<package>/<test>/<path>
 ```
+
+and with it, unzip first (`unzip .../test.outputs/outputs.zip -d /tmp/out`).
+
+The failure's `replay:` line, under Bazel, is a `bazel test` command (the
+target comes from `TEST_TARGET`), as `go test` can't run a Bazel target's
+package:
+
+```sh
+bazel test //store:store_test --test_filter='^TestStore$' --test_arg=-dst.seed=7 \
+    --test_arg=-dst.v --test_output=streamed --cache_test_results=no
+```
+
+Add the same `--@rules_go//go/config:tags=` as the failing build, if any.
 
 `-dst.bundle=DIR` still decides when set.

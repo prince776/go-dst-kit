@@ -112,8 +112,10 @@ environment:
   at the deadline with no report: a sweep that would have been killed by
   the test timeout now reports what it did.
 - `TEST_UNDECLARED_OUTPUTS_DIR`: failure bundles go under its
-  `dst-bundles/` when `-dst.bundle` is unset, so Bazel keeps them in
-  `outputs.zip`.
+  `dst-bundles/` when `-dst.bundle` is unset, so Bazel keeps them under
+  `test.outputs/` (`outputs.zip` with `--zip_undeclared_test_outputs`).
+- With `TEST_TARGET` set, the failure's `replay:` line is a `bazel test`
+  command, not a `go test` line (it named a package path Bazel can't run).
 
 ### Compatibility
 

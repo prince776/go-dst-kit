@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"fmt"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -186,6 +187,9 @@ func (p Path) schedForks() []sched.Fork {
 // event log shows, the package, then the path and -dst.v
 // ([replay-command]).
 func replayCommand(name string, p Path) string {
+	if target := os.Getenv(envTestTarget); target != "" {
+		return bazelReplayLine(target, name, p)
+	}
 	var tags, pkg string
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range bi.Settings {
@@ -196,6 +200,17 @@ func replayCommand(name string, p Path) string {
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
 	return replayLine(name, p, tags, pkg)
+}
+
+// bazelReplayLine is the replay under Bazel, where the test binary is
+// not a go test package: the target, the test chosen with --test_filter
+// (which rules_go passes as -test.run) and the flags as --test_arg. It
+// is told by TEST_TARGET, which Bazel sets for every test.
+func bazelReplayLine(target, name string, p Path) string {
+	if i := strings.Index(name, "/"); i >= 0 {
+		name = name[:i]
+	}
+	return "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
 }
 
 func replayLine(name string, p Path, tags, pkg string) string {

@@ -24,8 +24,8 @@ import (
 //     test main does (and shards by test function); a Run that slices
 //     seeds touches it too.
 //   - TEST_UNDECLARED_OUTPUTS_DIR: files written there are kept, zipped
-//     into outputs.zip beside the test log; anything else in the sandbox
-//     is gone ([bundle-in-test-outputs]).
+//     into outputs.zip beside the test log (with --zip_undeclared_test_outputs;
+//     else left in test.outputs/); anything else in the sandbox is gone ([bundle-in-test-outputs]).
 //   - TEST_TIMEOUT: "the test timeout in seconds", for the whole target;
 //     past it Bazel sends SIGTERM, and kills 15 seconds later
 //     (tools/test/test-setup.sh). A runner killed that way reports
@@ -40,6 +40,7 @@ const (
 	envShardStatus = "TEST_SHARD_STATUS_FILE"
 	envOutputsDir  = "TEST_UNDECLARED_OUTPUTS_DIR"
 	envTestTimeout = "TEST_TIMEOUT"
+	envTestTarget  = "TEST_TARGET"
 )
 
 // shardSpec is this process's slice of a sweep: the seeds (or runs) whose
@@ -201,8 +202,9 @@ func cutNote(ran, asked int, first uint64, d time.Time) string {
 func outputsDir() string { return os.Getenv(envOutputsDir) }
 
 // bundleNote tells where Bazel keeps the bundle in dir: written under
-// TEST_UNDECLARED_OUTPUTS_DIR, it is in outputs.zip when the test ends,
-// and dir is gone.
+// TEST_UNDECLARED_OUTPUTS_DIR, it is in the test's outputs when the test
+// ends (zipped with --zip_undeclared_test_outputs), and dir, a sandbox
+// path, is gone.
 func bundleNote(dir string) string {
 	out := outputsDir()
 	if out == "" {
@@ -212,5 +214,5 @@ func bundleNote(dir string) string {
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return ""
 	}
-	return fmt.Sprintf("\n  under Bazel the bundle is kept in the test's outputs.zip (bazel-testlogs/<target>/test.outputs/outputs.zip) as %s: unzip it, then dst explain %s", filepath.ToSlash(rel), filepath.ToSlash(rel))
+	return fmt.Sprintf("\n  this path is in Bazel's sandbox; the bundle is kept at bazel-testlogs/<target>/test.outputs/%s (in test.outputs/outputs.zip with --zip_undeclared_test_outputs): dst explain it there", filepath.ToSlash(rel))
 }
