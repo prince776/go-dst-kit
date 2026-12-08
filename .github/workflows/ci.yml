@@ -318,7 +318,7 @@ jobs:
     # Guided exploration of the examples that wire exploration features
     # (a progress quantity, an abstract state, markers of their own), from
     # a fresh random first seed. It reaches the rare-state bugs the plain
-    # sweep of nightly-sweep samples too slowly; a couple of minutes.
+    # sweep of nightly-sweep samples too slowly; about 6-10 minutes.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:

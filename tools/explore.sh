@@ -10,7 +10,7 @@
 # a progress quantity, an abstract state or markers of their own (the
 # runner's built-in fault and crash-loss markers steer the rest, but a
 # feature of the system's own is what a fork climbs). Counts are sized
-# so the whole run is a couple of minutes on a GitHub runner.
+# so the whole run is under ~10 minutes (6 on an M-series laptop).
 #
 #   tools/explore.sh           run them all
 #   tools/explore.sh ch7 wal   run the entries whose package matches
