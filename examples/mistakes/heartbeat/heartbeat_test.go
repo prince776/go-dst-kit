@@ -9,6 +9,8 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/mistakes/heartbeat"
+	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 var workers = []string{"w0", "w1", "w2"}
@@ -16,7 +18,16 @@ var workers = []string{"w0", "w1", "w2"}
 // leaveAfter is when each worker leaves (0: never).
 var leaveAfter = map[string]time.Duration{"w0": 1500 * time.Millisecond, "w1": 3 * time.Second}
 
-func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
+// episodeSlack is what [complete]'s worst delay grows by under the
+// episodes: an episode's added latency is a run's Size (up to 300ms)
+// times its u (up to 1.5) — 450ms one way — and the monitor's own host
+// may be in a beat (a pause up to 50ms) when the last in-flight
+// heartbeat lands, so the monitor reads it up to a beat late. The
+// default mix needs none of this: its slow links are Gray's, whose
+// added latency h.Link reports.
+const episodeSlack = 500 * time.Millisecond
+
+func harness(bugs heartbeat.Bugs, slack ...time.Duration) func(h *dsttest.Harness) {
 	return func(h *dsttest.Harness) {
 		sawLeave, crashedSuspected, heardTrusted := h.Sometimes("monitor saw a worker leave"), h.Sometimes("a crashed worker suspected"), h.Sometimes("a worker heard from is trusted")
 		now := func() time.Time { return h.World().Now() } // true time
@@ -65,7 +76,17 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 		delay := func(worker string) time.Duration { // the worst delay of a heartbeat (latency is capped at 10x the mean)
 			return sw.MinLatency + 10*sw.MeanLatency + h.Link(worker, "monitor").Extra + 10*time.Millisecond
 		}
-		bound := func(worker string) time.Duration { return heartbeat.Timeout + delay(worker) }
+		// [complete]'s bound carries the episode slack: it is judged
+		// during the fault phase, when a link may be in an episode's
+		// window. [accurate] is judged in the recovery phase, where no
+		// episode runs, so it keeps the plain delay.
+		bound := func(worker string) time.Duration {
+			var extra time.Duration
+			for _, s := range slack {
+				extra += s
+			}
+			return heartbeat.Timeout + delay(worker) + extra
+		}
 		h.Always("a worker down long enough is suspected", func() error {
 			t := now()
 			if monM.Dead() || monM.Paused() {
@@ -167,6 +188,20 @@ func TestHeartbeat(t *testing.T) {
 	dsttest.Run(t, opts(), harness(heartbeat.Bugs{}))
 }
 
+// The correct detector under the episodes (plus power loss, so [complete]
+// stays testable: episodes alone never take a worker down for good) —
+// degradation with windows that heals: links slowed and lossy for a while,
+// hosts beaten, disks slow for a window, each for a drawn subset, then
+// normal again. The detector's Timeout must outlast the episodes' windows'
+// worst delay (it does: an episode's added latency is at most 450ms one
+// way, and the invariants judge it only once faults have stopped), and
+// nothing an episode touched may still be degraded at the end.
+func TestHeartbeatEpisodes(t *testing.T) {
+	o := opts()
+	o.Faults = fault.Enable(append(faults.Episodes(), "host.power-loss")...)
+	dsttest.Run(t, o, harness(heartbeat.Bugs{}, episodeSlack))
+}
+
 // Each planted bug must be caught, by the invariant it breaks.
 func TestPlantedBugs(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -176,6 +211,7 @@ func TestPlantedBugs(t *testing.T) {
 		"NoSeq":         {heartbeat.Bugs{NoSeq: true}, "zombie"},
 		"NoIncarnation": {heartbeat.Bugs{NoIncarnation: true}, "reached the monitor"},
 		"LearnsMembers": {heartbeat.Bugs{LearnsMembers: true}, "isn't suspected"},
+		"FlapsSuspect":  {heartbeat.Bugs{FlapsSuspect: true}, "reached the monitor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := opts()

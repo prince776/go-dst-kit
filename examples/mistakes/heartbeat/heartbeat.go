@@ -61,6 +61,14 @@ type Bugs struct {
 	// from: after the monitor restarts, a worker that is down is never
 	// suspected.
 	LearnsMembers bool
+	// FlapsSuspect makes the monitor suspect on any gap longer than three
+	// heartbeats (3×Interval) rather than Timeout: a detector tuned to the
+	// network's usual speed, with no tolerance for bounded delay. Under a
+	// delay that lasts a while but is bounded — a link slowed for an
+	// episode's window, a Gray link's added latency, a host's beats — it
+	// suspects the living and trusts it again as the delay comes and goes:
+	// a flapping failure detector.
+	FlapsSuspect bool
 }
 
 // Status is what a worker says about itself.
@@ -284,7 +292,11 @@ func (m *Monitor) Suspected(name string) bool {
 	if last.IsZero() {
 		last = m.booted
 	}
-	return m.w.Since(last) > Timeout
+	limit := Timeout
+	if m.bugs.FlapsSuspect {
+		limit = 3 * Interval
+	}
+	return m.w.Since(last) > limit
 }
 
 // Status is the monitor's view of a worker's status ("" if unknown).
