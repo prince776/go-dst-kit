@@ -59,7 +59,7 @@ The exceptions:
 
 `tools/perf.sh -ref OLD` fails if any real-World operation is more than
 5% slower than at `OLD` (p<0.05), or allocates more. Measured against
-the code before v0.3.0's hosts-and-faults design, d701da2 **passes**,
+the code before the hosts-and-faults design, d701da2 **passes**,
 with every operation within noise.
 
 ## Simulation speed

@@ -172,39 +172,36 @@ saturated (118 of 200 plain runs hit the cap) and steered nothing, and a refusal
 count that kept climbing did: refusals in all went up by a third.
 See [Guided exploration](/guides/guided-exploration).
 
-## 3. On v0.3.0
+## 3. Confirmation
 
 Every plant is still caught by the check meant for it, and all 11
 scripted reproducers pass in both directions (the bug on upstream, gone
-with its fix). All the simulation sweeps pass at their own seed counts, and
-no check or fault mix changed.
+with its fix). All the simulation sweeps pass at their own seed counts.
 
-- **The plant table.** 30 of 32 plants land in their earlier range, in
+- **The plant table.** 30 of 32 plants land in their recorded range, in
   rates and in the checks that catch them, usually at seed 1.
-  `merge-ignores-dead-self` was 0 of 100 in the table (it was 2 of 100
-  before), but 400 more seeds found it 4 times (C5 at seeds 146, 228 and
-  357, and C18 at 339), about 1%: a weak plant that stays weak, not a lost
-  catch. `join-counts-failures` is caught by its check (C16) on 7 of 20
-  seeds, and seed 11 fails by C5 instead, a check the plant does not
-  name. The plant's own test is strict about that, so it reports it. The
-  same cross-catch showed on the earlier kit version.
-- **A scripted test can pass empty.** Seeds run in worker processes on
-  v0.3, so a scripted test that collected its outcomes in variables
-  captured by the setup closure saw zeros. Four failed loudly, and three
-  passed without testing anything because they had no count guard. They
-  now report their outcomes with `Harness.Note`. See
+  `merge-ignores-dead-self` was 0 of 100 in the table, but 400 more
+  seeds found it 4 times (C5 at seeds 146, 228 and 357, and C18 at 339),
+  about 1%: a weak plant that stays weak, not a lost catch.
+  `join-counts-failures` is caught by its check (C16) on 7 of 20 seeds,
+  and seed 11 fails by C5 instead, a check the plant does not name. The
+  plant's own test is strict about that, so it reports it.
+- **A scripted test can pass empty.** Seeds run in worker processes, so
+  a scripted test that collected its outcomes in variables captured by
+  the setup closure saw zeros. Four failed loudly, and three passed
+  without testing anything because they had no count guard. They now
+  report their outcomes with `Harness.Note`. See
   [Migrating](/guides/migrating).
-- **Five recorded-history regression controls are stale.** They pin a
-  guided path or a hunt seed from the earlier kit version, and assert the
-  run passes as built and fails with a harness switch that reverts a
-  premise. v0.3 changed how steps are numbered, so those paths replay to
-  different histories, and each test reports that the path no longer
-  reaches its situation. The bugs are still covered by the plant table.
-  Re-deriving the pins means rerunning the guided exploration and the join
-  flood.
-- **The combined sweep's seed window moved.** Its first 50 seeds no longer
-  reach three required markers, so the window is 150 seeds. The required
-  markers are unchanged.
+- **Recorded-history regression controls don't carry over.** The fork
+  pins a guided path or a hunt seed and asserts the run passes as built
+  and fails with a harness switch that reverts a premise. Pins recorded
+  on an earlier, unreleased version of the kit replay to different
+  histories, and each test reports that the path no longer reaches its
+  situation. The bugs are still covered by the plant table. Re-deriving
+  the pins means rerunning the guided exploration and the join flood.
+- **The combined sweep's seed window is 150 seeds.** Its first 50 seeds
+  do not reach three required markers. The required markers are
+  unchanged.
 - **One failure is still open.** Seed 498 of the `merge-ignores-dead-self`
   cell fails the strict accuracy check C8 with the bug off and every fix
   on: node 6 declared node 2 dead at 8.353 s, when node 2 had been

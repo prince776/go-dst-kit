@@ -185,49 +185,47 @@ them clearly sooner). The rare end is where it paid. A one-push window
 not a capped state: lifting the caps made the steering quantity climb
 from 77 to 6,465 and it still could not steer the last push.
 
-## 3. On v0.3.0
+## 3. Confirmation
 
 Every known bug with a deterministic unit test (33 findings and #6229)
 is still caught with its fix off. With the fix on they pass, except two
-cases that were known before: the second mechanism of F8 fails on Pebble
-with every fix (a known base bug with no candidate fix), and with F33's
-fix on the retry hits the parked "Release called on a BufferPool with
-in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
-plain unit test and still fire in the unfixed sweep (F1 at seeds 4, 19,
-32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22). The
-baseline passes: 300 seeds of `TestDSTW1` with every fix, 50 seeds of the
-corruption sweep, and the sweep with no plant.
+known cases: the second mechanism of F8 fails on Pebble with every fix
+(a known base bug with no candidate fix), and with F33's fix on the
+retry hits the parked "Release called on a BufferPool with in-use
+buffers" case. F1, F2, F3, F7, F9 and F13 have no plain unit test and
+still fire in the unfixed sweep (F1 at seeds 4, 19, 32, 36, 39, 42 and
+96; F2 at 34 and 71; F13 at 17 and 22). The baseline passes: 300 seeds
+of `TestDSTW1` with every fix, 50 seeds of the corruption sweep, and the
+sweep with no plant.
 
-Of the 36 plants, 33 pass unchanged. The other three:
+Of the 36 plants, 33 pass. The other three:
 
-- **`checkpoint-no-dir-sync` is caught by 0 of 200 seeds, not 9 to 18 of
-  200, by default faults.** v0.3's disk makes a completed fsync of a
-  file make its name durable too, including directories above it (as
-  ext4 and XFS do). The checkpoint's files are fsynced, so skipping the
-  checkpoint directory's own sync loses nothing any more. With
-  `disk.fsync-strict` and `disk.torn-bytes` the plant fails C6 again
-  (seed 150). It is a result, not a regression, and the plant tests
-  nothing under default faults any more. It needs rework or retirement.
+- **`checkpoint-no-dir-sync` is not caught by default faults** (0 of
+  200 seeds). The kit's disk makes a completed fsync of a file make its
+  name durable too, including directories above it (as ext4 and XFS do).
+  The checkpoint's files are fsynced, so skipping the checkpoint
+  directory's own sync loses nothing. With `disk.fsync-strict` and
+  `disk.torn-bytes` the plant fails C6 (seed 150). The plant tests
+  nothing under default faults and needs rework or retirement.
 - **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17), but
   one seed also fires C1 on a WAL torn tail.
 - **`wal-ignore-sync-offset`** is caught by C15 (2 of 200), but its
   switch is never reached: F27's fix, which is in the set of known fixes,
   makes the reader scan its own block instead.
 
-Other changes:
+Also of note:
 
-- `disk.dirs-unordered` is enabled in the W1 faults by name, because
-  v0.2's `faults.Disk()` included it and v0.3's `PowerLossEffects()` does
-  not. This keeps the fork's earlier behaviour exactly.
-- Seeds run in worker processes on v0.3. A test that reads simulation
-  state back through a shared variable sees zeros. One wiring test did
-  that, and now asserts inside the run with `h.Failf`. The assertions are
-  the same.
-- Two seeds of the corruption sweep (140 and 168 of 300) fail C15 on
-  v0.3. Both are torn-tail losses that C15's allowance is designed to
-  cover, but the allowance only applies when no sstable (data) was
-  corrupted, and both seeds corrupted one as well. The check logic is the
-  fork's own and did not change. Seed 168's loss reached the durable
+- `disk.dirs-unordered` is enabled in the W1 faults by name, because it
+  models a file system without a journal and is not in the default
+  `faults.PowerLossEffects()` mix.
+- Seeds run in worker processes. A test that reads simulation state back
+  through a shared variable sees zeros. One wiring test did that, and
+  asserts inside the run with `h.Failf` instead. The assertions are the
+  same.
+- Two seeds of the corruption sweep (140 and 168 of 300) fail C15. Both
+  are torn-tail losses that C15's allowance is designed to cover, but
+  the allowance only applies when no sstable (data) was corrupted, and
+  both seeds corrupted one as well. Seed 168's loss reached the durable
   floor and may be a real catch. Seed 140's may be over-strict. They are
   reported and not changed.
 

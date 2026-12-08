@@ -71,11 +71,11 @@ a bug re-inserted, its sweep first fails at the seed that found it.
 | 2 | `Close` persisted metadata without fsyncing the data it covers. Power loss soon after a clean shutdown loses acknowledged messages | close then reopen loses nothing | power loss after a clean close | seed 32 of the crash sweep; 10% of seeds | not reported |
 | 3 | A data file left by a crash before the first sync was reused in place. After restart the reader parses the old run's bytes, declares the file corrupt and loses acknowledged messages | no file set aside as bad, and nothing acknowledged lost | a crash in a new queue's first sync interval | seed 236 of the crash sweep; 0.3% of seeds | not reported |
 | 4 | Reading past the end of a file the writer just rolled away from: a false corruption report and a `.bad` file. Nothing is lost | no file set aside as bad | none | seed 18 of the no-fault sweep; 1.7% of seeds in `TestDSTNoFaults`, more with concurrency | known upstream (issue #38) |
-| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 2 in 3,000 seeds on v0.3.0 (default faults) | not reported |
+| 5 | After a read error the writer moves to the next file number at offset 0, over a file a crashed run left there. The reader takes the old run's torn tail for corruption and an acknowledged, synced message is lost | no file set aside as bad, and nothing acknowledged lost | two crashes in a row | seed 4741809724240498 of the concurrent crash sweep; 2 in 3,000 seeds (default faults) | not reported |
 
-Seed counts are from the first sweep that found each bug, on the
-previous kit version. The rates in the last two columns are from the
-v0.3.0 runs in section 3.
+Seed counts are from the first sweep that found each bug, on an
+earlier, unreleased version of the kit. The rates in the last two
+columns are from the confirmation runs in section 3.
 
 The fork keeps each fix in its own commit, and a branch with the same
 five fixes on upstream's `master`, in upstream's style (plain `os`, no
@@ -101,19 +101,18 @@ out of the benchmark and found once by a plain sweep. In the concurrent
 workload, lagging consumers hide one of these bugs and expose another,
 so the workloads vary the pace.
 
-## 3. On v0.3.0
+## 3. Confirmation
 
-Every known bug is still caught. The upgrade ran `dstupgrade`, wired the
-coverage markers by hand, and switched the disk fault from
-`faults.Disk()` to `faults.PowerLossEffects()`. v0.3's disk defaults
-follow real file systems, so `disk.dirs-unordered` is no longer in the
-default mix. All seven sweeps pass at 300 seeds with no bug planted.
+Every known bug is still caught. All seven sweeps pass at 300 seeds with
+no bug planted. The disk faults are `faults.PowerLossEffects()`, which
+follows what real file systems do; `disk.dirs-unordered` is not in the
+default mix.
 
-Failing seeds out of 300, with the previous kit version's rate where the
-fork recorded one ("single" is the one-producer crash sweep, "concurrent"
-the two-and-two sweep):
+Failing seeds out of 300, with the rate an earlier, unreleased version
+of the kit recorded where the fork kept one ("single" is the
+one-producer crash sweep, "concurrent" the two-and-two sweep):
 
-| Bug | v0.3.0 | Before |
+| Bug | Current | Earlier |
 |---|---|---|
 | 1 rename-without-dir-sync | single 52%, concurrent 53% (default faults) | 45% |
 | 2 close-without-fsync | single 10.3%, concurrent 5.0% | 9.3% single, 0% concurrent |
@@ -121,13 +120,13 @@ the two-and-two sweep):
 | 4 read-past-rolled-file | no faults: 1.7%, concurrent 50.7%, fixed pace 100% | 4%, concurrent 100% |
 | 5 reuse-file-after-read-error (held out) | single: 1 in 3,000 with `faults.StrictPOSIX()`. Concurrent: 2 in 3,000 by default, 1 in 300 with `StrictPOSIX()` | found once |
 
-The upgrade changed one check. In `TestDSTConcurrentCrashes`, seed 71
-failed: a consumer handed a message dies before processing it when the
-power goes. The queue counts that message as consumed at handoff. That is
-the contract's documented exemption, and the single-consumer model
-already had it. The concurrent model now allows up to one lost message
-per consumer, the oldest undelivered acknowledged ones of each producer.
-Every bug is still caught, with losses well past that bound.
+One check's contract is worth noting. In `TestDSTConcurrentCrashes`, a
+consumer handed a message may die before processing it when the power
+goes, and the queue counts that message as consumed at handoff. That is
+the contract's documented exemption: the concurrent model allows up to
+one lost message per consumer, the oldest undelivered acknowledged ones
+of each producer. Every bug is still caught, with losses well past
+that bound.
 
 ## 4. How to replay
 

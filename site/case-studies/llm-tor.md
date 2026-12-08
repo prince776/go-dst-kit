@@ -114,16 +114,12 @@ to land on the boundary: 4 of 2,000 no-fault seeds (the word at bytes
 All ten came from plain sweeps or from reading, with checks and
 workload written first. None needed guided exploration.
 
-## 3. On v0.3.0
+## 3. Confirmation
 
-Every known bug is still caught, and no check changed. The upgrade ran
-`dstupgrade`, and the only hand edits were the coverage wiring and the
-module resolution. The renames of note were `dsthttp.Serve` taking the
-library's own `*http.Server` and `dsthttp.Client(w, nil)`.
-
-All seven sweeps pass at 300 seeds with no bug planted. With each bug put
-back, failing seeds out of 300, in the order of the sweeps the benchmark
-runs them against:
+Every known bug is still caught, and no check changed. All seven sweeps
+pass at 300 seeds with no bug planted. With each bug put back, failing
+seeds out of 300, in the order of the sweeps the benchmark runs them
+against:
 
 | Bug | Failing seeds | First failing seed, and the check |
 |---|---|---|
@@ -143,15 +139,14 @@ runs them against:
   depends on where a random prompt puts the flagged word relative to the
   9,000-byte boundary. The harness mounts no disk, so disk profiles such
   as `faults.StrictPOSIX()` cannot change it. It sits under the 300-seed
-  floor on both kit versions: found at 4 of 2,000 seeds (the first past
-  seed 1,000) earlier and 3 of 3,000 on v0.3.0, about 0.1%. Use 1,000
-  seeds or more.
-- **The rates of the two benchmark bugs the earlier record names**
+  floor: found at 3 of 3,000 seeds, about 0.1% (an earlier, unreleased
+  version of the kit found it at 4 of 2,000). Use 1,000 seeds or more.
+- **The rates of the two benchmark bugs an earlier record names**
   (`rotation-blind-write` 49/0/1 and `token-spent-after-answer` 6/6/0)
-  reproduce exactly. The first baseline predates three workload changes
-  that traded the easy bugs' rates for the hard ones' (failure-path
-  behaviours, swarm features, the fixed workload), so its percentages for
-  the others are from an older workload and not comparable.
+  reproduce exactly. That record predates three workload changes that
+  traded the easy bugs' rates for the hard ones' (failure-path
+  behaviours, swarm features, the fixed workload), so its percentages
+  for the others are from an older workload and not comparable.
 - **Timing checks hold.** `[live]` runs in the 20-second recovery phase
   after the faults stop, and passes 300 of 300 on all seven sweeps with
   no bug and the default faults, which include the link faults.

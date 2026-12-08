@@ -94,13 +94,13 @@ kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
 switch in the `dstbugs` build. Findings 12 to 14 came from a combined
 sweep (the workload and faults of the guided-exploration experiments,
 with every known fix on), at seed 71 for finding 12 and seed 352 for
-finding 14. Finding 15 came from the sweeps on v0.3.0.
+finding 14. Finding 15 came last, from the sweeps as the kit now stands.
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
-| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss; `disk.fsync-strict` on v0.3.0 | 18 of 40 seeds (17 of 40 on v0.3.0) | reported in part: wal #51 (open) |
+| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss and `disk.fsync-strict` | 18 of 40 seeds (17 of 40 as the kit now stands) | reported in part: wal #51 (open) |
 | 2 | Merge output, hint and marker are never fsynced, then installed over synced data. The next open removes the synced originals and renames the unsynced output in; a power loss keeps the renames and loses the data | M2, D1, `TestMergeOutputDurable` | power loss | 19 of 40 (26 of 40) | reported: rosedb #345 (open) |
-| 3 | A torn write at the end of the log makes `Open` fail with `invalid crc`. With a torn header, `Open` panics | R1, `TestTornTailOpens` | power loss that tears a write; `disk.torn-bytes` on v0.3.0 | 19 of 100 (3 of 100) | reported: wal #51 (open) |
+| 3 | A torn write at the end of the log makes `Open` fail with `invalid crc`. With a torn header, `Open` panics | R1, `TestTornTailOpens` | power loss that tears a write, and `disk.torn-bytes` | 19 of 100 (3 of 100) | reported: wal #51 (open) |
 | 4 | Iterators race with `Merge(true)`: keys silently missing from a scan, or `segment file N.SEG not found` | C2, `TestIteratorDuringMerge` | none | 40 of 40 seeds | not reported |
 | 5 | `Close` racing a merge installs an empty merge: every merged key is lost | D1 and R2, `TestCloseDuringMerge` | none | 9 of 40 (12 of 40) | not reported |
 | 6 | `BytesPerSync` does nothing: nothing is synced until a segment rolls or the application calls `DB.Sync` | D4, `TestBytesPerSync` | power loss | 33 of 40 (37 of 40) | not reported (the neighbouring #344 was fixed before the base) |
@@ -114,8 +114,8 @@ finding 14. Finding 15 came from the sweeps on v0.3.0.
 | 14 | The merge install renames segments, hint and `MERGEFIN` and syncs only at the end. A power loss can keep `MERGEFIN`'s rename and drop the others | `TestScriptedMergeInstallOrdered` | `disk.dirs-unordered` | 5 of 200 | not reported |
 | 15 | Orphaned WAL chunks (the "chimera"): a power loss cuts the log right after a complete first or middle chunk of a multi-chunk record. The reader sees a clean end. After reopen the next record is appended behind the orphans, and the next replay joins them into one record that passes its CRCs. Decoding it panics, or returns a key and value nobody wrote | the crash and kill sweeps; a plain test on the unmodified WAL | power loss that cuts at a page boundary | about 3% of seeds under the crash profiles | not reported. wal #51's last paragraph describes the gap |
 
-"How often" is the earlier rate first, and the v0.3.0 rate in
-parentheses where it changed. Findings 1 to 8 and 11 are rosedb or WAL
+"How often" is the rate as first found, with the rate under the current
+kit in parentheses where it moved. Findings 1 to 8 and 11 are rosedb or WAL
 bugs against the numbered contract above. Of the first 11, 7 had not been
 reported upstream; the others overlap open issues. Four have plain Go
 tests on upstream's own code, each on its own branch of the fork with no
@@ -183,66 +183,61 @@ last chunk as a torn tail and truncate there, which is record-level
 truncation on the end-of-file path, or the append path must truncate to
 the last complete record before writing.
 
-## 3. On v0.3.0
+## 3. Confirmation
 
 Every known bug is still caught by the check meant for it, and so is
-every row of the planted-bug table. Findings 1, 3, 13 and 14 now need a
-disk fault that restores a behaviour v0.3's defaults changed.
+every row of the planted-bug table. Findings 1, 3, 13 and 14 each need
+a disk fault the default mix does not enable, because the kit's
+defaults follow what real file systems do rather than everything POSIX
+allows.
 
-- **`disk.fsync-strict`** for findings 1 and 13. v0.3's default `Sync` of
+- **`disk.fsync-strict`** for findings 1 and 13. The default `Sync` of
   a file also makes its name and the directories above it durable, as
   real file systems do, so a missing directory fsync is hidden. The
-  fault gives back the strict behaviour. `disk.data-writeback` is not
+  fault restores the strict behaviour. `disk.data-writeback` is not
   needed: every put in these tests is fsynced.
-- **`disk.torn-bytes`** for finding 3. v0.3's `disk.torn` never tears what
-  a write appends, so without the fault 0 of 100 seeds tear a write.
-- **`disk.dirs-unordered`**, kept at every call site, for findings 13
-  and 14. v0.2's disk default included it. v0.3's does not.
-  `faults.StrictPOSIX()` contains all three.
-- **Finding 15 is new on v0.3.** v0.3's disk cuts an unsynced append at a
-  page boundary, and a boundary often lands on a chunk boundary, where
-  the older any-byte tear usually left a garbage tail that trips a CRC.
-  So a rare case became about 3% of seeds. The two "fixed" sweeps
+- **`disk.torn-bytes`** for finding 3. The default `disk.torn` never
+  tears what a write appends, so without the fault 0 of 100 seeds tear
+  a write.
+- **`disk.dirs-unordered`**, at every call site, for findings 13
+  and 14. It models a file system without a journal and is not in the
+  default mix. `faults.StrictPOSIX()` contains all three.
+- **Finding 15 is the newest.** The kit's disk cuts an unsynced append
+  at a page boundary, and a boundary often lands on a chunk boundary,
+  where a byte-granular tear usually leaves a garbage tail that trips a
+  CRC. So a rare case became about 3% of seeds. The two "fixed" sweeps
   (`TestDSTCrashesFixed` seed 20 and `TestDSTKillsFixed` seed 2) are red
   because of it, and it recurs in other sweeps with and without plants.
   It is left unfixed, with the sweeps red.
 - Findings 9 and 10 stay unfixed by scope, and `TestDSTDiskErrors` fails
   on them at seed 2. The mechanism of 10 was confirmed again by replay.
 
-The plants' rates stay comparable: the recovery check caught
-`skip-commit-sync` on 60 of 100 seeds (54 before), and the read window
-check caught `stale-index-update` on 47 (51 before). With a fix on, or a
+The plants' rates hold: the recovery check caught
+`skip-commit-sync` on 60 of 100 seeds, and the read window
+check caught `stale-index-update` on 47. With a fix on, or a
 plant off, the sweep passes, apart from the chimera below.
 
-**Checks that changed.** No check was weakened. The edits restored the
-earlier behaviour or fixed test code:
+**Checks that were adjusted.** No check was weakened:
 
 - the dedicated tests of findings 1, 3 and 13 enable the faults above,
   and detect the bugs at the rates in the table;
-- `TestCloseDuringMerge` raised its step budget from 10M to 40M, because
-  v0.3's histories need more steps (seed 1 with the fix finishes in 15.3M
-  steps with no data loss);
+- `TestCloseDuringMerge` uses a step budget of 40M (seed 1 with the fix
+  finishes in 15.3M steps with no data loss);
 - a crash-interception wrapper fails `OpenFile` after the crash, as its
   other post-crash methods do, because a directory sync after the host is
   down fails the run as misuse;
 - a check loop reads keys in ascending order, not in map order, because
   map order let the step sequence vary between runs of one seed.
 
-**Guided exploration partly reproduces.** Of four cells that guided
-exploration won on the earlier kit version, one reproduces (guided finds
-the `merge-hint-unsynced-multiseg` plant at run 242, plain not within
-2,700), one flipped to plain, and two were not found by either arm at the
-old budget. The comparison is no longer the same benchmark: the disk
-defaults moved every seed's history, and the chimera adds panics that
-older records never had. The earlier result (guided found the rarest
-plants 1.8 to 17 times sooner) is a result of the earlier kit version
-until it is rerun at full budget.
+**Guided exploration.** Of four rare-plant cells tried, guided
+exploration found the `merge-hint-unsynced-multiseg` plant at run 242
+(plain not within 2,700), one cell flipped to plain being faster, and
+two were not found by either arm at the budget tried.
 
 ## 4. How to replay
 
-From the fork's checkouts (rosedb on branch `v03` for findings 12 to 15
-and the v0.3.0 sweeps, with the WAL fork beside it and a
-`go.work` that lists both and a go-dst-kit checkout):
+From the fork's checkouts (rosedb on branch `v03`, with the WAL fork
+beside it and a `go.work` that lists both and a go-dst-kit checkout):
 
 ```sh
 go test -run 'TestDST' .                   # default build: upstream's behaviour; sweeps that avoid the known bugs

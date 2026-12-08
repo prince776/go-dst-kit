@@ -1,12 +1,12 @@
 # Compatibility
 
-This page says what go-dst-kit promises before v1, what it will promise
+This page says what go-dst-kit promises from v0.3.0, what it will promise
 from v1.0.0, and what it doesn't promise.
 
 ## Before v1: the 0.x policy
 
-v0.3.0 is the first public release. Earlier tags were internal
-pre-releases, and v0.3.0 retracts them. Until v1.0.0, every module (the root,
+v0.3.0 is the first release; earlier tags were unreleased and are
+retracted. Until v1.0.0, every module (the root,
 `integration/dstgrpc`, `dstlint`, `integration/x`) follows the same
 policy:
 

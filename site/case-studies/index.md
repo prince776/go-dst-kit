@@ -95,10 +95,10 @@ another node, so a dead node looks alive.
 
 These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
-to each fork's own list of findings. They were taken on the kit version
-of the time. v0.3.0's disk defaults moved every seed's history, so seed
-numbers do not carry over. Each project's page says what held on v0.3.0, except raft's, whose
-numbers are not in yet.
+to each fork's own list of findings. Some were taken on an earlier,
+unreleased version of the kit, whose disk defaults differed, so seed
+numbers from then do not replay today. Each project's page says what
+holds now, except raft's, whose confirmation runs are not in yet.
 
 ### Guided exploration against plain sweeps
 

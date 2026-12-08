@@ -49,7 +49,7 @@ release and CPU architecture (arm64 fuses floating-point operations that
 amd64 doesn't, so a Mac and a Linux machine can disagree). Otherwise the
 bug stays real, but its seed stops finding it. Give a fixed bug its own
 small test. The corpus flags entries that drift after a Go or kit
-upgrade ([Compatibility](/reference/compatibility)).
+version change ([Compatibility](/reference/compatibility)).
 
 ## Goroutine identity reads the runtime's internals
 
