@@ -473,6 +473,21 @@ func SatSub(a, b time.Duration) time.Duration {
 	return d
 }
 
+// SatAdd is a + b, saturating at the Durations' bounds the way the Go
+// runtime's timer `when` saturates: a timer that far out never fires in
+// a run's lifetime, so the exact bound doesn't matter, but overflow must
+// not wrap it into the past ([huge-durations-saturate]).
+func SatAdd(a, b time.Duration) time.Duration {
+	d := a + b
+	switch {
+	case b > 0 && d < a:
+		return math.MaxInt64
+	case b < 0 && d > a:
+		return math.MinInt64
+	}
+	return d
+}
+
 // An Era is a stretch of a machine's wall clock between two steps: the
 // sum of the steps before it, and the Location its times carry (each
 // era's own pointer, named "UTC" at offset 0).
@@ -571,13 +586,30 @@ func (m *Machine) Clock() Clock {
 	return m.host.clock
 }
 
-// Local converts true time to the machine's local time.
+// Local converts true time to the machine's local time. The conversion
+// saturates at the Durations' bounds: a clock with an offset and drift
+// can read beyond them for a true time that fits ([huge-durations-saturate]).
 func (m *Machine) Local(t time.Duration) time.Duration {
 	c := m.Clock()
 	if c.Rate == 1 {
-		return c.Offset + t
+		return SatAdd(c.Offset, t)
 	}
-	return c.Offset + time.Duration(float64(t)*c.Rate)
+	return SatAdd(c.Offset, durationOf(float64(t)*c.Rate))
+}
+
+// durationOf is time.Duration(f), with the out-of-range cases pinned:
+// converting a float64 too big for an int64 is undefined by Go, and a
+// huge one must not wrap to a negative Duration ([huge-durations-saturate]).
+func durationOf(f float64) time.Duration {
+	switch {
+	case f >= float64(math.MaxInt64):
+		return math.MaxInt64
+	case f <= float64(math.MinInt64):
+		return math.MinInt64
+	case math.IsNaN(f):
+		return 0
+	}
+	return time.Duration(f)
 }
 
 // LocalNow is the machine's local time now.
@@ -585,14 +617,18 @@ func (m *Machine) LocalNow() time.Duration { return m.Local(m.s.now) }
 
 // TrueAt is the earliest true time, not before now, at which the machine's
 // clock reads at least local: when a timer set for local should fire.
+// A local reading no true time ever reaches (past the Duration bound, as
+// std's timers past maxWhen are) is pinned to the latest true time, so
+// the timer waits out the run instead of firing at once
+// ([huge-durations-saturate]).
 func (m *Machine) TrueAt(local time.Duration) time.Duration {
 	c := m.Clock()
 	var t time.Duration
 	if c.Rate == 1 {
-		t = local - c.Offset
+		t = SatSub(local, c.Offset)
 	} else {
-		t = time.Duration(math.Ceil(float64(local-c.Offset) / c.Rate))
-		for m.Local(t) < local { // float rounding
+		t = durationOf(math.Ceil(float64(SatSub(local, c.Offset)) / c.Rate))
+		for t < math.MaxInt64 && m.Local(t) < local { // float rounding
 			t++
 		}
 	}
@@ -600,8 +636,10 @@ func (m *Machine) TrueAt(local time.Duration) time.Duration {
 }
 
 // TrueAfter is the true time at which d of the machine's local time will
-// have passed.
-func (m *Machine) TrueAfter(d time.Duration) time.Duration { return m.TrueAt(m.LocalNow() + d) }
+// have passed. A duration std's runtime would saturate (a keepalive of
+// "never", as grpc's math.MaxInt64) stays a timer that doesn't fire
+// within the run, not one that fires at once ([huge-durations-saturate]).
+func (m *Machine) TrueAfter(d time.Duration) time.Duration { return m.TrueAt(SatAdd(m.LocalNow(), d)) }
 
 // Dead reports whether the machine is crashed (and not yet restarted).
 func (m *Machine) Dead() bool { return m.dead }
@@ -1866,8 +1904,8 @@ func (s *Scheduler) Sleep(d time.Duration) {
 		s.Yield()
 		return
 	}
-	t.sleepTimer = s.AtFire(t.Machine.Inc(), s.now+d, (*sleepWake)(t))
-	t.sleepUntil = s.now + d
+	t.sleepTimer = s.AtFire(t.Machine.Inc(), SatAdd(s.now, d), (*sleepWake)(t))
+	t.sleepUntil = SatAdd(s.now, d)
 	s.Park(sleeping)
 }
 

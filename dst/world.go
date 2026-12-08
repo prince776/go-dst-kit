@@ -410,7 +410,7 @@ func (w *World) Sleep(d time.Duration) {
 		w.s.Sleep(d) // a scheduling point
 		return
 	}
-	w.s.Sleep(w.m.TrueAfter(d) - w.s.Now()) // d by this host's clock
+	w.s.Sleep(sched.SatSub(w.m.TrueAfter(d), w.s.Now())) // d by this host's clock
 }
 
 // Now is time.Now. In a simulation it is the host's wall clock: its

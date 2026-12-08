@@ -1,6 +1,7 @@
 package dst
 
 import (
+	"math"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -17,6 +18,12 @@ import (
 //     a fired value waits for its receiver and Stop or Reset discards it.
 //   - [ticker-reset-positive] Ticker.Reset panics for a non-positive
 //     period in both Worlds, as time.Ticker's does.
+//   - [huge-durations-saturate] A timer, ticker, Sleep or context or net
+//     deadline of a duration std's runtime would saturate (runtime/time.go's
+//     when pins a too-far fire time to maxWhen, so it never fires) doesn't
+//     fire within a run: the duration or deadline can't overflow into the
+//     past. One short of the bound fires at its true time, and every
+//     duration in range behaves exactly as before.
 type Timer struct {
 	C    Chan[time.Time]
 	real *time.Timer
@@ -152,7 +159,15 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 
 func (t *Ticker) arm() {
 	s, m := t.w.s, t.w.m
-	t.ev = s.AtFire(m.Inc(), m.TrueAfter(t.d), (*tickFire)(t))
+	at := m.TrueAfter(t.d)
+	if at == math.MaxInt64 {
+		// The clock can no longer say "later" (TrueAfter saturates at the
+		// Duration bound): a tick at it would re-arm at the same instant
+		// forever. The last tick stands, as std's ticker stops once its
+		// next fire passes maxWhen ([huge-durations-saturate]).
+		return
+	}
+	t.ev = s.AtFire(m.Inc(), at, (*tickFire)(t))
 }
 
 // tickFire is a Ticker's tick, as a sched.Firer (no closure per tick).

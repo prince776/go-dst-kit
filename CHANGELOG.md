@@ -526,3 +526,18 @@ fake of your own that holds much data should implement or register one
   history of each seed of one program that uses every facility, and
   fails when a change moves any. From here on a change that moves seeds
   says so in this file.
+
+### Fixed
+
+- **A timer, `Sleep` or context deadline of a huge duration no longer
+  fires at once in a simulation.** grpc uses `time.Duration(math.MaxInt64)`
+  for a keepalive of "never": adding it to the clock overflowed into the
+  past, so the timer fired immediately where Go's runtime saturates it
+  (`runtime/time.go`'s `when` pins a too-far fire time to `maxWhen`) and
+  it never fires. The same wrap hit a far-future `context.WithTimeout`,
+  a clock with an offset or drift (where the conversion itself could
+  overflow), and a disk `Stall`. Timers, tickers, sleeps, context and net
+  deadlines now saturate the way std does: one std would never fire
+  doesn't fire within the run, and one short of the bound fires at its
+  true time ([huge-durations-saturate]). Ordinary durations are
+  unchanged, and the determinism golden's seeds' histories are unmoved.

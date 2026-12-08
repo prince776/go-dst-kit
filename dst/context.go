@@ -67,7 +67,7 @@ func WithTimeout(w *World, parent context.Context, d time.Duration) (context.Con
 		}
 		return ctx, cancel
 	}
-	return withDeadline(w, parent, w.Now().Add(d), nil, "WithTimeout")
+	return withDeadline(w, parent, w.after(d), nil, "WithTimeout")
 }
 
 // WithTimeoutCause is context.WithTimeoutCause for a World: when the
@@ -80,7 +80,7 @@ func WithTimeoutCause(w *World, parent context.Context, d time.Duration, cause e
 		}
 		return ctx, cancel
 	}
-	return withDeadline(w, parent, w.Now().Add(d), cause, "WithTimeoutCause")
+	return withDeadline(w, parent, w.after(d), cause, "WithTimeoutCause")
 }
 
 // WithDeadline is context.WithDeadline for a World.
@@ -106,6 +106,20 @@ func WithDeadlineCause(w *World, parent context.Context, deadline time.Time, cau
 		return ctx, cancel
 	}
 	return withDeadline(w, parent, deadline, cause, "WithDeadlineCause")
+}
+
+// after is the deadline WithTimeout(d) passes to withDeadline. It can't
+// be w.Now().Add(d): Add overflows the wall clock for a huge d (a
+// keepalive's "never"), making the deadline look past. The local clock
+// reading saturates instead ([huge-durations-saturate]). The wall time is
+// simNow's, with the saturated reading: for a duration that doesn't
+// saturate it is exactly Now().Add(d), era and steps included.
+func (w *World) after(d time.Duration) time.Time {
+	local := sched.SatAdd(w.m.LocalNow(), d)
+	if e := w.m.Era(); e.Loc != nil {
+		return w.epoch.Add(local + e.Steps).In(e.Loc)
+	}
+	return w.epoch.Add(local)
 }
 
 // withDeadline is a simulated WithDeadlineCause (a nil cause: the

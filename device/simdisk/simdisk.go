@@ -299,6 +299,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -747,17 +748,30 @@ func (f *Disk) enter() {
 // stalled until now+d or later already.
 func (f *Disk) Stall(d time.Duration) bool {
 	now := f.env.Elapsed()
-	if now+d <= f.stallUntil {
+	end := satAdd(now, d) // a huge d saturates: stalled for the run's rest
+	if end <= f.stallUntil {
 		return false
 	}
 	if n := len(f.stalls); n > 0 && f.stalls[n-1].To >= now {
-		f.stalls[n-1].To = max(f.stalls[n-1].To, now+d)
+		f.stalls[n-1].To = max(f.stalls[n-1].To, end)
 	} else {
-		f.stalls = append(f.stalls, sim.Span{From: now, To: now + d})
+		f.stalls = append(f.stalls, sim.Span{From: now, To: end})
 	}
-	f.stallUntil = now + d
+	f.stallUntil = end
 	f.env.Logf("disk %s stalls for %v", f.name, d)
 	return true
+}
+
+// satAdd is a + b, saturating at the Durations' bounds so a huge duration
+// can't wrap into the past ([huge-durations-saturate]).
+func satAdd(a, b time.Duration) time.Duration {
+	if d := a + b; b > 0 && d < a {
+		return time.Duration(math.MaxInt64)
+	} else if b < 0 && d > a {
+		return time.Duration(math.MinInt64)
+	} else {
+		return d
+	}
 }
 
 // Timeline is when the disk misbehaved, for the runner's timeline: each
