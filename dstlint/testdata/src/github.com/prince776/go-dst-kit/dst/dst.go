@@ -65,6 +65,18 @@ func (w *World) Rand() Rand { return nil }
 // Step is a stop point inside a Call's operation.
 func Step(w *World, name string) error { return nil }
 
+// Errors are what a fault point's caller sees.
+type Errors struct {
+	Before func() error
+	After  func() error
+}
+
+// Call runs op behind the fault point name, handing it the operation's
+// context.
+func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error) {
+	return op(ctx)
+}
+
 type Int64 struct{ v int64 }
 
 func (x *Int64) Add(d int64) int64 { return 0 }

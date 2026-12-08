@@ -106,6 +106,13 @@
 //     reported (rule step-result): a stopped call must return at once.
 //     Both come from the substitution table (internal/subst), as every
 //     reported object does.
+//   - [flags-call-op-ctx] A dst.Call whose operation is a literal that
+//     ignores the context dst.Call hands it, while capturing an outer
+//     context that reaches dst.FromContext inside the body, is reported
+//     (rule call-op-ctx): on a service host the work runs on the service's
+//     machine, where the captured context's World isn't the goroutine's
+//     own. A literal that uses its parameter, needs no context, or is a
+//     named function isn't.
 //   - [flags-dst-current] Every use of dst.Current is reported, in every
 //     package: it is the last resort for code no World reaches; so is a
 //     dot import of dst, which would hide one.
@@ -313,12 +320,13 @@ const (
 	ruleStepResult  = "step-result"
 	ruleRootContext = "root-context"
 	ruleFromContext = "from-context"
+	ruleCallOpCtx   = "call-op-ctx"
 )
 
 // rules lists every rule's name.
 var rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, ruleShared, rulePooled, ruleNowSub, ruleUnsetWorld, ruleMutable,
 	ruleExit, ruleIterPull, ruleCgo, ruleGCTiming, ruleProcess, ruleMapOrder, ruleHidden, ruleSetupState, ruleRunOrder,
-	ruleAtomic, ruleStepResult, ruleRealWorld, ruleRootContext, ruleFromContext}
+	ruleAtomic, ruleStepResult, ruleRealWorld, ruleRootContext, ruleFromContext, ruleCallOpCtx}
 
 // Rules is every rule's name, as reports, //dst:ok and -disable write it.
 func Rules() []string { return slices.Clone(rules) }
@@ -507,6 +515,7 @@ func run(pass *analysis.Pass) (any, error) {
 			case *ast.CompositeLit:
 				httpLiteral(pass, n, escape)
 			case *ast.CallExpr:
+				callOpCtx(pass, n, report)
 				if id, isIdent := n.Fun.(*ast.Ident); isIdent && len(n.Args) > 0 {
 					if _, builtin := pass.TypesInfo.Uses[id].(*types.Builtin); builtin {
 						t := pass.TypesInfo.TypeOf(n.Args[0])
@@ -563,6 +572,65 @@ func discardedResult(pass *analysis.Pass, e ast.Expr, report func(rule string) r
 }
 
 func isBlank(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == "_" }
+
+// callOpCtx reports a dst.Call whose operation is a literal that ignores
+// the context parameter dst.Call hands it while capturing an outer
+// context that reaches dst.FromContext inside the body: on a service host
+// the work runs on the service's machine, where the captured context's
+// World isn't the goroutine's own ([call-op-ctx]).
+func callOpCtx(pass *analysis.Pass, n *ast.CallExpr, report func(rule string) reporter) {
+	if len(n.Args) != 5 {
+		return
+	}
+	fn, ok := typeutil.Callee(pass.TypesInfo, n).(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != dstPath || fn.Name() != "Call" {
+		return
+	}
+	lit, ok := ast.Unparen(n.Args[4]).(*ast.FuncLit)
+	if !ok || lit.Type.Params == nil || len(lit.Type.Params.List) != 1 {
+		return
+	}
+	// The operation's context parameter, if it has a name that is never
+	// used in the body.
+	names := lit.Type.Params.List[0].Names
+	if len(names) != 1 || names[0].Name == "_" {
+		return
+	}
+	param := pass.TypesInfo.Defs[names[0]]
+	if param == nil {
+		return
+	}
+	paramUsed, captured := false, false
+	ast.Inspect(lit.Body, func(m ast.Node) bool {
+		if id, ok := m.(*ast.Ident); ok && pass.TypesInfo.Uses[id] == param {
+			paramUsed = true
+			return true
+		}
+		// An outer context reaching dst.FromContext inside the body.
+		call, ok := m.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		callee, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Func)
+		if !ok || callee.Pkg() == nil || callee.Pkg().Path() != dstPath || callee.Name() != "FromContext" {
+			return true
+		}
+		arg, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if o := pass.TypesInfo.Uses[arg]; o != nil && o != param &&
+			(o.Pos() < lit.Pos() || lit.End() <= o.Pos()) &&
+			types.TypeString(o.Type(), nil) == "context.Context" {
+			captured = true
+		}
+		return true
+	})
+	if paramUsed || !captured {
+		return
+	}
+	report(ruleCallOpCtx)(lit.Pos(), "the operation ignores the context dst.Call hands it and uses the caller's captured one: on a service host the work runs on the service's machine, where the captured context's World isn't the goroutine's own; use the parameter (its World is the service's, and it isn't cancelled when the caller gives up)")
+}
 
 func allBlank(es []ast.Expr) bool {
 	for _, e := range es {

@@ -281,3 +281,12 @@ func TestRealWorld(t *testing.T) {
 func TestRootContext(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "rootctx", "rootctxmain")
 }
+
+// Verifies: [flags-call-op-ctx]
+// Fails if: a dst.Call whose operation literal ignores its context
+// parameter while capturing an outer context that reaches dst.FromContext
+// goes unreported; or one is reported that uses its parameter (directly
+// or passed on), needs no context, or is a named function.
+func TestCallOpCtx(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "callopctx")
+}
