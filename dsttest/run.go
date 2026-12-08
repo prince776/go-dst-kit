@@ -512,13 +512,28 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 func (r *runner) sweep() Report {
 	opts := r.opts
 	start := time.Now()
-	paths := make([]Path, opts.Seeds)
-	for i := range paths {
-		paths[i] = Path{Seed: opts.FirstSeed + uint64(i)}
+	paths := make([]Path, 0, r.shard.count(opts.Seeds))
+	for i := range opts.Seeds {
+		if r.shard.has(i) { // Bazel's shards: every seed is exactly one shard's ([shard-splits-seeds])
+			paths = append(paths, Path{Seed: opts.FirstSeed + uint64(i)})
+		}
 	}
 	results, divs := r.runAll(paths, opts.DeterminismChecks, false)
 	rep := aggregate(opts, results, divs)
 	rep.Wall = time.Since(start)
+	if r.cut {
+		first := uint64(0)
+		for i, res := range results {
+			if res.Seed == 0 {
+				first = paths[i].Seed
+				break
+			}
+		}
+		if first != 0 && !(len(rep.Failed) > 0 && !opts.KeepGoing) { // a failure stopped it: reported
+			rep.NotRun = len(paths) - rep.Runs
+			r.t.Errorf("%s", cutNote(rep.Runs, len(paths), first, r.deadline))
+		}
+	}
 	return rep
 }
 
@@ -588,6 +603,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if run.skip {
 		return run.replayed() // a worker's earlier call: see runner
 	}
+	var why string
+	if run.shard, why = processShard(); why != "" {
+		t.Logf("%s", why)
+	}
 	defer run.Close()
 	defer func() { run.done(rep) }()
 	call := runCall(t)
@@ -597,6 +616,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	rep = run.sweepOrExplore()
 	if *flagSave {
 		saveFailures(t, t.Name(), run.opts, rep)
+	}
+	if run.shard.on() {
+		t.Logf("%s: the %d seeds of %d from %d that are this shard's", run.shard, rep.Runs, run.opts.Seeds, rep.FirstSeed)
 	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps)
 	if len(rep.Coverage) > 0 {
@@ -627,7 +649,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			case err != nil:
 				where = "\nbundle: none: " + err.Error()
 			case dir != "":
-				where = "\nbundle: " + dir + " (dst explain " + dir + ")"
+				where = "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir)
 				bundles[r.Path.String()] = dir
 			}
 		}

@@ -87,7 +87,12 @@ type Report struct {
 	SimTime       time.Duration
 	Steps         uint64
 	Wall          time.Duration
-	Results       []Result // every seed run, in seed order
+	// NotRun is how many seeds (or guided runs) the sweep never started
+	// because the test's deadline came (-test.timeout, Bazel's
+	// TEST_TIMEOUT), 0 for a sweep that ran them all. The sweep also fails
+	// the test: seeds not run are not seeds passed.
+	NotRun  int
+	Results []Result // every seed run, in seed order
 }
 
 // Stall is a stall warning (Options.StallWarn) the runs of a sweep had

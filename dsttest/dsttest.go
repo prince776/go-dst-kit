@@ -77,6 +77,29 @@
 //     of them reported). -dst.explore and -dst.exploreby still reach
 //     Run, Explore and Plants; a Sweep is never guided, and says so in
 //     the test's log when Options.Explore.Runs or -dst.explore is set.
+//   - [shard-splits-seeds] Under Bazel's test sharding (TEST_TOTAL_SHARDS
+//     above 1, TEST_SHARD_INDEX) Run runs the seeds whose offset from the
+//     first seed is the index modulo the total, and touches
+//     TEST_SHARD_STATUS_FILE: over all shards every seed runs exactly
+//     once, and a seed's replay (-dst.seed, -dst.path) ignores the
+//     shards. An exploring Run gives each shard its share of the runs,
+//     from fresh seeds of its own residue class, explored independently.
+//     When the test runner has already sharded by test function (the
+//     status file exists: rules_go's test main), -dst.shard=auto leaves
+//     Run whole, as slicing it too would run a fraction of its seeds
+//     with no other shard to run the rest; -dst.shard=seeds slices
+//     anyway, off never. Run alone is sliced ([seed-flags-shape-run]).
+//   - [sweep-honours-deadline] A sweep that reaches the test's deadline
+//     (t.Deadline, from -test.timeout; or TEST_TIMEOUT seconds from the
+//     process's start, as Bazel sets it) stops starting seeds a margin
+//     before it (a tenth of the time, 1s to 30s), finishes those in
+//     flight, and returns the seeds it ran with Report.NotRun counting
+//     the rest. It fails the test, saying it was cut short: seeds not run
+//     are never a pass.
+//   - [bundle-in-test-outputs] With TEST_UNDECLARED_OUTPUTS_DIR set and
+//     no -dst.bundle, a failing seed's bundle is written under that
+//     directory's dst-bundles/, which Bazel keeps in outputs.zip, and the
+//     failure says so; -dst.bundle still decides when it is set.
 //   - [host-and-process] A host's processes (Harness.Process) share its
 //     clock, disks and address and fail apart: a kill ends one process,
 //     whose disks release its locks and handles (keeping the page cache,

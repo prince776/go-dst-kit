@@ -85,12 +85,17 @@ func (r *runner) explore() Report {
 	if n <= 0 {
 		n = opts.Seeds
 	}
+	// Under Bazel's shards each shard explores on its own: its share of
+	// the runs, from fresh seeds of its own residue class, steered by its
+	// own findings (a guided search can't be cut into disjoint pieces by
+	// index; it can be run as several independent ones).
+	n = r.shard.count(n)
 	by := map[string]bool{}
 	for _, k := range opts.Explore.By {
 		by[strings.TrimSpace(k)] = true
 	}
 	opts.recordPairs = by["pairs"]
-	rng := rand.New(rand.NewPCG(opts.FirstSeed, 0xe9a10e))
+	rng := rand.New(rand.NewPCG(opts.FirstSeed, 0xe9a10e+uint64(r.shard.Index)))
 	type carrier struct {
 		path Path
 		fork Fork   // where to fork it (Seed unset)
@@ -105,8 +110,9 @@ func (r *runner) explore() Report {
 		from    []carrier // the first few runs that had it after their last fork
 	}
 	feats := map[string]*feature{}
-	nextSeed := opts.FirstSeed
-	fresh := func() Path { p := Path{Seed: nextSeed}; nextSeed++; return p }
+	step := uint64(max(r.shard.Total, 1))
+	nextSeed := opts.FirstSeed + uint64(r.shard.Index)
+	fresh := func() Path { p := Path{Seed: nextSeed}; nextSeed += step; return p }
 	open := func(f *feature) bool {
 		return f.uses < opts.Explore.Budget && slices.ContainsFunc(f.from, rootOpen)
 	}
@@ -254,12 +260,16 @@ func (r *runner) explore() Report {
 				rootUses[r.Path.Seed]--
 			}
 		}
-		if stop {
+		if stop || r.cut {
 			break
 		}
 	}
 	rep := aggregate(opts, results, divs)
 	rep.Wall = time.Since(start)
+	if r.cut && rep.Runs < n && !(len(rep.Failed) > 0 && !opts.KeepGoing) {
+		rep.NotRun = n - rep.Runs
+		r.t.Errorf("%s", cutNote(rep.Runs, n, 0, r.deadline))
+	}
 	return rep
 }
 

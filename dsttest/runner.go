@@ -52,7 +52,15 @@ type runner struct {
 	priorFile string    // the file of earlier reports its workers read
 	failed0   bool      // the test had failed before this runner
 	nextID    uint64
-	hits0     map[string]int64 // in this process: the plant counters at the start
+	// shard is the slice of Run's seeds this process runs (Bazel's test
+	// shards); deadline is when the test's time runs out, cutoff when the
+	// sweep stops starting seeds for it (both zero when there is none);
+	// cut is set when runAll stopped for it.
+	shard    shardSpec
+	deadline time.Time
+	cutoff   time.Time
+	cut      bool
+	hits0    map[string]int64 // in this process: the plant counters at the start
 }
 
 // The worker's target: the test (by name) and which of its Runners.
@@ -152,6 +160,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		return r
 	}
 	recordPrior(r, n)
+	if d, ok := deadlineOf(t, os.Getenv, procStart); ok {
+		r.deadline, r.cutoff = d, cutoffOf(d, procStart)
+	}
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
 		r.ex = execution.InProcess(opts.Parallel, r.handle)
 		r.hits0 = plantcount.All()
@@ -461,7 +472,10 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 				// one ([rerun-fresh-process]).
 				add(followUp{request: request{Path: res.Path.String(), Pairs: pairs}, avoid: true, fresh: true}, "rerun")
 			}
-			return more, res.Err != nil && !r.opts.KeepGoing
+			if !r.cutoff.IsZero() && !time.Now().Before(r.cutoff) {
+				r.cut = true // no more seeds start: the sweep reports what it ran ([sweep-honours-deadline])
+			}
+			return more, (res.Err != nil && !r.opts.KeepGoing) || r.cut
 		case "rerun":
 			if d := compare(results[k.of], res); d != nil {
 				divs[k.of] = d

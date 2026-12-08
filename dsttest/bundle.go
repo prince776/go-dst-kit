@@ -207,7 +207,8 @@ func failureOf(err error) bundle.Failure {
 }
 
 // bundleDir is where a failing seed's bundle goes: -dst.bundle's
-// directory, else the temp dir's dst-bundles/PKG/TEST/PATH ("" for off).
+// directory, else under Bazel's TEST_UNDECLARED_OUTPUTS_DIR (kept in outputs.zip),
+// else the temp dir's dst-bundles/PKG/TEST/PATH ("" for off).
 func bundleDir(test string, p Path) string {
 	base := *flagBundle
 	if base == "off" {
@@ -220,6 +221,9 @@ func bundleDir(test string, p Path) string {
 	safe := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_"), safe.ReplaceAllString(p.String(), "_"))
 	if base == "" {
+		if out := outputsDir(); out != "" { // Bazel keeps only this directory's files
+			return filepath.Join(out, "dst-bundles", rel)
+		}
 		return filepath.Join(os.TempDir(), "dst-bundles", rel)
 	}
 	return filepath.Join(base, rel)
