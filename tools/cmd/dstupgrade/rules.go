@@ -302,6 +302,7 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 			a, b := r.src(c.Args[0]), r.src(c.Args[1])
 			r.f.add(edit{r.off(c.Args[0].Pos()), r.off(c.Args[1].End()), b + ", " + a})
 		}
+		r.callOpCtx(c)
 	case takeT[name] != 0 && len(c.Args) == takeT[name] && c.Ellipsis == token.NoPos:
 		r.insert(c.Args[0].Pos(), r.testingName(stack)+", ")
 	case name == "dst.Exit" && unresolved(r, sel) && len(c.Args) == 2:
@@ -411,6 +412,84 @@ func (r *rewrite) call(c *ast.CallExpr, stack []ast.Node) {
 func (r *rewrite) isWorld(e ast.Expr) bool {
 	_, n := r.kitNamed(e)
 	return n == "dst.World"
+}
+
+// callOpCtx rewrites the operation of a dst.Call written against v0.2,
+// whose op took no context, to v0.3.0's, which takes one: a literal
+// func() (T, error) becomes func(ctx context.Context) (T, error), the
+// parameter named after the context the body captures so the body picks up
+// the operation's context through shadowing, unchanged. Only a literal is
+// rewritten; an op passed as a named function or method value is reported
+// with the fix (rewriting a named function's signature could break its
+// other callers). It applies only where the call no longer type-checks.
+func (r *rewrite) callOpCtx(c *ast.CallExpr) {
+	if len(c.Args) != 5 {
+		return
+	}
+	op := c.Args[4]
+	// The context the call was passed (its ctx argument), for naming.
+	var passed types.Object
+	if id, ok := ast.Unparen(c.Args[1]).(*ast.Ident); ok {
+		passed = r.info.Uses[id]
+	}
+	lit, ok := ast.Unparen(op).(*ast.FuncLit)
+	if !ok {
+		// An op that isn't a literal: the old shape can't be told apart
+		// here, so report it only where the call is broken.
+		if r.broken(c.Pos(), c.End()) {
+			r.note(op.Pos(), "dst.Call's operation is "+r.src(op)+", not a literal: give it a context (func(ctx context.Context) (T, error)), or wrap it in one")
+		}
+		return
+	}
+	if lit.Type.Params == nil || len(lit.Type.Params.List) != 0 {
+		return // already takes parameters: not the old shape
+	}
+	if !r.broken(c.Pos(), c.End()) {
+		return
+	}
+	name := r.capturedCtx(lit, passed)
+	// Replace the empty "()" parameter list with the context parameter.
+	r.f.add(edit{r.off(lit.Type.Params.Opening), r.off(lit.Type.Params.Closing) + 1,
+		"(" + name + " " + r.stdImport("context") + ".Context)"})
+}
+
+// capturedCtx names the context a dst.Call operation's body captures: the
+// variable the call was passed as its ctx argument if the body uses it,
+// else the outermost captured context.Context the body uses, else "ctx".
+func (r *rewrite) capturedCtx(lit *ast.FuncLit, passed types.Object) string {
+	isCtx := func(o types.Object) bool {
+		if o == nil {
+			return false
+		}
+		return types.TypeString(o.Type(), nil) == "context.Context"
+	}
+	// The identifiers the body's uses resolve to, in source order.
+	var order []types.Object
+	used := map[types.Object]bool{}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		o := r.info.Uses[id]
+		if !isCtx(o) || used[o] {
+			return true
+		}
+		// A captured context: declared outside the literal.
+		if lit.Pos() <= o.Pos() && o.Pos() < lit.End() {
+			return true // the literal's own declaration
+		}
+		used[o] = true
+		order = append(order, o)
+		return true
+	})
+	if passed != nil && used[passed] {
+		return passed.Name()
+	}
+	if len(order) > 0 {
+		return order[0].Name()
+	}
+	return "ctx"
 }
 
 // lineBreak is "\n" plus the line's indentation where a statement follows

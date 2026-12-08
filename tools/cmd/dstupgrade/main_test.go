@@ -38,13 +38,19 @@ func TestUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed != 1 || problems != 0 {
-		t.Errorf("changed %d files, %d problems left, want 1 and 0:\n%s", changed, problems, out.String())
+	// One problem is left: the named-function operation, reported with its
+	// fix (a literal's rewrite can't change a named function's signature).
+	if changed != 1 || problems != 1 {
+		t.Errorf("changed %d files, %d problems left, want 1 and 1:\n%s", changed, problems, out.String())
 	}
 	// faults.Disk's rename drops a fault v0.2's mix had: the note says so.
-	const diskNote = `to check: old_test.go:81: v0.2's faults.Disk also enabled disk.dirs-unordered; faults.PowerLossEffects doesn't (v0.3's defaults follow real file systems). To keep it add fault.Enable("disk.dirs-unordered"), or use faults.StrictPOSIX()`
+	const diskNote = `v0.2's faults.Disk also enabled disk.dirs-unordered; faults.PowerLossEffects doesn't (v0.3's defaults follow real file systems). To keep it add fault.Enable("disk.dirs-unordered"), or use faults.StrictPOSIX()`
 	if !strings.Contains(out.String(), diskNote) {
 		t.Errorf("the report lacks the faults.Disk note:\n%s", out.String())
+	}
+	const opNote = `dst.Call's operation is fake{}.del, not a literal: give it a context (func(ctx context.Context) (T, error)), or wrap it in one`
+	if !strings.Contains(out.String(), opNote) {
+		t.Errorf("the report lacks the named-function operation note:\n%s", out.String())
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, "old_test.go"))
 	want, err := os.ReadFile("testdata/want/old_test.go")
@@ -69,11 +75,13 @@ func TestUpgrade(t *testing.T) {
 
 	out.Reset()
 	changed, problems, err = upgrade(dir, []string{"./..."}, []string{""}, &out)
-	if err != nil || changed != 0 || problems != 0 {
+	// The named-function operation still doesn't compile, so its note is
+	// repeated (the rewrite isn't done until it is); nothing else changes.
+	if err != nil || changed != 0 || problems != 1 {
 		t.Errorf("a second run: changed %d, problems %d, err %v:\n%s", changed, problems, err, out.String())
 	}
-	if strings.Contains(out.String(), "to check:") {
-		t.Errorf("a second run repeats the notes:\n%s", out.String())
+	if strings.Contains(out.String(), "faults.Disk") {
+		t.Errorf("a second run repeats the settled notes:\n%s", out.String())
 	}
 }
 

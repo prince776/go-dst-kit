@@ -33,8 +33,21 @@ type node struct{}
 func (node) Crash()   {}
 func (node) Restart() {}
 
+// fake is a service's fake, for the dst.Call operations.
+type fake struct{}
+
+func (fake) serve(ctx context.Context) (int, error) { return 1, nil }
+func (fake) del() (int, error)                      { return 0, nil }
+
 func serve(ctx context.Context, w *dst.World) {
 	_, _ = dst.Call(ctx, w, "rpc.get", dst.Errors{}, func() (int, error) { return 1, nil })
+	// The operation captures ctx: the parameter is named after it, so the
+	// body picks up the operation's context through shadowing, unchanged.
+	_, _ = dst.Call(ctx, w, "rpc.put", dst.Errors{}, func() (int, error) {
+		return fake{}.serve(ctx)
+	})
+	// A named-function operation is reported, not rewritten.
+	_, _ = dst.Call(ctx, w, "rpc.del", dst.Errors{}, fake{}.del)
 	if w.Buggify("slow") {
 		w.Logf("slow %d", 1)
 	}
