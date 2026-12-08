@@ -157,6 +157,10 @@ type Result struct {
 	NilWorlds []NilWorld
 	// Notes are the observations the run recorded (Harness.Note), in order.
 	Notes []Note
+	// TLog is a failed run's last lines (up to 20) logged by its T values
+	// (Harness.T), their failures included, as testing shows a failing
+	// test's log; nil for a run that passed.
+	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process);
@@ -410,6 +414,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		// phase its loop waits for ([workload-never-sees-setup]). The
 		// faults themselves start when setup returns.
 		h.phase = Faulty
+		h.root = sched.CurrentTask()
 		setup(h)
 		h.setupDone = true
 		h.points.SetActive(true)
@@ -457,10 +462,12 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				return
 			}
 		}
+		h.tb.cleanup() // the checks passed: the T cleanups ([tb-cleanup-lifo])
 	})
 	if hc != nil && r.Err == nil {
 		r.Err = hc.sample() // what the run still holds at its end
 	}
+	tlog := h.tb.finish()
 	if rec != nil {
 		rec.done(h)
 	}
@@ -473,6 +480,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		res.Kind = failureOf(res.Err).Kind
 	}
 	res.Notes = h.notes
+	if res.Err != nil {
+		res.TLog = tlog
+	}
 	for _, a := range h.always {
 		res.checks = append(res.checks, a.name)
 	}
@@ -586,7 +596,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			}
 		}
 		opts.breakAt = *flagBreakAt
+		opts.testName = t.Name()
+		f0 := t.Failed()
 		r := RunPath(path, opts, setup, logf)
+		if !f0 && r.Err == nil && t.Failed() {
+			r.Err = outerFailed()
+		}
 		if *flagJSON != "" {
 			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
 			if r.Err != nil {
@@ -672,7 +687,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where)
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {
@@ -686,6 +701,15 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Errorf("no seed ever reached %q: the sweep never tested it", e)
 	}
 	return rep
+}
+
+// tlogReport is a failing seed's T log for its report: the last lines
+// its T values logged, as testing shows a failing test's log.
+func tlogReport(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nT log (last %d lines):\n    %s", len(lines), strings.Join(lines, "\n    "))
 }
 
 // IsDeadlock reports whether err is a deadlock report: every goroutine

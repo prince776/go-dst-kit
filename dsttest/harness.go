@@ -113,6 +113,8 @@ type checkState struct {
 	cover     map[string]int // every marker's count (coverage)
 	workload  []*sched.Task  // the goroutines the test started (unfinished work)
 	rec       *recorder      // a failure bundle's rerun records (nil: none)
+	tb        *tbRun         // the run's T values (Harness.T; nil: none)
+	root      *sched.Task    // the run's main goroutine: setup, then the Final checks
 }
 
 // exploreState is what guided exploration reads of a run.

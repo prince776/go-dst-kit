@@ -139,6 +139,9 @@ type Options struct {
 	onBreak func()
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
+	// testName is the test's name, for T.Name ("" for RunSeed and
+	// RunPath).
+	testName string
 	// inProcess makes a runner run in this process (the kit's tests of
 	// other things that chain sweeps: see runner).
 	inProcess bool

@@ -78,8 +78,8 @@ func compare(a, b Result) *Divergence {
 	if isHeapLimit(a.Err) || isHeapLimit(b.Err) {
 		return nil
 	}
-	if a.Fingerprint == b.Fingerprint && outcome(a) == outcome(b) {
-		return nil
+	if a.Fingerprint == b.Fingerprint && outcome(a) == outcome(b) || outerFlip(a.Err) || outerFlip(b.Err) {
+		return nil // a run that failed the test's own t: its rerun can't see it again ([outer-tb-flip])
 	}
 	d := &Divergence{Seed: a.Seed, A: outcome(a), B: outcome(b)}
 	n := min(len(a.checkpoints), len(b.checkpoints))

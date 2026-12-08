@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -138,6 +139,7 @@ func heldTB(v reflect.Value, depth int) testing.TB {
 func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
+	opts.testName = t.Name()
 	r := &runner{t: t, opts: opts, setup: setup}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()
@@ -268,11 +270,33 @@ func callerOutside() string {
 	}
 }
 
+// outerPoisoned: a run in this process failed the test's own
+// *testing.T, which stays failed: a worker reports itself poisoned, and is
+// replaced ([outer-tb-flip]).
+var outerPoisoned atomic.Bool
+
+// outerFailed is the failure of a run that failed the test's own
+// *testing.T: simulated code called t.Errorf (or Fail) on the t the test
+// function has, which the run can't tie to anything it checks, and which a
+// worker process never reports ([outer-tb-flip]).
+func outerFailed() error {
+	return &MisuseError{Message: outerMessage}
+}
+
+// outerFlip reports whether err is outerFailed's.
+func outerFlip(err error) bool {
+	var me *MisuseError
+	return errors.As(err, &me) && me.Message == outerMessage
+}
+
+const outerMessage = "dsttest: simulated code failed the test's own *testing.T (t.Error, t.Errorf or t.Fail on the t the test function captured, from h.Go, a host or a check): " +
+	"that failure isn't the seed's, and in a worker process it is never reported. Inside a simulation, assert with h.T(check), whose failures fail the seed ([outer-tb-flip])"
+
 // usage is a worker's report after each run: what the runs left parked
 // for good, and the plant switches' counters.
 func usage() wire.Usage {
 	g, runs := sched.Parked()
-	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All()}
+	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All(), Poisoned: outerPoisoned.Load()}
 }
 
 // Close ends the runner's workers.
@@ -411,8 +435,15 @@ func (r *runner) handle(body []byte) []byte {
 		return encodeResult(rr)
 	}
 	t0 := time.Now()
+	f0 := r.t.Failed()
 	rr.R = runPath(p, o, r.setup, nil)
 	rr.R.Wall = time.Since(t0)
+	if !f0 && r.t.Failed() { // [outer-tb-flip]
+		outerPoisoned.Store(true) // a worker's t stays failed: it is replaced
+		if rr.R.Err == nil {
+			rr.R.Err, rr.R.Kind = outerFailed(), "misuse"
+		}
+	}
 	rr.Checks = rr.R.checks
 	if q.Want == wantSteps {
 		rr.Steps, rr.Sites = rr.R.stepLog, siteNames(rr.R.stepLog)

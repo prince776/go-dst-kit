@@ -28,7 +28,8 @@
 //     in this process.
 //   - [process-end-is-one-seed] A job that ends its worker is one crashed
 //     job, with its output; the rest run.
-//   - [worker-recycle] A worker past its budget is replaced.
+//   - [worker-recycle] A worker past its budget is replaced, and so is
+//     one that reports itself poisoned (Usage.Poisoned).
 //   - [no-seed-in-coordinator] Under Workers, no job runs in the
 //     coordinator.
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or the
@@ -247,7 +248,7 @@ type Budget struct {
 }
 
 func (b Budget) spent(u wire.Usage) bool {
-	return b.Jobs > 0 && u.Jobs >= b.Jobs || b.Parked > 0 && u.Parked >= b.Parked || b.Heap > 0 && u.Heap >= b.Heap
+	return u.Poisoned || b.Jobs > 0 && u.Jobs >= b.Jobs || b.Parked > 0 && u.Parked >= b.Parked || b.Heap > 0 && u.Heap >= b.Heap
 }
 
 // Spawn says how to start a worker: the test binary, rerunning Test (a

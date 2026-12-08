@@ -55,6 +55,10 @@ type Usage struct {
 	// Races is how many data races the race detector has reported in the
 	// worker (a -race build), counting the job's.
 	Races int `json:"races,omitempty"`
+	// Poisoned: the worker can't serve another job soundly (a job failed
+	// the test's own *testing.T, which stays failed in it), so it is
+	// replaced whatever its budget.
+	Poisoned bool `json:"poisoned,omitempty"`
 }
 
 // Writer writes messages; safe for concurrent use.
