@@ -12076,9 +12076,10 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     the context's error, the work carrying on on the service host (its effect
     lands after the caller gave up), or dying with the service host -- a crash,
     power loss or kill of the service host ends the in-flight work (the effect
-    never lands; the caller's ctx ends the call), while a crash of the caller's
-    host doesn't (the reply is dropped, the effect still lands). For a call with
-    no service host (callSim), op gets the caller's ctx.
+    never lands; the caller's ctx ends the call, or, for a ctx that is never
+    done, as Do's, the death itself does, with errs.Before()), while a crash of
+    the caller's host doesn't (the reply is dropped, the effect still lands).
+    For a call with no service host (callSim), op gets the caller's ctx.
 
     In the real World Call just returns op(ctx).
 
@@ -12150,16 +12151,17 @@ func Device[T any](w *World, name string) T
     Verified:
       - [devices-by-name] Device finds a World's device by name, as a T
         or through its Unwrap chain; Devices lists every T in name order;
-        Get returns the only one; each panics, naming what it wanted, when there
-        is none (or, Get, more than one) or it isn't a T, where LookupDevice
-        reports false. A host's processes see the same devices. In a simulation
-        a fault chooses one by its name alone (fault.Devices[T]("hsm-a")), on a
-        host or a service host; fault.DevicesAtRest also while its host is down
-        or its service in an outage. In a simulation "root" is the host's own
-        root disk and "net" the run's network, in every World of the run (the
-        harness's too), as their factories returned them and through what they
-        wrap; a host can't be given a device of either name; and a fault chooses
-        the network at a host as "HOST/net", the root disk as "HOST/disk".
+        OnlyDevice returns the only one; each panics, naming what it wanted,
+        when there is none (or, OnlyDevice, more than one) or it isn't a T,
+        where LookupDevice reports false. A host's processes see the
+        same devices. In a simulation a fault chooses one by its name
+        alone (fault.Devices[T]("hsm-a")), on a host or a service host;
+        fault.DevicesAtRest also while its host is down or its service in an
+        outage. In a simulation "root" is the host's own root disk and "net"
+        the run's network, in every World of the run (the harness's too),
+        as their factories returned them and through what they wrap; a host
+        can't be given a device of either name; and a fault chooses the network
+        at a host as "HOST/net", the root disk as "HOST/disk".
 
 func Devices[T any](w *World) []T
     Devices returns every device of the World that is a T, in name order.
@@ -12177,7 +12179,9 @@ func DirFS(fsys FS, dir string) fs.FS
 
 func Do(w *World, name string, op func() error) error
     Do is Call for an operation that returns only an error, with no context and
-    ErrInjected for both faults.
+    ErrInjected for both faults. With no context to end the wait, a service
+    host that dies while it works ends the call with ErrInjected, as a refused
+    request does.
 
 func Fdatasync(f File) error
     Fdatasync makes f's data durable, and its metadata as far as reading the
@@ -13709,7 +13713,12 @@ Verified:
     start, as Bazel sets it) stops starting seeds a margin before it (a tenth of
     the time, 1s to 30s), finishes those in flight, and returns the seeds it ran
     with Report.NotRun counting the rest. It fails the test, saying it was cut
-    short: seeds not run are never a pass.
+    short: seeds not run are never a pass. A determinism rerun not started by
+    then never starts.
+  - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose seeds from
+    FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0 fails the test
+    before running any, saying so and where to start instead; a range ending at
+    2^64-1 runs.
   - [bundle-in-test-outputs] With TEST_UNDECLARED_OUTPUTS_DIR set and no
     -dst.bundle, a failing seed's bundle is written under that directory's
     dst-bundles/, which Bazel keeps under the test's test.outputs (outputs.zip
@@ -13727,9 +13736,9 @@ Verified:
     terminating), or it is frozen or lost; another process's death or pause
     doesn't count.
   - [wrapper-keeps-capabilities] A disk wrapped by a type that has only
-    device.Disk's methods and an Unwrap keeps what the disk can do: the dst
-    helpers (LockFile) and the faults that need a capability (disk.full,
-    disk.stall, disk.corrupt) find it through Unwrap.
+    device.Disk's methods and an Unwrap (Unwrap() any, or Unwrap() dst.FS) keeps
+    what the disk can do: the dst helpers (LockFile) and the faults that need a
+    capability (disk.full, disk.stall, disk.corrupt) find it through Unwrap.
   - [start-dir] A process starts in its start directory (Dir, the disk's root
     by default), and a restart (a kill and PowerOn, a power loss and the boot)
     relaunches it there, as a parent relaunching a child chooses the directory
@@ -13745,8 +13754,10 @@ Verified:
     context's error, and the work carries on in the service host's process --
     its effect lands after the caller gave up, or dies with the service host:
     the work belongs to the service host's process, so a fault on the service
-    host interrupts it, and a crash of the caller's host doesn't. Host and
-    process faults don't choose service hosts; service.outage does.
+    host interrupts it, and a crash of the caller's host doesn't. A call whose
+    ctx is never done (dst.Do's) ends with errs.Before() (ErrInjected) once the
+    service host dies under it, never waiting for good. Host and process faults
+    don't choose service hosts; service.outage does.
   - [killed-defers-dont-write] A process killed (or its host powered off) runs
     none of its deferred functions mid-run: a deferred write and sync is never
     on disk for its restart, or for a Final check. They never run at all:
@@ -13815,7 +13826,8 @@ Verified:
     that has run no job: a seed whose run depended on what its worker's
     earlier seeds left behind (process-wide pools, package state) is reported
     nondeterministic, not one whose rerun happened to land on a worker that was
-    already warm.
+    already warm. It starts ahead of the seeds not yet started, as soon as a
+    worker can be made fresh for it, never waiting for the sweep's end.
   - [always-checked] An Always invariant that breaks at any step fails the seed
     at that step.
   - [recovery-phase] After the fault phase, every process of every host that
@@ -13864,6 +13876,10 @@ Verified:
     at-bound clocks all occur.
   - [points-only-in-fault-phase] Fault points fail and Buggify points fire only
     during the fault phase, and never with fault.Points and service.outage off.
+  - [points-overrides-not-dropped] Options.Points set with points.latency
+    on and fault.Points not enabled (the points then only add latency,
+    the overrides unused) fails every seed, naming the overrides and saying to
+    enable fault.Points; with fault.Points enabled they apply.
   - [outages-explore] With service.outage the runner takes whole services down:
     every point of the service fails together.
   - [faults-independent] Turning faults on or off leaves the times of every
@@ -13921,7 +13937,10 @@ Verified:
   - [exec-same] A path's Result is the same, in every field but those measuring
     real time (Wall, Warnings), run in the test's process or in worker
     processes, one or several at once; a Result crosses processes whole,
-    the kit's errors as their own types.
+    the kit's errors as their own types. The exception is [heap-limit]: a heap
+    failure depends on what the process holds (its budget, the other seeds
+    running in it, the Go runtime), so a seed may fail it in one place and pass
+    in another.
   - [process-end-is-one-seed] A seed whose run ends its worker process (os.Exit,
     os.Exit(0) too, log.Fatal, a fatal runtime error, a signal) is one failed
     seed, "seed N ended the process", with what it printed and its replay line;
@@ -13930,14 +13949,17 @@ Verified:
     its timeout (a little before the test's -test.timeout) is one failed seed,
     "seed N hung: its worker gave no answer before the test's timeout", with the
     worker's goroutines.
-  - [heap-limit] A seed whose memory in use grows, while it runs, by more than
-    its worker's heap budget (-dst.budget heap:, which is also what replaces
-    the worker; 0 for no limit) fails as a LimitError whose message starts
-    "heap:" and names its size and the limit, in a worker process and in this
-    one (the budget of every seed at once). Memory the collector would free
-    doesn't count. The failure depends on the machine, so it is never rerun
-    for determinism, never bundled, and adds nothing to the run's fingerprint;
-    a replay may not reproduce it.
+  - [heap-limit] A seed whose memory in use grows, while it runs,
+    by more than its worker's heap budget (-dst.budget heap:, which is also
+    what replaces the worker; 0 for no limit) fails as a LimitError whose
+    message starts "heap:" and names its size and the limit, in a worker
+    process and in this one (the budget of every seed at once). Memory the
+    collector would free doesn't count. The failure depends on the machine,
+    so it is never rerun for determinism, never bundled, and adds nothing to
+    the run's fingerprint; a replay may not reproduce it. A recording rerun (a
+    bundle's, a nondeterministic seed's pinpoint reruns) runs under no limit:
+    what it records would push it past the limit the run it repeats kept to,
+    and lose the bundle.
   - [worker-recycle] A worker whose runs left its budget of goroutines parked
     for good, or of heap, or of runs, is replaced.
   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,
@@ -15115,7 +15137,9 @@ type Options struct {
 	// {"objstore.put": {FailAfter: 0.1}} makes 10% of puts lose their
 	// reply. Points no prefix matches keep their per-seed draw: quiet in a
 	// third of seeds, else failing 0.1% to 20% of calls (a random share of
-	// those after acting), sometimes slowed by 1ms to 1s.
+	// those after acting), sometimes slowed by 1ms to 1s. They apply with
+	// fault.Points enabled; set with points.latency alone (which only
+	// slows points), every seed fails saying so.
 	Points map[string]Point
 	// Features pins workload features (Harness.Feature) on or off for
 	// every seed; the others are drawn per seed. The key "*" pins every
@@ -15655,7 +15679,10 @@ type T struct {
       - Name: the test's name and the run's path ("TestStore/seed=5").
 
     From a goroutine the World didn't start, a T fails the seed (a *MisuseError)
-    rather than reach the run's state; used after its run has ended, it panics.
+    rather than reach the run's state, and FailNow, Fatal and Skip return
+    instead of ending that goroutine, which isn't the run's. Used after its
+    run has ended, it panics on the test's own goroutine; from any other (a
+    finalizer, a raw goroutine) the call is dropped.
 
     Verified:
       - [tb-error-fails-seed] Error, Errorf and Fail from any goroutine of the
@@ -15684,8 +15711,15 @@ type T struct {
       - [tb-skip-fails] Skip fails the seed with a *MisuseError and ends the
         goroutine; Skipped is then true.
       - [tb-foreign-misuse] A T used from a goroutine the World didn't start
-        fails the seed with a *MisuseError.
-      - [tb-after-run] A T used after its run has ended panics, naming it.
+        fails the seed with a *MisuseError, and the goroutine goes on:
+        FailNow, Fatal and Skip from it return, never ending a goroutine
+        that isn't the run's (a finalizer's ends Go's finalizer goroutine,
+        [foreign-caller-survives]).
+      - [tb-after-run] A T used after its run has ended panics, naming it,
+        on the test's own goroutine (one running a test, subtest, benchmark or
+        fuzz function); from any other goroutine (a finalizer, a raw goroutine,
+        another run's) the call is dropped: a panic there would end the process,
+        and with it whatever seed it runs next.
       - [tb-headline] A failure's first line is the caller's file:line and
         the message's first line, or, for a testify message, its Error field:
         two different assertions have two Signatures.
@@ -15709,8 +15743,13 @@ type T struct {
         and the test fails naming the runs in flight and -dst.parallel=1. There
         the tree stays failed: only the first such run is caught (testing fails
         the test anyway), and the determinism check doesn't call its rerun,
-        which can't see it, a divergence. A tree that had failed before the run
-        (a worker mirrors the test's earlier failures) gives no report.
+        which can't see it, a divergence. A tree that had failed before the
+        run (a worker mirrors the test's earlier failures) gives no report.
+        In this process, a flip of only a t above the one given to Run or Sweep
+        (which a subtest running in parallel beside it, or a race report,
+        fails too) says so: its message is that the test tree failed during
+        the seed's run and another subtest or a race report may be the cause;
+        a flip of that t itself, or in a worker, says the seed's code failed it.
 
 func (t *T) ArtifactDir() string
     ArtifactDir is testing.TB's from Go 1.26: as testing's without -artifacts,
@@ -16322,9 +16361,11 @@ FUNCTIONS
 
 func As[T any](v any) (T, bool)
     As reports whether v, or what it wraps, is a T, and returns the first T
-    along v's Unwrap() any chain: a wrapper of a device keeps what the device
-    can do. It is dst.As for components (which also follows Unwrap() dst.FS and
-    dst.File), in a package that imports only std.
+    along v's Unwrap chain: a wrapper of a device keeps what the device can do.
+    It follows the Unwrap shapes dst.As does (Unwrap() any, Unwrap() dst.FS,
+    Unwrap() dst.File), so a fault finds a capability wherever the dst
+    helpers do; the dst ones by their names, as this package imports only std
+    ([std-only]).
 
 func Capability[T any](inj Injector) (T, bool)
     Capability returns the first T along inj's Unwrap chain: inj itself if it is
