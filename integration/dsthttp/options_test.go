@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,8 +243,12 @@ func TestMaxHeaderBytesModelled(t *testing.T) {
 // A nil Handler is http.DefaultServeMux in both Worlds.
 // Fails if: a pattern registered on http.DefaultServeMux isn't served
 // in either World.
+var nilHandlerRuns atomic.Int64
+
 func TestNilHandlerIsDefaultMux(t *testing.T) {
-	pattern := "/dsthttp-nil-handler-test"
+	// DefaultServeMux is process-wide and panics on a duplicate pattern:
+	// each run (-count>1) registers its own.
+	pattern := fmt.Sprintf("/dsthttp-nil-handler-test-%d", nilHandlerRuns.Add(1))
 	http.DefaultServeMux.HandleFunc(pattern, func(rw http.ResponseWriter, _ *http.Request) {
 		io.WriteString(rw, "from the default mux")
 	})
