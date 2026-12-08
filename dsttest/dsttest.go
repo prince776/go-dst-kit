@@ -275,6 +275,10 @@
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
 //     fire only during the fault phase, and never with fault.Points and
 //     service.outage off.
+//   - [points-overrides-not-dropped] Options.Points set with points.latency
+//     on and fault.Points not enabled (the points then only add latency,
+//     the overrides unused) fails every seed, naming the overrides and
+//     saying to enable fault.Points; with fault.Points enabled they apply.
 //   - [outages-explore] With service.outage the runner takes whole
 //     services down: every point of the service fails together.
 //   - [faults-independent] Turning faults on or off leaves the times of

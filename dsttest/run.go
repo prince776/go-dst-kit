@@ -406,7 +406,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
-	h.points = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	var problem string
+	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	if problem != "" {
+		h.Fail(errors.New(problem))
+	}
 	h.points.Gate = func(caller, svc string) points.Gate {
 		if m := h.hostNamed(svc); m != nil && m.service {
 			return gate{h, caller, svc, m}

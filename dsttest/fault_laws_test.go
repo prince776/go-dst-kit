@@ -540,3 +540,39 @@ func TestSkipIsARefusal(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [points-overrides-not-dropped]
+// Fails if: Options.Points set with points.latency on and fault.Points not
+// enabled runs on with the overrides silently unused, rather than failing
+// the seed naming them and fault.Points; or, the negative cases, the same
+// overrides with fault.Points enabled don't apply (a point set to always
+// fail passes) or fail the seed as unused, or points.latency without
+// overrides fails it.
+func TestPointsOverridesNotDropped(t *testing.T) {
+	run := func(faults fault.Mix, points map[string]dsttest.Point) (dsttest.Result, int) {
+		failed := 0
+		r := dsttest.RunSeed(1, dsttest.Options{Faults: faults, Points: points, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}, func(h *dsttest.Harness) {
+			h.Go(func(w *dst.World) {
+				for range 10 {
+					if dst.Do(w, "svc.put", func() error { return nil }) != nil {
+						failed++
+					}
+					w.Sleep(5 * time.Millisecond)
+				}
+			})
+		}, nil)
+		return r, failed
+	}
+	always := map[string]dsttest.Point{"svc.": {Fail: 1}}
+	r, _ := run(fault.Enable("points.latency"), always)
+	if r.Err == nil || !strings.Contains(r.Err.Error(), `Options.Points ["svc."] don't apply`) || !strings.Contains(r.Err.Error(), "fault.Points") {
+		t.Fatalf("overrides with points.latency alone: %v; want the seed failed naming them", r.Err)
+	}
+	r, failed := run(fault.Enable(fault.Points, "points.latency"), always)
+	if r.Err != nil || failed == 0 {
+		t.Fatalf("overrides with fault.Points enabled: err %v, %d failed calls; want them applied (calls failing), no problem", r.Err, failed)
+	}
+	if r, _ := run(fault.Enable("points.latency"), nil); r.Err != nil {
+		t.Fatalf("points.latency with no overrides: %v", r.Err)
+	}
+}

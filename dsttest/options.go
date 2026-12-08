@@ -116,7 +116,9 @@ type Options struct {
 	// {"objstore.put": {FailAfter: 0.1}} makes 10% of puts lose their
 	// reply. Points no prefix matches keep their per-seed draw: quiet in a
 	// third of seeds, else failing 0.1% to 20% of calls (a random share of
-	// those after acting), sometimes slowed by 1ms to 1s.
+	// those after acting), sometimes slowed by 1ms to 1s. They apply with
+	// fault.Points enabled; set with points.latency alone (which only
+	// slows points), every seed fails saying so.
 	Points map[string]Point
 	// Features pins workload features (Harness.Feature) on or off for
 	// every seed; the others are drawn per seed. The key "*" pins every

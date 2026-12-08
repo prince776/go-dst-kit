@@ -561,8 +561,11 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 // newRegistry builds a seed's fault-point registry. With fault.Points not
 // enabled, every point is quiet (service outages still fail them), unless
 // points.latency is on: then points add latency and never fail, so
-// crashes land between a request's steps.
-func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(string), logf func(string, ...any)) *points.Registry {
+// crashes land between a request's steps. problem is why Options.Points
+// can't apply ("" if they can): set with points.latency enabled and
+// fault.Points not, the points only add latency and the overrides go
+// unused ([points-overrides-not-dropped]).
+func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(string), logf func(string, ...any)) (r *points.Registry, problem string) {
 	ov := map[string]points.Config{}
 	for prefix, p := range opts.Points {
 		ov[prefix] = points.Config(p)
@@ -571,16 +574,25 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 	if !opts.Faults.Enables(fault.Points) {
 		// E1: points are the registry's until stage 2, which makes them
 		// faults of their own and removes this name.
-		if run.Call(faults.PointsLatency().Name()) != nil {
+		latency := faults.PointsLatency().Name()
+		if len(opts.Points) > 0 && opts.Faults.Enables(latency) {
+			var names []string
+			for k := range opts.Points {
+				names = append(names, k)
+			}
+			slices.Sort(names)
+			problem = fmt.Sprintf("dsttest: Options.Points %q don't apply: points.latency is on and fault.Points isn't, so the points only add latency and never fail. Enable fault.Points (fault.Enable(fault.Points, ...)) for the overrides to apply, or drop them ([points-overrides-not-dropped])", names)
+		}
+		if run.Call(latency) != nil {
 			slowOnly, ov = true, nil // latency only: no overrides
 		} else {
 			ov = map[string]points.Config{"": {}}
 		}
 	}
-	r := points.New(seed, ov)
+	r = points.New(seed, ov)
 	r.SlowOnly = slowOnly
 	r.Cover, r.Logf = cover, logf
-	return r
+	return r, problem
 }
 
 // faultStates are the run's enabled faults, on or off.
