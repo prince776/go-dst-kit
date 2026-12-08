@@ -277,18 +277,30 @@ func BenchmarkOpenRaw(b *testing.B) {
 	}
 }
 
-func opens(fsys dst.FS, n int) {
-	dst.WriteFile(fsys, "f", page, 0o644)
+func opens(fsys dst.FS, name string, n int) {
+	dst.WriteFile(fsys, name, page, 0o644)
 	for i := 0; i < n; i++ {
-		f, _ := dst.Open(fsys, "f")
+		f, _ := dst.Open(fsys, name)
 		f.Close()
 	}
 }
 
+// BenchmarkOpenReal is the production filesystem (no Options.Dir: the os
+// package, every name as given), which is what the gate guards, so it
+// opens by absolute name, as OpenRaw does.
 func BenchmarkOpenReal(b *testing.B) {
-	opens(realworld.New(realworld.Options{Dir: b.TempDir()}).FS(), b.N)
+	opens(realworld.New(realworld.Options{}).FS(), filepath.Join(b.TempDir(), "f"), b.N)
 }
-func BenchmarkOpenSim(b *testing.B) { inSim(b, func(w *dst.World) { opens(w.FS(), b.N) }) }
+
+// BenchmarkOpenRootedReal is the filesystem rooted at a Dir (a test
+// convenience: names are checked lexically, joined to the root, and
+// resolved against the World's working directory), so it costs a little
+// more than OpenReal. It is no gate: v0.2.0's rooted filesystem was an
+// os.Root, and openat from a directory is cheaper than a full path.
+func BenchmarkOpenRootedReal(b *testing.B) {
+	opens(realworld.New(realworld.Options{Dir: b.TempDir()}).FS(), "f", b.N)
+}
+func BenchmarkOpenSim(b *testing.B) { inSim(b, func(w *dst.World) { opens(w.FS(), "f", b.N) }) }
 
 // ---- fsync ----
 
