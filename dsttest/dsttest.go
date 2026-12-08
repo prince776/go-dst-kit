@@ -335,12 +335,6 @@
 //     ended at its timeout (a little before the test's -test.timeout) is
 //     one failed seed, "seed N hung: its worker gave no answer before the
 //     test's timeout", with the worker's goroutines.
-//   - [default-workers] With no worker count given (Options.Parallel,
-//     -dst.parallel), a run uses GOMAXPROCS workers, but no more than a
-//     quarter of the machine's physical memory holds at 512 MiB each
-//     (rounded to the nearest, at least 1): a 4 GB machine runs 2, a
-//     16 GB one up to 8, a 64 GB one up to 32. Where memory can't be
-//     read, GOMAXPROCS. A run so limited says so in its summary line.
 //   - [heap-limit] A seed whose memory in use grows, while it runs, by
 //     more than its worker's heap budget (-dst.budget heap:, which is
 //     also what replaces the worker; 0 for no limit) fails as a
