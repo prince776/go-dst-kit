@@ -115,3 +115,52 @@ func TestSeedFlagsShapeRun(t *testing.T) {
 		t.Errorf("with -dst.seed=7, Run didn't replay seed 7:\n%s", out)
 	}
 }
+
+// TestExploreFlagsHelper runs Run on a passing system with 4 seeds, when
+// run as a subprocess, printing how many runs it made and in how many an
+// interleaving pair was recorded.
+func TestExploreFlagsHelper(t *testing.T) {
+	if os.Getenv("DSTTEST_HELPER") != "exploreflags" {
+		t.Skip("subprocess helper for TestExploreFlags")
+	}
+	rep := Run(t, Options{Seeds: 4, Parallel: 1, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, breakSetup)
+	pairs := 0
+	for _, r := range rep.Results {
+		if len(r.firstPairs) > 0 {
+			pairs++
+		}
+	}
+	fmt.Printf("RUN runs=%d pairs=%d\n", len(rep.Results), pairs)
+}
+
+// Verifies: [seed-flags-shape-run]
+// Fails if: -dst.explore=9 doesn't make Run explore 9 runs instead of
+// sweeping its own 4 seeds, or -dst.exploreby=markers doesn't take the
+// interleaving pairs out of what it steers by (without the flag, an
+// exploration records them in its runs).
+func TestExploreFlags(t *testing.T) {
+	run := func(args ...string) (runs, pairs int) {
+		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestExploreFlagsHelper$", "-test.v", "-dst.bundle=off"}, args...)...)
+		cmd.Env = append(os.Environ(), "DSTTEST_HELPER=exploreflags")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if _, err := fmt.Sscanf(regexp.MustCompile(`RUN runs=\d+ pairs=\d+`).FindString(string(out)), "RUN runs=%d pairs=%d", &runs, &pairs); err != nil {
+			t.Fatalf("no RUN line in:\n%s", out)
+		}
+		return runs, pairs
+	}
+	if runs, _ := run(); runs != 4 {
+		t.Errorf("with no flag, Run made %d runs, want its own 4", runs)
+	}
+	if runs, _ := run("-dst.explore=9"); runs != 9 {
+		t.Errorf("with -dst.explore=9, Run made %d runs, want 9 explored", runs)
+	}
+	if _, pairs := run("-dst.explore=9"); pairs == 0 {
+		t.Errorf("an exploration by default recorded no interleaving pairs: the next check proves nothing")
+	}
+	if _, pairs := run("-dst.explore=9", "-dst.exploreby=markers"); pairs != 0 {
+		t.Errorf("with -dst.exploreby=markers, %d runs recorded interleaving pairs, want none", pairs)
+	}
+}
