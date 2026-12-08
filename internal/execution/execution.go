@@ -56,6 +56,10 @@
 //     before its hello, fails Do (with what it printed); a job it was
 //     given has no outcome. One that hung before its hello, until its
 //     timeout, fails Do saying it hung, with its goroutines.
+//   - [default-workers] With no count given, the number of workers is
+//     GOMAXPROCS, but no more than fit in a quarter of physical memory
+//     at 512 MiB each (rounded to the nearest, at least 1); GOMAXPROCS
+//     where memory can't be read (DefaultWorkers).
 //   - [worker-heap-default] With no heap budget given, a worker's is a
 //     quarter of the machine's physical memory shared by the n workers,
 //     at least 128 MiB and at most 1 GiB (DefaultHeap); 1 GiB where
@@ -74,6 +78,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/metrics"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -329,6 +334,9 @@ func (e *workers) start() (*worker, error) {
 	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
 	w.cmd = command(e.spawn, workerEnv+"=1")
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
+	if e.budget.Heap > 0 {
+		w.cmd.Env = append(w.cmd.Env, workerHeapEnv+"="+strconv.FormatUint(e.budget.Heap, 10))
+	}
 	w.cmd.Stdout, w.cmd.Stderr = w.out, w.out
 	w.cmd.ExtraFiles = []*os.File{jobsR, resW} // fd 3, fd 4
 	if err := w.cmd.Start(); err != nil {
@@ -605,6 +613,35 @@ func how(waitErr error, output string) string {
 // ---- the worker side ----
 
 const workerEnv = "DST_EXECUTION_WORKER"
+
+// workerHeapEnv hands a worker its heap budget (bytes).
+const workerHeapEnv = "DST_EXECUTION_WORKER_HEAP"
+
+// WorkerHeap is this worker's heap budget in bytes (Budget.Heap), 0 in a
+// process that isn't a worker or whose budget has no heap part.
+func WorkerHeap() uint64 {
+	n, _ := strconv.ParseUint(os.Getenv(workerHeapEnv), 10, 64)
+	return n
+}
+
+// HeapInUse is the memory the Go runtime holds for live and not yet
+// collected objects, goroutine stacks and its own tables: what the
+// process has in use, not what it keeps free or has given back. A run's
+// heap check compares it before and during the run.
+func HeapInUse() uint64 {
+	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}, {Name: "/memory/classes/heap/free:bytes"}}
+	metrics.Read(s)
+	for _, x := range s {
+		if x.Value.Kind() != metrics.KindUint64 {
+			return 0
+		}
+	}
+	t, r, f := s[0].Value.Uint64(), s[1].Value.Uint64(), s[2].Value.Uint64()
+	if r+f > t {
+		return 0
+	}
+	return t - r - f
+}
 
 // IsWorker reports whether this process is a worker (Serve's).
 func IsWorker() bool { return os.Getenv(workerEnv) != "" }

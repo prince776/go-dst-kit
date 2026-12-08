@@ -198,17 +198,56 @@ whichever is fewer. For example:
   goroutines parked. `parked` binds at about 170 seeds, near 30 MB.
 
 The worker reports these numbers **after each run's answer**, and the
-parent checks them then. Nothing is measured during a run. So:
+parent checks them then.
 
-- **A single run is not bounded.** One run can grow past the heap
-  budget, and the worker is retired after it answers.
-- **A worker is bounded by its budget plus its last run.** It was under
-  its heap share when its last run started, and grows by at most that
-  run's peak.
-- **The total** is about N × (heap share + the largest run's peak), plus
-  the parent's Reports. By default that is about a quarter of memory,
-  plus the peaks. A retired worker exits as its replacement starts, so
-  both exist for a moment.
+**The default number of workers** is GOMAXPROCS, but no more than a
+quarter of physical memory holds at 512 MiB each, rounded to the
+nearest, and at least 1 ([default-workers]):
+
+| Memory | 2 cores | 4 cores | 8 cores | 16 cores |
+|---|---|---|---|---|
+| 4 GB | 2 | 2 | 2 | 2 |
+| 8 GB | 2 | 4 | 4 | 4 |
+| 16 GB | 2 | 4 | 8 | 8 |
+| 64 GB | 2 | 4 | 8 | 16 |
+
+The heap share above is then at least about 512 MiB when memory set the
+count. When it did, the sweep's summary line says so. `-dst.parallel`
+overrides the count; where physical memory can't be read, it is GOMAXPROCS.
+
+**A run is bounded while it runs too** ([heap-limit]). Every 256 steps
+(and at steps 1, 2, 4, ... before that, and once at the end) the run
+reads the memory the Go runtime has in use. If it grew past the worker's
+heap budget since the run began, the run collects garbage and reads
+again; if it is still past, the seed fails with a `LimitError`:
+
+```
+heap: the run's memory in use grew by 612 MiB, to 700 MiB, past the 512 MiB a worker's heap budget allows (-dst.budget heap:); ...
+```
+
+The check is a read of three runtime counters, so its cost is far below
+a step's. A step that allocates the whole excess between two samples is
+caught at the next one, so a runaway allocation in a single step (one
+`make` of many GiB) can still take the worker down; that is reported as
+the usual crash. In `-dst.inprocess` the limit is the budget of every
+seed at once, since the memory is shared.
+
+What the machine does with memory is not the seed's doing, so a heap
+failure is not rerun to check determinism, has no bundle, and may not
+fail again on replay (`-dst.seed` runs with no limit); it is not part
+of the run's fingerprint. To see what a seed holds, replay it and take a
+heap profile, or raise `heap` and run it. `heap:0` turns the limit off.
+
+So:
+
+- **A single run is bounded** by its worker's heap budget, past the
+  memory it started with, up to the sampling interval.
+- **A worker is bounded by its budget plus one run's limit**: it was
+  under its heap share when its last run started, and that run can grow
+  by at most the limit.
+- **The total** is about N × (heap share + a run's growth), plus the
+  parent's Reports: at most about half of memory by default. A retired
+  worker exits as its replacement starts, so both exist for a moment.
 
 **Hung workers.** A worker's `-test.timeout` is the test's remaining
 time minus a margin (a tenth, between 1 and 30 seconds). A run that

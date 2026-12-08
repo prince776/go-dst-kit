@@ -335,6 +335,21 @@
 //     ended at its timeout (a little before the test's -test.timeout) is
 //     one failed seed, "seed N hung: its worker gave no answer before the
 //     test's timeout", with the worker's goroutines.
+//   - [default-workers] With no worker count given (Options.Parallel,
+//     -dst.parallel), a run uses GOMAXPROCS workers, but no more than a
+//     quarter of the machine's physical memory holds at 512 MiB each
+//     (rounded to the nearest, at least 1): a 4 GB machine runs 2, a
+//     16 GB one up to 8, a 64 GB one up to 32. Where memory can't be
+//     read, GOMAXPROCS. A run so limited says so in its summary line.
+//   - [heap-limit] A seed whose memory in use grows, while it runs, by
+//     more than its worker's heap budget (-dst.budget heap:, which is
+//     also what replaces the worker; 0 for no limit) fails as a
+//     LimitError whose message starts "heap:" and names its size and
+//     the limit, in a worker process and in this one (the budget of
+//     every seed at once). Memory the collector would free doesn't
+//     count. The failure depends on the machine, so it is never
+//     rerun for determinism, never bundled, and adds nothing to the
+//     run's fingerprint; a replay may not reproduce it.
 //   - [worker-recycle] A worker whose runs left its budget of goroutines
 //     parked for good, or of heap, or of runs, is replaced.
 //   - [no-seed-in-coordinator] Under worker processes, no run of a sweep,
@@ -634,7 +649,7 @@ var (
 	flagSeeds     = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
 	flagFirst     = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
 	flagVerbose   = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
-	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS)")
+	flagParallel  = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
 	flagStrict    = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagKeep      = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON      = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)

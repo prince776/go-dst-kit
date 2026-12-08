@@ -61,6 +61,10 @@ type runner struct {
 	cutoff   time.Time
 	cut      bool
 	hits0    map[string]int64 // in this process: the plant counters at the start
+	// heapLimit is how far a run's memory in use may grow ([heap-limit]):
+	// a worker's heap budget, or in this process the budget of every
+	// seed at once; 0: no limit.
+	heapLimit uint64
 }
 
 // The worker's target: the test (by name) and which of its Runners.
@@ -145,6 +149,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		want, _ := strconv.Atoi(idx)
 		if name == t.Name() && want == n {
 			checkPriorMet(name, want)
+			r.heapLimit = execution.WorkerHeap()
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)
@@ -164,6 +169,11 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		r.deadline, r.cutoff = d, cutoffOf(d, procStart)
 	}
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
+		b := budget(opts.Parallel)
+		if opts.budget != nil {
+			b = *opts.budget
+		}
+		r.heapLimit = b.Heap * uint64(max(opts.Parallel, 1))
 		r.ex = execution.InProcess(opts.Parallel, r.handle)
 		r.hits0 = plantcount.All()
 	} else {
@@ -378,6 +388,7 @@ func (r *runner) handle(body []byte) []byte {
 		return encodeResult(rr)
 	}
 	o := q.Variant.apply(r.opts)
+	o.heapLimit = r.heapLimit
 	o.recordPairs = q.Pairs
 	switch q.Want {
 	case wantSteps:
@@ -465,7 +476,9 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 		switch k.what {
 		case "run":
 			results[k.of] = res
-			if res.Err != nil || k.of < checks {
+			// A heap failure is the machine's, not the seed's: a rerun
+			// would pass and be called nondeterminism ([heap-limit]).
+			if !isHeapLimit(res.Err) && (res.Err != nil || k.of < checks) {
 				// Fresh, not just avoided: a worker that has run other
 				// seeds may carry what they left behind (process-wide
 				// pools, package state), and the check must not land on
@@ -509,6 +522,9 @@ func (r *runner) bundle(res Result) (string, error) {
 	dir := bundleDir(r.t.Name(), res.Path)
 	if dir == "" || r.skip {
 		return "", nil
+	}
+	if isHeapLimit(res.Err) {
+		return "", errors.New("a heap failure depends on the machine's memory and the Go runtime: a rerun may not reproduce it")
 	}
 	var why string
 	var crashed error

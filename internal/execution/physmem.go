@@ -34,3 +34,24 @@ func DefaultHeap(mem uint64, n int) uint64 {
 	}
 	return min(max(mem/4/uint64(max(n, 1)), 128<<20), 1<<30)
 }
+
+// WorkerHeapRef is the heap a worker is counted as needing when the
+// default number of workers is worked out ([default-workers]): 512 MiB.
+const WorkerHeapRef = 512 << 20
+
+// DefaultWorkers is how many workers a run starts when the test sets no
+// count ([default-workers]): procs (GOMAXPROCS), but no more than fit
+// in a quarter of physical memory mem at WorkerHeapRef each (rounded to
+// the nearest), and at least 1. With mem unknown (0) it is procs. capped
+// says that memory, not procs, set it.
+func DefaultWorkers(mem uint64, procs int) (n int, capped bool) {
+	procs = max(procs, 1)
+	if mem == 0 {
+		return procs, false
+	}
+	fit := int(min((mem/4+WorkerHeapRef/2)/WorkerHeapRef, 1<<20))
+	if fit < procs {
+		return max(fit, 1), true
+	}
+	return procs, false
+}

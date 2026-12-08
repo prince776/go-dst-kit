@@ -44,3 +44,43 @@ func TestWorkerHeapDefault(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [default-workers]
+// Fails if: the default worker count isn't min(procs, a quarter of
+// memory over 512 MiB, rounded to the nearest), at least 1 and procs
+// with memory unknown; or capped is set when procs set the count.
+func TestDefaultWorkers(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		mem    uint64
+		procs  int
+		want   int
+		capped bool
+	}{
+		// 4 / 8 / 16 / 64 GB, with 2 / 4 / 8 / 16 cores.
+		{4 * gib, 2, 2, false}, {4 * gib, 4, 2, true}, {4 * gib, 8, 2, true}, {4 * gib, 16, 2, true},
+		{8 * gib, 2, 2, false}, {8 * gib, 4, 4, false}, {8 * gib, 8, 4, true}, {8 * gib, 16, 4, true},
+		{16 * gib, 2, 2, false}, {16 * gib, 4, 4, false}, {16 * gib, 8, 8, false}, {16 * gib, 16, 8, true},
+		{64 * gib, 2, 2, false}, {64 * gib, 4, 4, false}, {64 * gib, 8, 8, false}, {64 * gib, 16, 16, false},
+		// What Linux reports for "16 GB" is a little less: still 8.
+		{16314880 << 10, 8, 8, false},
+		{3800 << 20, 8, 2, true},
+		{1 * gib, 8, 1, true},   // little memory: one worker
+		{256 << 20, 8, 1, true}, // the floor
+		{0, 8, 8, false},        // memory unknown
+		{16 * gib, 0, 1, false}, // procs below 1
+	} {
+		n, capped := DefaultWorkers(c.mem, c.procs)
+		if n != c.want || capped != c.capped {
+			t.Errorf("DefaultWorkers(%d MiB, %d procs) = %d, %v; want %d, %v", c.mem>>20, c.procs, n, capped, c.want, c.capped)
+		}
+	}
+	// The workers' heap share at those counts is never under the
+	// reference: 512 MiB, once memory limits the count.
+	for _, mem := range []uint64{4 * gib, 8 * gib, 16 * gib, 64 * gib} {
+		n, _ := DefaultWorkers(mem, 64)
+		if h := DefaultHeap(mem, n); h < WorkerHeapRef-WorkerHeapRef/16 {
+			t.Errorf("%d GiB: %d workers get %d MiB each, under the reference", mem/gib, n, h>>20)
+		}
+	}
+}

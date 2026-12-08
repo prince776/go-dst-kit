@@ -50,6 +50,23 @@ ends the in-flight work and its effect never lands; a crash of the
 caller's host doesn't. Faults on the call decide whether it fails
 before or after acting, or slows down.
 
+### Workers and memory
+
+The default number of workers is GOMAXPROCS, but no more than a quarter
+of the machine's memory holds at 512 MiB each (at least 1): an 8-core
+16 GB laptop runs 8, a 4 GB box 2. On Linux the memory counted is the
+least of the machine's and the process's cgroup limit (v2 `memory.max`,
+else v1), so a 4 GB container on a 64 GB host counts as 4 GB. A sweep
+the memory capped says so in its summary line; `-dst.parallel` sets the
+count. A worker is replaced when it has used up its budget
+(`-dst.budget`: runs, parked goroutines, heap), and a seed whose memory
+grows past the worker's heap budget while it runs fails as a
+`LimitError` starting `heap:`, with its size and the limit and the usual
+replay line, instead of taking the worker down. That failure depends on
+the machine: it is not rerun for determinism, has no bundle, may not
+reproduce on replay, and never enters a fingerprint. `-dst.budget=heap:0`
+turns the limit off.
+
 ### Finding bugs
 
 - **Faults** for hosts (power loss, kills, pauses, mass restarts, loss),

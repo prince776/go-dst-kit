@@ -101,7 +101,10 @@ type Options struct {
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).
 	KeepPools bool
-	// Parallel is how many seeds run at once (default GOMAXPROCS).
+	// Parallel is how many seeds run at once (-dst.parallel). The default
+	// is GOMAXPROCS, but no more workers than fit in a quarter of the
+	// machine's memory at 512 MiB each (at least 1): 8 on 16 GB, 2 on
+	// 4 GB. A run capped says so in its summary line.
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
 	// first few; -dst.keepgoing sets it for Run alone.
@@ -139,6 +142,9 @@ type Options struct {
 	// inProcess makes a runner run in this process (the kit's tests of
 	// other things that chain sweeps: see runner).
 	inProcess bool
+	// heapLimit is how far a run's memory in use may grow while it runs
+	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
+	heapLimit uint64
 	// budget replaces the workers' budget (tests only).
 	budget *execution.Budget
 	// Corpus is the directory of saved failing paths, replayed by Run
@@ -224,7 +230,7 @@ func (o *Options) defaults() {
 		e.By = []string{"markers", "order", "pairs", "states", "progress"}
 	}
 	if o.Parallel == 0 {
-		o.Parallel = runtime.GOMAXPROCS(0)
+		o.Parallel, _ = defaultParallel()
 	}
 	if *flagParallel > 0 {
 		o.Parallel = *flagParallel
@@ -264,4 +270,11 @@ func keptOwnSeeds(t testing.TB, what string, o Options) {
 		return
 	}
 	t.Logf("dsttest: this %s ran its own %d seeds from %d: -dst.seed and -dst.path replay a path through Run only (dsttest.RunPath replays one in code)", what, o.Seeds, o.FirstSeed)
+}
+
+// defaultParallel is the worker count when none is set: GOMAXPROCS, or
+// fewer where the machine's memory doesn't hold that many workers
+// ([default-workers]); capped says memory set it.
+func defaultParallel() (n int, capped bool) {
+	return execution.DefaultWorkers(execution.PhysicalMemory(), runtime.GOMAXPROCS(0))
 }

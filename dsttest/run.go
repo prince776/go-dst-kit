@@ -16,6 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -283,6 +284,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			return true
 		},
 	}
+	var hc *heapCheck
+	if opts.heapLimit > 0 {
+		hc = newHeapCheck(opts.heapLimit)
+	}
 	var newNet func(env *devenv.Env) device.Network
 	if opts.Network != nil {
 		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
@@ -312,6 +317,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		OnBreak:       opts.breakHook(),
 		Watchdog:      opts.watchdogFor(),
 		AfterStep: func() error {
+			if hc != nil {
+				if err := hc.step(); err != nil {
+					return err
+				}
+			}
 			for _, a := range h.always {
 				if err := a.fn(); err != nil {
 					if h.rec != nil {
@@ -448,6 +458,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			}
 		}
 	})
+	if hc != nil && r.Err == nil {
+		r.Err = hc.sample() // what the run still holds at its end
+	}
 	if rec != nil {
 		rec.done(h)
 	}
@@ -599,6 +612,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
 	opts.runFlags()
+	cappedBy := ""
+	if opts.Parallel == 0 && *flagParallel == 0 {
+		if n, capped := defaultParallel(); capped {
+			cappedBy = fmt.Sprintf(", %d workers, not %d: a quarter of this machine's %d MiB memory holds %d at %d MiB each (-dst.parallel overrides)", n, runtime.GOMAXPROCS(0), execution.PhysicalMemory()>>20, n, execution.WorkerHeapRef>>20)
+		}
+	}
 	run := newRunner(t, opts, setup)
 	if run.skip {
 		return run.replayed() // a worker's earlier call: see runner
@@ -620,7 +639,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if run.shard.on() {
 		t.Logf("%s: the %d seeds of %d from %d that are this shard's", run.shard, rep.Runs, run.opts.Seeds, rep.FirstSeed)
 	}
-	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps)
+	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps%s", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps, cappedBy)
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}

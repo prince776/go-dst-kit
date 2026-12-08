@@ -86,6 +86,7 @@ type errRecord struct {
 	How   string // EndedError
 	Out   string // EndedError's Output, RaceError's Report
 	Seed  uint64 // EndedError, RaceError
+	Heap  bool   // LimitError: the heap limit's
 }
 
 func encodeErr(err error) *errRecord {
@@ -126,7 +127,7 @@ func encodeErr(err error) *errRecord {
 	case errors.As(err, &mis):
 		r.Type, r.Msg, r.Stack = "misuse", mis.Message, mis.Stack
 	case errors.As(err, &lim):
-		r.Type, r.Msg = "limit", lim.Message
+		r.Type, r.Msg, r.Heap = "limit", lim.Message, lim.heap
 	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
 		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
 	}
@@ -158,7 +159,7 @@ func (r *errRecord) decode() error {
 	case "misuse":
 		kit = &MisuseError{Message: r.Msg, Stack: r.Stack}
 	case "limit":
-		kit = &LimitError{Message: r.Msg}
+		kit = &LimitError{Message: r.Msg, heap: r.Heap}
 	case "race":
 		kit = &RaceError{Seed: r.Seed, Report: r.Out}
 	default:
@@ -308,8 +309,14 @@ type MisuseError struct {
 func (e *MisuseError) Error() string { return e.Message + "\n" + e.Stack }
 
 // LimitError fails a run past its limits (Options.MaxSteps, or the
-// simulated time's): it didn't finish.
-type LimitError struct{ Message string }
+// simulated time's): it didn't finish. A run whose heap grew past its
+// worker's heap limit ([heap-limit]) fails with one too, its message
+// starting "heap:".
+type LimitError struct {
+	Message string
+	// heap marks the heap limit's: the machine decides it, not the seed.
+	heap bool
+}
 
 func (e *LimitError) Error() string { return e.Message }
 

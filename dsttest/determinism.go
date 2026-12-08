@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -74,6 +75,9 @@ func outcome(r Result) string {
 }
 
 func compare(a, b Result) *Divergence {
+	if isHeapLimit(a.Err) || isHeapLimit(b.Err) {
+		return nil
+	}
 	if a.Fingerprint == b.Fingerprint && outcome(a) == outcome(b) {
 		return nil
 	}
@@ -87,4 +91,12 @@ func compare(a, b Result) *Divergence {
 	}
 	d.Step = uint64(n) * 1000
 	return d
+}
+
+// isHeapLimit reports whether err is a run's heap limit failure
+// ([heap-limit]): decided by the machine, so no replay or rerun is
+// expected to agree with it.
+func isHeapLimit(err error) bool {
+	var lim *LimitError
+	return errors.As(err, &lim) && lim.heap
 }
