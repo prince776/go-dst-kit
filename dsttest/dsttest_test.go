@@ -1165,7 +1165,7 @@ func TestRunCrossProcessReplay(t *testing.T) {
 			h.Go(func(w *dst.World) {
 				d := time.Duration(1+w.Rand().IntN(5)) * time.Millisecond
 				if perProcess {
-					d = time.Duration(os.Getpid()) * time.Microsecond // differs in every process
+					d = time.Duration(os.Getpid()%100_000) * time.Microsecond // differs in every process, under 100ms whatever the PID
 				}
 				w.Sleep(d)
 			})
