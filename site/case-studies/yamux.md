@@ -65,12 +65,13 @@ echoed in at least one seed. 50 seeds with resets and latency spikes
 take under a second.
 
 The planted bugs (run with `dsttest.Plants` and `go test -tags
-dstbugs`) are `dstbugs.Bug` switches in yamux:
+dstbugs`) are `dstbugs.Bug` switches in yamux. Measured on upstream
+hashicorp/yamux @ `98ba9c9` with go-dst-kit v0.3.0:
 
 | Plant | Caught by | Seeds failing |
 |---|---|---|
-| `frame-copied-twice`: a frame's first byte is buffered twice | every echo is exact | 48 of 50 |
-| `window-update-never-sent`: updates without flags are dropped, so a stream past the window stalls | with no faults, every stream completes | 46 of 50 |
+| `frame-copied-twice`: a frame's first byte is buffered twice | every echo is exact | 48 of 50 (281 of 300) |
+| `window-update-never-sent`: updates without flags are dropped, so a stream past the window stalls | with no faults, every stream completes | 46 of 50 (272 of 300) |
 
 The 5s stream deadline, inside the 10s phases, turns a stall into a
 failed stream for the named check. Without it, a stall would show up as
@@ -79,11 +80,11 @@ the runner's "workload goroutines too slow" failure
 
 ## 5. What it found
 
-The first sweep failed with nothing planted. Seed 31 read 262,144 of a
+The first sweep failed with nothing planted: a reader took 262,144 of a
 stream's 409,041 bytes, and then `io.EOF`. A connection reset kills the
 session, and yamux force-closes its streams as if they had ended
-normally, so a reader takes a cut-short stream for a whole one. This
-happened in 6 of 100 seeds.
+normally, so a reader takes a cut-short stream for a whole one. On
+v0.3.0 this happens in 5 of 100 seeds (29 of 300), first seed 4.
 
 The harness counts a stream whose session died as failed, as an
 application must. The candidate fix below passes without that
@@ -95,8 +96,8 @@ workaround.
 |---|---|
 | **Bug** | A connection reset force-closes the session's streams as if they had ended: `Read` returns `io.EOF`, so a reader takes a cut-short stream for a whole one |
 | **Invariant** | `every echo is exact`: a stream that ends delivered every byte written to it |
-| **Faults and plants** | network faults (connection resets, latency spikes). The plants `frame-copied-twice` and `window-update-never-sent` show the two checks catch their bugs |
-| **Seeds to catch** | 6 of 100 seeds |
+| **Faults and plants** | network faults (connection resets, latency spikes) — the **default** profile; yamux has no disk. The plants `frame-copied-twice` and `window-update-never-sent` show the two checks catch their bugs |
+| **Seeds to catch** | 5 of 100 seeds (29 of 300) |
 | **Upstream status** | not reported (a draft is kept with the adoption) |
 | **Fix** | candidate: `dstbugs.Fix("reset-is-not-eof")`, under which such streams read `ErrConnectionReset`. It passes the same sweep |
 

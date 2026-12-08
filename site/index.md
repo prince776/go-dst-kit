@@ -24,7 +24,7 @@ features:
   - title: Every failure replays
     details: Same seed and code, same run. A bug that took ten thousand runs to find replays with one command, every scheduling decision logged.
   - title: Proven on real systems
-    details: 15 bugs in hashicorp/raft, 11 in rosedb, findings in pebble, memberlist and go-diskqueue. Most lose acknowledged data or leave a cluster unable to elect a leader.
+    details: 15 bugs in hashicorp/raft, 15 in rosedb, findings in pebble, memberlist and go-diskqueue. Most lose acknowledged data or leave a cluster unable to elect a leader.
     link: /case-studies/
     linkText: The case studies
 ---

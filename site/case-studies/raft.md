@@ -36,7 +36,7 @@ return, a crash during a call keeps a prefix of its entries, and reads
 see every completed call. Snapshots are on the simulated disk. Most
 sweeps use raft's timeouts divided by 5, to fit more leader changes into
 a 10 second fault phase. The gray sweeps use raft's own defaults, because on a fifth of the defaults a
-round trip over a slow link outlasts an election timeout (6 of 200 gray
+round trip over a slow link outlasts an election timeout (some gray
 seeds never elected a leader again). A run is a 10 second fault phase and
 a 10 second recovery phase without faults.
 
@@ -73,28 +73,25 @@ Leadership transfers, and manual outage recovery, were added later.
 | every member catches up | after the faults | a follower that stops advancing |
 | leaders hold every committed entry (earlier terms) | after every step | a leader missing committed entries |
 
-**Planted bugs.** Each check is shown to fail on a bug meant for it:
-
-| Plant | Caught by | Seeds failing |
-|---|---|---|
-| `vote-twice` | one leader per term | 9 of 50 |
-| `skip-prev-log-term` | the nodes applied the same sequence | 1 of 50 |
-| `accept-stale-leader` | linearizability | 5 of 50 |
-| `readindex-without-barrier` (a naive ReadIndex) | linearizability | 3 of 50 |
-| a store that skips fsync | acknowledged writes survive | 17 of 50 |
-| `vote-ignores-log` | leaders hold every committed entry | 33 of 300 |
-| `nonvoter-can-lead` | only voters are elected | 4 of 1,000 |
-| `transfer-flag-sticks` | the cluster recovers | half the seeds that draw transfers |
+**Planted bugs.** Each check is shown to fail on a bug meant for it.
+Examples: `vote-twice` fails "at most one leader per term",
+`skip-prev-log-term` fails "the nodes applied the same sequence",
+`readindex-without-barrier` (a naive ReadIndex) and `accept-stale-leader`
+fail the linearizability check, a store that skips fsync fails
+"acknowledged writes survive", `vote-ignores-log` fails "leaders hold
+every committed entry", `nonvoter-can-lead` fails "only voters are
+elected", and `transfer-flag-sticks` fails "the cluster recovers".
+Section 3 has their measured rates on v0.3.0.
 
 `quorum-off-by-one` (an upstream bug: even configurations commit on half
 their voters) is invisible inside raft's model, because a commit quorum
 of N/2 still intersects every election quorum. It loses writes only if a
 node forgets what it acknowledged, and a scripted test with amnesia shows
-that. Two planted bugs were never found, by plain sweeps, guided
-exploration or signals built from their preconditions:
-`commit-previous-term` (Raft's Figure 8) and `config-change-before-noop`.
-Both need an interleaving of term changes and membership changes that
-the workloads rarely make.
+that. One planted bug, `config-change-before-noop`, was never found, by
+plain sweeps, guided exploration or signals built from its preconditions:
+it needs an interleaving of term changes and membership changes that
+the workloads rarely make. (`commit-previous-term`, Raft's Figure 8, was
+in the same position until v0.3.0 caught it — see section 3.)
 
 ## 2. What it found
 
@@ -105,23 +102,31 @@ upstream. Findings 6.1 and 6.19 to 6.23 have drafts, and 6.20 to 6.23
 each have a test on upstream's own helpers, with no simulation, that
 fails on upstream `main` and passes with the fix.
 
-| # | Bug | Caught by | Faults needed | How often | Upstream status |
+Measured on upstream hashicorp/raft @ `dd4346d` with go-dst-kit v0.3.0.
+"Fault profile" names what a finding needs to show: **default** (the
+ordinary sweeps' faults), **writeback** (power-loss effects on the disk:
+torn writes, holes, lost unsynced data), or **strict POSIX**
+(`disk.fsync-strict`, `disk.torn-bytes` — what POSIX allows and a default
+Linux file system does not do). "How often" is the v0.3.0 rate; the
+scripted reproducers and phase3 cells are described in section 3.
+
+| # | Bug | Caught by | Fault profile | How often (v0.3.0) | Upstream status |
 |---|---|---|---|---|---|
-| 6.1 | A lagging voter's stale configuration rejects the only candidate that could win: a live majority, no leader ever | the cluster recovers | one partition, one server replaced, one server lost for good | scripted: 15 of 20 seeds. First seen in the membership sweep; gray seed 175 | not reported. The symptom matches open issue #472 |
-| 6.2 | A crash inside `BootstrapCluster` leaves a node that can never lead (it saved the term, then crashed before the configuration entry) | the cluster recovers | a crash in the one-write window, widened by a slow disk | gray seed 54 | not reported |
+| 6.1 | A lagging voter's stale configuration rejects the only candidate that could win: a live majority, no leader ever | the cluster recovers | default (one partition, one server replaced, one server lost for good) | scripted reproducer: 20 of 20 seeds stall, 20 of 20 recover with the fix | not reported. The symptom matches open issue [#472](https://github.com/hashicorp/raft/issues/472) |
+| 6.2 | A crash inside `BootstrapCluster` leaves a node that can never lead (it saved the term, then crashed before the configuration entry) | the cluster recovers | writeback (a crash in the one-write window, widened by a slow disk) | scripted reproducer, both directions | not reported |
 | 6.3 | A demoted leader shuts down (with `ShutdownOnRemove`, the default), while a demoted follower does not | | | a question, not a bug | not reported |
-| 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | `TrailingLogs` 0 (also 4) | seed 11 of `TestDSTEverything`; 2 of 400 when found | overlaps open issue #697 |
-| 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | EIO reading a snapshot | seeds 99 and 190 of the disk-error sweep | not reported |
-| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | none beyond the ordinary sweeps' | 13 of 250 seeds | already open: #695 |
-| 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | leadership transfers | 3 of 250 seeds | already open: #696 |
-| 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | a failed fsync on a follower | seed 240 of 400 (disk-error sweep) | the root cause of open issue #612 |
-| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | the strict membership sweep | seed 266 of 400 | already open: #697 |
-| 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | an fsync EIO while demoting a server | seed 149 of 300 | not reported |
-| 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | power loss with directory changes surviving out of order | 11 of 200 seeds; seeds 1 and 1001 on first run | already open: #744, with a pull request (#745) |
-| 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | kills and an fsync EIO | seed 11 of 300 | a 2016 TODO in the code; not reported |
-| 6.21 | A voter that a pending change removes holds the only copy of it and will not run: no leader, ever | the cluster recovers | a server added then removed, the leader lost for good | guided only; 0 of 300 plain seeds | not reported. Relates to open issue #635 |
-| 6.22 | A transient read error on a snapshot's metadata makes raft forget the snapshot: an empty node votes away committed entries | leaders hold every committed entry | an EIO on a snapshot's `meta.json` after a compaction | guided only; 0 of 300 plain seeds | not reported |
-| 6.23 | A follower's snapshot index goes backwards. As leader it resends one snapshot forever | every member catches up | an `InstallSnapshot` landing while a local snapshot is written | plain seed 13725; 0 of 1,000 plain seeds from seed 1 | not reported |
+| 6.11 | A follower mishandles its own snapshot boundary: a livelock, then a panic (`log not found`) | a panic in the sweep | default | seed 199 of the membership sweep (1 of 300); the scripted reproducer fails on upstream both ways | overlaps open issue [#697](https://github.com/hashicorp/raft/issues/697) |
+| 6.12 | An unreadable newest snapshot makes startup panic | a panic at start | writeback (EIO reading a snapshot) | scripted reproducer: upstream panics, the fix errors instead | not reported |
+| 6.13 | A heartbeat handled on the transport's goroutine sets the term back, on disk too | terms never go back | default | 5 of 200 phase3 seeds (stopped at the 5-failure limit), first seed 9 | already open: [#695](https://github.com/hashicorp/raft/issues/695) |
+| 6.14 | A transfer goroutine stuck on a send: the re-elected leader refuses every write | the cluster recovers | default (leadership transfers) | not found at 300 seeds; found 2 of 3,000 (first seed 2063) and by guided exploration at the recorded budget | already open: [#696](https://github.com/hashicorp/raft/issues/696) |
+| 6.16 | A rejected pipelined append deadlocks replication to that follower for good | every member catches up | writeback (a failed fsync on a follower) | scripted reproducer: 5 of 5 stall upstream, 0 with the fix; 6 of 125 phase3 seeds (5-failure limit), first seed 28 | the root cause of open issue [#612](https://github.com/hashicorp/raft/issues/612) |
+| 6.17 | `InstallSnapshot` keeps a log that conflicts with the snapshot (Figure 13, rule 7) | the logs match | default | not found at 300 seeds or at the recorded guided budget on v0.3.0; the interleaving is rarer than those budgets | already open: [#697](https://github.com/hashicorp/raft/issues/697) |
+| 6.18 | A leader keeps a configuration its log never got, after a failed log write | the members agree on the configuration | writeback (an fsync EIO while demoting a server) | scripted reproducer, both directions | not reported |
+| 6.19 | A snapshot's files can vanish in a power loss: the snapshot directory is never synced | start failure, every member catches up, the cluster recovers | strict POSIX (a missing directory fsync, hidden by the default disk) | not found at 300 seeds by default; 5 of 125 under `faults.StrictPOSIX()` (bug-free control 0 of 300) | already open: [#744](https://github.com/hashicorp/raft/issues/744), with a pull request ([#745](https://github.com/hashicorp/raft/pull/745)) |
+| 6.20 | A failed append after a log truncation leaves the follower's last index naming deleted entries: a panic | a panic (`log not found`) | writeback (kills and an fsync EIO) | scripted reproducer, both directions | a 2016 TODO in the code; not reported |
+| 6.21 | A voter that a pending change removes holds the only copy of it and will not run: no leader, ever | the cluster recovers | default (a server added then removed, the leader lost for good) | guided only: not found in 1,000 guided runs on v0.3.0; the scripted reproducer fails on upstream both ways | not reported. Relates to open issue [#635](https://github.com/hashicorp/raft/issues/635) |
+| 6.22 | A transient read error on a snapshot's metadata makes raft forget the snapshot: an empty node votes away committed entries | leaders hold every committed entry | writeback (an EIO on a snapshot's `meta.json` after a compaction) | guided only: not found in 1,000 guided runs on v0.3.0; the scripted reproducer fails on upstream both ways | not reported |
+| 6.23 | A follower's snapshot index goes backwards. As leader it resends one snapshot forever | every member catches up | default (an `InstallSnapshot` landing while a local snapshot is written) | found by a plain seed with the other fixes on; the scripted reproducer fails on upstream both ways | not reported |
 
 ### Notable findings
 
@@ -139,8 +144,8 @@ The rule came with a 2022 change to stop nodes that missed a
 configuration change from disrupting elections. The candidate fix applies
 the membership checks only when the candidate's log is not ahead of the
 receiver's, and keeps that protection. It sits on a branch based on
-upstream `main`, with two tests in raft's own style. The first fails 3 of
-3 runs before the fix and passes 20 of 20 after.
+upstream `main`, with two tests in raft's own style: the stall
+reproduces without the fix and is gone with it.
 
 **A snapshot index that goes backwards (6.23).** `takeSnapshot` sets the
 last snapshot to the one it just wrote, unconditionally. On a follower, an
@@ -183,13 +188,16 @@ with wide sweeps.
 
 ## 3. Confirmation
 
-Every known bug was run again at 300 seeds per cell on unmodified
-upstream code with only the bug's switch set.
+Every known bug was run on go-dst-kit v0.3.0 at 300 seeds per cell on
+unmodified upstream code with only the bug's switch set.
 
-- **Still caught, mostly from the first seeds.** The four-cell bugs are
-  all caught, usually from the first seeds: `vote-twice` fails
-  77/65/141/125 per 300 across Crashes, Partitions, Everything and
-  FourNodes. `quorum-off-by-one` is caught on every FourNodes seed.
+- **Every planted bug is caught, usually from the first seeds.**
+  `vote-twice` fails on 77/65/141/125 seeds per 300 across the Crashes,
+  Partitions, Everything and FourNodes cells; `vote-ignores-log` on
+  80/52/112/56; `accept-stale-leader` on 6/28/23/10;
+  `skip-prev-log-term` on 12/17/23/11; `readindex-without-barrier` on
+  54/32/48/44. `quorum-off-by-one` is caught on every FourNodes seed
+  (300 of 300).
 - **Rare bugs stay rare.** `two-changes-in-flight` was caught 3 times in
   750 Membership seeds. The check that fired first, "every member
   catches up", can also fail without a bug, so each failing seed was
@@ -198,10 +206,11 @@ upstream code with only the bug's switch set.
   leader per term", "leaders hold every committed entry").
 - **A first catch.** `commit-previous-term` (the leader counts an entry
   from an earlier term as committed, the Figure 8 case in the Raft
-  paper) isn't caught in the four fixed-membership cells (9,750 seeds),
-  because the wrong commit only shows once a configuration change lets a
-  later election overwrite it. One targeted Membership run caught it
-  once in 300 seeds, and that seed passes with the bug off.
+  paper) had never been caught by any sweep. It still isn't caught in
+  the four fixed-membership cells (9,750 seeds), because the wrong
+  commit only shows once a configuration change lets a later election
+  overwrite it. One targeted Membership run caught it once in 300 seeds,
+  and that seed passes with the bug off.
 - **Two test fixes**, each cited to the code: the snapshot-store
   contract test now accepts a `Close` that was never acknowledged and
   retries read errors, and the bug-catching test's window went from 50

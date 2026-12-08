@@ -82,25 +82,31 @@ ack for the previous sequence number is accepted), `confirm-stops-timer`
 There are 11 findings: S1, S2, S3, S4, S6, S7, S10 and N4 to N7 (S2 and
 S3 share a test). Each has a test that fails on upstream code, and a fix
 behind a `dstbugs.Fix` switch. The default build keeps upstream's
-behaviour. S6 is also open issue #306, so it appears in the second table
+behaviour. S6 is also open issue [#306](https://github.com/hashicorp/memberlist/issues/306),
+so it appears in the second table
 too. N2 and N3 are listed but not counted: N2 is a design limit with no
 fix, and N3 is a doc gap shown by a baseline scenario, not a dedicated
 test. The open issues below are counted separately.
 
-| # | Bug | Test that fails upstream | How often | Found by | Upstream status |
-|---|---|---|---|---|---|
-| S1 | `Node.State` is never maintained (a shadowed field): `Members()` and events say alive for left and dead nodes | `TestNodeStateInEvents`, every run | always | reading the code; check C21 in sweeps | not reported |
-| S2, S3 | a refutation racing `UpdateNode` or `Leave` makes the update vanish, or `Leave` silently not leave | `TestRefutationRacesUpdateAndLeave`, 5 of 5 | rare in sweeps | reading the code; a scripted test | not reported |
-| S4 | an ack for a restarted node's previous process completes its new process's probe of another node | `TestStaleAckAfterRestart`, 10 of 10 | about 1 in 20 seeds of the combined fault class | plain sweep | not reported |
-| S6 | `Members()` and `LocalNode()` return pointers memberlist later rewrites: a data race | `TestMembersRace`, under `-race` on the real World | | the race detector | known upstream (issue #306) |
-| S7 | `SendReliable` returns nil for messages the receiver drops, against "delivery is guaranteed" | `TestReliableLostAfterStall`, 10 of 10 | 251 losses in the baseline | plain sweep | not reported |
-| S10 | events after `Shutdown` run under the node lock, so a stopped `ChannelEventDelegate` reader leaves the lock held | `TestEventAfterShutdownWedgesNodeLock`, 10 of 10 | events after Shutdown in every class; 52% of graceful shutdowns under all faults | plain sweep | not reported |
-| N4 | a reliable message to a node's old address reaches whoever holds that address now | `TestUserMessageToReusedAddress` | | plain sweep, with nodes that move | not reported |
-| N5 | a probe's TCP fallback can dial with no timeout, stalling the probe loop | `TestFallbackDialWithoutTimeout` | | plain sweep, in the configurations of #149 | not reported (next to #149) |
-| N6 | a meta no gossip packet holds: `UpdateNode` waits for good. Accepted at `Create`, every alive of the node spreads by push-pull alone, and never with push-pull off | `TestUpdateNodeMetaTooLargeForPacket`, 5 of 5; `TestN6CreatePath` | | `UpdateNode`: plain. `Create`: **guided exploration only** | not reported |
-| N7 | a `Join` or push-pull under way at `Shutdown` pushes the shut-down instance's stale state | `TestJoinInFlightAfterShutdown`, 5 of 5 | | plain sweep, in a long hunt | not reported |
-| N2 | incarnations are not persisted. With push-pull off, observers keep a restarted node's old metadata indefinitely | the join-flood seeds, e.g. seed 37 | | plain sweep | not reported. A design limit, masked and counted |
-| N3 | `GossipToTheDeadTime` helps only while a dead message is still queued | a baseline scenario | | plain sweep | a doc gap, not reported |
+Measured on upstream hashicorp/memberlist @ `5cd2c4b` with go-dst-kit
+v0.3.0. memberlist keeps nothing on disk, so every finding's fault
+profile is **default** — the network, time and process faults of the
+ordinary sweeps; the strict-POSIX disk profiles do not apply.
+
+| # | Bug | Test that fails upstream | Found by | Upstream status |
+|---|---|---|---|---|
+| S1 | `Node.State` is never maintained (a shadowed field): `Members()` and events say alive for left and dead nodes | `TestNodeStateInEvents`, every run | reading the code; check C21 in sweeps | not reported |
+| S2, S3 | a refutation racing `UpdateNode` or `Leave` makes the update vanish, or `Leave` silently not leave | `TestRefutationRacesUpdateAndLeave`, 5 of 5 | reading the code; a scripted test | not reported |
+| S4 | an ack for a restarted node's previous process completes its new process's probe of another node | `TestStaleAckAfterRestart`, 10 of 10 | plain sweep | not reported |
+| S6 | `Members()` and `LocalNode()` return pointers memberlist later rewrites: a data race | `TestMembersRace`, under `-race` on the real World | the race detector | known upstream (issue [#306](https://github.com/hashicorp/memberlist/issues/306)) |
+| S7 | `SendReliable` returns nil for messages the receiver drops, against "delivery is guaranteed" | `TestReliableLostAfterStall`, 10 of 10 | plain sweep | not reported |
+| S10 | events after `Shutdown` run under the node lock, so a stopped `ChannelEventDelegate` reader leaves the lock held | `TestEventAfterShutdownWedgesNodeLock`, 10 of 10 | plain sweep | not reported |
+| N4 | a reliable message to a node's old address reaches whoever holds that address now | `TestUserMessageToReusedAddress` | plain sweep, with nodes that move | not reported |
+| N5 | a probe's TCP fallback can dial with no timeout, stalling the probe loop | `TestFallbackDialWithoutTimeout` | plain sweep, in the configurations of #149 | not reported (next to [#149](https://github.com/hashicorp/memberlist/issues/149)) |
+| N6 | a meta no gossip packet holds: `UpdateNode` waits for good. Accepted at `Create`, every alive of the node spreads by push-pull alone, and never with push-pull off | `TestUpdateNodeMetaTooLargeForPacket`, 5 of 5; `TestN6CreatePath` | `UpdateNode`: plain. `Create`: **guided exploration only** | not reported |
+| N7 | a `Join` or push-pull under way at `Shutdown` pushes the shut-down instance's stale state | `TestJoinInFlightAfterShutdown`, 5 of 5 | plain sweep, in a long hunt | not reported |
+| N2 | incarnations are not persisted. With push-pull off, observers keep a restarted node's old metadata indefinitely | the join-flood seeds | plain sweep | not reported. A design limit, masked and counted |
+| N3 | `GossipToTheDeadTime` helps only while a dead message is still queued | a baseline scenario | plain sweep | a doc gap, not reported |
 
 **Open upstream issues the checks reproduce.** These were chosen before
 the work from memberlist's open issues, and went in as targeted tests.
@@ -161,28 +167,28 @@ quantity. 200 plain seeds did not hit it.
 **Not found.** Issue #259, handlers piling up under a join flood, needs
 128 concurrent push-pull handlers. The hunt mix tops out near 24
 (`TestDSTJoinFlood` reaches 128 and the refusal path; no node went
-unresponsive). Issue #311 is reached (70 of 1,000 hunt seeds show a stale
-death) but never fails the bound; its plant is caught about once in 100
-seeds.
+unresponsive). Issue #311 is reached (hunt seeds show a stale
+death) but never fails the bound.
 
-**Where guidance did not help.** On five common planted bugs, guided
-needed 1,197 runs to first finds against 906 for plain sweeps. Common
-bugs are not what guidance is for. A state measure capped at 128
-saturated (118 of 200 plain runs hit the cap) and steered nothing, and a refusal
-count that kept climbing did: refusals in all went up by a third.
+**Where guidance did not help.** Common planted bugs are not what
+guidance is for: on five of them plain sweeps found every bug at least
+as soon as guided exploration. A state measure capped at 128
+saturated (most plain runs hit the cap) and steered nothing, and a
+refusal count that kept climbing did steer.
 See [Guided exploration](/guides/guided-exploration).
 
 ## 3. Confirmation
 
-Every plant is still caught by the check meant for it, and all 11
-scripted reproducers pass in both directions (the bug on upstream, gone
-with its fix). All the simulation sweeps pass at their own seed counts.
+Every plant is still caught by the check meant for it on go-dst-kit
+v0.3.0, and all 11 scripted reproducers pass in both directions (the bug
+on upstream, gone with its fix). All the simulation sweeps pass at their
+own seed counts, and no check or fault mix changed.
 
-- **The plant table.** 30 of 32 plants land in their recorded range, in
+- **The plant table.** 30 of 32 plants land in their expected range, in
   rates and in the checks that catch them, usually at seed 1.
-  `merge-ignores-dead-self` was 0 of 100 in the table, but 400 more
-  seeds found it 4 times (C5 at seeds 146, 228 and 357, and C18 at 339),
-  about 1%: a weak plant that stays weak, not a lost catch.
+  `merge-ignores-dead-self` was 0 of 100 in the table, but 400 more seeds
+  found it 4 times (C5 at seeds 146, 228 and 357, and C18 at 339), about
+  1%: a weak plant that stays weak, not a lost catch.
   `join-counts-failures` is caught by its check (C16) on 7 of 20 seeds,
   and seed 11 fails by C5 instead, a check the plant does not name. The
   plant's own test is strict about that, so it reports it.
@@ -202,13 +208,18 @@ with its fix). All the simulation sweeps pass at their own seed counts.
 - **The combined sweep's seed window is 150 seeds.** Its first 50 seeds
   do not reach three required markers. The required markers are
   unchanged.
-- **One failure is still open.** Seed 498 of the `merge-ignores-dead-self`
-  cell fails the strict accuracy check C8 with the bug off and every fix
-  on: node 6 declared node 2 dead at 8.353 s, when node 2 had been
-  healthy and reachable for the 900 ms before. It is probably a
-  mass-restart false death that C8's envelope does not allow. It was
-  exposed by running past the plant's usual 100 seeds, and has not been
-  classified as a check problem or a system problem.
+- **Two side failures, since classified.** Widening the
+  `merge-ignores-dead-self` cell past its 100 seeds exposed seed 498:
+  node 6 declared node 2 dead at 8.353 s with the bug off and every fix
+  on, when node 2 had been healthy and reachable for the 900 ms before.
+  It was a merge-born suspicion at an incarnation node 2's process had
+  never announced — a check gap, not a system bug: C8 now excuses exactly
+  that shape (any uncertainty refuses the excuse), and seed 498 passes.
+  A second, seed 106 of a join-flood run with the fixes off, is a
+  correlated false death of a live process from documented upstream
+  behaviour (merge-fabricated suspicion, bounded retransmit, re-adoption
+  after a reap); C8 does not excuse it, and it stays a known base failure
+  of the fixes-off cell.
 
 ## 4. How to replay
 

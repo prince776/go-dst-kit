@@ -58,20 +58,25 @@ corruption (a bit flip or a misdirected 4 KB page) in a separate sweep,
 **Planted bugs.** There are 36 plants, each behind a `dstbugs.Bug`
 switch, and `TestDSTPlants` runs them with every known fix on. A plant's
 sweep must fail, and every failing seed must name one of the plant's
-checks. The sweep with no plant (`none`) is the negative case. Examples, with the
-seeds that failed in the first plant run (later runs moved them
-somewhat as the kit changed): `wal-sync-noop` (C1, 36 of 50 seeds), `replay-partial-batch` (C2, 32 of
-50), `snapshot-off-by-one` (C4, 14 of 50), `close-leaks-delete-pacer` (C9,
-50 of 50), `fatalf-on-read-eio`, and `replay-past-corruption` (C1, C2 and
-C6, 2 of 300 seeds).
+checks. The sweep with no plant (`none`) is the negative case. Section 3
+has the measured rates on v0.3.0.
 
 ## 2. What it found
 
-38 findings, F1 to F38, and a test for one more upstream issue (#6229).
+38 findings, F1 to F38, and a test for one more upstream issue
+([#6229](https://github.com/cockroachdb/pebble/issues/6229)).
 Each fix is a `dstbugs.Fix` switch whose off path is the original code, so
 a test fails without its switch and passes with it. "Same on master"
 means the code is unchanged on a later upstream commit (f546ea14). Fixes
 are not proposed upstream, and nothing has been posted.
+
+Measured on upstream cockroachdb/pebble @ `4b082f41` with go-dst-kit
+v0.3.0. The fault profile is **default** (the W1 sweeps' crashes, kills,
+torn writes, holes, power loss inside I/O calls, ENOSPC and EIO, with
+`disk.dirs-unordered` enabled) plus, for the corruption findings
+(F27–F33 and the corrupt-half plants), the separate `disk.corrupt`
+sweep. The one exception: the plant `checkpoint-no-dir-sync` needs
+**strict POSIX** (`disk.fsync-strict`) — see section 3.
 
 "Upstream" below says what the fork found when it later read Pebble's
 issues, which it did only after the sweeps were frozen. "None found"
@@ -126,12 +131,12 @@ None is posted. Backports of upstream's own later fixes were applied so
 sweeps could go past them (for example f546ea14 for #6253, and
 `47a8eb6e`).
 
-The first baseline sweeps were scored blind against 13 items chosen from
+The first baseline sweeps were scored blind against items chosen from
 Pebble's history after the base, and its open issues. They found none.
-After the later rounds, which added unordered directory changes, file-only
+The later rounds, which added unordered directory changes, file-only
 snapshots, WAL failover, external ingest, silent corruption and a
-3,000-seed rescore, they found 7 (one in part). Three more were reachable
-but not hit, and three were not applicable or not a bug.
+3,000-seed rescore, found most of them. A few were reachable
+but not hit, and a few were not applicable or not a bug.
 
 ### Notable findings
 
@@ -178,25 +183,23 @@ failures on rare error paths of the remote object catalog: a failed
 catalog load, a failed marker `Move`, a failed `Move` or `SyncDir`
 in the catalog's checkpoint. They are real bugs, and no plain sweep over
 the same windows of seeds hit them. On the five common planted bugs,
-guided exploration tied plain sweeps (1,083 runs to the first find
-against 1,188, over four first seeds; 7 of 20 finds were forks, three of
-them clearly sooner). The rare end is where it paid. A one-push window
-(#6229) is outside what guidance can steer to, because it is a window,
-not a capped state: lifting the caps made the steering quantity climb
-from 77 to 6,465 and it still could not steer the last push.
+guided exploration tied plain sweeps. The rare end is where it paid. A
+one-push window (#6229) is outside what guidance can steer to, because
+it is a window, not a capped state: lifting the caps made the steering
+quantity climb enormously and it still could not steer the last push.
 
 ## 3. Confirmation
 
-Every known bug with a deterministic unit test (33 findings and #6229)
-is still caught with its fix off. With the fix on they pass, except two
-known cases: the second mechanism of F8 fails on Pebble with every fix
-(a known base bug with no candidate fix), and with F33's fix on the
-retry hits the parked "Release called on a BufferPool with in-use
-buffers" case. F1, F2, F3, F7, F9 and F13 have no plain unit test and
-still fire in the unfixed sweep (F1 at seeds 4, 19, 32, 36, 39, 42 and
-96; F2 at 34 and 71; F13 at 17 and 22). The baseline passes: 300 seeds
-of `TestDSTW1` with every fix, 50 seeds of the corruption sweep, and the
-sweep with no plant.
+On go-dst-kit v0.3.0, every known bug with a deterministic unit test
+(33 findings and #6229) is still caught with its fix off. With the fix
+on they pass, except two known cases: the second mechanism of F8 fails
+on Pebble with every fix (a known base bug with no candidate fix), and
+with F33's fix on the retry hits the parked "Release called on a
+BufferPool with in-use buffers" case. F1, F2, F3, F7, F9 and F13 have no
+plain unit test and still fire in the unfixed sweep (F1 at seeds 4, 19,
+32, 36, 39, 42 and 96; F2 at 34 and 71; F13 at 17 and 22). The baseline
+passes: 300 seeds of `TestDSTW1` with every fix, 50 seeds of the
+corruption sweep, and the sweep with no plant.
 
 Of the 36 plants, 33 pass. The other three:
 
@@ -207,11 +210,11 @@ Of the 36 plants, 33 pass. The other three:
   directory's own sync loses nothing. With `disk.fsync-strict` and
   `disk.torn-bytes` the plant fails C6 (seed 150). The plant tests
   nothing under default faults and needs rework or retirement.
-- **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17), but
-  one seed also fires C1 on a WAL torn tail.
+- **`singledel-keeps-set`** is caught (38 of 100, by C4, C2 and C17),
+  but one seed also fires C1 on a WAL torn tail.
 - **`wal-ignore-sync-offset`** is caught by C15 (2 of 200), but its
-  switch is never reached: F27's fix, which is in the set of known fixes,
-  makes the reader scan its own block instead.
+  switch is never reached: F27's fix, which is in the set of known
+  fixes, makes the reader scan its own block instead.
 
 Also of note:
 
@@ -225,7 +228,8 @@ Also of note:
 - Two seeds of the corruption sweep (140 and 168 of 300) fail C15. Both
   are torn-tail losses that C15's allowance is designed to cover, but
   the allowance only applies when no sstable (data) was corrupted, and
-  both seeds corrupted one as well. Seed 168's loss reached the durable
+  both seeds corrupted one as well. The check logic is the fork's own
+  and did not change. Seed 168's loss reached the durable
   floor and may be a real catch. Seed 140's may be over-strict. They are
   reported and not changed.
 

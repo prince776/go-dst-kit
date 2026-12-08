@@ -85,17 +85,9 @@ The simulated disk and network are faster than the real ones, because
 they make no system calls. Goroutines and channels are slower, because
 each operation is a traced scheduling decision.
 
-Whole tests of three open-source systems adopted for the [case
-studies](/case-studies/), seeds 1-20 one at a time (`-dst.seeds=20
--dst.parallel=1`), CPU time (user+sys) from `/usr/bin/time`:
-
-| Test | Steps | Simulated | CPU | Steps per CPU-second |
-|---|---|---|---|---|
-| hashicorp/raft `TestDSTEverything` (5 nodes, every fault) | 2,975,995 | 4m44s | 8.81s | 338,000 |
-| cockroachdb/pebble `TestDSTW1` (`-tags dstbugs`) | 430,993 | 7m20s | 3.01s | 143,000 |
-| hashicorp/memberlist `TestDSTSmoke` (`-tags dstbugs`) | 9,643,599 | 23m20s | 49.1s | 197,000 |
-
-A step is one scheduling decision, and its cost is the code that runs
-between two decisions. Pebble does more per step (compactions, block
-encoding), so it runs fewer steps per second. Seeds run in parallel by default (`-dst.parallel`,
-GOMAXPROCS), so a sweep's wall time is about CPU time over cores.
+A whole sweep's cost scales with its steps: a step is one scheduling
+decision, and its cost is the system code that runs between two
+decisions. A storage engine doing compactions and block encoding runs
+fewer steps per second than a gossip library. Seeds run in parallel by
+default (`-dst.parallel`, GOMAXPROCS), so a sweep's wall time is about
+CPU time over cores.

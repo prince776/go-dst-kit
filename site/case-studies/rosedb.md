@@ -93,8 +93,16 @@ chain on purpose.
 kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
 switch in the `dstbugs` build. Findings 12 to 14 came from a combined
 sweep (the workload and faults of the guided-exploration experiments,
-with every known fix on), at seed 71 for finding 12 and seed 352 for
-finding 14. Finding 15 came last, from the sweeps as the kit now stands.
+with every known fix on). Finding 15 came last, from the sweeps as the
+kit now stands.
+
+Measured on upstream rosedb @ `ebb22b6` and rosedblabs/wal @ `d2a45e0`
+(v1.3.8) with go-dst-kit v0.3.0. "Faults needed" names the profile:
+**default** (power loss with torn writes, holes and power loss inside
+I/O calls, plus process kills), or **strict POSIX** (`disk.fsync-strict`,
+`disk.torn-bytes`, `disk.dirs-unordered` — what POSIX allows and a
+default Linux file system does not do; `faults.StrictPOSIX()` contains
+all three).
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
@@ -167,29 +175,27 @@ they fit, it returns a key and value that nobody wrote, and the real
 post-crash record never appears in the replay.
 
 It is confirmed against upstream with no simulator. A plain test on the
-unmodified WAL (rosedblabs/wal master at `9f1a618`) writes an
-81,920-byte record, truncates the segment to 32,768 or 65,536 bytes
-(a page-aligned prefix), reopens, writes a small record, and replays. It
-gets one value of 32,788 bytes (the orphan's 32,761 plus the new
-27-byte record) with no error, `Options.Sync` or not. A decode of the
-chimera panicked with `slice bounds out of range [:155189257] with
-capacity 32768`, the same shape as the simulator's panics at crash seed
-20 and kill seed 2. With a different old payload the decode succeeded,
-returning a 70-byte key and a 71-byte value nobody wrote. The window per
-crash is narrow, but chunk boundaries come every 32 KB block. In the
-simulator it is about 3% of seeds under the crash profiles. The
-direction of a fix: recovery must treat a first or middle chunk with no
-last chunk as a torn tail and truncate there, which is record-level
-truncation on the end-of-file path, or the append path must truncate to
-the last complete record before writing.
+unmodified WAL writes an 81,920-byte record, truncates the segment to a
+page-aligned prefix, reopens, writes a small record, and replays: it
+gets one value that joins the orphan's bytes with the new record, with
+no error, `Options.Sync` or not. Decoding the chimera panicked with
+`slice bounds out of range`, the same shape as the simulator's panics at
+crash seed 20 and kill seed 2; with a different old payload the decode
+succeeded, returning a key and value nobody wrote. The window per crash
+is narrow, but chunk boundaries come every 32 KB block: in the simulator
+it is about 3% of seeds under the crash profiles. The direction of a
+fix: recovery must treat a first or middle chunk with no last chunk as a
+torn tail and truncate there, which is record-level truncation on the
+end-of-file path, or the append path must truncate to the last complete
+record before writing.
 
 ## 3. Confirmation
 
-Every known bug is still caught by the check meant for it, and so is
-every row of the planted-bug table. Findings 1, 3, 13 and 14 each need
-a disk fault the default mix does not enable, because the kit's
-defaults follow what real file systems do rather than everything POSIX
-allows.
+On go-dst-kit v0.3.0, every known bug is still caught by the check meant
+for it, and so is every row of the planted-bug table. Findings 1, 3, 13
+and 14 each need a disk fault the default mix does not enable, because
+the kit's defaults follow what real file systems do rather than
+everything POSIX allows.
 
 - **`disk.fsync-strict`** for findings 1 and 13. The default `Sync` of
   a file also makes its name and the directories above it durable, as
@@ -212,10 +218,10 @@ allows.
 - Findings 9 and 10 stay unfixed by scope, and `TestDSTDiskErrors` fails
   on them at seed 2. The mechanism of 10 was confirmed again by replay.
 
-The plants' rates hold: the recovery check caught
-`skip-commit-sync` on 60 of 100 seeds, and the read window
-check caught `stale-index-update` on 47. With a fix on, or a
-plant off, the sweep passes, apart from the chimera below.
+The plants are caught by the checks meant for them: the recovery check
+caught `skip-commit-sync` on 60 of 100 seeds, and the read window check
+caught `stale-index-update` on 47. With a fix on, or a plant off, the
+sweep passes, apart from the chimera below.
 
 **Checks that were adjusted.** No check was weakened:
 

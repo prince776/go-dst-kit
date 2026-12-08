@@ -56,10 +56,13 @@ requires the named check to fail:
 
 ## 2. What it found
 
+Measured on upstream tidwall/wal @ `d2a45e0` (v1.3.8) with go-dst-kit
+v0.3.0.
+
 | | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
-| A | A power loss during a `Write` leaves part of the entry at the end of the last segment. `Open` then fails with `ErrCorrupt`, and the acknowledged entries before it cannot be read | `the log opens after a crash` | power loss that tears a write, with `disk.torn-bytes` | 19 of 300 seeds, first at seed 11; an earlier, unreleased version of the kit found it on 106 of 2,000 seeds, first at seed 11 | not reported. An open upstream issue (#21) already describes it |
-| B | A new segment file is never made durable: `cycle()` creates it and never fsyncs the log directory. After a power loss its name can be gone, and with it every acknowledged entry in it. If a middle segment's name is lost and a later one survives, `Open` succeeds and `Read` of an index in the gap panics | `acknowledged writes survive a crash` (a panic surfaces directly) | a file system that does not commit a directory entry with the file's fsync (`faults.StrictPOSIX()`) | 126 of 300 seeds; an earlier, unreleased version of the kit found it on 1,005 of 2,000 seeds with strict POSIX (870 lost writes, 135 `Read` panics) | not reported. An open upstream issue (#43) already describes the missing directory fsync |
+| A | A power loss during a `Write` leaves part of the entry at the end of the last segment. `Open` then fails with `ErrCorrupt`, and the acknowledged entries before it cannot be read | `the log opens after a crash` | **strict POSIX**: `disk.torn-bytes` (v0.3.0's default `disk.torn` never tears this workload's small appends) | 19 of 300, first at seed 11 (6.3%) | not reported. An open upstream issue ([#21](https://github.com/tidwall/wal/issues/21)) already describes it |
+| B | A new segment file is never made durable: `cycle()` creates it and never fsyncs the log directory. After a power loss its name can be gone, and with it every acknowledged entry in it. If a middle segment's name is lost and a later one survives, `Open` succeeds and `Read` of an index in the gap panics | `acknowledged writes survive a crash` (a panic surfaces directly) | **strict POSIX**: a file system that does not commit a directory entry with the file's fsync (`faults.StrictPOSIX()`); 0 of 300 with default faults | 126 of 300 (42%): 93 lost writes, 16 `Read` panics, 6 shortened logs | not reported. An open upstream issue ([#43](https://github.com/tidwall/wal/issues/43)) already describes the missing directory fsync |
 
 Each has a candidate fix behind a `dstbugs.Fix` switch, off by default
 and compiled out without the `dstbugs` tag:
@@ -68,9 +71,10 @@ and compiled out without the `dstbugs` tag:
   entry that does not parse, truncates the file to the end of the last
   whole entry, fsyncs, and continues. The format has no checksum, so this
   repairs a short tail only, not garbage inside the file.
-  With it, 2,000 of 2,000 seeds pass.
 - B: `sync-dir`. Fsync the log directory after creating a segment, and
-  the parent after `MkdirAll`. With it, 0 of 2,000 seeds fail.
+  the parent after `MkdirAll`.
+
+With both fixes on, 300 of 300 seeds pass under strict POSIX.
 
 Both come with a draft comment for the matching upstream issue; neither
 has been posted. Bug A also has an ordinary test with no simulation,
@@ -82,7 +86,7 @@ simulation reproduces it.
 
 **The disk model decides whether bug B exists.** On the simulated disk's
 "ordered" mode (like ext4 `data=ordered`, where any fsync commits earlier
-metadata) it does not happen: 0 failures in 2,000 seeds. In strict POSIX
+metadata) it does not happen at all. In strict POSIX
 mode it does. POSIX says an fsync of a file need not make its directory
 entry durable, and file systems differ. The finding is "this log is not
 portable", and it names the fix that makes it so. The same shape exists
@@ -100,9 +104,10 @@ Both findings came from plain sweeps, with no guided exploration.
 
 ## 3. Confirmation
 
-Every known bug is still caught, with two of them needing a fault
-the default mix does not enable: the kit's disk follows real file
-systems, so a plain power loss does not cover what POSIX merely allows.
+On go-dst-kit v0.3.0 every known bug is still caught, with both needing
+a fault the default mix does not enable: the kit's disk follows real
+file systems, so a plain power loss does not cover what POSIX merely
+allows.
 
 | Bug | Default faults | With `faults.StrictPOSIX()` |
 |---|---|---|

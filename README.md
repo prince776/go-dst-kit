@@ -103,7 +103,7 @@ go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 - [Case studies](site/case-studies/index.md): what it found in real
   projects:
   - 15 bugs in hashicorp/raft
-  - 11 in rosedb
+  - 15 in rosedb
   - 38 findings in cockroachdb/pebble
   - 11 in hashicorp/memberlist
   - 5 bugs in go-diskqueue

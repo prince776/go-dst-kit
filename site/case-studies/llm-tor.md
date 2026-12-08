@@ -75,18 +75,24 @@ check now also fails a token answered for two different prompts.
 All ten are application logic. Each fixed finding is fixed in the
 project; the two open ones are protocol decisions.
 
+Measured on go-dst-kit v0.3.0 (LLM-Tor is this project's own demo
+service; there is no upstream). Every finding's fault profile is
+**default**: the harness mounts no disk, so the disk profiles do not
+apply, and the findings come from scheduling, crashes, service faults
+and redelivery.
+
 | # | Bug | Check that caught it | Faults needed | How often | Status |
 |---|---|---|---|---|---|
-| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed; seed 2 of the service-fault sweep | fixed |
-| 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | seeds 1, 3 and 24 of the mid-request crash sweep | fixed: ETags and conditional replace |
-| 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | seed 11 of the service-fault sweep | fixed: the answer is saved with the charge |
-| 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | seed 1 of the service-fault sweep | fixed: spent before asking, and saving retries |
+| 1 | The payment webhook never checked its payment log and wrote each cart item separately: a redelivered webhook, or a retry after a lost reply, credited the payment again | `[credit-once]` | webhook redelivery; service faults for the lost-reply case | every redelivery seed | fixed |
+| 2 | Lost updates: the webhook, issuance, abuse token issuance and sign-in each read the user and wrote all of it back unconditionally. Free tokens (a charge overwritten) and lost credits (a payment overwritten) | `[credit-once]`, `[charge-delivers]` | server crash mid-request | found by the mid-request crash sweep | fixed: ETags and conditional replace |
+| 3 | The charge was saved before the auth token record and the in-memory retry cache: a retry after a failure or restart was charged again for one token | `[charge-delivers]` | service faults | found by the service-fault sweep | fixed: the answer is saved with the charge |
+| 4 | The token was recorded only after the provider answered. A failure saving the answer, or a crash, left the token unspent: the retry bought a second answer, and any request could use the token | `[one-answer]` | service faults (a key vault outage) | found by the service-fault sweep | fixed: spent before asking, and saving retries |
 | 5 | The request hash did not cover the prompt: a spent token with a new prompt got the first prompt's answer instead of a refusal | `[one-answer]` | none | by reading the code, then the check's reuse test | fixed |
-| 6 | A regression in fix 4: the request hash covered the abuse tokens, which clients renew between a request and its retry. After a failure the retry was refused forever and the token lost | `[live]` | service faults | seed 7 (315 refusals) | fixed |
-| 7 | The transient epoch is stamped by the client and checked against the server's clock. Near a month boundary, a client whose clock is behind gets a fresh token rejected as expired until its clock rolls over | the no-fault sweep | none (clocks differ by up to 10 ms; the simulation starts at 2030-01-01 00:00 UTC) | seed 16 of the no-fault sweep | **open: protocol decision** |
+| 6 | A regression in fix 4: the request hash covered the abuse tokens, which clients renew between a request and its retry. After a failure the retry was refused forever and the token lost | `[live]` | service faults | the client never finishes | fixed |
+| 7 | The transient epoch is stamped by the client and checked against the server's clock. Near a month boundary, a client whose clock is behind gets a fresh token rejected as expired until its clock rolls over | the no-fault sweep | none (clocks differ by up to 10 ms; the simulation starts at 2030-01-01 00:00 UTC) | found by the no-fault sweep | **open: protocol decision** |
 | 8 | The epoch inside a transient token is chosen by the client and blinded, so the server signs whatever epoch it holds. A client can mint tokens for future months in one session, up to the rotation cap, so an account-level ban does not stop them | found by reading the code | | | **open: protocol decision** |
-| 9 | A provider error (any non-200) was saved as the token's answer: one 503 from an overloaded provider and the token could never be redeemed, because every retry got the saved error | `[live]` | providers answering 503 sometimes | 19,712 retries got the saved error; found by reading, then service faults | fixed: 5xx and 429 are not saved, so the retry asks again. A 4xx is still saved |
-| 10 | Content Safety sees a prompt in fixed 9,000-byte chunks cut at raw byte offsets. Text that straddles a boundary is never analysed whole, so a flagged word there is missed and the prompt reaches the provider. A cut can also split a multi-byte character | `[blocked]` | none | 4 seeds in 2,000 of a no-fault sweep | fixed: chunks overlap by 500 bytes and are cut between characters |
+| 9 | A provider error (any non-200) was saved as the token's answer: one 503 from an overloaded provider and the token could never be redeemed, because every retry got the saved error | `[live]` | providers answering 503 sometimes | found by reading, then service faults | fixed: 5xx and 429 are not saved, so the retry asks again. A 4xx is still saved |
+| 10 | Content Safety sees a prompt in fixed 9,000-byte chunks cut at raw byte offsets. Text that straddles a boundary is never analysed whole, so a flagged word there is missed and the prompt reaches the provider. A cut can also split a multi-byte character | `[blocked]` | none | 3 of 3,000 no-fault seeds, first at seed 823 | fixed: chunks overlap by 500 bytes and are cut between characters |
 
 ### Notable findings
 
@@ -95,31 +101,31 @@ provider, and put the abuse tokens into the request hash so a different
 request could not reuse it. But clients renew those tokens between a
 request and its retry. After a failure, the retry carried new abuse
 tokens, hashed differently, and was refused for good: the client lost
-the token. The sweep found it at seed 7 with 315 refusals, and the check
-`[live]` caught it as a client that never finished. A bug planted back as
-`hash-covers-abuse-tokens` is the held-out benchmark case for it.
+the token, and the check `[live]` caught it as a client that never
+finished. A bug planted back as `hash-covers-abuse-tokens` is the
+held-out benchmark case for it.
 
 **One 503 spends a token for good (9).** Saving every provider reply as
 the token's answer is right for a refusal and wrong for an overload.
 With a provider answering 503 sometimes, a token redeemed once was
-answered with the saved error on every retry, 19,712 times in one
+answered with the saved error on every retry, thousands of times in one
 sweep. The fix saves 4xx answers and lets 5xx and 429 ask again.
 
 **A word cut in half (10).** The content-safety check was run per chunk
 of 9,000 bytes. A flagged word placed across a boundary was never seen
 whole. This one needs no fault at all. It is rare, because the word has
-to land on the boundary: 4 of 2,000 no-fault seeds (the word at bytes
-8,995, 8,994, 17,996 and 8,999). It was found by a plain sweep.
+to land on the boundary (3 of 3,000 no-fault seeds on v0.3.0). It was
+found by a plain sweep.
 
 All ten came from plain sweeps or from reading, with checks and
 workload written first. None needed guided exploration.
 
 ## 3. Confirmation
 
-Every known bug is still caught, and no check changed. All seven sweeps
-pass at 300 seeds with no bug planted. With each bug put back, failing
-seeds out of 300, in the order of the sweeps the benchmark runs them
-against:
+On go-dst-kit v0.3.0 every known bug is still caught, and no check
+changed. All seven sweeps pass at 300 seeds with no bug planted. With
+each bug put back, failing seeds out of 300, in the order of the sweeps
+the benchmark runs them against:
 
 | Bug | Failing seeds | First failing seed, and the check |
 |---|---|---|
@@ -138,15 +144,9 @@ against:
 - **`moderation-chunks-cut` needs seeds, not faults.** Its detection
   depends on where a random prompt puts the flagged word relative to the
   9,000-byte boundary. The harness mounts no disk, so disk profiles such
-  as `faults.StrictPOSIX()` cannot change it. It sits under the 300-seed
-  floor: found at 3 of 3,000 seeds, about 0.1% (an earlier, unreleased
-  version of the kit found it at 4 of 2,000). Use 1,000 seeds or more.
-- **The rates of the two benchmark bugs an earlier record names**
-  (`rotation-blind-write` 49/0/1 and `token-spent-after-answer` 6/6/0)
-  reproduce exactly. That record predates three workload changes that
-  traded the easy bugs' rates for the hard ones' (failure-path
-  behaviours, swarm features, the fixed workload), so its percentages
-  for the others are from an older workload and not comparable.
+  as `faults.StrictPOSIX()` cannot change it. It sits under the
+  300-seed floor: 3 of 3,000 on v0.3.0, about 0.1%. Use 1,000
+  seeds or more.
 - **Timing checks hold.** `[live]` runs in the 20-second recovery phase
   after the faults stop, and passes 300 of 300 on all seven sweeps with
   no bug and the default faults, which include the link faults.

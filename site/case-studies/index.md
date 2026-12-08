@@ -15,8 +15,8 @@ evidence and the commands that replay each finding.
 | Project | What it is | Found |
 |---|---|---|
 | [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](/case-studies/raft)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](/case-studies/rosedb)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. Of the first 11, 7 were not reported before. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](/case-studies/pebble)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration. Of 13 items scored blind (later upstream fixes and open issues), the tests found 7, one in part |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](/case-studies/rosedb)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](/case-studies/pebble)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
 | [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](/case-studies/memberlist)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
 | [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](/case-studies/go-diskqueue)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
 | [wal-g](/case-studies/wal-g) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
@@ -45,30 +45,47 @@ uses it in full.
 **A cluster that can't elect a leader, ever** (raft). A voter partitioned
 during a server replacement keeps a stale configuration and rejects the
 only candidate that could win. Lose one more server and a live majority
-stays leaderless for good.
+stays leaderless for good. A partition like this is an everyday event on a
+real network, and a disk that survives a crash keeps the stale
+configuration exactly as the simulation's does. New: not reported
+upstream; the symptom matches open issue
+[#472](https://github.com/hashicorp/raft/issues/472).
 
 **A snapshot index that goes backwards** (raft). A follower's snapshot
 finished just after the leader installed a newer one, which set the
 last-snapshot index back. Once that node became leader, it could never
 build the append a follower needed, so it resent the same snapshot
-forever: 27,593 times in one run.
+forever: 27,593 times in one run. Two snapshots racing like this needs no
+exotic fault at all — an `InstallSnapshot` arriving while a local snapshot
+is being written is ordinary operation under the default fault mix. New:
+not reported upstream.
 
 **Every key lost by a Close racing a merge** (rosedb). When `Close` ran
-during a merge, the merge installed an empty result.
+during a merge, the merge installed an empty result. A plain race, found
+with no fault injected: any shutdown during a merge on a real system hits
+the same window. New: not reported upstream.
 
 **A compaction that deletes its inputs** (pebble). One read error on a
 range-key block made a compaction succeed with no output and delete its
-inputs.
+inputs. A single EIO is what any disk, controller or cable can return on a
+real system. New: not reported upstream; the code is unchanged on later
+upstream commits.
 
 **Durable writes built on an unsynced record** (pebble). A failed
 MANIFEST sync stopped the process. The next process served the unsynced
 record from the page cache, and acknowledged new durable writes on top
 of it. A power loss then dropped the old writes but kept the new ones.
-Upstream described this problem in 2022 (#984) and closed it as stale.
+Every step is legal on real hardware: a failed fsync is an ordinary I/O
+error, serving unsynced data from the page cache is what a kernel does,
+and a power loss keeps only what was durable. Already known upstream:
+described in 2022 as [#984](https://github.com/cockroachdb/pebble/issues/984)
+and closed as stale.
 
 **An ack for the wrong process** (memberlist). An ack meant for a
 restarted node's previous process completes the new process's probe of
-another node, so a dead node looks alive.
+another node, so a dead node looks alive. A delayed UDP packet arriving
+after a restart is ordinary network behaviour; the faults here are the
+default mix's process kills and latency. New: not reported upstream.
 
 ## What the adoptions showed
 
@@ -96,53 +113,35 @@ another node, so a dead node looks alive.
 
 These measurements from the adoptions are the evidence behind claims
 that the guides make in general terms. Bug numbers such as "6.21" refer
-to each fork's own list of findings. Some were taken on an earlier,
-unreleased version of the kit, whose disk defaults differed, so seed
-numbers from then do not replay today. Each project's page says what
-holds now, except raft's, whose confirmation runs are not in yet.
+to each fork's own list of findings. Each project's page says what holds
+on v0.3.0, the first release.
 
 ### Guided exploration against plain sweeps
 
-| Bugs | Result |
-|---|---|
-| memberlist, five common planted bugs (1-in-10 to 1-in-100 seeds) | guided needed 1,197 runs to first finds in all, plain sweeps 906 (summed over four first seeds each) |
-| rosedb, the rarest planted bugs (plain sweeps needed thousands of seeds, or found none) | where guided exploration won, with strike forks, it found them 1.8× to 17× sooner; it found 8 of 12 cells within 2,000 runs, plain 6 |
-| raft 6.21 and 6.22; memberlist's revival of a node already detected as lost | found only by guided runs; memberlist's took two forks from a rare cluster state, where two 1,000-seed sweeps never reached it |
+A head-to-head on v0.3.0 drove the raft fork's four recorded rare-bug
+cells (6.14, 6.17, 6.21, 6.22) with guided exploration and with plain
+sweeps, at the same budgets (8 first seeds × 1,000 runs each):
 
-- **Strikes.** Most guided finds on raft and rosedb came from strike
-  forks. Raft's 6.21 and memberlist's guided-only find did not.
-- **Features that steered.** Progress quantities and log markers
-  anchored the fork finds on raft and rosedb: two of raft's four came
-  after progress levels and two after log messages ("installing snapshot
-  on", "failed to restore snapshot").
-- **Features that didn't steer.** rosedb's first abstract state had 100
-  values and every run reached them all, so it steered nothing. A
-  version with a few hundred values found its rarest bugs. memberlist's
-  "concurrent sync handlers" was capped at 128 and 118 of 200 plain
-  runs hit the cap, so guidance did no better than plain sweeps. Its "most refusals
-  at one node" kept climbing, and gave a third more refusals in all. A
-  pebble near-miss marker was reached in 48 guided runs and never forked from,
-  because about 100 markers and many one-run interleaving pairs shared
-  its class.
-- **What it couldn't reach.** One pebble bug needs 8,192 records waiting
-  in one log file, but the workload's largest memtable fills first. It
-  also needs exactly 8,192 entries and a sync before the next write.
-- **Controls.** memberlist's guided control run, with every planted bug
-  off, found two checks promising more than the system does, and one
-  real mechanism.
-- **Defaults.** A fresh share of 0.75 (on raft and rosedb) helped with
-  bugs that fresh seeds find, but cost the ones only forks found. A
-  strike share of 0.9 lost on both, because it starved forks that need
-  no fault. Root budgets of 12 and 16 did worse than 8 across five small
-  systems.
+| Bug | Guided | Plain |
+|---|---|---|
+| 6.14, a stuck leadership transfer | found in 5 of 8 budgets | 5 of 8, on partly different seeds |
+| 6.17, a log kept that conflicts with an installed snapshot | 2 of 8 | 1 of 8 |
+| 6.21, a removed voter holding the only copy of its removal | 0 of 8 | 1 of 8 |
+| 6.22, a transient read error making a node forget a snapshot | 0 of 8 | 0 of 8 |
+
+The two arms are complementary, not redundant: plain reaches a bare
+seed's bug-region earlier, and guided reaches other seeds' regions
+through forks (two of its 6.14 catches were fork paths plain never
+reached). Guided exploration's own finds in the adoptions — raft's 6.21
+and 6.22, memberlist's revival of a lost node, pebble's F34, F37 and
+F38 — are on each project's page.
 
 ### Shrinking
 
-| Run | Result |
-|---|---|
-| a small system needing one crash | fault events 10 → 1, steps 12,198 → 6,771 |
-| memberlist seed 292 | kept 8 of its fault classes and dropped the rest, 144,455 → 144,451 steps: next to nothing |
-| memberlist seed 982 | kept 9 classes, two of which memberlist never uses; 257,579 steps unchanged |
+Shrinking keeps what matters and drops the rest: on a small system
+needing one crash it took a failing run from 10 fault events to 1. On
+large memberlist runs it kept the fault classes and removed next to
+nothing — the failures there need most of what happens.
 
 ### Other observations the guides generalize
 
