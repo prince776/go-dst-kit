@@ -1,6 +1,8 @@
 # Snippet packages whose tests fail on purpose: a page shows the failure.
 # CI's docs job runs every other package's tests (and these never); one
 # per line, the package's directory, then why.
+quickstart/lease/naive   the quickstart's first step: a lease timed from the reply, caught
+quickstart/lease/margin  the second step: a pause between the check and the write, caught
 quickstart/nosync     the quickstart's first step: no fsync, caught
 quickstart/sync       the second step: no directory fsync, caught
 quickstart/syncdir    the third step: no truncate of a torn tail, caught

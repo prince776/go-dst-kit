@@ -144,9 +144,12 @@ what a simulation finds.
 
 # Quickstart
 
-In ten minutes you'll test a tiny note store and watch the simulation
-find three bugs in twenty lines of code that look correct. The finished code is in
-[`examples/tutorial/quickstart`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/quickstart).
+In ten minutes you'll test a distributed lock, the kind that systems
+use to pick a leader or guard a resource, and watch the simulation
+break it twice: once with a slow network, and once with a pause. Then
+you'll fix it the way real systems do, with fencing tokens. The
+finished code is in
+[`site/snippets/quickstart/lease/fenced`](https://github.com/prince776/go-dst-kit/tree/main/site/snippets/quickstart/lease/fenced).
 
 Add the module to your project:
 
@@ -154,237 +157,304 @@ Add the module to your project:
 go get github.com/prince776/go-dst-kit   # Go 1.25 or later; no dependencies
 ```
 
-## The program to test: a note store
+## The system
 
-The store appends notes to a file, one per line. Its promise is simple:
-when `Add` returns nil, the note survives a crash. This is the store's
-production code:
+Four hosts: a lock service, a store, and two workers. A worker takes a
+one-second *lease* from the lock, appends entries to the store while it
+holds the lease, and renews it. Every new lease gets a larger number,
+its *token*. The system promises one thing:
+
+- **One writer at a time.** Once the store has an entry written under a
+  newer lease, no entry from an older lease may follow it.
+
+The lock grants a lease for `TTL`, timed on its own clock:
 
 ```go
-type Store struct{ f dst.File }
-
-func Open(w *dst.World, name string) (*Store, error) {
-	f, err := w.FS().OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	return &Store{f: f}, nil
+// Lock leases one resource to one worker at a time, for TTL from when it
+// grants it. Each new lease gets a larger token.
+type Lock struct {
+	w     *dst.World
+	mu    dst.Mutex
+	owner string
+	until time.Time
+	token int
 }
 
-func (s *Store) Add(note string) error {
-	_, err := s.f.Write([]byte(note + "\n"))
-	return err
+func NewLock(w *dst.World) *Lock { return &Lock{w: w} }
+
+// Acquire handles POST /acquire?worker=NAME. It grants or renews the
+// worker's lease and answers its token, or 409 while another worker holds
+// it.
+func (l *Lock) Acquire(rw http.ResponseWriter, r *http.Request) {
+	worker := r.FormValue("worker")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.w.Now()
+	if worker != l.owner && now.Before(l.until) {
+		http.Error(rw, "held by "+l.owner, http.StatusConflict)
+		return
+	}
+	if worker != l.owner {
+		l.owner, l.token = worker, l.token+1
+		dst.Logf(l.w, "lock: lease %d to %s", l.token, worker)
+	}
+	l.until = now.Add(TTL)
+	fmt.Fprint(rw, l.token)
 }
 ```
-Where you would write `os.OpenFile`, the store calls `w.FS().OpenFile` on
-its `*dst.World`. In production, `w.FS()` is the `os` package itself. In
-a test, it is a simulated disk.
+A worker writes while its lease lasts. Each entry takes a little work
+to build:
+
+```go
+// Work takes the lease, writes to the store while it holds it, and
+// renews it, forever.
+func Work(w *dst.World, name string) {
+	client := dsthttp.Client(w, &http.Client{Timeout: TTL})
+	for {
+		token, err := post(client, "http://lock:80/acquire", url.Values{"worker": {name}})
+		if err != nil {
+			w.Sleep(100 * time.Millisecond)
+			continue
+		}
+		start := w.Now() // the lease is ours for TTL from now
+		for w.Since(start) < TTL {
+			w.Sleep(100 * time.Millisecond) // the work: build the next entry
+			_, err := post(client, "http://store:80/write", url.Values{"token": {token}, "worker": {name}})
+			if err != nil {
+				break // fenced, or the store is unreachable: take the lease again
+			}
+		}
+	}
+}
+```
+The store appends what it's sent, and records each entry's token:
+
+```go
+// Store is what the lease protects: a log that one writer at a time
+// appends to. Each entry records the token of its writer's lease.
+type Store struct {
+	w       *dst.World
+	mu      dst.Mutex
+	Entries []Entry
+}
+
+func NewStore(w *dst.World) *Store { return &Store{w: w} }
+
+type Entry struct {
+	Token  int
+	Worker string
+}
+
+// Write handles POST /write?token=N&worker=NAME.
+func (s *Store) Write(rw http.ResponseWriter, r *http.Request) {
+	token, _ := strconv.Atoi(r.FormValue("token"))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Entries = append(s.Entries, Entry{token, r.FormValue("worker")})
+	dst.Logf(s.w, "store: %s wrote under lease %d", r.FormValue("worker"), token)
+	fmt.Fprintln(rw, "ok")
+}
+```
+The code takes a `*dst.World` for everything that waits or tells time:
+`w.Now`, `w.Sleep`, its locks, and its HTTP client and server through
+the kit's `dsthttp` adapter. In production, those are the standard
+library's own calls. In a test, they run on a simulated clock and a
+simulated network, one goroutine at a time.
 
 ## The test
 
-The test runs the store on a simulated host. It adds notes until the
-host loses power, and after every restart it checks that every
-acknowledged note is still in the file. It lives in an ordinary
-`_test.go` file next to the store:
+The test declares the four hosts and checks the promise after every
+step of the run. It lives in an ordinary `_test.go` file:
 
 ```go
-func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
+func TestOneWriter(t *testing.T) {
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.slow", "link.latency-spike")}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
-		var acked []string // lives in the test, so it survives the host's crashes
+		var store *lease.Store // in the test, so the check can read it
 
-		h.Host("db", func(w *dst.World) { // runs at boot, and again after every restart
-			s, err := notes.Open(w, "notes.log")
-			if err != nil {
-				return
+		h.Host("lock", func(w *dst.World) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /acquire", lease.NewLock(w).Acquire)
+			dsthttp.ListenAndServe(w, &http.Server{Addr: "lock:80", Handler: mux})
+		})
+		h.Host("store", func(w *dst.World) {
+			store = lease.NewStore(w)
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /write", store.Write)
+			dsthttp.ListenAndServe(w, &http.Server{Addr: "store:80", Handler: mux})
+		})
+		for _, name := range []string{"worker1", "worker2"} {
+			h.Host(name, func(w *dst.World) { lease.Work(w, name) })
+		}
+
+		// After every scheduling step: the store's entries are in lease
+		// order. A write under an older lease after one under a newer
+		// lease means two workers held the lease at once.
+		h.Always("one writer at a time", func() error {
+			if store == nil {
+				return nil
 			}
-			got, _ := s.All(w, "notes.log")
-			for i, note := range acked {
-				if i >= len(got) {
-					h.Failf("after a restart: %d notes acknowledged, only %d on disk", len(acked), len(got))
-					return
-				}
-				if got[i] != note {
-					h.Failf("after a restart: note %d should be %q, the file has %q", i, note, got[i])
-					return
+			for i := 1; i < len(store.Entries); i++ {
+				prev, e := store.Entries[i-1], store.Entries[i]
+				if e.Token < prev.Token {
+					return fmt.Errorf("%s wrote under lease %d after %s wrote under lease %d",
+						e.Worker, e.Token, prev.Worker, prev.Token)
 				}
 			}
-			acked = got
-			for {
-				note := fmt.Sprintf("note %d", len(acked))
-				if s.Add(note) != nil {
-					return
-				}
-				acked = append(acked, note)
-				w.Sleep(time.Millisecond)
-			}
+			return nil
 		})
 	})
 }
 ```
-- **`h.Host`** declares a host, a simulated machine with its own disk.
-  Its function is the host's main function. It runs at boot and again
-  after every restart, on a disk that kept only what was durable.
-- **`acked`** lives in the test, outside the host, so it survives the
-  host's crashes. It is the test's record of what the store promised.
+- **`h.Host`** declares a host: a simulated machine with its own clock
+  and network address. Its function is the host's main function.
+- **`store`** lives in the test, outside the hosts, so the check can
+  read it.
+- **`h.Always`** runs its check after every scheduling step, so it sees
+  a bad entry the moment it lands.
 - **`Seeds: 100`** runs a hundred different histories. Each seed decides
-  when power fails, which unsynced writes survive, and every other
+  how slow each message is, which goroutine runs next, and every other
   choice.
-- **`Faults`** lists what may go wrong. `host.power-loss` cuts the host's
-  power. `faults.PowerLossEffects()` decides what a power loss does to
-  the disk, including power lost in the middle of an I/O call, and
-  `faults.StrictPOSIX()` adds a few more effects. Both are described
-  below.
-
-### What a power loss does to the disk
-
-These faults only ever change data that was not yet synced. Once `Sync`
-(`fsync`) returns, the data it covered is never lost or changed. A
-power loss can do the following to unsynced data:
-
-- Lose any write, truncation or new file name that was not synced. A
-  later write can survive while an earlier one is lost.
-- Tear an overwrite: when power fails while a write of several pages is
-  being written back, the file keeps the new data up to a page boundary
-  and the old data after it.
-- Lose part of what was appended to a file after its last sync.
-
-These are what `faults.PowerLossEffects()` enables, and each was
-observed on real file systems (ext4 and XFS) by crash tests that cut
-power at every point of a real workload. `faults.StrictPOSIX()` adds
-three effects that POSIX allows but those file systems didn't show: a
-file's `fsync` that keeps its data but not its name, directory changes
-that survive out of order, and a write torn in the middle of a page. Code that relies on what one
-file system happens to do breaks on another, and these find that. The
-[fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md) lists each fault, what it
-may and may never do, and the evidence for it.
+- **`Faults`** starts with network delays: slow links and latency
+  spikes. Enabling one family of faults at a time keeps each failure
+  easy to read.
 
 ## Run it
 
 ```text
-$ go test -run TestStore
---- FAIL: TestStore (0.20s)
-    8 seeds from 1: 19.193s simulated in 242ms (79x), 22518 steps
-    seed 1 failed: after a restart: 637 notes acknowledged, only 0 on disk
-        faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
-                disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
-                disk.torn-bytes (rate 85.7%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
-        replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
+$ go test -run TestOneWriter
+--- FAIL: TestOneWriter (0.12s)
+    8 seeds from 1: 2m35.255s simulated in 87ms (1785x), 88875 steps
+    seed 2 failed: invariant "one writer at a time" broken: worker1 wrote under lease 11 after worker2 wrote under lease 12
+        faults: link.latency-spike (100% of targets); 1 off
+        replay: go test -run '^TestOneWriter$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/lease/naive -dst.seed=2 -dst.v
 ```
 
-Every note is gone. Replay seed 1 with its log:
+Two workers wrote at once. Replay seed 2 with its log. It runs the same
+history again, step for step:
 
 ```text
-$ go test -run '^TestStore$' -dst.seed=1 -dst.v
-636.967686ms power loss at disk db/root inside an I/O call
-636.967686ms disk db/root crashed: 639 unsynced operations lost, torn=false, ...
-636.967686ms disk db/root lost: notes.log (638 writes); directory: create notes.log
-893.266818ms restart db (incarnation 1)
+$ go test -run '^TestOneWriter$' -dst.seed=2 -dst.v
+14.532367504s store: worker1 wrote under lease 11
+14.911589262s lock: lease 12 to worker2
+14.955595276s store: worker1 wrote under lease 11
+15.230908037s store: worker2 wrote under lease 12
+15.255227652s store: worker1 wrote under lease 11
 ```
 
-Nothing was synced. `Write` returns once the data is in the operating
-system's page cache, before it is on disk. **Bug one: `Add` never calls `Sync`.**
+The lock gave lease 12 to worker2, so lease 11 had expired, but worker1
+kept writing. A latency spike had held up the lock's reply to worker1.
+Worker1 timed its lease from when the reply *arrived*, so its lease ran
+later than the lock's. **Bug one: a lease starts when the lock grants
+it, not when you hear about it.** Start the clock before asking, and
+stop well before the end:
 
 ```go
-func (s *Store) Add(note string) error {
-	if _, err := s.f.Write([]byte(note + "\n")); err != nil {
-		return err
+// Work takes the lease, writes to the store while it holds it, and
+// renews it, forever.
+func Work(w *dst.World, name string) {
+	client := dsthttp.Client(w, &http.Client{Timeout: TTL})
+	for {
+		start := w.Now() // the lease can't have started before we asked
+		token, err := post(client, "http://lock:80/acquire", url.Values{"worker": {name}})
+		if err != nil {
+			w.Sleep(100 * time.Millisecond)
+			continue
+		}
+		for w.Since(start) < TTL/2 { // stop well before the lease ends
+			w.Sleep(100 * time.Millisecond) // the work: build the next entry
+			_, err := post(client, "http://store:80/write", url.Values{"token": {token}, "worker": {name}})
+			if err != nil {
+				break // fenced, or the store is unreachable: take the lease again
+			}
+		}
 	}
-	return s.f.Sync()
 }
 ```
-## Run it again
+Run it again, and the hundred seeds pass.
 
-<!-- recorded: site/snippets/quickstart/sync | go test -run TestStore -->
-```text
-seed 2 failed: after a restart: 29 notes acknowledged, only 0 on disk
-```
+## Add pauses
 
-Still every note lost. The replay says:
-
-<!-- recorded: site/snippets/quickstart/sync | go test -run '^TestStore$' -dst.seed=2 -dst.v -->
-```text
-42.539452ms disk db/root lost: directory: create notes.log
-```
-
-The data was synced, but the file's name lives in its directory, and
-that change never became durable. **Bug two: sync a new file's
-directory too.**
+Processes stop for a while now and then: a long garbage-collection
+pause, a VM migrated to another host, a laptop lid closed. Add that
+family:
 
 ```go
-func Open(w *dst.World, name string) (*Store, error) {
-	_, statErr := w.FS().Stat(name)
-	f, err := w.FS().OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	if statErr != nil { // we just created it
-		if err := dst.SyncDir(w.FS(), "."); err != nil {
-			return nil, err
-		}
-	}
-	return &Store{f: f}, nil
-}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.slow", "link.latency-spike", "process.pause")}
 ```
-On ext4, XFS and Btrfs, a file's own `fsync` happens to keep its name
-too, so this bug never shows there. POSIX doesn't promise it, so code
-that relies on it breaks on a file system that doesn't do it. Finding
-this kind of bug is what `faults.StrictPOSIX()` is for. Without it, the
-simulated disk behaves like those file systems and this run passes.
-
-## And again
-
-<!-- recorded: site/snippets/quickstart/syncdir | go test -run TestStore -->
+<!-- recorded: site/snippets/quickstart/lease/margin | go test -run TestOneWriter -->
 ```text
-seed 11 failed: after a restart: note 917 should be "note 917", the file has "notnote 917"
+seed 6 failed: invariant "one writer at a time" broken: worker2 wrote under lease 1 after worker1 wrote under lease 2
 ```
 
-Now a note is wrong. Power failed in the middle of a write, and only the
-first bytes of the line reached the disk. This is a *torn write*. A tear
-inside a page takes a storage device that tears a block, which is one of
-the `faults.StrictPOSIX()` effects. The next boot appended its notes
-right after the fragment. **Bug three: before appending, cut the file
-back to its last complete line.**
+<!-- recorded: site/snippets/quickstart/lease/margin | go test -run '^TestOneWriter$' -dst.seed=6 -dst.v -->
+```text
+5.244594753s store: worker2 wrote under lease 1
+ 5.27637558s pause store
+6.199949144s lock: lease 2 to worker1
+6.492802972s resume store
+6.492802972s store: worker1 wrote under lease 2
+6.492802972s store: worker2 wrote under lease 1
+```
+
+Worker2 sent a write while it held lease 1, but the store froze before
+handling it. Worker2's lease ran out, and worker1 took lease 2. When the
+store woke up, it handled worker1's write first, then worker2's old one.
+In other seeds a worker is the one that freezes. In seed 103, worker2
+freezes for a second, wakes up, and writes under lease 1 after worker1
+has written under lease 2.
+
+**Bug two: no timing makes a lease safe.** A worker can be frozen, or
+its message delayed, between any check it makes and its write landing.
+A shorter lease or a larger margin only makes the window smaller.
+
+## Fencing
+
+Only the store can tell an old write from a new one, because it sees
+them in the order they land. So it checks each write's token and
+refuses any older than the last one it accepted. A refused worker stops
+using its lease and asks for a new one:
 
 ```go
-	data, err := dst.ReadFile(w.FS(), name)
-	if err != nil {
-		return nil, err
-	}
-	if end := bytes.LastIndexByte(data, '\n') + 1; end < len(data) {
-		if err := dst.Truncate(w.FS(), name, int64(end)); err != nil {
-			return nil, err
-		}
-		if err := f.Sync(); err != nil {
-			return nil, err
-		}
+	if n := len(s.Entries); n > 0 && token < s.Entries[n-1].Token {
+		http.Error(rw, "fenced: a newer lease has written", http.StatusConflict)
+		return
 	}
 ```
-## Green
+Turn on everything: the network's faults (cuts, resets, lost and slow
+packets), pauses, and clock jumps.
 
+```go
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.*", "process.pause", "clock.*")}
+```
 ```text
-$ go test -v -run TestStore
-    100 seeds from 1: 33m20s simulated in 845ms (2368x), 3501526 steps
---- PASS: TestStore (0.92s)
+$ go test -v -run TestOneWriter
+    100 seeds from 1: 33m20s simulated in 362ms (5529x), 863182 steps
+--- PASS: TestOneWriter (0.36s)
 ```
 
-That is over half an hour of simulated power failures in under a second.
-A pass means that these hundred sampled histories kept every
-acknowledged note. It doesn't prove that no history could lose one.
+That is over half an hour of cut links, frozen processes and jumping
+clocks in under half a second. A pass means that these hundred sampled
+histories never let two writers through. It doesn't prove that no
+history could.
 
 ## What just happened
 
-You found three classic storage bugs that a test which never cuts power
-at the wrong moment can't see. The test stated the store's promise, and
-the simulation supplied the histories that broke it.
+You found the two classic ways a lease fails, the ones Martin
+Kleppmann describes in [How to do distributed
+locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html):
+a delayed message and a paused process. Each showed up within the first
+few seeds and replayed exactly, so you could read what happened instead
+of guessing. The fix moved the check to the one place that sees writes
+in order. ZooKeeper's zxids and etcd's revisions can serve as
+fencing tokens in just this way.
 
 ## Where next
 
 - [The mental model](https://go-dst-kit.prince776.dev/start/concepts.md): hosts, processes, devices,
   services and faults.
 - [The tutorial](https://go-dst-kit.prince776.dev/tutorial/1-a-store-on-a-host.md): a replicated KV
-  store in seven steps.
+  store in seven steps, with disks and crashes.
 - [Migrating your code](https://go-dst-kit.prince776.dev/guides/migrating.md): bring an existing project
   onto a World.
 - [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): `-dst.explore=N` forks

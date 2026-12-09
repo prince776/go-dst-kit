@@ -239,7 +239,7 @@ go get github.com/prince776/go-dst-kit@latest
 
 <a :href="withBase('/start/why')"><strong>Why simulate?</strong><span>What ordinary tests miss, and why a seed beats a flaky retry.</span></a>
 
-<a :href="withBase('/start/quickstart')"><strong>Quickstart</strong><span>Find three bugs in a twenty-line note store.</span></a>
+<a :href="withBase('/start/quickstart')"><strong>Quickstart</strong><span>Break a distributed lock two ways, then fix it with fencing.</span></a>
 
 <a :href="withBase('/tutorial/1-a-store-on-a-host')"><strong>Tutorial</strong><span>Build and test a replicated KV store, step by step.</span></a>
 
