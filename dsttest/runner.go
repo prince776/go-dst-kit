@@ -159,6 +159,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		if name == t.Name() && want == n {
 			checkPriorMet(name, want)
 			r.heapLimit = execution.WorkerHeap()
+			raceSimQuietT(t) // the race spike: the filter, not testing, judges the worker's races
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)

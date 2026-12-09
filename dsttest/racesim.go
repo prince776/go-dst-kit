@@ -12,10 +12,14 @@ package dsttest
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"testing"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/racereport"
@@ -213,4 +217,35 @@ func describeRace(r racereport.Report, v racereport.Verdict, name func(side int)
 		}
 	}
 	return b.String()
+}
+
+// raceSimQuietT stops the testing package counting the race detector's
+// reports against tb and its parents, in a worker under the switch: the
+// worker's verdict on its races is the filter's (raceSimCheck), and
+// testing's own check (Failed calls checkRaces, which fails the test on
+// any new report) would turn the kit's dropped reports into a failed T,
+// which dsttest takes for the seed's ([outer-tb-flip]). It sets
+// testing.common.lastRaceErrors to the most it can hold; a testing
+// package without that field panics, loudly.
+func raceSimQuietT(tb testing.TB) {
+	if !sched.RaceSim() {
+		return
+	}
+	v := reflect.ValueOf(realTB(tb))
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		panic("dsttest: the race spike can't reach the test's testing.common")
+	}
+	cur := v.Elem().FieldByName("common")
+	for cur.IsValid() && cur.Kind() == reflect.Struct {
+		f := cur.FieldByName("lastRaceErrors")
+		if !f.IsValid() || f.Type() != reflect.TypeOf(atomic.Int64{}) {
+			panic("dsttest: the race spike needs testing.common.lastRaceErrors (an atomic.Int64); this Go's testing package has none")
+		}
+		(*atomic.Int64)(unsafe.Pointer(f.UnsafeAddr())).Store(math.MaxInt64)
+		p := cur.FieldByName("parent")
+		if !p.IsValid() || p.IsNil() {
+			return
+		}
+		cur = p.Elem()
+	}
 }
