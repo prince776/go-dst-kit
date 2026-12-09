@@ -179,3 +179,35 @@
   .VPHome .VPHero .image-container { margin: 0 !important; height: auto !important; }
   .VPHome .VPHero .container { flex-direction: column; }
 }
+
+/* Selling points */
+.home-points {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 28px 32px;
+}
+@media (min-width: 640px) { .home-points { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .home-points { grid-template-columns: repeat(3, 1fr); } }
+.home-points p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--vp-c-text-2); }
+.home-points h3 { padding-left: 12px; border-left: 2px solid var(--vp-c-brand-1); }
+
+/* Code pair */
+.home-code {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+.home-code > div { min-width: 0; }
+.landing .home-code-label { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--vp-c-text-2); }
+.home-code div[class*='language-'] { margin: 0 !important; }
+
+.home-bug-status { margin-top: 4px; font-size: 12px; color: var(--vp-c-text-3); }
+
+.landing .home-footer {
+  margin-top: 64px;
+  padding-top: 20px;
+  border-top: 1px solid var(--vp-c-divider);
+  font-size: 13px;
+  color: var(--vp-c-text-3);
+}

@@ -1,6 +1,6 @@
 import { h } from 'vue'
 import DefaultTheme from 'vitepress/theme'
-import HeroTerminal from './HeroTerminal.vue'
+import HeroCluster from './HeroCluster.vue'
 import './home.css'
 
 // The default theme, with the home page's hero showing a failing seed and
@@ -8,6 +8,6 @@ import './home.css'
 export default {
   extends: DefaultTheme,
   Layout: () => h(DefaultTheme.Layout, null, {
-    'home-hero-image': () => h(HeroTerminal),
+    'home-hero-image': () => h(HeroCluster),
   }),
 }
