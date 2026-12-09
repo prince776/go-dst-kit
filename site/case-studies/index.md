@@ -1,14 +1,18 @@
-# What it found
+# Case studies
 
-Each of these adoptions took a real open-source project and:
+To try the kit on real code, we adopted it on these codebases. Each
+adoption took a real project and:
 
 1. migrated it onto a World, mostly with `dstmigrate`;
 2. enabled the faults its contract has to survive;
 3. added workloads, and checks proven on planted bugs;
 4. swept seeds, with plain sweeps and guided exploration.
 
-None was filed by this project. Each fork holds the
-evidence and the commands that replay each finding.
+Read the findings as strong candidates, not confirmed bugs. Each
+replays from a seed, and several have a plain Go test against the
+unmodified upstream code, but most haven't been reported upstream yet,
+and a maintainer may judge some to be expected behaviour. Each fork
+holds the evidence and the commands that replay each finding.
 
 ## The systems
 

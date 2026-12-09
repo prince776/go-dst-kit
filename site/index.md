@@ -11,7 +11,7 @@ hero:
       link: /start/quickstart
     - theme: alt
       text: Case studies
-      link: /case-studies/
+      link: '#case-studies'
     - theme: alt
       text: GitHub
       link: https://github.com/prince776/go-dst-kit
@@ -258,6 +258,6 @@ go get github.com/prince776/go-dst-kit@latest
 
 </section>
 
-<p class="home-footer">Apache 2.0 · Built by <a href="https://github.com/prince776">Prince Gupta</a> · <a :href="withBase('/related-work')">Related work</a></p>
+<p class="home-footer">Apache 2.0 · Built by <a href="https://prince776.dev">Prince Gupta</a> · <a :href="withBase('/related-work')">Related work</a></p>
 
 </div>

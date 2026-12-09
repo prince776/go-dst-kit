@@ -1,13 +1,35 @@
-import { h } from 'vue'
+import { h, nextTick, onMounted, watch } from 'vue'
 import DefaultTheme from 'vitepress/theme'
+import { useRoute } from 'vitepress'
 import HeroCluster from './HeroCluster.vue'
 import './home.css'
 
-// The default theme, with the home page's hero showing a failing seed and
-// its replay. Everything else is the default theme unchanged.
+// Scroll the sidebar so the current page's link is in view: opening a
+// deep page (or following a link to one) otherwise leaves the sidebar at
+// its top. Only the sidebar scrolls, never the page.
+function revealActiveLink() {
+  nextTick(() => {
+    const nav = document.querySelector('.VPSidebar') as HTMLElement | null
+    const link = nav?.querySelector('.is-active > .item, .is-active') as HTMLElement | null
+    if (!nav || !link) return
+    const n = nav.getBoundingClientRect()
+    const l = link.getBoundingClientRect()
+    if (l.top < n.top + 64 || l.bottom > n.bottom - 32) {
+      nav.scrollTop += l.top - n.top - n.height / 3
+    }
+  })
+}
+
+// The default theme, with the home page's hero showing a simulated
+// cluster in one seed, and a sidebar that follows the current page.
 export default {
   extends: DefaultTheme,
   Layout: () => h(DefaultTheme.Layout, null, {
     'home-hero-image': () => h(HeroCluster),
   }),
+  setup() {
+    const route = useRoute()
+    onMounted(revealActiveLink)
+    watch(() => route.path, revealActiveLink)
+  },
 }
