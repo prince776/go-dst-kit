@@ -44,6 +44,13 @@ var (
 // simulation's: not a task's, not a scheduler loop's. Safe from any
 // goroutine; cheap (no load) when no simulation runs.
 func Foreign() bool {
+	raceOff()
+	r := foreignSync()
+	raceOn()
+	return r
+}
+
+func foreignSync() bool {
 	if atomic.LoadInt32(&active) == 0 {
 		return false // no task anywhere: nothing it could be foreign to
 	}
@@ -75,6 +82,13 @@ var loopsRunning atomic.Int64
 // CurrentLoop returns the scheduler whose Run loop is the calling
 // goroutine (a callback between steps), or nil.
 func CurrentLoop() *Scheduler {
+	raceOff()
+	r := currentLoopSync()
+	raceOn()
+	return r
+}
+
+func currentLoopSync() *Scheduler {
 	if atomic.LoadInt32(&active) == 0 {
 		return nil
 	}
@@ -103,6 +117,13 @@ func unregister(t *Task) {
 // CurrentTask returns the task running on this goroutine, or nil if the
 // goroutine isn't a simulated one.
 func CurrentTask() *Task {
+	raceOff()
+	r := currentTaskSync()
+	raceOn()
+	return r
+}
+
+func currentTaskSync() *Task {
 	if atomic.LoadInt32(&active) == 0 {
 		return nil
 	}

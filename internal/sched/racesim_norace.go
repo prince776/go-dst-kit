@@ -1,0 +1,43 @@
+//go:build !race
+
+package sched
+
+import "unsafe"
+
+// The race spike's hooks, without -race: nothing (see racesim_race.go).
+
+func RaceSim() bool { return false }
+
+func raceOff()                          {}
+func raceOn()                           {}
+func RaceOff()                          {}
+func RaceOn()                           {}
+func RaceAcquire(p unsafe.Pointer)      {}
+func RaceRelease(p unsafe.Pointer)      {}
+func RaceReleaseMerge(p unsafe.Pointer) {}
+func raceLoopEnter()                    {}
+
+type schedRace struct{}
+
+func (s *Scheduler) raceLoopWake()   {}
+func (s *Scheduler) raceWatchGoing() {}
+func (s *Scheduler) raceWatchFirst() {}
+func (s *Scheduler) raceTaskWoke()   {}
+func (s *Scheduler) raceTaskJoin()   {}
+func (s *Scheduler) raceRunJoined()  {}
+
+func raceSpawned(t *Task)        {}
+func raceFirst(p unsafe.Pointer) {}
+func raceGoing(p unsafe.Pointer) {}
+
+type chanRace struct{}
+
+func (c *Chan[T]) raceSendTo(r *Waiter[T])          {}
+func (c *Chan[T]) raceSendBuf()                     {}
+func (c *Chan[T]) raceRecvBuf()                     {}
+func (c *Chan[T]) raceMoveIn(sw *Waiter[T])         {}
+func (c *Chan[T]) raceRecvFrom(sw *Waiter[T])       {}
+func (c *Chan[T]) raceRecvClosed()                  {}
+func (c *Chan[T]) raceClose()                       {}
+func (w *Waiter[T]) racePark()                      {}
+func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {}

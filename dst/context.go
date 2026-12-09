@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -248,6 +249,7 @@ func (c *simCtx) Err() error {
 	if c.foreign("Err") {
 		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
 	}
+	sched.RaceAcquire(unsafe.Pointer(&c.err)) // the race spike: the cancel happens before
 	return c.err
 }
 
@@ -295,6 +297,7 @@ func (c *simCtx) cancel(err, cause error) {
 		cause = err
 	}
 	c.err, c.cause = err, cause
+	sched.RaceRelease(unsafe.Pointer(&c.err)) // the race spike: for Err (context's err is an atomic: cancel happens before an Err that sees it)
 	c.innerCancel(cause) // closes Done and cancels standard children, synchronously
 	c.sig.CloseNow()
 	c.timer.Stop()

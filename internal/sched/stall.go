@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 // The stall watcher: when a task holds the baton for StallWarn of wall
@@ -251,6 +252,7 @@ func samplerRegister() func() {
 	sampler.serving++
 	if !sampler.running {
 		sampler.running = true
+		raceGoing(unsafe.Pointer(&sampler))
 		go samplerRun()
 	}
 	sampler.mu.Unlock()
@@ -275,6 +277,7 @@ var holdProfiles chan struct{}
 // samplerRun takes profiles as watchers ask for them, one at a time,
 // until no watcher is served.
 func samplerRun() {
+	raceFirst(unsafe.Pointer(&sampler))
 	sampler.mu.Lock()
 	defer func() {
 		sampler.running = false

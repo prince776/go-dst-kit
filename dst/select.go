@@ -162,6 +162,7 @@ func (o Op[T]) enqueue(sel *sched.SelState, idx int) any {
 
 func (o Op[T]) complete(waiter any) {
 	w := waiter.(*sched.Waiter[T])
+	o.c.sim.RaceWoke(w, !o.send) // the race spike: what completed this arm
 	if o.send {
 		if w.ClosedPanic {
 			panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])

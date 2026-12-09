@@ -6,7 +6,12 @@ import "sync/atomic"
 
 // activeNow is Active's read of active: atomic under the race detector,
 // which would report the plain read (see active_norace.go).
-func activeNow() bool { return atomic.LoadInt32(&active) != 0 }
+func activeNow() bool {
+	raceOff() // the race spike: the kit's own atomic
+	r := atomic.LoadInt32(&active) != 0
+	raceOn()
+	return r
+}
 
 // raceSlowdown scales the default Watchdog in a -race build
 // ([watchdog-race-scaled]): the race detector makes the same work 5 to 20

@@ -15,7 +15,8 @@ import "fmt"
 //     closed channel and a negative buffer size panic as Go's runtime
 //     does: with a runtime.Error carrying the runtime's message.
 type Chan[T any] struct {
-	obj    ObjID // its number in a run recording its steps (YieldOn)
+	r      chanRace // the race spike's state (nothing without -race); first, so it takes no padding
+	obj    ObjID    // its number in a run recording its steps (YieldOn)
 	s      *Scheduler
 	id     int
 	size   int
@@ -80,7 +81,10 @@ func (c *Chan[T]) String() string { return fmt.Sprintf("chan#%d", c.id) }
 
 // Len and Cap are len(c) and cap(c).
 func (c *Chan[T]) Len() int {
-	if !c.s.Reads() { // a foreign goroutine ([foreign-reads-fail])
+	raceOff()
+	ok := c.s.Reads()
+	raceOn()
+	if !ok { // a foreign goroutine ([foreign-reads-fail])
 		return 0
 	}
 	return len(c.buf)
@@ -121,15 +125,21 @@ func (c *Chan[T]) TrySend(v T) bool {
 	if c.closed {
 		panic(RuntimeError("send on closed channel"))
 	}
+	raceOff()
 	if r := c.popAlive(&c.recvq); r != nil {
 		r.Val, r.OK = v, true
+		c.raceSendTo(r)
 		c.fire(r)
+		raceOn()
 		return true
 	}
 	if len(c.buf) < c.size {
 		c.buf = append(c.buf, v)
+		c.raceSendBuf()
+		raceOn()
 		return true
 	}
+	raceOn()
 	return false
 }
 
@@ -141,7 +151,9 @@ func (c *Chan[T]) RecvReady() bool {
 // TryRecv receives without blocking. done reports whether it did; ok is
 // false for a closed, drained channel.
 func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
+	raceOff()
 	if len(c.buf) > 0 {
+		c.raceRecvBuf()
 		v = c.buf[0]
 		var zero T
 		c.buf[0] = zero
@@ -151,17 +163,24 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 		}
 		if sw := c.popAlive(&c.sendq); sw != nil {
 			c.buf = append(c.buf, sw.Val)
+			c.raceMoveIn(sw)
 			c.fire(sw)
 		}
+		raceOn()
 		return v, true, true
 	}
 	if sw := c.popAlive(&c.sendq); sw != nil {
+		c.raceRecvFrom(sw)
 		c.fire(sw)
+		raceOn()
 		return sw.Val, true, true
 	}
 	if c.closed {
+		c.raceRecvClosed()
+		raceOn()
 		return v, false, true
 	}
+	raceOn()
 	return v, false, false
 }
 
@@ -174,9 +193,13 @@ func (c *Chan[T]) Send(v T) {
 	if c.TrySend(v) {
 		return
 	}
+	raceOff()
 	w := &Waiter[T]{t: s.Current(), Val: v}
 	c.sendq = append(c.sendq, w)
+	w.racePark()
 	s.Park(fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size))
+	c.RaceWoke(w, false)
+	raceOn()
 	if w.ClosedPanic {
 		panic(RuntimeError("send on closed channel"))
 	}
@@ -192,9 +215,13 @@ func (c *Chan[T]) Recv() (T, bool) {
 	if v, ok, done := c.TryRecv(); done {
 		return v, ok
 	}
+	raceOff()
 	w := &Waiter[T]{t: s.Current()}
 	c.recvq = append(c.recvq, w)
+	w.racePark()
 	s.Park(fmt.Sprintf("receive from %s (empty)", c))
+	c.RaceWoke(w, true)
+	raceOn()
 	return w.Val, w.OK
 }
 
@@ -210,6 +237,8 @@ func (c *Chan[T]) CloseNow() {
 	if c.closed {
 		panic(RuntimeError("close of closed channel"))
 	}
+	raceOff()
+	c.raceClose()
 	c.closed = true
 	for w := c.popAlive(&c.recvq); w != nil; w = c.popAlive(&c.recvq) {
 		var zero T
@@ -220,23 +249,30 @@ func (c *Chan[T]) CloseNow() {
 		w.ClosedPanic = true
 		c.fire(w)
 	}
+	raceOn()
 }
 
 // EnqueueRecv registers the current task as one receiving arm of a select.
 func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
+	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx}
 	if w.t != nil { // else a goroutine of no run: never enqueued
 		c.recvq = append(c.recvq, w)
+		w.racePark()
 	}
+	raceOn()
 	return w
 }
 
 // EnqueueSend registers the current task as one sending arm of a select.
 func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
+	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx, Val: v}
 	if w.t != nil {
 		c.sendq = append(c.sendq, w)
+		w.racePark()
 	}
+	raceOn()
 	return w
 }
 

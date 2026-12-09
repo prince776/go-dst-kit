@@ -3,6 +3,7 @@ package dst
 import (
 	"math"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -81,6 +82,9 @@ func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
+	if t.fn != nil {
+		sched.RaceRelease(unsafe.Pointer(t)) // the race spike: arming happens before the callback
+	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
 }
 
@@ -90,7 +94,11 @@ type timerFire Timer
 func (f *timerFire) Fire() {
 	t := (*Timer)(f)
 	if t.fn != nil {
-		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
+		fn := t.fn
+		if sched.RaceSim() {
+			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.fn() }
+		}
+		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), fn)
 		return
 	}
 	t.C.sim.TrySend(t.w.Now())

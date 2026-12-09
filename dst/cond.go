@@ -52,14 +52,18 @@ func (c *Cond) WaitAs(why string) {
 		// Unlock and park can't be separated: no other simulated goroutine
 		// runs until this one parks.
 		s := t.Sched()
+		sched.RaceOff() // the race spike: the bookkeeping's sync hidden, the user's lock's seen
 		prev := c.s.Swap(s)
+		sched.RaceOn()
 		c.L.Unlock()
 		// After the Unlock: a goroutine failed for sharing doesn't keep
 		// the lock from the other simulation's goroutines.
+		sched.RaceOff()
 		checkShared(s, "dst.Cond", false, prev)
 		c.waiters.Add(1)
 		s.ParkOn(c, why)
 		c.waiters.Add(-1)
+		sched.RaceOn()
 		c.L.Lock()
 		return
 	}
@@ -113,6 +117,13 @@ func (c *Cond) Broadcast() {
 // caller is a simulated goroutine (a task, its deferred end included) or
 // a callback of their scheduler's loop, reporting whether it did.
 func (c *Cond) simWake(all bool) bool {
+	sched.RaceOff()
+	r := c.simWakeSync(all)
+	sched.RaceOn()
+	return r
+}
+
+func (c *Cond) simWakeSync(all bool) bool {
 	if c.waiters.Load() == 0 {
 		return false
 	}

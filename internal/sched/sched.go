@@ -157,6 +157,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/points"
 
@@ -296,6 +297,7 @@ type stream struct {
 
 // Scheduler runs tasks one at a time in an order decided by the seed.
 type Scheduler struct {
+	r schedRace // the race spike's state (nothing without -race)
 	// Points, if set, decides dst.Inject and dst.Buggify calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
@@ -807,9 +809,12 @@ func (t *Task) Sched() *Scheduler { return t.s }
 // It is the scheduler's own wait, which the stall watcher never samples
 // as blocked.
 func (t *Task) awaitBaton() {
+	raceOff()
 	<-t.wake
 	t.s.stepGen.Add(1)
-	if t.goid != 0 { // a new task breaks once registered (main)
+	raceOn()
+	t.s.raceTaskWoke() // the loop's clock (and no task's)
+	if t.goid != 0 {   // a new task breaks once registered (main)
 		t.breakHere()
 	}
 }
@@ -1105,7 +1110,7 @@ func (m *Machine) Host() *Host { return m.host }
 // while Run runs: a callback between steps (a timer, a hook a timer
 // triggers, an invariant). With HeldByCaller and CurrentTask it says
 // whether a goroutine is within a step of the run. Any goroutine may ask.
-func (s *Scheduler) OnLoop() bool {
+func (s *Scheduler) onLoopSync() bool {
 	return s.looping.Load() && s.loopGoid.Load() == goid.Cheap()
 }
 
@@ -1144,7 +1149,7 @@ func (s *Scheduler) TraceString(str string) {
 }
 
 // Logf writes a verbose line, if enabled.
-func (s *Scheduler) Logf(format string, args ...any) {
+func (s *Scheduler) logfSync(format string, args ...any) {
 	if s.opts.Logf != nil {
 		s.opts.Logf("%12v %s", s.now, fmt.Sprintf(format, args...))
 	}
@@ -1154,7 +1159,7 @@ func (s *Scheduler) Logf(format string, args ...any) {
 func (s *Scheduler) Verbose() bool { return s.opts.Logf != nil }
 
 // Fail ends the run with err (the first failure wins).
-func (s *Scheduler) Fail(err error) {
+func (s *Scheduler) failSync(err error) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	if s.failure == nil {
@@ -1163,7 +1168,7 @@ func (s *Scheduler) Fail(err error) {
 }
 
 // Err returns the run's failure, if any.
-func (s *Scheduler) Err() error {
+func (s *Scheduler) errSync() error {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	return s.failure
@@ -1198,6 +1203,13 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
 // end it.
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
+	raceOff() // the go statement too: the child gets the spawner's clock by raceSpawned only
+	t := s.spawnSync(i, name, parent, fn)
+	raceOn()
+	return t
+}
+
+func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task {
 	if !s.Owns() {
 		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
 	}
@@ -1215,6 +1227,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	s.runnable = append(s.runnable, t)
 	s.noteWoke("+", t)
 	s.Logf("spawn %s", t)
+	raceSpawned(t)
 	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
 }
@@ -1231,6 +1244,8 @@ func (t *Task) String() string {
 }
 
 func (t *Task) main(fn func(), labels context.Context) {
+	raceFirst(unsafe.Pointer(t))     // the spawner's clock (raceSpawned)
+	raceOff()                        // the task's goroutine runs the kit hidden; only fn runs with its sync seen
 	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
 	t.goid = goid.Cheap()
@@ -1238,7 +1253,11 @@ func (t *Task) main(fn func(), labels context.Context) {
 	register(t)
 	t.breakHere()
 	returned := false
+	inUser := false
 	defer func() {
+		if inUser {
+			raceOff() // fn panicked or called Goexit
+		}
 		// nil for a runtime.Goexit too, which never comes from the kit: a
 		// kill parks the goroutine for good instead and never gets here.
 		r := recover()
@@ -1275,7 +1294,11 @@ func (t *Task) main(fn func(), labels context.Context) {
 		returned = true
 		return
 	}
+	inUser = true
+	raceOn()
 	fn()
+	raceOff()
+	inUser = false
 	returned = true
 }
 
@@ -1344,7 +1367,7 @@ func (e *PanicError) Error() string {
 // 2µs and a process-wide lock elsewhere (the purego build, 386), where
 // simulations run slower for it. And the task must still be in the
 // running state.
-func (s *Scheduler) Current() *Task {
+func (s *Scheduler) currentSync() *Task {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
@@ -1424,7 +1447,7 @@ func (s *Scheduler) stranger() {
 // run. For any other caller it reports the misuse (stranger) and returns
 // false, and the caller makes its operation a no-op. It reads nothing the
 // run's goroutines write but atomics, so another run's goroutine may ask.
-func (s *Scheduler) Owns() bool {
+func (s *Scheduler) ownsSync() bool {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
@@ -1445,7 +1468,7 @@ func (s *Scheduler) Owns() bool {
 // Reads is Owns for a read of the run's state (a clock, a stream, a
 // channel's length), with its common case, the task holding the baton
 // in a live run, first ([foreign-reads-fail]).
-func (s *Scheduler) Reads() bool {
+func (s *Scheduler) readsSync() bool {
 	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
 		return true
 	}
@@ -1454,11 +1477,14 @@ func (s *Scheduler) Reads() bool {
 
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
+	s.raceTaskJoin() // for Run's caller only
+	raceOff()
 	select {
 	case s.handoff <- struct{}{}:
 	case <-s.abort: // the watchdog stopped the run
 		s.halt(t)
 	}
+	raceOn()
 }
 
 // halt stops, for good, a goroutine of a run that is over (stopped by the
@@ -1531,7 +1557,7 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // scheduler's goroutines used (a package-level lock shared by parallel
 // seeds). It compares goroutine identities (goid: a few nanoseconds on
 // amd64 and arm64, runtime.Stack elsewhere).
-func (s *Scheduler) HeldByCaller() bool {
+func (s *Scheduler) heldByCallerSync() bool {
 	t := s.running.Load()
 	return t != nil && t.goidShared.Load() == goid.Cheap()
 }
@@ -1539,12 +1565,12 @@ func (s *Scheduler) HeldByCaller() bool {
 // Live reports whether goroutines of this run may still run: some are
 // alive and Run hasn't returned (an aborted run's parked goroutines stay
 // alive, but never run again). Any goroutine may ask.
-func (s *Scheduler) Live() bool { return s.live.Load() > 0 && !s.ended.Load() }
+func (s *Scheduler) liveSync() bool { return s.live.Load() > 0 && !s.ended.Load() }
 
 // Misuse fails the run with msg as a misuse of the World, from the
 // running task, which it ends: it returns only to a goroutine of no run
 // ([foreign-caller-survives]).
-func (s *Scheduler) Misuse(msg string) {
+func (s *Scheduler) misuseSync(msg string) {
 	s.raise(&MisuseError{msg: msg, Stack: callerStack()})
 }
 
@@ -1628,7 +1654,7 @@ func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
 // caller makes as it ends, and the task holding the baton (when the
 // caller is foreign) at its next World operation. Aborting would let the
 // loop clear its state under a task still running.
-func (s *Scheduler) Escape(msg string) {
+func (s *Scheduler) escapeSync(msg string) {
 	if !s.Live() {
 		return
 	}
@@ -1650,7 +1676,7 @@ func (s *Scheduler) CallbackMachine() *Machine { return s.cbOwner.m }
 
 // Park hands the baton back until Ready(t) is called. why describes the
 // wait, for deadlock reports.
-func (s *Scheduler) Park(why string) {
+func (s *Scheduler) parkSync(why string) {
 	t := s.Current()
 	if t == nil {
 		return // a goroutine of no run ([foreign-caller-survives])
@@ -1692,7 +1718,7 @@ const (
 // until another task takes a step or a timer fires, so time advances
 // under a spin-wait; when nothing else can happen it goes on instead of
 // a deadlock ([atomic-spin-progresses]).
-func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
+func (s *Scheduler) atomicPointSync(addr uintptr, write bool) {
 	if s.hooking {
 		return // a crash hook's: it only releases state
 	}
@@ -1744,7 +1770,7 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 // AtomicWrote tells the scheduler that the task holding the baton wrote
 // with an atomic operation whose AtomicPoint said it only reads (a
 // compare-and-swap that swapped): it isn't spinning.
-func (s *Scheduler) AtomicWrote() {
+func (s *Scheduler) atomicWroteSync() {
 	if t := s.cur; t != nil && s.HeldByCaller() {
 		t.spinEpoch = 0
 	}
@@ -1778,7 +1804,7 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 // run first met it, so two runs that took the same code's locks on
 // different objects (a map's order) differ at that step. Other runs
 // only Yield.
-func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
+func (s *Scheduler) yieldOnSync(kind string, id *ObjID) bool {
 	if s.opts.RecordSteps && s.Current() != nil {
 		v := id.v.Load()
 		if v>>32 != uint64(s.serial) { // first met in this run
@@ -1799,7 +1825,7 @@ type ObjID struct{ v atomic.Uint64 }
 // serials numbers schedulers, for ObjID: an object's number is its run's.
 var serials atomic.Uint32
 
-func (s *Scheduler) Yield() bool {
+func (s *Scheduler) yieldSync() bool {
 	t := s.Current()
 	if t == nil {
 		return false
@@ -1821,7 +1847,7 @@ func (s *Scheduler) Yield() bool {
 // lets the task it waits for run, lets time advance while that task
 // sleeps, and, when nothing else can ever happen, is a deadlock rather
 // than a loop that never ends.
-func (s *Scheduler) YieldToOthers() {
+func (s *Scheduler) yieldToOthersSync() {
 	t := s.Current()
 	if t == nil {
 		return
@@ -1853,7 +1879,7 @@ func (s *Scheduler) wakeSpinners() {
 
 // Ready makes a parked task runnable. It does nothing for a task that isn't
 // parked, is killed, or whose machine is dead.
-func (s *Scheduler) Ready(t *Task) {
+func (s *Scheduler) readySync(t *Task) {
 	if t.state != parked || t.killed || t.Machine.dead {
 		return
 	}
@@ -1875,7 +1901,7 @@ func (s *Scheduler) noteWoke(how string, t *Task) {
 
 // ParkOn parks the current task on a wait queue keyed by key (usually a
 // pointer to a mutex or wait group).
-func (s *Scheduler) ParkOn(key any, why string) {
+func (s *Scheduler) parkOnSync(key any, why string) {
 	t := s.Current()
 	if t == nil {
 		return
@@ -1890,7 +1916,7 @@ func (s *Scheduler) ParkOn(key any, why string) {
 // run fails as misuse with that message, not as a deadlock
 // ([shared-lock-is-misuse]). heldBy is a plain function, not a
 // closure, so a wait allocates nothing more.
-func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Scheduler) string) {
+func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *Scheduler) string) {
 	t := s.Current()
 	if t == nil {
 		return
@@ -1902,7 +1928,7 @@ func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Sche
 }
 
 // WakeOne readies the longest-waiting live task parked on key.
-func (s *Scheduler) WakeOne(key any) bool {
+func (s *Scheduler) wakeOneSync(key any) bool {
 	q := s.queues[key]
 	for len(q) > 0 {
 		t := q[0]
@@ -1919,7 +1945,7 @@ func (s *Scheduler) WakeOne(key any) bool {
 }
 
 // WakeAll readies every task parked on key.
-func (s *Scheduler) WakeAll(key any) {
+func (s *Scheduler) wakeAllSync(key any) {
 	for s.WakeOne(key) {
 	}
 }
@@ -1946,14 +1972,14 @@ func (t Timer) Stop() bool {
 
 // At runs fn on the scheduler (not in a task) at virtual time when. fn may
 // ready tasks and use the non-blocking channel operations, nothing else.
-func (s *Scheduler) At(when time.Duration, fn func()) Timer {
+func (s *Scheduler) atSync(when time.Duration, fn func()) Timer {
 	return s.AtFor(Inc{}, when, fn)
 }
 
 // AtFor is At for a callback incarnation i set (a timer of its, a
 // deadline of its contexts): if i has died by then, fn doesn't run and the
 // clock doesn't move to it ([dead-runs-nothing]).
-func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
+func (s *Scheduler) atForSync(i Inc, when time.Duration, fn func()) Timer {
 	if !s.Owns() {
 		return Timer{} // never fires
 	}
@@ -1972,7 +1998,7 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 type Firer interface{ Fire() }
 
 // AtFire is AtFor with the callback f.Fire.
-func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
+func (s *Scheduler) atFireSync(i Inc, when time.Duration, f Firer) Timer {
 	if !s.Owns() {
 		return Timer{} // never fires
 	}
@@ -1991,7 +2017,7 @@ type sleepWake Task
 func (w *sleepWake) Fire() { t := (*Task)(w); t.s.Ready(t) }
 
 // Sleep parks the current task for d of virtual time.
-func (s *Scheduler) Sleep(d time.Duration) {
+func (s *Scheduler) sleepSync(d time.Duration) {
 	t := s.Current()
 	if t == nil {
 		return
@@ -2007,7 +2033,7 @@ func (s *Scheduler) Sleep(d time.Duration) {
 
 // Interrupt ends t's Sleep now, if t is sleeping: its Sleep returns
 // early. Anything else t is blocked on, it leaves alone.
-func (s *Scheduler) Interrupt(t *Task) {
+func (s *Scheduler) interruptSync(t *Task) {
 	if t.state != parked || t.blocked != sleeping {
 		return
 	}
@@ -2149,7 +2175,9 @@ func (s *Scheduler) Run(done func() bool) error {
 	s.callerGoid.Store(goid.Cheap())
 	ended := make(chan struct{})
 	go func() {
+		raceLoopEnter() // the loop never acquires: its clock never holds a task's
 		defer close(ended)
+		defer s.raceLoopWake() // its last clock, for the caller
 		defer func() {
 			if r := recover(); r != nil {
 				panicked = &LoopPanic{Value: r, Stack: string(debug.Stack())}
@@ -2167,6 +2195,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		returned = true
 	}()
 	<-ended
+	s.raceRunJoined()
 	if panicked != nil {
 		panic(panicked) // a *LoopPanic: the value, with the loop's stack
 	}
@@ -2207,7 +2236,10 @@ func (s *Scheduler) loop(done func() bool) error {
 	deregister := samplerRegister()
 	defer deregister()
 	defer s.ended.Store(true) // Live: none of its goroutines runs again
+	s.raceWatchGoing()
 	go func() {
+		s.raceWatchFirst()
+		raceLoopEnter()
 		defer close(watched)
 		s.watch(stopWatch)
 	}()
@@ -2254,6 +2286,7 @@ func (s *Scheduler) loop(done func() bool) error {
 			s.cur = t
 			s.stepGen.Add(1)
 			s.running.Store(t)
+			s.raceLoopWake()
 			select {
 			case t.wake <- struct{}{}:
 			case <-s.abort:
