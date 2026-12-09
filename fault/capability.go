@@ -38,9 +38,10 @@ func stepsClocks(injs ...Injector) bool {
 }
 
 // ParamReporter is a Settable that can't apply every Param (a property
-// has no schedule; host.mass-restart draws its own timing): Mix.Resolve
-// reports each Param it Ignores as a problem, which fails the run,
-// rather than leave the Set silently without effect ([set-off-override]).
+// has no schedule; host.mass-restart draws its own timing): resolving
+// the Mix reports each Param it Ignores as a problem, which fails the
+// run, rather than leave the Set silently without effect
+// ([set-off-override]).
 type ParamReporter interface {
 	Ignores(p Param) bool
 }

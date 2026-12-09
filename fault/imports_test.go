@@ -8,8 +8,9 @@ import (
 
 // Verifies: [std-only]
 // Fails if: package fault imports anything outside the standard library
-// (for any OS or architecture), or, the negative case, the check doesn't
-// see this test's own import of fault.
+// (for any OS or architecture) other than internal/mixhook (the runner's
+// resolution hook, itself std-only), or, the negative case, the check
+// doesn't see this test's own import of fault.
 func TestStdOnly(t *testing.T) {
 	ctx := build.Default
 	ctx.UseAllFiles = true
@@ -18,6 +19,9 @@ func TestStdOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, imp := range pkg.Imports {
+		if imp == "github.com/prince776/go-dst-kit/internal/mixhook" {
+			continue // the resolution hook; imports nothing itself
+		}
 		if strings.Contains(strings.SplitN(imp, "/", 2)[0], ".") {
 			t.Errorf("package fault imports %s", imp)
 		}

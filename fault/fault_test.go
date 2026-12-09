@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/mixhook"
 )
 
 // ---- a fake system ----
@@ -105,6 +106,24 @@ func names(ts []fault.Target) []string {
 
 func settings(seed uint64) *rand.Rand { return rand.New(rand.NewPCG(seed, 7)) }
 
+// resolve resolves m against the catalog through the runner's hook
+// (internal/mixhook): the resolution is no longer public API.
+func resolve(m fault.Mix, catalog []fault.Fault) mixhook.Resolved {
+	cat := make([]any, len(catalog))
+	for i, f := range catalog {
+		cat[i] = f
+	}
+	return mixhook.Resolve(m, cat)
+}
+
+func resolvedOn(res mixhook.Resolved) []fault.Fault {
+	out := make([]fault.Fault, len(res.On))
+	for i, f := range res.On {
+		out[i] = f.(fault.Fault)
+	}
+	return out
+}
+
 var powerLoss = fault.Scheduled("host.power-loss", fault.Every(500*time.Millisecond, 4500*time.Millisecond), fault.AnyHost(),
 	func(h fault.Host, inj *fault.Injection) fault.Undo {
 		h.PowerOff()
@@ -152,24 +171,25 @@ func TestMixResolves(t *testing.T) {
 	own := fault.PerCall("app.flaky", fault.Chance(0.5, 0.5))
 	base := fault.Enable("host.*", "disk")
 	m := base.With(mine, own).Off("disk.torn").Set("disk.errors.fsync", fault.Chance(1, 1)).Enable("nothing.matches").Set("no.such").Off("no.such.either")
-	if len(base.Resolve(catalog).On) != 3 {
+	if len(resolve(base, catalog).On) != 3 {
 		t.Fatalf("chaining changed the base Mix")
 	}
-	res := m.Resolve(catalog)
+	res := resolve(m, catalog)
+	resOn := resolvedOn(res)
 	var on []string
-	for _, f := range res.On {
+	for _, f := range resOn {
 		on = append(on, f.Name())
 	}
 	if want := []string{"host.power-loss", "disk.errors.fsync", "app.flaky"}; !slices.Equal(on, want) {
 		t.Fatalf("on %v, want %v", on, want)
 	}
-	if res.On[0] != fault.Fault(mine) {
+	if resOn[0] != fault.Fault(mine) {
 		t.Errorf("With didn't replace the catalog's host.power-loss")
 	}
 	// Set made fsync errors certain: on, rate 1, whenever the swarm keeps it.
 	rated := 0
 	for seed := range uint64(30) {
-		if inj := res.On[1].ForRun(settings(seed), fault.Run{}); inj != nil {
+		if inj := resOn[1].ForRun(settings(seed), fault.Run{}); inj != nil {
 			if inj.(fault.CallInjector).Rate() != 1 {
 				t.Fatalf("Set didn't apply: rate %v", inj.(fault.CallInjector).Rate())
 			}
@@ -192,20 +212,20 @@ func TestMixResolves(t *testing.T) {
 		}
 		return fault.Undo{}
 	}, fault.Size(time.Millisecond, 10*time.Second))
-	capped := fault.Enable("clock.step").Limit(fault.Cap("clock.step", 50*time.Millisecond), fault.MaxDown(2), fault.MaxDown(1)).Resolve([]fault.Fault{step})
+	capped := resolve(fault.Enable("clock.step").Limit(fault.Cap("clock.step", 50*time.Millisecond), fault.MaxDown(2), fault.MaxDown(1)), []fault.Fault{step})
 	if n, ok := fault.Enable().Limit(fault.MaxDown(2), fault.MaxDown(1)).MaxDown(); !ok || n != 1 {
 		t.Errorf("MaxDown = %d %v, want the tightest, 1", n, ok)
 	}
 	sys := newSystem("a")
 	for seed := range uint64(50) {
-		if inj := capped.On[0].ForRun(settings(seed), fault.Run{}); inj != nil {
+		if inj := resolvedOn(capped)[0].ForRun(settings(seed), fault.Run{}); inj != nil {
 			for range 20 {
 				inj.Inject(inj.Choose(sys, settings(seed)), settings(seed+1))
 			}
 		}
 	}
-	if fault.Enable(fault.Points).Off(fault.Points).Enables("objstore.put") || len(fault.Enable("host.pause").Off(fault.Points).Resolve(nil).Problems) != 0 ||
-		len(fault.Enable(fault.Points).Off("objstore.put").Resolve(nil).Problems) != 0 || len(fault.Enable("objstore.*").Off("objstore.put").Resolve(nil).Problems) != 0 {
+	if fault.Enable(fault.Points).Off(fault.Points).Enables("objstore.put") || len(resolve(fault.Enable("host.pause").Off(fault.Points), nil).Problems) != 0 ||
+		len(resolve(fault.Enable(fault.Points).Off("objstore.put"), nil).Problems) != 0 || len(resolve(fault.Enable("objstore.*").Off("objstore.put"), nil).Problems) != 0 {
 		t.Errorf("Off of a fault point: Off(Points) leaves points on, or an Off naming an enabled point is reported")
 	}
 	if !fault.Enable(fault.Points).Enables("objstore.put") || fault.Enable("objstore.*").Off("objstore.put").Enables("objstore.put") || fault.Enable("host.*").Enables("objstore.put") {

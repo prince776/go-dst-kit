@@ -7,6 +7,7 @@ package injector
 
 import (
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/mixhook"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"slices"
 )
@@ -19,7 +20,7 @@ type Faults struct {
 	// Injector (nil: the swarm turned it off).
 	Entries []Entry
 	// Resolved is the Mix's resolution (for its Unmatched and Problems).
-	Resolved fault.Resolved
+	Resolved mixhook.Resolved
 	// GroupOff is what each group turned off this run.
 	GroupOff []GroupOff
 	// Fire is told of each per-call firing (coverage, the log). nil:
@@ -58,12 +59,21 @@ type Prop struct {
 // catalog's, and the Mix's own) turn members off, each from the stream
 // ConfigRand("group/NAME").
 func NewFaults(s *sched.Scheduler, mix fault.Mix, catalog []fault.Fault, groups []fault.FaultGroup, run fault.Run) *Faults {
-	r := &Faults{Resolved: mix.Resolve(catalog), calls: map[string]*Call{}, props: map[string]*Prop{}}
+	cat := make([]any, len(catalog))
+	for i, f := range catalog {
+		cat[i] = f
+	}
+	r := &Faults{Resolved: mixhook.Resolve(mix, cat), calls: map[string]*Call{}, props: map[string]*Prop{}}
 	for _, f := range r.Resolved.On {
+		f := f.(fault.Fault)
 		inj := f.ForRun(s.ConfigRand("fault/"+f.Name()), run)
 		r.Entries = append(r.Entries, Entry{Fault: f, Inj: inj})
 	}
-	for _, g := range append(slices.Clone(groups), mix.Groups()...) {
+	own := make([]fault.FaultGroup, len(r.Resolved.Groups))
+	for i, g := range r.Resolved.Groups {
+		own[i] = g.(fault.FaultGroup)
+	}
+	for _, g := range append(slices.Clone(groups), own...) {
 		off := g.Off(s.ConfigRand("group/"+g.Name()), func(name string) bool { return r.On(name) != nil })
 		for i := range r.Entries {
 			if slices.Contains(off, r.Entries[i].Fault.Name()) {

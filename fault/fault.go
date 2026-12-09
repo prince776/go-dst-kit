@@ -80,9 +80,11 @@
 //     a > b; Cap with max <= 0. Every's per-run mean is at least
 //     MinEveryMean, so Every(0, hi) never injects without end. Valid
 //     ones are taken as before.
-//   - [std-only] Package fault imports only the standard library: the
-//     built-in faults (package faults) and a test's own are declared
-//     with nothing the runner doesn't also give everyone.
+//   - [std-only] Package fault imports only the standard library, plus
+//     internal/mixhook (which itself imports nothing): the hook that
+//     hands the runner the Mix's resolution. The built-in faults
+//     (package faults) and a test's own are declared with nothing the
+//     runner doesn't also give everyone.
 //   - [compose] Together injects every part at each turn and ends them
 //     together; Then injects its second part on the first's targets after
 //     its delay, and ends with it.

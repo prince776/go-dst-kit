@@ -6,7 +6,27 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/prince776/go-dst-kit/internal/mixhook"
 )
+
+func init() {
+	mixhook.Resolve = func(mix any, catalog []any) mixhook.Resolved {
+		m, cat := mix.(Mix), make([]Fault, len(catalog))
+		for i, f := range catalog {
+			cat[i] = f.(Fault)
+		}
+		res := m.resolve(cat)
+		out := mixhook.Resolved{Unmatched: res.Unmatched, Problems: res.Problems}
+		for _, f := range res.On {
+			out.On = append(out.On, f)
+		}
+		for _, g := range m.ownGroups() {
+			out.Groups = append(out.Groups, g)
+		}
+		return out
+	}
+}
 
 // Points, as an Enable pattern, enables every fault point and Buggify
 // point (dst.Inject, dst.Call, dst.Buggify). A pattern that matches a
@@ -55,8 +75,9 @@ func (m Mix) Group(g ...FaultGroup) Mix {
 	return m
 }
 
-// Groups are the Mix's own group rules.
-func (m Mix) Groups() []FaultGroup { return slices.Clone(m.groups) }
+// ownGroups are the Mix's own group rules (the runner reads them through
+// internal/mixhook).
+func (m Mix) ownGroups() []FaultGroup { return slices.Clone(m.groups) }
 
 // A FaultGroup is a swarm rule over a set of faults, which correlates
 // their per-run on/off draws: Subset keeps only a few of the members
@@ -213,8 +234,9 @@ func (m Mix) isOff(name string) bool {
 	return slices.ContainsFunc(m.offs, func(p string) bool { return Match(p, name) })
 }
 
-// Resolved is a Mix resolved against a catalog.
-type Resolved struct {
+// resolved is a Mix resolved against a catalog (the runner reads it
+// through internal/mixhook).
+type resolved struct {
 	// On are the faults enabled, overrides applied: the catalog's in
 	// catalog order, then the test's own.
 	On []Fault
@@ -226,9 +248,9 @@ type Resolved struct {
 	Problems []string
 }
 
-// Resolve resolves m against the catalog ([mix-resolves]).
-func (m Mix) Resolve(catalog []Fault) Resolved {
-	var res Resolved
+// resolve resolves m against the catalog ([mix-resolves]).
+func (m Mix) resolve(catalog []Fault) resolved {
+	var res resolved
 	all := slices.Clone(catalog)
 	own := map[string]bool{}
 	for _, f := range m.with {
