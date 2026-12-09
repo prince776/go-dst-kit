@@ -223,7 +223,7 @@ var dstForward = map[string]bool{
 	"dst.budget":    true,
 	"dst.exploreby": true,
 	"dst.bundle":    true,
-	"dst.keeppools": true,
+	"dst.freshpools": true,
 }
 
 // dstWhyNot is why a -dst.* flag set on dstbench isn't forwarded: the

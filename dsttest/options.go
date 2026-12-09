@@ -95,14 +95,16 @@ type Options struct {
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
 	DeterminismChecks int
-	// KeepPools lets the process-wide pools carry state from one seed to
-	// the next in a worker. By default each worker clears the
-	// process-wide pools before every seed (two GCs, a few milliseconds), so a
-	// seed's schedule doesn't depend on which seeds ran before it in
-	// that process; set KeepPools to skip that when you've measured the
-	// cost and your code has no pooled writers (-dst.keeppools).
+	// FreshPools empties the process-wide pools (sync.Pools in
+	// libraries) before every seed in a worker, so a seed's schedule
+	// doesn't depend on which seeds ran before it in that process
+	// (-dst.freshpools). Turn it on when a library's pooled buffers decide
+	// how writes are chunked (encoding/json/v2's streaming encoders do)
+	// and the determinism checks report seeds whose rerun in a fresh
+	// process differs. It costs two GCs per seed, about a millisecond,
+	// which can be most of a small seed's time, so it is off by default.
 	// Experimental: may change in a minor release.
-	KeepPools bool
+	FreshPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the
 	// machine's memory at 512 MiB each (at least 1): up to 8 on 16 GB,
@@ -207,8 +209,8 @@ func (o *Options) defaults() {
 	if o.DeterminismChecks == 0 {
 		o.DeterminismChecks = 5
 	}
-	if *flagKeepPools {
-		o.KeepPools = true
+	if *flagFreshPools {
+		o.FreshPools = true
 	}
 	if *flagExplore > 0 {
 		o.Explore.Runs = *flagExplore

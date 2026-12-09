@@ -63,16 +63,16 @@ func poolGapSetup(h *Harness) {
 // A sweep of a workload whose schedule depends on what a previous run
 // left in a process-wide sync.Pool: every seed's fingerprint is the
 // fresh-process one (each seed's reference, run in this process after two
-// GCs emptied its pools), and with Options.KeepPools the contamination
-// is back: some seeds' fingerprints differ from their references'.
-// Fails if a worker's seed ran with a pooled buffer, or if the opt-out
-// changed nothing (against vacuity: the default half would prove
-// nothing).
+// GCs emptied its pools) with Options.FreshPools, and without it (the
+// default) the contamination is back: some seeds' fingerprints differ
+// from their references'. Fails if a FreshPools worker's seed ran with a
+// pooled buffer, or if the default showed no contamination (against
+// vacuity: the FreshPools half would prove nothing).
 func TestPoolsEmptiedBetweenSeeds(t *testing.T) {
-	if *flagKeepPools {
-		// The suite runs with the opt-out: the GCs this test verifies are
-		// off for every run, defaults()'s included.
-		t.Skip("running with -dst.keeppools: the pools are meant to carry state")
+	if *flagFreshPools {
+		// The suite runs with -dst.freshpools: defaults() turns the GCs on
+		// for every run, so the default half can't show contamination.
+		t.Skip("running with -dst.freshpools: every run empties the pools")
 	}
 	needWorkers(t)
 	const nSeeds = 8
@@ -91,8 +91,8 @@ func TestPoolsEmptiedBetweenSeeds(t *testing.T) {
 	// Every runner first, then the comparisons (see the package doc's
 	// "Worker processes").
 	gots := make([][]Result, 2)
-	for k, keep := range []bool{false, true} {
-		o := Options{Seeds: nSeeds, Parallel: 2, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1, KeepPools: keep}
+	for k, fresh := range []bool{true, false} {
+		o := Options{Seeds: nSeeds, Parallel: 2, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond, DeterminismChecks: -1, FreshPools: fresh}
 		r := newRunner(t, o, poolGapSetup)
 		res, _ := r.runAll(paths, -1, false)
 		gots[k] = res
@@ -109,14 +109,14 @@ func TestPoolsEmptiedBetweenSeeds(t *testing.T) {
 	differ := 0
 	for i, res := range gots[1] {
 		if res.Err != nil {
-			t.Fatalf("KeepPools, seed %d: %v", res.Seed, res.Err)
+			t.Fatalf("default pools, seed %d: %v", res.Seed, res.Err)
 		}
 		if res.Fingerprint != refs[i] {
 			differ++
 		}
 	}
 	if differ == 0 {
-		t.Fatal("KeepPools changed nothing: no seed's run saw a pooled buffer (the default half proved nothing)")
+		t.Fatal("without FreshPools no seed's run saw a pooled buffer (the FreshPools half proved nothing)")
 	}
 }
 

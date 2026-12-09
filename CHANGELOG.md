@@ -87,8 +87,8 @@ without any option set.
   fingerprint. Bundle and pinpoint reruns run under no limit, so a
   failing seed still gets its bundle. `-dst.budget=heap:0` turns the
   limit off.
-- **Pools emptied per seed.** Each seed starts from emptied
-  process-wide pools (see "Process-wide pools" below).
+- **Pools emptied per seed, on request.** `-dst.freshpools` starts each
+  seed from emptied process-wide pools (see "Process-wide pools" below).
 - **Determinism reruns in fresh workers.** The first seeds run twice,
   the second time in a worker that has run nothing else, and a seed
   whose history differs fails as nondeterministic, with the first step
@@ -214,11 +214,14 @@ own driver.
 
 ### Process-wide pools
 
-Each seed starts from emptied process-wide pools (`sync.Pool`s such as
-`encoding/json/v2`'s encoders), so earlier seeds in a worker can't
-change its schedule: two GCs per seed, a few milliseconds
-(`-dst.keeppools` skips them). The determinism check reruns a seed in a
-worker that has run nothing else.
+A library's process-wide pools (`sync.Pool`s such as
+`encoding/json/v2`'s encoders) can make a seed's schedule depend on the
+seeds its worker ran before. The determinism check reruns a seed in a
+worker that has run nothing else, so such a seed is reported as
+nondeterministic. `Options.FreshPools` (`-dst.freshpools`) then empties
+the pools before every seed, at two GCs (about a millisecond) per seed.
+It's off by default: on small seeds it made sweeps several times
+slower.
 
 ### Performance
 

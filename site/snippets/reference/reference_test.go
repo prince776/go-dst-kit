@@ -22,7 +22,7 @@ func options() dsttest.Options {
 		BusyAfter:         2 * time.Second,            // real time one step may compute before a "busy" warning
 		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
 		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
-		KeepPools:         false,                      // let process-wide pools carry state between seeds (-dst.keeppools)
+		FreshPools:        false,                      // empty process-wide pools before each seed: two GCs (-dst.freshpools)
 		Parallel:          0,                          // worker processes; default GOMAXPROCS, capped by memory (a quarter of it at 512 MiB each)
 		KeepGoing:         false,                      // report every failing seed
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift

@@ -209,13 +209,14 @@
 //     (saying which), with each run's goroutine there and the code that
 //     ran just before it (the goroutine, the site it resumed at and the
 //     site it handed off at).
-//   - [pools-emptied-between-seeds] In a worker process, a seed's run
-//     starts with the process-wide pools empty: the runner runs
-//     runtime.GC() twice before each seed, so a library that keeps
-//     buffers there (encoding/json/v2's streaming encoders) carves the
-//     seed's writes as it would in a fresh process, whatever seeds ran
-//     before it in the worker (Options.KeepPools, -dst.keeppools, lets
-//     the pools carry state between seeds).
+//   - [pools-emptied-between-seeds] With Options.FreshPools
+//     (-dst.freshpools), a seed's run in a worker process starts with the
+//     process-wide pools empty: the runner runs runtime.GC() twice before
+//     each seed, so a library that keeps buffers there
+//     (encoding/json/v2's streaming encoders) carves the seed's writes as
+//     it would in a fresh process, whatever seeds ran before it in the
+//     worker. Without it the pools carry state between seeds, and a seed
+//     that depends on them is caught by [rerun-fresh-process].
 //   - [rerun-fresh-process] A determinism check's rerun runs in a worker
 //     process that has run no job: a seed whose run depended on what its
 //     worker's earlier seeds left behind (process-wide pools, package
@@ -677,6 +678,6 @@ var (
 	flagBundle    = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt   = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
-	flagKeepPools = flag.Bool("dst.keeppools", false, "let the process-wide pools (sync.Pools in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (Options.KeepPools)")
+	flagFreshPools = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
 	flagBudget    = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
 )

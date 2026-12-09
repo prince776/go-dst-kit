@@ -50,7 +50,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
-| `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (`Options.KeepPools`) |
+| `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs (`Options.FreshPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 

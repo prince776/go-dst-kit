@@ -15,7 +15,7 @@ A simulated World controls every source but two:
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort the keys if order decides behaviour |
-| process-wide pools in libraries | cleared before each seed in worker mode. See below |
+| process-wide pools in libraries | not cleared by default; `-dst.freshpools` clears them before each seed. See below |
 
 **Pools that decide how writes are chunked.** A library that keeps buffers
 in a process-wide `sync.Pool` and writes when its buffer fills makes the
@@ -25,14 +25,16 @@ scheduling point, so the seed's schedule would then depend on that
 history: a failure found in a sweep could run differently in a fresh
 process. The known case is `encoding/json/v2`'s `MarshalWrite` into a
 `dst.Pipe` or a connection: its streaming encoders are pooled and flush at
-three quarters of their buffer. So each worker **clears the process-wide
-pools before every seed** — it runs `runtime.GC()` twice, which empties
-them ([pools-emptied-between-seeds]) — and each seed carves its writes as
-it would in a fresh process, whatever ran before it in that worker. The
-two GCs cost a few milliseconds per seed on small heaps (about 5 ms on the tutorial examples) and more on large ones.
-`Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
-seeds instead, when you've measured that cost as significant and your code
-has no pooled writers.
+three quarters of their buffer. The determinism checks catch such a seed:
+they rerun it in a worker that has run nothing else
+([rerun-fresh-process]) and report it as nondeterministic. When that
+happens, turn on `Options.FreshPools` (`-dst.freshpools`): each worker then
+**clears the process-wide pools before every seed** by running
+`runtime.GC()` twice ([pools-emptied-between-seeds]), and each seed carves
+its writes as it would in a fresh process, whatever ran before it in that
+worker. It's off by default because the two GCs cost about a millisecond
+per seed, which is most of a small seed's time: a sweep of a small
+example runs several times slower with it.
 
 Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 `math/rand` or real I/O, is out of its control.

@@ -516,7 +516,7 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 
 // handle runs one request: the same in a worker and in-process.
 func (r *runner) handle(body []byte) []byte {
-	if !r.opts.KeepPools { // [pools-emptied-between-seeds]
+	if r.opts.FreshPools { // [pools-emptied-between-seeds]
 		// Two GCs empty every process-wide pool (the second empties what
 		// the first moved to the victim cache), so the run starts with the
 		// pools a library keeps buffers in — encoding/json/v2's streaming

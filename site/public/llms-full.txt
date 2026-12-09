@@ -7240,7 +7240,7 @@ A simulated World controls every source but two:
 | the disk, the network | simulated, with faults from the seed |
 | `GOMAXPROCS`, `NumCPU` | drawn per seed (1, 2, 4 or 8) |
 | map iteration order | **not controlled.** Sort the keys if order decides behaviour |
-| process-wide pools in libraries | cleared before each seed in worker mode. See below |
+| process-wide pools in libraries | not cleared by default; `-dst.freshpools` clears them before each seed. See below |
 
 **Pools that decide how writes are chunked.** A library that keeps buffers
 in a process-wide `sync.Pool` and writes when its buffer fills makes the
@@ -7250,14 +7250,16 @@ scheduling point, so the seed's schedule would then depend on that
 history: a failure found in a sweep could run differently in a fresh
 process. The known case is `encoding/json/v2`'s `MarshalWrite` into a
 `dst.Pipe` or a connection: its streaming encoders are pooled and flush at
-three quarters of their buffer. So each worker **clears the process-wide
-pools before every seed** — it runs `runtime.GC()` twice, which empties
-them ([pools-emptied-between-seeds]) — and each seed carves its writes as
-it would in a fresh process, whatever ran before it in that worker. The
-two GCs cost a few milliseconds per seed on small heaps (about 5 ms on the tutorial examples) and more on large ones.
-`Options.KeepPools` (`-dst.keeppools`) lets the pools carry state between
-seeds instead, when you've measured that cost as significant and your code
-has no pooled writers.
+three quarters of their buffer. The determinism checks catch such a seed:
+they rerun it in a worker that has run nothing else
+([rerun-fresh-process]) and report it as nondeterministic. When that
+happens, turn on `Options.FreshPools` (`-dst.freshpools`): each worker then
+**clears the process-wide pools before every seed** by running
+`runtime.GC()` twice ([pools-emptied-between-seeds]), and each seed carves
+its writes as it would in a fresh process, whatever ran before it in that
+worker. It's off by default because the two GCs cost about a millisecond
+per seed, which is most of a small seed's time: a sweep of a small
+example runs several times slower with it.
 
 Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 `math/rand` or real I/O, is out of its control.
@@ -7484,10 +7486,11 @@ chapter 5 ran 14 to 20% slower with 2 or 8 Ps than with 1.
 - **Parallelism without sharing.** Seeds that run at the same time are
   in separate processes, and share no package variable, `sync.Pool` or
   cache. Seeds that run one after another in the same worker share
-  package variables, but not pools: the worker runs `runtime.GC()` twice
-  before each seed, emptying the process-wide ones
-  ([pools-emptied-between-seeds]), which is why `dst.Pool` never pools
-  across seeds either.
+  package variables and process-wide pools. `dst.Pool` never pools
+  across seeds ([pools-dont-cross-seeds]), and `-dst.freshpools` empties
+  the process-wide ones before each seed ([pools-emptied-between-seeds]).
+  A seed that depends on what earlier seeds left behind is caught by the
+  determinism check's fresh-process rerun ([rerun-fresh-process]).
 
 ## Why one process fills up: kill semantics
 
@@ -9039,7 +9042,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
-| `-dst.keeppools` | off | let the process-wide pools (`sync.Pool`s in libraries) carry state between seeds: each worker skips clearing them before every seed (two GCs, a few milliseconds) (`Options.KeepPools`) |
+| `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs (`Options.FreshPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
@@ -9084,7 +9087,7 @@ and `dsttest.SummaryRecord`.
 		BusyAfter:         2 * time.Second,            // real time one step may compute before a "busy" warning
 		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
 		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
-		KeepPools:         false,                      // let process-wide pools carry state between seeds (-dst.keeppools)
+		FreshPools:        false,                      // empty process-wide pools before each seed: two GCs (-dst.freshpools)
 		Parallel:          0,                          // worker processes; default GOMAXPROCS, capped by memory (a quarter of it at 512 MiB each)
 		KeepGoing:         false,                      // report every failing seed
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
@@ -10472,8 +10475,8 @@ without any option set.
   fingerprint. Bundle and pinpoint reruns run under no limit, so a
   failing seed still gets its bundle. `-dst.budget=heap:0` turns the
   limit off.
-- **Pools emptied per seed.** Each seed starts from emptied
-  process-wide pools (see "Process-wide pools" below).
+- **Pools emptied per seed, on request.** `-dst.freshpools` starts each
+  seed from emptied process-wide pools (see "Process-wide pools" below).
 - **Determinism reruns in fresh workers.** The first seeds run twice,
   the second time in a worker that has run nothing else, and a seed
   whose history differs fails as nondeterministic, with the first step
@@ -10599,11 +10602,14 @@ own driver.
 
 ### Process-wide pools
 
-Each seed starts from emptied process-wide pools (`sync.Pool`s such as
-`encoding/json/v2`'s encoders), so earlier seeds in a worker can't
-change its schedule: two GCs per seed, a few milliseconds
-(`-dst.keeppools` skips them). The determinism check reruns a seed in a
-worker that has run nothing else.
+A library's process-wide pools (`sync.Pool`s such as
+`encoding/json/v2`'s encoders) can make a seed's schedule depend on the
+seeds its worker ran before. The determinism check reruns a seed in a
+worker that has run nothing else, so such a seed is reported as
+nondeterministic. `Options.FreshPools` (`-dst.freshpools`) then empties
+the pools before every seed, at two GCs (about a millisecond) per seed.
+It's off by default: on small seeds it made sweeps several times
+slower.
 
 ### Performance
 
@@ -14757,12 +14763,13 @@ Verified:
     that ran, the random draws or the time differ (saying which), with each
     run's goroutine there and the code that ran just before it (the goroutine,
     the site it resumed at and the site it handed off at).
-  - [pools-emptied-between-seeds] In a worker process, a seed's run starts with
-    the process-wide pools empty: the runner runs runtime.GC() twice before each
-    seed, so a library that keeps buffers there (encoding/json/v2's streaming
-    encoders) carves the seed's writes as it would in a fresh process, whatever
-    seeds ran before it in the worker (Options.KeepPools, -dst.keeppools,
-    lets the pools carry state between seeds).
+  - [pools-emptied-between-seeds] With Options.FreshPools (-dst.freshpools),
+    a seed's run in a worker process starts with the process-wide pools empty:
+    the runner runs runtime.GC() twice before each seed, so a library that keeps
+    buffers there (encoding/json/v2's streaming encoders) carves the seed's
+    writes as it would in a fresh process, whatever seeds ran before it in the
+    worker. Without it the pools carry state between seeds, and a seed that
+    depends on them is caught by [rerun-fresh-process].
   - [rerun-fresh-process] A determinism check's rerun runs in a worker process
     that has run no job: a seed whose run depended on what its worker's
     earlier seeds left behind (process-wide pools, package state) is reported
@@ -16069,14 +16076,16 @@ type Options struct {
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
 	DeterminismChecks int
-	// KeepPools lets the process-wide pools carry state from one seed to
-	// the next in a worker. By default each worker clears the
-	// process-wide pools before every seed (two GCs, a few milliseconds), so a
-	// seed's schedule doesn't depend on which seeds ran before it in
-	// that process; set KeepPools to skip that when you've measured the
-	// cost and your code has no pooled writers (-dst.keeppools).
+	// FreshPools empties the process-wide pools (sync.Pools in
+	// libraries) before every seed in a worker, so a seed's schedule
+	// doesn't depend on which seeds ran before it in that process
+	// (-dst.freshpools). Turn it on when a library's pooled buffers decide
+	// how writes are chunked (encoding/json/v2's streaming encoders do)
+	// and the determinism checks report seeds whose rerun in a fresh
+	// process differs. It costs two GCs per seed, about a millisecond,
+	// which can be most of a small seed's time, so it is off by default.
 	// Experimental: may change in a minor release.
-	KeepPools bool
+	FreshPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the
 	// machine's memory at 512 MiB each (at least 1): up to 8 on 16 GB,

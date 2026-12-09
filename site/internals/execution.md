@@ -47,10 +47,11 @@ chapter 5 ran 14 to 20% slower with 2 or 8 Ps than with 1.
 - **Parallelism without sharing.** Seeds that run at the same time are
   in separate processes, and share no package variable, `sync.Pool` or
   cache. Seeds that run one after another in the same worker share
-  package variables, but not pools: the worker runs `runtime.GC()` twice
-  before each seed, emptying the process-wide ones
-  ([pools-emptied-between-seeds]), which is why `dst.Pool` never pools
-  across seeds either.
+  package variables and process-wide pools. `dst.Pool` never pools
+  across seeds ([pools-dont-cross-seeds]), and `-dst.freshpools` empties
+  the process-wide ones before each seed ([pools-emptied-between-seeds]).
+  A seed that depends on what earlier seeds left behind is caught by the
+  determinism check's fresh-process rerun ([rerun-fresh-process]).
 
 ## Why one process fills up: kill semantics
 
