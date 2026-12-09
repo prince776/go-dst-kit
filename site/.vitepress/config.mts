@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vitepress'
 
-// The Guide's sidebar: learning first, then the how-to guides. Only
+// The Guides sidebar: learning first, then the how-to guides. Only
 // Start is open by default; a group with the current page opens itself.
 const guide = [
   {
@@ -91,9 +91,9 @@ export default defineConfig({
   lastUpdated: false,
   themeConfig: {
     nav: [
-      { text: 'Guide', link: '/start/why', activeMatch: '^/(start|tutorial|guides)/|^/(limits|related-work)' },
+      { text: 'Guides', link: '/start/why', activeMatch: '^/(start|tutorial|guides)/|^/(limits|related-work)' },
       { text: 'Internals', link: '/internals/', activeMatch: '^/internals/' },
-      { text: 'Reference', link: '/reference/api', activeMatch: '^/reference/' },
+      { text: 'API Reference', link: '/reference/api', activeMatch: '^/reference/' },
       { text: 'Case studies', link: '/case-studies/', activeMatch: '^/case-studies/' },
     ],
     // One sidebar per top-level section, so each shows only its own pages.
