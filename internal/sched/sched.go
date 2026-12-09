@@ -758,8 +758,8 @@ type Task struct {
 	killed     bool
 	blocked    string
 	blockedFn  func() string // a reason built only when read (ParkLazy), with blocked == ""
-	sleepTimer Timer  // the wake-up of the current Sleep (Interrupt stops it)
-	steps      uint64 // steps this task ran (a run past its limits names the busiest)
+	sleepTimer Timer         // the wake-up of the current Sleep (Interrupt stops it)
+	steps      uint64        // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)

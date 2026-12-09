@@ -21,14 +21,14 @@ func raceLoopEnter()                    {}
 
 type schedRace struct{}
 
-func (s *Scheduler) raceLoopWake()   {}
-func (s *Scheduler) raceWatchGoing() {}
-func (s *Scheduler) raceWatchFirst() {}
-func (s *Scheduler) raceTaskWoke()   {}
+func (s *Scheduler) raceLoopWake()        {}
+func (s *Scheduler) raceWatchGoing()      {}
+func (s *Scheduler) raceWatchFirst()      {}
+func (s *Scheduler) raceTaskWoke()        {}
 func (s *Scheduler) raceTaskJoin(t *Task) {}
-func (s *Scheduler) raceRunJoined()  {}
-func (s *Scheduler) raceStart()      {}
-func (s *Scheduler) RaceJoinAll()    {}
+func (s *Scheduler) raceRunJoined()       {}
+func (s *Scheduler) raceStart()           {}
+func (s *Scheduler) RaceJoinAll()         {}
 
 // RaceOwner: no reports without -race.
 func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) { return nil, false, false }

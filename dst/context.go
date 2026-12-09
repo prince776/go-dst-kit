@@ -298,7 +298,7 @@ func (c *simCtx) cancel(err, cause error) {
 	}
 	c.err, c.cause = err, cause
 	sched.RaceRelease(unsafe.Pointer(&c.err)) // the race spike: for Err (context's err is an atomic: cancel happens before an Err that sees it)
-	c.innerCancel(cause) // closes Done and cancels standard children, synchronously
+	c.innerCancel(cause)                      // closes Done and cancels standard children, synchronously
 	c.sig.CloseNow()
 	c.timer.Stop()
 	if c.unlink != nil {
