@@ -384,8 +384,10 @@ family:
 ```
 <!-- recorded: site/snippets/quickstart/lease/margin | go test -run TestOneWriter -->
 ```text
-seed 6 failed: invariant "one writer at a time" broken: worker2 wrote under lease 1 after worker1 wrote under lease 2
+seed 4 failed: invariant "one writer at a time" broken: worker2 wrote under lease 3 after worker2 wrote under lease 5
 ```
+
+It fails again, on several seeds. Seed 6 tells the story most simply:
 
 <!-- recorded: site/snippets/quickstart/lease/margin | go test -run '^TestOneWriter$' -dst.seed=6 -dst.v -->
 ```text
