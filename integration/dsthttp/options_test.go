@@ -239,12 +239,13 @@ func TestMaxHeaderBytesModelled(t *testing.T) {
 	})
 }
 
+// nilHandlerRuns numbers TestNilHandlerIsDefaultMux's runs (-count>1).
+var nilHandlerRuns atomic.Int64
+
 // Verifies: [server-options-modelled]
 // A nil Handler is http.DefaultServeMux in both Worlds.
 // Fails if: a pattern registered on http.DefaultServeMux isn't served
 // in either World.
-var nilHandlerRuns atomic.Int64
-
 func TestNilHandlerIsDefaultMux(t *testing.T) {
 	// DefaultServeMux is process-wide and panics on a duplicate pattern:
 	// each run (-count>1) registers its own.
