@@ -62,11 +62,9 @@ that way. Public APIs must not expose `internal/` types.
   test must be able to fail: a negative case in the same test, or an
   independent model checked in both directions. No mutants file. When
   in doubt, break the code by hand once and watch the test fail.
-  `checklaws` must pass. Laws are the coordinator's call,
-  with two exceptions that go to the maintainer: a law that guards a boundary
-  (`[public-face]`, the real World as a passthrough, zero dependencies)
-  is never weakened or given an exception, and a change to public API
-  or architecture is proposed first. `Decisions:` are the maintainer's.
+  `checklaws` must pass. A law that guards a boundary (`[public-face]`,
+  the real World as a passthrough, zero dependencies) is never weakened
+  or given an exception. `Decisions:` are the maintainer's.
 - **The built-in disk and network are only the default devices.** Nothing
   in the kit reaches `device/simdisk` or `device/simnet` through anything
   a user-written device couldn't implement: no internal hooks, no type
@@ -82,11 +80,8 @@ that way. Public APIs must not expose `internal/` types.
 - **Examples** pair a correct system with `Bugs` switches for classic
   mistakes; the test asserts the correct one passes and each bug is caught
   for the right reason.
-- **The System view** (`.sys/view.json`) is refreshed incrementally after
-  substantial work. Never `--fresh`; `--plan` first and report the cost.
-  Don't hand-edit it. sys is not part of CI.
-- **Propose before building**: a new milestone's architecture and
-  verification goals are agreed with the maintainer first.
+- **Propose before building**: changes to public API or architecture
+  start as an issue or design note agreed with the maintainer.
 - **Branches and releases.** Work on a branch and push it early; `main`
   moves only by a reviewed merge of a branch whose CI is green. Never
   force-push a shared branch. No tags, GitHub releases, Pages deploys or
