@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -411,5 +412,58 @@ func TestDebugCommand(t *testing.T) {
 	want := `dlv test example.com/p --build-flags='-tags=dstbugs' -- -test.run '^TestX$' '-dst.path=17/"m"#2:99' -dst.breakat=1234`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// Verifies: [dst-reads-released-bundles]
+// Fails if: a bundle an earlier release wrote (the fixture directories of
+// internal/compat/testdata) is refused by this dst, or explain, trace or
+// timeline exits other than 0, or explain doesn't name the failure the
+// bundle holds (its expect.json: kind, check, goroutine).
+func TestReleasedBundlesOpen(t *testing.T) {
+	dirs, _ := filepath.Glob(filepath.Join("..", "..", "internal", "compat", "testdata", "v*"))
+	if len(dirs) == 0 {
+		t.Fatal("no release fixtures under internal/compat/testdata")
+	}
+	for _, d := range dirs {
+		var x struct {
+			Check, Kind, Goroutine, Format string
+			Steps                          uint64
+			Fingerprint                    string
+		}
+		data, err := os.ReadFile(filepath.Join(d, "expect.json"))
+		if err == nil {
+			err = json.Unmarshal(data, &x)
+		}
+		if err != nil || x.Check == "" || x.Goroutine == "" {
+			t.Fatalf("%s: expect.json: %v (%+v)", d, err, x)
+		}
+		src := filepath.Join(d, "bundle")
+		// timeline writes its page into the bundle: work on a copy.
+		dir := filepath.Join(t.TempDir(), "bundle")
+		if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := bundle.Read(src); err != nil || b.Manifest.Fingerprint != x.Fingerprint || b.Manifest.Steps != x.Steps || b.Manifest.Format != x.Format {
+			t.Errorf("%s: bundle read as %+v, %v; want format %s, fingerprint %s, %d steps", d, b, err, x.Format, x.Fingerprint, x.Steps)
+		}
+		code := func(args ...string) (int, string) {
+			var out bytes.Buffer
+			return run(args, &out, &out), out.String()
+		}
+		got, out := code("explain", dir)
+		if got != 0 || !strings.Contains(out, x.Check) || !strings.Contains(out, x.Goroutine) {
+			t.Errorf("%s: dst explain exit %d:\n%s", d, got, out)
+		}
+		got, out = code("explain", "-json", dir)
+		if got != 0 || !strings.Contains(out, `"kind": "`+x.Kind+`"`) && !strings.Contains(out, `"kind":"`+x.Kind+`"`) {
+			t.Errorf("%s: dst explain -json exit %d:\n%s", d, got, out)
+		}
+		if got, out = code("trace", dir); got != 0 || !strings.Contains(out, x.Check) {
+			t.Errorf("%s: dst trace exit %d:\n%s", d, got, out)
+		}
+		if got, out = code("timeline", dir); got != 0 || !strings.Contains(out, "file://") {
+			t.Errorf("%s: dst timeline exit %d:\n%s", d, got, out)
+		}
 	}
 }

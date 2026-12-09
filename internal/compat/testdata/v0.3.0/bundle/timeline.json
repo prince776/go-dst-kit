@@ -1,0 +1,18 @@
+[
+  {
+    "n": 1,
+    "fault": "host.pause",
+    "what": "paused",
+    "target": "a",
+    "from_ns": 196625520,
+    "to_ns": 291576630
+  },
+  {
+    "n": 2,
+    "fault": "host.pause",
+    "what": "paused",
+    "target": "a",
+    "from_ns": 327126334,
+    "to_ns": 425821237
+  }
+]

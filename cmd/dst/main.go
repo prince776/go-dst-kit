@@ -33,6 +33,10 @@
 //     goroutine and code there, and the steps before it), even when every
 //     logged event is the same; it never calls them the same. A bundle
 //     with no step log (before dst-bundle/2.1) is said to have none.
+//   - [dst-reads-released-bundles] Every bundle an earlier release wrote
+//     (internal/compat/testdata/vX.Y.Z/bundle, one directory per release)
+//     opens: explain names its failure, trace lists its events, timeline
+//     writes its page, and each exits 0.
 //   - [dst-replay-checks] replay runs the bundle's replay command and
 //     reports whether it reproduced the bundle's fingerprint.
 //   - [dst-exit-codes] dst, dst help and COMMAND -h print usage and exit

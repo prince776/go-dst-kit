@@ -1,0 +1,71 @@
+failed at step 36, 485.815359ms
+
+== the failing goroutine (Go stack) ==
+goroutine 16 [running]:
+runtime/debug.Stack()
+	/goroot/src/runtime/debug/stack.go:26 +0x64
+github.com/prince776/go-dst-kit/dsttest.(*recorder).failing(0x1400007e210, 0x14000154008, {0x140000160f0?, 0x10025c9c8?})
+	/src/go-dst-kit/dsttest/bundle.go:117 +0x84
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func5()
+	/src/go-dst-kit/dsttest/run.go:346 +0xd8
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+	/src/go-dst-kit/internal/sched/sched.go:2474 +0x2c
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback(0x14000066c28?, {0x1005594e3, 0x18}, {0x0?, 0x2?}, 0x14000066cbc?)
+	/src/go-dst-kit/internal/sched/sched.go:1602 +0x7c
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep(0x1400013c408)
+	/src/go-dst-kit/internal/sched/sched.go:2473 +0x64
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop(0x1400013c408, 0x14000026f80)
+	/src/go-dst-kit/internal/sched/sched.go:2300 +0xd6c
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run.func1()
+	/src/go-dst-kit/internal/sched/sched.go:2159 +0xa4
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine 8
+	/src/go-dst-kit/internal/sched/sched.go:2144 +0xf4
+
+== goroutines by host and process, with what each waits on ==
+
+test (the test's own host: the workload):
+  main: sleep until 1s
+
+a (running):
+  a.main: sleep until 495.814379ms
+
+== every goroutine (Go stacks) ==
+goroutine 15 [runnable]: task test/main#0
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).handOff(...)
+	/src/go-dst-kit/internal/sched/sched.go:1450
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park(0x1400013c408, {0x10055184b, 0xb})
+	/src/go-dst-kit/internal/sched/sched.go:1654 +0xb0
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep(0x1400013c408, 0x223945cb)
+	/src/go-dst-kit/internal/sched/sched.go:1998 +0xcc
+github.com/prince776/go-dst-kit/dst.(*World).Sleep(0x1400009e6c0, 0x223945cb)
+	/src/go-dst-kit/dst/world.go:417 +0x94
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run(0x140000e5a40, 0x140000a1f10)
+	/src/go-dst-kit/internal/injector/injector.go:358 +0x6f0
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func10(0x1400009e6c0)
+	/src/go-dst-kit/dsttest/run.go:439 +0xa8
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+	/src/go-dst-kit/internal/simworld/simworld.go:203 +0x28
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main(0x140000e5b30, 0x1400000c210, {0x1006d47b0?, 0x140001503f0?})
+	/src/go-dst-kit/internal/sched/sched.go:1271 +0x134
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine 8
+	/src/go-dst-kit/internal/sched/sched.go:1211 +0x41c
+
+goroutine 19 [chan receive]: task a/a.main#1
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton(...)
+	/src/go-dst-kit/internal/sched/sched.go:803
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park(0x1400013c408, {0x10055184b, 0xb})
+	/src/go-dst-kit/internal/sched/sched.go:1655 +0xd4
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep(0x1400013c408, 0x9892ac)
+	/src/go-dst-kit/internal/sched/sched.go:1998 +0xcc
+github.com/prince776/go-dst-kit/dst.(*World).Sleep(0x1400009e7e0, 0x989680)
+	/src/go-dst-kit/dst/world.go:417 +0x94
+github.com/prince776/go-dst-kit/cmd/dst.counter.func1(0x1400009e7e0)
+	/src/go-dst-kit/cmd/dst/dst_test.go:52 +0x30
+github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+	/src/go-dst-kit/internal/simworld/process.go:58 +0x28
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main(0x140000e5c20, 0x14000027240, {0x1006d47b0?, 0x140001503f0?})
+	/src/go-dst-kit/internal/sched/sched.go:1271 +0x134
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine 15
+	/src/go-dst-kit/internal/sched/sched.go:1211 +0x41c
+
+(7 goroutines not the run's left out: the runner's, the test's, other seeds' halted ones)

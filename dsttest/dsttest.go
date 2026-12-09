@@ -270,6 +270,11 @@
 //     check and message, its replay command, and the bundle the report
 //     printed for it) and then one SummaryRecord, each a line carrying
 //     JSONSchema; to a file, appending, or with "-" to standard output.
+//   - [json-records-compatible] The records an earlier release wrote
+//     (internal/compat/testdata/vX.Y.Z/seeds.jsonl, one directory per
+//     release) decode into SeedRecord and SummaryRecord with every field
+//     they hold still named by the struct (none renamed or dropped), and
+//     carry a schema this release reads.
 //   - [skew-explores] Host clocks stay within the Clock bounds; fast,
 //     slow and at-bound clocks all occur.
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
@@ -447,7 +452,9 @@
 //     before versions ("trace" for the fingerprint) reads as before; one
 //     from a newer go-dst-kit, or one that isn't an entry, fails the test
 //     with a message naming the file and what to do (update go-dst-kit,
-//     or delete the file), never an obscure parse error.
+//     or delete the file), never an obscure parse error. The entries
+//     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
+//     load.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path, and

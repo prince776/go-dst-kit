@@ -67,3 +67,57 @@ func TestSweepResultsAndJSON(t *testing.T) {
 		t.Fatalf("%d seed lines, want 12, then the summary", n)
 	}
 }
+
+// Verifies: [json-records-compatible]
+// Fails if: a record an earlier release wrote (the fixture directories of
+// internal/compat/testdata) has a field SeedRecord or SummaryRecord no
+// longer names (renamed or dropped), or reads with its seed, outcome,
+// failure, fingerprint or counts wrong, or has a schema newer than
+// JSONSchema.
+func TestJSONRecordsOfEveryRelease(t *testing.T) {
+	for d, x := range compatDirs(t) {
+		f, err := os.Open(filepath.Join(d, "seeds.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc := bufio.NewScanner(f)
+		var seeds []SeedRecord
+		var sums []SummaryRecord
+		for sc.Scan() {
+			dec := json.NewDecoder(strings.NewReader(sc.Text()))
+			dec.DisallowUnknownFields() // every field the old release wrote is still a field
+			var kind struct {
+				Kind string `json:"kind"`
+			}
+			json.Unmarshal([]byte(sc.Text()), &kind)
+			var err error
+			switch kind.Kind {
+			case "seed":
+				var r SeedRecord
+				err = dec.Decode(&r)
+				seeds = append(seeds, r)
+			case "summary":
+				var r SummaryRecord
+				err = dec.Decode(&r)
+				sums = append(sums, r)
+			default:
+				t.Fatalf("%s: a record of kind %q", d, kind.Kind)
+			}
+			if err != nil {
+				t.Errorf("%s: %s: %v", d, sc.Text(), err)
+			}
+		}
+		f.Close()
+		if len(seeds) != 1 || len(sums) != 1 {
+			t.Fatalf("%s: %d seed records and %d summaries, want 1 and 1", d, len(seeds), len(sums))
+		}
+		s, m := seeds[0], sums[0]
+		if s.Schema < 1 || s.Schema > JSONSchema || m.Schema != s.Schema || s.Test != x.Test || s.Seed != x.Seed || s.Path != x.Path || s.Outcome != "fail" || s.Failure == nil ||
+			s.Failure.Kind != x.Kind || s.Failure.Check != x.Check || s.Fingerprint != x.Fingerprint || s.Steps != x.Steps || len(s.Coverage) == 0 {
+			t.Errorf("%s: seed record read as %+v (failure %+v)", d, s, s.Failure)
+		}
+		if m.Runs != 1 || m.Failures != 1 || m.OK || m.FirstSeed != x.Seed || m.Steps != x.Steps {
+			t.Errorf("%s: summary read as %+v", d, m)
+		}
+	}
+}

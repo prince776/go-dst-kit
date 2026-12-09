@@ -141,3 +141,58 @@ func TestCorpusEntryVersioned(t *testing.T) {
 		}
 	}
 }
+
+// compatExpect is a fixture directory's expect.json: what its release's
+// run was, written when the fixture was generated.
+type compatExpect struct {
+	Test          string `json:"test"`
+	Seed          uint64 `json:"seed"`
+	Path          string `json:"path"`
+	Fingerprint   string `json:"fingerprint"`
+	Steps         uint64 `json:"steps"`
+	Kind          string `json:"kind"`
+	Check         string `json:"check"`
+	CorpusVersion int    `json:"corpus_version"`
+}
+
+// compatDirs are the fixture directories of every release that has one
+// (internal/compat/testdata/vX.Y.Z), at least one, with their expect.json.
+func compatDirs(t *testing.T) map[string]compatExpect {
+	t.Helper()
+	dirs, _ := filepath.Glob(filepath.Join("..", "internal", "compat", "testdata", "v*"))
+	if len(dirs) == 0 {
+		t.Fatal("no release fixtures under internal/compat/testdata")
+	}
+	out := map[string]compatExpect{}
+	for _, d := range dirs {
+		var x compatExpect
+		data, err := os.ReadFile(filepath.Join(d, "expect.json"))
+		if err == nil {
+			err = json.Unmarshal(data, &x)
+		}
+		if err != nil || x.Test == "" || x.Fingerprint == "" {
+			t.Fatalf("%s: expect.json: %v (%+v)", d, err, x)
+		}
+		out[d] = x
+	}
+	return out
+}
+
+// Verifies: [corpus-entry-versioned]
+// Fails if: a corpus entry an earlier release saved (the fixture
+// directories of internal/compat/testdata) doesn't load with this
+// release's reader, or loads with its path, fingerprint or version lost
+// or newer than this release writes.
+func TestCorpusEntriesOfEveryRelease(t *testing.T) {
+	for d, x := range compatDirs(t) {
+		entries, err := loadCorpus(filepath.Join(d, "corpus", "dst", x.Test))
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%s: %d entries, error %v; want its one entry to load", d, len(entries), err)
+		}
+		for file, e := range entries {
+			if e.Path != x.Path || e.Fingerprint != x.Fingerprint || e.Version != x.CorpusVersion || e.Version > corpusVersion || e.Kit == "" {
+				t.Errorf("%s: read as %+v; want path %s, fingerprint %s, version %d (up to %d)", file, e, x.Path, x.Fingerprint, x.CorpusVersion, corpusVersion)
+			}
+		}
+	}
+}

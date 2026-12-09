@@ -59,7 +59,17 @@ patch release doesn't, and the CHANGELOG lists every breaking change.
    tag.)
 3. The release notes list every law added, reworded or retired
    (`Verified:` lines; `git diff <previous tag> -- '*.go' | grep -A3 Verified`).
-4. The CHANGELOG's "Unreleased" heading becomes the version and date, and
+4. The release has its own format fixtures: a directory
+   `internal/compat/testdata/vX.Y.Z/` holding a failure bundle, a
+   `-dst.json` stream and a corpus entry written by that release (copy
+   the layout and README of `v0.3.0` and generate them the same way,
+   with the release's code, never by hand) and an `expect.json` written
+   with them: the fingerprint, step count, failure and format the tests
+   expect of that directory (histories move between releases on purpose,
+   so the tests hard-code none of it), and the older directories stay. The readers'
+   tests (`TestCorpusEntriesOfEveryRelease`, `TestJSONRecordsOfEveryRelease`,
+   `TestReleasedBundlesOpen`) read every directory there.
+5. The CHANGELOG's "Unreleased" heading becomes the version and date, and
    lists every breaking change with what replaces it.
 
 ## Retracting the pre-release tags

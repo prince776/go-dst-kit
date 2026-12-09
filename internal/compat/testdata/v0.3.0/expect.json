@@ -1,0 +1,12 @@
+{
+  "test": "TestFixtureCounter",
+  "seed": 1,
+  "path": "1",
+  "fingerprint": "b92ebabb07e5df75",
+  "steps": 36,
+  "kind": "always",
+  "check": "count under 30",
+  "goroutine": "a.main",
+  "format": "dst-bundle/2.1",
+  "corpus_version": 2
+}

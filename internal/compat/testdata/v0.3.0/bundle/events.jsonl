@@ -1,0 +1,16 @@
+{"step":0,"sim_ns":0,"kind":"sched","msg":"spawn test/main#0"}
+{"step":1,"sim_ns":0,"host":"test","goroutine":"main","kind":"sched","msg":"host a clock: offset -5.035619ms, rate 1.000098"}
+{"step":1,"sim_ns":0,"host":"test","goroutine":"main","kind":"sched","msg":"spawn a/a.main#1"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"fault","msg":"inject: fault event 1 at 196.62552ms: host.pause"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"fault","msg":"inject: pause a"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"sched","msg":"pause a"}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"fault","msg":"inject: host.pause ends"}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"fault","msg":"inject: resume a"}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"sched","msg":"resume a"}
+{"step":28,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"fault","msg":"inject: fault event 2 at 327.126334ms: host.pause"}
+{"step":28,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"fault","msg":"inject: pause a"}
+{"step":28,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"sched","msg":"pause a"}
+{"step":29,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"fault","msg":"inject: host.pause ends"}
+{"step":29,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"fault","msg":"inject: resume a"}
+{"step":29,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"sched","msg":"resume a"}
+{"step":36,"sim_ns":485815359,"host":"a","goroutine":"a.main","kind":"check","msg":"failed: invariant \"count under 30\" broken: count is 30","attrs":{"check":"count under 30","kind":"always"}}

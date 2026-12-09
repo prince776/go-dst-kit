@@ -1,0 +1,44 @@
+{
+  "format": "dst-bundle/2.1",
+  "kit": "(devel)",
+  "go": "go1.25.0",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "package": "github.com/prince776/go-dst-kit/cmd/dst",
+  "test": "TestFixtureCounter",
+  "path": "1",
+  "seed": 1,
+  "fingerprint": "b92ebabb07e5df75",
+  "replay": "go test -run '^TestFixtureCounter$' -v github.com/prince776/go-dst-kit/cmd/dst -dst.seed=1 -dst.v",
+  "failure": {
+    "message": "invariant \"count under 30\" broken: count is 30",
+    "kind": "always",
+    "check": "count under 30",
+    "site": "/src/go-dst-kit/cmd/dst/dst_test.go:56",
+    "task": "a/a.main#1",
+    "resumed": "github.com/prince776/go-dst-kit/cmd/dst.counter.func1:52",
+    "resumed_at": "/src/go-dst-kit/cmd/dst/dst_test.go:52",
+    "step": 36,
+    "sim_ns": 485815359
+  },
+  "steps": 36,
+  "sim_ns": 485815359,
+  "settings": "sched uniform, start 2030-06-20T23:59:59.94591982Z, GOMAXPROCS 8, NumCPU 16, net latency 50µs+765µs, disk{ordered false, fsync 4µs}",
+  "faults": [
+    {
+      "name": "host.pause",
+      "on": true,
+      "settings": "every ~744ms, for ~138ms, any host"
+    }
+  ],
+  "devices": [
+    "network: window 291KiB"
+  ],
+  "coverage": {
+    "fault: host.pause": 2
+  },
+  "hosts": [
+    "test",
+    "a"
+  ]
+}
