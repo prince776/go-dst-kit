@@ -13,13 +13,28 @@ jobs:
     strategy:
       matrix:
         go: ["1.25.x", "stable"]
+        shard: [all]
+        # The -race -short run on stable is split over three jobs, so its
+        # wall time is the slowest shard's, not the sum: device/devicetest
+        # and dsttest are the two slowest packages under -race; "rest" is
+        # every other package, by exclusion, so a new package lands in it.
+        include:
+          - go: stable
+            shard: devicetest
+          - go: stable
+            shard: dsttest
+          - go: stable
+            shard: rest
+        exclude:
+          - go: stable
+            shard: all
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
-          key: library
+          key: library-${{ matrix.shard }}
       - run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v testdata))"
       - run: go vet ./...
       # -race on the newest release only: the race detector costs about 7x
@@ -36,18 +51,22 @@ jobs:
       # simulations under -race: the nightly-race job runs every test in
       # full under -race. (User code runs one goroutine at a time; the
       # scheduler's implementation doesn't.)
-      - if: matrix.go == 'stable'
-        run: go test -race -short -count=1 -timeout 20m ./...
+      - if: matrix.go == 'stable' && matrix.shard == 'devicetest'
+        run: go test -race -short -count=1 -timeout 20m ./device/devicetest
+      - if: matrix.go == 'stable' && matrix.shard == 'dsttest'
+        run: go test -race -short -count=1 -timeout 20m ./dsttest
+      - if: matrix.go == 'stable' && matrix.shard == 'rest'
+        run: go test -race -short -count=1 -timeout 20m $(go list ./... | grep -vE 'go-dst-kit/(device/devicetest|dsttest)$')
       # The determinism golden checks 32 seeds' histories; -short checks
       # 8, so the lane above checks the full set on no push under this
       # release (1.25.x runs every test in full): run it here, without
       # -short and -race.
-      - if: matrix.go == 'stable'
+      - if: matrix.go == 'stable' && matrix.shard == 'rest'
         run: go test -count=1 ./internal/determinism
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
-      - if: matrix.go == 'stable'
+      - if: matrix.go == 'stable' && matrix.shard == 'rest'
         run: go test -count=1 $(grep -rl --include='*_test.go' '^//go:build !race' . | xargs -n1 dirname | sort -u)
       # Without -race: every test, the !race ones among them.
       - if: matrix.go != 'stable'
@@ -57,9 +76,22 @@ jobs:
       - run: go vet -tags dstbugs ./...
       - run: GOOS=darwin go vet ./...
       - run: GOOS=windows go vet ./...
-      # internal/goid, the one dependency on the runtime's internals: the
-      # portable runtime.Stack path, forced and on an architecture with no
-      # assembly for it.
+
+  platforms:
+    # internal/goid, the one dependency on the runtime's internals: the
+    # portable runtime.Stack path, forced (purego) and on an architecture
+    # with no assembly for it (386). Its own job so it runs beside the
+    # library shards instead of after them.
+    strategy:
+      matrix:
+        go: ["1.25.x", "stable"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: ${{ matrix.go }}
+          key: platforms
       - run: go test -count=1 -tags purego ./internal/goid ./internal/sched
       - run: CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
 

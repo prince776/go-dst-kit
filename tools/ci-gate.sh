@@ -16,7 +16,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
-LANES="library macos modules lint-examples docs"
+LANES="library platforms macos modules lint-examples docs"
 NIGHTLY="nightly-race nightly-sweep nightly-explore"
 CI_ONLY="install" # needs the commit on GitHub (go get @sha)
 
@@ -56,7 +56,12 @@ library() {
 		step "library $v: gofmt" bash -c 'test -z "$(gofmt -l $(git ls-files "*.go" | grep -v testdata))"'
 		step "library $v: vet" go vet ./...
 		if [ "$v" = "$GS" ]; then
-			step "library $v: test -race -short" go test -race -short -count=1 ./...
+			# CI splits this over three jobs (device/devicetest, dsttest,
+			# the rest by exclusion); here the three shard commands run in
+			# turn, the same packages in all.
+			step "library $v: test -race -short (devicetest)" go test -race -short -count=1 ./device/devicetest
+			step "library $v: test -race -short (dsttest)" go test -race -short -count=1 ./dsttest
+			step "library $v: test -race -short (rest)" bash -c 'go test -race -short -count=1 $(go list ./... | grep -vE "go-dst-kit/(device/devicetest|dsttest)$")'
 			step "library $v: determinism golden (full)" go test -count=1 ./internal/determinism
 			step "library $v: !race files" bash -c 'go test -count=1 $(grep -rl --include="*_test.go" "^//go:build !race" . | xargs -n1 dirname | sort -u)'
 		else
@@ -65,11 +70,18 @@ library() {
 		step "library $v: vet dstbugs" go vet -tags dstbugs ./...
 		step "library $v: vet darwin" env GOOS=darwin go vet ./...
 		step "library $v: vet windows" env GOOS=windows go vet ./...
-		step "library $v: purego" go test -count=1 -tags purego ./internal/goid ./internal/sched
+	done
+	unset GOTOOLCHAIN
+}
+
+platforms() {
+	for v in $G $GS; do
+		export GOTOOLCHAIN=$v
+		step "platforms $v: purego" go test -count=1 -tags purego ./internal/goid ./internal/sched
 		if [ "$(uname)" = Darwin ]; then # darwin can't run 386: compile and vet for linux/386
-			step "library $v: 386" bash -c 'for p in ./internal/goid ./internal/sched; do CGO_ENABLED=0 GOOS=linux GOARCH=386 go test -c -o /dev/null $p || exit 1; done && CGO_ENABLED=0 GOOS=linux GOARCH=386 go vet ./internal/goid ./internal/sched'
+			step "platforms $v: 386" bash -c 'for p in ./internal/goid ./internal/sched; do CGO_ENABLED=0 GOOS=linux GOARCH=386 go test -c -o /dev/null $p || exit 1; done && CGO_ENABLED=0 GOOS=linux GOARCH=386 go vet ./internal/goid ./internal/sched'
 		else
-			step "library $v: 386" env CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
+			step "platforms $v: 386" env CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
 		fi
 	done
 	unset GOTOOLCHAIN
@@ -148,7 +160,7 @@ lanes=("$@")
 [ ${#lanes[@]} -eq 0 ] && read -ra lanes <<<"$LANES"
 for l in "${lanes[@]}"; do
 	case $l in
-	library | macos | modules | docs) $l ;;
+	library | platforms | macos | modules | docs) $l ;;
 	lint-examples) lint_examples ;;
 	nightly-race) nightly_race ;;
 	nightly-sweep) nightly_sweep ;;
