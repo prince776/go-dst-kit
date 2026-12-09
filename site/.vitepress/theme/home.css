@@ -1,0 +1,181 @@
+/* Home page only: every rule is scoped under .VPHome or .landing. */
+
+/* Hero: a plain, solid name instead of the theme's gradient, and a
+   headline sized to read as one sentence. */
+.VPHome {
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+}
+.VPHome .VPHero .name {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.VPHome .VPHero .text {
+  font-size: 34px;
+  line-height: 42px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  max-width: 600px;
+}
+.VPHome .VPHero .tagline {
+  font-size: 17px;
+  line-height: 27px;
+  max-width: 560px;
+  padding-top: 14px;
+}
+@media (min-width: 960px) {
+  .VPHome .VPHero .text { font-size: 42px; line-height: 52px; }
+}
+.VPHome .VPHero .image-container {
+  width: 100%;
+  height: auto;
+  transform: none;
+}
+.VPHome .VPHero .image-container .image-bg { display: none; }
+
+/* Body */
+.landing { padding-bottom: 96px; }
+
+.home-install { max-width: 520px; }
+.home-install div[class*='language-'] { margin: 0; }
+
+.home-section {
+  padding-top: 56px;
+}
+.home-section > h2,
+.home-split h2 {
+  margin: 0 0 10px;
+  padding: 0;
+  border: none;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.home-section > p,
+.home-split p {
+  max-width: 720px;
+  color: var(--vp-c-text-2);
+  line-height: 1.7;
+  margin: 0 0 16px;
+}
+.landing a { color: var(--vp-c-brand-1); text-decoration: none; }
+.landing a:hover { text-decoration: underline; }
+.landing h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+/* Bug cards */
+.home-bugs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  margin-top: 20px;
+}
+@media (min-width: 768px) { .home-bugs { grid-template-columns: 1fr 1fr; } }
+.landing a.home-bug {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 1.6;
+  transition: border-color 0.2s;
+}
+.landing a.home-bug:hover { border-color: var(--vp-c-brand-1); text-decoration: none; }
+.home-bug strong { color: var(--vp-c-text-1); font-size: 16px; line-height: 1.4; }
+.home-bug-project {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+.landing .home-more { margin-top: 16px; font-size: 14px; }
+
+/* Steps */
+.home-steps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px;
+  margin: 20px 0 32px;
+}
+@media (min-width: 768px) { .home-steps { grid-template-columns: repeat(3, 1fr); } }
+.home-step p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--vp-c-text-2); }
+.home-step-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 10px;
+  border: 1px solid var(--vp-c-brand-1);
+  border-radius: 50%;
+  color: var(--vp-c-brand-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+
+/* What gets simulated */
+.home-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1px;
+  margin-top: 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--vp-c-divider);
+}
+@media (min-width: 640px) { .home-grid { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .home-grid { grid-template-columns: repeat(3, 1fr); } }
+.home-grid > div { padding: 20px 22px; background: var(--vp-c-bg); }
+.home-grid p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--vp-c-text-2); }
+
+/* Two columns */
+.home-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 40px;
+}
+@media (min-width: 768px) { .home-split { grid-template-columns: 1fr 1fr; } }
+
+/* Start here */
+.home-paths {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 20px;
+}
+@media (min-width: 640px) { .home-paths { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .home-paths { grid-template-columns: repeat(4, 1fr); } }
+.landing .home-paths a {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+}
+.landing .home-paths a:hover { border-color: var(--vp-c-brand-1); text-decoration: none; }
+.home-paths strong { color: var(--vp-c-text-1); }
+
+.landing > .home-section:first-of-type { padding-top: 8px; }
+
+/* Small screens: the terminal follows the hero text instead of sitting
+   above it (the theme's image slot assumes a square picture). */
+@media (max-width: 959px) {
+  .VPHome .VPHero .image { order: 2; margin: 32px 0 0 !important; }
+  .VPHome .VPHero .image-container { margin: 0 !important; height: auto !important; }
+  .VPHome .VPHero .container { flex-direction: column; }
+}
