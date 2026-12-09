@@ -27,9 +27,18 @@ import { withBase } from 'vitepress'
 
 ## See it in 80 seconds
 
+<div class="demo-grid">
 <video class="demo-video" controls preload="none" playsinline poster="./media/go-dst-kit-demo-poster.png" src="./media/go-dst-kit-demo.mp4"></video>
+<div class="demo-notes">
 
-A distributed lock, broken twice by the simulation, replayed from its seed, then fixed with fencing tokens: the [quickstart](/start/quickstart), in just over a minute.
+The [quickstart](/start/quickstart), narrated:
+
+1. **A distributed lock breaks.** On seed 2, a delayed reply lets two workers write under the same lease.
+2. **The seed replays it,** step for step, so you read what happened instead of guessing.
+3. **Fencing tokens fix it.** With every fault on, a hundred seeds pass in under a second.
+
+</div>
+</div>
 
 </section>
 
