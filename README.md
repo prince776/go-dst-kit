@@ -3,6 +3,8 @@
 Deterministic simulation testing for ordinary Go.
 Docs: **[go-dst-kit.prince776.dev](https://go-dst-kit.prince776.dev)**
 
+[![A 77-second demo: a distributed lock broken by the simulation, replayed from its seed, then fixed](site/media/go-dst-kit-demo-poster.png)](https://go-dst-kit.prince776.dev/#see-it-in-80-seconds)
+
 Distributed and storage systems usually fail in the gap between two
 steps, for example:
 

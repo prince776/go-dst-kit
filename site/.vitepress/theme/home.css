@@ -211,3 +211,14 @@
   font-size: 13px;
   color: var(--vp-c-text-3);
 }
+
+.landing .demo-video {
+  display: block;
+  width: 100%;
+  max-width: 860px;
+  aspect-ratio: 16 / 9;
+  margin: 8px 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--vp-c-divider);
+  background: #16181d;
+}

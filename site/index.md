@@ -23,6 +23,16 @@ import { withBase } from 'vitepress'
 
 <div class="landing">
 
+<section class="home-section home-demo">
+
+## See it in 80 seconds
+
+<video class="demo-video" controls preload="none" playsinline poster="./media/go-dst-kit-demo-poster.png" src="./media/go-dst-kit-demo.mp4"></video>
+
+A distributed lock, broken twice by the simulation, replayed from its seed, then fixed with fencing tokens: the [quickstart](/start/quickstart), in just over a minute.
+
+</section>
+
 <section class="home-section">
 
 ## Why go-dst-kit
