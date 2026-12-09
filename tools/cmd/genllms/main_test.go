@@ -70,10 +70,16 @@ func TestPages(t *testing.T) {
 	if !strings.Contains(pages[1].text, "```go\nfunc F() {}\n```") || strings.Contains(pages[1].text, "recorded:") {
 		t.Errorf("fakes not expanded: %q", pages[1].text)
 	}
-	if got := relink(g, pages[0].text, "start"); !strings.Contains(got, "](../guides/fakes.md#x)") {
+	// With a base, a link is absolute wherever the page sits; without
+	// one, it's relative to the page.
+	fromStart, fromRoot := "](../guides/fakes.md#x)", "](guides/fakes.md#x)"
+	if base != "" {
+		fromStart, fromRoot = "]("+base+"guides/fakes.md#x)", "]("+base+"guides/fakes.md#x)"
+	}
+	if got := relink(g, pages[0].text, "start"); !strings.Contains(got, fromStart) {
 		t.Errorf("relinked from start/: %q", got)
 	}
-	if got := relink(g, pages[0].text, ""); !strings.Contains(got, "](guides/fakes.md#x)") {
+	if got := relink(g, pages[0].text, ""); !strings.Contains(got, fromRoot) {
 		t.Errorf("relinked from the root: %q", got)
 	}
 }
