@@ -196,7 +196,10 @@ func TestNondeterministicDrawsLocated(t *testing.T) {
 	}
 	drawsLocated := 0
 	for _, d := range rep.Nondeterministic {
-		if d.At == "" {
+		// Unlocated: no step, or every pinpoint rerun iterated the map
+		// the same way in this process (Go's small-map order can repeat),
+		// which the report says instead of guessing a step.
+		if d.At == "" || !strings.Contains(d.At, "first difference") {
 			continue
 		}
 		if !strings.Contains(d.At, "in the random draws") {
