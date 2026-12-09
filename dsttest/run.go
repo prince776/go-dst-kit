@@ -156,6 +156,7 @@ type Result struct {
 	Path Path
 	// ProgressMax is each progress quantity's highest value
 	// (Harness.Progress).
+	// Experimental: may change in a minor release.
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left

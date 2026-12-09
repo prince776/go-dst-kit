@@ -38,6 +38,7 @@ type Path struct {
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
 	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
+	// Experimental: may change in a minor release.
 	Drop []int
 }
 
@@ -53,6 +54,7 @@ type Fork struct {
 	// a partition, a pause or a server loss, of the classes the seed has
 	// on), so the fork tries a fault in the situation it was taken in
 	// (Legolas: faults aimed at states). Only within the fault phase.
+	// Experimental: may change in a minor release.
 	Strike bool `json:"strike,omitempty"`
 }
 

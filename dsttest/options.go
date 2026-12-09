@@ -44,6 +44,7 @@ type ExploreOptions struct {
 	// and the next resumed), "states" (abstract states: Harness.State) and
 	// "progress" (high-water marks: Harness.Progress). Default all five
 	// (-dst.exploreby).
+	// Experimental: may change in a minor release.
 	By []string
 	// Fresh is the share of guided runs that are fresh seeds (default
 	// 0.5). Experimental.
@@ -100,6 +101,7 @@ type Options struct {
 	// seed's schedule doesn't depend on which seeds ran before it in
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).
+	// Experimental: may change in a minor release.
 	KeepPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the

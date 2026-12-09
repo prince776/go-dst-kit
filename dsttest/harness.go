@@ -305,6 +305,8 @@ func (h *Harness) Settings() Settings { return h.settings }
 //
 // Several State functions are kept apart: equal values from two of them
 // are two states.
+//
+// Experimental: may change in a minor release.
 func (h *Harness) State(fn func() uint64) {
 	if fn != nil { // nil: none
 		h.states = append(h.states, fn)
@@ -324,6 +326,8 @@ func (h *Harness) State(fn func() uint64) {
 // to markers and interleavings (see Explore). Choose quantities a bug is
 // more likely after: a high-water mark that doesn't make failure likelier
 // steers exploration away from it. A nil fn is none.
+//
+// Experimental: may change in a minor release.
 func (h *Harness) Progress(name string, fn func() int64) {
 	if fn == nil {
 		return // none
