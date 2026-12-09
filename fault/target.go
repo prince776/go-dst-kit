@@ -13,12 +13,16 @@ import (
 // Process, a Link or a Device. The runner implements them; an action that
 // would break a limit (MaxDown, MaxCut), take down a spared host, or do
 // nothing (power off a host that is off) is refused, and returns false.
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Target interface {
 	Name() string
 }
 
 // Host is a box with an address, devices and a clock, running one or
 // more processes (Processes, the main one first), or a service (a host of its own on the network).
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Host interface {
 	Target
 	Labels() map[string]string
@@ -45,6 +49,8 @@ type Host interface {
 }
 
 // Process runs on a host: its goroutines and World.
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Process interface {
 	Target
 	Host() Host
@@ -61,6 +67,8 @@ type Process interface {
 }
 
 // Link is the path from one host to another, one direction: "a>b".
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Link interface {
 	Target
 	From() string
@@ -73,6 +81,8 @@ type Link interface {
 // "db1/net": the run's network, as that host has it).
 // Value is the device itself: a fault asserts the capability it needs
 // (device.Filler, device.Staller, ...).
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Device interface {
 	Target
 	Host() Host
@@ -82,6 +92,8 @@ type Device interface {
 // Clock is a host's clock. Step moves the wall reading only (an NTP step,
 // a snapshot restore): timers and the monotonic readings behind w.Since
 // and w.Until don't move.
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Clock interface {
 	Step(d time.Duration)
 	Steps() time.Duration // the sum of the steps so far
@@ -91,17 +103,23 @@ type Clock interface {
 
 // Reporter is implemented by the runner's targets: an Injection's Report
 // reaches the test through it (Harness.OnCorrupt).
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Reporter interface {
 	Report(fault string, v any)
 }
 
 // Skipper is implemented by the runner's targets: an Injection's Skip
 // reaches the runner through it.
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type Skipper interface {
 	Skip(fault, reason string)
 }
 
 // System is everything a fault can see.
+// The runner implements it; methods may be added in later releases, so
+// don't implement it outside the kit.
 type System interface {
 	Hosts() []Host // in creation order (services aside)
 	Processes() []Process
