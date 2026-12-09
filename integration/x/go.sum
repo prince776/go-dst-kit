@@ -1,3 +1,5 @@
+github.com/prince776/go-dst-kit v0.3.0 h1:5kL+8NS754RDA1KCybdXHapr4pmt7Gaau2PVIItvBsc=
+github.com/prince776/go-dst-kit v0.3.0/go.mod h1:tIPbnYTmMvBEICpHbzTam6GG5sPchDXstzGcGv+4v/c=
 golang.org/x/sync v0.12.0 h1:MHc5BpPuC30uJk597Ri8TV3CNZcTLu6B6z4lJy+g6Jw=
 golang.org/x/sync v0.12.0/go.mod h1:1dzgHSNfp02xaA81J2MS99Qcpr2w7fw1gpm99rleRqA=
 golang.org/x/time v0.12.0 h1:ScB/8o8olJvc+CQPWrK3fPZNfh7qgwCrY0zJmoEQLSE=
