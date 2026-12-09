@@ -57,6 +57,8 @@
 package simworld
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,4 +254,21 @@ func (s *Sim) Release() bool {
 	}
 	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
 	return true
+}
+
+// DeviceValues are the run's devices as the simulation holds them: the
+// network fabric, and each host's disks, network attachment and named
+// devices (the race spike's filter reads their packages by reflection).
+func (s *Sim) DeviceValues() []any {
+	out := []any{s.Net}
+	for _, m := range s.order {
+		for _, d := range m.Disks {
+			out = append(out, d)
+		}
+		out = append(out, m.Net)
+		for _, name := range slices.Sorted(maps.Keys(m.devices)) {
+			out = append(out, m.devices[name])
+		}
+	}
+	return out
 }

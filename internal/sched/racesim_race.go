@@ -19,10 +19,27 @@ package sched
 import (
 	"os"
 	"runtime"
+	"time"
 	"unsafe"
 )
 
 var raceSim = os.Getenv("DST_RACESIM") == "1"
+
+// The runtime runs timer callbacks (a real time.Timer's send) in a race
+// context per P, made the first time a timer fires there, from whichever
+// goroutine runs it (runtime/time.go, timers.run: racegostart). Made from
+// a goroutine whose sync is hidden (the loop, the watcher), it starts
+// with an empty clock, and every timer callback then races with the
+// process's init (time.Now's read of startNano vs time.init). So fire one
+// timer at init, from the main goroutine, with sync seen. (One P per
+// worker: GOMAXPROCS 1. With more, another P's context could still be
+// made hidden.)
+func init() {
+	if raceSim {
+		t := time.NewTimer(time.Nanosecond)
+		<-t.C
+	}
+}
 
 // raceNoEdges (spike measurement only) hides the kit's sync but adds no
 // edge back, to show which safe programs need the added edges.
@@ -131,13 +148,76 @@ type schedRace struct {
 	loopTok  byte
 	joinTok  byte
 	watchTok byte
+	// seen is the race detector's report count (runtime.RaceErrors, the
+	// process's) at the last check; owners[i] is who held the baton when
+	// the process's report i+1 was made: a task, or nil for the loop. A
+	// report is written by the goroutine whose access made it, before
+	// that goroutine goes on, and only the baton's holder runs, so a
+	// report counted between a task's wake and its handoff is that
+	// task's. (The stall watcher and the sampler run beside the baton:
+	// a report of theirs is put on whoever checks next. Their reports
+	// are told apart by the goroutine's creation stack instead.)
+	seen   int
+	base   int     // the count at the run's start
+	owners []*Task // owners[i]: report base+i+1's
 }
 
 func (s *Scheduler) raceWatchGoing() { raceGoing(unsafe.Pointer(&s.r.watchTok)) }
 func (s *Scheduler) raceWatchFirst() { raceFirst(unsafe.Pointer(&s.r.watchTok)) }
-func (s *Scheduler) raceLoopWake()   { raceLoopRelease(unsafe.Pointer(&s.r.loopTok)) }
-func (s *Scheduler) raceTaskWoke()   { RaceAcquire(unsafe.Pointer(&s.r.loopTok)) }
-func (s *Scheduler) raceTaskJoin()   { RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok)) }
+func (s *Scheduler) raceLoopWake() {
+	s.raceNoteOwner(nil)
+	raceLoopRelease(unsafe.Pointer(&s.r.loopTok))
+}
+func (s *Scheduler) raceTaskWoke() { RaceAcquire(unsafe.Pointer(&s.r.loopTok)) }
+
+// RaceJoinAll orders everything every task did up to its last handoff
+// before the caller's next access: the harness's Final checks, which run
+// once the workload is over (the kit's wait for it is hidden).
+func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
+func (s *Scheduler) raceTaskJoin(t *Task) {
+	s.raceNoteOwner(t)
+	RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok))
+}
+
+// raceStart notes the process's report count at the run's start: reports
+// before it are no task's of this run.
+func (s *Scheduler) raceStart() {
+	if raceSim {
+		s.r.seen = runtime.RaceErrors()
+		s.r.base = s.r.seen
+	}
+}
+
+// raceNoteOwner gives the reports made since the last check to t (nil:
+// the loop). It runs where the baton changes hands, with sync hidden or
+// not: it touches only the scheduler's own fields, under the baton.
+//
+//go:norace
+func (s *Scheduler) raceNoteOwner(t *Task) {
+	if !raceSim {
+		return
+	}
+	// A slice, not a map: the runtime's map code reports its own
+	// accesses, go:norace or not.
+	n := runtime.RaceErrors()
+	for ; s.r.seen < n; s.r.seen++ {
+		s.r.owners = append(s.r.owners, t)
+	}
+}
+
+// RaceOwner is who held the baton when the process's report number i
+// (1-based, in the order the race detector wrote them) was made: a task,
+// or loop true for the scheduler's own goroutine; ok false if this run
+// didn't see that report (made before or after the run, or with the
+// switch off).
+func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) {
+	k := i - 1 - s.r.base
+	if k < 0 || k >= len(s.r.owners) {
+		return nil, false, false
+	}
+	t = s.r.owners[k]
+	return t, t == nil, true
+}
 func (s *Scheduler) raceRunJoined() {
 	RaceAcquire(unsafe.Pointer(&s.r.loopTok))
 	RaceAcquire(unsafe.Pointer(&s.r.joinTok))
@@ -290,3 +370,6 @@ func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {
 	}
 	RaceAcquire(unsafe.Pointer(w))
 }
+
+// RaceErrors is the process's race report count (runtime.RaceErrors).
+func RaceErrors() int { return runtime.RaceErrors() }

@@ -299,6 +299,8 @@ type workers struct {
 	// ones too): a caller sums their counters.
 	mu    sync.Mutex
 	usage map[int]wire.Usage
+	// raceDir holds the workers' race logs (the race spike), "" if none.
+	raceDir string
 }
 
 type worker struct {
@@ -352,6 +354,13 @@ func (e *workers) start() (*worker, error) {
 	e.nextID++
 	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
 	w.cmd = command(e.spawn, workerEnv+"=1")
+	if raceSimOn() { // the race spike: a race log per worker, read by the worker after each job
+		if e.raceDir == "" {
+			e.raceDir, _ = os.MkdirTemp("", "dst-race-")
+		}
+		base := e.raceDir + "/w" + strconv.Itoa(w.id)
+		w.cmd.Env = append(w.cmd.Env, RaceLogEnv+"="+base, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 log_path="+base+" history_size=7 "+os.Getenv("GORACE")))
+	}
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	if e.budget.Heap > 0 {
 		w.cmd.Env = append(w.cmd.Env, workerHeapEnv+"="+strconv.FormatUint(e.budget.Heap, 10))
@@ -606,6 +615,9 @@ func (e *workers) Close() error {
 			e.remove(ev.w)
 		}
 	}
+	if e.raceDir != "" && os.Getenv("DST_RACESIM_KEEPLOGS") == "" {
+		os.RemoveAll(e.raceDir)
+	}
 	return nil
 }
 
@@ -635,6 +647,14 @@ func how(waitErr error, output string) string {
 // ---- the worker side ----
 
 const workerEnv = "DST_EXECUTION_WORKER"
+
+// RaceLogEnv hands a worker its race log's base path (GORACE log_path:
+// the race runtime appends ".<pid>"), under the race spike's switch.
+const RaceLogEnv = "DST_RACESIM_LOG"
+
+// raceSimOn reports the race spike's switch: a -race build with
+// DST_RACESIM=1.
+func raceSimOn() bool { return raceBuild && os.Getenv("DST_RACESIM") == "1" }
 
 // workerHeapEnv hands a worker its heap budget (bytes).
 const workerHeapEnv = "DST_EXECUTION_WORKER_HEAP"
@@ -702,6 +722,12 @@ func Serve(tag string, handle Handler, usage func() wire.Usage) error {
 			u = usage()
 		}
 		u.Jobs, u.Heap, u.Races = jobs, heapBytes(), raceErrors()
+		if raceSimOn() {
+			// The race spike: the worker's handler filtered its job's
+			// reports and failed the job for the program's; the kit's
+			// own never fail it.
+			u.Races = 0
+		}
 		if err := w.Send(wire.Msg{Type: wire.Done, ID: m.ID, Body: body, Usage: &u}); err != nil {
 			return err
 		}

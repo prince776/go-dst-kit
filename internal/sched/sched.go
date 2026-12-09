@@ -1492,7 +1492,7 @@ func (s *Scheduler) readsSync() bool {
 
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
-	s.raceTaskJoin() // for Run's caller only
+	s.raceTaskJoin(t) // for Run's caller only
 	raceOff()
 	select {
 	case s.handoff <- struct{}{}:
@@ -2201,6 +2201,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		panicked any
 	)
 	s.callerGoid.Store(goid.Cheap())
+	s.raceStart()
 	ended := make(chan struct{})
 	go func() {
 		raceLoopEnter() // the loop never acquires: its clock never holds a task's

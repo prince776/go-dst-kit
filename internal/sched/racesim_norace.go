@@ -25,8 +25,13 @@ func (s *Scheduler) raceLoopWake()   {}
 func (s *Scheduler) raceWatchGoing() {}
 func (s *Scheduler) raceWatchFirst() {}
 func (s *Scheduler) raceTaskWoke()   {}
-func (s *Scheduler) raceTaskJoin()   {}
+func (s *Scheduler) raceTaskJoin(t *Task) {}
 func (s *Scheduler) raceRunJoined()  {}
+func (s *Scheduler) raceStart()      {}
+func (s *Scheduler) RaceJoinAll()    {}
+
+// RaceOwner: no reports without -race.
+func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) { return nil, false, false }
 
 func raceSpawned(t *Task)        {}
 func raceFirst(p unsafe.Pointer) {}
@@ -43,3 +48,6 @@ func (c *Chan[T]) raceRecvClosed()                  {}
 func (c *Chan[T]) raceClose()                       {}
 func (w *Waiter[T]) racePark()                      {}
 func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {}
+
+// RaceErrors: no reports without -race.
+func RaceErrors() int { return 0 }
