@@ -201,7 +201,13 @@ func replayCommand(name string, p Path) string {
 		}
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
-	return replayLine(name, p, tags, pkg)
+	line := replayLine(name, p, tags, pkg)
+	if sched.RaceSim() {
+		// The race spike: a [race] failure replays only under -race with
+		// the switch on.
+		line = "DST_RACESIM=1 " + strings.Replace(line, "go test", "go test -race", 1)
+	}
+	return line
 }
 
 // bazelReplayLine is the replay under Bazel, where the test binary is

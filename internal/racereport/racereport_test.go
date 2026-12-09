@@ -94,6 +94,7 @@ func TestRules(t *testing.T) {
 		{kit + "/examples/systems/ledger.(*L).Add", "ledger.go", "program"},
 		{kit + "/site/snippets/x.F", "x.go", "program"},
 		{kit + "/device/simdisk.(*Disk).Write", "simdisk.go", "device"},
+		{kit + "/device/simdisk.TestX.func1", "simdisk_test.go", "program"},
 		{"github.com/hashicorp/raft.(*Raft).run", "raft.go", "program"},
 	} {
 		a := Access{Frames: []Frame{{Func: "runtime.mapassign", File: "map.go", Line: 1}, {Func: c.fn, File: c.file, Line: 2}}}

@@ -232,6 +232,8 @@ func (ru Rules) Place(a Access) Side {
 			continue
 		}
 		switch {
+		case strings.HasSuffix(f.File, "_test.go"):
+			return Side{f, "program"} // a test's own code, even in a device's or the kit's package
 		case ru.Devices[pkg]:
 			return Side{f, "device"}
 		case ru.kit(pkg, f.File):
