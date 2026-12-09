@@ -2,126 +2,126 @@
 
 > Deterministic simulation testing for ordinary Go: write a service as ordinary goroutine-and-channel Go that takes a `*dst.World`; in tests the World is simulated, so a whole cluster runs in one process under crashes, partitions and disk faults, and one seed replays a failure exactly.
 
-Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page below with its code, and the API (`go doc -all`), is in [llms-full.txt](llms-full.txt). For exact signatures run `go doc github.com/prince776/go-dst-kit/dsttest` (and /dst, /fault, /check). Agent skills: `skills/` in the module (see Using with coding agents). Machine-readable output: `-dst.json=-`, `dst explain -json`, `dst trace -json`.
+Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page below with its code, and the API (`go doc -all`), is in [llms-full.txt](https://go-dst-kit.prince776.dev/llms-full.txt). For exact signatures run `go doc github.com/prince776/go-dst-kit/dsttest` (and /dst, /fault, /check). Agent skills: `skills/` in the module (see Using with coding agents). Machine-readable output: `-dst.json=-`, `dst explain -json`, `dst trace -json`.
 
 
 ## Start
 
-- [Why simulate?](start/why.md): Distributed and storage systems usually fail in the gap between two steps:
-- [Quickstart](start/quickstart.md): In ten minutes you'll test a tiny note store and watch the simulation find three bugs in twenty lines of code that look correct.
-- [The mental model](start/concepts.md): Your code reaches goroutines, time, locks, files and the network through a `*dst.World` instead of calling the standard library directly.
-- [What you get out of the box](start/out-of-the-box.md): A test names its faults, its checks and its workload.
-- [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
-- [FAQ](start/faq.md): The questions newcomers ask first.
+- [Why simulate?](https://go-dst-kit.prince776.dev/start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md): In ten minutes you'll test a tiny note store and watch the simulation find three bugs in twenty lines of code that look correct.
+- [The mental model](https://go-dst-kit.prince776.dev/start/concepts.md): Your code reaches goroutines, time, locks, files and the network through a `*dst.World` instead of calling the standard library directly.
+- [What you get out of the box](https://go-dst-kit.prince776.dev/start/out-of-the-box.md): A test names its faults, its checks and its workload.
+- [Using with coding agents](https://go-dst-kit.prince776.dev/start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
+- [FAQ](https://go-dst-kit.prince776.dev/start/faq.md): The questions newcomers ask first.
 
 ## Tutorial: a replicated KV store
 
-- [1. A KV store on a host](tutorial/1-a-store-on-a-host.md): Over seven chapters, you'll grow a key-value (KV) store into a replicated service.
-- [2. The network](tutorial/2-the-network.md): In this chapter, the clients will reach the KV store over TCP, on a simulated network that the seed can cut and reset.
-- [3. Disks and crashes](tutorial/3-disks-and-crashes.md): This chapter makes the KV store durable.
-- [4. A replica, and fresh reads](tutorial/4-checks.md): Clients now also read, and each read must return the latest acknowledged write, even while a second copy of the data lags behind.
-- [5. Faking a service](tutorial/5-faking-a-service.md): Real services call other services that you don't run.
-- [6. A failing seed](tutorial/6-a-failing-seed.md): This chapter tracks down a bug that leaves no clue in the logs.
-- [7. CI and guided exploration](tutorial/7-ci-and-guided-exploration.md): The test is finished.
+- [1. A KV store on a host](https://go-dst-kit.prince776.dev/tutorial/1-a-store-on-a-host.md): Over seven chapters, you'll grow a key-value (KV) store into a replicated service.
+- [2. The network](https://go-dst-kit.prince776.dev/tutorial/2-the-network.md): In this chapter, the clients will reach the KV store over TCP, on a simulated network that the seed can cut and reset.
+- [3. Disks and crashes](https://go-dst-kit.prince776.dev/tutorial/3-disks-and-crashes.md): This chapter makes the KV store durable.
+- [4. A replica, and fresh reads](https://go-dst-kit.prince776.dev/tutorial/4-checks.md): Clients now also read, and each read must return the latest acknowledged write, even while a second copy of the data lags behind.
+- [5. Faking a service](https://go-dst-kit.prince776.dev/tutorial/5-faking-a-service.md): Real services call other services that you don't run.
+- [6. A failing seed](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md): This chapter tracks down a bug that leaves no clue in the logs.
+- [7. CI and guided exploration](https://go-dst-kit.prince776.dev/tutorial/7-ci-and-guided-exploration.md): The test is finished.
 
 ## Adopting
 
-- [Migrating your code](guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
-- [Escapes](guides/escapes.md): Code that waits outside the World **escapes** into real time.
-- [Services you don't run](guides/services.md): A service you don't run, such as a bank's API, a cloud table or a managed queue, becomes a fake in a test: an ordinary Go type with the real client's interface.
-- [Your own filesystem or network](guides/devices.md): Read this page if your code runs on, or you want to simulate, a different filesystem or network.
+- [Migrating your code](https://go-dst-kit.prince776.dev/guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
+- [Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md): Code that waits outside the World **escapes** into real time.
+- [Services you don't run](https://go-dst-kit.prince776.dev/guides/services.md): A service you don't run, such as a bank's API, a cloud table or a managed queue, becomes a fake in a test: an ordinary Go type with the real client's interface.
+- [Your own filesystem or network](https://go-dst-kit.prince776.dev/guides/devices.md): Read this page if your code runs on, or you want to simulate, a different filesystem or network.
 
 ## Writing good tests
 
-- [Designing the workload](guides/workload.md): The **workload** is the code in your test that plays the system's clients.
-- [Checks that mean something](guides/checks.md): A simulation finds bugs only through its checks.
-- [Assertions and your test helpers](guides/assertions.md): Your existing test helpers and assertion libraries work inside a simulation.
-- [Faking the services you call](guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake** in your tests: an ordinary Go type, written by you, with the same interface as the real client.
-- [Rare paths: Buggify](guides/buggify.md): Faults break things around your code, such as a crash, a cut link or a failed call.
-- [Proving your checks work](guides/proving-checks.md): A passing sweep can mean that the system is correct, or that the checks can't see the bug.
+- [Designing the workload](https://go-dst-kit.prince776.dev/guides/workload.md): The **workload** is the code in your test that plays the system's clients.
+- [Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md): A simulation finds bugs only through its checks.
+- [Assertions and your test helpers](https://go-dst-kit.prince776.dev/guides/assertions.md): Your existing test helpers and assertion libraries work inside a simulation.
+- [Faking the services you call](https://go-dst-kit.prince776.dev/guides/fakes.md): A service the simulation can't run, such as an object store, a managed database or a payments API, becomes a **fake** in your tests: an ordinary Go type, written by you, with the same interface as the real client.
+- [Rare paths: Buggify](https://go-dst-kit.prince776.dev/guides/buggify.md): Faults break things around your code, such as a crash, a cut link or a failed call.
+- [Proving your checks work](https://go-dst-kit.prince776.dev/guides/proving-checks.md): A passing sweep can mean that the system is correct, or that the checks can't see the bug.
 
 ## Finding bugs
 
-- [When a seed fails](guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
-- [Finding rare bugs](guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
-- [Running in CI](guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
-- [Using Bazel](guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
+- [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
+- [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
+- [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
+- [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
 
 ## Extending
 
-- [Your own devices](guides/custom-devices.md): Read this page when your program uses something on its host besides the disk and the network, for example:
-- [Your own faults](guides/custom-faults.md): The built-in faults (package `faults`) cover hosts, processes, links, disks, clocks and services.
+- [Your own devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md): Read this page when your program uses something on its host besides the disk and the network, for example:
+- [Your own faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md): The built-in faults (package `faults`) cover hosts, processes, links, disks, clocks and services.
 
 ## Background
 
-- [Limits](limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
-- [Related work](related-work.md): Each project's claims below were checked against its own documentation in December 2026.
-- [Guide](start/why.md): Distributed and storage systems usually fail in the gap between two steps:
-- [Internals](internals/index.md): These pages explain how one seed decides every choice the World makes.
-- [Reference](reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
-- [Case studies](case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
+- [Limits](https://go-dst-kit.prince776.dev/limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
+- [Related work](https://go-dst-kit.prince776.dev/related-work.md): Each project's claims below were checked against its own documentation in December 2026.
+- [Guide](https://go-dst-kit.prince776.dev/start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Internals](https://go-dst-kit.prince776.dev/internals/index.md): These pages explain how one seed decides every choice the World makes.
+- [Reference](https://go-dst-kit.prince776.dev/reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
+- [Case studies](https://go-dst-kit.prince776.dev/case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
 
 ## Internals
 
-- [Architecture](internals/index.md): These pages explain how one seed decides every choice the World makes.
-- [The scheduler](internals/scheduler.md): Each simulated goroutine is a real goroutine, but only the one holding the baton runs.
-- [Determinism and replay](internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything in the kit depends on replay.
-- [Runs and worker processes](internals/execution.md): This page explains where a sweep's seeds run, and why they run in processes of their own.
+- [Architecture](https://go-dst-kit.prince776.dev/internals/index.md): These pages explain how one seed decides every choice the World makes.
+- [The scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md): Each simulated goroutine is a real goroutine, but only the one holding the baton runs.
+- [Determinism and replay](https://go-dst-kit.prince776.dev/internals/determinism.md): A failure you can't reproduce is a flake you can't debug, so everything in the kit depends on replay.
+- [Runs and worker processes](https://go-dst-kit.prince776.dev/internals/execution.md): This page explains where a sweep's seeds run, and why they run in processes of their own.
 
 ## The models
 
-- [The simulated disk](internals/disk.md): Storage bugs live in the gap between what a program wrote and what the disk kept after a crash.
-- [The simulated network](internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values from `w.Net()`, the World's replacement for the `net` package.
-- [How the models are checked](internals/models.md): A bug the simulation reports is only as real as the simulated disk and network that produced it.
+- [The simulated disk](https://go-dst-kit.prince776.dev/internals/disk.md): Storage bugs live in the gap between what a program wrote and what the disk kept after a crash.
+- [The simulated network](https://go-dst-kit.prince776.dev/internals/network.md): Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn` values from `w.Net()`, the World's replacement for the `net` package.
+- [How the models are checked](https://go-dst-kit.prince776.dev/internals/models.md): A bug the simulation reports is only as real as the simulated disk and network that produced it.
 
 ## Finding bugs
 
-- [Faults and the swarm](internals/faults.md): If the test crashes a host every 500ms, it misses bugs that need one crash in a quiet system.
-- [Guided exploration](internals/explorer.md): A sweep forgets everything between seeds.
-- [Shrinking (experimental)](internals/shrinking.md): A failing run carries every kind of fault its seed drew, and it may be several forks deep.
+- [Faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md): If the test crashes a host every 500ms, it misses bugs that need one crash in a quiet system.
+- [Guided exploration](https://go-dst-kit.prince776.dev/internals/explorer.md): A sweep forgets everything between seeds.
+- [Shrinking (experimental)](https://go-dst-kit.prince776.dev/internals/shrinking.md): A failing run carries every kind of fault its seed drew, and it may be several forks deep.
 
 ## API
 
-- [API at a glance](reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
-- [Substitutions](reference/substitutions.md): Everything that waits or is nondeterministic, and its World form.
-- [Flags and options](reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
-- [CLI tools](reference/tools.md): The bundle's format and the command's output are experimental.
+- [API at a glance](https://go-dst-kit.prince776.dev/reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
+- [Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md): Everything that waits or is nondeterministic, and its World form.
+- [Flags and options](https://go-dst-kit.prince776.dev/reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
+- [CLI tools](https://go-dst-kit.prince776.dev/reference/tools.md): The bundle's format and the command's output are experimental.
 
 ## Faults
 
-- [The fault model](reference/fault-model.md): Every fault the model allows is one that real systems produce, so a failure under it is a real bug, not a simulator artifact.
-- [Fault specification](reference/fault-spec.md): Two properties are checked for each device:
+- [The fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md): Every fault the model allows is one that real systems produce, so a failure under it is a real bug, not a simulator artifact.
+- [Fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md): Two properties are checked for each device:
 
 ## Project
 
-- [Compatibility](reference/compatibility.md): This page says what go-dst-kit promises from v0.3.0, what it will promise from v1.0.0, and what it doesn't promise.
-- [Performance](reference/performance.md): This page measures what production code pays for using a World, and how fast a simulation runs.
-- [Changelog](reference/changelog.md): v0.3.0 is the first release of go-dst-kit.
+- [Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md): This page says what go-dst-kit promises from v0.3.0, what it will promise from v1.0.0, and what it doesn't promise.
+- [Performance](https://go-dst-kit.prince776.dev/reference/performance.md): This page measures what production code pays for using a World, and how fast a simulation runs.
+- [Changelog](https://go-dst-kit.prince776.dev/reference/changelog.md): v0.3.0 is the first release of go-dst-kit.
 
 ## Case studies
 
-- [Overview](case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
+- [Overview](https://go-dst-kit.prince776.dev/case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
 
 ## Consensus and membership
 
-- [hashicorp/raft](case-studies/raft.md): hashicorp/raft is the Raft consensus library under Consul, Nomad and Vault.
-- [hashicorp/memberlist](case-studies/memberlist.md): memberlist is the gossip library under Serf, Consul and Nomad.
+- [hashicorp/raft](https://go-dst-kit.prince776.dev/case-studies/raft.md): hashicorp/raft is the Raft consensus library under Consul, Nomad and Vault.
+- [hashicorp/memberlist](https://go-dst-kit.prince776.dev/case-studies/memberlist.md): memberlist is the gossip library under Serf, Consul and Nomad.
 
 ## Storage engines and logs
 
-- [cockroachdb/pebble](case-studies/pebble.md): Pebble is the LSM storage engine under CockroachDB.
-- [rosedb and its WAL](case-studies/rosedb.md): rosedb is a Bitcask-style key-value store in Go.
-- [tidwall/wal](case-studies/tidwall-wal.md): tidwall/wal is a write-ahead log for Go, about 1,000 lines.
-- [go-diskqueue](case-studies/go-diskqueue.md): go-diskqueue is NSQ's filesystem-backed FIFO queue, about 700 lines.
+- [cockroachdb/pebble](https://go-dst-kit.prince776.dev/case-studies/pebble.md): Pebble is the LSM storage engine under CockroachDB.
+- [rosedb and its WAL](https://go-dst-kit.prince776.dev/case-studies/rosedb.md): rosedb is a Bitcask-style key-value store in Go.
+- [tidwall/wal](https://go-dst-kit.prince776.dev/case-studies/tidwall-wal.md): tidwall/wal is a write-ahead log for Go, about 1,000 lines.
+- [go-diskqueue](https://go-dst-kit.prince776.dev/case-studies/go-diskqueue.md): go-diskqueue is NSQ's filesystem-backed FIFO queue, about 700 lines.
 
 ## Applications
 
-- [wal-g (PostgreSQL backups)](case-studies/wal-g.md): wal-g is a backup and restore tool for PostgreSQL (and other databases), written in Go.
-- [LLM-Tor (a payments backend)](case-studies/llm-tor.md): LLM-Tor is a backend for paid, anonymous access to language models.
+- [wal-g (PostgreSQL backups)](https://go-dst-kit.prince776.dev/case-studies/wal-g.md): wal-g is a backup and restore tool for PostgreSQL (and other databases), written in Go.
+- [LLM-Tor (a payments backend)](https://go-dst-kit.prince776.dev/case-studies/llm-tor.md): LLM-Tor is a backend for paid, anonymous access to language models.
 
 ## Worked example
 
-- [hashicorp/yamux, start to finish](case-studies/yamux.md): yamux multiplexes many streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
+- [hashicorp/yamux, start to finish](https://go-dst-kit.prince776.dev/case-studies/yamux.md): yamux multiplexes many streams over one connection, with flow-control windows, keepalives, and goroutines and channels throughout.
 
 ## API
 

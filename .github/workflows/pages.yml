@@ -1,0 +1,54 @@
+# The site at https://go-dst-kit.prince776.dev: built from the tag being
+# released (or by hand from any ref) and deployed to GitHub Pages. CI's docs
+# job already checks that the site builds and its samples compile on every
+# push; this only publishes. The custom domain is set in the repository's
+# Pages settings (an Actions deployment ignores a CNAME file).
+name: pages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer one doesn't cancel one in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The build's last step runs tools/cmd/genllms (llms.txt beside each page).
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version-file: tools/go.mod
+          key: pages
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - working-directory: site
+        env:
+          SITE_BASE: /
+        run: |
+          npm ci
+          npx vitepress build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/.vitepress/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

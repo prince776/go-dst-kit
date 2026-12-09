@@ -31,7 +31,7 @@ import (
 
 // base is the site's URL, e.g. "https://example.org/go-dst-kit/"; "" for
 // relative links.
-const base = ""
+const base = "https://go-dst-kit.prince776.dev/"
 
 // pkgs are the public packages whose go doc -all ends llms-full.txt.
 var pkgs = []string{"dst", "dsttest", "dsttest/check", "fault", "fault/faults", "realworld", "dst/dstbugs", "integration/dsthttp",

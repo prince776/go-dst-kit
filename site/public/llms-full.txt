@@ -56,7 +56,7 @@ This is deterministic simulation testing (DST). Some well-known uses:
 [Jepsen](https://jepsen.io) is a useful contrast. It tests a real
 deployment from the outside, so it finds bugs in the real stack, but a
 failure it finds doesn't replay. go-dst-kit brings DST to ordinary Go
-code. [Related work](related-work.md) compares the approaches.
+code. [Related work](https://go-dst-kit.prince776.dev/related-work.md) compares the approaches.
 
 ## Why it's hard in Go
 
@@ -100,13 +100,13 @@ turn on.
   debugger doesn't make the bug go away.
 - **Speed.** Waiting is free, so a ten-second timeout costs nothing. A
   test runs tens to thousands of times faster than real time, depending
-  on how much it waits ([Performance](reference/performance.md)).
+  on how much it waits ([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)).
 
 ## Adoption cost
 
 - **A migration.** Your own code changes mechanically. Libraries that
   start their own goroutines or do their own I/O need a World option, an
-  adapter or a fake ([how hard it gets](guides/migrating.md#how-hard-will-it-be)).
+  adapter or a fake ([how hard it gets](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be)).
 - **A test harness.** You write the hosts, the workload and the checks. A
   system that must survive crashes needs a good test harness anyway, and
   here it runs under faults and schedules that no ordinary test reaches.
@@ -125,17 +125,17 @@ turn on.
   of your SSD. Test the platform itself on real infrastructure.
 - **Code the World can't reach,** such as a cgo library or a database
   driver. You fake it at its boundary ([Services you don't
-  run](guides/services.md)) and test your side.
+  run](https://go-dst-kit.prince776.dev/guides/services.md)) and test your side.
 
 The simulated devices and your fakes need to be realistic, because a
 simulation is only as good as what it lets happen. A fault that no real
 system produces sends you chasing bugs that can't happen. A fault that
 real systems produce but the simulation lacks hides bugs that can. This is
 why each built-in fault cites the real-system evidence for it in the
-[fault specification](reference/fault-spec.md).
+[fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md).
 
 If your system has goroutines, a disk, a network, or state that must
-survive a crash, the [quickstart](start/quickstart.md) shows in ten minutes
+survive a crash, the [quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md) shows in ten minutes
 what a simulation finds.
 
 ---
@@ -256,7 +256,7 @@ three effects that POSIX allows but those file systems didn't show: a
 file's `fsync` that keeps its data but not its name, directory changes
 that survive out of order, and a write torn in the middle of a page. Code that relies on what one
 file system happens to do breaks on another, and these find that. The
-[fault specification](reference/fault-spec.md) lists each fault, what it
+[fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md) lists each fault, what it
 may and may never do, and the evidence for it.
 
 ## Run it
@@ -381,13 +381,13 @@ the simulation supplied the histories that broke it.
 
 ## Where next
 
-- [The mental model](start/concepts.md): hosts, processes, devices,
+- [The mental model](https://go-dst-kit.prince776.dev/start/concepts.md): hosts, processes, devices,
   services and faults.
-- [The tutorial](tutorial/1-a-store-on-a-host.md): a replicated KV
+- [The tutorial](https://go-dst-kit.prince776.dev/tutorial/1-a-store-on-a-host.md): a replicated KV
   store in seven steps.
-- [Migrating your code](guides/migrating.md): bring an existing project
+- [Migrating your code](https://go-dst-kit.prince776.dev/guides/migrating.md): bring an existing project
   onto a World.
-- [Finding rare bugs](guides/guided-exploration.md): `-dst.explore=N` forks
+- [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): `-dst.explore=N` forks
   runs at rare states and works from day one, with no setup.
 
 ---
@@ -412,7 +412,7 @@ are two kinds of World, and your code can't tell which one it has:
 - **The real World** is what production uses. Each World call translates
   to the standard library call it replaces: `w.Go(f)` translates to
   `go f()`, and `w.FS()` translates to the `os` package. It costs about
-  one branch per call ([Performance](reference/performance.md)). Your
+  one branch per call ([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)). Your
   `main` creates it like this:
 
   <<< @/snippets/concepts/concepts_test.go#real
@@ -425,7 +425,7 @@ The same goes for the `dst` types your code uses, such as `dst.Mutex`,
 `dst.WaitGroup`, `dst.Timer` or `dst.File`. Each is the World's
 replacement for a standard type. With the real World, a `dst.Mutex` is
 a `sync.Mutex`. With a simulated World, the scheduler decides which
-goroutine gets the lock. The [substitutions table](reference/substitutions.md)
+goroutine gets the lock. The [substitutions table](https://go-dst-kit.prince776.dev/reference/substitutions.md)
 lists every replacement.
 
 The scheduler, the clock and the sync primitives are fixed, so that runs
@@ -484,7 +484,7 @@ test and the real client in production:
 	hsm := dst.Device[Signer](w, "hsm") // the fake in a test, the real client in production
 	sig, err := hsm.Sign(msg)
 ```
-You can also [write your own disks and networks](guides/custom-devices.md).
+You can also [write your own disks and networks](https://go-dst-kit.prince776.dev/guides/custom-devices.md).
 
 ## Services
 
@@ -531,7 +531,7 @@ process does nothing but stay up. Every call named `bank.*` now crosses
 the simulated network to it. A cut link can hold the request, or hold
 the reply to an operation that already happened. A `service.outage`
 powers the host off, so calls are refused. See [Services you don't
-run](guides/services.md) and [Faking the services you call](guides/fakes.md).
+run](https://go-dst-kit.prince776.dev/guides/services.md) and [Faking the services you call](https://go-dst-kit.prince776.dev/guides/fakes.md).
 
 ## Faults
 
@@ -561,15 +561,15 @@ This is called **swarm testing**, and it matters because some bugs need
 a quiet system or one fault on its own. The recovery phase catches
 liveness bugs, where the system never recovers.
 
-[The fault model](reference/fault-model.md) lists every built-in fault.
-You can also [define your own faults](guides/custom-faults.md).
+[The fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md) lists every built-in fault.
+You can also [define your own faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md).
 
 ## Seeds and steps
 
 A **seed** decides every choice in a run: which goroutine runs next, how
 long each packet takes, when power fails, and what `w.Rand()` returns.
 The same seed, code, kit version and Go release give the same run
-([Compatibility](reference/compatibility.md)).
+([Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)).
 
 A **step** is one turn of one goroutine. The scheduler lets a single
 goroutine run until it next calls the World (to lock, send, sleep, read
@@ -580,7 +580,7 @@ A **sweep** runs many seeds. It samples histories, so a pass covers only
 the histories it ran. **Guided exploration** continues runs from rare
 states, to reach bugs that fresh seeds almost never do; use it next to
 your sweeps from the start ([Finding rare
-bugs](guides/guided-exploration.md)). [Limits](limits.md) says what is never
+bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md)). [Limits](https://go-dst-kit.prince776.dev/limits.md) says what is never
 explored.
 
 Any code change, including a fix, gives a seed a different history. To
@@ -622,8 +622,8 @@ test reports the seed with its faults and a command that replays it.
   as a leader election that never happened.
 
 The runner also reports deadlocks, leaked goroutines, panics, blocking
-outside the World ([Escapes](guides/escapes.md)) and nondeterminism. See
-[Checks that mean something](guides/checks.md) for more.
+outside the World ([Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md)) and nondeterminism. See
+[Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md) for more.
 
 ## Planting bugs
 
@@ -642,7 +642,7 @@ turns it on:
 `dsttest.Plants` first sweeps with no bug turned on, and that sweep must
 pass. It then sweeps once per planted bug, and each of those sweeps must
 fail, by the check meant to catch it. See [Proving your checks
-work](guides/proving-checks.md).
+work](https://go-dst-kit.prince776.dev/guides/proving-checks.md).
 
 ## Putting it together
 
@@ -658,8 +658,8 @@ dsttest.Run ── per seed ──▶ hosts ─ processes ─ devices      servi
               pass ◀──────┴──────▶ fail: seed, faults, replay command
 ```
 
-Next, [the tutorial](tutorial/1-a-store-on-a-host.md) builds a real test,
-and [How it works](internals/index.md) explains how one seed decides everything.
+Next, [the tutorial](https://go-dst-kit.prince776.dev/tutorial/1-a-store-on-a-host.md) builds a real test,
+and [How it works](https://go-dst-kit.prince776.dev/internals/index.md) explains how one seed decides everything.
 
 ---
 
@@ -683,7 +683,7 @@ rate that the seed picks. You enable faults by name in
 
 Even when enabled, each fault is off in some seeds and runs at a random
 rate in others, so a sweep covers both quiet runs and stormy ones
-([Faults and the swarm](internals/faults.md)).
+([Faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md)).
 
 ### Hosts and processes
 
@@ -727,15 +727,15 @@ rate in others, so a sweep covers both quiet runs and stormy ones
 | `points` (fault points) | calls through a test's `dst.Call` wrappers and `dst.Inject` fail before or after acting, slow down, or stop partway at a `dst.Step` | the "did it happen?" ambiguity of every remote call |
 | `points.latency` | fault points only slow down | crashes landing between a request's steps |
 
-[The fault model](reference/fault-model.md) gives every fault's parameters
+[The fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md) gives every fault's parameters
 and exact semantics. Your own faults plug into the same machinery
-([Your own faults](guides/custom-faults.md)).
+([Your own faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md)).
 
 ## Detectors
 
 You write the checks yourself, with `Always`, `Final`, `Failf` and
 `Sometimes`, and the `check` package's history checkers
-([Checks that mean something](guides/checks.md)). The detectors below
+([Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md)). The detectors below
 need no code from you. Each one fails a seed on its own and reports the
 evidence.
 
@@ -747,11 +747,11 @@ evidence.
 | Escapes | waiting outside the World (a real `time.Sleep`, a raw channel or lock, real I/O), as it happens; `-dst.strict` fails the seed |
 | Misuse | a World operation from a goroutine the World didn't start, a lock held by a dead process, a double unlock |
 | Panics | a panic on any simulated goroutine, with its stack; `OnPanic` can make chosen panics kill the process instead |
-| Data races | under `-race`, a race between a simulated and a raw goroutine fails the seed with the detector's report; races between simulated goroutines are invisible ([Limits](limits.md#atomics-and-data-races)) |
+| Data races | under `-race`, a race between a simulated and a raw goroutine fails the seed with the detector's report; races between simulated goroutines are invisible ([Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races)) |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error is reported as one failed seed, with its output |
 
 An *escape* is code that bypasses the World, such as a real
-`time.Sleep`. [Escapes](guides/escapes.md) also covers `dstlint`, which
+`time.Sleep`. [Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md) also covers `dstlint`, which
 finds escapes before a run.
 
 ## Tools
@@ -773,9 +773,9 @@ checks still catch their bugs.
 | Shrinking (experimental) | cuts a failing path down to the faults it needs |
 | `dstmigrate` | rewrites a package onto the World |
 
-More in [When a seed fails](guides/debugging.md), [Proving your checks
-work](guides/proving-checks.md), [Finding rare bugs](guides/guided-exploration.md),
-[Running in CI](guides/ci.md) and [Tools](reference/tools.md).
+More in [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md), [Proving your checks
+work](https://go-dst-kit.prince776.dev/guides/proving-checks.md), [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md),
+[Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md) and [Tools](https://go-dst-kit.prince776.dev/reference/tools.md).
 
 ---
 
@@ -843,8 +843,8 @@ agent reads an `AGENTS.md` file, add this section to it:
 
 The site follows the [llms.txt](https://llmstxt.org) convention:
 
-- [`/llms.txt`](llms.txt) lists every page, one line each.
-- [`/llms-full.txt`](llms-full.txt) contains every page in reading
+- [`/llms.txt`](https://go-dst-kit.prince776.dev/llms.txt) lists every page, one line each.
+- [`/llms-full.txt`](https://go-dst-kit.prince776.dev/llms-full.txt) contains every page in reading
   order with its code samples, followed by `go doc -all` of each public
   package.
 - Every page also has a Markdown copy at its path plus `.md`, such as
@@ -858,7 +858,7 @@ your module.
 With `-dst.json=-`, the test writes one JSON record per seed and a
 summary per `Run` call, mixed in with `go test`'s own output. Each
 record is a single line that starts with `{"kind":`. Here is a failing
-seed's record from [chapter 6](tutorial/6-a-failing-seed.md)'s planted
+seed's record from [chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md)'s planted
 bug, pretty-printed:
 
 ```json
@@ -902,7 +902,7 @@ The summary line comes last for each `Run` call:
 ```
 
 `schema` changes only when a field changes its meaning or is removed
-([every field](reference/flags.md#json-records)). Given the record's
+([every field](https://go-dst-kit.prince776.dev/reference/flags.md#json-records)). Given the record's
 `bundle` directory, `dst explain -json` says what failed and which code
 to read first:
 
@@ -937,7 +937,7 @@ $ dst explain -json /var/folders/…/TestPlanted/6
 
 `dst trace -json` prints the bundle's events, one per line, filtered by
 host, goroutine, kind or time. `dstlint -json` reports escapes in the
-same way. See [CLI tools](reference/tools.md).
+same way. See [CLI tools](https://go-dst-kit.prince776.dev/reference/tools.md).
 
 ---
 
@@ -959,11 +959,11 @@ network. Your goroutines and channels keep their shape.
 type keeps its World, and then fix the places it lists where it found no
 World to use. Your existing tests should then pass unchanged on the real
 World. You still write the test harness, its workload and its checks
-yourself. See [Migrating your code](guides/migrating.md).
+yourself. See [Migrating your code](https://go-dst-kit.prince776.dev/guides/migrating.md).
 
 The repository also ships skills and tools for coding agents, which
 make the migration and the first test much easier to get through. See
-[Using with coding agents](start/agents.md).
+[Using with coding agents](https://go-dst-kit.prince776.dev/start/agents.md).
 
 ## How is this different from…
 
@@ -1019,16 +1019,16 @@ the schedules that happened to run. go-dst-kit explores schedules,
 crashes and faults to find logic bugs. Under the simulation, `-race`
 can't see races between simulated goroutines, so keep running your
 ordinary tests under `-race` too. See
-[Limits](limits.md#atomics-and-data-races).
+[Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races).
 
-More in [Related work](related-work.md).
+More in [Related work](https://go-dst-kit.prince776.dev/related-work.md).
 
 ## What can't it test?
 
 - **Code that bypasses the World,** such as a raw `go` statement, a call
   to `time.Now`, or a library's own goroutines or I/O. `dstlint` flags
   these in your code, and the watchdog and the determinism check catch
-  much of the rest. See [Escapes](guides/escapes.md).
+  much of the rest. See [Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md).
 - **cgo,** and anything else outside Go that the World can't reach. Fake
   it at its boundary.
 - **Package-level state.** Every simulated host runs in the same Go
@@ -1037,7 +1037,7 @@ More in [Related work](related-work.md).
 - **Interleavings of plain `sync/atomic` operations.** dst's typed
   atomics are explored. Map iteration order is reported, not
   controlled. Throughput and the real platform's disk are out of scope.
-  See [Limits](limits.md).
+  See [Limits](https://go-dst-kit.prince776.dev/limits.md).
 
 ## Does it work with gRPC, database drivers, third-party libraries?
 
@@ -1046,7 +1046,7 @@ More in [Related work](related-work.md).
 - **`net/http`:** yes, with `dsthttp`.
 - **Other libraries:** pure computation works as it is. A library that
   starts goroutines or does I/O needs a World option, an adapter or a
-  fake. See [Migrating: how hard will it be?](guides/migrating.md#how-hard-will-it-be)
+  fake. See [Migrating: how hard will it be?](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be)
 - **Databases:** see the next question.
 
 ## Can I use testify, `require` and my existing test helpers?
@@ -1056,7 +1056,7 @@ Yes. `h.T("check")` is a `testing.TB` for one seed: hand it to
 goroutine of the simulation. A failure fails the seed under that check
 name; `require` ends the simulated goroutine that called it. Don't
 capture the test function's own `t` in simulated code. See
-[Assertions and your test helpers](guides/assertions.md).
+[Assertions and your test helpers](https://go-dst-kit.prince776.dev/guides/assertions.md).
 
 ## How do I test code that uses a database such as Postgres?
 
@@ -1068,7 +1068,7 @@ have three options:
    behind an interface, pass the client in, and in the test hand over a
    fake wrapped in `dst.Call` with a service host. This is the cheapest
    option and fully deterministic. Calls can fail, time out, or lose their replies, and cut links hold
-   them. See [Services you don't run](guides/services.md).
+   them. See [Services you don't run](https://go-dst-kit.prince776.dev/guides/services.md).
 2. **Run a server that speaks the database's wire protocol on a
    simulated host, and let the real driver dial it through the World.**
    This tests your code down to the connection: partitions, resets and
@@ -1085,7 +1085,7 @@ have three options:
      simulation. So you also migrate the driver itself: fork it, point
      your module at the fork with a `replace` directive, and run
      `dstmigrate` on it. Only a driver with no concurrency or timing of
-     its own works with the dialer alone. [Escapes](guides/escapes.md)
+     its own works with the dialer alone. [Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md)
      shows how to find what still escapes.
    - A server written in Go that runs on the World. For MySQL,
      [go-mysql-server](https://github.com/dolthub/go-mysql-server) is a
@@ -1108,7 +1108,7 @@ channel round trip takes 268ns, against 247ns with a plain channel.
 There are two exceptions. A `Timer` makes one more allocation. And
 `dst.Select` uses reflection, so it takes 289ns against 53ns for a plain
 `select`. On hot paths, use `dst.Select2` or `dst.Select3`, which take
-about 61ns. [Performance](reference/performance.md)
+about 61ns. [Performance](https://go-dst-kit.prince776.dev/reference/performance.md)
 
 ## How long does adoption take?
 
@@ -1120,18 +1120,18 @@ It depends on the shape of the code more than its size:
 - A library with its own I/O layer needs adapters and some determinism
   work.
 
-[How hard will it be?](guides/migrating.md#how-hard-will-it-be)
+[How hard will it be?](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be)
 
 ## Is the simulated disk and network trustworthy?
 
 They model what a real disk and a real network can do. What each one is
 allowed to do is decided by the [fault
-specification](reference/fault-spec.md). Each rule in it cites its
+specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md). Each rule in it cites its
 evidence: the POSIX and Linux documentation, published studies of file
 systems, and crash and network tests run on real Linux kernels. The
 simulated disk and network are tested against that specification, and
 against the real `os` and `net` packages, on random sequences of
-operations. [How the models are checked](internals/models.md) explains
+operations. [How the models are checked](https://go-dst-kit.prince776.dev/internals/models.md) explains
 the method.
 
 A pass is evidence about the behaviours that are modelled, not about
@@ -1143,14 +1143,14 @@ model yet.
 The current and previous stable Go releases, with a floor of Go 1.25.
 `dstlint` and `dstmigrate` need Go 1.26 or later. The kit is tested on
 Linux (amd64 and 386) and on macOS arm64. On Windows it builds and
-passes `go vet`, but it is not tested. [Compatibility](reference/compatibility.md)
+passes `go vet`, but it is not tested. [Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)
 
 ## Is the API stable?
 
 Not yet. Before v1.0.0, a minor release (such as v0.4.0) may break the
 API, and a patch release doesn't. The CHANGELOG lists every break with
 its replacement. v1 comes after three outside adoptions and one minor
-release cycle with no break. [Compatibility](reference/compatibility.md)
+release cycle with no break. [Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)
 
 ---
 
@@ -1346,7 +1346,7 @@ change sweeps started by `dsttest.Run`, not by `dsttest.Sweep`.
 ## What's missing
 
 The clients share the store's process. [Chapter
-2](tutorial/2-the-network.md) moves them across a network that delays,
+2](https://go-dst-kit.prince776.dev/tutorial/2-the-network.md) moves them across a network that delays,
 drops and cuts messages.
 
 ---
@@ -1540,7 +1540,7 @@ func TestStore(t *testing.T) {
 ```
 Every workload goroutine must return by the end of the recovery phase,
 when faults have stopped and before the `Final` checks run. Otherwise
-the seed fails. [Chapter 6](tutorial/6-a-failing-seed.md) relies on this.
+the seed fails. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) relies on this.
 
 `link.cut` partitions the network, and `link.reset` resets connections.
 Each is off in some seeds and runs at a rate drawn from the seed in the
@@ -1574,7 +1574,7 @@ each lasting about a second.
 ## What's missing
 
 A crash of the `kv` host would lose every write and every request id.
-[Chapter 3](tutorial/3-disks-and-crashes.md) puts them on disk and turns
+[Chapter 3](https://go-dst-kit.prince776.dev/tutorial/3-disks-and-crashes.md) puts them on disk and turns
 on power loss.
 
 ---
@@ -1694,7 +1694,7 @@ func (s *Store) replay(rec string) bool {
 	return true
 }
 ```
-As in the [Quickstart](start/quickstart.md), the store syncs the log's
+As in the [Quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md), the store syncs the log's
 directory, and the end of the log may be torn. Replay cuts the log at
 the first record that doesn't parse, or whose version isn't the key's
 next one. Nothing after that point was synced, so no client was told
@@ -1720,7 +1720,7 @@ The test is chapter 2's test with two more kinds of fault:
 - `faults.PowerLossEffects()` decides what a power loss does to data
   that was not yet synced. It can lose it, tear an overwrite at a page
   boundary, or write a file's pages back out of order. It never touches
-  synced data. The [quickstart](start/quickstart.md#what-a-power-loss-does-to-the-disk)
+  synced data. The [quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md#what-a-power-loss-does-to-the-disk)
   describes these effects.
 
 Power loss never hits the test's own host, so the workload's record of
@@ -1778,7 +1778,7 @@ new write. Whatever makes a retry safe must survive a crash too.
 
 Clients also read, and expect the latest acknowledged write. That gets
 harder once there is a second copy of the data. [Chapter
-4](tutorial/4-checks.md) adds a replica and checks the clients' history for
+4](https://go-dst-kit.prince776.dev/tutorial/4-checks.md) adds a replica and checks the clients' history for
 linearizability.
 
 ---
@@ -1959,7 +1959,7 @@ wrong.
 ## What's missing
 
 Real services also call services that you don't run. [Chapter
-5](tutorial/5-faking-a-service.md) fakes one and makes its calls fail the
+5](https://go-dst-kit.prince776.dev/tutorial/5-faking-a-service.md) fakes one and makes its calls fail the
 way remote calls do.
 
 ---
@@ -2100,7 +2100,7 @@ stop can also crash the index's host.
 
 The wrapper's `dst.Call` supplies the faults, so the fake needs no code
 for them. A fake that decides its own faults uses `dst.Inject` instead
-(see [Faking the services you call](guides/fakes.md)).
+(see [Faking the services you call](https://go-dst-kit.prince776.dev/guides/fakes.md)).
 
 ## A service host
 
@@ -2185,7 +2185,7 @@ write can be mirrored more than once.
 ## What's missing
 
 Here, the code already logged what mattered. Usually you don't know in
-advance what to log. [Chapter 6](tutorial/6-a-failing-seed.md) works a
+advance what to log. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) works a
 failing seed with the bundle, `dst explain`, and a debugger.
 
 ---
@@ -2292,7 +2292,7 @@ keep-alive is turned off, or when the peer stays paused (its kernel
 still answers every probe). After a write to a host that had already
 lost power, the read waits for over 15 minutes. While data is
 unacknowledged, the kernel sends no keep-alive probes, and its
-retransmission timer gives up only after 949.7s (see [Limits](limits.md)).
+retransmission timer gives up only after 949.7s (see [Limits](https://go-dst-kit.prince776.dev/limits.md)).
 
 ## Replay and a debugger
 
@@ -2311,11 +2311,11 @@ don't change it.
 A failure can also be the test's own fault, for example a check that
 promises more than the system does, or a workload no real client would
 run. [When a seed
-fails](guides/debugging.md#_5-is-it-the-system-or-the-test) has the checklist.
+fails](https://go-dst-kit.prince776.dev/guides/debugging.md#_5-is-it-the-system-or-the-test) has the checklist.
 
 ## What's missing
 
-[Chapter 7](tutorial/7-ci-and-guided-exploration.md) runs the test on
+[Chapter 7](https://go-dst-kit.prince776.dev/tutorial/7-ci-and-guided-exploration.md) runs the test on
 every change, and reaches bugs that a few hundred seeds never do.
 
 ---
@@ -2355,7 +2355,7 @@ The planted-bug tests from chapter 1 run on every push too, so a change
 that stops a check from catching its bug fails the build. They always
 run their own seeds, because `-dst.seeds` and `-dst.first` change only
 sweeps started by `dsttest.Run`. [Proving your checks
-work](guides/proving-checks.md) shows how to keep the planted bugs out of
+work](https://go-dst-kit.prince776.dev/guides/proving-checks.md) shows how to keep the planted bugs out of
 production builds with a build tag.
 
 ## Every night
@@ -2373,7 +2373,7 @@ failure names its own seed, so every failure reproduces. Set
 `-dst.seeds` to as many as the night has time for, because many bugs are
 found only by volume. `-dst.save` keeps the paths of failing runs in
 `testdata/dst/`, and later runs replay those first ([Running in
-CI](guides/ci.md)).
+CI](https://go-dst-kit.prince776.dev/guides/ci.md)).
 
 ## Guided exploration
 
@@ -2419,25 +2419,25 @@ A fork that **struck** injected a fault right after forking. On this
 test, a plain 300-seed sweep reached the same 249, in fewer steps. The
 bugs here show up within a few seeds, and sweeps find bugs like that
 faster. Guided exploration pays off on bugs rarer than about one in
-1,000 seeds ([when it pays](guides/guided-exploration.md#when-it-pays)).
+1,000 seeds ([when it pays](https://go-dst-kit.prince776.dev/guides/guided-exploration.md#when-it-pays)).
 That is why you run both. See [Finding rare
-bugs](guides/guided-exploration.md).
+bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
 
 ## Where next
 
 That's the tutorial. The guides go deeper:
 
 - To adopt the kit in existing code, read [Migrating your
-  code](guides/migrating.md).
+  code](https://go-dst-kit.prince776.dev/guides/migrating.md).
 - To write tests that find bugs, read [Designing the
-  workload](guides/workload.md) and [Checks that mean
-  something](guides/checks.md).
-- To understand a failure, read [When a seed fails](guides/debugging.md).
+  workload](https://go-dst-kit.prince776.dev/guides/workload.md) and [Checks that mean
+  something](https://go-dst-kit.prince776.dev/guides/checks.md).
+- To understand a failure, read [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md).
 - To reuse your existing test helpers and `require`/`assert` inside a
-  simulation, read [Assertions and your test helpers](guides/assertions.md).
-- To run the sweeps under Bazel, read [Using Bazel](guides/bazel.md).
+  simulation, read [Assertions and your test helpers](https://go-dst-kit.prince776.dev/guides/assertions.md).
+- To run the sweeps under Bazel, read [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md).
 
-[What you get out of the box](start/out-of-the-box.md) lists every fault,
+[What you get out of the box](https://go-dst-kit.prince776.dev/start/out-of-the-box.md) lists every fault,
 detector and tool.
 
 ---
@@ -2656,7 +2656,7 @@ dstmigrate rewrites the files in place:
 Where it finds no World to use, it writes `__w`, which won't compile,
 rather than leave a silent escape. Its summary lists each of these by
 line and column. Every substitution it can make is in
-[Substitutions](reference/substitutions.md). Code it can't rewrite is
+[Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md). Code it can't rewrite is
 kept and reported, with the reason.
 
 Useful flags:
@@ -2705,7 +2705,7 @@ in one of the package's files:
 package store
 ```
 A package whose code imports `dst` is checked with or without this
-comment ([what dstlint checks](guides/escapes.md#dstlint)). Now run the
+comment ([what dstlint checks](https://go-dst-kit.prince776.dev/guides/escapes.md#dstlint)). Now run the
 linter:
 
 ```text
@@ -2731,14 +2731,14 @@ Once the list covers most of the rules, turn it around: run plain
 | Problem | How it shows | Fix |
 |---|---|---|
 | **Map iteration order** decides something (which peer first, the order of sends) | the determinism check reports the seed and the first differing step; `dstlint`'s `map-order` rule flags World operations in map order | sort the keys first |
-| **A library that waits on its own** (its own goroutines, sleeps or I/O) | a stall warning naming where it blocks, then the watchdog | a World option in the library, a World-backed implementation of its interface, an adapter (`dsthttp`, `dstgrpc`, `integration/x`), or a [fake](guides/fakes.md) |
+| **A library that waits on its own** (its own goroutines, sleeps or I/O) | a stall warning naming where it blocks, then the watchdog | a World option in the library, a World-backed implementation of its interface, an adapter (`dsthttp`, `dstgrpc`, `integration/x`), or a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) |
 | **Raw blocking** in code dstmigrate didn't reach (a plain channel, a `sync.Mutex` someone waits on, real I/O) | a stall warning after 250ms of wall time, the watchdog after 10s | the World's version: `dst.Chan`, `dst.Mutex`, `w.FS()`, `w.Net()` |
 | **Package-level primitives and state** | see below | see below |
 | **A pool holding World objects** (a `*dst.Timer` in a `dst.Pool`) | `dstlint`'s `pooled-world-value`; the run fails using another World's object | where the World is known, `if dst.Simulated(w)` make a fresh one in `w`, otherwise take one from the pool |
 | **Finalizers and cleanups** that decide outcomes | `dstlint`'s `gc-timing` | keep outcomes off them; don't register them for objects made in a simulated World (`dst.Simulated(w)`) |
-| **A spin loop on an atomic** (waiting for another goroutine to set it) | the watchdog fails the run: the scheduler switches only at World operations, so the goroutine it waits for never runs | call `w.Yield()` in the loop ([Substitutions](reference/substitutions.md)) |
+| **A spin loop on an atomic** (waiting for another goroutine to set it) | the watchdog fails the run: the scheduler switches only at World operations, so the goroutine it waits for never runs | call `w.Yield()` in the loop ([Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md)) |
 
-[Escapes](guides/escapes.md) has more on each warning and failure.
+[Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md) has more on each warning and failure.
 
 ### Package-level primitives and state
 
@@ -2789,7 +2789,7 @@ each seed does. Recorded seeds replay only on their original code.
 After regenerating, find the failures again with a sweep.
 :::
 
-Next: [Designing the workload](guides/workload.md).
+Next: [Designing the workload](https://go-dst-kit.prince776.dev/guides/workload.md).
 
 ---
 
@@ -2877,7 +2877,7 @@ World's clock) and with `w.Sleep`.
 
 ## Remedies dstlint points to
 
-[Compatibility](reference/compatibility.md#fidelity-how-close-the-simulation-is-to-the-real-thing)
+[Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md#fidelity-how-close-the-simulation-is-to-the-real-thing)
 lists what a simulation doesn't model, such as package-level
 variables, the process id and environment, exit, signals and cgo.
 dstlint reports each of them in simulated code. These are the fixes
@@ -2944,7 +2944,7 @@ dstlint reports raw goroutines, channels, selects, the clock, sync
 primitives, `sync/atomic` (rule `atomic`, because dst's typed atomics
 are explored), context timers, global randomness, and the entry points
 of os, net, net/http and gRPC, each with its World replacement
-([Substitutions](reference/substitutions.md) is the same table). It also
+([Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md) is the same table). It also
 reports:
 
 - A `dst.Step` whose error is thrown away (rule `step-result`).
@@ -2970,7 +2970,7 @@ On `examples/mistakes/escapes`, dstlint reports all three escapes.
 # Services you don't run
 
 A service you don't run, such as a bank's API, a cloud table or a
-managed queue, becomes a [fake](guides/fakes.md) in a test: an ordinary Go
+managed queue, becomes a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) in a test: an ordinary Go
 type with the real client's interface. Your program doesn't change for
 it. `main` passes the real client, and the test passes the fake, wrapped
 so that its calls fail. If you also give the fake a **service host**,
@@ -3160,7 +3160,7 @@ can replace them in production, in simulation, or in both.
 | The built-in disk, plus something (metrics, quotas, encryption) | wrap `dsttest.DefaultDisk(env)` |
 | A different storage model in simulation (object store, network filesystem) | your own `device.Disk` |
 | A different network model | your own `device.Network` |
-| Something else on the host (an HSM, a sensor) | a named device: [Your own devices](guides/custom-devices.md) |
+| Something else on the host (an HSM, a sensor) | a named device: [Your own devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md) |
 
 The rest of the World (the scheduler, time, goroutines, channels, locks
 and randomness) can't be replaced, because it is what makes a run a
@@ -3241,7 +3241,7 @@ func (f *FS) StopFaults()          {} // the fault phase ended: inject nothing m
 var _ device.Disk = (*FS)(nil)
 ```
 It gets a `sim.Env`, the same as a named device does ([what each method
-is for](guides/custom-devices.md#_2-write-the-fake)), and follows the same
+is for](https://go-dst-kit.prince776.dev/guides/custom-devices.md#_2-write-the-fake)), and follows the same
 rules:
 
 - **Never block outside the simulation.** Wait with `env.World()` (its
@@ -3354,7 +3354,7 @@ The upload asks whether each fault happens now (`IgnoreFaults` and
 	}
 ```
 A test enables these faults with `Options.Faults.With(blobfs.Faults...)`
-([Your own faults](guides/custom-faults.md)). Otherwise none of them
+([Your own faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md)). Otherwise none of them
 happen.
 
 ### Example: a network of your own
@@ -3673,7 +3673,7 @@ exactly the six datagram checks were skipped.
 
 The **workload** is the code in your test that plays the system's
 clients. A simulation finds bugs only in what the workload makes the
-system do. The [tutorial](tutorial/1-a-store-on-a-host.md) builds one test
+system do. The [tutorial](https://go-dst-kit.prince776.dev/tutorial/1-a-store-on-a-host.md) builds one test
 step by step. This page gives the advice behind it, using a test of a
 three-node key-value service as the example:
 
@@ -3721,7 +3721,7 @@ outside it is shared between seeds.
   with `h.World().Go` instead.
 - **Fakes and the model go outside every host,** in the setup function,
   so they survive every crash ([Faking the services you
-  call](guides/fakes.md)).
+  call](https://go-dst-kit.prince776.dev/guides/fakes.md)).
 
 ## What the clients should do
 
@@ -3761,7 +3761,7 @@ test looks like this:
 ```
 The `Abandon` case matters most. It tells the checker that a write
 which timed out may still take effect later. [Checks that mean
-something](guides/checks.md) covers the rest of the model.
+something](https://go-dst-kit.prince776.dev/guides/checks.md) covers the rest of the model.
 
 ### A consensus library: put a service on it
 
@@ -3827,7 +3827,7 @@ fast. Coverage comes from the number of seeds (hundreds on each push,
 thousands at night), and the runner varies the faults per seed, from one
 crash to many. Some windows are too narrow for random crashes to hit,
 such as the moment between copying a file and deleting its source. For
-those, add a [`dst.Buggify`](guides/buggify.md) or a fault point.
+those, add a [`dst.Buggify`](https://go-dst-kit.prince776.dev/guides/buggify.md) or a fault point.
 
 ## Faults: start with none
 
@@ -3837,7 +3837,7 @@ with exact checks. Then add power loss and its effects on the disk
 and then the other faults. Relax a check only where the system's
 contract allows it. `dsttest.DefaultFaults()` is a broad mix that a
 typical system should survive, and [the fault
-model](reference/fault-model.md) lists what it leaves out.
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md) lists what it leaves out.
 
 ## Leaving parts out: features
 
@@ -3887,7 +3887,7 @@ Each of these lets a sweep pass while a bug is present:
   start just before the end of a day, a month or a year.
   `Options.Start` pins the start time.
 
-Next: [Checks that mean something](guides/checks.md).
+Next: [Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md).
 
 ---
 
@@ -3939,7 +3939,7 @@ it fails the run as misuse.
 h.Failf(...) }`. They are like `t.Fatalf` in an ordinary test: the run
 stops at its next scheduling step, and the seed is reported. Use them
 for checks the workload makes inline. Prefer the named form, **`FailCheck(name,
-err)`**, because [planted-bug proofs](guides/proving-checks.md) match
+err)`**, because [planted-bug proofs](https://go-dst-kit.prince776.dev/guides/proving-checks.md) match
 failures by name. It can be called from any goroutine of the run,
 including the system's own code: a host that boots and finds its
 recovered state wrong can fail the run as the check `name`, and a plant
@@ -3949,7 +3949,7 @@ can name that check like an `Always` or a `Final`.
 assertion libraries and the test helpers you already have:
 `require.NoError(h.T("transfer"), err)` from any goroutine of the run
 fails the seed as the check `"transfer"`. See [Assertions and your test
-helpers](guides/assertions.md).
+helpers](https://go-dst-kit.prince776.dev/guides/assertions.md).
 
 **`Sometimes`** checks coverage, not correctness. `h.Sometimes(name)`
 declares in the setup function that something must happen in at least
@@ -4143,7 +4143,7 @@ The runner fails a run on its own for:
 - **Nondeterminism:** two runs of the same seed differ. The report gives
   the first step where they differ.
 
-Next: [Proving your checks work](guides/proving-checks.md).
+Next: [Proving your checks work](https://go-dst-kit.prince776.dev/guides/proving-checks.md).
 
 ---
 
@@ -4203,7 +4203,7 @@ func transferSome(t testing.TB, w *dst.World, l *ledger.Ledger, n int) {
   code. Calling `h.T` again with the same name returns the same `*T`.
 - **`Error` from any simulated goroutine fails the seed** under the T's
   check name: an `*InvariantError` named `"transfer"`, which
-  [Plants](guides/proving-checks.md) match like an `Always` or a `Final`.
+  [Plants](https://go-dst-kit.prince776.dev/guides/proving-checks.md) match like an `Always` or a `Final`.
   The failure's first line is the assertion's `file:line` and its message
   (for testify, its `Error:` field), and the seed's report ends with the
   last 20 lines its T values logged.
@@ -4335,10 +4335,10 @@ Most faults need nothing from you beyond enabling them:
 | A service you call fails, times out, is slow | `points`: its fake's fault points | a test-side wrapper: one `dst.Call` per method |
 | That whole service goes down | `service.outage`, with a service host (`h.Service`) | points named `service.op` |
 | A service *answers* with an error (429, 503) | `dst.Inject` in the fake | the error response |
-| Your own code should take a rare legal path | `dst.Buggify` ([Buggify](guides/buggify.md)) | the other path |
+| Your own code should take a rare legal path | `dst.Buggify` ([Buggify](https://go-dst-kit.prince776.dev/guides/buggify.md)) | the other path |
 
 Enable them with `fault.Enable(...)` in `Options.Faults`. [The fault
-model](reference/fault-model.md) has the full list.
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md) has the full list.
 
 ## Designing a fake with faults
 
@@ -4387,12 +4387,12 @@ func serviceHost(h *dsttest.Harness) {
 }
 ```
 `service.outage` powers the host off, and a cut link holds a request or
-its reply ([Services you don't run](guides/services.md)).
+its reply ([Services you don't run](https://go-dst-kit.prince776.dev/guides/services.md)).
 
 If an operation has effects in several steps, such as a debit and then
 a credit, mark each place where it could stop with `dst.Step`, inside
 the fake's method ([half-done
-operations](guides/services.md#half-done-operations-dst-step)).
+operations](https://go-dst-kit.prince776.dev/guides/services.md#half-done-operations-dst-step)).
 
 ## What a call can do
 
@@ -4504,7 +4504,7 @@ goroutine runs again, so the function needs no lock. Leave the fake in a
 state that is safe to hold, though nothing calls it afterwards. A run
 that the watchdog aborted isn't released.
 
-Next: [Rare paths in your own code: Buggify](guides/buggify.md).
+Next: [Rare paths in your own code: Buggify](https://go-dst-kit.prince776.dev/guides/buggify.md).
 
 ---
 
@@ -4581,7 +4581,7 @@ so the marker `Sometimes` returns goes unused:
 | **What it tests** | that the code handles a failure | that the rest of the system handles a legal but rare behaviour |
 | **In production** | happens on its own | never: `Buggify` is false |
 
-Next: [Proving your checks work](guides/proving-checks.md).
+Next: [Proving your checks work](https://go-dst-kit.prince776.dev/guides/proving-checks.md).
 
 ---
 
@@ -4734,7 +4734,7 @@ Treat these numbers as a minimum to keep, not a target to tune for.
 Keep a few bugs out of the benchmark until the end, because what matters
 is finding new bugs.
 
-Next: [When a seed fails](guides/debugging.md).
+Next: [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md).
 
 ---
 
@@ -4743,9 +4743,9 @@ Next: [When a seed fails](guides/debugging.md).
 # When a seed fails
 
 A failing seed fails the same way every time you rerun it
-([when that holds across machines](reference/compatibility.md#determinism-and-replay)).
+([when that holds across machines](https://go-dst-kit.prince776.dev/reference/compatibility.md#determinism-and-replay)).
 To debug it, read the report, ask `dst explain`, and then replay the
-seed with the event log. [Chapter 6](tutorial/6-a-failing-seed.md) walks
+seed with the event log. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) walks
 through this on one failure.
 
 ## 1. Read the report
@@ -4807,7 +4807,7 @@ partition, restart and lost write, in simulated time. To add your own
 state to the log, call `dst.Logf` in your code. It prints only in a
 verbose replay, and does nothing in production. Logging and a debugger
 don't make the bug go away, because the run is deterministic ([an
-example](tutorial/5-faking-a-service.md#breaking-it)).
+example](https://go-dst-kit.prince776.dev/tutorial/5-faking-a-service.md#breaking-it)).
 
 A failure found by guided exploration is named by a **path** rather
 than a seed. For example, `9014/@3783:6272193282253205629!` means seed
@@ -4837,7 +4837,7 @@ A failure is either a bug in the system under test or a bug in the
 test. Before you fix the system, check the test:
 
 - **Does the check promise more than the system?** ([Promise only what
-  the system promises](guides/checks.md#promise-only-what-the-system-promises).)
+  the system promises](https://go-dst-kit.prince776.dev/guides/checks.md#promise-only-what-the-system-promises).)
 - **Does the workload do what no real client would?**
 - **Is the fault outside the system's contract?** Silent disk corruption
   is fair only to a system that checksums its data.
@@ -4916,11 +4916,11 @@ Causes, most common first:
 A seed reproduces its bug only until the code changes, and the fix is a
 change too. So write a small, ordinary test of the scenario, and check
 that it fails with the fix reverted. Also keep the sweep, save the
-failing path to the [corpus](guides/ci.md) with `-dst.save`, and [hunt
-wide](guides/proving-checks.md#validating-a-fix-hunt-wide) before you
+failing path to the [corpus](https://go-dst-kit.prince776.dev/guides/ci.md) with `-dst.save`, and [hunt
+wide](https://go-dst-kit.prince776.dev/guides/proving-checks.md#validating-a-fix-hunt-wide) before you
 trust the fix.
 
-Next: [Finding rare bugs](guides/guided-exploration.md).
+Next: [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
 
 ---
 
@@ -4943,7 +4943,7 @@ go test -run TestCluster -dst.explore=2000
 ```
 
 or from code, with `dsttest.Explore(t, opts, setup)` ([how it
-works](internals/explorer.md)).
+works](https://go-dst-kit.prince776.dev/internals/explorer.md)).
 
 Exploration is a core part of testing a system, and you can use it from
 day one, next to your sweeps. It needs nothing from you to start: the
@@ -4961,7 +4961,7 @@ quantities, described below.
 
 That is why you run both: sweeps for the common bugs, exploration for
 the rare ones, with the same setup. The measurements behind this table
-are in the [case studies](case-studies/index.md#measurements).
+are in the [case studies](https://go-dst-kit.prince776.dev/case-studies/index.md#measurements).
 
 ## What it steers by
 
@@ -5081,7 +5081,7 @@ replays exactly on the same code, but its results change when your code
 changes. An edit that moves a line where goroutines hand off changes
 which runs it forks.
 
-Next: [Running in CI](guides/ci.md).
+Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 ---
 
@@ -5092,12 +5092,12 @@ Next: [Running in CI](guides/ci.md).
 A simulation test is an ordinary Go test, so it runs in your CI like any
 other. The questions are how many seeds to run on each push, what longer
 runs to add, how to use guided exploration, and what to keep when a seed
-fails. [Chapter 7](tutorial/7-ci-and-guided-exploration.md) of the
+fails. [Chapter 7](https://go-dst-kit.prince776.dev/tutorial/7-ci-and-guided-exploration.md) of the
 tutorial sets up the sweep budgets and exploration.
 
 ## Where sweeps and exploration fit
 
-Sweeps and [guided exploration](guides/guided-exploration.md) find
+Sweeps and [guided exploration](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) find
 different bugs, so a system's CI uses both:
 
 ```sh
@@ -5134,7 +5134,7 @@ from milliseconds to seconds, so a single N runs a cheap test too
 briefly and an expensive one far past its budget. Size each count to a
 few minutes.
 
-Under Bazel, see [Using Bazel](guides/bazel.md) for shards, the test
+Under Bazel, see [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md) for shards, the test
 timeout and where bundles go.
 
 ## Keeping what failed: the corpus
@@ -5160,7 +5160,7 @@ plain test for each bug.
 
 ## Proving the checks in CI
 
-Run the [planted-bug proofs](guides/proving-checks.md) as a job of their
+Run the [planted-bug proofs](https://go-dst-kit.prince776.dev/guides/proving-checks.md) as a job of their
 own, so that a check which stops catching its bug fails the build:
 
 ```sh
@@ -5174,7 +5174,7 @@ go test -tags dstbugs -run TestChecksCatchTheirBugs ./...
 - `-dst.keepgoing` lists every failing seed.
 - `-dst.json=FILE` writes a JSON line per run, and a summary.
 
-All flags are in [Flags and options](reference/flags.md).
+All flags are in [Flags and options](https://go-dst-kit.prince776.dev/reference/flags.md).
 
 ## Things that make results misleading
 
@@ -5186,7 +5186,7 @@ All flags are in [Flags and options](reference/flags.md).
   the test starts, or crypto code that reads a variable number of
   random bytes. Load fixed test keys from `testdata` instead. The runner
   [reruns its first seeds in another
-  process](guides/debugging.md#_6-a-seed-that-runs-differently-twice) to
+  process](https://go-dst-kit.prince776.dev/guides/debugging.md#_6-a-seed-that-runs-differently-twice) to
   catch this.
 - **Dates.** Half the seeds start their clocks at a random instant in
   2030. The others start just before a midnight, the first of a month,
@@ -5492,7 +5492,7 @@ A second disk is a mount: `dsttest.Mount(dir, dsttest.Disk(mk))`.
 
 The fake's constructor gets a `sim.Env`, which is how the fake talks to
 the simulation ([how faults reach a
-component](guides/custom-faults.md#up-and-down-the-simulation-and-a-component)).
+component](https://go-dst-kit.prince776.dev/guides/custom-faults.md#up-and-down-the-simulation-and-a-component)).
 Its methods:
 
 | Method | For |
@@ -5576,7 +5576,7 @@ after a kill, the ID belongs to no one.
 At the end of a run, the runner calls `Release()` on each device that
 has one (`device.Releaser`). It empties the device for good, so
 goroutines left parked holding the device keep only an empty shell
-([When a run ends](guides/devices.md#when-a-run-ends)).
+([When a run ends](https://go-dst-kit.prince776.dev/guides/devices.md#when-a-run-ends)).
 
 ## Wrappers keep what they wrap
 
@@ -5607,7 +5607,7 @@ on to what it wraps.
 ## Faults on your device
 
 Faults target a device by its name or its type. See [Your own
-faults](guides/custom-faults.md).
+faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md).
 
 ---
 
@@ -5687,7 +5687,7 @@ simulation talk to each other in both directions, through package
 A callback that comes down runs inside the simulation's current step,
 so it must not block. It should only change the component's state, and
 it may wake goroutines waiting on the component. [Your own
-devices](guides/custom-devices.md#_3-make-it-hear-its-host-the-lifecycle)
+devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md#_3-make-it-hear-its-host-the-lifecycle)
 lists the lifecycle in order.
 
 ## A scheduled fault
@@ -5776,7 +5776,7 @@ simulation doesn't model.
 
 A dependency that starts its own goroutines, sleeps or does I/O escapes
 the simulation. It needs an adapter like `dsthttp`, or a fake
-([Escapes](guides/escapes.md)). Many escapes are caught, but not all:
+([Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md)). Many escapes are caught, but not all:
 
 - A goroutine blocked outside the World is reported. With `-dst.strict`
   it fails the run.
@@ -5818,7 +5818,7 @@ release and CPU architecture (arm64 fuses floating-point operations that
 amd64 doesn't, so a Mac and a Linux machine can disagree). Otherwise the
 bug stays real, but its seed stops finding it. Give a fixed bug its own
 small test. The corpus flags entries that drift after a Go or kit
-version change ([Compatibility](reference/compatibility.md)).
+version change ([Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)).
 
 ## Goroutine identity reads the runtime's internals
 
@@ -5892,7 +5892,7 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   `ETIMEDOUT` 949.7s after the data was sent, as Linux with
   `tcp_retries2` = 15, a 1000Hz kernel and a round trip far below 200ms
   (948.6s measured on a real kernel, see the
-  [fault spec](reference/fault-spec.md)). Not modelled: a round trip long
+  [fault spec](https://go-dst-kit.prince776.dev/reference/fault-spec.md)). Not modelled: a round trip long
   enough to raise the retransmission timeout above its 200ms floor (a
   real one gives up later), another `HZ` (250Hz gives about 935.6s), a
   changed `tcp_retries2`, and `TCP_USER_TIMEOUT`. A powered-off peer on
@@ -5953,7 +5953,7 @@ takes about 268ns, against 247ns for a plain channel. The exceptions:
   a native `select`. Use `dst.Select2` or `dst.Select3` (about 61ns) on
   hot paths.
 
-Details are in [Performance](reference/performance.md).
+Details are in [Performance](https://go-dst-kit.prince776.dev/reference/performance.md).
 
 ---
 
@@ -6205,7 +6205,7 @@ This is deterministic simulation testing (DST). Some well-known uses:
 [Jepsen](https://jepsen.io) is a useful contrast. It tests a real
 deployment from the outside, so it finds bugs in the real stack, but a
 failure it finds doesn't replay. go-dst-kit brings DST to ordinary Go
-code. [Related work](related-work.md) compares the approaches.
+code. [Related work](https://go-dst-kit.prince776.dev/related-work.md) compares the approaches.
 
 ## Why it's hard in Go
 
@@ -6249,13 +6249,13 @@ turn on.
   debugger doesn't make the bug go away.
 - **Speed.** Waiting is free, so a ten-second timeout costs nothing. A
   test runs tens to thousands of times faster than real time, depending
-  on how much it waits ([Performance](reference/performance.md)).
+  on how much it waits ([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)).
 
 ## Adoption cost
 
 - **A migration.** Your own code changes mechanically. Libraries that
   start their own goroutines or do their own I/O need a World option, an
-  adapter or a fake ([how hard it gets](guides/migrating.md#how-hard-will-it-be)).
+  adapter or a fake ([how hard it gets](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be)).
 - **A test harness.** You write the hosts, the workload and the checks. A
   system that must survive crashes needs a good test harness anyway, and
   here it runs under faults and schedules that no ordinary test reaches.
@@ -6274,17 +6274,17 @@ turn on.
   of your SSD. Test the platform itself on real infrastructure.
 - **Code the World can't reach,** such as a cgo library or a database
   driver. You fake it at its boundary ([Services you don't
-  run](guides/services.md)) and test your side.
+  run](https://go-dst-kit.prince776.dev/guides/services.md)) and test your side.
 
 The simulated devices and your fakes need to be realistic, because a
 simulation is only as good as what it lets happen. A fault that no real
 system produces sends you chasing bugs that can't happen. A fault that
 real systems produce but the simulation lacks hides bugs that can. This is
 why each built-in fault cites the real-system evidence for it in the
-[fault specification](reference/fault-spec.md).
+[fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md).
 
 If your system has goroutines, a disk, a network, or state that must
-survive a crash, the [quickstart](start/quickstart.md) shows in ten minutes
+survive a crash, the [quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md) shows in ten minutes
 what a simulation finds.
 
 ---
@@ -6294,7 +6294,7 @@ what a simulation finds.
 # Internals
 
 These pages explain how one seed decides every choice the World makes.
-[Limits](limits.md) covers what bypasses the World. You don't need them to
+[Limits](https://go-dst-kit.prince776.dev/limits.md) covers what bypasses the World. You don't need them to
 use the kit, but they explain what the failure reports say.
 
 ## The layers
@@ -6351,7 +6351,7 @@ interface call on these hot paths would cost production time.
 public `device` and `sim` packages (a test enforces this). Tests can wrap
 or replace them, and production can plug in its own through
 `realworld.Options` ([Bringing your own filesystem or
-network](guides/devices.md)).
+network](https://go-dst-kit.prince776.dev/guides/devices.md)).
 
 ## A run, start to finish
 
@@ -6374,21 +6374,21 @@ network](guides/devices.md)).
 
 ## The pages
 
-- [The scheduler](internals/scheduler.md): the baton, virtual time, hosts
+- [The scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md): the baton, virtual time, hosts
   and crashes.
-- [The simulated disk](internals/disk.md): the page cache and what a crash
+- [The simulated disk](https://go-dst-kit.prince776.dev/internals/disk.md): the page cache and what a crash
   keeps.
-- [The simulated network](internals/network.md): streams, datagrams, gray
+- [The simulated network](https://go-dst-kit.prince776.dev/internals/network.md): streams, datagrams, gray
   failure.
-- [How the models are checked](internals/models.md): the disk and network
+- [How the models are checked](https://go-dst-kit.prince776.dev/internals/models.md): the disk and network
   against the operating system, a reference model, and real systems.
-- [Faults and the swarm](internals/faults.md): each seed's fault mix.
-- [Determinism and replay](internals/determinism.md): fingerprints, paths,
+- [Faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md): each seed's fault mix.
+- [Determinism and replay](https://go-dst-kit.prince776.dev/internals/determinism.md): fingerprints, paths,
   catching nondeterminism.
-- [Runs and worker processes](internals/execution.md): where seeds run, why
+- [Runs and worker processes](https://go-dst-kit.prince776.dev/internals/execution.md): where seeds run, why
   in processes, budgets and what a test must not do.
-- [Guided exploration](internals/explorer.md): features, forks, strikes.
-- [Shrinking](internals/shrinking.md): reducing a failing run to the faults
+- [Guided exploration](https://go-dst-kit.prince776.dev/internals/explorer.md): features, forks, strikes.
+- [Shrinking](https://go-dst-kit.prince776.dev/internals/shrinking.md): reducing a failing run to the faults
   it needs (experimental).
 
 ---
@@ -6412,11 +6412,11 @@ documents every identifier, with runnable examples.
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
-| [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
+| [`dsttest/shrink`](https://go-dst-kit.prince776.dev/internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `integration/x/errgroup`, `integration/x/semaphore`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `semaphore.Weighted`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
-[Compatibility](reference/compatibility.md).
+[Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md).
 
 ## `dst`: the World
 
@@ -6453,7 +6453,7 @@ variants, `AfterDone`. `WithWorld(ctx, w)` makes a context carry the
 World, and `FromContext(ctx)` reads it back: for code handed a
 `context.Context` everywhere instead of a World (a context the kit makes
 with a World carries it in a simulation; see
-[Migrating](guides/migrating.md#code-that-passes-a-context-context-everywhere)).
+[Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#code-that-passes-a-context-context-everywhere)).
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
@@ -6480,7 +6480,7 @@ SIGTERM of a `process.terminate` fault.
 
 **Nil Worlds:** `Or(w)` returns `w`. If `w` is nil, it returns the World
 the code runs on, and inside a simulation the run reports it
-([Migrating](guides/migrating.md#if-you-re-a-library)). `Current()`
+([Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#if-you-re-a-library)). `Current()`
 returns the goroutine's World, and is a last resort.
 
 ## `realworld`
@@ -6489,8 +6489,8 @@ returns the goroutine's World, and is a last resort.
 
 `realworld.New(Options)` makes a real World: the standard library behind
 one branch. `Options.FS` and `Options.Net` swap in [your own filesystem or
-network](guides/devices.md). `Options.Devices` adds [named
-devices](guides/custom-devices.md), and `Options.Process` names the program.
+network](https://go-dst-kit.prince776.dev/guides/devices.md). `Options.Devices` adds [named
+devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md), and `Options.Process` names the program.
 `realworld.Default()` is one process-wide real World, for libraries whose
 callers pass none.
 
@@ -6504,16 +6504,16 @@ callers pass none.
 |---|---|
 | `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags, and returns the `Report` |
 | `Sweep(t, opts, setup)` | the same sweep, returning a `Report` to assert on instead of failing the test, for a planted bug or a measurement: it runs `opts` as written, whatever `-dst.seeds`, `-dst.first` or `-dst.keepgoing` say |
-| `Explore(t, opts, setup)` | [guided exploration](guides/guided-exploration.md) |
+| `Explore(t, opts, setup)` | [guided exploration](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) |
 | `RunSeed`, `RunPath` | one seed or one path, returning its `Result` |
-| `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](guides/proving-checks.md) |
+| `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](https://go-dst-kit.prince776.dev/guides/proving-checks.md) |
 
 **The Harness** (`*dsttest.Harness`), given to the setup function:
 
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](guides/assertions.md)) |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](https://go-dst-kit.prince776.dev/guides/assertions.md)) |
 | coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Now`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `FaultOn`, `FaultSummary` |
@@ -6547,7 +6547,7 @@ Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
 `DefaultNetwork` (the built-in devices, with the run's draws) are for
 wrapping.
 
-**Configuration:** [`Options`](reference/flags.md) (seeds, faults, phases,
+**Configuration:** [`Options`](https://go-dst-kit.prince776.dev/reference/flags.md) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
@@ -6564,20 +6564,20 @@ classified by `IsDeadlock` and `Signature`.
 
 `fault.Enable(names...)` makes the `Mix` for `Options.Faults`, and `Set`,
 `Off`, `Limit` and `With` adjust it. `fault.Scheduled`, `PerCall` and
-`Property` [declare a fault](guides/custom-faults.md). `Together`, `Then`
+`Property` [declare a fault](https://go-dst-kit.prince776.dev/guides/custom-faults.md). `Together`, `Then`
 and `Either` compose faults, and choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick their targets. `faults` holds [the built-in
-faults](reference/fault-model.md) and the families `faults.PowerLossEffects()`,
+faults](https://go-dst-kit.prince776.dev/reference/fault-model.md) and the families `faults.PowerLossEffects()`,
 `faults.StrictPOSIX()`, `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 
-[A simulated filesystem](guides/devices.md) implements `device.Disk`: a
+[A simulated filesystem](https://go-dst-kit.prince776.dev/guides/devices.md) implements `device.Disk`: a
 `dst.FS` plus `Crash`, `ProcessGone` and `StopFaults`. A simulated
 network implements `device.Network` (`Attach`, `Block`, `Heal`,
 `StopFaults`). Its `Attach` returns each host's `device.HostNet`: a
 `dst.Net` plus `Crash` and `ProcessGone`, as a disk has. Every
-[component](guides/custom-devices.md) gets a `sim.Env`: its host's World,
+[component](https://go-dst-kit.prince776.dev/guides/custom-devices.md) gets a `sim.Env`: its host's World,
 seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
@@ -6641,15 +6641,15 @@ holds the evidence and the commands that replay each finding.
 
 | Project | What it is | Found |
 |---|---|---|
-| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
-| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
-| [wal-g](case-studies/wal-g.md) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
-| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](case-studies/llm-tor.md)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
-| [tidwall/wal](case-studies/tidwall-wal.md) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
-| [hashicorp/yamux](case-studies/yamux.md) | stream multiplexer | a cut-short stream read as a whole one; [worked example](case-studies/yamux.md) |
+| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
+| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](https://go-dst-kit.prince776.dev/case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
+| [wal-g](https://go-dst-kit.prince776.dev/case-studies/wal-g.md) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
+| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](https://go-dst-kit.prince776.dev/case-studies/llm-tor.md)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [tidwall/wal](https://go-dst-kit.prince776.dev/case-studies/tidwall-wal.md) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
+| [hashicorp/yamux](https://go-dst-kit.prince776.dev/case-studies/yamux.md) | stream multiplexer | a cut-short stream read as a whole one; [worked example](https://go-dst-kit.prince776.dev/case-studies/yamux.md) |
 
 ## How a finding is recorded
 
@@ -6664,7 +6664,7 @@ Each finding has these fields:
 | **Upstream status** | not reported, reported (with a link), known upstream, or fixed upstream |
 | **Fix** | the candidate fix, behind a `dstbugs.Fix` switch, and the sweep it passes |
 
-The [yamux worked example](case-studies/yamux.md#the-finding-as-a-record)
+The [yamux worked example](https://go-dst-kit.prince776.dev/case-studies/yamux.md#the-finding-as-a-record)
 uses it in full.
 
 ## A few of the bugs
@@ -6719,7 +6719,7 @@ default mix's process kills and latency. New: not reported upstream.
 - **The harness is half the work, and half the failures.** Several
   failures that looked like system bugs were checks promising too much,
   or harness states that can't happen. Classify a failure before fixing
-  it ([Checks that mean something](guides/checks.md)).
+  it ([Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md)).
 - **The hardest bugs need two faults at the right moment.** They needed
   a fault during recovery from another fault, such as a crash during a
   merge, then another crash during its recovery. Swarm testing and
@@ -6795,7 +6795,7 @@ nothing — the failures there need most of what happens.
   `dstlint` then flagged. The upstream tests gave the same result before
   and after. yamux took one `dstmigrate` command and two hand edits.
 - **Levels.** By [the migration guide's
-  levels](guides/migrating.md#how-hard-will-it-be):
+  levels](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be):
   - L1: go-diskqueue.
   - L2: rosedb and hashicorp/raft.
   - L3: `examples/systems/payments` and `examples/systems/hsm`.
@@ -6808,7 +6808,7 @@ nothing — the failures there need most of what happens.
 # Internals
 
 These pages explain how one seed decides every choice the World makes.
-[Limits](limits.md) covers what bypasses the World. You don't need them to
+[Limits](https://go-dst-kit.prince776.dev/limits.md) covers what bypasses the World. You don't need them to
 use the kit, but they explain what the failure reports say.
 
 ## The layers
@@ -6865,7 +6865,7 @@ interface call on these hot paths would cost production time.
 public `device` and `sim` packages (a test enforces this). Tests can wrap
 or replace them, and production can plug in its own through
 `realworld.Options` ([Bringing your own filesystem or
-network](guides/devices.md)).
+network](https://go-dst-kit.prince776.dev/guides/devices.md)).
 
 ## A run, start to finish
 
@@ -6888,21 +6888,21 @@ network](guides/devices.md)).
 
 ## The pages
 
-- [The scheduler](internals/scheduler.md): the baton, virtual time, hosts
+- [The scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md): the baton, virtual time, hosts
   and crashes.
-- [The simulated disk](internals/disk.md): the page cache and what a crash
+- [The simulated disk](https://go-dst-kit.prince776.dev/internals/disk.md): the page cache and what a crash
   keeps.
-- [The simulated network](internals/network.md): streams, datagrams, gray
+- [The simulated network](https://go-dst-kit.prince776.dev/internals/network.md): streams, datagrams, gray
   failure.
-- [How the models are checked](internals/models.md): the disk and network
+- [How the models are checked](https://go-dst-kit.prince776.dev/internals/models.md): the disk and network
   against the operating system, a reference model, and real systems.
-- [Faults and the swarm](internals/faults.md): each seed's fault mix.
-- [Determinism and replay](internals/determinism.md): fingerprints, paths,
+- [Faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md): each seed's fault mix.
+- [Determinism and replay](https://go-dst-kit.prince776.dev/internals/determinism.md): fingerprints, paths,
   catching nondeterminism.
-- [Runs and worker processes](internals/execution.md): where seeds run, why
+- [Runs and worker processes](https://go-dst-kit.prince776.dev/internals/execution.md): where seeds run, why
   in processes, budgets and what a test must not do.
-- [Guided exploration](internals/explorer.md): features, forks, strikes.
-- [Shrinking](internals/shrinking.md): reducing a failing run to the faults
+- [Guided exploration](https://go-dst-kit.prince776.dev/internals/explorer.md): features, forks, strikes.
+- [Shrinking](https://go-dst-kit.prince776.dev/internals/shrinking.md): reducing a failing run to the faults
   it needs (experimental).
 
 ---
@@ -6936,7 +6936,7 @@ Every World operation is a **scheduling point**. That includes `Lock`,
 both races between critical sections and lock-free races are explored.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need ordinary
-tests under `-race` ([Limits](limits.md#atomics-and-data-races)).
+tests under `-race` ([Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races)).
 
 ## Atomics and spin-waits
 
@@ -7004,7 +7004,7 @@ straight to the next timer, so sleeping is free. How much faster than
 real time a test runs depends on how much it waits. The quickstart's
 note store runs over 2,000 times faster on one core, and a busy
 five-node consensus test runs tens of times faster
-([Performance](reference/performance.md)).
+([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)).
 
 Each host's clock adds an offset and a rate drift to true time. Both are
 drawn per seed (by default up to 10ms and 100ppm) and kept across
@@ -7084,7 +7084,7 @@ runtime's internals. It lives in one package, `internal/goid`:
 Every World operation compares the caller with the goroutine holding the
 baton, on every platform. A Go release that changes either mechanism
 breaks `internal/goid`'s tests, and the kit claims support for a Go
-release only once they pass ([Compatibility](reference/compatibility.md)).
+release only once they pass ([Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)).
 
 ## How escapes are found
 
@@ -7124,7 +7124,7 @@ detectors read it:
   waits on a simulated context fails the run.
 
 A goroutine that relabels itself with `pprof.Do` hides from the stall
-watcher ([Escapes](guides/escapes.md)).
+watcher ([Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md)).
 
 ## A nil World
 
@@ -7145,7 +7145,7 @@ World.
 Every scheduling decision, timer firing and traced event is folded into
 a running hash, the **fingerprint**. Two runs with equal fingerprints
 made the same decisions. A checkpoint every 1,000 steps lets [determinism
-checks](internals/determinism.md) find where two runs diverged.
+checks](https://go-dst-kit.prince776.dev/internals/determinism.md) find where two runs diverged.
 
 ---
 
@@ -7194,7 +7194,7 @@ Anything that bypasses the World, such as a raw goroutine, `time.Now`,
 
 The **first few seeds** of a sweep (`Options.DeterminismChecks`, 5 by
 default) and **every failing seed** run twice. The runner compares the
-two runs' [fingerprints](internals/scheduler.md#the-fingerprint), which
+two runs' [fingerprints](https://go-dst-kit.prince776.dev/internals/scheduler.md#the-fingerprint), which
 are hashes of every decision, checkpointed every 1,000 steps. The second
 run is in **another process** — one that has run no job at all, so it
 starts with fresh pools and package state ([rerun-fresh-process]) —
@@ -7370,7 +7370,7 @@ processes of their own.
 
 ## Runs, sweeps, workers
 
-A **run** is one seed (or one [path](internals/determinism.md)) of a test,
+A **run** is one seed (or one [path](https://go-dst-kit.prince776.dev/internals/determinism.md)) of a test,
 from start to finish, in a simulated World. A **sweep** is a test's many
 runs, started by `dsttest.Run`, `Sweep`, `Explore` or `Plants`.
 
@@ -7628,7 +7628,7 @@ as `seed N hung: its worker gave no answer before the test's timeout`,
 with the worker's goroutines ([hung-seed-says-so]). With no
 `-test.timeout`, there is no limit, as for any test. A goroutine blocked
 outside the World for 10 seconds is caught sooner, by the
-[watchdog](internals/scheduler.md#what-the-scheduler-catches).
+[watchdog](https://go-dst-kit.prince776.dev/internals/scheduler.md#what-the-scheduler-catches).
 
 **Races.** Under `-race`, a data race the detector reports in a worker
 fails the seed that ran then, and no other, with a `RaceError`
@@ -7640,7 +7640,7 @@ function again, so a `t` the setup captured is the worker's own
 `t.Errorf` from simulated code would pass silently. So the runner reads
 the test's `t` before and after each run. A run during which it went from
 passing to failed fails as a `MisuseError` that points at
-[`h.T`](guides/assertions.md), and the worker, whose `t` stays failed,
+[`h.T`](https://go-dst-kit.prince776.dev/guides/assertions.md), and the worker, whose `t` stays failed,
 reports itself poisoned and is replaced, whatever its budget
 ([outer-tb-flip]). In this process (`-dst.inprocess`) the same check
 blames the run, but only the first: the test's `t` stays failed, and
@@ -7652,7 +7652,7 @@ gets no such report.
 
 A seed's Result is the same in any worker, and in the parent with
 `-dst.inprocess` ([exec-same]), because both go through the same
-encoding. The [determinism check](internals/determinism.md)'s second run
+encoding. The [determinism check](https://go-dst-kit.prince776.dev/internals/determinism.md)'s second run
 is always in another worker, so an input that differs per process, such
 as a key generated when the test starts, shows up as nondeterminism.
 
@@ -7727,7 +7727,7 @@ tools/measure-workers.sh 2000 inprocess
 Storage bugs live in the gap between what a program wrote and what the
 disk kept after a crash. The simulated disk makes that gap as wide as
 real file systems make it, and no wider. [The fault
-model](reference/fault-model.md#disk-device-simdisk) has the exact rules.
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md#disk-device-simdisk) has the exact rules.
 
 ## While it runs, it is just `os`
 
@@ -7833,7 +7833,7 @@ holes effect makes that state reachable, and the default mix draws it
 in two thirds of the seeds that have disk faults.
 
 Each of these effects is checked against crashes of real file systems.
-The [fault specification](reference/fault-spec.md#disk-faults) gives the
+The [fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md#disk-faults) gives the
 evidence for each.
 
 A **kill** keeps the page cache, but a later power loss may still lose
@@ -7882,7 +7882,7 @@ with operations taking effect one at a time:
   stalls, is slow or fails operations, where a failed operation has done
   nothing.
 
-[How the models are checked](internals/models.md) says how these
+[How the models are checked](https://go-dst-kit.prince776.dev/internals/models.md) says how these
 properties are tested.
 
 ## Several disks, silent corruption
@@ -7914,7 +7914,7 @@ Hosts get ordinary `net.Conn`, `net.Listener` and `net.PacketConn`
 values from `w.Net()`, the World's replacement for the `net` package. A
 host's address is its name: a process on `h.Host("db1", ...)` listens at
 `db1:port`. [The fault
-model](reference/fault-model.md#network-device-simnet) has the exact
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md#network-device-simnet) has the exact
 rules.
 
 ## Streams
@@ -8043,7 +8043,7 @@ Each of these is a law with a test that fails when it stops holding:
 The network doesn't model bandwidth (links have latency and loss, but no
 throughput cap), ICMP errors for UDP, or real TCP's congestion control.
 Each fault's exact rules are in [the fault
-model](reference/fault-model.md#network-device-simnet).
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md#network-device-simnet).
 
 ## Datagrams
 
@@ -8093,7 +8093,7 @@ network that produced it. Each of them has to meet two properties:
   may do that matters, so it doesn't hide a bug.
 
 Four layers of tests check these properties. This page describes what
-each layer covers. The [fault specification](reference/fault-spec.md)
+each layer covers. The [fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md)
 lists, rule by rule, what each fault may and may never do, which test
 holds it there, and the real-system evidence for it.
 
@@ -8165,7 +8165,7 @@ Six more network checks (`lifecycle/...`) hold the simulated network
 to what the runner's faults promise for partitions, power loss and
 kills. A real network can't be partitioned on demand, so these run
 against the simulation only. The suites are public, so a device of
-your own can run them too ([Your own devices](guides/custom-devices.md)).
+your own can run them too ([Your own devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md)).
 
 Layer 1 has no crashes, so it can't check durability. The next layers
 do.
@@ -8182,7 +8182,7 @@ directory belongs, or names under a file), `MkdirAll`, `RemoveAll`,
 `Truncate`, `Chmod`, `Fdatasync`, `Preallocate`, `MmapRead`, `LockFile`
 and `O_SYNC`. It takes the platform as a parameter, because Linux and
 macOS differ in a few error kinds ([the
-differences](reference/fault-spec.md#where-linux-and-macos-differ)).
+differences](https://go-dst-kit.prince776.dev/reference/fault-spec.md#where-linux-and-macos-differ)).
 
 - **The OS is the model** ([model-is-the-os]): `TestModelIsTheOS`, on a
   real directory, on Linux and macOS.
@@ -8227,7 +8227,7 @@ methods on any connection that has them.
 ## Layer 3: faults within bounds
 
 Layers 1 and 2 have no faults. Layer 3 checks what each fault may do
-against its rule in the [fault specification](reference/fault-spec.md):
+against its rule in the [fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md):
 the real event it stands for, what it may do, what it must never do, and
 which test holds it there.
 
@@ -8267,7 +8267,7 @@ a datagram twice. Duplication comes from that fault, and only from it.
 
 Two jobs, run by hand, compare the simulation with real systems. Their
 results are cited row by row in the [fault
-specification](reference/fault-spec.md).
+specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md).
 
 - **The crash oracle** (`tools/oracle/crash`) runs workloads on real
   file systems, records the block writes, and replays them to every
@@ -8278,7 +8278,7 @@ specification](reference/fault-spec.md).
   network namespaces on a real Linux kernel. It makes partitions,
   silences, kills and reboots with the firewall and with signals, and
   compares what the client saw and when. Each difference is either
-  matched by the simulation or listed in [Limits](limits.md).
+  matched by the simulation or listed in [Limits](https://go-dst-kit.prince776.dev/limits.md).
 
 ## What isn't compared yet
 
@@ -8291,23 +8291,23 @@ specification](reference/fault-spec.md).
   with that reason).
 - **Network:** the socket options and typed UDP forms of `net`'s types
   are reached through `dst` helpers. `File`, `SyscallConn`, `AcceptTCP`,
-  the `Msg` forms and `MultipathTCP` aren't supported ([Limits](limits.md)).
+  the `Msg` forms and `MultipathTCP` aren't supported ([Limits](https://go-dst-kit.prince776.dev/limits.md)).
   Six methods of the simulation are compared only with its own tests:
   `SetDeadline` and `SetWriteDeadline` on connections and UDP sockets,
   and a connection's `LocalAddr` and `RemoteAddr`.
   `TestNetSurfaceAccountedFor` lists each.
 
-The [fault specification](reference/fault-spec.md#what-the-simulation-lacks)
+The [fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md#what-the-simulation-lacks)
 lists every gap in full.
 
 ## What the checks don't promise
 
 The checks hold the models to `os` and `net` on Linux and macOS, as Go
 presents them, and to the rules in [the fault
-model](reference/fault-model.md). They don't model a particular file
+model](https://go-dst-kit.prince776.dev/reference/fault-model.md). They don't model a particular file
 system's or kernel's timing, the quirks of ext4 or of your SSD, or real
 TCP's congestion control. Test those on real infrastructure ([Why
-simulate?](start/why.md#where-dst-is-less-valuable)).
+simulate?](https://go-dst-kit.prince776.dev/start/why.md#where-dst-is-less-valuable)).
 
 ---
 
@@ -8356,7 +8356,7 @@ run's seed on each host too, so your system's random choices replay.
 
 Every built-in fault is declared with package `fault`'s public API,
 which is the same API tests use to declare their own faults ([Your own
-faults](guides/custom-faults.md)):
+faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md)):
 
 | Kind | Who injects it | Examples |
 |---|---|---|
@@ -8406,7 +8406,7 @@ correct system's timeouts must outlast them.
 `dsttest.DefaultFaults()` is a broad mix that a typical system should
 survive: power loss, disk faults and errors, cuts, network faults,
 pauses, fault points, outages and gray failure. These faults are opt-in
-([the full table](reference/flags.md#faults)): `process.kill`,
+([the full table](https://go-dst-kit.prince776.dev/reference/flags.md#faults)): `process.kill`,
 `process.terminate`, `process.pause`, `host.crash`, `host.mass-restart`,
 `host.lose`, `disk.corrupt`, `clock.step`, `clock.boot-step`,
 `link.cut-one-way` and `points.latency`. They need a system built for
@@ -8421,7 +8421,7 @@ them, and turning them on changes what existing seeds do.
 A sweep forgets everything between seeds. Guided exploration remembers
 *where* runs got to, and continues many times, with fresh randomness,
 from points that few runs reached. [Finding rare
-bugs](guides/guided-exploration.md) says when to use it.
+bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) says when to use it.
 
 It borrows from AFL, which keeps inputs that reach new coverage, and
 from Antithesis, which restarts from sometimes-assertions. Here the
@@ -8530,7 +8530,7 @@ systems and five small ones:
 - **A strike share of 0.9** starved forks that need *no* fault.
 - **Root budgets of 12 and 16** did worse than 8.
 
-The measurements are in the [case studies](case-studies/index.md#measurements).
+The measurements are in the [case studies](https://go-dst-kit.prince776.dev/case-studies/index.md#measurements).
 
 ---
 
@@ -8584,7 +8584,7 @@ and the run from 12,198 steps to 6,771. On real systems it reliably
 shows **which few faults a failure needs**, but rarely **shortens the
 run**. Phases and final checks fix a run's length, and once a fault is
 gone the system responds differently. The measurements are in the [case
-studies](case-studies/index.md#measurements).
+studies](https://go-dst-kit.prince776.dev/case-studies/index.md#measurements).
 
 ## What's missing
 
@@ -8601,7 +8601,7 @@ Compared with the closest research,
 - **The workload.** Client operations come from test code, not a recorded
   sequence, so they can't be shrunk like Hypothesis inputs.
 
-See also [Related work](related-work.md#shrinking-a-failing-run).
+See also [Related work](https://go-dst-kit.prince776.dev/related-work.md#shrinking-a-failing-run).
 
 ---
 
@@ -8624,11 +8624,11 @@ documents every identifier, with runnable examples.
 | [`dst/dstbugs`](#dstbugs) | switches for planted bugs and candidate fixes |
 | [`device`](#device-and-sim-components), `device/simdisk`, `device/simnet`, `device/devicetest` | the interface a simulated filesystem or network implements; the built-in two; the contract suites |
 | [`integration/dsthttp`](#adapters), [`dstgrpc`](#adapters) | `net/http` and gRPC over the World (`dstgrpc` is its own module) |
-| [`dsttest/shrink`](internals/shrinking.md) | shrinking a failing run; no compatibility promise |
+| [`dsttest/shrink`](https://go-dst-kit.prince776.dev/internals/shrinking.md) | shrinking a failing run; no compatibility promise |
 | `integration/x/errgroup`, `integration/x/semaphore`, `integration/x/rate`, `integration/x/dstslog` | World versions of `errgroup`, `semaphore.Weighted`, `rate.Limiter` and a `slog` handler (their own module, experimental) |
 
 The core module has no dependencies and needs Go 1.25. What's stable:
-[Compatibility](reference/compatibility.md).
+[Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md).
 
 ## `dst`: the World
 
@@ -8665,7 +8665,7 @@ variants, `AfterDone`. `WithWorld(ctx, w)` makes a context carry the
 World, and `FromContext(ctx)` reads it back: for code handed a
 `context.Context` everywhere instead of a World (a context the kit makes
 with a World carries it in a simulation; see
-[Migrating](guides/migrating.md#code-that-passes-a-context-context-everywhere)).
+[Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#code-that-passes-a-context-context-everywhere)).
 
 **Files** (`FS`, `File`): the `os` operations as methods of `w.FS()`, plus
 `ReadFile`, `WriteFile`, `SyncDir`, `Truncate`, `Link`, `LockFile`,
@@ -8692,7 +8692,7 @@ SIGTERM of a `process.terminate` fault.
 
 **Nil Worlds:** `Or(w)` returns `w`. If `w` is nil, it returns the World
 the code runs on, and inside a simulation the run reports it
-([Migrating](guides/migrating.md#if-you-re-a-library)). `Current()`
+([Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#if-you-re-a-library)). `Current()`
 returns the goroutine's World, and is a last resort.
 
 ## `realworld`
@@ -8701,8 +8701,8 @@ returns the goroutine's World, and is a last resort.
 
 `realworld.New(Options)` makes a real World: the standard library behind
 one branch. `Options.FS` and `Options.Net` swap in [your own filesystem or
-network](guides/devices.md). `Options.Devices` adds [named
-devices](guides/custom-devices.md), and `Options.Process` names the program.
+network](https://go-dst-kit.prince776.dev/guides/devices.md). `Options.Devices` adds [named
+devices](https://go-dst-kit.prince776.dev/guides/custom-devices.md), and `Options.Process` names the program.
 `realworld.Default()` is one process-wide real World, for libraries whose
 callers pass none.
 
@@ -8716,16 +8716,16 @@ callers pass none.
 |---|---|
 | `Run(t, opts, setup)` | the usual entry point: sweeps seeds as a test, prints replay commands, honours the `-dst.*` flags, and returns the `Report` |
 | `Sweep(t, opts, setup)` | the same sweep, returning a `Report` to assert on instead of failing the test, for a planted bug or a measurement: it runs `opts` as written, whatever `-dst.seeds`, `-dst.first` or `-dst.keepgoing` say |
-| `Explore(t, opts, setup)` | [guided exploration](guides/guided-exploration.md) |
+| `Explore(t, opts, setup)` | [guided exploration](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) |
 | `RunSeed`, `RunPath` | one seed or one path, returning its `Result` |
-| `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](guides/proving-checks.md) |
+| `Plants(t, opts, setup, plants)` | [shows each check catches its planted bug](https://go-dst-kit.prince776.dev/guides/proving-checks.md) |
 
 **The Harness** (`*dsttest.Harness`), given to the setup function:
 
 | Group | Methods |
 |---|---|
 | the system | `Host`, `Hosts`, `Process`, `Service`, `Go`, `World` |
-| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](guides/assertions.md)) |
+| checks | `Always`, `Final`, `Sometimes`, `Fail`, `Failf`, `FailCheck`, `T` (a seed's `testing.TB` for [assertions](https://go-dst-kit.prince776.dev/guides/assertions.md)) |
 | coverage | `Mark`, `Count` |
 | what the faults did | `Timeline`, `Quiet`, `Link`, `Phase`, `Elapsed`, `Now`, `Seed` |
 | this run's settings | `Settings`, `FaultSettings`, `FaultOn`, `FaultSummary` |
@@ -8759,7 +8759,7 @@ Named(name))`, `Device(name, mk)`, `Labels`. `DefaultDisk` and
 `DefaultNetwork` (the built-in devices, with the run's draws) are for
 wrapping.
 
-**Configuration:** [`Options`](reference/flags.md) (seeds, faults, phases,
+**Configuration:** [`Options`](https://go-dst-kit.prince776.dev/reference/flags.md) (seeds, faults, phases,
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
@@ -8776,20 +8776,20 @@ classified by `IsDeadlock` and `Signature`.
 
 `fault.Enable(names...)` makes the `Mix` for `Options.Faults`, and `Set`,
 `Off`, `Limit` and `With` adjust it. `fault.Scheduled`, `PerCall` and
-`Property` [declare a fault](guides/custom-faults.md). `Together`, `Then`
+`Property` [declare a fault](https://go-dst-kit.prince776.dev/guides/custom-faults.md). `Together`, `Then`
 and `Either` compose faults, and choosers such as `fault.Devices[T]` and
 `fault.AnyService` pick their targets. `faults` holds [the built-in
-faults](reference/fault-model.md) and the families `faults.PowerLossEffects()`,
+faults](https://go-dst-kit.prince776.dev/reference/fault-model.md) and the families `faults.PowerLossEffects()`,
 `faults.StrictPOSIX()`, `faults.Network()` and `faults.Gray()`.
 
 ## `device` and `sim`: components
 
-[A simulated filesystem](guides/devices.md) implements `device.Disk`: a
+[A simulated filesystem](https://go-dst-kit.prince776.dev/guides/devices.md) implements `device.Disk`: a
 `dst.FS` plus `Crash`, `ProcessGone` and `StopFaults`. A simulated
 network implements `device.Network` (`Attach`, `Block`, `Heal`,
 `StopFaults`). Its `Attach` returns each host's `device.HostNet`: a
 `dst.Net` plus `Crash` and `ProcessGone`, as a disk has. Every
-[component](guides/custom-devices.md) gets a `sim.Env`: its host's World,
+[component](https://go-dst-kit.prince776.dev/guides/custom-devices.md) gets a `sim.Env`: its host's World,
 seeded streams, timers (`After`), the faults (`Happens`, `Has`, `On`),
 `CrashSelf`, markers and the log. Optional interfaces (`Filler`,
 `Staller`, `Corrupter`, `LinkReporter`, `TimelineReporter`, `Describer`,
@@ -8836,7 +8836,7 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
 # Substitutions
 
 Everything that waits or is nondeterministic, and its World form.
-[`dstmigrate`](guides/migrating.md) makes these substitutions; this list
+[`dstmigrate`](https://go-dst-kit.prince776.dev/guides/migrating.md) makes these substitutions; this list
 is for reading its output and for what it leaves to you.
 
 One table (`dstlint/internal/subst`) is the single source: `dstlint`
@@ -8855,7 +8855,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `make(chan T, n)` | `dst.MakeChan[T](w, n)` | the zero `Chan` is a nil channel |
 | `c <- v`, `v, ok := <-c`, `close(c)` | `c.Send(v)`, `v, ok := c.Recv()`, `c.Close()` | same panics as Go (send on closed, close twice) |
 | `for v := range c` | `for v := range c.All()` |  |
-| `select` | `dst.Select(w, cases...)` | see [select](guides/migrating.md#select) |
+| `select` | `dst.Select(w, cases...)` | see [select](https://go-dst-kit.prince776.dev/guides/migrating.md#select) |
 | `<-ctx.Done()` | `dst.Done(ctx).Recv()` or `dst.OnDone(ctx, fn)` |  |
 | `time.Now`, `Since`, `Until` | `w.Now()`, `w.Since(t)`, `w.Until(t)` | `time.Time` and `time.Duration` are unchanged |
 | `time.Sleep(d)` | `w.Sleep(d)` |  |
@@ -8896,7 +8896,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 `runtime.Gosched`. In a simulation time advances only when nothing can
 run: a spin waiting for a sleeping goroutine must wait for progress
 (`Yield`), while a loop doing its own work must not (`Gosched`). See
-[the scheduler](internals/scheduler.md#atomics-and-spin-waits).
+[the scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md#atomics-and-spin-waits).
 
 What doesn't wait needs no change: `sync.Map`, encoding, `strings`,
 `errors`, computation. `sync/atomic` works, but the simulation never
@@ -8909,7 +8909,7 @@ atomics.
 Map iteration order, libraries that wait on their own, raw blocking,
 package-level primitives, pooled World objects, finalizers, and spin
 loops on atomics: see [Step 3 of the migration
-guide](guides/migrating.md#step-3-find-and-fix-what-escaped).
+guide](https://go-dst-kit.prince776.dev/guides/migrating.md#step-3-find-and-fix-what-escaped).
 
 ---
 
@@ -8949,7 +8949,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.v` | off | print the event log, with `-dst.seed` or `-dst.path` |
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
-| `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](guides/bazel.md)) |
+| `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
@@ -9024,16 +9024,16 @@ and `dsttest.SummaryRecord`.
 		Network:           nil,                        // the run's network; default DefaultNetwork
 	}
 ```
-Guided exploration's [options](guides/guided-exploration.md#the-knobs)
-and [algorithm](internals/explorer.md) have their own pages.
+Guided exploration's [options](https://go-dst-kit.prince776.dev/guides/guided-exploration.md#the-knobs)
+and [algorithm](https://go-dst-kit.prince776.dev/internals/explorer.md) have their own pages.
 
 ## Faults
 
 `Options.Faults` is a `fault.Mix`, made with `fault.Enable(names...)`.
 A name enables its whole family: `disk.errors` enables every
 `disk.errors.*` fault. `dsttest.DefaultFaults()` is a broad mix to start
-from. [Out of the box](start/out-of-the-box.md) lists each built-in fault
-and what it catches, and [the fault model](reference/fault-model.md) says
+from. [Out of the box](https://go-dst-kit.prince776.dev/start/out-of-the-box.md) lists each built-in fault
+and what it catches, and [the fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md) says
 what each one does and which ones `DefaultFaults()` leaves out.
 
 ---
@@ -9050,7 +9050,7 @@ core.
 
 `dst` reads a failing seed's bundle: its events, goroutine stacks and
 fault timeline. [When a
-seed fails](guides/debugging.md#_2-ask-the-bundle) says what each command
+seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md#_2-ask-the-bundle) says what each command
 is for.
 
 ```text
@@ -9174,7 +9174,7 @@ Other flags and rewrites:
   Signatures do not change, so nothing cascades to callers in other
   packages: the flag for code that threads a context everywhere (most
   command-line tools). See
-  [Migrating](guides/migrating.md#code-that-passes-a-context-context-everywhere).
+  [Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#code-that-passes-a-context-context-everywhere).
   A function that declares `w` for something else is reported and left.
 - A select of one send or receive and a `default` becomes
   `ch.TrySend(v)` or `ch.TryRecv()` (`if v, ok, got := ch.TryRecv(); got
@@ -9184,7 +9184,7 @@ Other flags and rewrites:
 - `-gosched 'shard.evict,drain'` names the functions (`Type.Method` or
   `Func`) whose `runtime.Gosched` yields in a loop that makes its own
   progress: they keep `w.Gosched()`. Every other Gosched becomes
-  `w.Yield()`, safe for spins ([Substitutions](reference/substitutions.md)).
+  `w.Yield()`, safe for spins ([Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md)).
   A name matching no function is reported.
 - Channels another package hands out stay raw: a variable set from one
   (`done := ctx.Done()`), and one handed to a function taking a raw
@@ -9214,7 +9214,7 @@ sweep.
 ## dstlint
 
 Reports escapes in simulated code (a package whose non-test files
-import `dst`, or marked `//dst:simulated`; [the rule](guides/escapes.md#dstlint)):
+import `dst`, or marked `//dst:simulated`; [the rule](https://go-dst-kit.prince776.dev/guides/escapes.md#dstlint)):
 standard-library calls with a World substitute, raw `go` statements,
 package-level primitives, pools whose `New` makes World-bound values,
 the real World made outside `main` (`real-world`: a fallback to
@@ -9277,13 +9277,13 @@ bugs run only with `-held-out`.
 ::: info
 This page is the precise contract: what the simulator can do to your
 code, and what it promises not to do. For the ideas, read [the simulated
-disk](internals/disk.md), [the simulated network](internals/network.md) and
-[faults and the swarm](internals/faults.md) first.
+disk](https://go-dst-kit.prince776.dev/internals/disk.md), [the simulated network](https://go-dst-kit.prince776.dev/internals/network.md) and
+[faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md) first.
 :::
 
 Every fault the model allows is one that real systems produce, so a
 failure under it is a real bug, not a simulator artifact. The [fault
-specification](reference/fault-spec.md) gives the real-system evidence for
+specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md) gives the real-system evidence for
 each fault. Each rule on this page is a tested law of the package named
 in its section's heading.
 
@@ -9370,7 +9370,7 @@ Families: `faults.PowerLossEffects()` (`disk.torn`,
 
 Every built-in is declared with package `fault`'s public API, so a
 test's own fault gets the same machinery ([Your own
-faults](guides/custom-faults.md)).
+faults](https://go-dst-kit.prince776.dev/guides/custom-faults.md)).
 
 ## Scheduling and time (`dst`, `internal/sched`)
 
@@ -9617,7 +9617,7 @@ outcomes:
 | survives ext4 mounted `data=writeback` | add `disk.data-writeback` |
 
 The default profile is what the [crash
-oracle](reference/fault-spec.md#the-crash-oracle) saw real file systems
+oracle](https://go-dst-kit.prince776.dev/reference/fault-spec.md#the-crash-oracle) saw real file systems
 do. `faults.StrictPOSIX()` is what POSIX lets a file system do but none
 of them did. A missing directory fsync, the classic portability bug, is
 found only with it. A failure report names the faults that were on, so
@@ -9790,7 +9790,7 @@ Not modelled yet: bandwidth limits.
 
 A fault point stands for one call to a service that the simulation
 doesn't run. It sits in the service's fake, or in a wrapper around it
-([Faking the services you call](guides/fakes.md)). Each call gets one
+([Faking the services you call](https://go-dst-kit.prince776.dev/guides/fakes.md)). Each call gets one
 decision, after an injected latency (often zero) during which other
 goroutines run:
 
@@ -9822,7 +9822,7 @@ goroutines run:
 - **Buggify.** `dst.Buggify(w, name)` is a point in your own code. It
   returns true now and then (in about a quarter of the seeds, then for a
   quarter of the calls), so the code takes a legal but rare path
-  ([Buggify](guides/buggify.md)).
+  ([Buggify](https://go-dst-kit.prince776.dev/guides/buggify.md)).
 - Nothing fires outside the fault phase, or in the real World.
 
 ## Determinism (`dsttest`)
@@ -9830,7 +9830,7 @@ goroutines run:
 A run is decided by its seed alone. The runner checks this by running
 seeds twice, in different processes, and comparing a fingerprint of
 every scheduling decision ([Determinism and
-replay](internals/determinism.md)).
+replay](https://go-dst-kit.prince776.dev/internals/determinism.md)).
 
 ---
 
@@ -9839,7 +9839,7 @@ replay](internals/determinism.md)).
 # Fault specification
 
 ::: info
-[The fault model](reference/fault-model.md) says what the simulator does. This page says why each fault is one a real system produces, how far it may go, and which test holds it there. It is the reference the simulated disk and network are validated against.
+[The fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md) says what the simulator does. This page says why each fault is one a real system produces, how far it may go, and which test holds it there. It is the reference the simulated disk and network are validated against.
 :::
 
 Two properties are checked for each device:
@@ -9944,7 +9944,7 @@ These are completeness gaps: a program that uses one cannot do so in a simulatio
 
 **File system**: every method of `dst.FS` and `dst.File` and every `dst` function that takes one is compared with the operating system on random sequences (`internal/fsmodel/surface_test.go` fails if one is added and not covered). A directory handle is listed once, whole: where a second listing starts after the directory changed is the platform's own. Times are compared only as `Chtimes` sets them.
 
-**Network**: the socket methods of `*net.TCPConn`, `*net.UDPConn` and `*net.TCPListener` are reached through `dst` helpers of the same name. [Limits](limits.md) lists which are accepted with no effect and which are not supported (`AcceptTCP`, `File`, `SyscallConn`, the `Msg` forms, `MultipathTCP`). `device/simnet/surface_test.go` fails if a method of those types is unaccounted for. Six are compared with nothing but the simulation's own tests: `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
+**Network**: the socket methods of `*net.TCPConn`, `*net.UDPConn` and `*net.TCPListener` are reached through `dst` helpers of the same name. [Limits](https://go-dst-kit.prince776.dev/limits.md) lists which are accepted with no effect and which are not supported (`AcceptTCP`, `File`, `SyscallConn`, the `Msg` forms, `MultipathTCP`). `device/simnet/surface_test.go` fails if a method of those types is unaccounted for. Six are compared with nothing but the simulation's own tests: `SetDeadline`, `SetWriteDeadline`, `LocalAddr`, `RemoteAddr` on a connection; `SetDeadline`, `SetWriteDeadline` on a socket.
 
 **Not modelled at all**: a failed `fsync`'s pages being evicted (reads returning the old data), a lost `chmod`, a write to a peer that has closed (left out because real TCP's answer depends on timing).
 
@@ -10064,7 +10064,7 @@ result — when everything below is the same:
   amd64 rounds twice, and `math.Pow`, `Exp` and `Log` (which some of the
   kit's draws use) can differ in their last bit. A seed that meets such a
   difference plays differently on a Mac and on a Linux machine
-  ([details](internals/determinism.md#what-replay-promises-and-what-it-doesn-t)).
+  ([details](https://go-dst-kit.prince776.dev/internals/determinism.md#what-replay-promises-and-what-it-doesn-t)).
 
 Replay across kit versions, Go releases or architectures is not
 promised, though across architectures it usually holds. After such a
@@ -10088,7 +10088,7 @@ library.
 - **Behaviourally equivalent, for the documented cases**: it behaves as
   the real thing does in every case that a law or a contract suite
   states, and only those cases are promised. They are listed in the
-  package docs and in [the fault model](reference/fault-model.md).
+  package docs and in [the fault model](https://go-dst-kit.prince776.dev/reference/fault-model.md).
 - **Deliberately abstracted**: a model, chosen to reach bugs rather than
   to emulate. Its rules are documented, and production differs from them
   on purpose, usually by being kinder.
@@ -10115,7 +10115,7 @@ library.
 | Device | Tier | What that means |
 |---|---|---|
 | `simdisk`: files, directories, renames, links, locks | behavioural | `devicetest.FS` runs the same suite against it and (`RealFS`) against `os` |
-| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear an overwrite at a page boundary, write a file's pages back out of order, or apply directory changes out of order (each a fault, held to the [fault specification](reference/fault-spec.md)). A completed fsync's data is never lost or changed. Not modelled: a failed fsync's pages being evicted |
+| `simdisk`: durability | abstracted | a page cache in front of durable storage: an fsync makes a file's data durable, a directory sync its names; a power loss keeps only what was made durable, and may tear an overwrite at a page boundary, write a file's pages back out of order, or apply directory changes out of order (each a fault, held to the [fault specification](https://go-dst-kit.prince776.dev/reference/fault-spec.md)). A completed fsync's data is never lost or changed. Not modelled: a failed fsync's pages being evicted |
 | `simdisk`: errors and timing | abstracted | ENOSPC and EIO as Linux reports them, from faults; fsync latency drawn per seed |
 | `simnet`: TCP and UDP sockets | behavioural | `devicetest.Net` against it and (`RealNet`) against `net`: streams, EOF, resets, deadlines, datagrams |
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
@@ -10611,15 +10611,15 @@ holds the evidence and the commands that replay each finding.
 
 | Project | What it is | Found |
 |---|---|---|
-| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
-| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
-| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
-| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
-| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
-| [wal-g](case-studies/wal-g.md) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
-| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](case-studies/llm-tor.md)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
-| [tidwall/wal](case-studies/tidwall-wal.md) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
-| [hashicorp/yamux](case-studies/yamux.md) | stream multiplexer | a cut-short stream read as a whole one; [worked example](case-studies/yamux.md) |
+| [hashicorp/raft](https://github.com/prince776/raft/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/raft.md)) | Raft consensus (Consul, Nomad, Vault) | **15 bugs**, from a live majority that never elects a leader to a transient read error that makes a node forget a snapshot and vote away committed entries |
+| [rosedb](https://github.com/prince776/rosedb/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/rosedb.md)) | Bitcask key-value store and its WAL | **15 bugs**, most losing acknowledged data. The newest, 15, joins orphaned WAL chunks into one record that passes its checksums |
+| [cockroachdb/pebble](https://github.com/prince776/pebble/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/pebble.md)) | LSM storage engine (CockroachDB) | **38 findings**, three of them only by guided exploration |
+| [hashicorp/memberlist](https://github.com/prince776/memberlist/tree/dst) ([case study](https://go-dst-kit.prince776.dev/case-studies/memberlist.md)) | gossip membership, SWIM and Lifeguard | **11 findings**, each with a test that fails upstream (not counted: a design limit, a doc gap, and 5 open issues reproduced). Guided exploration alone reached N6's creation path and the mechanism of issue #312 |
+| [go-diskqueue](https://github.com/prince776/go-diskqueue) ([case study](https://go-dst-kit.prince776.dev/case-studies/go-diskqueue.md)) | NSQ's disk-backed queue | **5 bugs**, one known upstream and found unprompted |
+| [wal-g](https://go-dst-kit.prince776.dev/case-studies/wal-g.md) | PostgreSQL backup, restore and retention tool | **14 findings** (F1 to F14; F2 in two parts), several losing acknowledged WAL or a backup: a retry acknowledges a segment whose rename was never durable, and a retention run deletes a backup that is uploading or was just marked permanent. The suite catches 11 of the 19 reachable bugs in a list of 36 known ones |
+| [LLM-Tor](https://github.com/prince776/LLM-Tor) ([case study](https://go-dst-kit.prince776.dev/case-studies/llm-tor.md)) | a backend's payment and token flows | **10 findings**: double credits, lost updates, double charges |
+| [tidwall/wal](https://go-dst-kit.prince776.dev/case-studies/tidwall-wal.md) | write-ahead log | **2 bugs**: `Open` fails after a torn last write, and new segment files are never made durable |
+| [hashicorp/yamux](https://go-dst-kit.prince776.dev/case-studies/yamux.md) | stream multiplexer | a cut-short stream read as a whole one; [worked example](https://go-dst-kit.prince776.dev/case-studies/yamux.md) |
 
 ## How a finding is recorded
 
@@ -10634,7 +10634,7 @@ Each finding has these fields:
 | **Upstream status** | not reported, reported (with a link), known upstream, or fixed upstream |
 | **Fix** | the candidate fix, behind a `dstbugs.Fix` switch, and the sweep it passes |
 
-The [yamux worked example](case-studies/yamux.md#the-finding-as-a-record)
+The [yamux worked example](https://go-dst-kit.prince776.dev/case-studies/yamux.md#the-finding-as-a-record)
 uses it in full.
 
 ## A few of the bugs
@@ -10689,7 +10689,7 @@ default mix's process kills and latency. New: not reported upstream.
 - **The harness is half the work, and half the failures.** Several
   failures that looked like system bugs were checks promising too much,
   or harness states that can't happen. Classify a failure before fixing
-  it ([Checks that mean something](guides/checks.md)).
+  it ([Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md)).
 - **The hardest bugs need two faults at the right moment.** They needed
   a fault during recovery from another fault, such as a crash during a
   merge, then another crash during its recovery. Swarm testing and
@@ -10765,7 +10765,7 @@ nothing — the failures there need most of what happens.
   `dstlint` then flagged. The upstream tests gave the same result before
   and after. yamux took one `dstmigrate` command and two hand edits.
 - **Levels.** By [the migration guide's
-  levels](guides/migrating.md#how-hard-will-it-be):
+  levels](https://go-dst-kit.prince776.dev/guides/migrating.md#how-hard-will-it-be):
   - L1: go-diskqueue.
   - L2: rosedb and hashicorp/raft.
   - L3: `examples/systems/payments` and `examples/systems/hsm`.
@@ -10952,7 +10952,7 @@ state of the cluster, and 6.22 from a chain of forks with fault strikes
 (a kill and a crash just after two forks). Neither was hit in 300 plain
 seeds. On bugs a plain sweep finds about once in 200 seeds, guided
 exploration ties it, since half its runs are forks. See
-[Guided exploration](guides/guided-exploration.md).
+[Guided exploration](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
 
 **A correct fix that broke something else (6.21).** The first version of
 the fix let any such voter campaign. That brought back the hazard that
@@ -11199,7 +11199,7 @@ guidance is for: on five of them plain sweeps found every bug at least
 as soon as guided exploration. A state measure capped at 128
 saturated (most plain runs hit the cap) and steered nothing, and a
 refusal count that kept climbing did steer.
-See [Guided exploration](guides/guided-exploration.md).
+See [Guided exploration](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
 
 ## 3. Confirmation
 
@@ -11221,7 +11221,7 @@ own seed counts, and no check or fault mix changed.
   the setup closure saw zeros. Four failed loudly, and three passed
   without testing anything because they had no count guard. They now
   report their outcomes with `Harness.Note`. See
-  [Migrating](guides/migrating.md).
+  [Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md).
 - **Recorded-history regression controls don't carry over.** The fork
   pins a guided path or a hunt seed and asserts the run passes as built
   and fails with a harness switch that reverts a premise. Pins recorded
@@ -12649,15 +12649,15 @@ workaround.
 
 - The library pattern: a World field in the options a library already
   takes, where nil means the World the code runs on (`dst.Or`), written
-  by `-world-field` ([Migrating](guides/migrating.md#if-you-re-a-library)).
+  by `-world-field` ([Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#if-you-re-a-library)).
 - dstmigrate's flags: `-tests`, `-test-world`, `-world` and
-  `-world-field` ([Tools](reference/tools.md#dstmigrate)).
+  `-world-field` ([Tools](https://go-dst-kit.prince776.dev/reference/tools.md#dstmigrate)).
 - A function without a receiver that is given a value of a `-world`
   type takes its World from that value. A one-case `select` with a
   `default` needs no World.
 - `dst.Pool` for pooled values tied to a World, and `Chan.Raw` for an
   exported channel
-  ([Migrating](guides/migrating.md#step-3-find-and-fix-what-escaped)).
+  ([Migrating](https://go-dst-kit.prince776.dev/guides/migrating.md#step-3-find-and-fix-what-escaped)).
 - A planted stall names the liveness check `dsttest.WorkloadFinishes`.
 
 ---
