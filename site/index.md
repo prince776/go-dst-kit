@@ -10,8 +10,8 @@ hero:
       text: Get started
       link: /start/quickstart
     - theme: alt
-      text: Why simulate?
-      link: /start/why
+      text: Case studies
+      link: /case-studies/
     - theme: alt
       text: GitHub
       link: https://github.com/prince776/go-dst-kit
