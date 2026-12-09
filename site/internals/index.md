@@ -1,4 +1,4 @@
-# How it works
+# Internals
 
 These pages explain how one seed decides every choice the World makes.
 [Limits](/limits) covers what bypasses the World. You don't need them to

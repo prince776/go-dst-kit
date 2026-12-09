@@ -252,7 +252,7 @@ go get github.com/prince776/go-dst-kit@latest
 
 <a :href="withBase('/tutorial/1-a-store-on-a-host')"><strong>Tutorial</strong><span>Build and test a replicated KV store, step by step.</span></a>
 
-<a :href="withBase('/internals/')"><strong>How it works</strong><span>The scheduler, the disk and network models, and guided exploration.</span></a>
+<a :href="withBase('/internals/')"><strong>Internals</strong><span>The scheduler, the disk and network models, and guided exploration.</span></a>
 
 </div>
 

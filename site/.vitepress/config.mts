@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vitepress'
 
-// The Learn section's sidebar, shared by its pages.
-const learn = [
+// The Guide's sidebar: learning first, then the how-to guides. Only
+// Start is open by default; a group with the current page opens itself.
+const guide = [
   {
-    text: 'Learn',
+    text: 'Start',
     collapsed: false,
     items: [
       { text: 'Why simulate?', link: '/start/why' },
@@ -17,7 +18,7 @@ const learn = [
   },
   {
     text: 'Tutorial: a replicated KV store',
-    collapsed: false,
+    collapsed: true,
     items: [
       { text: '1. A KV store on a host', link: '/tutorial/1-a-store-on-a-host' },
       { text: '2. The network', link: '/tutorial/2-the-network' },
@@ -29,8 +30,48 @@ const learn = [
     ],
   },
   {
+    text: 'Adopting',
+    collapsed: true,
+    items: [
+      { text: 'Migrating your code', link: '/guides/migrating' },
+      { text: 'Escapes', link: '/guides/escapes' },
+      { text: "Services you don't run", link: '/guides/services' },
+      { text: 'Your own filesystem or network', link: '/guides/devices' },
+    ],
+  },
+  {
+    text: 'Writing good tests',
+    collapsed: true,
+    items: [
+      { text: 'Designing the workload', link: '/guides/workload' },
+      { text: 'Checks that mean something', link: '/guides/checks' },
+      { text: 'Assertions and your test helpers', link: '/guides/assertions' },
+      { text: 'Faking the services you call', link: '/guides/fakes' },
+      { text: 'Rare paths: Buggify', link: '/guides/buggify' },
+      { text: 'Proving your checks work', link: '/guides/proving-checks' },
+    ],
+  },
+  {
+    text: 'Finding bugs',
+    collapsed: true,
+    items: [
+      { text: 'When a seed fails', link: '/guides/debugging' },
+      { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
+      { text: 'Running in CI', link: '/guides/ci' },
+      { text: 'Using Bazel', link: '/guides/bazel' },
+    ],
+  },
+  {
+    text: 'Extending',
+    collapsed: true,
+    items: [
+      { text: 'Your own devices', link: '/guides/custom-devices' },
+      { text: 'Your own faults', link: '/guides/custom-faults' },
+    ],
+  },
+  {
     text: 'Background',
-    collapsed: false,
+    collapsed: true,
     items: [
       { text: 'Limits', link: '/limits' },
       { text: 'Related work', link: '/related-work' },
@@ -50,63 +91,21 @@ export default defineConfig({
   lastUpdated: false,
   themeConfig: {
     nav: [
-      { text: 'Learn', link: '/start/why', activeMatch: '^/(start|tutorial)/|^/(limits|related-work)' },
-      { text: 'Guides', link: '/guides/migrating', activeMatch: '^/guides/' },
-      { text: 'How it works', link: '/internals/', activeMatch: '^/internals/' },
+      { text: 'Guide', link: '/start/why', activeMatch: '^/(start|tutorial|guides)/|^/(limits|related-work)' },
+      { text: 'Internals', link: '/internals/', activeMatch: '^/internals/' },
       { text: 'Reference', link: '/reference/api', activeMatch: '^/reference/' },
       { text: 'Case studies', link: '/case-studies/', activeMatch: '^/case-studies/' },
     ],
     // One sidebar per top-level section, so each shows only its own pages.
     sidebar: {
-      '/start/': learn,
-      '/tutorial/': learn,
-      '/limits': learn,
-      '/related-work': learn,
-      '/guides/': [
-        {
-          text: 'Adopting',
-          collapsed: false,
-          items: [
-            { text: 'Migrating your code', link: '/guides/migrating' },
-            { text: 'Escapes', link: '/guides/escapes' },
-            { text: "Services you don't run", link: '/guides/services' },
-            { text: 'Your own filesystem or network', link: '/guides/devices' },
-          ],
-        },
-        {
-          text: 'Writing good tests',
-          collapsed: false,
-          items: [
-            { text: 'Designing the workload', link: '/guides/workload' },
-            { text: 'Checks that mean something', link: '/guides/checks' },
-            { text: 'Assertions and your test helpers', link: '/guides/assertions' },
-            { text: 'Faking the services you call', link: '/guides/fakes' },
-            { text: 'Rare paths: Buggify', link: '/guides/buggify' },
-            { text: 'Proving your checks work', link: '/guides/proving-checks' },
-          ],
-        },
-        {
-          text: 'Finding bugs',
-          collapsed: false,
-          items: [
-            { text: 'When a seed fails', link: '/guides/debugging' },
-            { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
-            { text: 'Running in CI', link: '/guides/ci' },
-            { text: 'Using Bazel', link: '/guides/bazel' },
-          ],
-        },
-        {
-          text: 'Extending',
-          collapsed: false,
-          items: [
-            { text: 'Your own devices', link: '/guides/custom-devices' },
-            { text: 'Your own faults', link: '/guides/custom-faults' },
-          ],
-        },
-      ],
+      '/start/': guide,
+      '/tutorial/': guide,
+      '/limits': guide,
+      '/related-work': guide,
+      '/guides/': guide,
       '/internals/': [
         {
-          text: 'How it works',
+          text: 'Internals',
           collapsed: false,
           items: [
             { text: 'Architecture', link: '/internals/' },

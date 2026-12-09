@@ -5,6 +5,25 @@
 Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page below with its code, and the API (`go doc -all`), is in [llms-full.txt](llms-full.txt). For exact signatures run `go doc github.com/prince776/go-dst-kit/dsttest` (and /dst, /fault, /check). Agent skills: `skills/` in the module (see Using with coding agents). Machine-readable output: `-dst.json=-`, `dst explain -json`, `dst trace -json`.
 
 
+## Start
+
+- [Why simulate?](start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Quickstart](start/quickstart.md): In ten minutes you'll test a tiny note store and watch the simulation find three bugs in twenty lines of code that look correct.
+- [The mental model](start/concepts.md): Your code reaches goroutines, time, locks, files and the network through a `*dst.World` instead of calling the standard library directly.
+- [What you get out of the box](start/out-of-the-box.md): A test names its faults, its checks and its workload.
+- [Using with coding agents](start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
+- [FAQ](start/faq.md): The questions newcomers ask first.
+
+## Tutorial: a replicated KV store
+
+- [1. A KV store on a host](tutorial/1-a-store-on-a-host.md): Over seven chapters, you'll grow a key-value (KV) store into a replicated service.
+- [2. The network](tutorial/2-the-network.md): In this chapter, the clients will reach the KV store over TCP, on a simulated network that the seed can cut and reset.
+- [3. Disks and crashes](tutorial/3-disks-and-crashes.md): This chapter makes the KV store durable.
+- [4. A replica, and fresh reads](tutorial/4-checks.md): Clients now also read, and each read must return the latest acknowledged write, even while a second copy of the data lags behind.
+- [5. Faking a service](tutorial/5-faking-a-service.md): Real services call other services that you don't run.
+- [6. A failing seed](tutorial/6-a-failing-seed.md): This chapter tracks down a bug that leaves no clue in the logs.
+- [7. CI and guided exploration](tutorial/7-ci-and-guided-exploration.md): The test is finished.
+
 ## Adopting
 
 - [Migrating your code](guides/migrating.md): To test an existing Go service or library in simulation, its code must do everything that waits or is nondeterministic through a `*dst.World`.
@@ -33,7 +52,16 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Your own devices](guides/custom-devices.md): Read this page when your program uses something on its host besides the disk and the network, for example:
 - [Your own faults](guides/custom-faults.md): The built-in faults (package `faults`) cover hosts, processes, links, disks, clocks and services.
 
-## How it works
+## Background
+
+- [Limits](limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
+- [Related work](related-work.md): Each project's claims below were checked against its own documentation in December 2026.
+- [Guide](start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Internals](internals/index.md): These pages explain how one seed decides every choice the World makes.
+- [Reference](reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
+- [Case studies](case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
+
+## Internals
 
 - [Architecture](internals/index.md): These pages explain how one seed decides every choice the World makes.
 - [The scheduler](internals/scheduler.md): Each simulated goroutine is a real goroutine, but only the one holding the baton runs.
