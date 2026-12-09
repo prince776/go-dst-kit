@@ -53,5 +53,5 @@ done
 go vet ./...
 go test -count=1 ./notes
 "$GOBIN/dstlint" ./notes
-"$GOBIN/dst" 2>&1 | grep -q 'dst explain' # the binary runs
+{ "$GOBIN/dst" 2>&1 || true; } | grep -q 'dst explain' # the binary runs (with no arguments it prints its usage and exits 2)
 echo "release smoke $v: ok"
