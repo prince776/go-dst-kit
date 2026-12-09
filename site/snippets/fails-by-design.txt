@@ -1,9 +1,6 @@
 # Snippet packages whose tests fail on purpose: a page shows the failure.
 # CI's docs job runs every other package's tests (and these never); one
 # per line, the package's directory, then why.
-quickstart/naive       the quickstart's first step: a retry charges again, caught
-quickstart/idempotent  the second step: two requests for one order at once, caught
-quickstart/locked      the third step: a fresh key per attempt, caught by a power cut
 quickstart/nosync     the quickstart's first step: no fsync, caught
 quickstart/sync       the second step: no directory fsync, caught
 quickstart/syncdir    the third step: no truncate of a torn tail, caught
