@@ -364,10 +364,14 @@
 //     LimitError whose message starts "heap:" and names its size and
 //     the limit, in a worker process and in this one (the budget of
 //     every seed at once). Memory the collector would free doesn't
-//     count. The failure depends on the machine, so it is never
-//     rerun for determinism, never bundled, and adds nothing to the
-//     run's fingerprint; a replay may not reproduce it. A recording
-//     rerun (a bundle's, a nondeterministic seed's pinpoint reruns) runs
+//     count. A baseline already holding over half the limit is
+//     collected first, so growth is measured from what was live: growth
+//     of a limit and a half or more always fails; less can hide only in
+//     garbage the process held before the run started. The failure
+//     depends on the machine, so it is never rerun for determinism,
+//     never bundled, and adds nothing to the run's fingerprint; a
+//     replay may not reproduce it. A recording rerun (a bundle's, a
+//     nondeterministic seed's pinpoint reruns) runs
 //     under no limit: what it records would push it past the limit the
 //     run it repeats kept to, and lose the bundle.
 //   - [worker-recycle] A worker whose runs left its budget of goroutines

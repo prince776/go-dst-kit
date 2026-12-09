@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,34 @@ func TestHeapLimit(t *testing.T) {
 }
 
 func decodeErrForTest(err error) error { return encodeErr(err).decode() }
+
+// Verifies: [heap-limit]
+// Fails if: a seed holding 200 MiB under a 64 MiB limit passes because
+// the process already held over half the limit in uncollected memory
+// when the run started: the sample's collection frees that baseline
+// garbage, and the growth measured against the stale baseline looks
+// under the limit. The baseline carrying a large
+// share of the limit must be collected before the run.
+func TestHeapLimitPollutedBaseline(t *testing.T) {
+	t.Cleanup(func() { sink = nil })
+	// Pollution the way a busy test process leaves it: written-then-
+	// dropped memory, with the automatic collection off so none of it
+	// has been collected by the time the run starts.
+	old := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(old)
+	for range 8 {
+		b := make([]byte, 32<<20)
+		b[0] = 1
+		runtime.KeepAlive(b)
+	}
+	r := newRunner(t, heapOpts(execution.Budget{Heap: 64 << 20}, true), hog(200, true))
+	defer r.Close()
+	res, _ := r.runAll([]Path{{Seed: 1}}, 1, false)
+	var lim *LimitError
+	if !errors.As(res[0].Err, &lim) || !lim.heap {
+		t.Fatalf("200 MiB held under a 64 MiB limit over a polluted baseline: err = %v, want a heap LimitError", res[0].Err)
+	}
+}
 
 // Verifies: [heap-limit]
 // Fails if: heapCheck samples before heapEvery steps, or after a

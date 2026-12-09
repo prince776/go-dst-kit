@@ -13,6 +13,9 @@ import (
 // then every heapEvery steps, and once at the end (a read of three
 // runtime metrics, about a microsecond), and confirmed after a garbage
 // collection, so garbage the collector hasn't reached yet isn't counted.
+// The baseline is the memory in use at the run's start, collected first
+// when it already holds over half the limit, so garbage the process held
+// before the run can hide no more than a limit and a half of growth.
 // The failure is the machine's: what the runtime holds depends on its
 // version, its settings and the other seeds running in this process, so
 // it is never part of a run's fingerprint (it ends the run; it adds
@@ -32,6 +35,19 @@ const heapEvery = 256
 func newHeapCheck(limit uint64) *heapCheck {
 	h := &heapCheck{limit: limit, every: heapEvery, inUse: execution.HeapInUse}
 	h.base = h.inUse()
+	// Garbage in the baseline hides the run's growth: a sample over the
+	// limit collects, and the growth measured against the stale baseline
+	// can look under it (a seed holding 200 MiB under a 64 MiB limit
+	// passed over a 261 MiB baseline). When the
+	// baseline already holds a large share of the limit, that is likely
+	// enough to hide growth up to a limit and a half: collect it, so the
+	// baseline is what was live and the run's own growth is measured
+	// exactly. A worker a few MiB into a budget of hundreds never pays
+	// (none of a 2000-seed sweep's baselines reached half its limit).
+	if h.base > h.limit/2 {
+		runtime.GC()
+		h.base = h.inUse()
+	}
 	h.next = 1
 	return h
 }
