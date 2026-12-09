@@ -197,7 +197,7 @@ func (c *Chan[T]) Send(v T) {
 	w := &Waiter[T]{t: s.Current(), Val: v}
 	c.sendq = append(c.sendq, w)
 	w.racePark()
-	s.Park(fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size))
+	s.ParkLazy(func() string { return fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size) })
 	c.RaceWoke(w, false)
 	raceOn()
 	if w.ClosedPanic {
@@ -219,7 +219,7 @@ func (c *Chan[T]) Recv() (T, bool) {
 	w := &Waiter[T]{t: s.Current()}
 	c.recvq = append(c.recvq, w)
 	w.racePark()
-	s.Park(fmt.Sprintf("receive from %s (empty)", c))
+	s.ParkLazy(func() string { return fmt.Sprintf("receive from %s (empty)", c) })
 	c.RaceWoke(w, true)
 	raceOn()
 	return w.Val, w.OK

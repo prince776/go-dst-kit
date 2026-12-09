@@ -331,9 +331,16 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
 		inc := c.w.m.Inc()
+		name := ""
+		if sched.RaceSim() {
+			name = funcName(f) // on the caller's task, not the canceller's (race spike)
+		}
 		return c.AfterFunc(func() {
+			if name == "" {
+				name = funcName(f)
+			}
 			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
-			c.w.s.SpawnFor(inc, "AfterDone "+funcName(f), f)
+			c.w.s.SpawnFor(inc, "AfterDone "+name, f)
 		})
 	}
 	return afterDoneStd(ctx, f)

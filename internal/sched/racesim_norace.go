@@ -6,6 +6,8 @@ import "unsafe"
 
 // The race spike's hooks, without -race: nothing (see racesim_race.go).
 
+const raceSim = false
+
 func RaceSim() bool { return false }
 
 func raceOff()                          {}

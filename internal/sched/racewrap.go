@@ -85,6 +85,12 @@ func (s *Scheduler) Park(why string) {
 	raceOn()
 }
 
+func (s *Scheduler) ParkLazy(why func() string) {
+	raceOff()
+	s.parkLazySync(why)
+	raceOn()
+}
+
 func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 	raceOff()
 	s.atomicPointSync(addr, write)

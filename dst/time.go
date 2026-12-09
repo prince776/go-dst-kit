@@ -31,6 +31,7 @@ type Timer struct {
 	w    *World
 	ev   sched.Timer
 	fn   func() // AfterFunc
+	name string // AfterFunc's goroutine name, read on the arming task (race spike)
 }
 
 // NewTimer is time.NewTimer.
@@ -82,8 +83,14 @@ func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
-	if t.fn != nil {
-		sched.RaceRelease(unsafe.Pointer(t)) // the race spike: arming happens before the callback
+	if t.fn != nil && sched.RaceSim() {
+		// The race spike: arming happens before the callback; and the
+		// callback's name is read here, on the task, so the loop never
+		// reads the program's closure.
+		if t.name == "" {
+			t.name = funcName(t.fn)
+		}
+		sched.RaceRelease(unsafe.Pointer(t))
 	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
 }
@@ -94,11 +101,13 @@ type timerFire Timer
 func (f *timerFire) Fire() {
 	t := (*Timer)(f)
 	if t.fn != nil {
-		fn := t.fn
+		fn, name := t.fn, t.name
 		if sched.RaceSim() {
 			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.fn() }
+		} else {
+			name = funcName(t.fn)
 		}
-		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), fn)
+		t.w.s.Spawn(t.w.m, "AfterFunc "+name, fn)
 		return
 	}
 	t.C.sim.TrySend(t.w.Now())

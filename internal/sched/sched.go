@@ -757,6 +757,7 @@ type Task struct {
 	state      state
 	killed     bool
 	blocked    string
+	blockedFn  func() string // a reason built only when read (ParkLazy), with blocked == ""
 	sleepTimer Timer  // the wake-up of the current Sleep (Interrupt stops it)
 	steps      uint64 // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
@@ -948,7 +949,16 @@ func (s *Scheduler) pick() *Task {
 
 // Rand returns a generator for one named consumer, derived from the seed
 // and the label only. Adding a consumer never changes another's stream.
-func (s *Scheduler) Rand(label string) *rand.Rand { return rand.New(s.stream(label)) }
+func (s *Scheduler) Rand(label string) *rand.Rand { return rand.New(quietPCG{s.stream(label)}) }
+
+// quietPCG is a stream as a rand.Source whose draws the race detector
+// doesn't instrument (go:norace, with PCG.Uint64 inlined into it): a
+// stream's state is the kit's, drawn by whichever task or the loop holds
+// the baton. The draws are the PCG's, unchanged.
+type quietPCG struct{ p *rand.PCG }
+
+//go:norace
+func (q quietPCG) Uint64() uint64 { return q.p.Uint64() }
 
 func (s *Scheduler) stream(label string) *rand.PCG {
 	k := labelKey(label)
@@ -977,8 +987,13 @@ func (o ownedSource) Uint64() uint64 {
 	if !o.s.Reads() {
 		return rand.Uint64() // not a stream's: the run's draws stay as they were
 	}
-	return o.pcg.Uint64()
+	return quietDraw(o.pcg)
 }
+
+// quietDraw is a stream's draw the race detector doesn't see (quietPCG).
+//
+//go:norace
+func quietDraw(p *rand.PCG) uint64 { return p.Uint64() }
 
 // Local is the run's value for key, made by mk on first use: state a
 // package-level object (a dst.Pool) keeps per simulation, so parallel
@@ -1690,6 +1705,19 @@ func (s *Scheduler) parkSync(why string) {
 	if t.killed {
 		t.end()
 	}
+}
+
+// parkLazySync is Park with a reason built only when someone reads it (a
+// deadlock report): a wait formats nothing, so no fmt state is shared
+// between tasks inside the race spike's hidden regions.
+func (s *Scheduler) parkLazySync(why func() string) {
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	t.blockedFn = why
+	s.parkSync("")
+	t.blockedFn = nil
 }
 
 // spinReads is how often a task may read one atomic variable, with
@@ -2693,7 +2721,9 @@ func (s *Scheduler) Choose(n int) int { return s.rng.IntN(n) }
 // scheduler reuses: the result is valid until the next Perm (a caller uses
 // it before its next scheduling point).
 func (s *Scheduler) Perm(n int) []int {
-	if cap(s.permBuf) < n {
+	if cap(s.permBuf) < n || raceSim {
+		// Under the race spike, a slice per call: a shared scratch is
+		// the kit's memory, written by every task that selects.
 		s.permBuf = make([]int, n)
 	}
 	p := s.permBuf[:n]
@@ -2719,6 +2749,9 @@ const sleeping = "sleep until"
 func (t *Task) why() string {
 	if t.blocked == sleeping {
 		return fmt.Sprintf("sleep until %v", t.sleepUntil)
+	}
+	if t.blocked == "" && t.blockedFn != nil {
+		return t.blockedFn()
 	}
 	return t.blocked
 }
