@@ -23,6 +23,14 @@ would run or wait on the dead host fails the run as misuse naming it:
 function needs a whole World, power the host back on (`m.PowerOn()`)
 and let its boot code judge recovery (`h.FailCheck`, below).
 
+## Reusing existing helpers and `require`
+
+A helper that takes a `testing.TB` (`mustOpen(t, ...)`, testify's
+`require` and `assert`) runs inside the simulation when you hand it
+`h.T("check")`: a failure fails the seed under that check's name. Use
+that rather than the test function's own `t`, which belongs to the
+test, not to a seed. See `site/guides/assertions.md`.
+
 ## Failing a named check from host code
 
 The natural place to judge recovery is at boot, inside the host.

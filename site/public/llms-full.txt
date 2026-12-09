@@ -189,7 +189,7 @@ acknowledged note is still in the file. It lives in an ordinary
 
 ```go
 func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // lives in the test, so it survives the host's crashes
 
@@ -231,10 +231,10 @@ func TestStore(t *testing.T) {
   when power fails, which unsynced writes survive, and every other
   choice.
 - **`Faults`** lists what may go wrong. `host.power-loss` cuts the host's
-  power. `points.latency` makes I/O calls take time, so power can fail in
-  the middle of one. `faults.PowerLossEffects()` decides what a power
-  loss does to the disk, and `faults.StrictPOSIX()` adds a few more
-  effects. Both are described below.
+  power. `faults.PowerLossEffects()` decides what a power loss does to
+  the disk, including power lost in the middle of an I/O call, and
+  `faults.StrictPOSIX()` adds a few more effects. Both are described
+  below.
 
 ### What a power loss does to the disk
 
@@ -269,7 +269,7 @@ $ go test -run TestStore
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
                 disk.torn-bytes (rate 85.7%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
+                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -387,6 +387,8 @@ the simulation supplied the histories that broke it.
   store in seven steps.
 - [Migrating your code](guides/migrating.md): bring an existing project
   onto a World.
+- [Finding rare bugs](guides/guided-exploration.md): `-dst.explore=N` forks
+  runs at rare states and works from day one, with no setup.
 
 ---
 
@@ -1940,6 +1942,9 @@ That's the tutorial. The guides go deeper:
   workload](guides/workload.md) and [Checks that mean
   something](guides/checks.md).
 - To understand a failure, read [When a seed fails](guides/debugging.md).
+- To reuse your existing test helpers and `require`/`assert` inside a
+  simulation, read [Assertions and your test helpers](guides/assertions.md).
+- To run the sweeps under Bazel, read [Using Bazel](guides/bazel.md).
 
 [What you get out of the box](start/out-of-the-box.md) lists every fault,
 detector and tool.
@@ -4772,7 +4777,7 @@ fewer). Each group is likely to be one bug.
 Without `-dst.keepgoing`, a sweep stops starting new seeds at its first
 failure. Its `N seeds from F` line then counts only the seeds already
 started, and the later failures it lists depend on the number of
-workers (`-dst.parallel`, which defaults to GOMAXPROCS) and on timing,
+workers (`-dst.parallel`; the default is GOMAXPROCS, fewer where memory is short) and on timing,
 so two machines can list different ones. The first failing seed, and
 its replay, are the same everywhere.
 
@@ -5296,7 +5301,7 @@ list `off.go` only: `on.go` is not in the target, so the tag can never be
 switched on from the Bazel command line. Tell Gazelle to defer the tag to
 Bazel (`build_tags`: "List of Go build tags Gazelle will defer to Bazel
 for evaluation"). Without it a build with the tag fails to compile, with
-`undefined: dstbugs.Bug` (we saw it). For go-dst-kit as an external
+`undefined: dstbugs.Bug`. For go-dst-kit as an external
 module:
 
 ```python
@@ -5367,9 +5372,9 @@ exploring `Run` (`-dst.explore`) gives each shard its share of the runs,
 from fresh seeds of its own residue class, explored independently: guided
 search can't be cut into disjoint pieces, but it can be run as several.
 `-dst.shard=seeds` slices even when the status file exists, `off` never.
-Under rules_go's own function sharding, `seeds` is a mistake: we ran
-four test functions with `shard_count = 2` and
-`--test_arg=-dst.shard=seeds`, and each ran half its seeds (1, 3, 5, 7)
+Under rules_go's own function sharding, `seeds` is a mistake: four
+test functions with `shard_count = 2` and
+`--test_arg=-dst.shard=seeds` each ran half their seeds (1, 3, 5, 7)
 in the one shard that has the function; in `auto`, each ran all of its
 eight, in exactly one shard.
 `Sweep`, `Explore` and `Plants` are never sliced, as they run the
@@ -8657,7 +8662,7 @@ and `dsttest.SummaryRecord`.
 		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
 		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
 		KeepPools:         false,                      // let process-wide pools carry state between seeds (-dst.keeppools)
-		Parallel:          0,                          // worker processes; default GOMAXPROCS
+		Parallel:          0,                          // worker processes; default GOMAXPROCS, capped by memory (a quarter of it at 512 MiB each)
 		KeepGoing:         false,                      // report every failing seed
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
 		Points:            map[string]dsttest.Point{}, // fault-point overrides by name prefix
@@ -9125,6 +9130,25 @@ The repository holds four modules: the root, `integration/dstgrpc`,
 `v0.3.0`, `integration/dstgrpc/v…`, `integration/x/v…`, `dstlint/v…`),
 and all four start at v0.3.0. [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
 
+## Who maintains it
+
+The project has a single maintainer for now: the owner of the
+[repository](https://github.com/prince776/go-dst-kit). Only the owner
+can merge changes to `main`, tag a release and publish its modules.
+Issues and pull requests are welcome and answered on a best-effort
+basis; no response time is promised.
+
+Security problems go through GitHub's private vulnerability reporting
+(the repository's **Security** tab, **Report a vulnerability**), as
+[`SECURITY.md`](https://github.com/prince776/go-dst-kit/blob/main/SECURITY.md)
+describes, not through a public issue. They are handled best-effort too.
+
+If the maintainer is unavailable, a fork keeps working: the module is
+plain Go with no dependencies, a tag is immutable once the proxy has it,
+and the retract and version policy above holds for what was released. A
+fork changes the module path in its `go.mod` and ships its own tags; the
+original's versions stay fetchable and keep their guarantees.
+
 ---
 
 <!-- page: reference/performance.md -->
@@ -9134,11 +9158,11 @@ and all four start at v0.3.0. [`RELEASING.md`](https://github.com/prince776/go-d
 This page measures what production code pays for using a World, and how
 fast a simulation runs.
 
-Measured on **an Apple M1 (darwin/arm64), Go 1.25.0, at commit
-d701da2**, with `GOMAXPROCS=4`. To rerun:
+Measured at the v0.3.0 release candidate (commit 9293b70) on **Linux,
+an Intel Xeon Platinum 8488C (AWS c7i.4xlarge), Go 1.27.4**. To rerun:
 
 ```sh
-tools/perf.sh -ref <older tag or commit>   # needs benchstat on PATH or $BENCHSTAT
+tools/perf.sh -ref <previous tag>   # needs benchstat on PATH or $BENCHSTAT
 ```
 
 Ops run with `-cpu 1` (ns/op is CPU cost), 10 times each, compared by
@@ -9153,45 +9177,59 @@ The `Raw` and `Real` benchmarks in `dst/bench_compare_test.go`,
 
 | Operation | std | real World | Allocations (std → real) |
 |---|---|---|---|
-| Uncontended `Mutex` | 13.75ns | 13.77ns (~) | 0 → 0 |
-| `RWMutex` read | 14.08ns | 14.14ns (~) | 0 → 0 |
-| `WaitGroup` Add/Done/Wait | 14.69ns | 15.05ns (+2.5%) | 0 → 0 |
-| `Once.Do` (done) | 0.53ns | 0.53ns (+1.4%) | 0 → 0 |
-| Contended `Mutex` | 15.3ns | 17.2ns (+12%, ±13% noise) | 0 → 0 |
-| `Cond.Signal` | 2.24ns | 3.53ns (+1.3ns: one call frame) | 0 → 0 |
-| Spawn a goroutine | 265ns | 279ns (+5.3%) | 1 → 1 |
-| Channel round trip | 247ns | 268ns (+8.6%) | 0 → 0 |
-| `context.WithTimeout` + cancel | 324ns | 325ns (~) | 4 → 4 |
-| `time.Timer` arm + stop | 142ns | 163ns (+15%) | 3 → 4 |
-| `rand` Uint64 | 4.73ns | 5.31ns (+0.6ns) | 0 → 0 |
-| `dst.Call` around an op (raw: a direct call) | 0.96ns | 2.24ns (+1.3ns) | 0 → 0 |
-| `signal.NotifyContext` + stop | 9.02µs | 9.06µs (~) | 9 → 9 |
-| File read | 1.51µs | 1.51µs (~) | 0 → 0 |
-| `os.Open` + close (under a root `Dir`) | 13.87µs | 13.92µs (~) | 4 → 5 |
-| `fsync` | 2.99ms | 3.00ms (~) | 0 → 0 |
-| TCP round trip | 17.3µs | 17.4µs (~) | 0 → 0 |
-| HTTP request | 29.7µs | 29.8µs (~) | 63 → 63 |
-| `dst.Select` (reflection) vs native `select` | 53ns | 289ns | 0 → 8 |
+| Uncontended `Mutex` | 15.2ns | 16.1ns (+5.8%) | 0 → 0 |
+| Contended `Mutex` | 19.4ns | 19.3ns (~) | 0 → 0 |
+| `RWMutex` read | 14.9ns | 15.4ns (+4.0%) | 0 → 0 |
+| `WaitGroup` Add/Done/Wait | 20.6ns | 25.6ns (+24%) | 0 → 0 |
+| `Once.Do` (done) | 0.62ns | 0.62ns (~) | 0 → 0 |
+| `Cond.Signal` | 2.8ns | 4.2ns (+1.4ns: one call frame) | 0 → 0 |
+| Spawn a goroutine | 437ns | 449ns (+2.7%) | 1 → 1 |
+| Channel round trip | 449ns | 469ns (+4.7%) | 0 → 0 |
+| `context.WithTimeout` + cancel | 544ns | 543ns (~) | 4 → 4 |
+| `time.Timer` arm + stop | 224ns | 254ns (+14%) | 3 → 4 |
+| `rand` Uint64 | 5.6ns | 7.1ns (+1.4ns) | 0 → 0 |
+| `dst.Call` around an op (raw: a direct call) | 1.4ns | 3.1ns (+1.7ns) | 0 → 0 |
+| `signal.NotifyContext` + stop | 18.5µs | 19.2µs (~) | 9 → 9 |
+| File read | 775ns | 767ns (-1.0%) | 0 → 0 |
+| `os.Open` + close | 2.31µs | 2.18µs (-5.7%) | 4 → 3 |
+| `os.Open` + close (under a root `Dir`) | | 2.38µs | 5 |
+| `fsync` | 3.58ms | 3.44ms (~) | 0 → 0 |
+| TCP round trip | 5.67µs | 5.68µs (~) | 0 → 0 |
+| HTTP request | 19.6µs | 19.6µs (~) | 65 → 65 |
+| `dst.Select` (reflection) vs native `select` | 68ns | 420ns | 0 → 8 |
+| `dst.Select2` | 68ns | 78ns | 0 → 0 |
 
-(~): no difference at p<0.05.
+(~): no difference at p<0.05. The geomean over all operations is +21%,
+dominated by `Select` and the atomics below; an operation's cost in a
+real program is the line that matters.
+
+The atomics (`Int32`, `Int64`, `Uint32`, `Uint64`, `Uintptr`, `Bool`,
+`Pointer`, `Value`) cost the same as `sync/atomic`, within noise, for
+`Add` and `Store`. A `Load` that std inlines to 0.3ns costs 0.6ns, and a
+`CompareAndSwap` costs about 2 to 4ns more (8ns against 6ns for the
+integers; 11.7ns against 8.1ns for `Pointer`). None allocates.
 
 The exceptions:
 
 - **`Timer`:** one small allocation more (it wraps `time.Timer`), about
-  20ns.
-- **`os.Open` under `realworld.Options{Dir: ...}`:** one allocation more
-  (a wrapper keeping the opened name), under 0.5% of an open. With no
+  30ns.
+- **`os.Open` under `realworld.Options{Dir: ...}`:** two allocations
+  more than without `Dir` (a wrapper keeping the opened name). With no
   `Dir`, Open returns the `*os.File`.
-- **`Cond.Signal` and `dst.Call`:** one call frame more, about 1.3ns.
+- **`Cond.Signal`, `dst.Call` and `rand`:** one call frame more, about
+  1.5ns.
+- **`WaitGroup`:** about 5ns more per Add/Done/Wait round.
 - **`dst.Select`** uses reflection. On a hot path use `dst.Select2` or
-  `dst.Select3` (about 61ns), or `Chan.Raw` with a native `select`.
+  `dst.Select3` (about 78ns), or `Chan.Raw` with a native `select`.
 
 ## The gate: production didn't get slower
 
 `tools/perf.sh -ref OLD` fails if any real-World operation is more than
-5% slower than at `OLD` (p<0.05), or allocates more. Measured against
-the code before the hosts-and-faults design, d701da2 **passes**,
-with every operation within noise.
+5% slower than at `OLD` (p<0.05), or allocates more. Run against the
+last pre-release tag (v0.2.0) as the baseline, it **passes**: the
+geomean over the operations is -3.85%, `Open` allocates two fewer
+times, and every other operation is within 5%. From the next release the
+baseline is the previous release.
 
 ## Simulation speed
 
@@ -9199,29 +9237,37 @@ Per operation (`Sim` benchmarks, one simulated host):
 
 | Operation | ns/op | Allocations |
 |---|---|---|
-| Spawn a goroutine | 1.73µs | 6 |
-| Contended `Mutex` (a scheduling point) | 420ns | 0 |
-| A real `Mutex` beside a simulation | 21.9ns | 0 |
-| Channel round trip | 3.0µs | 8 |
-| `context.WithTimeout` + cancel | 575ns | 8 |
-| Timer arm + stop | 296ns | 4 |
-| File read | 1.85µs | 2 |
-| Open + close | 610ns | 3 |
-| `fsync` | 1.63µs | 4 |
-| TCP round trip | 3.9µs | 37 |
-| HTTP request | 36.7µs | 244 |
-| `rand` Uint64 | 4.49ns | 0 |
+| Spawn a goroutine | 3.20µs | 6 |
+| Contended `Mutex` (a scheduling point) | 794ns | 0 |
+| A real `Mutex` beside a simulation | 32.4ns | 0 |
+| Channel round trip | 5.57µs | 8 |
+| `dst.Select2` | 2.75µs | 4 |
+| Make a channel | 907ns | 2 |
+| `Sleep` (virtual time) | 902ns | 1 |
+| `context.WithTimeout` + cancel | 619ns | 7 |
+| Timer arm + stop | 300ns | 3 |
+| `Now` | 11.1ns | 0 |
+| Atomic `Int64` operation | 44.8ns | 0 |
+| File read | 3.68µs | 2 |
+| Open + close | 1.45µs | 4 |
+| `fsync` | 3.18µs | 4 |
+| TCP round trip | 6.96µs | 35 |
+| HTTP request | 67.5µs | 261 |
+| `rand` Uint64 | 5.9ns | 0 |
 
-The simulated disk and network are faster than the real ones, because
-they make no system calls. Goroutines and channels are slower, because
-each operation is a traced scheduling decision.
+The simulation does not make system calls, so `fsync` costs 3µs where a
+real one costs milliseconds, and a TCP round trip is within 25% of a
+loopback one. Everything that is a scheduling decision, goroutines,
+channels, locks that wait, is an order of magnitude slower than the
+real one, because each operation is traced.
 
 A whole sweep's cost scales with its steps: a step is one scheduling
 decision, and its cost is the system code that runs between two
 decisions. A storage engine doing compactions and block encoding runs
 fewer steps per second than a gossip library. Seeds run in parallel by
-default (`-dst.parallel`, GOMAXPROCS), so a sweep's wall time is about
-CPU time over cores.
+default (`-dst.parallel`: GOMAXPROCS, fewer where a quarter of memory
+holds fewer 512 MiB workers), so a sweep's wall time is about CPU time
+over workers.
 
 ---
 
@@ -9269,14 +9315,18 @@ seed under the check's name, and `FailNow` ends the simulated goroutine
 that called it. Simulated code that misuses the test function's own `t`
 fails the seed rather than passing: a `runtime.Goexit` (`t.FailNow`,
 `require.*`) from a goroutine of the run, including an `Always` check,
-which used to hang the run, and a `t.Errorf`, which a worker process
-used to drop.
+and a `t.Errorf` from a worker process.
 Faults are declared in package `fault` and enabled by name
 (`fault.Enable("host.power-loss", "link.cut")`, or groups such as
 `faults.PowerLossEffects()`). Every seed runs in a worker process and
-draws its own fault mix, its own schedule and its own timings.
+draws its own fault mix, its own schedule and its own timings. A fault
+schedule or parameter that can mean nothing (`Periodic(0)`, `Every(0,
+0)`, a negative duration, an inverted range, a share outside [0, 1])
+panics where it is written, naming the call; `Every`'s per-run mean is
+at least `fault.MinEveryMean` (1 ms). Disk faults reach a disk wrapped
+by your own type that has an `Unwrap`, as `dst.As` follows it.
 
-A call to a service (`dst.Call`) goes to a host that stands for
+A call to a service (`dst.Call`, `dst.Do`) goes to a host that stands for
 something outside the cluster — a payment provider, a cloud API — with
 a fake standing in for it. The operation is
 `func(ctx context.Context) (T, error)`: the context `Call` hands it
@@ -9284,26 +9334,52 @@ carries the service host's World, with no cancellation from the caller,
 so a request the service received is finished even when the caller
 gives up (the caller still gives up at its own deadline). The work is
 the service host's: a crash, power loss or kill of the service host
-ends the in-flight work and its effect never lands; a crash of the
-caller's host doesn't. Faults on the call decide whether it fails
-before or after acting, or slows down.
+ends the in-flight work and its effect never lands, and a `dst.Do`
+waiting on it ends with `ErrInjected` instead of waiting for good; a
+crash of the caller's host doesn't end the service's work. Faults on
+the call decide whether it fails before or after acting, or slows
+down.
 
-### Workers and memory
+### Safe defaults
 
-The default number of workers is GOMAXPROCS, but no more than a quarter
-of the machine's memory holds at 512 MiB each (at least 1): an 8-core
-16 GB laptop runs 8, a 4 GB box 2. On Linux the memory counted is the
-least of the machine's and the process's cgroup limit (v2 `memory.max`,
-else v1), so a 4 GB container on a 64 GB host counts as 4 GB. A sweep
-the memory capped says so in its summary line; `-dst.parallel` sets the
-count. A worker is replaced when it has used up its budget
-(`-dst.budget`: runs, parked goroutines, heap), and a seed whose memory
-grows past the worker's heap budget while it runs fails as a
-`LimitError` starting `heap:`, with its size and the limit and the usual
-replay line, instead of taking the worker down. That failure depends on
-the machine: it is not rerun for determinism, has no bundle, may not
-reproduce on replay, and never enters a fingerprint. `-dst.budget=heap:0`
-turns the limit off.
+A sweep protects the machine it runs on and the test's own answers
+without any option set.
+
+- **Memory-capped workers.** The default number of workers is
+  GOMAXPROCS, but no more than a quarter of the machine's memory holds
+  at 512 MiB each (at least 1): an 8-core 16 GB laptop runs up to 8, a
+  4 GB box 2. On Linux the memory counted is the least of the machine's
+  and the process's cgroup limit (v2 `memory.max`, else v1), so a 4 GB
+  container on a 64 GB host counts as 4 GB. A sweep the memory capped
+  says so in its summary line; `-dst.parallel` sets the count.
+- **A heap limit that fails the seed.** A worker is replaced when it has
+  used up its budget (`-dst.budget`: runs, parked goroutines, heap). A
+  seed whose memory grows past the worker's heap budget while it runs
+  fails as a `LimitError` starting `heap:`, with its size and the limit
+  and the usual replay line, instead of taking the worker down. That
+  failure depends on the machine: it is not rerun for determinism, has
+  no bundle, may not reproduce on replay, and never enters a
+  fingerprint. Bundle and pinpoint reruns run under no limit, so a
+  failing seed still gets its bundle. `-dst.budget=heap:0` turns the
+  limit off.
+- **Pools emptied per seed.** Each seed starts from emptied
+  process-wide pools (see "Process-wide pools" below).
+- **Determinism reruns in fresh workers.** The first seeds run twice,
+  the second time in a worker that has run nothing else, and a seed
+  whose history differs fails as nondeterministic, with the first step
+  that diverged. The reruns are served ahead of ordinary seeds, so a
+  nondeterministic seed is found early, and none starts after a
+  deadline cut.
+- **Misuse of the test's own `t` fails the seed.** `FailNow`, `Fatal`
+  or `Skip` from a goroutine of the run, and `t.Errorf` from a worker,
+  are reported rather than dropped or hung. A `T` used from a goroutine
+  the World didn't start (a finalizer) is recorded as misuse and
+  returned from; it never ends that goroutine.
+- **Wrapping seed ranges are refused.** A range whose seeds would pass
+  2^64-1 fails the test before running any, saying where to start. A
+  lock shared by several simulations (a package-level `dst.Mutex`) is
+  reported as that misuse, not as a generic deadlock. A `WaitGroup`
+  reused before the previous `Wait` returned panics, as `sync`'s does.
 
 ### Finding bugs
 
@@ -9350,27 +9426,46 @@ Your own faults plug into the same machinery as the built-ins.
 
 ### Bazel
 
-A new guide, [Using Bazel](guides/bazel.md), covers dstlint as a nogo
-analyzer, the `dstbugs` tag with Gazelle (`# gazelle:build_tags
-dstbugs`), and what follows. `dsttest` now reads Bazel's test
-environment:
+The guide [Using Bazel](https://github.com/prince776/go-dst-kit/blob/main/site/guides/bazel.md) covers dstlint as a nogo
+analyzer and the `dstbugs` tag with Gazelle (`# gazelle:build_tags
+dstbugs`). `dsttest` reads Bazel's test environment:
 
 - `TEST_TOTAL_SHARDS` and `TEST_SHARD_INDEX`: `Run` takes the seeds whose
   offset from the first is the index modulo the total (an exploring `Run`
   its share of the runs) and touches `TEST_SHARD_STATUS_FILE`, unless the
   runner already sharded by test function (rules_go's test main, which
-  has touched the status file): then `Run` stays whole. New flag
-  `-dst.shard=auto|seeds|off`. A replay with `-dst.seed` ignores shards.
+  has touched the status file): then `Run` stays whole. The flag
+  `-dst.shard=auto|seeds|off` picks. A replay with `-dst.seed` ignores
+  shards.
 - `TEST_TIMEOUT` and `-test.timeout` (`t.Deadline`): a sweep stops
   starting seeds a margin before the deadline and **fails the test**,
-  naming how many seeds ran (new `Report.NotRun`). It used to be killed
-  at the deadline with no report: a sweep that would have been killed by
-  the test timeout now reports what it did.
+  naming how many seeds ran (`Report.NotRun`), instead of being killed
+  at the deadline with no report.
 - `TEST_UNDECLARED_OUTPUTS_DIR`: failure bundles go under its
   `dst-bundles/` when `-dst.bundle` is unset, so Bazel keeps them under
   `test.outputs/` (`outputs.zip` with `--zip_undeclared_test_outputs`).
 - With `TEST_TARGET` set, the failure's `replay:` line is a `bazel test`
-  command, not a `go test` line (it named a package path Bazel can't run).
+  command, not a `go test` line.
+
+### Device models
+
+The built-in disk and network are models, and the contract suites
+(`device/devicetest`) check them against the real ones.
+
+- A disk `Sync` covers only the writes issued before it started: a write
+  made while it is in flight is not made durable by it, as `fsync(2)`
+  promises. A directory sync is the same. `OpenFile` with `O_TRUNC` is a
+  power-loss point, as `Truncate` is.
+- A file is held in memory, so a write, truncate or `Preallocate` past
+  1 GiB fails with `EFBIG` and changes nothing.
+- A read deadline already past wins over buffered data, as Go's network
+  does: the `Read` times out. `SetWriteDeadline` wakes a `Write` parked
+  on a full window. A dial's error names the address once resolved.
+- `dsthttp`'s `Client` on a network of the program's own keeps every
+  field of the caller's client (`Timeout`, `Jar`, `CheckRedirect`,
+  `Transport`) and swaps only the dial.
+- The [limits page](https://github.com/prince776/go-dst-kit/blob/main/site/limits.md) lists what the network and
+  disk models leave out.
 
 ### Compatibility
 
@@ -9380,18 +9475,79 @@ promised from v1: the packages, the flags, the JSON records, the corpus
 format, and the laws (each `Verified:` statement in the package docs,
 with a test that fails if it stops holding). A seed replays exactly
 with the same code, kit version, Go release and architecture; the
-determinism golden pins 32 seeds' histories across platforms. Each seed
-starts from emptied process-wide pools (`sync.Pool`s such as
+determinism golden pins 32 seeds' histories across platforms. The golden's
+histories are recorded at v0.3.0: they include the disk's `Sync` window
+and the `O_TRUNC` power-loss point (see "Device models"). A seed's
+history changes only by a change made on purpose, with a line here.
+
+### Process-wide pools
+
+Each seed starts from emptied process-wide pools (`sync.Pool`s such as
 `encoding/json/v2`'s encoders), so earlier seeds in a worker can't
 change its schedule: two GCs per seed, a few milliseconds
 (`-dst.keeppools` skips them). The determinism check reruns a seed in a
 worker that has run nothing else.
 
-Seed histories changed on 2026-12-09, before the release: a disk Sync
-now covers only what was issued before it started (a write made while
-it is in flight is no longer made durable by it), and `OpenFile` with
-`O_TRUNC` is a power-loss point, as `Truncate` is. 3 of the golden's 32
-seeds run differently, and a seed recorded before then may not replay.
+### Performance
+
+Measured at the release candidate on Linux (Intel Xeon Platinum 8488C,
+Go 1.27.4); the numbers and the method are on the site's [performance
+page](https://github.com/prince776/go-dst-kit/blob/main/site/reference/performance.md).
+
+- **Production.** The real World is a passthrough. Against the standard
+  library a call costs 0 to 2 ns more (a mutex 15.2 against 16.1 ns, a
+  goroutine spawn 437 against 449 ns, a `Timer` 224 against 254 ns with
+  one allocation more), and file, TCP, HTTP, `fsync` and `context`
+  operations are within noise. `dst.Select` uses reflection (68 ns
+  native, 420 ns); `dst.Select2` is 78 ns. The perf gate (no real-World
+  operation more than 5% slower, no more allocations) passes, with a
+  geomean of -3.85% against the last pre-release tag.
+- **Simulation.** A goroutine spawn costs 3.2 us, a channel round trip
+  5.6 us, a contended mutex 0.8 us, a simulated `fsync` 3.2 us (a real
+  one takes milliseconds), a TCP round trip 7 us and an HTTP request
+  67 us. A sweep's cost scales with the steps it takes; seeds run in
+  parallel.
+
+### Laws
+
+Each law is a `Verified:` statement in a package's doc comment, named
+`[id]`, with a test that fails if it stops holding (`tools/cmd/checklaws`
+keeps the list true). 541 laws, by package:
+
+- **`cmd/dst`** (6): diff-first-divergence, diff-shows-the-step, dst-exit-codes, dst-replay-checks, explain-names-stuck, explain-points-home
+- **`cmd/dstbench`** (4): baseline-failure-exits, dst-flags-forwarded-or-refused, explore-counts-roots, partial-is-flagged
+- **`device`** (2): public-face, streams-namespaced
+- **`device/devicetest`** (3): lifecycle-catches, no-datagrams-skips, suite-catches
+- **`device/simdisk`** (36): append-is-atomic, behaves-like-os, capabilities, corrupt, crash-explores, crash-is-legal, crash-lost-kinds, crash-within-bounds, data-writeback, dirs-own-stream, dirs-unordered, disk-stall, error-latency, file-size-capped, fill-stall-report, flags-rejected, fsync-error-forgets, fsync-keeps-path, full-stays-full, holes-append-prefix, holes-once-per-file, holes-ordered, holes-own-stream, holes-report-exact, io-error-does-nothing, kill-keeps-cache, linearizable, meta-error-does-nothing, mount-dir-checked, o-sync, open-files, stat-is-snapshot, stop-faults-ends-stall, sync-covers-before, sync-is-durable, torn-at-pages
+- **`device/simnet`** (31): accept-deadline, behaves-like-net, close-unread-resets, conns-forgotten, crash-is-silent, deadline-wins, dial-arrives-once, dial-dies-with-boot, error-once, freeze-answers-nothing, half-close, heal-may-reset, heal-waits-retransmission, ip-hosts, keep-alive, kill-closes-sockets, links-per-seed, loss-delays, net-behaves-like-os, net-faults-within-bounds, net-linearizable, net-surface-accounted, partition-stalls, power-loss-drops-held, reset-keeps-received, retransmission-timeout, socket-options, stream-is-exact, syn-retransmits, write-window, writes-whole
+- **`dst`** (63): as-unwraps, atomic-is-a-scheduling-point, atomic-is-sync-atomic, atomic-plain-off-task, atomic-skip-when-alone, atomic-spin-progresses, atomic-unchanged-elsewhere, call-done-ctx-never-runs, call-fail-after-runs, call-fail-never-runs, call-latency-honours-ctx, capabilities-fall-back, chdir, cond-wakes-within-step, ctx-carries-world, ctx-helper-world-wins, ctx-world-is-the-callers, current-is-the-callers, dead-holder-reported, devices-by-name, double-unlock-panics, foreign-ctx-fails, from-context-falls-back, from-context-real-cost, getwd-abs, gosched-stays-runnable, huge-durations-saturate, in-step-wakes, link-is-a-dir-change, link-shares-data, lock-dies-with-process, lock-exclusive, lock-is-a-scheduling-point, nil-case-is-empty, nil-func-panics, no-touch-after-release, notify-context, or-falls-back, pools-dont-cross-seeds, pools-reuse, process-name, procs-are-the-runtimes, procs-drawn-per-seed, raw-is-the-channel, real-done-is-ctx-done, real-is-std, real-never-injects, real-without-realworld, same-code-both-worlds, select-picks-ready, shared-lock-is-misuse, simulated-takes-nil, since-is-monotonic, step-quiet, step-real, steps-stop-there, ticker-reset-positive, timer-chans-receive-only, timer-chans-unbuffered, timers-follow-world-clock, wait-follows-done, wg-reuse-panics, yield-waits-for-progress
+- **`dst/dstbugs`** (3): hits-count-reaches, off-is-free, on-reads-env
+- **`dstlint`** (31): flags-atomic, flags-call-op-ctx, flags-cgo, flags-context-watcher, flags-dst-current, flags-escapes, flags-exit, flags-from-context, flags-gc-timing, flags-global-mutable, flags-global-primitive, flags-hidden-order, flags-iter-pull, flags-map-order, flags-now-sub, flags-pooled-world-value, flags-process-state, flags-real-clock-methods, flags-real-world, flags-root-context, flags-run-order, flags-setup-state, flags-step-result, flags-unset-world, names-rules, only-rules, real-world-tests-unchecked, respects-ok, respects-opt-in, says-scope, server-advice
+- **`dstlint/cmd/dstmigrate`** (25): atomic-retype, counts-placeholders, ctx-done-recv, dot-imports-reported, fallback-after-nil-check, flags-checked-first, foreign-by-type, foreign-select, func-values, gosched-advice, inexact-is-kept, labeled-select, loads-or-says-why, lstat-keeps-links, marks-simulated, migrated-lints-and-simulates, named-chan-types, own-world-param, process-calls, recv-helper-per-package, recv-in-any-assignment, renamed-imports, second-run-no-op, try-select-keeps-names, world-from-context
+- **`dstlint/internal/subst`** (4): page-generated, table-covers-dst, table-rewrites-tested, table-rows-match
+- **`dsttest`** (131): after-kill-fails, always-checked, at-boot-is-power-on, boot-faults-first, boots-are-no-ones-work, breakat-stops-there, bundle-complete, bundle-in-test-outputs, bundle-replays, bundle-stacks-the-run, bundle-zero-cost, call-crosses-to-services, cap-holds, carriers-earliest, corpus-entry-versioned, corrupt-reported, crash-mix, cut-owners, devices-released, down-world-fs, down-world-misuse, drop-keeps-draws, exec-same, exit-restarts, expected-coverage, explore-known-failures, explore-spreads, fail-check-named, failures-replay, fault-settings-are-the-runs, faults-in-phase, faults-independent, faults-line-says-test-power-off, faults-numbered, finds-planted-bugs, fork-strike, fork-strike-prefix, fresh-seeds, globals-outlive-processes, goroutines-are-the-live-ones, gray-explores, gray-mild, gray-udp, happens-gated, heap-limit, host-and-process, host-pause-holds, html-self-contained, hung-seed-says-so, intervals-covered, io-power-loss-restarts, json-records, keepgoing-lists-all, kill-keeps-writes, kill-mid-io, killed-defers-dont-write, latency-through-wrappers, limits-hold, losses-are-final, mass-restart, mount-in-tree, nested-injection, never-crash, no-seed-in-coordinator, nondeterminism-located, nondeterminism-reported, nondeterministic-bundles, notes-cross-processes, old-incarnation-never-runs, on-release-called, one-history-per-seed, outages-explore, outer-tb-flip, overlap-refused, panic-fail-stop, path-roundtrip, plants-caught-by-their-checks, plants-explore, points-only-in-fault-phase, points-overrides-not-dropped, pools-emptied-between-seeds, process-end-is-one-seed, progress-explored, quiet-is-complement, rate-is-the-runs, recovery-phase, released-runs-hollow, replay-command, rerun-fresh-process, run-prints-progress, seed-flags-shape-run, seed-range-no-wrap, set-off-override, shard-splits-seeds, skew-explores, skip-is-a-refusal, slow-is-not-stuck, sometimes-in-setup, start-dir, states-explored, swarm-turns-off, sweep-honours-deadline, tb-after-run, tb-cleanup-lifo, tb-complete, tb-context, tb-error-fails-seed, tb-failnow-ends-goroutine, tb-foreign-misuse, tb-headline, tb-helper-site, tb-log-and-process, tb-shared, tb-skip-fails, tb-tempdir-simulated, terminate-exits, timeline-is-faithful, timeline-periods, user-fault-facilities, via-readable, worker-explains-early-end, worker-gomaxprocs, worker-races-reported, worker-recycle, worker-replays-earlier, worker-same-call, worker-same-path, workload-finishes, workload-never-sees-setup, worlds-not-finds-strays, wrapper-keeps-capabilities
+- **`dsttest/check`** (20): accepts-real-executions, budget-is-deterministic, decode-is-bounded, durable-follows-crashes, failed-is-absent, first-ending-wins, ids-are-stable, kv-semantics, kv-unknown-gets-are-free, lost-durable-reported, malformed-is-not-a-violation, matches-brute-force, partitions-independently, recover-finds-the-prefix, refused-is-absent, same-instant-ordered, times-are-the-worlds, unfinished-is-unknown, values-identify-writes, window-is-what-a-read-saw
+- **`dsttest/shrink`** (3): drops-carry, no-change-grows-the-run, shrink-keeps-failure
+- **`fault`** (16): capability-walk, choosers, compose, either-picks, either-spread, group-subset, injection-ranges, match-patterns, mix-resolves, params-checked, property-by-injector, range-shapes, scheduled-chance, schedules, std-only, swarm-off-share
+- **`fault/faults`** (1): no-special-access
+- **`integration/dstgrpc`** (12): closed-conn-refuses, deadline-propagates, graceful-stop-waits, interceptors-run, no-unpassable-option, own-net-dials-it, service-info, services-run-unchanged, status-as-grpc, stop-ends-calls, targets-as-grpc, wait-for-ready
+- **`integration/dsthttp`** (7): client-honours-context, flush-streams, handler-ctx-ends-with-client, handler-panic-fails-run, handlers-run-unchanged, own-net-through-it, server-options-modelled
+- **`integration/x/dstslog`** (1): stamps-sim-time
+- **`integration/x/errgroup`** (4): first-error-cancels, limit-holds, real-is-errgroup, zero-group-works
+- **`integration/x/rate`** (3): never-over-rate, real-is-x-time, wait-honours-ctx
+- **`integration/x/semaphore`** (4): acquire-honours-ctx, fifo-no-barging, never-over-size, real-is-x-sync
+- **`internal/bundle`** (2): bundle-format, steps-locate-difference
+- **`internal/devenv`** (2): caller-is-process, env-after
+- **`internal/execution`** (7): breach-never-hangs, default-workers, fresh-first, hung-worker-is-one-job, refused-worker-is-silent, unready-worker-fails-do, worker-heap-default
+- **`internal/fsmodel`** (2): model-covers-the-surface, model-is-the-os
+- **`internal/goid`** (2): goid-identifies, id-is-the-runtimes
+- **`internal/points`** (6): inactive-is-quiet, outage-fails-a-service, overrides-by-prefix, points-independent, points-vary-by-seed, stops-only-stepped
+- **`internal/sched`** (45): busy-is-not-escape, callbacks-fail-the-run, chan-matches-go, chan-panics-match-go, crash-is-final, dead-lock-hinted, dead-runs-nothing, deadlock-reported, env-per-incarnation, exit-is-a-kill, foreign-caller-survives, foreign-reads-fail, goexit-reported, hooks-dont-wait, in-c-is-escape, kill-in-run-unchanged, killed-runs-no-defers, kit-frames-arent-sites, leak-checks-exempt-halted, leak-reported, loop-goexit-no-hang, misuse-reported, nothing-leaks, one-at-a-time, one-registry, pairs-name-program-lines, pairs-same-in-every-process, panic-reported, pct-finds-starvation, pct-is-legal, pct-no-livelock, pid-per-incarnation, registry-forgets-finished, run-outlives-watcher, run-owns-its-goroutines, sample-is-the-step, seed-replays, stall-counts-from-the-baton, stall-warns-blocked, steps-name-objects, timer-livelock-reported, wakeup-survives-kill, watchdog-counts-cpu, watchdog-names-kit-code, watchdog-race-scaled
+- **`internal/simworld`** (16): clock-survives-restart, clocks-are-local, crash-restart, dead-timers-stop, mount-ancestor-busy, mounts, pause-stops-a-machine, power-loss-is-a-crash, rand-replays, runs-end, udp-blocked, udp-crash-drops, udp-faults, udp-links, udp-partition-drops, udp-pause-buffers
+- **`realworld`** (5): create-like-os, default-is-one, devices-plug-in, fs-is-os, real-is-plain-go
+- **`sim`** (2): freeze-is-heard, lifecycle-order
+- **`tools/cmd/checklaws`** (1): p-law
+- **`examples/`** (41): accurate, acked-is-durable, acked-survive, applied-is-durable, atomic, blobfs-behaves-like-os, complete, conserves, converges, counts-exactly, eventually-accurate, eventually-delivered, every-message-processed, every-request-signed, exactly-once, failed-append-vanishes, honours-faults, hubnet-behaves-like-net, hubnet-honours-faults, hubnet-lifecycle, hubnet-public-only, hubnet-reached-per-run, hubnet-released, lease-granted-when-quiet, lease-is-granted, locks-released, map-is-correct, marks-steer, money-conserved, no-duplicates, no-leaks, no-zombies, not-applied-is-true, one-holder, paid-once, queries-answered, real-and-simulated, recovery-is-a-prefix, resolves, synced-survives, writes-are-fenced
 
 ---
 
@@ -9406,7 +9562,7 @@ Each of these adoptions took a real open-source project and:
 3. added workloads, and checks proven on planted bugs;
 4. swept seeds, with plain sweeps and guided exploration.
 
-None of the findings has been reported upstream yet. Each fork holds the
+None was filed by this project. Each fork holds the
 evidence and the commands that replay each finding.
 
 ## The systems
@@ -9861,7 +10017,7 @@ reconnected 27,593 times. Found by a plain seed, 13725. The fix is that a
 completed snapshot only moves the last snapshot forward. The fix's first
 version read the last snapshot inside its condition, which takes a lock,
 which is a scheduling point, so the fix-off run changed and the seed
-passed without the fix. The fix switch is tested first now.
+passed without the fix. The fix switch is tested first.
 
 **Found only by guided exploration (6.21, 6.22).** 6.21: the leader adds
 n5 as a voter and then removes it. The removal reaches n5 alone, and then
@@ -9882,7 +10038,7 @@ exploration ties it, since half its runs are forks. See
 the fix let any such voter campaign. That brought back the hazard that
 upstream's rule guards against: a server removed long ago, which never
 learned its removal committed, campaigned forever with rising terms and
-deposed every leader (plain seed 898, with pre-vote off). The fix now
+deposed every leader (plain seed 898, with pre-vote off). The fix
 applies only with pre-vote on. A 300-seed sweep had missed the problem.
 It appeared once in about 1,000 seeds, which is why fixes are validated
 with wide sweeps.
@@ -10041,8 +10197,8 @@ chain on purpose.
 kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
 switch in the `dstbugs` build. Findings 12 to 14 came from a combined
 sweep (the workload and faults of the guided-exploration experiments,
-with every known fix on). Finding 15 came last, from the sweeps as the
-kit now stands.
+with every known fix on). Finding 15 came last, from the sweeps on
+v0.3.0.
 
 Measured on upstream rosedb @ `ebb22b6` and rosedblabs/wal @ `d2a45e0`
 (v1.3.8) with go-dst-kit v0.3.0. "Faults needed" names the profile:
@@ -10054,7 +10210,7 @@ all three).
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
-| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss and `disk.fsync-strict` | 18 of 40 seeds (17 of 40 as the kit now stands) | reported in part: wal #51 (open) |
+| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss and `disk.fsync-strict` | 18 of 40 seeds (17 of 40 on v0.3.0) | reported in part: wal #51 (open) |
 | 2 | Merge output, hint and marker are never fsynced, then installed over synced data. The next open removes the synced originals and renames the unsynced output in; a power loss keeps the renames and loses the data | M2, D1, `TestMergeOutputDurable` | power loss | 19 of 40 (26 of 40) | reported: rosedb #345 (open) |
 | 3 | A torn write at the end of the log makes `Open` fail with `invalid crc`. With a torn header, `Open` panics | R1, `TestTornTailOpens` | power loss that tears a write, and `disk.torn-bytes` | 19 of 100 (3 of 100) | reported: wal #51 (open) |
 | 4 | Iterators race with `Merge(true)`: keys silently missing from a scan, or `segment file N.SEG not found` | C2, `TestIteratorDuringMerge` | none | 40 of 40 seeds | not reported |
@@ -10070,8 +10226,8 @@ all three).
 | 14 | The merge install renames segments, hint and `MERGEFIN` and syncs only at the end. A power loss can keep `MERGEFIN`'s rename and drop the others | `TestScriptedMergeInstallOrdered` | `disk.dirs-unordered` | 5 of 200 | not reported |
 | 15 | Orphaned WAL chunks (the "chimera"): a power loss cuts the log right after a complete first or middle chunk of a multi-chunk record. The reader sees a clean end. After reopen the next record is appended behind the orphans, and the next replay joins them into one record that passes its CRCs. Decoding it panics, or returns a key and value nobody wrote | the crash and kill sweeps; a plain test on the unmodified WAL | power loss that cuts at a page boundary | about 3% of seeds under the crash profiles | not reported. wal #51's last paragraph describes the gap |
 
-"How often" is the rate as first found, with the rate under the current
-kit in parentheses where it moved. Findings 1 to 8 and 11 are rosedb or WAL
+"How often" is the rate as first found, with the rate on v0.3.0
+in parentheses where it moved. Findings 1 to 8 and 11 are rosedb or WAL
 bugs against the numbered contract above. Of the first 11, 7 had not been
 reported upstream; the others overlap open issues. Four have plain Go
 tests on upstream's own code, each on its own branch of the fork with no
@@ -10692,7 +10848,7 @@ own seed counts, and no check or fault mix changed.
 - **Recorded-history regression controls don't carry over.** The fork
   pins a guided path or a hunt seed and asserts the run passes as built
   and fails with a harness switch that reverts a premise. Pins recorded
-  on an earlier, unreleased version of the kit replay to different
+  on an earlier kit commit replay to different
   histories, and each test reports that the path no longer reaches its
   situation. The bugs are still covered by the plant table. Re-deriving
   the pins means rerunning the guided exploration and the join flood.
@@ -10903,7 +11059,7 @@ retention never removes something still needed.
 
 The fork is on branch `dst`, based on upstream commit `aad674e3`. The kit is
 vendored at `.dstkit` and wired in with a `replace` directive. The fork pins
-the kit by commit (`4b7d536`), from before v0.3.0.
+the kit by commit (`4b7d536`), so its numbers are that commit's.
 
 **The real code runs.** The harness calls wal-g's production functions:
 `HandleWALPush`, `HandleWALFetch` and the prefetcher, the backup pipeline
@@ -15178,8 +15334,8 @@ type Options struct {
 	KeepPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the
-	// machine's memory at 512 MiB each (at least 1): 8 on 16 GB, 2 on
-	// 4 GB. A run capped says so in its summary line.
+	// machine's memory at 512 MiB each (at least 1): up to 8 on 16 GB,
+	// up to 2 on 4 GB. A run capped says so in its summary line.
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
 	// first few; -dst.keepgoing sets it for Run alone.

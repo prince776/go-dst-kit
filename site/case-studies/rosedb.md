@@ -93,8 +93,8 @@ chain on purpose.
 kill and disk-error sweeps. The fork keeps each fix behind a `DSTFIX`
 switch in the `dstbugs` build. Findings 12 to 14 came from a combined
 sweep (the workload and faults of the guided-exploration experiments,
-with every known fix on). Finding 15 came last, from the sweeps as the
-kit now stands.
+with every known fix on). Finding 15 came last, from the sweeps on
+v0.3.0.
 
 Measured on upstream rosedb @ `ebb22b6` and rosedblabs/wal @ `d2a45e0`
 (v1.3.8) with go-dst-kit v0.3.0. "Faults needed" names the profile:
@@ -106,7 +106,7 @@ all three).
 
 | # | Bug | Check that caught it | Faults needed | How often | Upstream status |
 |---|---|---|---|---|---|
-| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss and `disk.fsync-strict` | 18 of 40 seeds (17 of 40 as the kit now stands) | reported in part: wal #51 (open) |
+| 1 | A new segment's directory entry is never fsynced (wal and rosedb). A power loss removes the segment and every synced write in it | D1, `TestNewSegmentDirSync` | power loss and `disk.fsync-strict` | 18 of 40 seeds (17 of 40 on v0.3.0) | reported in part: wal #51 (open) |
 | 2 | Merge output, hint and marker are never fsynced, then installed over synced data. The next open removes the synced originals and renames the unsynced output in; a power loss keeps the renames and loses the data | M2, D1, `TestMergeOutputDurable` | power loss | 19 of 40 (26 of 40) | reported: rosedb #345 (open) |
 | 3 | A torn write at the end of the log makes `Open` fail with `invalid crc`. With a torn header, `Open` panics | R1, `TestTornTailOpens` | power loss that tears a write, and `disk.torn-bytes` | 19 of 100 (3 of 100) | reported: wal #51 (open) |
 | 4 | Iterators race with `Merge(true)`: keys silently missing from a scan, or `segment file N.SEG not found` | C2, `TestIteratorDuringMerge` | none | 40 of 40 seeds | not reported |
@@ -122,8 +122,8 @@ all three).
 | 14 | The merge install renames segments, hint and `MERGEFIN` and syncs only at the end. A power loss can keep `MERGEFIN`'s rename and drop the others | `TestScriptedMergeInstallOrdered` | `disk.dirs-unordered` | 5 of 200 | not reported |
 | 15 | Orphaned WAL chunks (the "chimera"): a power loss cuts the log right after a complete first or middle chunk of a multi-chunk record. The reader sees a clean end. After reopen the next record is appended behind the orphans, and the next replay joins them into one record that passes its CRCs. Decoding it panics, or returns a key and value nobody wrote | the crash and kill sweeps; a plain test on the unmodified WAL | power loss that cuts at a page boundary | about 3% of seeds under the crash profiles | not reported. wal #51's last paragraph describes the gap |
 
-"How often" is the rate as first found, with the rate under the current
-kit in parentheses where it moved. Findings 1 to 8 and 11 are rosedb or WAL
+"How often" is the rate as first found, with the rate on v0.3.0
+in parentheses where it moved. Findings 1 to 8 and 11 are rosedb or WAL
 bugs against the numbered contract above. Of the first 11, 7 had not been
 reported upstream; the others overlap open issues. Four have plain Go
 tests on upstream's own code, each on its own branch of the fork with no

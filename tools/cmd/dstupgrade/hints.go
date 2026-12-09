@@ -5,7 +5,7 @@ import (
 )
 
 // hints: what to do where dstupgrade can't, for the kit's names that are
-// gone without a one-for-one replacement (the CHANGELOG's rows).
+// gone without a one-for-one replacement.
 var hints = []struct {
 	re   *regexp.Regexp
 	hint string
@@ -36,7 +36,7 @@ var hints = []struct {
 		"a marker dstupgrade left where Expect became Sometimes (the // TODO(dstupgrade) beside it): call it where the behaviour happens, or drop it (h.Mark(name) where the behaviour is only counted)"},
 	{regexp.MustCompile(`\bExploreOptions\b`), "Options.Explore is an ExploreOptions: Runs, By ([]string), Fresh, Strike, Budget, RootBudget, Batch"},
 	{regexp.MustCompile(`\b(Machine|NetEnv|Randomness|Timer|Waiter|Reporting|CrashKind|Spell|SpellReporter|Spells|Cuts|FaultSet|LinkOptions|Describer)\b`),
-		"a device's API is sim.Env now (CHANGELOG, \"Package dsttest\", the second table)"},
+		"a device's API is sim.Env now (package sim)"},
 }
 
 func hint(msg string) string {

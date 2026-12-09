@@ -102,7 +102,7 @@ list `off.go` only: `on.go` is not in the target, so the tag can never be
 switched on from the Bazel command line. Tell Gazelle to defer the tag to
 Bazel (`build_tags`: "List of Go build tags Gazelle will defer to Bazel
 for evaluation"). Without it a build with the tag fails to compile, with
-`undefined: dstbugs.Bug` (we saw it). For go-dst-kit as an external
+`undefined: dstbugs.Bug`. For go-dst-kit as an external
 module:
 
 ```python
@@ -173,9 +173,9 @@ exploring `Run` (`-dst.explore`) gives each shard its share of the runs,
 from fresh seeds of its own residue class, explored independently: guided
 search can't be cut into disjoint pieces, but it can be run as several.
 `-dst.shard=seeds` slices even when the status file exists, `off` never.
-Under rules_go's own function sharding, `seeds` is a mistake: we ran
-four test functions with `shard_count = 2` and
-`--test_arg=-dst.shard=seeds`, and each ran half its seeds (1, 3, 5, 7)
+Under rules_go's own function sharding, `seeds` is a mistake: four
+test functions with `shard_count = 2` and
+`--test_arg=-dst.shard=seeds` each ran half their seeds (1, 3, 5, 7)
 in the one shard that has the function; in `auto`, each ran all of its
 eight, in exactly one shard.
 `Sweep`, `Explore` and `Plants` are never sliced, as they run the

@@ -14,7 +14,7 @@ import (
 
 // #region test
 func TestStore(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...).Enable(faults.StrictPOSIX()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // lives in the test, so it survives the host's crashes
 

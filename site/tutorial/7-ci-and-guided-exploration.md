@@ -99,6 +99,9 @@ That's the tutorial. The guides go deeper:
   workload](/guides/workload) and [Checks that mean
   something](/guides/checks).
 - To understand a failure, read [When a seed fails](/guides/debugging).
+- To reuse your existing test helpers and `require`/`assert` inside a
+  simulation, read [Assertions and your test helpers](/guides/assertions).
+- To run the sweeps under Bazel, read [Using Bazel](/guides/bazel).
 
 [What you get out of the box](/start/out-of-the-box) lists every fault,
 detector and tool.

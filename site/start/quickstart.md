@@ -40,10 +40,10 @@ acknowledged note is still in the file. It lives in an ordinary
   when power fails, which unsynced writes survive, and every other
   choice.
 - **`Faults`** lists what may go wrong. `host.power-loss` cuts the host's
-  power. `points.latency` makes I/O calls take time, so power can fail in
-  the middle of one. `faults.PowerLossEffects()` decides what a power
-  loss does to the disk, and `faults.StrictPOSIX()` adds a few more
-  effects. Both are described below.
+  power. `faults.PowerLossEffects()` decides what a power loss does to
+  the disk, including power lost in the middle of an I/O call, and
+  `faults.StrictPOSIX()` adds a few more effects. Both are described
+  below.
 
 ### What a power loss does to the disk
 
@@ -79,7 +79,7 @@ $ go test -run TestStore
         faults: disk.dirs-unordered (100% of targets); disk.holes (rate 98%);
                 disk.power-loss-in-io (rate 0.149%); disk.torn (rate 72.5%);
                 disk.torn-bytes (rate 85.7%);
-                host.power-loss (every ~1.57s, for ~416ms, any host); 2 off
+                host.power-loss (every ~1.57s, for ~416ms, any host); 1 off
         replay: go test -run '^TestStore$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/nosync -dst.seed=1 -dst.v
 ```
 
@@ -168,3 +168,5 @@ the simulation supplied the histories that broke it.
   store in seven steps.
 - [Migrating your code](/guides/migrating): bring an existing project
   onto a World.
+- [Finding rare bugs](/guides/guided-exploration): `-dst.explore=N` forks
+  runs at rare states and works from day one, with no setup.

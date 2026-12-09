@@ -40,12 +40,7 @@ earlier tags (`v0.1.0`, `v0.2.0`, `dstgrpc/v0.1.0`, `dstgrpc/v0.2.0`,
 `github.com/prince776/go-dst-kit/dstgrpc`, which v0.3.0 doesn't continue:
 see "The old dstgrpc path" below.
 
-Until v0.3.0, tag a module only when an adopter must fetch a version of
-it (a `go get` from outside the repository): the next `v0.2.x` of that
-module alone (`v0.2.1`, ...; for the gRPC adapter, an
-`integration/dstgrpc/v0.2.x` would need a root that has
-`integration/`). v0.3.0 retracts those
-too.
+From v0.3.0, tag each module only when it has changes.
 
 After v0.3.0 the 0.x policy holds ([the compatibility
 page](site/reference/compatibility.md)): a minor release may break the API, a
@@ -58,7 +53,10 @@ patch release doesn't, and the CHANGELOG lists every breaking change.
 2. `tools/perf.sh -ref <previous root tag>` passes its gate: no op of
    the real World more than 5% slower at p<0.05, and no more
    allocations. Put its numbers in `site/reference/performance.md`, labelled with the
-   machine, Go release and commit.
+   machine, Go release and commit. (For the first release, `-ref v0.2.0`,
+   the last pre-release tag, stood in as the baseline of the unreleased
+   code; from the next release the baseline is the previous release's
+   tag.)
 3. The release notes list every law added, reworded or retired
    (`Verified:` lines; `git diff <previous tag> -- '*.go' | grep -A3 Verified`).
 4. The CHANGELOG's "Unreleased" heading becomes the version and date, and

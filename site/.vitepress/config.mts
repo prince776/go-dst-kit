@@ -5,8 +5,6 @@ export default defineConfig({
   title: 'go-dst-kit',
   description: 'Deterministic simulation testing for ordinary Go',
   base: process.env.SITE_BASE ?? '/',
-  // Local review only: lets the dev server answer through an ngrok tunnel.
-  vite: { server: { allowedHosts: ['.ngrok-free.app'] } },
   cleanUrls: true,
   // A Markdown copy of every page beside its HTML, for agents (llms.txt).
   buildEnd(site) {

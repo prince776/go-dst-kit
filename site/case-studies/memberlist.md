@@ -201,7 +201,7 @@ own seed counts, and no check or fault mix changed.
 - **Recorded-history regression controls don't carry over.** The fork
   pins a guided path or a hunt seed and asserts the run passes as built
   and fails with a harness switch that reverts a premise. Pins recorded
-  on an earlier, unreleased version of the kit replay to different
+  on an earlier kit commit replay to different
   histories, and each test reports that the path no longer reaches its
   situation. The bugs are still covered by the plant table. Re-deriving
   the pins means rerunning the guided exploration and the join flood.

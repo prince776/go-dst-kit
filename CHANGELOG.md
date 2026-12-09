@@ -40,14 +40,18 @@ seed under the check's name, and `FailNow` ends the simulated goroutine
 that called it. Simulated code that misuses the test function's own `t`
 fails the seed rather than passing: a `runtime.Goexit` (`t.FailNow`,
 `require.*`) from a goroutine of the run, including an `Always` check,
-which used to hang the run, and a `t.Errorf`, which a worker process
-used to drop.
+and a `t.Errorf` from a worker process.
 Faults are declared in package `fault` and enabled by name
 (`fault.Enable("host.power-loss", "link.cut")`, or groups such as
 `faults.PowerLossEffects()`). Every seed runs in a worker process and
-draws its own fault mix, its own schedule and its own timings.
+draws its own fault mix, its own schedule and its own timings. A fault
+schedule or parameter that can mean nothing (`Periodic(0)`, `Every(0,
+0)`, a negative duration, an inverted range, a share outside [0, 1])
+panics where it is written, naming the call; `Every`'s per-run mean is
+at least `fault.MinEveryMean` (1 ms). Disk faults reach a disk wrapped
+by your own type that has an `Unwrap`, as `dst.As` follows it.
 
-A call to a service (`dst.Call`) goes to a host that stands for
+A call to a service (`dst.Call`, `dst.Do`) goes to a host that stands for
 something outside the cluster — a payment provider, a cloud API — with
 a fake standing in for it. The operation is
 `func(ctx context.Context) (T, error)`: the context `Call` hands it
@@ -55,26 +59,52 @@ carries the service host's World, with no cancellation from the caller,
 so a request the service received is finished even when the caller
 gives up (the caller still gives up at its own deadline). The work is
 the service host's: a crash, power loss or kill of the service host
-ends the in-flight work and its effect never lands; a crash of the
-caller's host doesn't. Faults on the call decide whether it fails
-before or after acting, or slows down.
+ends the in-flight work and its effect never lands, and a `dst.Do`
+waiting on it ends with `ErrInjected` instead of waiting for good; a
+crash of the caller's host doesn't end the service's work. Faults on
+the call decide whether it fails before or after acting, or slows
+down.
 
-### Workers and memory
+### Safe defaults
 
-The default number of workers is GOMAXPROCS, but no more than a quarter
-of the machine's memory holds at 512 MiB each (at least 1): an 8-core
-16 GB laptop runs 8, a 4 GB box 2. On Linux the memory counted is the
-least of the machine's and the process's cgroup limit (v2 `memory.max`,
-else v1), so a 4 GB container on a 64 GB host counts as 4 GB. A sweep
-the memory capped says so in its summary line; `-dst.parallel` sets the
-count. A worker is replaced when it has used up its budget
-(`-dst.budget`: runs, parked goroutines, heap), and a seed whose memory
-grows past the worker's heap budget while it runs fails as a
-`LimitError` starting `heap:`, with its size and the limit and the usual
-replay line, instead of taking the worker down. That failure depends on
-the machine: it is not rerun for determinism, has no bundle, may not
-reproduce on replay, and never enters a fingerprint. `-dst.budget=heap:0`
-turns the limit off.
+A sweep protects the machine it runs on and the test's own answers
+without any option set.
+
+- **Memory-capped workers.** The default number of workers is
+  GOMAXPROCS, but no more than a quarter of the machine's memory holds
+  at 512 MiB each (at least 1): an 8-core 16 GB laptop runs up to 8, a
+  4 GB box 2. On Linux the memory counted is the least of the machine's
+  and the process's cgroup limit (v2 `memory.max`, else v1), so a 4 GB
+  container on a 64 GB host counts as 4 GB. A sweep the memory capped
+  says so in its summary line; `-dst.parallel` sets the count.
+- **A heap limit that fails the seed.** A worker is replaced when it has
+  used up its budget (`-dst.budget`: runs, parked goroutines, heap). A
+  seed whose memory grows past the worker's heap budget while it runs
+  fails as a `LimitError` starting `heap:`, with its size and the limit
+  and the usual replay line, instead of taking the worker down. That
+  failure depends on the machine: it is not rerun for determinism, has
+  no bundle, may not reproduce on replay, and never enters a
+  fingerprint. Bundle and pinpoint reruns run under no limit, so a
+  failing seed still gets its bundle. `-dst.budget=heap:0` turns the
+  limit off.
+- **Pools emptied per seed.** Each seed starts from emptied
+  process-wide pools (see "Process-wide pools" below).
+- **Determinism reruns in fresh workers.** The first seeds run twice,
+  the second time in a worker that has run nothing else, and a seed
+  whose history differs fails as nondeterministic, with the first step
+  that diverged. The reruns are served ahead of ordinary seeds, so a
+  nondeterministic seed is found early, and none starts after a
+  deadline cut.
+- **Misuse of the test's own `t` fails the seed.** `FailNow`, `Fatal`
+  or `Skip` from a goroutine of the run, and `t.Errorf` from a worker,
+  are reported rather than dropped or hung. A `T` used from a goroutine
+  the World didn't start (a finalizer) is recorded as misuse and
+  returned from; it never ends that goroutine.
+- **Wrapping seed ranges are refused.** A range whose seeds would pass
+  2^64-1 fails the test before running any, saying where to start. A
+  lock shared by several simulations (a package-level `dst.Mutex`) is
+  reported as that misuse, not as a generic deadlock. A `WaitGroup`
+  reused before the previous `Wait` returned panics, as `sync`'s does.
 
 ### Finding bugs
 
@@ -121,27 +151,46 @@ Your own faults plug into the same machinery as the built-ins.
 
 ### Bazel
 
-A new guide, [Using Bazel](/guides/bazel), covers dstlint as a nogo
-analyzer, the `dstbugs` tag with Gazelle (`# gazelle:build_tags
-dstbugs`), and what follows. `dsttest` now reads Bazel's test
-environment:
+The guide [Using Bazel](https://github.com/prince776/go-dst-kit/blob/main/site/guides/bazel.md) covers dstlint as a nogo
+analyzer and the `dstbugs` tag with Gazelle (`# gazelle:build_tags
+dstbugs`). `dsttest` reads Bazel's test environment:
 
 - `TEST_TOTAL_SHARDS` and `TEST_SHARD_INDEX`: `Run` takes the seeds whose
   offset from the first is the index modulo the total (an exploring `Run`
   its share of the runs) and touches `TEST_SHARD_STATUS_FILE`, unless the
   runner already sharded by test function (rules_go's test main, which
-  has touched the status file): then `Run` stays whole. New flag
-  `-dst.shard=auto|seeds|off`. A replay with `-dst.seed` ignores shards.
+  has touched the status file): then `Run` stays whole. The flag
+  `-dst.shard=auto|seeds|off` picks. A replay with `-dst.seed` ignores
+  shards.
 - `TEST_TIMEOUT` and `-test.timeout` (`t.Deadline`): a sweep stops
   starting seeds a margin before the deadline and **fails the test**,
-  naming how many seeds ran (new `Report.NotRun`). It used to be killed
-  at the deadline with no report: a sweep that would have been killed by
-  the test timeout now reports what it did.
+  naming how many seeds ran (`Report.NotRun`), instead of being killed
+  at the deadline with no report.
 - `TEST_UNDECLARED_OUTPUTS_DIR`: failure bundles go under its
   `dst-bundles/` when `-dst.bundle` is unset, so Bazel keeps them under
   `test.outputs/` (`outputs.zip` with `--zip_undeclared_test_outputs`).
 - With `TEST_TARGET` set, the failure's `replay:` line is a `bazel test`
-  command, not a `go test` line (it named a package path Bazel can't run).
+  command, not a `go test` line.
+
+### Device models
+
+The built-in disk and network are models, and the contract suites
+(`device/devicetest`) check them against the real ones.
+
+- A disk `Sync` covers only the writes issued before it started: a write
+  made while it is in flight is not made durable by it, as `fsync(2)`
+  promises. A directory sync is the same. `OpenFile` with `O_TRUNC` is a
+  power-loss point, as `Truncate` is.
+- A file is held in memory, so a write, truncate or `Preallocate` past
+  1 GiB fails with `EFBIG` and changes nothing.
+- A read deadline already past wins over buffered data, as Go's network
+  does: the `Read` times out. `SetWriteDeadline` wakes a `Write` parked
+  on a full window. A dial's error names the address once resolved.
+- `dsthttp`'s `Client` on a network of the program's own keeps every
+  field of the caller's client (`Timeout`, `Jar`, `CheckRedirect`,
+  `Transport`) and swaps only the dial.
+- The [limits page](https://github.com/prince776/go-dst-kit/blob/main/site/limits.md) lists what the network and
+  disk models leave out.
 
 ### Compatibility
 
@@ -151,15 +200,76 @@ promised from v1: the packages, the flags, the JSON records, the corpus
 format, and the laws (each `Verified:` statement in the package docs,
 with a test that fails if it stops holding). A seed replays exactly
 with the same code, kit version, Go release and architecture; the
-determinism golden pins 32 seeds' histories across platforms. Each seed
-starts from emptied process-wide pools (`sync.Pool`s such as
+determinism golden pins 32 seeds' histories across platforms. The golden's
+histories are recorded at v0.3.0: they include the disk's `Sync` window
+and the `O_TRUNC` power-loss point (see "Device models"). A seed's
+history changes only by a change made on purpose, with a line here.
+
+### Process-wide pools
+
+Each seed starts from emptied process-wide pools (`sync.Pool`s such as
 `encoding/json/v2`'s encoders), so earlier seeds in a worker can't
 change its schedule: two GCs per seed, a few milliseconds
 (`-dst.keeppools` skips them). The determinism check reruns a seed in a
 worker that has run nothing else.
 
-Seed histories changed on 2026-12-09, before the release: a disk Sync
-now covers only what was issued before it started (a write made while
-it is in flight is no longer made durable by it), and `OpenFile` with
-`O_TRUNC` is a power-loss point, as `Truncate` is. 3 of the golden's 32
-seeds run differently, and a seed recorded before then may not replay.
+### Performance
+
+Measured at the release candidate on Linux (Intel Xeon Platinum 8488C,
+Go 1.27.4); the numbers and the method are on the site's [performance
+page](https://github.com/prince776/go-dst-kit/blob/main/site/reference/performance.md).
+
+- **Production.** The real World is a passthrough. Against the standard
+  library a call costs 0 to 2 ns more (a mutex 15.2 against 16.1 ns, a
+  goroutine spawn 437 against 449 ns, a `Timer` 224 against 254 ns with
+  one allocation more), and file, TCP, HTTP, `fsync` and `context`
+  operations are within noise. `dst.Select` uses reflection (68 ns
+  native, 420 ns); `dst.Select2` is 78 ns. The perf gate (no real-World
+  operation more than 5% slower, no more allocations) passes, with a
+  geomean of -3.85% against the last pre-release tag.
+- **Simulation.** A goroutine spawn costs 3.2 us, a channel round trip
+  5.6 us, a contended mutex 0.8 us, a simulated `fsync` 3.2 us (a real
+  one takes milliseconds), a TCP round trip 7 us and an HTTP request
+  67 us. A sweep's cost scales with the steps it takes; seeds run in
+  parallel.
+
+### Laws
+
+Each law is a `Verified:` statement in a package's doc comment, named
+`[id]`, with a test that fails if it stops holding (`tools/cmd/checklaws`
+keeps the list true). 541 laws, by package:
+
+- **`cmd/dst`** (6): diff-first-divergence, diff-shows-the-step, dst-exit-codes, dst-replay-checks, explain-names-stuck, explain-points-home
+- **`cmd/dstbench`** (4): baseline-failure-exits, dst-flags-forwarded-or-refused, explore-counts-roots, partial-is-flagged
+- **`device`** (2): public-face, streams-namespaced
+- **`device/devicetest`** (3): lifecycle-catches, no-datagrams-skips, suite-catches
+- **`device/simdisk`** (36): append-is-atomic, behaves-like-os, capabilities, corrupt, crash-explores, crash-is-legal, crash-lost-kinds, crash-within-bounds, data-writeback, dirs-own-stream, dirs-unordered, disk-stall, error-latency, file-size-capped, fill-stall-report, flags-rejected, fsync-error-forgets, fsync-keeps-path, full-stays-full, holes-append-prefix, holes-once-per-file, holes-ordered, holes-own-stream, holes-report-exact, io-error-does-nothing, kill-keeps-cache, linearizable, meta-error-does-nothing, mount-dir-checked, o-sync, open-files, stat-is-snapshot, stop-faults-ends-stall, sync-covers-before, sync-is-durable, torn-at-pages
+- **`device/simnet`** (31): accept-deadline, behaves-like-net, close-unread-resets, conns-forgotten, crash-is-silent, deadline-wins, dial-arrives-once, dial-dies-with-boot, error-once, freeze-answers-nothing, half-close, heal-may-reset, heal-waits-retransmission, ip-hosts, keep-alive, kill-closes-sockets, links-per-seed, loss-delays, net-behaves-like-os, net-faults-within-bounds, net-linearizable, net-surface-accounted, partition-stalls, power-loss-drops-held, reset-keeps-received, retransmission-timeout, socket-options, stream-is-exact, syn-retransmits, write-window, writes-whole
+- **`dst`** (63): as-unwraps, atomic-is-a-scheduling-point, atomic-is-sync-atomic, atomic-plain-off-task, atomic-skip-when-alone, atomic-spin-progresses, atomic-unchanged-elsewhere, call-done-ctx-never-runs, call-fail-after-runs, call-fail-never-runs, call-latency-honours-ctx, capabilities-fall-back, chdir, cond-wakes-within-step, ctx-carries-world, ctx-helper-world-wins, ctx-world-is-the-callers, current-is-the-callers, dead-holder-reported, devices-by-name, double-unlock-panics, foreign-ctx-fails, from-context-falls-back, from-context-real-cost, getwd-abs, gosched-stays-runnable, huge-durations-saturate, in-step-wakes, link-is-a-dir-change, link-shares-data, lock-dies-with-process, lock-exclusive, lock-is-a-scheduling-point, nil-case-is-empty, nil-func-panics, no-touch-after-release, notify-context, or-falls-back, pools-dont-cross-seeds, pools-reuse, process-name, procs-are-the-runtimes, procs-drawn-per-seed, raw-is-the-channel, real-done-is-ctx-done, real-is-std, real-never-injects, real-without-realworld, same-code-both-worlds, select-picks-ready, shared-lock-is-misuse, simulated-takes-nil, since-is-monotonic, step-quiet, step-real, steps-stop-there, ticker-reset-positive, timer-chans-receive-only, timer-chans-unbuffered, timers-follow-world-clock, wait-follows-done, wg-reuse-panics, yield-waits-for-progress
+- **`dst/dstbugs`** (3): hits-count-reaches, off-is-free, on-reads-env
+- **`dstlint`** (31): flags-atomic, flags-call-op-ctx, flags-cgo, flags-context-watcher, flags-dst-current, flags-escapes, flags-exit, flags-from-context, flags-gc-timing, flags-global-mutable, flags-global-primitive, flags-hidden-order, flags-iter-pull, flags-map-order, flags-now-sub, flags-pooled-world-value, flags-process-state, flags-real-clock-methods, flags-real-world, flags-root-context, flags-run-order, flags-setup-state, flags-step-result, flags-unset-world, names-rules, only-rules, real-world-tests-unchecked, respects-ok, respects-opt-in, says-scope, server-advice
+- **`dstlint/cmd/dstmigrate`** (25): atomic-retype, counts-placeholders, ctx-done-recv, dot-imports-reported, fallback-after-nil-check, flags-checked-first, foreign-by-type, foreign-select, func-values, gosched-advice, inexact-is-kept, labeled-select, loads-or-says-why, lstat-keeps-links, marks-simulated, migrated-lints-and-simulates, named-chan-types, own-world-param, process-calls, recv-helper-per-package, recv-in-any-assignment, renamed-imports, second-run-no-op, try-select-keeps-names, world-from-context
+- **`dstlint/internal/subst`** (4): page-generated, table-covers-dst, table-rewrites-tested, table-rows-match
+- **`dsttest`** (131): after-kill-fails, always-checked, at-boot-is-power-on, boot-faults-first, boots-are-no-ones-work, breakat-stops-there, bundle-complete, bundle-in-test-outputs, bundle-replays, bundle-stacks-the-run, bundle-zero-cost, call-crosses-to-services, cap-holds, carriers-earliest, corpus-entry-versioned, corrupt-reported, crash-mix, cut-owners, devices-released, down-world-fs, down-world-misuse, drop-keeps-draws, exec-same, exit-restarts, expected-coverage, explore-known-failures, explore-spreads, fail-check-named, failures-replay, fault-settings-are-the-runs, faults-in-phase, faults-independent, faults-line-says-test-power-off, faults-numbered, finds-planted-bugs, fork-strike, fork-strike-prefix, fresh-seeds, globals-outlive-processes, goroutines-are-the-live-ones, gray-explores, gray-mild, gray-udp, happens-gated, heap-limit, host-and-process, host-pause-holds, html-self-contained, hung-seed-says-so, intervals-covered, io-power-loss-restarts, json-records, keepgoing-lists-all, kill-keeps-writes, kill-mid-io, killed-defers-dont-write, latency-through-wrappers, limits-hold, losses-are-final, mass-restart, mount-in-tree, nested-injection, never-crash, no-seed-in-coordinator, nondeterminism-located, nondeterminism-reported, nondeterministic-bundles, notes-cross-processes, old-incarnation-never-runs, on-release-called, one-history-per-seed, outages-explore, outer-tb-flip, overlap-refused, panic-fail-stop, path-roundtrip, plants-caught-by-their-checks, plants-explore, points-only-in-fault-phase, points-overrides-not-dropped, pools-emptied-between-seeds, process-end-is-one-seed, progress-explored, quiet-is-complement, rate-is-the-runs, recovery-phase, released-runs-hollow, replay-command, rerun-fresh-process, run-prints-progress, seed-flags-shape-run, seed-range-no-wrap, set-off-override, shard-splits-seeds, skew-explores, skip-is-a-refusal, slow-is-not-stuck, sometimes-in-setup, start-dir, states-explored, swarm-turns-off, sweep-honours-deadline, tb-after-run, tb-cleanup-lifo, tb-complete, tb-context, tb-error-fails-seed, tb-failnow-ends-goroutine, tb-foreign-misuse, tb-headline, tb-helper-site, tb-log-and-process, tb-shared, tb-skip-fails, tb-tempdir-simulated, terminate-exits, timeline-is-faithful, timeline-periods, user-fault-facilities, via-readable, worker-explains-early-end, worker-gomaxprocs, worker-races-reported, worker-recycle, worker-replays-earlier, worker-same-call, worker-same-path, workload-finishes, workload-never-sees-setup, worlds-not-finds-strays, wrapper-keeps-capabilities
+- **`dsttest/check`** (20): accepts-real-executions, budget-is-deterministic, decode-is-bounded, durable-follows-crashes, failed-is-absent, first-ending-wins, ids-are-stable, kv-semantics, kv-unknown-gets-are-free, lost-durable-reported, malformed-is-not-a-violation, matches-brute-force, partitions-independently, recover-finds-the-prefix, refused-is-absent, same-instant-ordered, times-are-the-worlds, unfinished-is-unknown, values-identify-writes, window-is-what-a-read-saw
+- **`dsttest/shrink`** (3): drops-carry, no-change-grows-the-run, shrink-keeps-failure
+- **`fault`** (16): capability-walk, choosers, compose, either-picks, either-spread, group-subset, injection-ranges, match-patterns, mix-resolves, params-checked, property-by-injector, range-shapes, scheduled-chance, schedules, std-only, swarm-off-share
+- **`fault/faults`** (1): no-special-access
+- **`integration/dstgrpc`** (12): closed-conn-refuses, deadline-propagates, graceful-stop-waits, interceptors-run, no-unpassable-option, own-net-dials-it, service-info, services-run-unchanged, status-as-grpc, stop-ends-calls, targets-as-grpc, wait-for-ready
+- **`integration/dsthttp`** (7): client-honours-context, flush-streams, handler-ctx-ends-with-client, handler-panic-fails-run, handlers-run-unchanged, own-net-through-it, server-options-modelled
+- **`integration/x/dstslog`** (1): stamps-sim-time
+- **`integration/x/errgroup`** (4): first-error-cancels, limit-holds, real-is-errgroup, zero-group-works
+- **`integration/x/rate`** (3): never-over-rate, real-is-x-time, wait-honours-ctx
+- **`integration/x/semaphore`** (4): acquire-honours-ctx, fifo-no-barging, never-over-size, real-is-x-sync
+- **`internal/bundle`** (2): bundle-format, steps-locate-difference
+- **`internal/devenv`** (2): caller-is-process, env-after
+- **`internal/execution`** (7): breach-never-hangs, default-workers, fresh-first, hung-worker-is-one-job, refused-worker-is-silent, unready-worker-fails-do, worker-heap-default
+- **`internal/fsmodel`** (2): model-covers-the-surface, model-is-the-os
+- **`internal/goid`** (2): goid-identifies, id-is-the-runtimes
+- **`internal/points`** (6): inactive-is-quiet, outage-fails-a-service, overrides-by-prefix, points-independent, points-vary-by-seed, stops-only-stepped
+- **`internal/sched`** (45): busy-is-not-escape, callbacks-fail-the-run, chan-matches-go, chan-panics-match-go, crash-is-final, dead-lock-hinted, dead-runs-nothing, deadlock-reported, env-per-incarnation, exit-is-a-kill, foreign-caller-survives, foreign-reads-fail, goexit-reported, hooks-dont-wait, in-c-is-escape, kill-in-run-unchanged, killed-runs-no-defers, kit-frames-arent-sites, leak-checks-exempt-halted, leak-reported, loop-goexit-no-hang, misuse-reported, nothing-leaks, one-at-a-time, one-registry, pairs-name-program-lines, pairs-same-in-every-process, panic-reported, pct-finds-starvation, pct-is-legal, pct-no-livelock, pid-per-incarnation, registry-forgets-finished, run-outlives-watcher, run-owns-its-goroutines, sample-is-the-step, seed-replays, stall-counts-from-the-baton, stall-warns-blocked, steps-name-objects, timer-livelock-reported, wakeup-survives-kill, watchdog-counts-cpu, watchdog-names-kit-code, watchdog-race-scaled
+- **`internal/simworld`** (16): clock-survives-restart, clocks-are-local, crash-restart, dead-timers-stop, mount-ancestor-busy, mounts, pause-stops-a-machine, power-loss-is-a-crash, rand-replays, runs-end, udp-blocked, udp-crash-drops, udp-faults, udp-links, udp-partition-drops, udp-pause-buffers
+- **`realworld`** (5): create-like-os, default-is-one, devices-plug-in, fs-is-os, real-is-plain-go
+- **`sim`** (2): freeze-is-heard, lifecycle-order
+- **`tools/cmd/checklaws`** (1): p-law
+- **`examples/`** (41): accurate, acked-is-durable, acked-survive, applied-is-durable, atomic, blobfs-behaves-like-os, complete, conserves, converges, counts-exactly, eventually-accurate, eventually-delivered, every-message-processed, every-request-signed, exactly-once, failed-append-vanishes, honours-faults, hubnet-behaves-like-net, hubnet-honours-faults, hubnet-lifecycle, hubnet-public-only, hubnet-reached-per-run, hubnet-released, lease-granted-when-quiet, lease-is-granted, locks-released, map-is-correct, marks-steer, money-conserved, no-duplicates, no-leaks, no-zombies, not-applied-is-true, one-holder, paid-once, queries-answered, real-and-simulated, recovery-is-a-prefix, resolves, synced-survives, writes-are-fenced

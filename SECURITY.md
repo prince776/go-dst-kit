@@ -28,5 +28,7 @@ standard library (`realworld`).
 
 Use GitHub's private vulnerability reporting: the repository's
 **Security** tab, **Report a vulnerability**. Please don't open a public
-issue. Expect a reply within a week. Fixes ship in a patch release of the
+issue. The project has a single maintainer for now ([who maintains
+it](site/reference/compatibility.md#who-maintains-it)), so replies and
+fixes are best-effort. Fixes ship in a patch release of the
 latest minor version, with a CHANGELOG entry once it's public.

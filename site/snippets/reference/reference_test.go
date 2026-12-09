@@ -23,7 +23,7 @@ func options() dsttest.Options {
 		StrictEscapes:     false,                      // fail a run blocked outside the World (-dst.strict)
 		DeterminismChecks: 5,                          // first seeds run twice, the second in another process; -1 for none
 		KeepPools:         false,                      // let process-wide pools carry state between seeds (-dst.keeppools)
-		Parallel:          0,                          // worker processes; default GOMAXPROCS
+		Parallel:          0,                          // worker processes; default GOMAXPROCS, capped by memory (a quarter of it at 512 MiB each)
 		KeepGoing:         false,                      // report every failing seed
 		Clock:             dsttest.ClockOptions{},     // host clock offsets and drift
 		Points:            map[string]dsttest.Point{}, // fault-point overrides by name prefix

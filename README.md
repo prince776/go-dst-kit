@@ -27,7 +27,7 @@ acknowledged note after each restart:
 <!-- sample: snippets/readme/readme_test.go#test (checksamples keeps this copy in sync) -->
 ```go
 func TestNotes(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss", "points.latency").Enable(faults.PowerLossEffects()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // the test's record: it survives the host's crashes
 
@@ -74,6 +74,9 @@ hides, in ten minutes.
   links), clocks and the services you fake. Each seed draws its own mix.
 - **Detectors** that fail a seed on their own: deadlocks, stuck work,
   panics, nondeterminism, and code escaping the World.
+- **Guided exploration** (`-dst.explore=N`): forks runs at rare states,
+  finding bugs a plain sweep needs thousands of seeds for. Use it from
+  day one; it needs no setup.
 - **Debugging**: replay any seed with a log of every step. `dst explain`
   says where to look, and `-dst.breakat` stops a debugger at a step.
 - **Checks you can trust**: a planted bug proves each check catches what

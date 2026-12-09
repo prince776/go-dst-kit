@@ -206,3 +206,22 @@ The repository holds four modules: the root, `integration/dstgrpc`,
 `integration/x` and `dstlint`. Each is versioned on its own (tags
 `v0.3.0`, `integration/dstgrpc/v…`, `integration/x/v…`, `dstlint/v…`),
 and all four start at v0.3.0. [`RELEASING.md`](https://github.com/prince776/go-dst-kit/blob/main/RELEASING.md) gives the order.
+
+## Who maintains it
+
+The project has a single maintainer for now: the owner of the
+[repository](https://github.com/prince776/go-dst-kit). Only the owner
+can merge changes to `main`, tag a release and publish its modules.
+Issues and pull requests are welcome and answered on a best-effort
+basis; no response time is promised.
+
+Security problems go through GitHub's private vulnerability reporting
+(the repository's **Security** tab, **Report a vulnerability**), as
+[`SECURITY.md`](https://github.com/prince776/go-dst-kit/blob/main/SECURITY.md)
+describes, not through a public issue. They are handled best-effort too.
+
+If the maintainer is unavailable, a fork keeps working: the module is
+plain Go with no dependencies, a tag is immutable once the proxy has it,
+and the retract and version policy above holds for what was released. A
+fork changes the module path in its `go.mod` and ships its own tags; the
+original's versions stay fetchable and keep their guarantees.

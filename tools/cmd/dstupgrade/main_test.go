@@ -16,7 +16,7 @@ import (
 // Restart, stay; a second run changes nothing.
 // Fails if: a rewrite is lost, renames a name that isn't the kit's, or
 // isn't idempotent; or the kit changes a name the fixture uses (update
-// both files and the CHANGELOG row).
+// both files and the rename table).
 func TestUpgrade(t *testing.T) {
 	here, err := filepath.Abs(".")
 	if err != nil {
@@ -388,7 +388,7 @@ func fetchModules(t *testing.T, dir string) {
 
 // Checks: each moved import path maps to its new one, a subpackage of a
 // moved prefix too, and nothing else moves.
-// Fails if: a CHANGELOG path row is missing or wrong.
+// Fails if: a moved path is missing or wrong.
 func TestMovePath(t *testing.T) {
 	for _, c := range [][2]string{
 		{kit + "/faults", kit + "/fault/faults"},

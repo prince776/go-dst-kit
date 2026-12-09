@@ -160,7 +160,7 @@ reconnected 27,593 times. Found by a plain seed, 13725. The fix is that a
 completed snapshot only moves the last snapshot forward. The fix's first
 version read the last snapshot inside its condition, which takes a lock,
 which is a scheduling point, so the fix-off run changed and the seed
-passed without the fix. The fix switch is tested first now.
+passed without the fix. The fix switch is tested first.
 
 **Found only by guided exploration (6.21, 6.22).** 6.21: the leader adds
 n5 as a voter and then removes it. The removal reaches n5 alone, and then
@@ -181,7 +181,7 @@ exploration ties it, since half its runs are forks. See
 the fix let any such voter campaign. That brought back the hazard that
 upstream's rule guards against: a server removed long ago, which never
 learned its removal committed, campaigned forever with rising terms and
-deposed every leader (plain seed 898, with pre-vote off). The fix now
+deposed every leader (plain seed 898, with pre-vote off). The fix
 applies only with pre-vote on. A 300-seed sweep had missed the problem.
 It appeared once in about 1,000 seeds, which is why fixes are validated
 with wide sweeps.

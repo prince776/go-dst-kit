@@ -35,7 +35,7 @@ fewer). Each group is likely to be one bug.
 Without `-dst.keepgoing`, a sweep stops starting new seeds at its first
 failure. Its `N seeds from F` line then counts only the seeds already
 started, and the later failures it lists depend on the number of
-workers (`-dst.parallel`, which defaults to GOMAXPROCS) and on timing,
+workers (`-dst.parallel`; the default is GOMAXPROCS, fewer where memory is short) and on timing,
 so two machines can list different ones. The first failing seed, and
 its replay, are the same everywhere.
 

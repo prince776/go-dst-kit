@@ -103,8 +103,8 @@ type Options struct {
 	KeepPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the
-	// machine's memory at 512 MiB each (at least 1): 8 on 16 GB, 2 on
-	// 4 GB. A run capped says so in its summary line.
+	// machine's memory at 512 MiB each (at least 1): up to 8 on 16 GB,
+	// up to 2 on 4 GB. A run capped says so in its summary line.
 	Parallel int
 	// KeepGoing reports every failing seed instead of stopping after the
 	// first few; -dst.keepgoing sets it for Run alone.

@@ -7,7 +7,7 @@ Each of these adoptions took a real open-source project and:
 3. added workloads, and checks proven on planted bugs;
 4. swept seeds, with plain sweeps and guided exploration.
 
-None of the findings has been reported upstream yet. Each fork holds the
+None was filed by this project. Each fork holds the
 evidence and the commands that replay each finding.
 
 ## The systems

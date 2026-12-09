@@ -1,9 +1,9 @@
 // Command dstupgrade is an internal tool for the kit's own forks and
 // pre-release users: it rewrites a module written against go-dst-kit
 // v0.2.x (or a main between v0.2.0 and v0.3.0) to the v0.3.0 API: the
-// renames in the CHANGELOG's tables and in RENAMES.md (beside this file)
-// that a program can do. It works from types, not text, so a rename touches only the kit's own names: a Crash method of
-// your own, or a device's, is left alone.
+// renames that a program can do (the rewrites are in rules.go). It works
+// from types, not text, so a rename touches only the kit's own names: a
+// Crash method of your own, or a device's, is left alone.
 //
 // Run it in the module to upgrade, with the tree committed (review the
 // result with git diff):

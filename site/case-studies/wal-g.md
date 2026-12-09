@@ -15,7 +15,7 @@ retention never removes something still needed.
 
 The fork is on branch `dst`, based on upstream commit `aad674e3`. The kit is
 vendored at `.dstkit` and wired in with a `replace` directive. The fork pins
-the kit by commit (`4b7d536`), from before v0.3.0.
+the kit by commit (`4b7d536`), so its numbers are that commit's.
 
 **The real code runs.** The harness calls wal-g's production functions:
 `HandleWALPush`, `HandleWALFetch` and the prefetcher, the backup pipeline
