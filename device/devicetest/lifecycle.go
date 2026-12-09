@@ -33,7 +33,7 @@ type LifecycleCheck struct {
 func NetLifecycle(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
 	for _, c := range netLifecycleChecks {
-		opts := dsttest.Options{Network: newNet, Seeds: netSeeds, FirstSeed: 1, FaultPhase: time.Minute, RecoveryPhase: time.Second, KeepGoing: true}
+		opts := inProcess(dsttest.Options{Network: newNet, Seeds: netSeeds, FirstSeed: 1, FaultPhase: time.Minute, RecoveryPhase: time.Second, KeepGoing: true})
 		rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
 			fn := c.Setup(h)
 			done := false

@@ -62,9 +62,28 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/internal/runhook"
 	"github.com/prince776/go-dst-kit/realworld"
 	"github.com/prince776/go-dst-kit/sim"
 )
+
+// inProcessForTest, when true, runs the simulated suites' sweeps in the
+// calling process instead of worker processes. Only the kit's own tests set
+// it (export_test.go), for their many chained sweeps: the suite's checks
+// hold a device to the same contracts either way ([exec-same]), and a
+// worker process per seed of each check would spend more starting (about a
+// second under -race) than running. The shipped suite keeps its sweeps in
+// worker processes.
+var inProcessForTest bool
+
+// inProcess returns opts with its runs in this process when
+// inProcessForTest is set, else opts unchanged.
+func inProcess(opts dsttest.Options) dsttest.Options {
+	if inProcessForTest {
+		opts = runhook.InProcess(opts).(dsttest.Options)
+	}
+	return opts
+}
 
 // Failure is a failed check.
 type Failure string
@@ -129,6 +148,7 @@ func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 // simCheck runs c on host "dut" for seeds 1..n.
 func simCheck(t testing.TB, c Check, n int, opts dsttest.Options, mo ...dsttest.HostOption) {
 	t.Helper()
+	opts = inProcess(opts)
 	opts.Seeds, opts.FirstSeed = n, 1
 	opts.FaultPhase, opts.RecoveryPhase = time.Second, time.Minute
 	opts.KeepGoing = true

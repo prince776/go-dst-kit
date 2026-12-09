@@ -21,3 +21,11 @@ type Runner interface {
 // New returns a Runner for test t's paths under opts (a dsttest.Options)
 // and setup (a func(*dsttest.Harness)). Set by dsttest's init.
 var New func(t testing.TB, opts, setup any) Runner
+
+// InProcess returns opts (a dsttest.Options) with its runs made in the
+// calling process instead of worker processes, as dsttest's InProcessForTest
+// does for dsttest's own tests. Set by dsttest's init; for the module's
+// other packages whose own tests chain many sweeps (device/devicetest's
+// contract checks), behind their test-only hooks: the shipped code paths
+// keep their runs in worker processes.
+var InProcess func(opts any) any

@@ -156,6 +156,10 @@ var udpChecks = []string{"udp/boundaries", "udp/close-unblocks", "udp/connected"
 // skipped (a ListenPacket of theirs that said ErrUnsupported by mistake
 // would otherwise quiet six checks).
 func TestNoDatagramsSkips(t *testing.T) {
+	// In-process: six runs of the Net suite, a sweep per check
+	// (TestSuiteCatches says why); the suite as shipped runs in workers
+	// (TestLifecycleCatches keeps that path covered).
+	devicetest.InProcessForTest(t)
 	osNet := realworld.New(realworld.Options{}).Net()
 	sim := func(err error) func(r *recorder) {
 		return func(r *recorder) {
@@ -265,6 +269,12 @@ func (i liveInfo) Size() int64 {
 // listener that won't close or a Stat whose FileInfo reads through to the
 // file, or blame another check for them.
 func TestSuiteCatches(t *testing.T) {
+	// In-process: eight runs of the suites, a sweep per check — thousands of
+	// short simulated runs, whose worker processes under -race cost about a
+	// second each to start, more than the checks take. The checks are the
+	// same either way ([exec-same]); the suite as shipped runs in workers
+	// (TestLifecycleCatches keeps that path covered).
+	devicetest.InProcessForTest(t)
 	expect := func(name string, run func(r *recorder), want []string) {
 		t.Helper()
 		r := &recorder{TB: t}

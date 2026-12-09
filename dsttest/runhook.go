@@ -12,6 +12,11 @@ func init() {
 		t.Helper()
 		return hooked{newRunner(t, opts.(Options), setup.(func(h *Harness)))}
 	}
+	runhook.InProcess = func(opts any) any {
+		o := opts.(Options)
+		o.inProcess = true
+		return o
+	}
 }
 
 // hooked is a runner for internal/runhook.
