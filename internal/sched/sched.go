@@ -425,6 +425,7 @@ type Machine struct {
 	// the network fabric), not a process of the test's.
 	Internal    bool
 	dead        bool
+	r           machineRace // the race spike's
 	s           *Scheduler
 	onCrash     []func()
 	host        *Host
@@ -758,6 +759,7 @@ type Task struct {
 	killed     bool
 	blocked    string
 	blockedFn  func() string // a reason built only when read (ParkLazy), with blocked == ""
+	reborn     bool          // the race spike: the first task of a restarted machine's incarnation
 	sleepTimer Timer         // the wake-up of the current Sleep (Interrupt stops it)
 	steps      uint64        // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
@@ -1243,6 +1245,7 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	s.noteWoke("+", t)
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
+	raceRebornSpawn(t)
 	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
 }
@@ -1260,6 +1263,7 @@ func (t *Task) String() string {
 
 func (t *Task) main(fn func(), labels context.Context) {
 	raceFirst(unsafe.Pointer(t))     // the spawner's clock (raceSpawned)
+	raceReborn(t)                    // a restarted process's first task: its earlier incarnations' clocks
 	raceOff()                        // the task's goroutine runs the kit hidden; only fn runs with its sync seen
 	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
@@ -2152,6 +2156,7 @@ func (s *Scheduler) Restart(m *Machine) {
 	m.dead = false
 	closeLast(m.down, s.now)
 	m.Incarnation++
+	raceRestarted(m)
 	s.Logf("restart %s (incarnation %d)", m.Name, m.Incarnation)
 	s.Trace(0x2e57, uint64(m.ID))
 }

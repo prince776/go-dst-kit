@@ -51,3 +51,9 @@ func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {}
 
 // RaceErrors: no reports without -race.
 func RaceErrors() int { return 0 }
+
+type machineRace struct{}
+
+func raceRestarted(m *Machine) {}
+func raceRebornSpawn(t *Task)  {}
+func raceReborn(t *Task)       {}

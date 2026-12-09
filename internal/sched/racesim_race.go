@@ -177,6 +177,36 @@ func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)
 	RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok))
+	if t != nil && t.Machine != nil {
+		RaceReleaseMerge(unsafe.Pointer(&t.Machine.r.tok))
+	}
+}
+
+// machineRace is a machine's race state: tok gathers the clock of every
+// task of the machine at each handoff; a restart's first task acquires it.
+// A process restarts after its previous incarnation died (the kit's crash
+// and restart, hidden): what the old one did happens before the new one
+// starts, as an OS orders a process's exit before its supervisor's
+// restart.
+type machineRace struct {
+	tok    byte
+	reborn bool
+}
+
+func raceRestarted(m *Machine) { m.r.reborn = raceSim }
+
+func raceRebornSpawn(t *Task) {
+	if m := t.Machine; m != nil && m.r.reborn {
+		m.r.reborn = false
+		t.reborn = true
+	}
+}
+
+// raceReborn runs as the task's goroutine starts (depth 0, as raceFirst).
+func raceReborn(t *Task) {
+	if t.reborn {
+		runtime.RaceAcquire(unsafe.Pointer(&t.Machine.r.tok))
+	}
 }
 
 // raceStart notes the process's report count at the run's start: reports
