@@ -86,7 +86,7 @@
 //     (dsthttp.Serve in simulation; excuse the production path); the
 //     http.Server type itself is not reported.
 //   - [respects-opt-in] A package is reported only when it is in scope
-//     (InScope: a non-test file imports dst, or a file says
+//     (internal/scope: a non-test file imports dst, or a file says
 //     //dst:simulated, and none says //dst:real), except for dst.Current.
 //   - [real-world-tests-unchecked] In a simulated package, a _test.go
 //     file is checked when it imports a go-dst-kit package, except one
@@ -302,6 +302,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/types/typeutil"
 
+	"github.com/prince776/go-dst-kit/dstlint/internal/scope"
 	"github.com/prince776/go-dst-kit/dstlint/internal/subst"
 )
 
@@ -331,7 +332,7 @@ var rules = []string{ruleEscape, ruleCurrent, ruleCtxWatcher, ruleRealClock, rul
 // Rules is every rule's name, as reports, //dst:ok and -disable write it.
 func Rules() []string { return slices.Clone(rules) }
 
-// Analyzer reports World escapes in simulated packages (InScope).
+// Analyzer reports World escapes in simulated packages (internal/scope).
 var Analyzer = &analysis.Analyzer{
 	Name: "dstlint",
 	Doc:  "report code in simulated packages (importing dst, or marked //dst:simulated) that escapes the dst World",
@@ -738,7 +739,7 @@ func listedUse(pass *analysis.Pass, id *ast.Ident, report func(rule string) repo
 }
 
 // optedIn reports whether the package's files are simulated code (see
-// InScope).
+// internal/scope).
 func optedIn(pass *analysis.Pass) bool {
 	in, why := scopeOf(pass)
 	if showScope {
@@ -770,7 +771,7 @@ func scopeOf(pass *analysis.Pass) (bool, string) {
 			}
 		}
 	}
-	in := InScope(real, marked, imports)
+	in := scope.InScope(real, marked, imports)
 	switch {
 	case real:
 		return in, "not checked: //dst:real"
@@ -804,15 +805,6 @@ func fileInScope(pass *analysis.Pass, f *ast.File) bool {
 
 // kitPath is the go-dst-kit module's path.
 const kitPath = "github.com/prince776/go-dst-kit"
-
-// InScope is the rule for which packages are simulated code, given
-// whether any of a package's files has a //dst:real comment, any has a
-// //dst:simulated comment, and any of its non-test files imports dst:
-// //dst:real opts a package out; otherwise it is in if it is marked or
-// imports dst.
-func InScope(real, marked, importsDst bool) bool {
-	return !real && (marked || importsDst)
-}
 
 // lineExcuse is what the //dst:ok comments reaching one line excuse.
 type lineExcuse struct {

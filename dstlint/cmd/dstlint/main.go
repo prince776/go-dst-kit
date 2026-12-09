@@ -18,6 +18,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dstlint"
 	"github.com/prince776/go-dst-kit/dstlint/internal/loadfail"
+	"github.com/prince776/go-dst-kit/dstlint/internal/scope"
 )
 
 func main() {
@@ -70,7 +71,7 @@ func args(a []string) (pats []string, tags string, tests bool) {
 
 var marker = regexp.MustCompile(`(?m)^\s*//dst:(simulated|real)\s*$`)
 
-// inScope counts the packages that are simulated code (dstlint.InScope).
+// inScope counts the packages that are simulated code (internal/scope).
 // Its packages go to loadfail.Check, which says when a load silently
 // found nothing ([loads-or-says-why]).
 func inScope(pats []string, tags string, tests bool) (int, []*packages.Package, error) {
@@ -98,7 +99,7 @@ func inScope(pats []string, tags string, tests bool) (int, []*packages.Package, 
 				imports = true
 			}
 		}
-		if dstlint.InScope(real, marked, imports) {
+		if scope.InScope(real, marked, imports) {
 			n++
 		}
 	}
