@@ -94,16 +94,7 @@ import { withBase } from 'vitepress'
 <div>
 <p class="home-code-label">Your code, after migration</p>
 
-```go
-// time.Sleep(backoff)
-w.Sleep(backoff)
-
-// os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
-f, err := w.FS().OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
-
-// go replicate(peer)
-w.Go(func() { replicate(peer) })
-```
+<<< @/snippets/home/migrate.go#migrate
 
 </div>
 
@@ -248,7 +239,7 @@ go get github.com/prince776/go-dst-kit@latest
 
 <a :href="withBase('/start/why')"><strong>Why simulate?</strong><span>What ordinary tests miss, and why a seed beats a flaky retry.</span></a>
 
-<a :href="withBase('/start/quickstart')"><strong>Quickstart</strong><span>Find three bugs in a twenty-line note store.</span></a>
+<a :href="withBase('/start/quickstart')"><strong>Quickstart</strong><span>Find three ways a payment service charges a card twice.</span></a>
 
 <a :href="withBase('/tutorial/1-a-store-on-a-host')"><strong>Tutorial</strong><span>Build and test a replicated KV store, step by step.</span></a>
 

@@ -8,7 +8,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 ## Start
 
 - [Why simulate?](https://go-dst-kit.prince776.dev/start/why.md): Distributed and storage systems usually fail in the gap between two steps:
-- [Quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md): In ten minutes you'll test a tiny note store and watch the simulation find three bugs in twenty lines of code that look correct.
+- [Quickstart](https://go-dst-kit.prince776.dev/start/quickstart.md): In ten minutes you'll test a small payment service and watch the simulation find three ways it charges a card twice: through a lost reply, two requests at once, and a power cut.
 - [The mental model](https://go-dst-kit.prince776.dev/start/concepts.md): Your code reaches goroutines, time, locks, files and the network through a `*dst.World` instead of calling the standard library directly.
 - [What you get out of the box](https://go-dst-kit.prince776.dev/start/out-of-the-box.md): A test names its faults, its checks and its workload.
 - [Using with coding agents](https://go-dst-kit.prince776.dev/start/agents.md): A coding agent can adopt the kit, write simulation tests and debug failing seeds the way you would.
@@ -56,9 +56,9 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 - [Limits](https://go-dst-kit.prince776.dev/limits.md): This page lists what a passing sweep doesn't tell you, and what the simulation doesn't model.
 - [Related work](https://go-dst-kit.prince776.dev/related-work.md): Each project's claims below were checked against its own documentation in December 2026.
-- [Guide](https://go-dst-kit.prince776.dev/start/why.md): Distributed and storage systems usually fail in the gap between two steps:
+- [Guides](https://go-dst-kit.prince776.dev/start/why.md): Distributed and storage systems usually fail in the gap between two steps:
 - [Internals](https://go-dst-kit.prince776.dev/internals/index.md): These pages explain how one seed decides every choice the World makes.
-- [Reference](https://go-dst-kit.prince776.dev/reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
+- [API Reference](https://go-dst-kit.prince776.dev/reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
 - [Case studies](https://go-dst-kit.prince776.dev/case-studies/index.md): To try the kit on real code, we adopted it on these codebases.
 
 ## Internals
