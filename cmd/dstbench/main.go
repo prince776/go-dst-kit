@@ -218,11 +218,11 @@ func orBaseline(name string) string {
 // dstForward is the -dst.* flags that make sense for every cell's sweep:
 // set on dstbench, they are forwarded to the go test children as set.
 var dstForward = map[string]bool{
-	"dst.parallel":  true,
-	"dst.strict":    true,
-	"dst.budget":    true,
-	"dst.exploreby": true,
-	"dst.bundle":    true,
+	"dst.parallel":   true,
+	"dst.strict":     true,
+	"dst.budget":     true,
+	"dst.exploreby":  true,
+	"dst.bundle":     true,
 	"dst.freshpools": true,
 }
 
