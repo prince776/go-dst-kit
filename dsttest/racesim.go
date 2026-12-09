@@ -55,7 +55,7 @@ var kitModule = strings.TrimSuffix(reflect.TypeOf(Harness{}).PkgPath(), "/dsttes
 // raceRules are the filter's rules for h's run: the kit's packages, and
 // its devices' packages, read from their types.
 func raceRules(h *Harness) racereport.Rules {
-	ru := racereport.Rules{Kit: kitModule, KitUser: []string{"examples", "site"}, Devices: map[string]bool{}}
+	ru := racereport.Rules{Kit: kitModule, KitUser: []string{"examples", "site"}, Devices: map[string]bool{}, DeviceTypes: map[string]bool{}}
 	for _, v := range h.sim.DeviceValues() {
 		t := reflect.TypeOf(v)
 		for t != nil && t.Kind() == reflect.Pointer {
@@ -63,6 +63,8 @@ func raceRules(h *Harness) racereport.Rules {
 		}
 		if t != nil && t.PkgPath() != "" {
 			ru.Devices[t.PkgPath()] = true
+			name, _, _ := strings.Cut(t.Name(), "[")
+			ru.DeviceTypes[t.PkgPath()+"."+name] = true
 		}
 	}
 	return ru

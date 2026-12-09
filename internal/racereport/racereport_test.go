@@ -13,7 +13,8 @@ import (
 const kit = "github.com/prince776/go-dst-kit"
 
 func rules() Rules {
-	return Rules{Kit: kit, KitUser: []string{"examples", "site"}, Devices: map[string]bool{kit + "/device/simdisk": true}}
+	return Rules{Kit: kit, KitUser: []string{"examples", "site"}, Devices: map[string]bool{kit + "/device/simdisk": true, "example.com/hsm_test": true},
+		DeviceTypes: map[string]bool{kit + "/device/simdisk.Disk": true, "example.com/hsm_test.Fake": true}}
 }
 
 func TestRecordedReports(t *testing.T) {
@@ -95,6 +96,10 @@ func TestRules(t *testing.T) {
 		{kit + "/site/snippets/x.F", "x.go", "program"},
 		{kit + "/device/simdisk.(*Disk).Write", "simdisk.go", "device"},
 		{kit + "/device/simdisk.TestX.func1", "simdisk_test.go", "program"},
+		{"example.com/hsm_test.(*Fake).Open", "fake_test.go", "device"},
+		{"example.com/hsm_test.(*Fake).Open.func2", "fake_test.go", "device"},
+		{"example.com/hsm_test.(*Table).Put", "table_test.go", "program"},
+		{"example.com/hsm_test.TestHSM.harness.func1.2", "hsm_test.go", "program"},
 		{"github.com/hashicorp/raft.(*Raft).run", "raft.go", "program"},
 	} {
 		a := Access{Frames: []Frame{{Func: "runtime.mapassign", File: "map.go", Line: 1}, {Func: c.fn, File: c.file, Line: 2}}}

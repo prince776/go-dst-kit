@@ -212,8 +212,34 @@ type Rules struct {
 	// kit (the examples, the site's snippets).
 	KitUser []string
 	// Devices are the packages of the run's devices: infrastructure, as
-	// a kernel is.
-	Devices map[string]bool
+	// a kernel is. DeviceTypes are the devices' own types ("pkg.Name"): a
+	// method of one is the device's even in a test file (a device a test
+	// defines, beside the test's own code, in its _test package).
+	Devices     map[string]bool
+	DeviceTypes map[string]bool
+}
+
+// receiver is the frame's method receiver type as "pkg.Name" ("" for a
+// plain function): "pkg.(*T).M.func1" and "pkg.T.M" give "pkg.T".
+func (f Frame) receiver() string {
+	pkg := f.Pkg()
+	rest := strings.TrimPrefix(f.Func, pkg+".")
+	if rest == f.Func {
+		return ""
+	}
+	if strings.HasPrefix(rest, "(*") {
+		if i := strings.IndexByte(rest, ')'); i > 2 {
+			name, _, _ := strings.Cut(rest[2:i], "[")
+			return pkg + "." + name
+		}
+		return ""
+	}
+	name, after, ok := strings.Cut(rest, ".")
+	if !ok || after == "" || strings.HasPrefix(name, "func") || name == "init" {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, "[")
+	return pkg + "." + name
 }
 
 // Side is one access's place: the first frame outside the standard
@@ -232,6 +258,8 @@ func (ru Rules) Place(a Access) Side {
 			continue
 		}
 		switch {
+		case ru.DeviceTypes[f.receiver()]:
+			return Side{f, "device"}
 		case strings.HasSuffix(f.File, "_test.go"):
 			return Side{f, "program"} // a test's own code, even in a device's or the kit's package
 		case ru.Devices[pkg]:
