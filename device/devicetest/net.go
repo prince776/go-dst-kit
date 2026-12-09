@@ -312,9 +312,12 @@ func netWriteDeadlineWakes(w *dst.World) {
 		at  time.Time
 	}
 	done := dst.MakeChan[result](w, 1)
-	// 64MiB, more than any socket buffer or window, in Writes of one
-	// reused 1MiB buffer: the run holds no more than the network does.
-	const size = 64 << 20
+	// 16MiB, more than Linux's largest default send and receive buffers
+	// together (tcp_wmem 4MiB, tcp_rmem 6MiB), in Writes of one reused
+	// 1MiB buffer: the run holds no more than the network does. A device
+	// that buffers without limit holds all of it per seed, so keep it
+	// small: at 64MiB, -race workers were killed for memory.
+	const size = 16 << 20
 	chunk := make([]byte, 1<<20)
 	w.Go(func() {
 		total := 0
