@@ -195,6 +195,7 @@ type machineRace struct {
 
 func raceRestarted(m *Machine) { m.r.reborn = raceSim }
 
+//go:norace
 func raceRebornSpawn(t *Task) {
 	if m := t.Machine; m != nil && m.r.reborn {
 		m.r.reborn = false
@@ -298,6 +299,7 @@ type chanRace struct {
 	closeTok byte
 }
 
+//go:norace
 func (c *Chan[T]) raceInit() {
 	if len(c.r.slots) == 0 {
 		c.r.slots = make([]byte, c.size)
@@ -306,6 +308,8 @@ func (c *Chan[T]) raceInit() {
 }
 
 // raceSendTo: the current goroutine's send completes a parked receiver r.
+//
+//go:norace
 func (c *Chan[T]) raceSendTo(r *Waiter[T]) {
 	if !raceSim {
 		return
@@ -326,6 +330,8 @@ func (c *Chan[T]) raceSendTo(r *Waiter[T]) {
 }
 
 // raceSendBuf: the current goroutine's send went into the buffer.
+//
+//go:norace
 func (c *Chan[T]) raceSendBuf() {
 	if !raceSim {
 		return
@@ -344,6 +350,8 @@ func (c *Chan[T]) raceSendBuf() {
 }
 
 // raceRecvBuf: the current goroutine took the buffer's head.
+//
+//go:norace
 func (c *Chan[T]) raceRecvBuf() {
 	if !raceSim {
 		return
@@ -361,6 +369,8 @@ func (c *Chan[T]) raceRecvBuf() {
 
 // raceMoveIn: after raceRecvBuf, the parked sender sw's value went into
 // the freed slot; the receive happens before sw's send completes.
+//
+//go:norace
 func (c *Chan[T]) raceMoveIn(sw *Waiter[T]) {
 	if !raceSim {
 		return
@@ -373,6 +383,8 @@ func (c *Chan[T]) raceMoveIn(sw *Waiter[T]) {
 
 // raceRecvFrom: the current goroutine took a parked sender's value
 // (unbuffered).
+//
+//go:norace
 func (c *Chan[T]) raceRecvFrom(sw *Waiter[T]) {
 	if !raceSim {
 		return
@@ -390,6 +402,8 @@ func (w *Waiter[T]) racePark() { RaceRelease(unsafe.Pointer(w)) }
 
 // RaceWoke is a parked waiter's acquire once woken (a select's arm calls
 // it for the arm that fired): what completed it, or the close.
+//
+//go:norace
 func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {
 	if !raceSim {
 		return

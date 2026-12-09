@@ -803,6 +803,8 @@ func (t *Task) SetCall(c any) (prev any) {
 func (t *Task) Call() any { return t.call }
 
 // Sched returns the task's scheduler.
+//
+//go:norace
 func (t *Task) Sched() *Scheduler { return t.s }
 
 // awaitBaton waits for the baton, and counts the step as begun once the
@@ -892,6 +894,8 @@ const starveLimit = 100
 
 // pick removes and returns the next task to run, or nil if every
 // runnable task is on a paused machine.
+//
+//go:norace
 func (s *Scheduler) pick() *Task {
 	// The candidates: runnable tasks whose machine isn't paused.
 	s.eligible = s.eligible[:0]
@@ -962,6 +966,7 @@ type quietPCG struct{ p *rand.PCG }
 //go:norace
 func (q quietPCG) Uint64() uint64 { return q.p.Uint64() }
 
+//go:norace
 func (s *Scheduler) stream(label string) *rand.PCG {
 	k := labelKey(label)
 	st := &stream{key: k, pcg: rand.NewPCG(s.curSeed^k, s.curSeed*0x9e3779b97f4a7c15+k)}
@@ -1042,6 +1047,8 @@ func (s *Scheduler) fork(seed uint64) {
 
 // Mark records that the marker name was reached (a marker): it anchors
 // forks, and its first step is reported by FirstMarks.
+//
+//go:norace
 func (s *Scheduler) Mark(name string) {
 	s.marks[name]++
 	if s.marks[name] == 1 {
@@ -1132,6 +1139,8 @@ func (s *Scheduler) onLoopSync() bool {
 }
 
 // NextID returns a fresh identifier for diagnostics (channel numbers etc.).
+//
+//go:norace
 func (s *Scheduler) NextID() int { s.ids++; return s.ids }
 
 // Now is the virtual time since the start of the run.
@@ -1151,6 +1160,8 @@ func (s *Scheduler) StepLog() []StepRecord { return s.stepLog }
 func (s *Scheduler) Checkpoints() []uint64 { return s.checks }
 
 // Trace folds values into the fingerprint.
+//
+//go:norace
 func (s *Scheduler) Trace(vals ...uint64) {
 	for _, v := range vals {
 		s.hash = (s.hash ^ v) * 1099511628211
@@ -1226,6 +1237,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	return t
 }
 
+//go:norace
 func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task {
 	if !s.Owns() {
 		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
@@ -1386,6 +1398,8 @@ func (e *PanicError) Error() string {
 // 2µs and a process-wide lock elsewhere (the purego build, 386), where
 // simulations run slower for it. And the task must still be in the
 // running state.
+//
+//go:norace
 func (s *Scheduler) currentSync() *Task {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
@@ -1466,6 +1480,8 @@ func (s *Scheduler) stranger() {
 // run. For any other caller it reports the misuse (stranger) and returns
 // false, and the caller makes its operation a no-op. It reads nothing the
 // run's goroutines write but atomics, so another run's goroutine may ask.
+//
+//go:norace
 func (s *Scheduler) ownsSync() bool {
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
@@ -1487,6 +1503,8 @@ func (s *Scheduler) ownsSync() bool {
 // Reads is Owns for a read of the run's state (a clock, a stream, a
 // channel's length), with its common case, the task holding the baton
 // in a live run, first ([foreign-reads-fail]).
+//
+//go:norace
 func (s *Scheduler) readsSync() bool {
 	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
 		return true
@@ -1637,6 +1655,8 @@ func loopFailure(r any) bool {
 // ([callbacks-fail-the-run]). what names it in a PanicError.
 // what "" is a timer callback, named by when it ran only if it panics:
 // building the name costs two allocations, on every timer.
+//
+//go:norace
 func (s *Scheduler) callback(what string, owner Inc, fn func()) {
 	s.cbOwner = owner
 	at := s.now
@@ -1695,6 +1715,8 @@ func (s *Scheduler) CallbackMachine() *Machine { return s.cbOwner.m }
 
 // Park hands the baton back until Ready(t) is called. why describes the
 // wait, for deadlock reports.
+//
+//go:norace
 func (s *Scheduler) parkSync(why string) {
 	t := s.Current()
 	if t == nil {
@@ -1750,6 +1772,8 @@ const (
 // until another task takes a step or a timer fires, so time advances
 // under a spin-wait; when nothing else can happen it goes on instead of
 // a deadlock ([atomic-spin-progresses]).
+//
+//go:norace
 func (s *Scheduler) atomicPointSync(addr uintptr, write bool) {
 	if s.hooking {
 		return // a crash hook's: it only releases state
@@ -1836,6 +1860,8 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 // run first met it, so two runs that took the same code's locks on
 // different objects (a map's order) differ at that step. Other runs
 // only Yield.
+//
+//go:norace
 func (s *Scheduler) yieldOnSync(kind string, id *ObjID) bool {
 	if s.opts.RecordSteps && s.Current() != nil {
 		v := id.v.Load()
@@ -1857,6 +1883,7 @@ type ObjID struct{ v atomic.Uint64 }
 // serials numbers schedulers, for ObjID: an object's number is its run's.
 var serials atomic.Uint32
 
+//go:norace
 func (s *Scheduler) yieldSync() bool {
 	t := s.Current()
 	if t == nil {
@@ -1879,6 +1906,8 @@ func (s *Scheduler) yieldSync() bool {
 // lets the task it waits for run, lets time advance while that task
 // sleeps, and, when nothing else can ever happen, is a deadlock rather
 // than a loop that never ends.
+//
+//go:norace
 func (s *Scheduler) yieldToOthersSync() {
 	t := s.Current()
 	if t == nil {
@@ -1898,6 +1927,8 @@ func (s *Scheduler) yieldToOthersSync() {
 }
 
 // wakeSpinners makes every task waiting in YieldToOthers runnable.
+//
+//go:norace
 func (s *Scheduler) wakeSpinners() {
 	if len(s.spinners) == 0 {
 		return
@@ -1911,6 +1942,8 @@ func (s *Scheduler) wakeSpinners() {
 
 // Ready makes a parked task runnable. It does nothing for a task that isn't
 // parked, is killed, or whose machine is dead.
+//
+//go:norace
 func (s *Scheduler) readySync(t *Task) {
 	if t.state != parked || t.killed || t.Machine.dead {
 		return
@@ -1933,6 +1966,8 @@ func (s *Scheduler) noteWoke(how string, t *Task) {
 
 // ParkOn parks the current task on a wait queue keyed by key (usually a
 // pointer to a mutex or wait group).
+//
+//go:norace
 func (s *Scheduler) parkOnSync(key any, why string) {
 	t := s.Current()
 	if t == nil {
@@ -1948,6 +1983,8 @@ func (s *Scheduler) parkOnSync(key any, why string) {
 // run fails as misuse with that message, not as a deadlock
 // ([shared-lock-is-misuse]). heldBy is a plain function, not a
 // closure, so a wait allocates nothing more.
+//
+//go:norace
 func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *Scheduler) string) {
 	t := s.Current()
 	if t == nil {
@@ -1960,6 +1997,8 @@ func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *
 }
 
 // WakeOne readies the longest-waiting live task parked on key.
+//
+//go:norace
 func (s *Scheduler) wakeOneSync(key any) bool {
 	q := s.queues[key]
 	for len(q) > 0 {
@@ -1977,11 +2016,14 @@ func (s *Scheduler) wakeOneSync(key any) bool {
 }
 
 // WakeAll readies every task parked on key.
+//
+//go:norace
 func (s *Scheduler) wakeAllSync(key any) {
 	for s.WakeOne(key) {
 	}
 }
 
+//go:norace
 func (s *Scheduler) setQueue(key any, q []*Task) {
 	if len(q) == 0 {
 		delete(s.queues, key)
@@ -2004,6 +2046,8 @@ func (t Timer) Stop() bool {
 
 // At runs fn on the scheduler (not in a task) at virtual time when. fn may
 // ready tasks and use the non-blocking channel operations, nothing else.
+//
+//go:norace
 func (s *Scheduler) atSync(when time.Duration, fn func()) Timer {
 	return s.AtFor(Inc{}, when, fn)
 }
@@ -2011,6 +2055,8 @@ func (s *Scheduler) atSync(when time.Duration, fn func()) Timer {
 // AtFor is At for a callback incarnation i set (a timer of its, a
 // deadline of its contexts): if i has died by then, fn doesn't run and the
 // clock doesn't move to it ([dead-runs-nothing]).
+//
+//go:norace
 func (s *Scheduler) atForSync(i Inc, when time.Duration, fn func()) Timer {
 	if !s.Owns() {
 		return Timer{} // never fires
@@ -2030,6 +2076,8 @@ func (s *Scheduler) atForSync(i Inc, when time.Duration, fn func()) Timer {
 type Firer interface{ Fire() }
 
 // AtFire is AtFor with the callback f.Fire.
+//
+//go:norace
 func (s *Scheduler) atFireSync(i Inc, when time.Duration, f Firer) Timer {
 	if !s.Owns() {
 		return Timer{} // never fires
@@ -2046,9 +2094,12 @@ func (s *Scheduler) atFireSync(i Inc, when time.Duration, f Firer) Timer {
 // sleepWake is a sleeping task's wake-up, as a Firer.
 type sleepWake Task
 
+//go:norace
 func (w *sleepWake) Fire() { t := (*Task)(w); t.s.Ready(t) }
 
 // Sleep parks the current task for d of virtual time.
+//
+//go:norace
 func (s *Scheduler) sleepSync(d time.Duration) {
 	t := s.Current()
 	if t == nil {
@@ -2084,6 +2135,7 @@ func (s *Scheduler) Crash(m *Machine) { s.crash(m, false) }
 // (the disk keeps what was written, unsynced or not).
 func (s *Scheduler) Kill(m *Machine) { s.crash(m, true) }
 
+//go:norace
 func (s *Scheduler) crash(m *Machine, kill bool) {
 	if m.dead {
 		return
@@ -2259,6 +2311,8 @@ func (p *LoopPanic) Unwrap() error {
 }
 
 // loop is Run's loop, on its own goroutine.
+//
+//go:norace
 func (s *Scheduler) loop(done func() bool) error {
 	stopWatch, watched := make(chan struct{}), make(chan struct{})
 	defer func() {
@@ -2695,14 +2749,22 @@ const instantLimit = 100000
 type eventHeap []*event
 
 func (h eventHeap) Len() int { return len(h) }
+
+//go:norace
 func (h eventHeap) Less(i, j int) bool {
 	if h[i].at != h[j].at {
 		return h[i].at < h[j].at
 	}
 	return h[i].seq < h[j].seq
 }
+
+//go:norace
 func (h eventHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
-func (h *eventHeap) Push(x any)   { *h = append(*h, x.(*event)) }
+
+//go:norace
+func (h *eventHeap) Push(x any) { *h = append(*h, x.(*event)) }
+
+//go:norace
 func (h *eventHeap) Pop() any {
 	old := *h
 	e := old[len(old)-1]
@@ -2711,14 +2773,20 @@ func (h *eventHeap) Pop() any {
 }
 
 // Done reports whether the task has returned.
+//
+//go:norace
 func (t *Task) Done() bool { return t.state == finished }
 
 // Killed reports whether its machine's crash or kill ended t (it stays
 // parked for good, not finished: [killed-runs-no-defers]).
+//
+//go:norace
 func (t *Task) Killed() bool { return t.killed }
 
 // Choose returns a seeded choice in [0, n), for nondeterminism the World
 // resolves (which ready select arm runs).
+//
+//go:norace
 func (s *Scheduler) Choose(n int) int { return s.rng.IntN(n) }
 
 // Perm returns a seeded permutation of [0, n).
@@ -2726,6 +2794,8 @@ func (s *Scheduler) Choose(n int) int { return s.rng.IntN(n) }
 // It draws exactly what (*rand.Rand).Perm draws, into a slice the
 // scheduler reuses: the result is valid until the next Perm (a caller uses
 // it before its next scheduling point).
+//
+//go:norace
 func (s *Scheduler) Perm(n int) []int {
 	if cap(s.permBuf) < n || raceSim {
 		// Under the race spike, a slice per call: a shared scratch is

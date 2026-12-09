@@ -631,7 +631,22 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		opts.testName = t.Name()
 		failed := treeFailed(t, false)
 		f0, own0 := failed(), t.Failed()
-		r := RunPath(path, opts, setup, logf)
+		var r Result
+		if sched.RaceSim() && execution.Supported() && !*flagInProcess && !opts.inProcess {
+			// The race spike: the path runs in a worker, as a sweep's
+			// seeds do, so its race reports go through the filter and
+			// this process makes none (testing fails a process whose
+			// passing tests left any report, testing.go's "race detected
+			// outside of test execution"). -dst.v's event log stays in
+			// the worker.
+			o := opts
+			o.Parallel = 1
+			rn := newRunner(t, o, setup) // in the worker: serves, and exits
+			r = rn.Run([]Path{path}, variant{})[0]
+			rn.Close()
+		} else {
+			r = RunPath(path, opts, setup, logf)
+		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
 		}

@@ -21,6 +21,8 @@ const (
 )
 
 // noteSite records where t hands off (Park, Yield).
+//
+//go:norace
 func (s *Scheduler) noteSite(t *Task) {
 	if !s.opts.Pairs && !s.opts.RecordSteps {
 		return

@@ -51,6 +51,7 @@ type Waiter[T any] struct {
 	ClosedPanic bool
 }
 
+//go:norace
 func (w *Waiter[T]) alive() bool {
 	return (w.sel == nil || !w.sel.Fired) && !w.t.killed
 }
@@ -75,11 +76,16 @@ func NewChan[T any](s *Scheduler, size int) *Chan[T] {
 }
 
 // ObjID is c's number in a run recording its steps (YieldOn).
+//
+//go:norace
 func (c *Chan[T]) ObjID() *ObjID { return &c.obj }
 
+//go:norace
 func (c *Chan[T]) String() string { return fmt.Sprintf("chan#%d", c.id) }
 
 // Len and Cap are len(c) and cap(c).
+//
+//go:norace
 func (c *Chan[T]) Len() int {
 	raceOff()
 	ok := c.s.Reads()
@@ -89,8 +95,11 @@ func (c *Chan[T]) Len() int {
 	}
 	return len(c.buf)
 }
+
+//go:norace
 func (c *Chan[T]) Cap() int { return c.size }
 
+//go:norace
 func (c *Chan[T]) hasAlive(q *[]*Waiter[T]) bool {
 	for len(*q) > 0 && !(*q)[0].alive() {
 		*q = (*q)[1:]
@@ -98,6 +107,7 @@ func (c *Chan[T]) hasAlive(q *[]*Waiter[T]) bool {
 	return len(*q) > 0
 }
 
+//go:norace
 func (c *Chan[T]) popAlive(q *[]*Waiter[T]) *Waiter[T] {
 	if !c.hasAlive(q) {
 		return nil
@@ -107,6 +117,7 @@ func (c *Chan[T]) popAlive(q *[]*Waiter[T]) *Waiter[T] {
 	return w
 }
 
+//go:norace
 func (c *Chan[T]) fire(w *Waiter[T]) {
 	if w.sel != nil {
 		w.sel.Fired, w.sel.Index = true, w.idx
@@ -115,12 +126,16 @@ func (c *Chan[T]) fire(w *Waiter[T]) {
 }
 
 // SendReady reports whether a send would complete (or panic) now.
+//
+//go:norace
 func (c *Chan[T]) SendReady() bool {
 	return c.closed || c.hasAlive(&c.recvq) || len(c.buf) < c.size
 }
 
 // TrySend sends without blocking and reports whether it did. It panics if
 // the channel is closed. Usable from timer callbacks.
+//
+//go:norace
 func (c *Chan[T]) TrySend(v T) bool {
 	if c.closed {
 		panic(RuntimeError("send on closed channel"))
@@ -144,12 +159,16 @@ func (c *Chan[T]) TrySend(v T) bool {
 }
 
 // RecvReady reports whether a receive would complete now.
+//
+//go:norace
 func (c *Chan[T]) RecvReady() bool {
 	return len(c.buf) > 0 || c.hasAlive(&c.sendq) || c.closed
 }
 
 // TryRecv receives without blocking. done reports whether it did; ok is
 // false for a closed, drained channel.
+//
+//go:norace
 func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 	raceOff()
 	if len(c.buf) > 0 {
@@ -185,6 +204,8 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 }
 
 // Send is c <- v from the current task.
+//
+//go:norace
 func (c *Chan[T]) Send(v T) {
 	s := c.s
 	if !s.YieldOn("chan", &c.obj) {
@@ -206,6 +227,8 @@ func (c *Chan[T]) Send(v T) {
 }
 
 // Recv is <-c from the current task.
+//
+//go:norace
 func (c *Chan[T]) Recv() (T, bool) {
 	s := c.s
 	if !s.YieldOn("chan", &c.obj) {
@@ -226,6 +249,8 @@ func (c *Chan[T]) Recv() (T, bool) {
 }
 
 // Close is close(c) from the current task.
+//
+//go:norace
 func (c *Chan[T]) Close() {
 	if c.s.YieldOn("chan", &c.obj) {
 		c.CloseNow()
@@ -233,6 +258,8 @@ func (c *Chan[T]) Close() {
 }
 
 // CloseNow closes without yielding. Usable from timer callbacks.
+//
+//go:norace
 func (c *Chan[T]) CloseNow() {
 	if c.closed {
 		panic(RuntimeError("close of closed channel"))
@@ -253,6 +280,8 @@ func (c *Chan[T]) CloseNow() {
 }
 
 // EnqueueRecv registers the current task as one receiving arm of a select.
+//
+//go:norace
 func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx}
@@ -265,6 +294,8 @@ func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 }
 
 // EnqueueSend registers the current task as one sending arm of a select.
+//
+//go:norace
 func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx, Val: v}
@@ -277,4 +308,6 @@ func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 }
 
 // Sched returns the channel's scheduler.
+//
+//go:norace
 func (c *Chan[T]) Sched() *Scheduler { return c.s }
