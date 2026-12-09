@@ -100,14 +100,24 @@ func TestPlantedRealBackoff(t *testing.T) {
 }
 
 // A pgx-style cancel watcher: a raw goroutine calling ctx.Done() on a
-// simulated context fails the run, Strict or not.
+// simulated context fails the run, Strict or not. Under -race the watcher's
+// conn.Close() can also race the run's teardown, and the race detector's
+// report replaces the run's own failure ([worker-races-reported]); both
+// forms name the watcher's goroutine, so either is the bug caught.
 func TestPlantedCancelWatcher(t *testing.T) {
 	rep := dsttest.Sweep(t, opts(5, false), harness(escapes.Bugs{CancelWatcher: true}))
 	if len(rep.Failed) == 0 {
 		t.Fatalf("%d seeds never failed", rep.Runs)
 	}
 	var esc *dsttest.EscapeError
-	if err := rep.Failed[0].Err; !errors.As(err, &esc) || !strings.Contains(err.Error(), "called Done") {
-		t.Fatalf("seed %d: %v; want an EscapeError at Done", rep.Failed[0].Seed, err)
+	var race *dsttest.RaceError
+	err := rep.Failed[0].Err
+	switch {
+	case errors.As(err, &esc) && strings.Contains(err.Error(), "called Done"):
+		t.Logf("seed %d: the escape report", rep.Failed[0].Seed)
+	case errors.As(err, &race) && strings.Contains(race.Report, "escapes.(*Client).watch"):
+		t.Logf("seed %d: the race report, naming the watcher", rep.Failed[0].Seed)
+	default:
+		t.Fatalf("seed %d: %v; want an EscapeError at Done or a race naming the watcher", rep.Failed[0].Seed, err)
 	}
 }
