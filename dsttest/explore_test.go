@@ -150,7 +150,10 @@ func TestExploreFindsWhatASweepMisses(t *testing.T) {
 // with none, is a sweep): expected about 10 failing runs against 1. Fails
 // if they don't, or if a failing path doesn't replay.
 func TestExploreByPairsNeedsNoMarkers(t *testing.T) {
-	o := exploreOpts
+	// In-process: a statistic of the search (three sweeps of 1000 runs), as
+	// toFirstFailure's are; a worker process per seed would spend more
+	// starting than running. [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(exploreOpts)
 	o.Seeds, o.Explore.Runs, o.KeepGoing = 1000, 1000, true
 	sw := dsttest.Sweep(t, o, twoRareUnmarked)
 	o.Explore.By = []string{"markers"}
@@ -274,7 +277,9 @@ func decoys() func(h *dsttest.Harness) {
 // forked more than the budget, if the cap doesn't win clearly, or if a
 // failing path doesn't replay.
 func TestExploreSpreadsOverRoots(t *testing.T) {
-	o := exploreOpts
+	// In-process: two explorations of 2000 runs are a statistic of the
+	// search, as toFirstFailure's are. [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(exploreOpts)
 	o.Explore.Runs, o.KeepGoing, o.Explore.By = 2000, true, []string{"states"}
 	explore := func(rootBudget int) (rep dsttest.Report, most int, noted error) {
 		o.Explore.RootBudget = rootBudget
@@ -355,6 +360,11 @@ func gates(h *dsttest.Harness) {
 // replay, or if the sweep's report doesn't carry the highest level
 // reached.
 func TestExploreByProgress(t *testing.T) {
+	// In-process: the sweeps and explorations are statistics of the search
+	// (under -short, 2 roots x 4 sweeps of 600 runs), as toFirstFailure's
+	// are; a worker process per seed would spend more starting than
+	// running. [exec-same] covers the workers.
+	o0 := dsttest.InProcessForTest(exploreOpts)
 	n := map[string]int{}
 	var first dsttest.Result
 	var fo dsttest.Options
@@ -364,7 +374,7 @@ func TestExploreByProgress(t *testing.T) {
 		roots, least = roots[:2], 8
 	}
 	for _, root := range roots {
-		o := exploreOpts
+		o := o0
 		o.Seeds, o.Explore.Runs, o.KeepGoing, o.FirstSeed = 600, 600, true, root
 		sw := dsttest.Sweep(t, o, gates)
 		if top := sw.Progress["level"]; top < 3 || top > 6 {
@@ -445,7 +455,9 @@ func shallowAndDeep(h *dsttest.Harness) {
 // Fails if forks keep re-finding the shallow bug or the deep one isn't
 // found.
 func TestExploreClosesKnownFailures(t *testing.T) {
-	o := exploreOpts
+	// In-process: a statistic of the search, as toFirstFailure's are.
+	// [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(exploreOpts)
 	o.Explore.Runs, o.KeepGoing, o.Explore.By = 1000, true, []string{"markers"}
 	rep := dsttest.Explore(t, o, shallowAndDeep)
 	shallowForks, deep := 0, 0
@@ -497,7 +509,9 @@ func crashInA(h *dsttest.Harness) {
 // failure's last fork doesn't strike, if its path (strike included)
 // doesn't replay, or if a path's text loses the strike.
 func TestExploreForkStrike(t *testing.T) {
-	o := dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	// In-process: a statistic of the search, as toFirstFailure's are.
+	// [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(dsttest.Options{Faults: fault.Enable("host.power-loss", "points.latency"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1})
 	o.Seeds, o.Explore.Runs, o.KeepGoing, o.Explore.By = 600, 600, true, []string{"markers"}
 	if testing.Short() { // strikes 33 failing runs in 600, without 0, the sweep 0
 		o.Seeds, o.Explore.Runs = 200, 200
@@ -549,7 +563,9 @@ func lateDoomed(h *dsttest.Harness) {
 // ones and finds the bug many times in 1500 runs (20; first arrivals
 // alone, 2). Fails if it finds it fewer than 12 times.
 func TestExploreKeepsEarliestCarriers(t *testing.T) {
-	o := exploreOpts
+	// In-process: a statistic of the search, as toFirstFailure's are.
+	// [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(exploreOpts)
 	o.Explore.Runs, o.KeepGoing, o.Explore.By = 1500, true, []string{"markers"}
 	rep := dsttest.Explore(t, o, lateDoomed)
 	t.Logf("failing runs %d", len(rep.Failed))
@@ -619,7 +635,9 @@ func TestExploreDeterministic(t *testing.T) {
 // loss comes much later. Fails
 // if strikes lose no server early, or the unstruck path does too.
 func TestStrikeLosesAServer(t *testing.T) {
-	o := dsttest.Options{Faults: fault.Enable("host.lose"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	// In-process: 40 single-seed replays are a statistic, as
+	// toFirstFailure's sweeps are. [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(dsttest.Options{Faults: fault.Enable("host.lose"), FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1})
 	setup := func(first *time.Duration) func(h *dsttest.Harness) {
 		return func(h *dsttest.Harness) {
 			*first = -1
@@ -672,8 +690,10 @@ func TestFaultsMarked(t *testing.T) {
 		}
 	}
 	marks := []string{"fault: host.power-loss", "fault: host.lose", "fault: host.pause", "fault: link.cut"}
-	o := dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
-		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "points.latency")}
+	// In-process: two coverage statistics of 20 seeds, as toFirstFailure's
+	// are. [exec-same] covers the workers.
+	o := dsttest.InProcessForTest(dsttest.Options{Seeds: 20, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, KeepGoing: true,
+		Faults: fault.Enable("host.power-loss", "host.lose", "host.pause", "link.cut", "points.latency")})
 	all := dsttest.Sweep(t, o, setup)
 	for _, m := range marks {
 		if all.Coverage[m] == 0 {

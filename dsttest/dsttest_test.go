@@ -721,8 +721,10 @@ func pointsSeen(rep dsttest.Report) map[string]map[dsttest.Phase]int {
 func TestPointsOnlyInFaultPhase(t *testing.T) {
 	points := map[string]dsttest.Point{"svc.": {Fail: 0.3, FailAfter: 0.3}, "svc.knob": {Fire: 0.5}}
 	for _, on := range []bool{true, false} {
-		rep := dsttest.Sweep(t, dsttest.Options{Seeds: 5, Parallel: 1, Faults: map[bool]fault.Mix{true: fault.Enable(fault.Points, "service.outage")}[on], Points: points,
-			FaultPhase: time.Second, RecoveryPhase: time.Second}, pointHarness)
+		// In-process: a phase statistic over the seeds, as toFirstFailure's
+		// sweeps are. [exec-same] covers the workers.
+		rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: 5, Parallel: 1, Faults: map[bool]fault.Mix{true: fault.Enable(fault.Points, "service.outage")}[on], Points: points,
+			FaultPhase: time.Second, RecoveryPhase: time.Second}), pointHarness)
 		seen := pointsSeen(rep)
 		if !rep.OK() {
 			t.Fatalf("%+v", rep.Failed)
@@ -745,7 +747,9 @@ func TestPointsOnlyInFaultPhase(t *testing.T) {
 // fails a point of a service that isn't down (checked through a quiet
 // configuration: then only outages fail calls, a whole service at once).
 func TestOutagesExplore(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(12, 20), Parallel: 1, Faults: fault.Enable("service.outage"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second},
+	// In-process: an outage statistic over the seeds, as toFirstFailure's
+	// sweeps are. [exec-same] covers the workers.
+	rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: shortOr(12, 20), Parallel: 1, Faults: fault.Enable("service.outage"), FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}),
 		func(h *dsttest.Harness) {
 			pointHarness(h)
 			h.Host("pair", func(w *dst.World) {
@@ -1403,7 +1407,9 @@ func TestRestartFromWorkload(t *testing.T) {
 // lost segment, a reset at heal, a slow machine's stall, a slow disk), or a
 // stall, loss or reset happens after the fault phase.
 func TestGrayExplores(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(20, 60), Faults: fault.Enable("link.cut").Enable(faults.Gray()...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}, func(h *dsttest.Harness) {
+	// In-process: a coverage statistic over the seeds, as toFirstFailure's
+	// sweeps are. [exec-same] covers the workers.
+	rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: shortOr(20, 60), Faults: fault.Enable("link.cut").Enable(faults.Gray()...), FaultPhase: 5 * time.Second, RecoveryPhase: 2 * time.Second}), func(h *dsttest.Harness) {
 		names := []string{"a", "b", "c", "d"}
 		for _, n := range names {
 			h.Host(n, func(w *dst.World) {
@@ -1496,7 +1502,9 @@ func TestGrayExplores(t *testing.T) {
 func TestGrayUDP(t *testing.T) {
 	events := []string{"link lost a datagram", "link blocked a datagram"}
 	sweep := func(f fault.Mix) (dsttest.Report, int) {
-		rep := dsttest.Sweep(t, dsttest.Options{Seeds: shortOr(20, 60), Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+		// In-process: a coverage statistic over the seeds, as
+		// toFirstFailure's sweeps are. [exec-same] covers the workers.
+		rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: shortOr(20, 60), Faults: f, FaultPhase: 3 * time.Second, RecoveryPhase: time.Second}), func(h *dsttest.Harness) {
 			names := []string{"a", "b", "c", "d"}
 			for _, n := range names {
 				h.Host(n, func(w *dst.World) {
@@ -2099,7 +2107,9 @@ func TestCorruptStrikesDownHosts(t *testing.T) {
 // test's World's stream, where they have one of their own), in any of 10
 // seeds; against vacuity, 3 or more of them must have such a loss.
 func TestIOPowerLossRestarts(t *testing.T) {
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.PowerLossEffects()...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	// In-process: a coverage statistic over 40 seeds, as toFirstFailure's
+	// sweeps are. [exec-same] covers the workers.
+	rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: 40, Faults: fault.Enable(faults.PowerLossEffects()...), FaultPhase: 10 * time.Second, RecoveryPhase: time.Second}), func(h *dsttest.Harness) {
 		boots := 0
 		h.Host("a", func(w *dst.World) {
 			boots++
