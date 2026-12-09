@@ -1,6 +1,7 @@
-# go-dst-kit
+# <img src="site/public/favicon.svg" width="40" height="40" align="top" alt=""> go-dst-kit
 
 Deterministic simulation testing for ordinary Go.
+Docs: **[go-dst-kit.prince776.dev](https://go-dst-kit.prince776.dev)**
 
 Distributed and storage systems usually fail in the gap between two
 steps, for example:
