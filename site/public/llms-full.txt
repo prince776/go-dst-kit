@@ -12986,6 +12986,15 @@ type Mutex struct {
         the run as misuse naming the holder: the lock is state shared with a
         dead process ([globals-outlive-processes]), which would otherwise hang
         as a deadlock. (Read locks a killed goroutine holds aren't tracked.)
+      - [shared-lock-is-misuse] In a simulation, a run that deadlocks while
+        one of its goroutines waits for a Mutex (or an RWMutex's write lock)
+        that a goroutine of another simulation holds fails as misuse naming the
+        sharing, not as a deadlock: the lock is shared between simulations (a
+        package-level lock and parallel seeds). The checks made as a goroutine
+        begins to wait can miss such a holder, as a lock knows the simulation
+        that used it last, not the one holding it; the run's end can't. (A lock
+        held by real code, or read locks, aren't tracked: that stays a deadlock
+        naming the lock.)
 
 func (m *Mutex) Lock()
     Lock is (*sync.Mutex).Lock.
