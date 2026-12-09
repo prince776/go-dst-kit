@@ -15401,6 +15401,7 @@ type ExploreOptions struct {
 	// and the next resumed), "states" (abstract states: Harness.State) and
 	// "progress" (high-water marks: Harness.Progress). Default all five
 	// (-dst.exploreby).
+	// Experimental: may change in a minor release.
 	By []string
 	// Fresh is the share of guided runs that are fresh seeds (default
 	// 0.5). Experimental.
@@ -15455,6 +15456,7 @@ type Fork struct {
 	// a partition, a pause or a server loss, of the classes the seed has
 	// on), so the fork tries a fault in the situation it was taken in
 	// (Legolas: faults aimed at states). Only within the fault phase.
+	// Experimental: may change in a minor release.
 	Strike bool `json:"strike,omitempty"`
 }
     Fork continues a run with fresh randomness from Seed: just after the Nth
@@ -15658,6 +15660,8 @@ func (h *Harness) Progress(name string, fn func() int64)
     mark that doesn't make failure likelier steers exploration away from it.
     A nil fn is none.
 
+    Experimental: may change in a minor release.
+
 func (h *Harness) Quiet(ms ...*Host) Intervals
     Quiet is when nothing on the timeline touched the hosts (Timeline's Quiet,
     from the run's start until now): none of them down, paused, stalled,
@@ -15739,6 +15743,8 @@ func (h *Harness) State(fn func() uint64)
 
     Several State functions are kept apart: equal values from two of them are
     two states.
+
+    Experimental: may change in a minor release.
 
 func (h *Harness) T(check string) *T
     T returns the run's testing.TB whose failures are the check name (see T).
@@ -16062,6 +16068,7 @@ type Options struct {
 	// seed's schedule doesn't depend on which seeds ran before it in
 	// that process; set KeepPools to skip that when you've measured the
 	// cost and your code has no pooled writers (-dst.keeppools).
+	// Experimental: may change in a minor release.
 	KeepPools bool
 	// Parallel is how many seeds run at once (-dst.parallel). The default
 	// is GOMAXPROCS, but no more workers than fit in a quarter of the
@@ -16125,6 +16132,7 @@ type Path struct {
 	// have, so every other event fires at the same time with the same
 	// draws ([fault-event-drop]; the event log shows the numbers:
 	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
+	// Experimental: may change in a minor release.
 	Drop []int
 }
     Path names a run: a root seed and, optionally, forks. The root seed decides
@@ -16402,6 +16410,7 @@ type Result struct {
 	Path Path
 	// ProgressMax is each progress quantity's highest value
 	// (Harness.Progress).
+	// Experimental: may change in a minor release.
 	ProgressMax map[string]int64
 	// FaultEvents is how many fault events the injector injected (a fault
 	// class's turn that found a target, or a strike; Path.Drop's left
@@ -17279,9 +17288,10 @@ Verified:
     0 <= lo <= hi <= 1; OffShare outside [0, 1]; Around with a < 0 or a > b; Cap
     with max <= 0. Every's per-run mean is at least MinEveryMean, so Every(0,
     hi) never injects without end. Valid ones are taken as before.
-  - [std-only] Package fault imports only the standard library: the built-in
-    faults (package faults) and a test's own are declared with nothing the
-    runner doesn't also give everyone.
+  - [std-only] Package fault imports only the standard library, plus
+    internal/mixhook (which itself imports nothing): the hook that hands the
+    runner the Mix's resolution. The built-in faults (package faults) and a
+    test's own are declared with nothing the runner doesn't also give everyone.
   - [compose] Together injects every part at each turn and ends them together;
     Then injects its second part on the first's targets after its delay,
     and ends with it.
@@ -17454,7 +17464,8 @@ type Clock interface {
 }
     Clock is a host's clock. Step moves the wall reading only (an NTP step,
     a snapshot restore): timers and the monotonic readings behind w.Since and
-    w.Until don't move.
+    w.Until don't move. The runner implements it; methods may be added in later
+    releases, so don't implement it outside the kit.
 
 type ClockStepper interface {
 	StepsClocks() bool
@@ -17472,7 +17483,8 @@ type Device interface {
     Device is one named device on a host ("db1/disk", "db1/disk@/wal",
     "db1/net": the run's network, as that host has it). Value is the
     device itself: a fault asserts the capability it needs (device.Filler,
-    device.Staller, ...).
+    device.Staller, ...). The runner implements it; methods may be added in
+    later releases, so don't implement it outside the kit.
 
 type Event struct {
 	Boot   bool
@@ -17570,7 +17582,8 @@ type Host interface {
 }
     Host is a box with an address, devices and a clock, running one or more
     processes (Processes, the main one first), or a service (a host of its own
-    on the network).
+    on the network). The runner implements it; methods may be added in later
+    releases, so don't implement it outside the kit.
 
 type Injection struct {
 	// Has unexported fields.
@@ -17664,7 +17677,9 @@ type Link interface {
 	Cut() bool // traffic from From to To stops until Heal
 	Heal()
 }
-    Link is the path from one host to another, one direction: "a>b".
+    Link is the path from one host to another, one direction: "a>b". The runner
+    implements it; methods may be added in later releases, so don't implement it
+    outside the kit.
 
 type Mix struct {
 	// Has unexported fields.
@@ -17688,9 +17703,6 @@ func (m Mix) Group(g ...FaultGroup) Mix
     each run after every fault has drawn its own on/off, as the catalog's own
     (faults.Groups) are.
 
-func (m Mix) Groups() []FaultGroup
-    Groups are the Mix's own group rules.
-
 func (m Mix) Limit(l ...Limit) Mix
     Limit adds limits (MaxDown, MaxCut, Cap).
 
@@ -17702,9 +17714,6 @@ func (m Mix) MaxDown() (int, bool)
 
 func (m Mix) Off(names ...string) Mix
     Off turns off the faults the names match.
-
-func (m Mix) Resolve(catalog []Fault) Resolved
-    Resolve resolves m against the catalog ([mix-resolves]).
 
 func (m Mix) Set(name string, p ...Param) Mix
     Set overrides the settings of the faults name matches (a Settable's).
@@ -17743,9 +17752,9 @@ type ParamReporter interface {
 	Ignores(p Param) bool
 }
     ParamReporter is a Settable that can't apply every Param (a property has no
-    schedule; host.mass-restart draws its own timing): Mix.Resolve reports each
-    Param it Ignores as a problem, which fails the run, rather than leave the
-    Set silently without effect ([set-off-override]).
+    schedule; host.mass-restart draws its own timing): resolving the Mix reports
+    each Param it Ignores as a problem, which fails the run, rather than leave
+    the Set silently without effect ([set-off-override]).
 
 type Process interface {
 	Target
@@ -17761,7 +17770,9 @@ type Process interface {
 	// Restart boots it again after a Kill or Terminate.
 	Restart()
 }
-    Process runs on a host: its goroutines and World.
+    Process runs on a host: its goroutines and World. The runner implements it;
+    methods may be added in later releases, so don't implement it outside the
+    kit.
 
 type PropertyFault struct {
 	// Has unexported fields.
@@ -17825,20 +17836,9 @@ type Reporter interface {
 	Report(fault string, v any)
 }
     Reporter is implemented by the runner's targets: an Injection's Report
-    reaches the test through it (Harness.OnCorrupt).
-
-type Resolved struct {
-	// On are the faults enabled, overrides applied: the catalog's in
-	// catalog order, then the test's own.
-	On []Fault
-	// Unmatched are patterns no catalog fault matched (they may still
-	// name fault points).
-	Unmatched []string
-	// Problems are Sets and Caps that named no enabled fault, and Offs
-	// that named no fault (nor a fault point the Mix enables).
-	Problems []string
-}
-    Resolved is a Mix resolved against a catalog.
+    reaches the test through it (Harness.OnCorrupt). The runner implements it;
+    methods may be added in later releases, so don't implement it outside the
+    kit.
 
 type Run struct {
 	// FaultPhase is how long the fault phase lasts, in simulated time.
@@ -17923,7 +17923,8 @@ type Skipper interface {
 	Skip(fault, reason string)
 }
     Skipper is implemented by the runner's targets: an Injection's Skip reaches
-    the runner through it.
+    the runner through it. The runner implements it; methods may be added in
+    later releases, so don't implement it outside the kit.
 
 type Spread struct {
 	// Has unexported fields.
@@ -17955,15 +17956,18 @@ type System interface {
 	Services() []Host
 	Elapsed() time.Duration // since the fault phase started
 }
-    System is everything a fault can see.
+    System is everything a fault can see. The runner implements it; methods may
+    be added in later releases, so don't implement it outside the kit.
 
 type Target interface {
 	Name() string
 }
     A Target is one thing in the simulation a fault can act on: a Host,
-    a Process, a Link or a Device. The runner implements them; an action that
-    would break a limit (MaxDown, MaxCut), take down a spared host, or do
-    nothing (power off a host that is off) is refused, and returns false.
+    a Process, a Link or a Device. The runner implements them; an action
+    that would break a limit (MaxDown, MaxCut), take down a spared host,
+    or do nothing (power off a host that is off) is refused, and returns false.
+    The runner implements it; methods may be added in later releases, so don't
+    implement it outside the kit.
 
 type Triggered interface {
 	Injector

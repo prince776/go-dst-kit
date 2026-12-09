@@ -205,6 +205,13 @@ histories are recorded at v0.3.0: they include the disk's `Sync` window
 and the `O_TRUNC` power-loss point (see "Device models"). A seed's
 history changes only by a change made on purpose, with a line here.
 
+Breaking since the v0.2.x tags: `fault.Mix.Resolve`, `fault.Resolved`
+and `fault.Mix.Groups` are no longer exported (the runner resolves a
+Mix through an internal hook), and `dstlint.InScope` moved to
+`dstlint/internal/scope`. Neither was used by any known adopter: the
+first is the runner's own resolution machinery, the second the linter's
+own driver.
+
 ### Process-wide pools
 
 Each seed starts from emptied process-wide pools (`sync.Pool`s such as
