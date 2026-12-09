@@ -14902,12 +14902,15 @@ Verified:
     its timeout (a little before the test's -test.timeout) is one failed seed,
     "seed N hung: its worker gave no answer before the test's timeout", with the
     worker's goroutines.
-  - [heap-limit] A seed whose memory in use grows, while it runs,
-    by more than its worker's heap budget (-dst.budget heap:, which is also
-    what replaces the worker; 0 for no limit) fails as a LimitError whose
-    message starts "heap:" and names its size and the limit, in a worker
-    process and in this one (the budget of every seed at once). Memory the
-    collector would free doesn't count. The failure depends on the machine,
+  - [heap-limit] A seed whose memory in use grows, while it runs, by more than
+    its worker's heap budget (-dst.budget heap:, which is also what replaces
+    the worker; 0 for no limit) fails as a LimitError whose message starts
+    "heap:" and names its size and the limit, in a worker process and in
+    this one (the budget of every seed at once). Memory the collector would
+    free doesn't count. A baseline already holding over half the limit is
+    collected first, so growth is measured from what was live: growth of a
+    limit and a half or more always fails; less can hide only in garbage the
+    process held before the run started. The failure depends on the machine,
     so it is never rerun for determinism, never bundled, and adds nothing to
     the run's fingerprint; a replay may not reproduce it. A recording rerun (a
     bundle's, a nondeterministic seed's pinpoint reruns) runs under no limit:
