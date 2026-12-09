@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: v0.3.0, the first release
+## v0.3.0 (2026-12-10), the first release
 
 v0.3.0 is the first release of go-dst-kit. Earlier tags (v0.1.0 and
 v0.2.x) were unreleased and are retracted.
