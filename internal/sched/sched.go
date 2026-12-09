@@ -648,6 +648,13 @@ func (m *Machine) TrueAt(local time.Duration) time.Duration {
 	if c.Rate == 1 {
 		t = SatSub(local, c.Offset)
 	} else {
+		if m.Local(math.MaxInt64) < local {
+			// No true time reaches this reading (a clock behind and fast,
+			// a "never" timer armed after time 0): pin it here, since the
+			// rounding loop below would step towards 2^63 one nanosecond
+			// at a time and never return.
+			return math.MaxInt64
+		}
 		t = durationOf(math.Ceil(float64(SatSub(local, c.Offset)) / c.Rate))
 		for t < math.MaxInt64 && m.Local(t) < local { // float rounding
 			t++

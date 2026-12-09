@@ -105,3 +105,39 @@ func TestHugeDurationsSaturate(t *testing.T) {
 		})
 	}
 }
+
+// Verifies: [huge-durations-saturate]
+// Fails if: a "never" timer armed after time 0 on a clock that is behind
+// and runs fast (within dsttest's default clock draws: a negative offset
+// and a rate above 1) hangs the scheduler or fires within the run. (Without
+// TrueAt's unreachable-reading guard, its float-rounding loop steps one
+// nanosecond at a time towards 2^63 and never returns.)
+func TestHugeDurationsSaturateBehindFastClock(t *testing.T) {
+	const huge = time.Duration(math.MaxInt64)
+	sim := simworld.New(simworld.Options{Seed: 1})
+	m := sim.AddMachine("m", simworld.MachineOptions{Clock: sched.Clock{Offset: -10 * time.Millisecond, Rate: 1 + 100e-6}})
+	done := make(chan string, 1)
+	go func() {
+		var got string
+		res := sim.RunOn(m, func(w *dst.World) {
+			w.Sleep(time.Second)
+			tm := w.NewTimer(huge)
+			w.Sleep(24 * time.Hour)
+			if _, _, fired := tm.C.TryRecv(); fired {
+				got = "a never timer fired within 24h"
+			}
+		})
+		if res.Err != nil {
+			got = res.Err.Error()
+		}
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Fatal(got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("arming a never timer on a behind, fast clock hung the scheduler in TrueAt")
+	}
+}
