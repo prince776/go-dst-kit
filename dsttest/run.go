@@ -209,6 +209,7 @@ type Result struct {
 	// for a fresh seed or a sweep's run.
 	via     string
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
+	vlog    string             // the race spike: a replay's -dst.v event log, from its worker
 	checks  []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
@@ -640,13 +641,16 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			// seeds do, so its race reports go through the filter and
 			// this process makes none (testing fails a process whose
 			// passing tests left any report, testing.go's "race detected
-			// outside of test execution"). -dst.v's event log stays in
-			// the worker.
+			// outside of test execution"). The worker sends -dst.v's
+			// event log back with the result.
 			o := opts
 			o.Parallel = 1
 			rn := newRunner(t, o, setup) // in the worker: serves, and exits
 			r = rn.Run([]Path{path}, variant{})[0]
 			rn.Close()
+			if logf != nil {
+				fmt.Fprint(os.Stdout, r.vlog) // the event log the worker kept (-dst.v)
+			}
 		} else {
 			r = RunPath(path, opts, setup, logf)
 		}

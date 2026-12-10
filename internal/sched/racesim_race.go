@@ -568,6 +568,7 @@ func (s *Scheduler) racePoll() {
 	s.r.polled = n
 	s.betweenSteps("the race filter", Inc{}, func() {
 		if err := s.opts.RaceCheck(); err != nil {
+			s.Logf("race: the race detector's report %d is the program's: the run stops", n)
 			s.Fail(err)
 		}
 	})

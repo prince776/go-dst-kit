@@ -255,6 +255,13 @@ func (w *raceWatch) check(h *Harness, seed uint64) error {
 	return &RaceError{Seed: seed, Report: strings.Join(kept, "\n") + note}
 }
 
+// replayVerbose: in a worker under the switch, the job is a replay with
+// -dst.v (the worker has the test process's flags), whose event log goes
+// back with the result.
+func replayVerbose() bool {
+	return sched.RaceSim() && execution.IsWorker() && *flagVerbose && (*flagSeed != 0 || *flagPath != "")
+}
+
 // raceHarnessEnv keeps races between two test-file accesses (the
 // harness's own), which the filter drops by default.
 const raceHarnessEnv = "DST_RACESIM_HARNESS"

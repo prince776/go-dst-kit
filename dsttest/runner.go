@@ -443,6 +443,7 @@ func (r *runner) Run(paths []Path, v variant) []Result {
 	}
 	r.run(reqs, func(i int, rr resultRecord, _ int) ([]followUp, bool) {
 		out[i] = rr.R
+		out[i].vlog = rr.Log
 		return nil, false
 	})
 	return out
@@ -579,7 +580,16 @@ func (r *runner) handle(body []byte) []byte {
 	}
 	t0 := time.Now()
 	f0, own0 := r.failed(), r.t.Failed()
-	rr.R = runPath(p, o, r.setup, nil)
+	var logf func(string, ...any)
+	var vlog strings.Builder
+	if replayVerbose() {
+		// The race spike: a replay (-dst.seed/-dst.path with -dst.v) runs
+		// in a worker under the switch; its event log goes back with the
+		// result, for the test's process to print.
+		logf = func(format string, args ...any) { fmt.Fprintf(&vlog, format+"\n", args...) }
+	}
+	rr.R = runPath(p, o, r.setup, logf)
+	rr.Log = vlog.String()
 	rr.R.Wall = time.Since(t0)
 	flipped := !f0 && r.failed()
 	// In a worker, which runs this one test, any flip is the run's; in this
