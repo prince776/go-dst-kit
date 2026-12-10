@@ -88,6 +88,9 @@ func raceSimCheck(h *Harness, m raceMark, seed uint64) error {
 	if err != nil {
 		return &RaceError{Seed: seed, Report: "[race] the race log couldn't be read: " + err.Error()}
 	}
+	// Keep the log small: the seed's reports are read. (The race runtime
+	// may write its next report at its old offset: a hole, no disk.)
+	os.Truncate(m.file, 0)
 	reps := racereport.Parse(buf)
 	ru := raceRules(h)
 	s := h.sim.S
