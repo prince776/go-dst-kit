@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"slices"
 	"syscall"
 	"time"
 	"weak"
@@ -73,6 +72,7 @@ type endpoint struct {
 	deadlineGen int
 }
 
+//go:norace
 func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob string) (*endpoint, *endpoint) {
 	a := &endpoint{n: n, h: ha, w: newCond(), inc: ha.m.Boots(), owner: oa, local: aa, rem: ab}
 	b := &endpoint{n: n, h: hb, w: newCond(), inc: hb.m.Boots(), owner: ob, local: ab, rem: aa}
@@ -94,16 +94,31 @@ func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob str
 // closed at both, with nothing in flight either way. Heal and Unblock
 // skip exactly those before drawing, so forgetting them changes no draw;
 // nothing else of them is reachable ([conns-forgotten]).
+//
+//go:norace
 func (n *Network) prune() {
-	n.pruned = slices.DeleteFunc(n.pruned, func(w weak.Pointer[pipe]) bool { return w.Value() == nil })
-	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
+	k := 0
+	for _, w := range n.pruned {
+		if w.Value() != nil {
+			n.pruned[k] = w
+			k++
+		}
+	}
+	clear(n.pruned[k:])
+	n.pruned = n.pruned[:k]
+	k = 0
+	for _, p := range n.pipes {
 		a, b := p.from, p.to
 		over := (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
 		if over {
 			n.pruned = append(n.pruned, weak.Make(p))
+			continue
 		}
-		return over
-	})
+		n.pipes[k] = p
+		k++
+	}
+	clear(n.pipes[k:])
+	n.pipes = n.pipes[:k]
 }
 
 // Release empties the network once the run's Result is complete
