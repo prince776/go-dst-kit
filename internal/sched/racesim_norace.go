@@ -63,3 +63,6 @@ func raceReborn(t *Task)       {}
 func (s *Scheduler) betweenSteps(what string, owner Inc, fn func()) { s.callback(what, owner, fn) }
 func (s *Scheduler) raceSinkStop()                                  {}
 func (s *Scheduler) racePoll()                                      {}
+
+func (s *Scheduler) raceQueueOf(key any) []*Task     { return nil }
+func (s *Scheduler) raceSetQueue(key any, q []*Task) {}

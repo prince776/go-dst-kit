@@ -304,7 +304,7 @@ func (e *endpoint) take(seg segment) {
 			e.peer.w.Broadcast()
 		}
 	default:
-		e.buf = append(e.buf, seg.data...)
+		e.buf = quietAppend(e.buf, seg.data)
 	}
 	e.w.Broadcast()
 }
@@ -475,7 +475,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 			return written, e.opErr("write", e.report())
 		}
 		k := min(n.opts.Window-o.unread, len(p))
-		o.push(segment{data: slices.Clone(p[:k])})
+		o.push(segment{data: quietAppend(nil, p[:k])}) // slices.Clone
 		o.unread += k
 		p, written = p[k:], written+k
 		if len(p) == 0 {

@@ -154,6 +154,13 @@ type schedRace struct {
 	endTok   byte // the sink's clock, for Run's caller
 	sink     *raceSink
 	polled   int // the report count at the last racePoll
+	// queues stands for Scheduler.queues under the switch: the runtime
+	// instruments a map's own code (go:norace or not), and every task's
+	// Lock/Unlock/Wait touches the map, so each pair of tasks would be a
+	// race the detector finds (and pays for) and the filter drops. A list
+	// in go:norace code isn't instrumented. Keys with no waiter are
+	// removed, so it holds the keys being waited on now.
+	queues []raceQueue
 	// seen is the race detector's report count (runtime.RaceErrors, the
 	// process's) at the last check; owners[i] is who held the baton when
 	// the process's report i+1 was made: a task, or nil for the loop. A
@@ -572,4 +579,39 @@ func (s *Scheduler) racePoll() {
 			s.Fail(err)
 		}
 	})
+}
+
+type raceQueue struct {
+	key any
+	q   []*Task
+}
+
+//go:norace
+func (s *Scheduler) raceQueueOf(key any) []*Task {
+	for i := range s.r.queues {
+		if s.r.queues[i].key == key {
+			return s.r.queues[i].q
+		}
+	}
+	return nil
+}
+
+//go:norace
+func (s *Scheduler) raceSetQueue(key any, q []*Task) {
+	for i := range s.r.queues {
+		if s.r.queues[i].key == key {
+			if len(q) == 0 {
+				last := len(s.r.queues) - 1
+				s.r.queues[i] = s.r.queues[last]
+				s.r.queues[last] = raceQueue{}
+				s.r.queues = s.r.queues[:last]
+			} else {
+				s.r.queues[i].q = q
+			}
+			return
+		}
+	}
+	if len(q) > 0 {
+		s.r.queues = append(s.r.queues, raceQueue{key, q})
+	}
 }

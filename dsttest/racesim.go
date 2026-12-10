@@ -71,6 +71,7 @@ type raceWatch struct {
 	err    error // the log couldn't be read
 	stats  *os.File
 	seed   uint64
+	dumped int
 }
 
 type keptRace struct {
@@ -142,6 +143,10 @@ func (w *raceWatch) read(h *Harness) {
 				verdict = "KEEP "
 			}
 			stat.WriteString("seed=" + strconv.FormatUint(w.seed, 10) + " " + verdict + v.Sides[0].Frame.String() + " vs " + v.Sides[1].Frame.String() + " | " + v.Why + "\n")
+			if d := os.Getenv(raceDumpEnv); d != "" && w.dumped < 3 && strings.Contains(r.Text, d) {
+				w.dumped++
+				stat.WriteString("=== full report\n" + r.Text + "\n===\n")
+			}
 		}
 	}
 	if w.stats != nil {
@@ -282,6 +287,10 @@ func replayVerbose() bool {
 // raceHarnessEnv keeps races between two test-file accesses (the
 // harness's own), which the filter drops by default.
 const raceHarnessEnv = "DST_RACESIM_HARNESS"
+
+// raceDumpEnv (spike measurement): the stats file also gets the full text
+// of the first three reports of a seed that contain this text.
+const raceDumpEnv = "DST_RACESIM_DUMP"
 
 // raceStatsEnv names a file each worker appends one line per report to
 // (kept or dropped, and why): the spike's measurements.

@@ -1984,7 +1984,7 @@ func (s *Scheduler) parkOnSync(key any, why string) {
 	if t == nil {
 		return
 	}
-	s.queues[key] = append(s.queues[key], t)
+	s.setQueue(key, append(s.queueOf(key), t))
 	s.Park(why)
 }
 
@@ -2002,7 +2002,7 @@ func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *
 		return
 	}
 	t.heldBy, t.parkKey = heldBy, key
-	s.queues[key] = append(s.queues[key], t)
+	s.setQueue(key, append(s.queueOf(key), t))
 	s.Park(why)
 	t.heldBy, t.parkKey = nil, nil
 }
@@ -2011,7 +2011,7 @@ func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *
 //
 //go:norace
 func (s *Scheduler) wakeOneSync(key any) bool {
-	q := s.queues[key]
+	q := s.queueOf(key)
 	for len(q) > 0 {
 		t := q[0]
 		q = q[1:]
@@ -2026,6 +2026,16 @@ func (s *Scheduler) wakeOneSync(key any) bool {
 	return false
 }
 
+// queueOf is the tasks parked on key, in order.
+//
+//go:norace
+func (s *Scheduler) queueOf(key any) []*Task {
+	if raceSim {
+		return s.raceQueueOf(key)
+	}
+	return s.queues[key]
+}
+
 // WakeAll readies every task parked on key.
 //
 //go:norace
@@ -2036,6 +2046,10 @@ func (s *Scheduler) wakeAllSync(key any) {
 
 //go:norace
 func (s *Scheduler) setQueue(key any, q []*Task) {
+	if raceSim {
+		s.raceSetQueue(key, q)
+		return
+	}
 	if len(q) == 0 {
 		delete(s.queues, key)
 	} else {
