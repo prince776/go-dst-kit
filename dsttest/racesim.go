@@ -52,24 +52,42 @@ func raceSimStart() raceMark {
 
 // raceWatch reads a seed's reports as the run goes (the sink polls it
 // whenever the detector wrote one: sched.Options.RaceCheck) and once more
-// at its end. A kept report stops the run at once (errRaceStop), so a hot
-// race costs the rest of one seed, not a sweep.
+// at its end, classifying each as it is read. A kept report stops the run
+// at once (errRaceStop), so a hot race costs the rest of one seed, not a
+// sweep. It keeps only the kept reports and each report's current
+// goroutine (to name the other side): a raft seed writes thousands.
+//
+// Nothing here may use fmt or anything else that keeps a sync.Pool: the
+// poll runs on the sink, with its sync hidden, and a pooled buffer put
+// back there is taken by a task with no edge, a race the detector reports
+// (and pays for) in the task's fmt.Sprintf.
 type raceWatch struct {
 	m      raceMark
-	readTo int64 // the log is read up to here: every report before it is in reps
-	reps   []racereport.Report
+	readTo int64 // the log is read up to here
+	n      int   // reports read
+	gs     []int // each report's current access's detector goroutine (-1: unread)
+	kept   []keptRace
+	stop   bool  // a kept report was read
 	err    error // the log couldn't be read
+	stats  *os.File
+	seed   uint64
+}
+
+type keptRace struct {
+	k int // the report's number in the seed
+	r racereport.Report
+	v racereport.Verdict
 }
 
 // errRaceStop is the run's failure when the filter kept a report: the
 // seed's result is the RaceError raceWatch.check then builds.
 var errRaceStop = errors.New("dsttest: the race filter kept a report")
 
-// read parses the reports written since the last read: whole reports
-// only (one being written is left for the next read). Once all is read
-// the log is truncated (the race runtime writes its next report at its
-// own offset: a hole, no disk).
-func (w *raceWatch) read() {
+// read parses and classifies the reports written since the last read:
+// whole reports only (one being written is left for the next read). Once
+// all is read the log is truncated (the race runtime writes its next
+// report at its own offset: a hole, no disk).
+func (w *raceWatch) read(h *Harness) {
 	if w.err != nil {
 		return
 	}
@@ -83,8 +101,8 @@ func (w *raceWatch) read() {
 		}
 		return // no report yet in this process
 	}
-	defer f.Close()
 	buf, err := readFrom(f, w.readTo)
+	f.Close()
 	if err != nil {
 		w.err = err
 		return
@@ -99,33 +117,56 @@ func (w *raceWatch) read() {
 	if n == len(buf) {
 		os.Truncate(w.m.file, 0)
 	}
-	w.reps = append(w.reps, racereport.Parse(text)...)
+	reps := racereport.Parse(text)
+	if len(reps) == 0 {
+		return
+	}
+	ru := raceRules(h)
+	var stat strings.Builder
+	for _, r := range reps {
+		k := w.n
+		w.n++
+		g := -1
+		if r.Err == nil {
+			g = r.Accesses[0].Goroutine
+		}
+		w.gs = append(w.gs, g)
+		v := ru.Classify(r)
+		if v.Keep {
+			w.kept = append(w.kept, keptRace{k, r, v})
+			w.stop = true
+		}
+		if w.stats != nil {
+			verdict := "drop "
+			if v.Keep {
+				verdict = "KEEP "
+			}
+			stat.WriteString("seed=" + strconv.FormatUint(w.seed, 10) + " " + verdict + v.Sides[0].Frame.String() + " vs " + v.Sides[1].Frame.String() + " | " + v.Why + "\n")
+		}
+	}
+	if w.stats != nil {
+		w.stats.WriteString(stat.String())
+	}
 }
 
 const raceSep = "=================="
 
 // checker is the run's RaceCheck: nil unless the switch is on in a worker.
-func (w *raceWatch) checker(h *Harness) func() error {
+func (w *raceWatch) checker(h *Harness, seed uint64) func() error {
 	if !w.m.on {
 		return nil
 	}
-	return func() error { return w.poll(h) }
-}
-
-// poll is the sink's RaceCheck: errRaceStop once a report is kept.
-func (w *raceWatch) poll(h *Harness) error {
-	from := len(w.reps)
-	w.read()
-	if w.err != nil {
-		return errRaceStop
+	w.seed = seed
+	if p := os.Getenv(raceStatsEnv); p != "" {
+		w.stats, _ = os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	}
-	ru := raceRules(h)
-	for _, r := range w.reps[from:] {
-		if ru.Classify(r).Keep {
+	return func() error {
+		w.read(h)
+		if w.err != nil || w.stop {
 			return errRaceStop
 		}
+		return nil
 	}
-	return nil
 }
 
 // kitModule is the kit's module path (this package's, less "/dsttest").
@@ -157,18 +198,23 @@ func (w *raceWatch) check(h *Harness, seed uint64) error {
 	if !m.on {
 		return nil
 	}
-	w.read()
+	w.read(h)
+	if w.stats != nil {
+		w.stats.Close()
+		w.stats = nil
+	}
 	if w.err != nil {
 		return &RaceError{Seed: seed, Report: "[race] the race log couldn't be read: " + w.err.Error()}
 	}
-	reps := w.reps
-	ru := raceRules(h)
+	if len(w.kept) == 0 {
+		return nil
+	}
 	s := h.sim.S
 	counted := sched.RaceErrors() - m.count
 	// The race detector's goroutine numbers aren't Go's: name them by who
 	// held the baton when each report was made (its current access).
 	owner := func(k int) string {
-		if counted != len(reps) {
+		if counted != w.n {
 			return "?"
 		}
 		t, loop, ok := s.RaceOwner(m.count + k + 1)
@@ -179,19 +225,6 @@ func (w *raceWatch) check(h *Harness, seed uint64) error {
 			return "the scheduler (its loop or a callback between steps)"
 		}
 		return t.String()
-	}
-	byGoroutine := map[int][]struct {
-		k    int
-		name string
-	}{}
-	for k, r := range reps {
-		if r.Err == nil {
-			g := r.Accesses[0].Goroutine
-			byGoroutine[g] = append(byGoroutine[g], struct {
-				k    int
-				name string
-			}{k, owner(k)})
-		}
 	}
 	nameOf := func(k, side int, r racereport.Report) string {
 		a := r.Accesses[side]
@@ -206,11 +239,14 @@ func (w *raceWatch) check(h *Harness, seed uint64) error {
 		// the goroutine was still running (the detector reuses a finished
 		// goroutine's number).
 		best := ""
-		for _, e := range byGoroutine[a.Goroutine] {
-			if e.k < k {
-				best = e.name
+		for j, g := range w.gs {
+			if g != a.Goroutine {
+				continue
+			}
+			if j < k {
+				best = owner(j)
 			} else if best == "" && r.Goroutines[a.Goroutine].State == "running" {
-				best = e.name + " (named by a later report)"
+				best = owner(j) + " (named by a later report)"
 				break
 			}
 		}
@@ -221,32 +257,13 @@ func (w *raceWatch) check(h *Harness, seed uint64) error {
 	}
 	var kept []string
 	seen := map[string]bool{}
-	stats := os.Getenv(raceStatsEnv)
-	var statLines []string
-	for k, r := range reps {
-		v := ru.Classify(r)
-		key := v.Sides[0].Frame.String() + " vs " + v.Sides[1].Frame.String()
-		if stats != "" {
-			verdict := "drop"
-			if v.Keep {
-				verdict = "KEEP"
-			}
-			statLines = append(statLines, fmt.Sprintf("seed=%d %s %s | %s", seed, verdict, key, v.Why))
-		}
-		if !v.Keep || seen[key] {
+	for _, kr := range w.kept {
+		key := kr.v.Sides[0].Frame.String() + " vs " + kr.v.Sides[1].Frame.String()
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		kept = append(kept, describeRace(r, v, func(side int) string { return nameOf(k, side, r) }))
-	}
-	if stats != "" && len(statLines) > 0 {
-		if sf, err := os.OpenFile(stats, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-			sf.WriteString(strings.Join(statLines, "\n") + "\n")
-			sf.Close()
-		}
-	}
-	if len(kept) == 0 {
-		return nil
+		kept = append(kept, describeRace(kr.r, kr.v, func(side int) string { return nameOf(kr.k, side, kr.r) }))
 	}
 	note := "\n(races between two accesses in _test.go files, the harness's own, are dropped; " + raceHarnessEnv + "=1 keeps them)"
 	if os.Getenv(raceHarnessEnv) == "1" {

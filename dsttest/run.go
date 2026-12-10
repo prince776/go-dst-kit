@@ -337,7 +337,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BreakAt:       opts.breakAt,
 		OnBreak:       opts.breakHook(),
 		Watchdog:      opts.watchdogFor(),
-		RaceCheck:     race.checker(h),
+		RaceCheck:     race.checker(h, seed),
 		AfterStep: func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {

@@ -9,8 +9,7 @@
 package racereport
 
 import (
-	"fmt"
-	"regexp"
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -23,7 +22,9 @@ type Frame struct {
 	Line int
 }
 
-func (f Frame) String() string { return fmt.Sprintf("%s %s:%d", f.Func, f.File, f.Line) }
+// String is "func file:line" (no fmt: see dsttest's raceWatch, which
+// classifies with the race detector's view of its sync hidden).
+func (f Frame) String() string { return f.Func + " " + f.File + ":" + strconv.Itoa(f.Line) }
 
 // Pkg is the frame's package path: the function's name up to its first
 // '.' after the last '/' (type arguments, which may hold paths, ignored).
@@ -99,13 +100,64 @@ const (
 	header = "WARNING: DATA RACE"
 )
 
-var (
-	accessRe    = regexp.MustCompile(`^((?:Previous )?(?:[Aa]tomic )?(?:[Rr]ead|[Ww]rite)) at (0x[0-9a-f]+) by (?:goroutine (\d+)|(main goroutine)):$`)
-	goroutineRe = regexp.MustCompile(`^Goroutine (\d+) \(([a-z]+)\) created at:$`)
-)
+// The report is read without regexps or fmt: dsttest parses it with its
+// sync hidden from the race detector (the sink), where anything kept in a
+// sync.Pool (a regexp's machine, a printer) would be handed to a task with
+// no edge, and with a worker parsing every report its seed made.
 
-// The frame lines are most of a report: read without regexps (a sweep's
-// worker parses every report the detector writes, kit noise included).
+// accessLine is "[Previous ][atomic ]read|write at 0x.. by goroutine N:"
+// (or "by main goroutine:").
+func accessLine(l string) (op, addr string, g int, main, ok bool) {
+	body, found := strings.CutSuffix(l, ":")
+	if !found {
+		return
+	}
+	op, rest, found := strings.Cut(body, " at 0x")
+	if !found {
+		return
+	}
+	o := strings.ToLower(op)
+	o = strings.TrimPrefix(o, "previous ")
+	o = strings.TrimPrefix(o, "atomic ")
+	if o != "read" && o != "write" {
+		return
+	}
+	hex, who, found := strings.Cut(rest, " by ")
+	if !found || hex == "" || strings.Trim(hex, "0123456789abcdef") != "" {
+		return
+	}
+	addr = "0x" + hex
+	if who == "main goroutine" {
+		return op, addr, 0, true, true
+	}
+	num, found := strings.CutPrefix(who, "goroutine ")
+	if !found {
+		return
+	}
+	g, err := strconv.Atoi(num)
+	if err != nil {
+		return
+	}
+	return op, addr, g, false, true
+}
+
+// goroutineLine is "Goroutine N (state) created at:".
+func goroutineLine(l string) (id int, state string, ok bool) {
+	body, found := strings.CutPrefix(l, "Goroutine ")
+	if !found {
+		return
+	}
+	body, found = strings.CutSuffix(body, ") created at:")
+	if !found {
+		return
+	}
+	num, state, found := strings.Cut(body, " (")
+	if !found || state == "" || strings.Trim(state, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return
+	}
+	id, err := strconv.Atoi(num)
+	return id, state, err == nil
+}
 
 // funcLine is "  pkg.F()": the function's name.
 func funcLine(l string) (string, bool) {
@@ -155,35 +207,23 @@ func parseBlock(block string) Report {
 	var unrestored *bool
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
-		if !strings.HasPrefix(l, " ") && strings.HasSuffix(l, ":") && strings.Contains(l, " at 0x") {
-			m := accessRe.FindStringSubmatch(l)
-			if m == nil {
-				continue
-			}
+		if op, addr, g, main, ok := accessLine(l); ok {
 			if n == 2 {
-				r.Err = fmt.Errorf("racereport: a third access in one report: %q", l)
+				r.Err = errors.New("racereport: a third access in one report: " + strconv.Quote(l))
 				return r
 			}
 			a := &r.Accesses[n]
 			n++
-			a.Op, a.Addr = m[1], m[2]
-			if m[4] != "" {
-				a.Main = true
-			} else {
-				a.Goroutine, _ = strconv.Atoi(m[3])
-			}
+			a.Op, a.Addr, a.Goroutine, a.Main = op, addr, g, main
 			frames, unrestored = &a.Frames, &a.Unrestored
 			continue
 		}
-		if strings.HasPrefix(l, "Goroutine ") {
-			if m := goroutineRe.FindStringSubmatch(l); m != nil {
-				id, _ := strconv.Atoi(m[1])
-				g := Goroutine{ID: id, State: m[2]}
-				i = readFrames(lines, i+1, &g.Created, nil) - 1
-				r.Goroutines[id] = g
-				frames = nil
-				continue
-			}
+		if id, state, ok := goroutineLine(l); ok {
+			g := Goroutine{ID: id, State: state}
+			i = readFrames(lines, i+1, &g.Created, nil) - 1
+			r.Goroutines[id] = g
+			frames = nil
+			continue
 		}
 		if frames != nil && strings.HasPrefix(l, "  ") {
 			i = readFrames(lines, i, frames, unrestored) - 1
@@ -192,17 +232,17 @@ func parseBlock(block string) Report {
 		}
 	}
 	if n != 2 {
-		r.Err = fmt.Errorf("racereport: %d accesses in a report, want 2", n)
+		r.Err = errors.New("racereport: " + strconv.Itoa(n) + " accesses in a report, want 2")
 		return r
 	}
 	for k, a := range r.Accesses {
 		if len(a.Frames) == 0 && !a.Unrestored {
-			r.Err = fmt.Errorf("racereport: access %d (%s) has no frames", k, a.Op)
+			r.Err = errors.New("racereport: access " + strconv.Itoa(k) + " (" + a.Op + ") has no frames")
 			return r
 		}
 		if !a.Main {
 			if _, ok := r.Goroutines[a.Goroutine]; !ok {
-				r.Err = fmt.Errorf("racereport: goroutine %d has no creation stack", a.Goroutine)
+				r.Err = errors.New("racereport: goroutine " + strconv.Itoa(a.Goroutine) + " has no creation stack")
 				return r
 			}
 		}
@@ -345,7 +385,7 @@ type Verdict struct {
 	Sides [2]Side
 }
 
-// Classify keeps a report only when both accesses' first frames outside
+// Classify (no fmt: see Frame.String) keeps a report only when both accesses' first frames outside
 // the standard library are the program's (not the kit's, not a device's)
 // and neither goroutine is the scheduler's own. A report that can't be
 // read, or whose access can't be placed, is kept: nothing is dropped
@@ -358,18 +398,18 @@ func (ru Rules) Classify(r Report) Verdict {
 	for k, a := range r.Accesses {
 		v.Sides[k] = ru.Place(a)
 		if !a.Main && ru.KitGoroutine(r.Goroutines[a.Goroutine]) {
-			v.Why = fmt.Sprintf("access %d is by the scheduler's goroutine %d (created at %s)", k, a.Goroutine, r.Goroutines[a.Goroutine].Created[0])
+			v.Why = "access " + strconv.Itoa(k) + " is by the scheduler's goroutine " + strconv.Itoa(a.Goroutine) + " (created at " + r.Goroutines[a.Goroutine].Created[0].String() + ")"
 			return v
 		}
 	}
 	for k, s := range v.Sides {
 		if s.Owner == "kit" || s.Owner == "device" {
-			v.Why = fmt.Sprintf("access %d's first frame outside the standard library is the %s's: %s", k, s.Owner, s.Frame)
+			v.Why = "access " + strconv.Itoa(k) + "'s first frame outside the standard library is the " + s.Owner + "'s: " + s.Frame.String()
 			return v
 		}
 	}
 	if !ru.KeepHarness && harness(v.Sides[0]) && harness(v.Sides[1]) {
-		v.Why = fmt.Sprintf("harness: both accesses are in test files (%s vs %s)", v.Sides[0].Frame, v.Sides[1].Frame)
+		v.Why = "harness: both accesses are in test files (" + v.Sides[0].Frame.String() + " vs " + v.Sides[1].Frame.String() + ")"
 		return v
 	}
 	v.Keep = true

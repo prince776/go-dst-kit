@@ -151,6 +151,7 @@ func (n *Network) Release() {
 	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
 }
 
+//go:norace
 func (p *pipe) push(seg segment) {
 	n := p.n
 	d := n.latency()
@@ -177,6 +178,15 @@ func (p *pipe) push(seg segment) {
 	p.from.armRetransmit()
 }
 
+// go:norace (here and on the pipe's and an endpoint's other hot paths):
+// the device's state is touched by the simulation's loop (its timers)
+// and by the tasks (Read, Write), which the race detector sees as
+// unordered under the race spike's switch; every such race would be
+// dropped as the device's (a report whose first frame is a device's),
+// but each still costs a detection. Not instrumenting them loses nothing
+// the filter keeps.
+//
+//go:norace
 func (p *pipe) pump() {
 	if p.armed || len(p.segs) == 0 {
 		return
@@ -194,10 +204,15 @@ func (p *pipe) pump() {
 		at = max(at, next)
 	}
 	p.armed = true
-	p.n.at(at, func() {
-		p.armed = false
-		p.deliver()
-	})
+	p.n.at(at, p.fire)
+}
+
+// fire is the pipe's timer: the next segments are due.
+//
+//go:norace
+func (p *pipe) fire() {
+	p.armed = false
+	p.deliver()
 }
 
 // nextRetransmission is when the sender next retransmits its oldest
@@ -212,6 +227,7 @@ func (p *pipe) nextRetransmission() (time.Duration, bool) {
 	return 0, false
 }
 
+//go:norace
 func (p *pipe) deliver() {
 	n := p.n
 	for len(p.segs) > 0 && p.segs[0].due <= n.env.Elapsed() {
@@ -255,6 +271,8 @@ func (p *pipe) deliver() {
 // or close that forgot the connection, answers with a reset; a FIN is EOF;
 // bytes land in its buffer, or, with its read side shut, are dropped and
 // hold no window ([half-close]).
+//
+//go:norace
 func (e *endpoint) take(seg segment) {
 	if seg.rst {
 		e.abort()
@@ -366,6 +384,7 @@ func (e *endpoint) live(op string) {
 	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
 }
 
+//go:norace
 func (e *endpoint) Read(p []byte) (int, error) {
 	e.live("read")
 	e.n.w.Gosched()
@@ -406,6 +425,7 @@ func (e *endpoint) Read(p []byte) (int, error) {
 	}
 }
 
+//go:norace
 func (e *endpoint) Write(p []byte) (int, error) {
 	e.live("write")
 	n := e.n

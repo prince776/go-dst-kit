@@ -98,6 +98,10 @@ func (t *Timer) arm(d time.Duration) {
 // timerFire is a Timer's expiry, as a sched.Firer (no closure per arm).
 type timerFire Timer
 
+// Fire runs on the scheduler's loop and reads what the arming task wrote:
+// go:norace, as the scheduler's own state is (the race spike).
+//
+//go:norace
 func (f *timerFire) Fire() {
 	t := (*Timer)(f)
 	if t.fn != nil {
