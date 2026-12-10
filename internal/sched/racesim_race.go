@@ -21,6 +21,8 @@ import (
 	"runtime"
 	"time"
 	"unsafe"
+
+	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
 var raceSim = os.Getenv("DST_RACESIM") == "1"
@@ -148,6 +150,10 @@ type schedRace struct {
 	loopTok  byte
 	joinTok  byte
 	watchTok byte
+	sinkTok  byte // the loop's clock, for the sink at each callback
+	endTok   byte // the sink's clock, for Run's caller
+	sink     *raceSink
+	polled   int // the report count at the last racePoll
 	// seen is the race detector's report count (runtime.RaceErrors, the
 	// process's) at the last check; owners[i] is who held the baton when
 	// the process's report i+1 was made: a task, or nil for the loop. A
@@ -216,6 +222,7 @@ func (s *Scheduler) raceStart() {
 	if raceSim {
 		s.r.seen = runtime.RaceErrors()
 		s.r.base = s.r.seen
+		s.r.polled = s.r.seen
 	}
 }
 
@@ -252,6 +259,7 @@ func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) {
 func (s *Scheduler) raceRunJoined() {
 	RaceAcquire(unsafe.Pointer(&s.r.loopTok))
 	RaceAcquire(unsafe.Pointer(&s.r.joinTok))
+	RaceAcquire(unsafe.Pointer(&s.r.endTok))
 }
 
 // raceSpawned releases the spawner's clock to the new task t; t acquires
@@ -417,3 +425,150 @@ func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {
 
 // RaceErrors is the process's race report count (runtime.RaceErrors).
 func RaceErrors() int { return runtime.RaceErrors() }
+
+// The sink: under the switch, the callbacks that run between steps (the
+// harness's Always, State and Progress functions, through AfterStep; the
+// race filter's poll) run on a goroutine of their own rather than on the
+// loop. Before each callback it takes the clock of every task (joinTok,
+// which each task merges into at its handoffs) and the loop's (sinkTok),
+// so its reads of what the tasks wrote are ordered after the writes and
+// aren't races: the race detector neither reports them nor pays a stack
+// restore for them. Its sync is hidden at raceSinkDepth, beyond every
+// depth an annotation tries, so it never releases its clock (which holds
+// every task's history) to a task; only Run's caller takes it, once the
+// run is over (endTok). A task's write after a callback read the same
+// word is still a race the detector sees (the task never acquires the
+// sink's clock); the filter drops it by the kit-goroutine rule.
+const raceSinkDepth = 32
+
+type raceSink struct {
+	job     chan func()
+	done    chan bool // true: the job returned; false: it ended the goroutine (runtime.Goexit)
+	g       uint64
+	goexit  string // the stack of a Goexit, for the failure
+	stopped chan struct{}
+}
+
+// betweenSteps runs a callback between steps on the sink (under the
+// switch only).
+//
+//go:norace
+func (s *Scheduler) betweenSteps(what string, owner Inc, fn func()) {
+	if raceNoSink {
+		s.callback(what, owner, fn)
+		return
+	}
+	s.onSink(func() { s.callback(what, owner, fn) })
+}
+
+// raceNoSink (spike measurement only) runs the callbacks on the loop.
+var raceNoSink = os.Getenv("DST_RACESIM_NOSINK") == "1"
+
+// raceChecks runs the between-step callbacks (AfterStep: Always, State,
+// Progress) under the switch, on the sink, at the cost of the races on
+// what they read: off by default (DST_RACESIM_CHECKS=1).
+var raceChecks = os.Getenv("DST_RACESIM_CHECKS") == "1" || raceNoSink
+
+// onSink runs fn on the sink, from the loop, which waits for it. The sink
+// passes for the loop meanwhile (OnLoop, CurrentLoop, loopOrCaller).
+//
+//go:norace
+func (s *Scheduler) onSink(fn func()) {
+	k := s.r.sink
+	if k == nil {
+		k = &raceSink{job: make(chan func()), done: make(chan bool), stopped: make(chan struct{})}
+		started := make(chan uint64)
+		go raceSinkRun(s, k.job, k.done, &k.goexit, k.stopped, started) // sync hidden: an empty clock
+		k.g = <-started
+		loops.Store(k.g, s)
+		s.r.sink = k
+	}
+	raceLoopRelease(unsafe.Pointer(&s.r.sinkTok))
+	loop := s.loopGoid.Load()
+	s.loopGoid.Store(k.g)
+	k.job <- fn
+	ok := <-k.done
+	s.loopGoid.Store(loop)
+	s.raceNoteOwner(nil)
+	if !ok {
+		loops.Delete(k.g)
+		s.r.sink = nil
+		s.Fail(&MisuseError{msg: "a callback run between steps (an Always check, a State or Progress function) ended its goroutine with runtime.Goexit: " +
+			"t.FailNow, t.Fatal, t.SkipNow or a require.* on the test's own *testing.T, or a library calling runtime.Goexit. Inside a simulation, assert with h.T(check), whose failures fail the seed ([loop-goexit-no-hang])", Stack: k.goexit})
+	}
+}
+
+// raceSinkRun is the sink's goroutine.
+//
+//go:norace
+func raceSinkRun(s *Scheduler, job <-chan func(), done chan<- bool, goexit *string, stopped chan<- struct{}, started chan<- uint64) {
+	for range raceSinkDepth {
+		runtime.RaceDisable()
+	}
+	started <- goid.Cheap()
+	for fn := range job {
+		raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.sinkTok))
+		raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.joinTok))
+		raceSinkCall(fn, done, goexit)
+		done <- true
+	}
+	raceAtDepth(raceSinkDepth, runtime.RaceRelease, unsafe.Pointer(&s.r.endTok)) // for Run's caller
+	close(stopped)
+}
+
+//go:norace
+func raceSinkCall(fn func(), done chan<- bool, goexit *string) {
+	ok := false
+	defer func() {
+		if !ok {
+			*goexit = goexitStack()
+			done <- false
+		}
+	}()
+	fn()
+	ok = true
+}
+
+// raceAtDepth runs op at depth 0 from a goroutine at depth d.
+func raceAtDepth(d int, op func(unsafe.Pointer), p unsafe.Pointer) {
+	for range d {
+		runtime.RaceEnable()
+	}
+	op(p)
+	for range d {
+		runtime.RaceDisable()
+	}
+}
+
+// raceSinkStop ends the run's sink, from the loop as Run ends.
+//
+//go:norace
+func (s *Scheduler) raceSinkStop() {
+	if k := s.r.sink; k != nil {
+		close(k.job)
+		<-k.stopped
+		loops.Delete(k.g)
+		s.r.sink = nil
+	}
+}
+
+// racePoll runs the race filter (Options.RaceCheck) on the sink when the
+// race detector wrote a report since the last poll: a kept report fails
+// the run at once, rather than at the end of the seed.
+//
+//go:norace
+func (s *Scheduler) racePoll() {
+	if !raceSim || s.opts.RaceCheck == nil {
+		return
+	}
+	n := runtime.RaceErrors()
+	if n <= s.r.polled {
+		return
+	}
+	s.r.polled = n
+	s.betweenSteps("the race filter", Inc{}, func() {
+		if err := s.opts.RaceCheck(); err != nil {
+			s.Fail(err)
+		}
+	})
+}

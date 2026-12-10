@@ -118,6 +118,8 @@ type Options struct {
 	FaultRun fault.Run
 	// AfterStep runs after every scheduling step (see sched.Options).
 	AfterStep func() error
+	// RaceCheck: see sched.Options (the race spike).
+	RaceCheck func() error
 	// PCTDepth and PCTHorizon select PCT scheduling (see sched.Options).
 	PCTDepth   int
 	PCTHorizon uint64
@@ -147,7 +149,7 @@ func New(opts Options) *Sim {
 	}
 	s := &Sim{
 		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, StallWarn: opts.StallWarn, BusyAfter: opts.BusyAfter, StrictEscapes: opts.StrictEscapes, Logf: opts.Logf,
-			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
+			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep, RaceCheck: opts.RaceCheck,
 			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak}),
 		machines: map[string]*Machine{},
 	}

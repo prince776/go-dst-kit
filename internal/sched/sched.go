@@ -195,6 +195,9 @@ type Options struct {
 	// timer (for invariants). It must not use the World; returning an
 	// error fails the run.
 	AfterStep func() error
+	// RaceCheck (the race spike, under its switch) reads the race
+	// detector's new reports when there are some; an error fails the run.
+	RaceCheck func() error
 	// PCTDepth, if positive, schedules by PCT (probabilistic concurrency
 	// testing) instead of uniformly: every task gets a random priority, the
 	// highest-priority runnable task always runs, and at PCTDepth-1 random
@@ -1660,18 +1663,26 @@ func loopFailure(r any) bool {
 func (s *Scheduler) callback(what string, owner Inc, fn func()) {
 	s.cbOwner = owner
 	at := s.now
-	defer func() {
-		s.cbOwner = Inc{}
-		if r := recover(); r != nil {
-			if what == "" {
-				what = fmt.Sprintf("a timer callback at t=%v", at)
-			}
-			if !loopFailure(r) {
-				s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
-			}
-		}
-	}()
+	defer func() { s.callbackEnd(recover(), what, at) }()
 	fn()
+}
+
+// callbackEnd is callback's deferred half: the panic fn raised, if any,
+// fails the run. (A function of its own, go:norace: the race spike runs
+// callbacks on two goroutines, and the deferred closure's accesses to the
+// scheduler's state would be instrumented.)
+//
+//go:norace
+func (s *Scheduler) callbackEnd(r any, what string, at time.Duration) {
+	s.cbOwner = Inc{}
+	if r != nil {
+		if what == "" {
+			what = fmt.Sprintf("a timer callback at t=%v", at)
+		}
+		if !loopFailure(r) {
+			s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
+		}
+	}
 }
 
 // EscapeError reports code that did what the real system can't: a
@@ -2264,6 +2275,7 @@ func (s *Scheduler) Run(done func() bool) error {
 		raceLoopEnter() // the loop never acquires: its clock never holds a task's
 		defer close(ended)
 		defer s.raceLoopWake() // its last clock, for the caller
+		defer s.raceSinkStop() // the sink's last clock, for the caller (endTok)
 		defer func() {
 			if r := recover(); r != nil {
 				panicked = &LoopPanic{Value: r, Stack: string(debug.Stack())}
@@ -2595,14 +2607,26 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 }
 
 func (s *Scheduler) afterStep() {
+	s.racePoll() // the race spike: a kept report fails the run now
 	if s.opts.AfterStep == nil || s.failed() {
 		return
 	}
-	s.callback("an invariant (AfterStep)", Inc{}, func() {
+	fn := func() {
 		if err := s.opts.AfterStep(); err != nil {
 			s.Fail(err)
 		}
-	})
+	}
+	if raceSim {
+		// The race spike: between-step callbacks read the program's state,
+		// and the race detector forgets a word's earlier accesses once it
+		// reports a race on it, so they would hide the program's races on
+		// what they read. Off unless asked for; then on the sink.
+		if raceChecks {
+			s.betweenSteps("an invariant (AfterStep)", Inc{}, fn)
+		}
+		return
+	}
+	s.callback("an invariant (AfterStep)", Inc{}, fn)
 }
 
 // deadlock is the run's failure when no goroutine can run and no timer

@@ -11,6 +11,7 @@ package dsttest
 // doesn't count the worker's races itself under the switch.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -49,6 +50,84 @@ func raceSimStart() raceMark {
 	return m
 }
 
+// raceWatch reads a seed's reports as the run goes (the sink polls it
+// whenever the detector wrote one: sched.Options.RaceCheck) and once more
+// at its end. A kept report stops the run at once (errRaceStop), so a hot
+// race costs the rest of one seed, not a sweep.
+type raceWatch struct {
+	m      raceMark
+	readTo int64 // the log is read up to here: every report before it is in reps
+	reps   []racereport.Report
+	err    error // the log couldn't be read
+}
+
+// errRaceStop is the run's failure when the filter kept a report: the
+// seed's result is the RaceError raceWatch.check then builds.
+var errRaceStop = errors.New("dsttest: the race filter kept a report")
+
+// read parses the reports written since the last read: whole reports
+// only (one being written is left for the next read). Once all is read
+// the log is truncated (the race runtime writes its next report at its
+// own offset: a hole, no disk).
+func (w *raceWatch) read() {
+	if w.err != nil {
+		return
+	}
+	if w.readTo == 0 {
+		w.readTo = w.m.offset
+	}
+	f, err := os.Open(w.m.file)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			w.err = err
+		}
+		return // no report yet in this process
+	}
+	defer f.Close()
+	buf, err := readFrom(f, w.readTo)
+	if err != nil {
+		w.err = err
+		return
+	}
+	z := len(buf) - len(strings.TrimLeft(buf, "\x00")) // the hole a truncation left
+	n := len(buf)
+	if strings.Count(buf[z:], raceSep)%2 == 1 {
+		n = z + strings.LastIndex(buf[z:], raceSep) // it opens a report still being written
+	}
+	text := buf[z:n]
+	w.readTo += int64(n)
+	if n == len(buf) {
+		os.Truncate(w.m.file, 0)
+	}
+	w.reps = append(w.reps, racereport.Parse(text)...)
+}
+
+const raceSep = "=================="
+
+// checker is the run's RaceCheck: nil unless the switch is on in a worker.
+func (w *raceWatch) checker(h *Harness) func() error {
+	if !w.m.on {
+		return nil
+	}
+	return func() error { return w.poll(h) }
+}
+
+// poll is the sink's RaceCheck: errRaceStop once a report is kept.
+func (w *raceWatch) poll(h *Harness) error {
+	from := len(w.reps)
+	w.read()
+	if w.err != nil {
+		return errRaceStop
+	}
+	ru := raceRules(h)
+	for _, r := range w.reps[from:] {
+		if ru.Classify(r).Keep {
+			return errRaceStop
+		}
+	}
+	return nil
+}
+
 // kitModule is the kit's module path (this package's, less "/dsttest").
 var kitModule = strings.TrimSuffix(reflect.TypeOf(Harness{}).PkgPath(), "/dsttest")
 
@@ -71,28 +150,18 @@ func raceRules(h *Harness) racereport.Rules {
 	return ru
 }
 
-// raceSimCheck reads the reports the seed's run added and returns the
-// program's as a RaceError (nil if none).
-func raceSimCheck(h *Harness, m raceMark, seed uint64) error {
+// check reads the rest of the seed's reports and returns the program's
+// as a RaceError (nil if none).
+func (w *raceWatch) check(h *Harness, seed uint64) error {
+	m := w.m
 	if !m.on {
 		return nil
 	}
-	f, err := os.Open(m.file)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil // no report yet in this process
-		}
-		return &RaceError{Seed: seed, Report: "[race] the race log couldn't be read: " + err.Error()}
+	w.read()
+	if w.err != nil {
+		return &RaceError{Seed: seed, Report: "[race] the race log couldn't be read: " + w.err.Error()}
 	}
-	defer f.Close()
-	buf, err := readFrom(f, m.offset)
-	if err != nil {
-		return &RaceError{Seed: seed, Report: "[race] the race log couldn't be read: " + err.Error()}
-	}
-	// Keep the log small: the seed's reports are read. (The race runtime
-	// may write its next report at its old offset: a hole, no disk.)
-	os.Truncate(m.file, 0)
-	reps := racereport.Parse(buf)
+	reps := w.reps
 	ru := raceRules(h)
 	s := h.sim.S
 	counted := sched.RaceErrors() - m.count
@@ -107,7 +176,7 @@ func raceSimCheck(h *Harness, m raceMark, seed uint64) error {
 		case !ok:
 			return "?"
 		case loop:
-			return "the scheduler"
+			return "the scheduler (its loop or a callback between steps)"
 		}
 		return t.String()
 	}

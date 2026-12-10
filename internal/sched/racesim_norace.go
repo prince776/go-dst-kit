@@ -7,6 +7,8 @@ import "unsafe"
 // The race spike's hooks, without -race: nothing (see racesim_race.go).
 
 const raceSim = false
+const raceNoSink = false
+const raceChecks = false
 
 func RaceSim() bool { return false }
 
@@ -57,3 +59,7 @@ type machineRace struct{}
 func raceRestarted(m *Machine) {}
 func raceRebornSpawn(t *Task)  {}
 func raceReborn(t *Task)       {}
+
+func (s *Scheduler) betweenSteps(what string, owner Inc, fn func()) { s.callback(what, owner, fn) }
+func (s *Scheduler) raceSinkStop()                                  {}
+func (s *Scheduler) racePoll()                                      {}

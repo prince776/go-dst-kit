@@ -263,7 +263,7 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 // takes the run's log in place of logf.
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
-	raceAt := raceSimStart()
+	race := &raceWatch{m: raceSimStart()}
 	opts.defaults()
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
 	if !opts.Start.IsZero() {
@@ -336,6 +336,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BreakAt:       opts.breakAt,
 		OnBreak:       opts.breakHook(),
 		Watchdog:      opts.watchdogFor(),
+		RaceCheck:     race.checker(h),
 		AfterStep: func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {
@@ -499,11 +500,13 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
-	if rerr := raceSimCheck(h, raceAt, seed); rerr != nil { // the race spike: the program's races fail the seed
-		if res.Err != nil {
+	if rerr := race.check(h, seed); rerr != nil { // the race spike: the program's races fail the seed
+		if res.Err != nil && res.Err != errRaceStop {
 			rerr.(*RaceError).Report += "\n(the run also failed: " + res.Err.Error() + ")"
 		}
 		res.Err = rerr
+	} else if res.Err == errRaceStop {
+		res.Err = errors.New("dsttest: the race filter stopped the run on a report it then dropped (the race spike's bug)")
 	}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
