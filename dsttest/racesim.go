@@ -55,7 +55,8 @@ var kitModule = strings.TrimSuffix(reflect.TypeOf(Harness{}).PkgPath(), "/dsttes
 // raceRules are the filter's rules for h's run: the kit's packages, and
 // its devices' packages, read from their types.
 func raceRules(h *Harness) racereport.Rules {
-	ru := racereport.Rules{Kit: kitModule, KitUser: []string{"examples", "site"}, Devices: map[string]bool{}, DeviceTypes: map[string]bool{}}
+	ru := racereport.Rules{Kit: kitModule, KitUser: []string{"examples", "site"}, Devices: map[string]bool{}, DeviceTypes: map[string]bool{},
+		KeepHarness: os.Getenv(raceHarnessEnv) == "1"}
 	for _, v := range h.sim.DeviceValues() {
 		t := reflect.TypeOf(v)
 		for t != nil && t.Kind() == reflect.Pointer {
@@ -178,8 +179,16 @@ func raceSimCheck(h *Harness, m raceMark, seed uint64) error {
 	if len(kept) == 0 {
 		return nil
 	}
-	return &RaceError{Seed: seed, Report: strings.Join(kept, "\n")}
+	note := "\n(races between two accesses in _test.go files, the harness's own, are dropped; " + raceHarnessEnv + "=1 keeps them)"
+	if os.Getenv(raceHarnessEnv) == "1" {
+		note = "\n(" + raceHarnessEnv + "=1: races between two accesses in _test.go files are kept)"
+	}
+	return &RaceError{Seed: seed, Report: strings.Join(kept, "\n") + note}
 }
+
+// raceHarnessEnv keeps races between two test-file accesses (the
+// harness's own), which the filter drops by default.
+const raceHarnessEnv = "DST_RACESIM_HARNESS"
 
 // raceStatsEnv names a file each worker appends one line per report to
 // (kept or dropped, and why): the spike's measurements.

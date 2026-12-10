@@ -217,6 +217,13 @@ type Rules struct {
 	// defines, beside the test's own code, in its _test package).
 	Devices     map[string]bool
 	DeviceTypes map[string]bool
+	// KeepHarness keeps a race between two test-file accesses (the test
+	// harness's own code: a workload's counters, a check's maps). By
+	// default it is dropped: harness code runs only inside a simulation,
+	// where nothing else runs between two World operations, so it can't
+	// race in practice (the kit's docs teach that style). A race with
+	// either side in non-test code is always kept.
+	KeepHarness bool
 }
 
 // receiver is the frame's method receiver type as "pkg.Name" ("" for a
@@ -327,6 +334,13 @@ func (ru Rules) Classify(r Report) Verdict {
 			return v
 		}
 	}
+	if !ru.KeepHarness && harness(v.Sides[0]) && harness(v.Sides[1]) {
+		v.Why = fmt.Sprintf("harness: both accesses are in test files (%s vs %s)", v.Sides[0].Frame, v.Sides[1].Frame)
+		return v
+	}
 	v.Keep = true
 	return v
 }
+
+// harness reports whether a program side is in a test file.
+func harness(s Side) bool { return s.Owner == "program" && strings.HasSuffix(s.Frame.File, "_test.go") }

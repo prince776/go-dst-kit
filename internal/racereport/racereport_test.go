@@ -31,19 +31,30 @@ func TestRecordedReports(t *testing.T) {
 			t.Fatalf("report %d: %v\n%s", i, r.Err, r.Text)
 		}
 	}
-	kept := 0
-	for i, r := range reps[:7] {
-		v := rules().Classify(r)
-		user := strings.Count(r.Text, "examples/tutorial/ch1/") >= 2 && v.Sides[0].Owner == "program" && v.Sides[1].Owner == "program"
-		if v.Keep != user {
-			t.Errorf("report %d: keep=%v (%s), want %v\n%s", i, v.Keep, v.Why, user, r.Text)
+	// One of the program's reports is the harness's own (kv_test.go:31 by
+	// two clients): dropped by default, kept with KeepHarness.
+	for _, keepHarness := range []bool{false, true} {
+		ru := rules()
+		ru.KeepHarness = keepHarness
+		kept, harness := 0, 0
+		for i, r := range reps[:7] {
+			v := ru.Classify(r)
+			user := strings.Count(r.Text, "examples/tutorial/ch1/") >= 2 && v.Sides[0].Owner == "program" && v.Sides[1].Owner == "program"
+			inTests := user && strings.HasSuffix(v.Sides[0].Frame.File, "_test.go") && strings.HasSuffix(v.Sides[1].Frame.File, "_test.go")
+			if inTests {
+				harness++
+			}
+			want := user && (keepHarness || !inTests)
+			if v.Keep != want {
+				t.Errorf("KeepHarness=%v report %d: keep=%v (%s), want %v\n%s", keepHarness, i, v.Keep, v.Why, want, r.Text)
+			}
+			if v.Keep {
+				kept++
+			}
 		}
-		if v.Keep {
-			kept++
+		if harness != 1 || kept != map[bool]int{false: 0, true: 1}[keepHarness] {
+			t.Errorf("KeepHarness=%v: kept %d of the program's reports, %d of them the harness's; want 1 harness report, kept only with KeepHarness", keepHarness, kept, harness)
 		}
-	}
-	if kept != 1 {
-		t.Errorf("kept %d of the program's reports, want 1", kept)
 	}
 	// The last: an access by the main goroutine, a creation stack the
 	// detector couldn't restore, no frame outside the standard library.
@@ -82,7 +93,9 @@ func TestPkg(t *testing.T) {
 }
 
 // Fails if: the kit rule takes the examples, the site or test code for
-// the kit's, or a device's package for the program's.
+// the kit's, or a device's package for the program's; the harness rule
+// drops a race with a side in non-test code, or keeps one between two
+// test files without KeepHarness.
 func TestRules(t *testing.T) {
 	ru := rules()
 	for _, c := range []struct {
@@ -105,6 +118,29 @@ func TestRules(t *testing.T) {
 		a := Access{Frames: []Frame{{Func: "runtime.mapassign", File: "map.go", Line: 1}, {Func: c.fn, File: c.file, Line: 2}}}
 		if got := ru.Place(a).Owner; got != c.want {
 			t.Errorf("%s (%s): %s, want %s", c.fn, c.file, got, c.want)
+		}
+	}
+	// The harness rule: dropped only when both sides are in test files.
+	acc := func(fn, file string) Access {
+		return Access{Op: "Write", Goroutine: 1, Frames: []Frame{{Func: fn, File: file, Line: 3}}}
+	}
+	test1, test2 := acc("example.com/x_test.TestX.func1", "x_test.go"), acc("example.com/x_test.TestX.func2", "y_test.go")
+	prog := acc("example.com/x.(*Fake).Put", "fake.go")
+	gs := map[int]Goroutine{1: {ID: 1, Created: []Frame{{Func: kit + "/internal/sched.(*Scheduler).spawnSync"}}}}
+	for _, c := range []struct {
+		a, b        Access
+		keepHarness bool
+		want        bool
+	}{
+		{test1, test2, false, false},
+		{test1, test2, true, true},
+		{test1, prog, false, true},
+		{prog, test2, false, true},
+		{prog, prog, false, true},
+	} {
+		v := Rules{Kit: kit, KeepHarness: c.keepHarness}.Classify(Report{Accesses: [2]Access{c.a, c.b}, Goroutines: gs})
+		if v.Keep != c.want {
+			t.Errorf("%s vs %s (KeepHarness=%v): keep=%v (%s), want %v", c.a.Frames[0], c.b.Frames[0], c.keepHarness, v.Keep, v.Why, c.want)
 		}
 	}
 	for top, want := range map[string]bool{
