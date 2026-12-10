@@ -102,9 +102,38 @@ const (
 var (
 	accessRe    = regexp.MustCompile(`^((?:Previous )?(?:[Aa]tomic )?(?:[Rr]ead|[Ww]rite)) at (0x[0-9a-f]+) by (?:goroutine (\d+)|(main goroutine)):$`)
 	goroutineRe = regexp.MustCompile(`^Goroutine (\d+) \(([a-z]+)\) created at:$`)
-	fileRe      = regexp.MustCompile(`^\s+(.+):(\d+)(?: \+0x[0-9a-f]+)?$`)
-	funcRe      = regexp.MustCompile(`^  (\S.*)\(\)$`)
 )
+
+// The frame lines are most of a report: read without regexps (a sweep's
+// worker parses every report the detector writes, kit noise included).
+
+// funcLine is "  pkg.F()": the function's name.
+func funcLine(l string) (string, bool) {
+	if len(l) < 5 || l[0] != ' ' || l[1] != ' ' || l[2] == ' ' || l[2] == '\t' || !strings.HasSuffix(l, "()") {
+		return "", false
+	}
+	return l[2 : len(l)-2], true
+}
+
+// fileLine is "      /path/file.go:123 +0x1c": the file and line.
+func fileLine(l string) (string, int, bool) {
+	t := strings.TrimLeft(l, " \t")
+	if len(t) == len(l) || t == "" {
+		return "", 0, false
+	}
+	if i := strings.LastIndex(t, " +0x"); i >= 0 {
+		t = t[:i]
+	}
+	c := strings.LastIndexByte(t, ':')
+	if c <= 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(t[c+1:])
+	if err != nil {
+		return "", 0, false
+	}
+	return t[:c], n, true
+}
 
 // Parse reads every data race report in log, in the order written.
 func Parse(log string) []Report {
@@ -126,7 +155,11 @@ func parseBlock(block string) Report {
 	var unrestored *bool
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
-		if m := accessRe.FindStringSubmatch(l); m != nil {
+		if !strings.HasPrefix(l, " ") && strings.HasSuffix(l, ":") && strings.Contains(l, " at 0x") {
+			m := accessRe.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
 			if n == 2 {
 				r.Err = fmt.Errorf("racereport: a third access in one report: %q", l)
 				return r
@@ -142,13 +175,15 @@ func parseBlock(block string) Report {
 			frames, unrestored = &a.Frames, &a.Unrestored
 			continue
 		}
-		if m := goroutineRe.FindStringSubmatch(l); m != nil {
-			id, _ := strconv.Atoi(m[1])
-			g := Goroutine{ID: id, State: m[2]}
-			i = readFrames(lines, i+1, &g.Created, nil) - 1
-			r.Goroutines[id] = g
-			frames = nil
-			continue
+		if strings.HasPrefix(l, "Goroutine ") {
+			if m := goroutineRe.FindStringSubmatch(l); m != nil {
+				id, _ := strconv.Atoi(m[1])
+				g := Goroutine{ID: id, State: m[2]}
+				i = readFrames(lines, i+1, &g.Created, nil) - 1
+				r.Goroutines[id] = g
+				frames = nil
+				continue
+			}
 		}
 		if frames != nil && strings.HasPrefix(l, "  ") {
 			i = readFrames(lines, i, frames, unrestored) - 1
@@ -187,16 +222,15 @@ func readFrames(lines []string, i int, out *[]Frame, unrestored *bool) int {
 			i++
 			continue
 		}
-		m := funcRe.FindStringSubmatch(l)
-		if m == nil || i+1 >= len(lines) {
+		fn, ok := funcLine(l)
+		if !ok || i+1 >= len(lines) {
 			return i
 		}
-		fm := fileRe.FindStringSubmatch(lines[i+1])
-		if fm == nil {
+		file, line, ok := fileLine(lines[i+1])
+		if !ok {
 			return i
 		}
-		line, _ := strconv.Atoi(fm[2])
-		*out = append(*out, Frame{Func: m[1], File: fm[1], Line: line})
+		*out = append(*out, Frame{Func: fn, File: file, Line: line})
 		i += 2
 	}
 	return i
