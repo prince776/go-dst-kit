@@ -47,15 +47,20 @@
 //     report. Either way the run records that the cap was hit
 //     (Stats.Capped) rather than growing without bound.
 //   - [leak-crash-drops] A process incarnation's unclean end (crash,
-//     kill, power loss) drops its open entries; other machines' and
-//     other incarnations' entries are untouched, and a restarted
-//     incarnation begins with a clean set.
+//     kill, power loss) drops its own incarnation's open entries;
+//     other machines' and other incarnations' entries are untouched
+//     (a straggler of an ended incarnation stays, as for
+//     [leak-at-exit]), and a restarted incarnation begins with a
+//     clean set.
 //   - [leak-at-exit] A process incarnation's clean end (World.Exit with
-//     its code, a termination that exited) snapshots its still-open
-//     entries -- kept for the end-of-run report, marked with the exit
-//     code -- instead of dropping them; the first end-handling of an
-//     incarnation wins, and a second one for the same incarnation
-//     changes nothing.
+//     its code, a termination that exited) snapshots its own
+//     incarnation's still-open entries -- kept for the end-of-run
+//     report, marked with the exit code -- instead of dropping them. An
+//     end-handling gives a verdict only to its own incarnation's
+//     entries: one that appeared after the end was handled (a
+//     straggler) stays open, never swept or dropped by a later
+//     incarnation's end. The first end-handling of an incarnation
+//     wins, and a second one for the same incarnation changes nothing.
 //   - [leak-user-device] Tracking sits at the World boundary every
 //     device goes through: a user-written device's handles, made through
 //     the World's FS and Net like the built-ins', register the same way,
@@ -174,10 +179,14 @@ func (r *Registry) Closed(e *Entry) {
 }
 
 // SnapshotExited marks m's incarnation inc as cleanly ended with code,
-// moving its still-open entries to the exited set with their Code set
-// ([leak-at-exit]). Entries of other machines and earlier incarnations
-// are untouched; an incarnation whose end was already handled (crash
-// hook after a terminate's snapshot, a second Exit) changes nothing.
+// moving that incarnation's own still-open entries to the exited set
+// with their Code set ([leak-at-exit]). Entries of other machines and
+// other incarnations are untouched: an end gives a verdict only to its
+// own incarnation's entries, so one that appeared after its
+// incarnation's end was handled (a straggler) stays open, never swept
+// by a later incarnation's end. An incarnation whose end was already
+// handled (crash hook after a terminate's snapshot, a second Exit)
+// changes nothing.
 //
 // The exited set is capped like the open set ([leak-cap]): every
 // snapshotted entry counts in Stats.Exited, but at most maxOpenHandles
@@ -195,7 +204,7 @@ func (r *Registry) SnapshotExited(m any, inc, code int) {
 	r.handled[m] = inc
 	var take []*Entry
 	for id, e := range r.open {
-		if e.M == m && e.Inc <= inc {
+		if e.M == m && e.Inc == inc {
 			take = append(take, e)
 			delete(r.open, id)
 		}
@@ -212,10 +221,13 @@ func (r *Registry) SnapshotExited(m any, inc, code int) {
 	}
 }
 
-// Discard marks m's incarnation inc as ended uncleanly, dropping its
-// still-open entries ([leak-crash-drops]): killed goroutines run no
-// defers, so their closes never come, and the handles died with the
-// process. An incarnation whose end was already handled changes nothing.
+// Discard marks m's incarnation inc as ended uncleanly, dropping that
+// incarnation's own still-open entries ([leak-crash-drops]): killed
+// goroutines run no defers, so their closes never come, and the handles
+// died with the process. A straggler (an entry that appeared after its
+// incarnation's end was handled) stays: an end drops only its own
+// incarnation's entries. An incarnation whose end was already handled
+// changes nothing.
 func (r *Registry) Discard(m any, inc int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -224,7 +236,7 @@ func (r *Registry) Discard(m any, inc int) {
 	}
 	r.handled[m] = inc
 	for id, e := range r.open {
-		if e.M == m && e.Inc <= inc {
+		if e.M == m && e.Inc == inc {
 			delete(r.open, id)
 		}
 	}

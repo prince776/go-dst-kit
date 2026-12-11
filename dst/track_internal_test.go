@@ -138,7 +138,11 @@ func TestTrackLockLiveness(t *testing.T) {
 // wrapper, no closure that escapes, no shadow state.
 // Fails if: a helper allocates more than the method alone on such a
 // value (the As fallback running first, a box on the argument, state
-// read per call), or never reaches the method.
+// read per call), never reaches the method, or reaches As on such a
+// value: on it As behaves and allocates identically to the direct
+// assertion, so the As observation point is what makes "direct first"
+// observable at all -- without it, deleting a helper's direct assertion
+// would leave this test passing.
 func TestNetHelpersDirectFirst(t *testing.T) {
 	var (
 		cc  = &countedConn{}
@@ -172,12 +176,25 @@ func TestNetHelpersDirectFirst(t *testing.T) {
 		{"WriteToUDPAddrPort", func() { _, _ = WriteToUDPAddrPort(pc, buf, ap) }, func() { _, _ = pc.WriteToUDPAddrPort(buf, ap) }, func() int { return pc.nWriteToUDPAddrPort }, func() { pc.nWriteToUDPAddrPort = 0 }},
 		{"SetAcceptDeadline", func() { _ = SetAcceptDeadline(ln, tmo) }, func() { _ = ln.SetDeadline(tmo) }, func() int { return ln.nSetDeadline }, func() { ln.nSetDeadline = 0 }},
 	}
+	// The observation point: on a direct value As is indistinguishable
+	// from the direct assertion (same behaviour, same allocations), so
+	// only counting As's calls tells the helpers' direct-first order
+	// from an As-first one.
+	var asCalls int
+	saved := asSeenForTest
+	asSeenForTest = func(any) { asCalls++ }
+	defer func() { asSeenForTest = saved }()
+
 	for _, tc := range cases {
+		asCalls = 0
 		// The helper's call first: it must reach the method.
 		tc.via()
 		if tc.reached() == 0 {
 			t.Errorf("%s: the helper never reached the method", tc.name)
 			continue
+		}
+		if asCalls != 0 {
+			t.Errorf("%s: the helper reached As %d times on a direct value; it must take its direct assertion", tc.name, asCalls)
 		}
 		tc.reset()
 		via := testing.AllocsPerRun(100, tc.via)

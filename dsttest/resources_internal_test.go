@@ -184,9 +184,12 @@ func TestResourceNoScheduleChange(t *testing.T) {
 // Fails if: a cleanly ended incarnation's handles are missing from the
 // exited set or carry another host's or a nonzero code; a killed
 // incarnation's handles show up as exits or stay open; a host's latest
-// incarnation's handle is not open exactly once at the run's end; or
-// (against vacuity) no clean end or no termination-and-restart happened
-// across the seeds.
+// incarnation's handle is not open exactly once at the run's end; an
+// incarnation begins with its predecessor's end unhandled (the
+// predecessor's handles still open, or, for the draining host, its
+// clean end's snapshot missing or not carrying the predecessor's
+// incarnation); or (against vacuity) no clean end or no
+// termination-and-restart happened across the seeds.
 func TestResourceTerminateSnapshot(t *testing.T) {
 	const grace, downtime, drain = 300 * time.Millisecond, 200 * time.Millisecond, 100 * time.Millisecond
 	mix := fault.Enable("process.terminate").Set("process.terminate", fault.OffShare(0),
@@ -195,11 +198,50 @@ func TestResourceTerminateSnapshot(t *testing.T) {
 	cleanEnds, restarted := 0, 0
 	for seed := uint64(1); seed <= 5; seed++ {
 		var h0 *Harness
+		// runs counts each host's incarnations, per run: the k'th run of
+		// the host function is incarnation k. Only the run's tasks touch
+		// it, and the scheduler runs one task at a time (the baton's
+		// channel handoffs order them), so no lock is needed.
+		runs := map[string]int{}
 		opts := Options{Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}, Leaks: true}
 		res := runSeed(seed, opts, func(h *Harness) {
 			h0 = h
 			for _, kind := range []string{"drains", "ignores"} {
 				h.Host(kind, func(w *dst.World) {
+					k := runs[kind]
+					runs[kind] = k + 1
+					if k >= 1 {
+						// This incarnation's predecessor ended before the
+						// restart bumped the incarnation (process.go's
+						// crash hook), so its end is fully handled by now:
+						// nothing of it may still be open, and the draining
+						// host's clean end's snapshot must be in the exited
+						// set at its own incarnation -- never a later
+						// end's verdict.
+						r := h.sim.Resources()
+						for _, e := range r.OpenEntries() {
+							if e.Host == kind && e.Inc < k {
+								h.Failf("%s: incarnation %d began with incarnation %d's %s %q still open: the earlier end went unhandled", kind, k, e.Inc, e.Kind, e.Name)
+							}
+						}
+						if kind == "drains" {
+							// A termination's grace outlasts the drain's
+							// sleep, so every earlier incarnation exited
+							// cleanly, with code 0.
+							found := false
+							for _, e := range r.ExitedEntries() {
+								if e.Host == "drains" && e.Inc == k-1 {
+									found = true
+									if e.Code != 0 {
+										h.Failf("drains: incarnation %d's exited handle carries code %d, want its own clean end's 0", k-1, e.Code)
+									}
+								}
+							}
+							if !found {
+								h.Failf("drains: incarnation %d began with no exited entry for incarnation %d: the clean end's snapshot is missing", k, k-1)
+							}
+						}
+					}
 					f, err := w.FS().OpenFile("held.txt", os.O_CREATE|os.O_RDWR, 0o644)
 					if err != nil {
 						h.Failf("open: %v", err)

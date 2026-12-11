@@ -144,17 +144,20 @@ func TestRegistryExitedCap(t *testing.T) {
 }
 
 // Verifies: [leak-at-exit] [leak-crash-drops]
-// A clean end snapshots an incarnation's open entries with its exit code;
-// an unclean end drops them; the first end-handling of an incarnation
-// wins; other machines' and later incarnations' entries are untouched;
+// A clean end snapshots an incarnation's own open entries with its exit
+// code -- every entry gets its own incarnation's end's verdict; an
+// unclean end drops them; the first end-handling of an incarnation
+// wins; other machines' and other incarnations' entries are untouched;
 // and a first incarnation's end (incarnation 0, the commonest) is
 // handled like any other's.
-// Fails if: SnapshotExited leaves an entry open, loses its code, or takes
-// another machine's; Discard keeps an entry, or moves it to the exited
-// set; a second end-handling of the same incarnation (a terminate's
-// snapshot followed by its kill's crash hook, a repeat Exit) changes
-// what the first one did; a first incarnation's end goes unhandled; or
-// entries of an incarnation nobody ended go missing.
+// Fails if: SnapshotExited leaves an entry open, loses its code, takes
+// another machine's, or gives one incarnation's entries another
+// incarnation's end's verdict; Discard keeps an entry, moves it to the
+// exited set, or drops another incarnation's; a second end-handling of
+// the same incarnation (a terminate's snapshot followed by its kill's
+// crash hook, a repeat Exit) changes what the first one did; a first
+// incarnation's end goes unhandled; or entries of an incarnation nobody
+// ended go missing.
 func TestRegistryEnds(t *testing.T) {
 	r := resourcetrack.New()
 	m0, m1, m2, m3 := new(int), new(int), new(int), new(int)
@@ -238,9 +241,12 @@ func TestRegistryEnds(t *testing.T) {
 	if e4.Code != 4 {
 		t.Errorf("e4's code is %d, want 4", e4.Code)
 	}
-	// A snapshot takes the machine's earlier incarnations' still-open
-	// entries too (Inc <= inc): m2's incarnation 2 ends with both of
-	// m2's entries.
+	// m2's incarnations end one at a time: each end takes its own
+	// incarnation's entries only, never an earlier one's.
+	r.SnapshotExited(m2, 1, 6)
+	if e3.Code != 6 {
+		t.Errorf("e3's code is %d, want the verdict of its own incarnation's end, 6", e3.Code)
+	}
 	e5 := mkEntry(m2, 2, resourcetrack.KindConn, "e")
 	r.Register(e5)
 	r.SnapshotExited(m2, 2, 1)
@@ -258,6 +264,58 @@ func TestRegistryEnds(t *testing.T) {
 	}
 	if st := r.Stats(); st.Open != 0 || st.Exited != 5 || st.Closed != 0 {
 		t.Errorf("final stats: %+v, want 5 exited and nothing else", st)
+	}
+}
+
+// Verifies: [leak-at-exit] [leak-crash-drops]
+// At the registry's straggler semantics: an end-handling gives a verdict
+// only to its own incarnation's entries. An entry that appeared after
+// its incarnation's end was handled -- a straggler -- stays open: a
+// later incarnation's clean end does not sweep it into the exited set,
+// and a later unclean end does not drop it.
+// Fails if: a later end takes the straggler (the exited set grows past
+// the incarnation's own entries, or the open set loses it); or the
+// straggler's incarnation shows on the wrong side of the report.
+func TestRegistryStragglers(t *testing.T) {
+	r := resourcetrack.New()
+	m := new(int)
+
+	// A clean end takes its own incarnation's entry...
+	t0 := mkEntry(m, 0, resourcetrack.KindFile, "t0")
+	if !r.Register(t0) {
+		t.Fatal("t0 was refused")
+	}
+	r.SnapshotExited(m, 0, 5)
+
+	// ...and a straggler of that ended incarnation, registered after
+	// the end was handled, stays out of every later end's verdict: a
+	// later clean end takes its own entries only.
+	stray := mkEntry(m, 0, resourcetrack.KindConn, "stray")
+	late := mkEntry(m, 2, resourcetrack.KindFile, "late")
+	if !r.Register(stray) || !r.Register(late) {
+		t.Fatal("the straggler's or the later entry was refused")
+	}
+	r.SnapshotExited(m, 2, 6)
+	if got := openNames(r); len(got) != 1 || got[0] != "stray" {
+		t.Errorf("after the later end the open set is %v, want just the straggler", got)
+	}
+	if st := r.Stats(); st.Open != 1 || st.Exited != 2 {
+		t.Errorf("stats after the later end: %+v, want 1 open and 2 exited", st)
+	}
+	ex := r.ExitedEntries()
+	if len(ex) != 2 || ex[0] != t0 || ex[0].Code != 5 || ex[1] != late || ex[1].Code != 6 {
+		t.Errorf("the exited set is %v, want t0 (code 5) then late (code 6): a later end must not verdict the straggler", ex)
+	}
+
+	// A later unclean end likewise drops its own incarnation's entries
+	// only: the straggler stays open.
+	d3 := mkEntry(m, 3, resourcetrack.KindFile, "d3")
+	if !r.Register(d3) {
+		t.Fatal("d3 was refused")
+	}
+	r.Discard(m, 3)
+	if got := openNames(r); len(got) != 1 || got[0] != "stray" {
+		t.Errorf("after the discard the open set is %v, want just the straggler", got)
 	}
 }
 

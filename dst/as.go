@@ -6,6 +6,15 @@ package dst
 // (FileLocker, Linker, a disk's Staller, ...).
 type Unwrapper interface{ Unwrap() any }
 
+// asSeenForTest, set by the internal tests, observes every value As is
+// called with. TestNetHelpersDirectFirst uses it to assert the net.go
+// helpers never reach As for values carrying the methods directly: on
+// such a value As behaves identically (its first step is the direct
+// assertion) and allocates identically, so no behaviour or allocation
+// count can tell the helpers' direct-first order from an As-first one --
+// only this observation point can.
+var asSeenForTest func(any)
+
 // As reports whether v, or what it wraps, is a T, and returns the first
 // T in v's Unwrap chain (an Unwrapper's Unwrap, or an Unwrap() FS or
 // Unwrap() File, followed until it ends). The dst helpers that use an
@@ -20,6 +29,9 @@ type Unwrapper interface{ Unwrap() any }
 //     for delegating inward. The dst helpers using an optional interface,
 //     and the runner's calls to a component's, find it this way.
 func As[T any](v any) (T, bool) {
+	if asSeenForTest != nil {
+		asSeenForTest(v)
+	}
 	for range 64 { // a cycle can't hang it
 		if t, ok := v.(T); ok {
 			return t, true
