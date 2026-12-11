@@ -372,6 +372,36 @@ func TestLockdepSharedReads(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-reads-are-locks]
+// Fails if: a cycle taken through an RWMutex's RLocker (its Lock and
+// Unlock are RLock and RUnlock behind a sync.Locker) is not reported.
+func TestLockdepRLocker(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var rw dst.RWMutex
+		var mu1 dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			l := rw.RLocker()
+			l.Lock()   // a read lock through the Locker
+			mu1.Lock() // the order rw -> mu1
+			mu1.Unlock()
+			l.Unlock()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			mu1.Lock()
+			rw.RLock() // the opposite order: mu1 -> rw closes the cycle
+			rw.RUnlock()
+			mu1.Unlock()
+		})
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the RLocker not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+}
+
 // Verifies: [lockdep-reports-inversions]
 // Fails if: a cycle of three locks (each taken under the next) is not
 // reported with all three orders, or is reported when the third goroutine
@@ -606,6 +636,53 @@ func TestLockdepTryLockSafe(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-tryleaves-no-edge]
+// Fails if: a successful TryRLock's hold is not tracked -- the outgoing
+// order taken under it goes unrecorded and the cycle through it is missed
+// -- or an order closed only into a successful TryRLock is reported.
+func TestLockdepTryRLockOutgoing(t *testing.T) {
+	setup := func(blocking bool) func(h *Harness) {
+		return func(h *Harness) {
+			var rw dst.RWMutex
+			var mu1 dst.Mutex
+			done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				if !rw.TryRLock() {
+					h.Failf("TryRLock failed where the lock was free")
+				}
+				mu1.Lock() // the order out of the try-held rw
+				mu1.Unlock()
+				rw.RUnlock()
+				done.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				done.Recv()
+				mu1.Lock()
+				if blocking {
+					rw.Lock() // closes rw->mu1->rw: a deadlock a schedule reaches
+				} else if !rw.TryRLock() { // free: succeeds, no edge into it
+					h.Failf("TryRLock failed where the lock was free")
+				} else {
+					rw.RUnlock()
+				}
+				mu1.Unlock()
+			})
+		}
+	}
+	// The twin: the closing take is itself a try -- no order closes
+	// through it, and the run passes.
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("the TryRLock-only order reported: %v", res.Err)
+	}
+	// The blocking twin: the last take blocks -- reported, the cycle
+	// running through the try-held lock's outgoing order.
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the try-read-held lock not reported: %v", res.Err)
+	}
+}
+
 // Verifies: [lockdep-joins-seed-failure]
 // Fails if: a seed that failed on its own takes the lock-order Kind, the
 // findings don't travel with it (Unwrap reaches the *LockOrderError, the
@@ -823,6 +900,52 @@ func TestLockdepKillAndCrash(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-kills-drop-state]
+// Fails if: a process crashed while it read-locks a lock another process
+// also read-locks takes the survivor's hold with it -- the survivor's
+// next order under the shared read lock goes unrecorded and the cycle
+// through it is missed -- or invents an order from the dead one's read
+// hold.
+func TestLockdepCrashWhileOtherReadHolds(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var shared dst.RWMutex // read-held by both processes, as a package-level lock is
+		var mu1 dst.Mutex
+		n1held := dst.MakeChan[bool](h.World(), 0)
+		n2held := dst.MakeChan[bool](h.World(), 0)
+		killed := dst.MakeChan[bool](h.World(), 0)
+		h.Host("n1", func(w *dst.World) {
+			shared.RLock() // held across n2's crash
+			n1held.Send(true)
+			killed.Recv()
+			mu1.Lock() // the order shared->mu1: only if n1's hold survived the crash
+			mu1.Unlock()
+			w.Go(func() { // the same machine: the order closes the cycle
+				mu1.Lock()
+				shared.RLock() // the order mu1->shared
+				shared.RUnlock()
+				mu1.Unlock()
+			})
+			w.Sleep(time.Hour)
+		})
+		a := h.Host("n2", func(w *dst.World) {
+			shared.RLock()
+			n2held.Send(true)
+			w.Sleep(time.Hour) // read-locked at the crash
+		})
+		h.Go(func(w *dst.World) {
+			n1held.Recv()
+			n2held.Recv()
+			a.PowerOff() // n2's machine crashes; it is not restarted
+			killed.Send(true)
+			w.Sleep(10 * time.Millisecond)
+		})
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the survivor's read hold not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+}
+
 // Verifies: [lockdep-holder-ends]
 // Fails if: the end-of-goroutine wiring acts on the wrong goroutine's
 // bookkeeping and the run fails or reports a finding it shouldn't -- a
@@ -882,6 +1005,39 @@ func TestLockdepUnlockByOther(t *testing.T) {
 	}, nil)
 	if res.Err != nil {
 		t.Fatalf("the unlock by another goroutine corrupted the bookkeeping: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: a Cond.Wait's unlock-and-relock loses the goroutine's hold
+// (the re-acquisition after the wake is not recorded): the order taken
+// under the re-acquired lock goes unrecorded and the cycle through it is
+// missed.
+func TestLockdepCondWaitReacquire(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var mA, mC dst.Mutex
+		c := dst.NewCond(&mA)
+		gate := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			mA.Lock()
+			gate.Send(true) // the waiter is on, holding mA, before the signaler runs past its Recv
+			c.Wait()        // releases mA and re-locks it on the wake: the hold must survive the round trip
+			mC.Lock()       // the order mA->mC under the re-acquired hold: recorded only if it survived
+			mC.Unlock()
+			mA.Unlock()
+		})
+		h.Go(func(w *dst.World) {
+			gate.Recv()
+			mC.Lock()
+			mA.Lock() // free once the first goroutine has parked: the order mC->mA
+			mA.Unlock()
+			mC.Unlock()
+			c.Signal() // the waiter has parked (Wait's unlock and park are one step), so this wakes it
+		})
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the re-acquired lock not reported: %v (kind %q)", res.Err, res.Kind)
 	}
 }
 
@@ -1131,6 +1287,62 @@ func TestLockdepCapNote(t *testing.T) {
 	lines = lockdepLines(Report{Runs: 1, Results: []Result{clean, found}})
 	if len(lines) != 2 || !strings.Contains(lines[0], "2 seeds") || !strings.Contains(lines[0], "1 findings") || !strings.Contains(lines[1], "2 of 2 seeds") {
 		t.Errorf("the sweep's lines over both seeds are off:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// Verifies: [lockdep-report-caps]
+// Fails if: a process at the edge cap, crashed and restarted, has the
+// dead incarnation's edges still counting against the cap -- the
+// restarted incarnation's orders go unrecorded (the run counts none of
+// them) -- or the crash invents orders. The cap counts the live
+// bookkeeping: the crash frees its places.
+func TestLockdepCapFreedByRestart(t *testing.T) {
+	old := lockdep.SetEdgeCapForTest(4)
+	defer lockdep.SetEdgeCapForTest(old)
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		boots := 0
+		a := h.Host("p1", func(w *dst.World) { w.Sleep(time.Hour) })
+		side := h.Process(a, "side", func(w *dst.World) {
+			boots++
+			if boots == 1 {
+				// Five fresh pairs: the fifth order is past the cap of
+				// 4, so the seed says so (Capped).
+				for range 5 {
+					x, y := &dst.Mutex{}, &dst.Mutex{}
+					x.Lock()
+					y.Lock()
+					y.Unlock()
+					x.Unlock()
+				}
+				w.Sleep(time.Hour) // nothing held at the kill
+			} else {
+				x, y := &dst.Mutex{}, &dst.Mutex{}
+				x.Lock()
+				y.Lock() // the restarted incarnation's order: recorded
+				y.Unlock()
+				x.Unlock()
+				w.Sleep(time.Hour)
+			}
+		})
+		h.Go(func(w *dst.World) {
+			w.Sleep(10 * time.Millisecond)
+			side.Kill() // the cap frees with its graph
+			side.Restart()
+			w.Sleep(10 * time.Millisecond)
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatalf("the run failed: %v", res.Err)
+	}
+	st := res.lockdep
+	if !st.On || !st.Capped || st.Cap != 4 {
+		t.Errorf("the capped seed's record: %+v", st)
+	}
+	// The dead incarnation's five attempts went with its graph (four
+	// edges recorded, the fifth refused); the restarted one's order
+	// records into the freed places.
+	if st.Orders != 1 {
+		t.Errorf("lockdep counts %d orders after the restart, want the restarted one's alone", st.Orders)
 	}
 }
 
