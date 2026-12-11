@@ -71,6 +71,72 @@ func TestLockdepPlantedInversion(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-shared-reads]
+// Fails if: one of two goroutines read-locking one RWMutex at once
+// releasing disturbs the other's bookkeeping: the releaser's later B
+// recorded as taken under rw (a false cycle, via the planted B->rw
+// order), or the other's C taken under the shared read lock not recorded
+// (its planted C->rw cycle then unreported). The rendezvouses pin the
+// dangerous order whatever the scheduler interleaves: R1 read-locks
+// first, R2 holds rw while R1 releases, and R2 takes C only after R1's
+// RUnlock -- so a release that disturbs the other's set shows in both
+// directions.
+func TestLockdepSharedReads(t *testing.T) {
+	setup := func(plantC bool) func(h *Harness) {
+		return func(h *Harness) {
+			var rw dst.RWMutex
+			var muB, muC dst.Mutex
+			r1holds := dst.MakeChan[bool](h.World(), 0)
+			bothHold := dst.MakeChan[bool](h.World(), 0)
+			relReleased := dst.MakeChan[bool](h.World(), 0)
+			g2done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) { // R1: read-locks rw at the same time as R2
+				rw.RLock()
+				r1holds.Send(true) // R1's hold is the first: R2's comes after
+				bothHold.Recv()    // R2 holds it too before R1 lets go
+				rw.RUnlock()
+				relReleased.Send(true)
+				muB.Lock() // R1 no longer holds rw: this is not under rw
+				muB.Unlock()
+			})
+			h.Go(func(w *dst.World) { // R2: read-locks rw, takes C under it
+				r1holds.Recv() // R1 holds rw before R2 takes it
+				rw.RLock()
+				bothHold.Send(true)
+				relReleased.Recv() // C only after R1's RUnlock
+				muC.Lock()         // the real edge rw->C
+				muC.Unlock()
+				g2done.Send(true)
+				rw.RUnlock()
+			})
+			h.Go(func(w *dst.World) {
+				g2done.Recv()
+				if plantC {
+					muC.Lock() // C->rw: closes rw->C->rw, a cycle a
+					rw.RLock() // schedule between the steps could reach
+					rw.RUnlock()
+					muC.Unlock()
+				} else {
+					muB.Lock() // B->rw: a false alarm only if the false
+					rw.RLock() // edge rw->B exists (it must not)
+					rw.RUnlock()
+					muB.Unlock()
+				}
+			})
+		}
+	}
+	// The planted twin: the real cycle rw->C->rw is reported.
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle rw->C->rw not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+	// The false-alarm probe: B->rw with no real rw->B is clean.
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("a false cycle from the released read lock: %v", res.Err)
+	}
+}
+
 // Verifies: [lockdep-reports-inversions]
 // Fails if: a cycle of three locks (each taken under the next) is not
 // reported with all three orders, or is reported when the third goroutine

@@ -697,6 +697,12 @@
 //   - [lockdep-unlock-by-other] An unlock by another goroutine than the
 //     holder (Go allows it) clears the lock from the holder's bookkeeping:
 //     the holder's next acquisition adds no order from it.
+//   - [lockdep-shared-reads] An RWMutex read-locked by several goroutines
+//     at once tracks each holder's hold separately: one reader's RUnlock
+//     removes its own hold only, so that reader's later acquisitions add
+//     no order from the lock it no longer holds (no false cycle), and the
+//     other reader's orders under the shared read lock are all recorded
+//     (no missed cycle).
 //   - [lockdep-per-process-graphs] Orders are recorded per process
 //     incarnation: a lock shared across processes keeps each process's
 //     orders in its own graph, and two processes' orders never mix into

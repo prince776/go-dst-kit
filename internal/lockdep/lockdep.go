@@ -29,9 +29,11 @@
 //   - a machine's crash or kill drops that machine's graph and its
 //     tasks' held sets: killed goroutines run no defers, so their
 //     unlocks never come.
-//   - an unlock from another goroutine than the holder's (Go allows it)
-//     removes the lock from the holder's held set; a goroutine that ends
-//     while holding locks leaves the bookkeeping with it.
+//   - an RWMutex read-locked by several goroutines at once tracks each
+//     holder's hold separately; an unlock from another goroutine than
+//     the holder's (Go allows it) removes the earliest holder's hold; a
+//     goroutine that ends while holding locks leaves the bookkeeping with
+//     it.
 //
 // Caps: findings are reported up to a cap (the rest counted, "and N
 // more"), and the graph's edges up to another, past which no edges are
@@ -60,7 +62,7 @@ const (
 // and sets it on the scheduler (SetLockObserver) while the option is
 // on; without one, dst's lock primitives observe nothing.
 type Detector struct {
-	owner    map[any]*sched.Task // the lock instance -> its holder now, run-wide: a lock has one holder at a time, in any process
+	holders  map[any][]*sched.Task // the lock instance -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
 	graphs   map[sched.Inc]*graph
 	labels   map[any]int     // the lock instance -> its number in reports, in first-seen order
 	labelAt  []label         // the number's identity: type's name
@@ -101,7 +103,7 @@ type heldLock struct {
 // New makes a run's detector.
 func New() *Detector {
 	return &Detector{
-		owner:    map[any]*sched.Task{},
+		holders:  map[any][]*sched.Task{},
 		graphs:   map[sched.Inc]*graph{},
 		labels:   map[any]int{},
 		reported: map[string]bool{},
@@ -129,6 +131,7 @@ func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried b
 				d.recursiveRead(g, lock, t)
 			}
 			g.held[t] = append(held, heldLock{lock, kind})
+			d.holders[lock] = append(d.holders[lock], t)
 			return
 		}
 	}
@@ -149,33 +152,61 @@ func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried b
 		}
 	}
 	g.held[t] = append(held, heldLock{lock, kind})
-	d.owner[lock] = t
+	d.holders[lock] = append(d.holders[lock], t)
 }
 
 // Release records an Unlock/RUnlock of lock by t, who may be no task (a
 // callback between steps releasing what a goroutine took) and not the
-// holder's goroutine (Go lets another goroutine unlock, and the held set
-// must not corrupt): the lock leaves whichever held set holds it. The
-// edges stay: an order once taken is an order the run proved possible.
+// holder's goroutine (Go lets another goroutine unlock, and the
+// bookkeeping must not corrupt). The lock leaves t's own held set when t
+// holds it; otherwise it leaves the earliest holder's (the index is in
+// acquisition order, so the fallback is deterministic): a read lock
+// several goroutines hold at once is released by each without touching
+// the others' sets. The edges stay: an order once taken is an order the
+// run proved possible.
 func (d *Detector) Release(t *sched.Task, lock any) {
-	owner := d.owner[lock]
-	if owner == nil {
+	if t != nil {
+		if g := d.graphs[incOf(t)]; g != nil {
+			held := g.held[t]
+			for i := len(held) - 1; i >= 0; i-- {
+				if held[i].lock == lock {
+					g.held[t] = slices.Delete(held, i, i+1)
+					d.unhold(lock, t)
+					return
+				}
+			}
+		}
+	}
+	// Not t's hold: an unlock by another goroutine (L8), or a callback's.
+	// The earliest holder's bookkeeping goes with it.
+	hs := d.holders[lock]
+	if len(hs) == 0 {
 		return // not tracked: a callback's own lock, or one its holder's bookkeeping ended with
 	}
-	g := d.graphs[incOf(owner)]
-	if g == nil {
-		return
+	h := hs[0]
+	if g := d.graphs[incOf(h)]; g != nil {
+		held := g.held[h]
+		for i := len(held) - 1; i >= 0; i-- {
+			if held[i].lock == lock {
+				g.held[h] = slices.Delete(held, i, i+1)
+				break
+			}
+		}
 	}
-	held := g.held[owner]
-	for i := len(held) - 1; i >= 0; i-- {
-		if held[i].lock == lock {
-			held = slices.Delete(held, i, i+1)
+	d.unhold(lock, h)
+}
+
+// unhold removes one of t's holds of lock from the index.
+func (d *Detector) unhold(lock any, t *sched.Task) {
+	hs := d.holders[lock]
+	for i, h := range hs {
+		if h == t {
+			d.holders[lock] = slices.Delete(hs, i, i+1)
 			break
 		}
 	}
-	g.held[owner] = held
-	if !slices.ContainsFunc(held, func(h heldLock) bool { return h.lock == lock }) {
-		delete(d.owner, lock) // no longer held (a second read lock keeps the owner)
+	if len(d.holders[lock]) == 0 {
+		delete(d.holders, lock)
 	}
 }
 
@@ -190,9 +221,7 @@ func (d *Detector) TaskEnd(t *sched.Task) {
 		return
 	}
 	for _, h := range g.held[t] {
-		if d.owner[h.lock] == t {
-			delete(d.owner, h.lock)
-		}
+		d.unhold(h.lock, t)
 	}
 	delete(g.held, t)
 }
@@ -203,9 +232,17 @@ func (d *Detector) TaskEnd(t *sched.Task) {
 // they held stay locked (state shared with a dead process, which the run
 // reports on its own), and a restart begins a fresh graph.
 func (d *Detector) MachineCrashed(m *sched.Machine) {
-	for lock, t := range d.owner {
-		if t.Machine == m {
-			delete(d.owner, lock)
+	for lock, hs := range d.holders {
+		kept := hs[:0:0] // a fresh slice: nothing else may share the old one's backing
+		for _, h := range hs {
+			if h.Machine != m {
+				kept = append(kept, h)
+			}
+		}
+		if len(kept) == 0 {
+			delete(d.holders, lock)
+		} else {
+			d.holders[lock] = kept
 		}
 	}
 	delete(d.graphs, m.Inc())

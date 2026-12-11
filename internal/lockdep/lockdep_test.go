@@ -95,7 +95,7 @@ func TestCycleReported(t *testing.T) {
 	// A nil task (a callback between steps) records nothing.
 	d4 := New()
 	d4.Acquire(nil, lock(), sched.LockPlain, false)
-	if len(d4.owner) != 0 || len(d4.graphs) != 0 || d4.nAll != 0 {
+	if len(d4.holders) != 0 || len(d4.graphs) != 0 || d4.nAll != 0 {
 		t.Fatal("a nil task recorded something")
 	}
 }
@@ -187,8 +187,8 @@ func TestReadReadCycle(t *testing.T) {
 
 // Verifies: [lockdep-unlock-by-other]
 // Fails if: an unlock by another goroutine than the holder leaves the
-// lock in the holder's held set or the owner index (a later acquisition
-// by the old holder adding a stale edge), or drops the owner before the
+// lock in the holder's held set or the holder index (a later acquisition
+// by the old holder adding a stale edge), or drops a hold before the
 // last RUnlock of a read-locked RWMutex.
 func TestReleaseByOther(t *testing.T) {
 	d := New()
@@ -196,10 +196,10 @@ func TestReleaseByOther(t *testing.T) {
 	t1, t2 := task("holder"), task("unlocker")
 	acquire(d, t1, a)
 	// Another goroutine unlocks what the holder took (Go allows it): the
-	// lock leaves the holder's held set and the owner index.
+	// lock leaves the holder's held set and the holder index.
 	d.Release(t2, a)
-	if d.owner[a] != nil {
-		t.Fatal("the owner index kept the released lock")
+	if len(d.holders[a]) != 0 {
+		t.Fatal("the holder index kept the released lock")
 	}
 	g := d.graphs[sched.Inc{}]
 	if len(g.held[t1]) != 0 {
@@ -214,17 +214,51 @@ func TestReleaseByOther(t *testing.T) {
 	d.Release(nil, a)
 	d.Release(t2, lock())
 
-	// Read locks: the owner goes only with the last RUnlock.
+	// Read locks: each hold stays in the index until its RUnlock.
 	rw := new(sync.RWMutex)
 	d.Acquire(t1, rw, sched.LockRead, false)
 	d.Acquire(t1, rw, sched.LockRead, false) // also the recursive-read finding; fine here
 	d.Release(t2, rw)
-	if d.owner[rw] == nil {
-		t.Fatal("the owner dropped before the last RUnlock")
+	if len(d.holders[rw]) != 1 {
+		t.Fatal("the index dropped a hold before the last RUnlock")
 	}
 	d.Release(t2, rw)
-	if d.owner[rw] != nil {
-		t.Fatal("the owner kept after the last RUnlock")
+	if len(d.holders[rw]) != 0 {
+		t.Fatal("the index kept a hold after the last RUnlock")
+	}
+}
+
+// Verifies: [lockdep-shared-reads]
+// Fails if: one of several goroutines read-locking one RWMutex releasing
+// disturbs another's hold (the releasing goroutine's next acquisition
+// adding an edge from a lock it no longer holds -- a false cycle -- or
+// the other's real orders under the shared read lock not recorded, a
+// missed cycle).
+func TestSharedReads(t *testing.T) {
+	d := New()
+	rw := new(sync.RWMutex)
+	b, c := lock(), lock()
+	r1, r2, planter := task("r1"), task("r2"), task("planter")
+	d.Acquire(r1, rw, sched.LockRead, false)
+	d.Acquire(r2, rw, sched.LockRead, false)
+	d.Release(r1, rw) // R1's own RUnlock: only R1's hold goes
+	if hs := d.holders[rw]; len(hs) != 1 || hs[0] != r2 {
+		t.Fatalf("R1's RUnlock disturbed the other reader's hold: %v", d.holders[rw])
+	}
+	acquire(d, r1, b) // R1 no longer holds rw: no edge from it
+	g := d.graphs[sched.Inc{}]
+	if len(g.adj[d.labels[rw]]) != 0 {
+		t.Fatalf("a false edge from the released read lock: %v", g.adj)
+	}
+	acquire(d, r2, c) // R2 still holds rw: the real edge rw->c
+	if adj := g.adj[d.labels[rw]]; len(adj) != 1 || adj[0] != d.labels[c] {
+		t.Fatalf("the real edge rw->c missing: %v", g.adj)
+	}
+	// The planted twin: C->rw closes rw->c->rw, reported.
+	d.Acquire(planter, c, sched.LockPlain, false)
+	d.Acquire(planter, rw, sched.LockRead, false)
+	if d.nAll != 1 || !strings.Contains(d.findings[0], "lock order inversion") {
+		t.Fatalf("the planted cycle rw->c->rw not reported: %v", d.findings)
 	}
 }
 
@@ -238,8 +272,8 @@ func TestTaskEndDrops(t *testing.T) {
 	acquire(d, t1, a)
 	acquire(d, t1, b) // edge a->b
 	d.TaskEnd(t1)     // the goroutine ends holding a and b
-	if len(d.owner) != 0 {
-		t.Fatalf("the owner index kept a dead goroutine's locks: %v", d.owner)
+	if len(d.holders) != 0 {
+		t.Fatalf("the holder index kept a dead goroutine's locks: %v", d.holders)
 	}
 	if g := d.graphs[sched.Inc{}]; len(g.held[t1]) != 0 {
 		t.Fatal("the held set kept a dead goroutine's locks")
@@ -271,10 +305,10 @@ func TestMachineCrashedDrops(t *testing.T) {
 	if _, ok := d.graphs[m1.Inc()]; ok {
 		t.Fatal("the crashed machine's graph kept")
 	}
-	if d.owner[a] != nil {
-		t.Fatal("the crashed machine's held lock kept in the owner index")
+	if len(d.holders[a]) != 0 {
+		t.Fatal("the crashed machine's held lock kept in the holder index")
 	}
-	if d.owner[b] != t2 {
+	if len(d.holders[b]) != 1 || d.holders[b][0] != t2 {
 		t.Fatal("the survivor's bookkeeping disturbed")
 	}
 	if g2 := d.graphs[m2.Inc()]; g2 == nil || len(g2.held[t4]) != 1 {
