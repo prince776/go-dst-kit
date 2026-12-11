@@ -226,6 +226,10 @@ func newWorld(sp worldhook.Spec) *World {
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
 	}
+	// Race POC AW: a simulated World's devices are reached through the
+	// World layer's wrappers (awwrap.go), under the switch.
+	w.fs = wrapAWFS(w.s, w.fs)
+	w.net = wrapAWNet(w.s, w.net)
 	w.devices = sp.Devices
 	if sp.Machine != nil {
 		sp.Machine.World = w

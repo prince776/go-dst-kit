@@ -51,12 +51,16 @@ func nilWorldWarnings(rep Report) []string {
 func (h *Harness) describe() []string {
 	var out []string
 	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
-		out = append(out, "network: "+d.Describe())
+		var desc string
+		h.sim.S.DevCall(func() { desc = d.Describe() }) // race POC AW: as device code
+		out = append(out, "network: "+desc)
 	}
 	for _, m := range h.hosts {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[sim.Describer](disk); ok {
-				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+				var desc string
+				h.sim.S.DevCall(func() { desc = d.Describe() })
+				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+desc)
 			}
 		}
 		for _, c := range m.m.Comps {

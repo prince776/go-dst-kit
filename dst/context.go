@@ -245,6 +245,12 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
+
+// Err and cancel are go:norace (race POC, from Design D): c.err stands
+// for context's atomic err, and its order is the explicit edge
+// (RaceRelease in cancel, RaceAcquire here).
+//
+//go:norace
 func (c *simCtx) Err() error {
 	if c.foreign("Err") {
 		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
@@ -289,6 +295,7 @@ func (c *simCtx) AfterFunc(f func()) (stop func() bool) {
 	}
 }
 
+//go:norace
 func (c *simCtx) cancel(err, cause error) {
 	if c.err != nil {
 		return
@@ -334,6 +341,9 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 		name := ""
 		if sched.RaceSim() {
 			name = funcName(f) // on the caller's task, not the canceller's (race spike)
+			// Race POC AW: registered from inside a device call (a
+			// device's dial, on the caller's context), f is device code.
+			f = c.w.s.DevBody(f)
 		}
 		return c.AfterFunc(func() {
 			if name == "" {

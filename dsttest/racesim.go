@@ -186,7 +186,10 @@ var kitModule = strings.TrimSuffix(reflect.TypeOf(Harness{}).PkgPath(), "/dsttes
 // its devices' packages, read from their types.
 func raceRules(h *Harness) racereport.Rules {
 	ru := racereport.Rules{Kit: kitModule, KitUser: []string{"examples", "site"}, Devices: map[string]bool{}, DeviceTypes: map[string]bool{},
-		KeepHarness: os.Getenv(raceHarnessEnv) == "1"}
+		KeepHarness: os.Getenv(raceHarnessEnv) == "1", Marked: os.Getenv("DST_AW_FILTER") != "pkg"}
+	if ru.Marked {
+		return ru // race POC AW: device code is told by its marker frames, not its package
+	}
 	for _, v := range h.sim.DeviceValues() {
 		t := reflect.TypeOf(v)
 		for t != nil && t.Kind() == reflect.Pointer {

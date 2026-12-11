@@ -425,7 +425,7 @@ func (h *Harness) block(from, to string) {
 		}
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
-	h.sim.Net.Block(from, to)
+	h.sim.S.DevCall(func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
 }
 
 // Heal ends every partition.
@@ -436,7 +436,7 @@ func (h *Harness) Heal() {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 		}
 	}
-	h.sim.Net.Heal()
+	h.sim.S.DevCall(h.sim.Net.Heal) // race POC AW: as device code
 }
 
 // Interval is a stretch of a run in true time, as Harness.Now reads it.
@@ -517,7 +517,9 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	if !ok {
 		return LinkInfo{}
 	}
-	return lr.Link(from, to)
+	var li LinkInfo
+	h.sim.S.DevCall(func() { li = lr.Link(from, to) }) // race POC AW: as device code
+	return li
 }
 
 // intervals converts the scheduler's spans (true durations) to times on

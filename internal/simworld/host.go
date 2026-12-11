@@ -128,10 +128,17 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		env := devenv.NewEnv(s.S, dev, m.DevWorld, comp, name, label, "config/"+label+"/", s.hooks)
 		o.Dir = dir
 		env.Defaults = o
-		if opts.NewDisk != nil {
-			return opts.NewDisk(env, dir)
-		}
-		return simdisk.New(env, o)
+		// Race POC AW: a device's construction is device code (a host
+		// added during the run makes its devices on the adding task).
+		var d device.Disk
+		s.S.DevCall(func() {
+			if opts.NewDisk != nil {
+				d = opts.NewDisk(env, dir)
+				return
+			}
+			d = simdisk.New(env, o)
+		})
+		return d
 	}
 	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
 	m.fs = m.Disks[0]
@@ -191,7 +198,8 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
 	// The host's attachment to the network is its last component: it
 	// hears each event after the others ([lifecycle-order]).
-	att := s.Net.Attach(hostView{m})
+	var att device.HostNet
+	s.S.DevCall(func() { att = s.Net.Attach(hostView{m}) }) // race POC AW: device code
 	m.Net = att
 	m.parts = append(m.parts, Comp{Name: "net", Value: att})
 	p := m.newProcess(sm, name, opts.StartDir)
@@ -254,7 +262,7 @@ func (m *Machine) Crash() {
 	}
 	for _, c := range m.parts {
 		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
-			cr.Crash()
+			m.devHook(c, cr.Crash)
 		}
 	}
 	if self != nil {
@@ -298,7 +306,7 @@ func (m *Machine) PowerOn() []*Process {
 		s.Restart(m.Dev)
 		for _, c := range m.parts {
 			if r, ok := dst.As[sim.Restarter](c.Value); ok {
-				r.Restart()
+				m.devHook(c, r.Restart)
 			}
 		}
 	}
@@ -338,7 +346,7 @@ func (m *Machine) Freeze() {
 	m.Frozen = true
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Pause()
+			m.devHook(c, p.Pause)
 		}
 	}
 }
@@ -350,7 +358,7 @@ func (m *Machine) Unfreeze() {
 	m.Frozen = false
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Resume()
+			m.devHook(c, p.Resume)
 		}
 	}
 }
@@ -369,4 +377,18 @@ func (m *Machine) Down() bool { return m.down }
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// devHook runs a lifecycle hook of the host's component c (Crash,
+// Restart, Pause, Resume, ProcessGone) as device code (race POC AW:
+// sched.Scheduler.DevCall's marker), unless c is a named device, which
+// is program code (dst.Device) and runs where it is called.
+func (m *Machine) devHook(c Comp, fn func()) {
+	for _, n := range m.Comps {
+		if n.Name == c.Name {
+			fn()
+			return
+		}
+	}
+	m.sim.S.DevCall(fn)
 }

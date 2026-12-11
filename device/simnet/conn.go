@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 	"weak"
@@ -72,7 +73,6 @@ type endpoint struct {
 	deadlineGen int
 }
 
-//go:norace
 func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob string) (*endpoint, *endpoint) {
 	a := &endpoint{n: n, h: ha, w: newCond(), inc: ha.m.Boots(), owner: oa, local: aa, rem: ab}
 	b := &endpoint{n: n, h: hb, w: newCond(), inc: hb.m.Boots(), owner: ob, local: ab, rem: aa}
@@ -94,31 +94,16 @@ func newConn(n *Network, ha *host, aa addr, oa string, hb *host, ab addr, ob str
 // closed at both, with nothing in flight either way. Heal and Unblock
 // skip exactly those before drawing, so forgetting them changes no draw;
 // nothing else of them is reachable ([conns-forgotten]).
-//
-//go:norace
 func (n *Network) prune() {
-	k := 0
-	for _, w := range n.pruned {
-		if w.Value() != nil {
-			n.pruned[k] = w
-			k++
-		}
-	}
-	clear(n.pruned[k:])
-	n.pruned = n.pruned[:k]
-	k = 0
-	for _, p := range n.pipes {
+	n.pruned = slices.DeleteFunc(n.pruned, func(w weak.Pointer[pipe]) bool { return w.Value() == nil })
+	n.pipes = slices.DeleteFunc(n.pipes, func(p *pipe) bool {
 		a, b := p.from, p.to
 		over := (a.err != nil || b.err != nil || a.closed && b.closed) && len(a.out.segs) == 0 && len(b.out.segs) == 0
 		if over {
 			n.pruned = append(n.pruned, weak.Make(p))
-			continue
 		}
-		n.pipes[k] = p
-		k++
-	}
-	clear(n.pipes[k:])
-	n.pipes = n.pipes[:k]
+		return over
+	})
 }
 
 // Release empties the network once the run's Result is complete
@@ -166,7 +151,6 @@ func (n *Network) Release() {
 	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
 }
 
-//go:norace
 func (p *pipe) push(seg segment) {
 	n := p.n
 	d := n.latency()
@@ -193,15 +177,6 @@ func (p *pipe) push(seg segment) {
 	p.from.armRetransmit()
 }
 
-// go:norace (here and on the pipe's and an endpoint's other hot paths):
-// the device's state is touched by the simulation's loop (its timers)
-// and by the tasks (Read, Write), which the race detector sees as
-// unordered under the race spike's switch; every such race would be
-// dropped as the device's (a report whose first frame is a device's),
-// but each still costs a detection. Not instrumenting them loses nothing
-// the filter keeps.
-//
-//go:norace
 func (p *pipe) pump() {
 	if p.armed || len(p.segs) == 0 {
 		return
@@ -219,15 +194,10 @@ func (p *pipe) pump() {
 		at = max(at, next)
 	}
 	p.armed = true
-	p.n.at(at, p.fire)
-}
-
-// fire is the pipe's timer: the next segments are due.
-//
-//go:norace
-func (p *pipe) fire() {
-	p.armed = false
-	p.deliver()
+	p.n.at(at, func() {
+		p.armed = false
+		p.deliver()
+	})
 }
 
 // nextRetransmission is when the sender next retransmits its oldest
@@ -242,7 +212,6 @@ func (p *pipe) nextRetransmission() (time.Duration, bool) {
 	return 0, false
 }
 
-//go:norace
 func (p *pipe) deliver() {
 	n := p.n
 	for len(p.segs) > 0 && p.segs[0].due <= n.env.Elapsed() {
@@ -286,8 +255,6 @@ func (p *pipe) deliver() {
 // or close that forgot the connection, answers with a reset; a FIN is EOF;
 // bytes land in its buffer, or, with its read side shut, are dropped and
 // hold no window ([half-close]).
-//
-//go:norace
 func (e *endpoint) take(seg segment) {
 	if seg.rst {
 		e.abort()
@@ -319,7 +286,7 @@ func (e *endpoint) take(seg segment) {
 			e.peer.w.Broadcast()
 		}
 	default:
-		e.buf = quietAppend(e.buf, seg.data)
+		e.buf = append(e.buf, seg.data...)
 	}
 	e.w.Broadcast()
 }
@@ -399,7 +366,6 @@ func (e *endpoint) live(op string) {
 	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
 }
 
-//go:norace
 func (e *endpoint) Read(p []byte) (int, error) {
 	e.live("read")
 	e.n.w.Gosched()
@@ -415,8 +381,7 @@ func (e *endpoint) Read(p []byte) (int, error) {
 		case e.rshut:
 			return 0, io.EOF
 		case len(e.buf) > 0:
-			k := quietCopy(p, e.buf)
-			dst.DeviceWrote(p[:k]) // the race POC: the program's buffer, filled
+			k := copy(p, e.buf)
 			e.buf = e.buf[k:]
 			if o := e.peer.out; o.unread > 0 {
 				o.unread = max(o.unread-k, 0)
@@ -441,7 +406,6 @@ func (e *endpoint) Read(p []byte) (int, error) {
 	}
 }
 
-//go:norace
 func (e *endpoint) Write(p []byte) (int, error) {
 	e.live("write")
 	n := e.n
@@ -491,8 +455,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 			return written, e.opErr("write", e.report())
 		}
 		k := min(n.opts.Window-o.unread, len(p))
-		dst.DeviceReads(p[:k])                         // the race POC: the program's buffer, taken
-		o.push(segment{data: quietAppend(nil, p[:k])}) // slices.Clone
+		o.push(segment{data: slices.Clone(p[:k])})
 		o.unread += k
 		p, written = p[k:], written+k
 		if len(p) == 0 {

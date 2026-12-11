@@ -96,8 +96,8 @@ type TempMaker interface {
 // Chmod is os.Chmod on fsys. A filesystem that isn't a Chmoder returns
 // errors.ErrUnsupported.
 func Chmod(fsys FS, name string, mode fs.FileMode) error {
-	if c, ok := As[Chmoder](fsys); ok {
-		return c.Chmod(name, mode)
+	if c, s, ok := asDev[Chmoder](fsys); ok {
+		return devErr(s, func() error { return c.Chmod(name, mode) })
 	}
 	return &fs.PathError{Op: "chmod", Path: name, Err: errors.ErrUnsupported}
 }
@@ -105,8 +105,8 @@ func Chmod(fsys FS, name string, mode fs.FileMode) error {
 // Chtimes is os.Chtimes on fsys. A filesystem that isn't a Chtimeser
 // returns errors.ErrUnsupported.
 func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
-	if c, ok := As[Chtimeser](fsys); ok {
-		return c.Chtimes(name, atime, mtime)
+	if c, s, ok := asDev[Chtimeser](fsys); ok {
+		return devErr(s, func() error { return c.Chtimes(name, atime, mtime) })
 	}
 	return &fs.PathError{Op: "chtimes", Path: name, Err: errors.ErrUnsupported}
 }
@@ -114,8 +114,8 @@ func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
 // Truncate is os.Truncate on fsys. A filesystem that isn't a Truncater
 // returns errors.ErrUnsupported.
 func Truncate(fsys FS, name string, size int64) error {
-	if t, ok := As[Truncater](fsys); ok {
-		return t.Truncate(name, size)
+	if t, s, ok := asDev[Truncater](fsys); ok {
+		return devErr(s, func() error { return t.Truncate(name, size) })
 	}
 	return &fs.PathError{Op: "truncate", Path: name, Err: errors.ErrUnsupported}
 }
@@ -123,8 +123,10 @@ func Truncate(fsys FS, name string, size int64) error {
 // MkdirTemp is os.MkdirTemp on fsys. A filesystem that isn't a TempMaker
 // returns errors.ErrUnsupported.
 func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
-	if t, ok := As[TempMaker](fsys); ok {
-		return t.MkdirTemp(dir, pattern)
+	if t, s, ok := asDev[TempMaker](fsys); ok {
+		var n string
+		err := devErr(s, func() (err error) { n, err = t.MkdirTemp(dir, pattern); return })
+		return n, err
 	}
 	return "", &fs.PathError{Op: "mkdirtemp", Path: pattern, Err: errors.ErrUnsupported}
 }
@@ -132,8 +134,13 @@ func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
 // CreateTemp is os.CreateTemp on fsys. A filesystem that isn't a
 // TempMaker returns errors.ErrUnsupported.
 func CreateTemp(fsys FS, dir, pattern string) (File, error) {
-	if t, ok := As[TempMaker](fsys); ok {
-		return t.CreateTemp(dir, pattern)
+	if t, s, ok := asDev[TempMaker](fsys); ok {
+		var f File
+		err := devErr(s, func() (err error) { f, err = t.CreateTemp(dir, pattern); return })
+		if s != nil && f != nil {
+			f = newAWFile(s, f) // race POC AW: the file is reached through the World layer
+		}
+		return f, err
 	}
 	return nil, &fs.PathError{Op: "createtemp", Path: pattern, Err: errors.ErrUnsupported}
 }
@@ -141,8 +148,8 @@ func CreateTemp(fsys FS, dir, pattern string) (File, error) {
 // FileChmod is (*os.File).Chmod on f. A File without a Chmod method
 // returns errors.ErrUnsupported.
 func FileChmod(f File, mode fs.FileMode) error {
-	if c, ok := As[interface{ Chmod(fs.FileMode) error }](f); ok {
-		return c.Chmod(mode)
+	if c, s, ok := asDev[interface{ Chmod(fs.FileMode) error }](f); ok {
+		return devErr(s, func() error { return c.Chmod(mode) })
 	}
 	return &fs.PathError{Op: "chmod", Path: f.Name(), Err: errors.ErrUnsupported}
 }
@@ -150,8 +157,10 @@ func FileChmod(f File, mode fs.FileMode) error {
 // Readdirnames is (*os.File).Readdirnames on f: f's own when it has one,
 // else the names of f.ReadDir(n).
 func Readdirnames(f File, n int) ([]string, error) {
-	if r, ok := As[interface{ Readdirnames(int) ([]string, error) }](f); ok {
-		return r.Readdirnames(n)
+	if r, s, ok := asDev[interface{ Readdirnames(int) ([]string, error) }](f); ok {
+		var names []string
+		err := devErr(s, func() (err error) { names, err = r.Readdirnames(n); return })
+		return names, err
 	}
 	ents, err := f.ReadDir(n)
 	names := make([]string, len(ents))
@@ -165,10 +174,12 @@ func Readdirnames(f File, n int) ([]string, error) {
 // FileInfos of f.ReadDir(n) (an entry removed in between is skipped, as
 // os does).
 func Readdir(f File, n int) ([]fs.FileInfo, error) {
-	if r, ok := As[interface {
+	if r, s, ok := asDev[interface {
 		Readdir(int) ([]fs.FileInfo, error)
 	}](f); ok {
-		return r.Readdir(n)
+		var infos []fs.FileInfo
+		err := devErr(s, func() (err error) { infos, err = r.Readdir(n); return })
+		return infos, err
 	}
 	ents, err := f.ReadDir(n)
 	infos := make([]fs.FileInfo, 0, len(ents))
@@ -191,10 +202,10 @@ func Readdir(f File, n int) ([]fs.FileInfo, error) {
 // with a WalkDir method (the real World's), else its algorithm over
 // fsys's Stat and ReadDir.
 func WalkDir(fsys FS, root string, fn fs.WalkDirFunc) error {
-	if w, ok := As[interface {
+	if w, s, ok := asDev[interface {
 		WalkDir(string, fs.WalkDirFunc) error
 	}](fsys); ok {
-		return w.WalkDir(root, fn)
+		return devErr(s, func() error { return w.WalkDir(root, progWalkDir(s, fn)) })
 	}
 	info, err := fsys.Stat(root)
 	if err != nil {
@@ -240,10 +251,10 @@ func walkDir(fsys FS, path string, d fs.DirEntry, fn fs.WalkDirFunc) error {
 // Walk method (the real World's), else its algorithm over fsys's Stat
 // and ReadDir.
 func Walk(fsys FS, root string, fn filepath.WalkFunc) error {
-	if w, ok := As[interface {
+	if w, s, ok := asDev[interface {
 		Walk(string, filepath.WalkFunc) error
 	}](fsys); ok {
-		return w.Walk(root, fn)
+		return devErr(s, func() error { return w.Walk(root, progWalk(s, fn)) })
 	}
 	info, err := fsys.Stat(root)
 	if err != nil {
@@ -306,8 +317,10 @@ func walk(fsys FS, path string, info fs.FileInfo, fn filepath.WalkFunc) error {
 //     path from filepath.Abs escapes its root), and an absolute or
 //     climbing name is still rejected.
 func Getwd(fsys FS) (string, error) {
-	if g, ok := As[interface{ Getwd() (string, error) }](fsys); ok {
-		return g.Getwd()
+	if g, s, ok := asDev[interface{ Getwd() (string, error) }](fsys); ok {
+		var d string
+		err := devErr(s, func() (err error) { d, err = g.Getwd(); return })
+		return d, err
 	}
 	return ".", nil
 }
@@ -321,8 +334,10 @@ func Getwd(fsys FS) (string, error) {
 // is false there: code that branches on it behaves differently in a
 // simulation.
 func Abs(fsys FS, name string) (string, error) {
-	if a, ok := As[interface{ Abs(string) (string, error) }](fsys); ok {
-		return a.Abs(name)
+	if a, s, ok := asDev[interface{ Abs(string) (string, error) }](fsys); ok {
+		var r string
+		err := devErr(s, func() (err error) { r, err = a.Abs(name); return })
+		return r, err
 	}
 	return path.Clean(name), nil
 }
@@ -350,8 +365,8 @@ func Abs(fsys FS, name string) (string, error) {
 //     nothing; a Chdir by one goroutine is seen by the process's other
 //     goroutines. A filesystem without one returns errors.ErrUnsupported.
 func Chdir(fsys FS, dir string) error {
-	if c, ok := As[interface{ Chdir(string) error }](fsys); ok {
-		return c.Chdir(dir)
+	if c, s, ok := asDev[interface{ Chdir(string) error }](fsys); ok {
+		return devErr(s, func() error { return c.Chdir(dir) })
 	}
 	return &fs.PathError{Op: "chdir", Path: dir, Err: errors.ErrUnsupported}
 }
@@ -360,10 +375,12 @@ func Chdir(fsys FS, dir string) error {
 // Glob method (the real World's), else its algorithm over fsys's Stat
 // and ReadDir.
 func Glob(fsys FS, pattern string) ([]string, error) {
-	if g, ok := As[interface {
+	if g, s, ok := asDev[interface {
 		Glob(string) ([]string, error)
 	}](fsys); ok {
-		return g.Glob(pattern)
+		var m []string
+		err := devErr(s, func() (err error) { m, err = g.Glob(pattern); return })
+		return m, err
 	}
 	return globWithLimit(fsys, pattern, 0)
 }
@@ -443,8 +460,10 @@ func hasMeta(path string) bool {
 // itself in production; otherwise names are checked as os.DirFS checks
 // them (fs.ValidPath) and opened under dir.
 func DirFS(fsys FS, dir string) fs.FS {
-	if d, ok := As[interface{ DirFS(string) fs.FS }](fsys); ok {
-		return d.DirFS(dir)
+	if d, s, ok := asDev[interface{ DirFS(string) fs.FS }](fsys); ok {
+		var r fs.FS
+		devCall(s, func() { r = d.DirFS(dir) }) // race POC AW: a device's own fs.FS isn't wrapped (POC-AW.md)
+		return r
 	}
 	return dirFS{fsys, dir}
 }

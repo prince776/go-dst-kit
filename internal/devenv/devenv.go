@@ -90,7 +90,9 @@ func (e *Env) Verbose() bool          { return e.s.Verbose() }
 // if that machine crashed meanwhile.
 func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
 	m := e.m
-	return e.s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), fn).Stop // sched's [dead-runs-nothing]
+	s := e.s
+	// race POC AW: the device's timer runs as device code.
+	return s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), func() { s.DevCall(fn) }).Stop // sched's [dead-runs-nothing]
 }
 
 // Caller is the process making the call. For a component of a host, a

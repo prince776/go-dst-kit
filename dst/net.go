@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // Net is a network between hosts, with the net package's interfaces.
@@ -78,6 +80,14 @@ func udpAddrOf(a net.Addr) (*net.UDPAddr, error) {
 // (ErrHostNotIP, with the datagram read, if the sender's host isn't an
 // IP).
 func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error) {
+	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW: past the World layer's wrapper, as device code
+		var n int
+		var u *net.UDPAddr
+		var err error
+		rs.DevCall(func() { n, u, err = ReadFromUDP(in.(net.PacketConn), b) })
+		awReadDone(rs, b, n, err, false)
+		return n, u, err
+	}
 	if x, ok := pc.(interface {
 		ReadFromUDP([]byte) (int, *net.UDPAddr, error)
 	}); ok {
@@ -94,6 +104,13 @@ func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error) {
 // WriteToUDP is (*net.UDPConn).WriteToUDP on pc: its own when it has one,
 // else WriteTo.
 func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error) {
+	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW
+		var n int
+		var err error
+		rs.DevCall(func() { n, err = WriteToUDP(in.(net.PacketConn), b, addr) })
+		awWriteDone(b, n)
+		return n, err
+	}
 	if x, ok := pc.(interface {
 		WriteToUDP([]byte, *net.UDPAddr) (int, error)
 	}); ok {
@@ -105,6 +122,14 @@ func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error) {
 // ReadFromUDPAddrPort is (*net.UDPConn).ReadFromUDPAddrPort on pc, as
 // ReadFromUDP is ReadFromUDP.
 func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, error) {
+	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW
+		var n int
+		var a netip.AddrPort
+		var err error
+		rs.DevCall(func() { n, a, err = ReadFromUDPAddrPort(in.(net.PacketConn), b) })
+		awReadDone(rs, b, n, err, false)
+		return n, a, err
+	}
 	if x, ok := pc.(interface {
 		ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
 	}); ok {
@@ -120,6 +145,13 @@ func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, erro
 // WriteToUDPAddrPort is (*net.UDPConn).WriteToUDPAddrPort on pc: its own
 // when it has one, else WriteTo.
 func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, error) {
+	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW
+		var n int
+		var err error
+		rs.DevCall(func() { n, err = WriteToUDPAddrPort(in.(net.PacketConn), b, addr) })
+		awWriteDone(b, n)
+		return n, err
+	}
 	if x, ok := pc.(interface {
 		WriteToUDPAddrPort([]byte, netip.AddrPort) (int, error)
 	}); ok {
@@ -132,6 +164,9 @@ func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, 
 // fails with a timeout (os.ErrDeadlineExceeded) once t has passed; the
 // zero time means no deadline.
 func SetAcceptDeadline(ln net.Listener, t time.Time) error {
+	if in, rs, ok := awOf(ln); ok { // race POC AW: past the World layer's wrapper, as device code
+		return devErr(rs, func() error { return SetAcceptDeadline(in.(net.Listener), t) })
+	}
 	if x, ok := ln.(interface{ SetDeadline(time.Time) error }); ok {
 		return x.SetDeadline(t)
 	}
@@ -142,6 +177,9 @@ func SetAcceptDeadline(ln net.Listener, t time.Time) error {
 // what wasn't sent and resets the connection: the peer's Read fails with
 // ECONNRESET where it would have read to EOF.
 func SetLinger(c net.Conn, sec int) error {
+	if in, rs, ok := awOf(c); ok { // race POC AW
+		return devErr(rs, func() error { return SetLinger(in.(net.Conn), sec) })
+	}
 	if x, ok := c.(interface{ SetLinger(int) error }); ok {
 		return x.SetLinger(sec)
 	}
@@ -150,6 +188,9 @@ func SetLinger(c net.Conn, sec int) error {
 
 // SetNoDelay is (*net.TCPConn).SetNoDelay on c.
 func SetNoDelay(c net.Conn, noDelay bool) error {
+	if in, rs, ok := awOf(c); ok { // race POC AW
+		return devErr(rs, func() error { return SetNoDelay(in.(net.Conn), noDelay) })
+	}
 	if x, ok := c.(interface{ SetNoDelay(bool) error }); ok {
 		return x.SetNoDelay(noDelay)
 	}
@@ -158,6 +199,9 @@ func SetNoDelay(c net.Conn, noDelay bool) error {
 
 // SetKeepAlive is (*net.TCPConn).SetKeepAlive on c.
 func SetKeepAlive(c net.Conn, keepalive bool) error {
+	if in, rs, ok := awOf(c); ok { // race POC AW
+		return devErr(rs, func() error { return SetKeepAlive(in.(net.Conn), keepalive) })
+	}
 	if x, ok := c.(interface{ SetKeepAlive(bool) error }); ok {
 		return x.SetKeepAlive(keepalive)
 	}
@@ -166,6 +210,9 @@ func SetKeepAlive(c net.Conn, keepalive bool) error {
 
 // SetKeepAlivePeriod is (*net.TCPConn).SetKeepAlivePeriod on c.
 func SetKeepAlivePeriod(c net.Conn, d time.Duration) error {
+	if in, rs, ok := awOf(c); ok { // race POC AW
+		return devErr(rs, func() error { return SetKeepAlivePeriod(in.(net.Conn), d) })
+	}
 	if x, ok := c.(interface{ SetKeepAlivePeriod(time.Duration) error }); ok {
 		return x.SetKeepAlivePeriod(d)
 	}
@@ -174,6 +221,9 @@ func SetKeepAlivePeriod(c net.Conn, d time.Duration) error {
 
 // SetKeepAliveConfig is (*net.TCPConn).SetKeepAliveConfig on c.
 func SetKeepAliveConfig(c net.Conn, config net.KeepAliveConfig) error {
+	if in, rs, ok := awOf(c); ok { // race POC AW
+		return devErr(rs, func() error { return SetKeepAliveConfig(in.(net.Conn), config) })
+	}
 	if x, ok := c.(interface {
 		SetKeepAliveConfig(net.KeepAliveConfig) error
 	}); ok {
@@ -186,6 +236,9 @@ func SetKeepAliveConfig(c net.Conn, config net.KeepAliveConfig) error {
 // (*net.TCPConn's, *net.UDPConn's): the size of the operating system's
 // receive buffer.
 func SetReadBuffer(sock any, bytes int) error {
+	if in, rs, ok := awOf(sock); ok { // race POC AW
+		return devErr(rs, func() error { return SetReadBuffer(in, bytes) })
+	}
 	if x, ok := sock.(interface{ SetReadBuffer(int) error }); ok {
 		return x.SetReadBuffer(bytes)
 	}
@@ -194,6 +247,9 @@ func SetReadBuffer(sock any, bytes int) error {
 
 // SetWriteBuffer is SetWriteBuffer on a connection or a UDP socket.
 func SetWriteBuffer(sock any, bytes int) error {
+	if in, rs, ok := awOf(sock); ok { // race POC AW
+		return devErr(rs, func() error { return SetWriteBuffer(in, bytes) })
+	}
 	if x, ok := sock.(interface{ SetWriteBuffer(int) error }); ok {
 		return x.SetWriteBuffer(bytes)
 	}

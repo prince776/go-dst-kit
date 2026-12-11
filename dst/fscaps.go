@@ -42,8 +42,8 @@ import (
 // fdatasync on an os.File where the platform has it, else Sync, which
 // does more.
 func Fdatasync(f File) error {
-	if d, ok := As[interface{ Fdatasync() error }](f); ok {
-		return d.Fdatasync()
+	if d, s, ok := asDev[interface{ Fdatasync() error }](f); ok {
+		return devErr(s, d.Fdatasync)
 	}
 	if of, ok := As[*os.File](f); ok {
 		return fdatasync(of)
@@ -56,8 +56,8 @@ func Fdatasync(f File) error {
 // can't fail for want of space: with the file's Preallocate, else
 // fallocate on an os.File on Linux, else nothing (nil).
 func Preallocate(f File, off, n int64) error {
-	if p, ok := As[interface{ Preallocate(off, n int64) error }](f); ok {
-		return p.Preallocate(off, n)
+	if p, s, ok := asDev[interface{ Preallocate(off, n int64) error }](f); ok {
+		return devErr(s, func() error { return p.Preallocate(off, n) })
 	}
 	if of, ok := As[*os.File](f); ok {
 		return preallocate(of, off, n)
@@ -68,8 +68,9 @@ func Preallocate(f File, off, n int64) error {
 // FreeSpace reports the bytes free for writing on fsys (statfs(2)'s
 // available blocks), ok false if fsys can't tell.
 func FreeSpace(fsys FS) (free uint64, ok bool) {
-	if s, ok := As[interface{ FreeSpace() (uint64, bool) }](fsys); ok {
-		return s.FreeSpace()
+	if fr, s, ok := asDev[interface{ FreeSpace() (uint64, bool) }](fsys); ok {
+		devCall(s, func() { free, ok = fr.FreeSpace() })
+		return free, ok
 	}
 	return 0, false
 }
@@ -80,10 +81,11 @@ func FreeSpace(fsys FS) (free uint64, ok bool) {
 // nothing). A simulated disk gives the contents when mapped; later
 // writes don't show through.
 func MmapRead(f File) (data []byte, unmap func() error, err error) {
-	if m, ok := As[interface {
+	if m, s, ok := asDev[interface {
 		MmapRead() ([]byte, func() error, error)
 	}](f); ok {
-		return m.MmapRead()
+		err = devErr(s, func() (err error) { data, unmap, err = m.MmapRead(); return })
+		return data, devFunc(s, unmap), err
 	}
 	if of, ok := As[*os.File](f); ok {
 		return mmapRead(of)

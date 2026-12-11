@@ -194,7 +194,9 @@ func (h *Harness) Timeline() Timeline {
 				continue
 			}
 			name := devT{m, i}.Name()
-			for _, sp := range sr.Timeline() {
+			var tl []device.Period
+			h.sim.S.DevCall(func() { tl = sr.Timeline() }) // race POC AW: as device code
+			for _, sp := range tl {
 				target := name
 				if sp.Target != "" {
 					target += "/" + sp.Target
@@ -218,7 +220,9 @@ func (h *Harness) Timeline() Timeline {
 		}
 	}
 	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
-		for _, sp := range sr.Timeline() {
+		var tl []device.Period
+		h.sim.S.DevCall(func() { tl = sr.Timeline() })
+		for _, sp := range tl {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)
 			} else {

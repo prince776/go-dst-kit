@@ -33,11 +33,12 @@ type FileLocker interface {
 //   - [lock-dies-with-process] A crash or a kill of the holder's process
 //     releases its locks; nothing else does (simulated disk).
 func LockFile(fsys FS, name string) (unlock func() error, err error) {
-	l, ok := As[FileLocker](fsys)
+	l, s, ok := asDev[FileLocker](fsys)
 	if !ok {
 		return nil, fmt.Errorf("lock %s: %w", name, errors.ErrUnsupported)
 	}
-	return l.LockFile(name)
+	err = devErr(s, func() (err error) { unlock, err = l.LockFile(name); return })
+	return devFunc(s, unlock), err
 }
 
 // Linker is a filesystem with hard links. The real World's and the
@@ -64,9 +65,9 @@ type Linker interface {
 //     with data the file's own rules would have lost (simulated disk: the
 //     crash model).
 func Link(fsys FS, oldname, newname string) error {
-	l, ok := As[Linker](fsys)
+	l, s, ok := asDev[Linker](fsys)
 	if !ok {
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errors.ErrUnsupported}
 	}
-	return l.Link(oldname, newname)
+	return devErr(s, func() error { return l.Link(oldname, newname) })
 }

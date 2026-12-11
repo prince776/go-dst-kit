@@ -523,7 +523,7 @@ func (m *Host) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
 		if ol, ok := dst.As[device.OpenFileLister](d); ok {
-			names = append(names, ol.OpenFiles()...)
+			m.h.sim.S.DevCall(func() { names = append(names, ol.OpenFiles()...) }) // race POC AW: as device code
 		}
 	}
 	slices.Sort(names)

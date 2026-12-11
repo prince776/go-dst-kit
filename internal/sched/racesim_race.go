@@ -153,7 +153,8 @@ type schedRace struct {
 	sinkTok  byte // the loop's clock, for the sink at each callback
 	endTok   byte // the sink's clock, for Run's caller
 	sink     *raceSink
-	polled   int // the report count at the last racePoll
+	ioSync   byte // race POC AW: syscall's ioSync, per run
+	polled   int  // the report count at the last racePoll
 	// queues stands for Scheduler.queues under the switch: the runtime
 	// instruments a map's own code (go:norace or not), and every task's
 	// Lock/Unlock/Wait touches the map, so each pair of tasks would be a
@@ -187,6 +188,14 @@ func (s *Scheduler) raceTaskWoke() { RaceAcquire(unsafe.Pointer(&s.r.loopTok)) }
 // before the caller's next access: the harness's Final checks, which run
 // once the workload is over (the kit's wait for it is hidden).
 func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
+
+// RaceIOWrite and RaceIORead are syscall.Write's and syscall.Read's
+// edge ($GOROOT/src/syscall/syscall_unix.go:182-250: ReleaseMerge(&ioSync)
+// before a write, Acquire(&ioSync) after a read that returned no error),
+// on the caller's goroutine, per run (race POC AW's World layer).
+func (s *Scheduler) RaceIOWrite() { RaceReleaseMerge(unsafe.Pointer(&s.r.ioSync)) }
+func (s *Scheduler) RaceIORead()  { RaceAcquire(unsafe.Pointer(&s.r.ioSync)) }
+
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)
 	RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok))

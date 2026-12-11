@@ -298,6 +298,14 @@ type Rules struct {
 	// race in practice (the kit's docs teach that style). A race with
 	// either side in non-test code is always kept.
 	KeepHarness bool
+	// Marked is the race POC AW's rule for devices: whether an access is
+	// a device's is read from its stack's marker frames (MarkedDevice),
+	// not from the device's package, and Devices and DeviceTypes are
+	// unused. A report whose two accesses are both device code is
+	// dropped: device code runs under the baton, one goroutine at a time.
+	// The built-in devices' packages are not the kit's here (they get
+	// what a user's device gets).
+	Marked bool
 }
 
 // receiver is the frame's method receiver type as "pkg.Name" ("" for a
@@ -433,6 +441,9 @@ func (ru Rules) Classify(r Report) Verdict {
 	if r.Err != nil {
 		return Verdict{Keep: true, Why: r.Err.Error()}
 	}
+	if ru.Marked {
+		return ru.classifyMarked(r)
+	}
 	var v Verdict
 	for k, a := range r.Accesses {
 		v.Sides[k] = ru.Place(a)
@@ -457,3 +468,105 @@ func (ru Rules) Classify(r Report) Verdict {
 
 // harness reports whether a program side is in a test file.
 func harness(s Side) bool { return s.Owner == "program" && strings.HasSuffix(s.Frame.File, "_test.go") }
+
+// The marker frames (internal/sched/devcall.go): a device call, a device
+// goroutine's body, and the program called back from inside a device call.
+const (
+	markDevCall = "/internal/sched.(*Scheduler).DevCall"
+	markDevGo   = "/internal/sched.devGo"
+	markProg    = "/internal/sched.ProgCall"
+)
+
+// MarkedDevice reports whether a was made by device code: the first
+// marker frame in its stack, from the top, is a device call's or a device
+// goroutine's (not the program's callback's). An access with no marker,
+// or whose stack wasn't restored, is not.
+func (ru Rules) MarkedDevice(a Access) bool {
+	_, dev := ru.marker(a)
+	return dev
+}
+
+// marker returns the index of a's first marker frame and whether it is a
+// device's (-1, false: none).
+func (ru Rules) marker(a Access) (int, bool) {
+	for i, f := range a.Frames {
+		if !strings.HasPrefix(f.Func, ru.Kit) {
+			continue
+		}
+		fn := f.Func[len(ru.Kit):]
+		switch fn {
+		case markDevCall, markDevGo:
+			return i, true
+		case markProg:
+			return i, false
+		}
+	}
+	return -1, false
+}
+
+// CallSite is where a device-code access's device call was made: the
+// first frame past the marker that is neither the kit's nor the
+// standard library's (the program's call of the World's FS, file or
+// conn), or the zero Frame (a device goroutine, a call the kit made).
+func (ru Rules) CallSite(a Access) Frame {
+	i, dev := ru.marker(a)
+	if !dev {
+		return Frame{}
+	}
+	mr := ru.markedRules()
+	for _, f := range a.Frames[i+1:] {
+		if Std(f.Pkg()) || mr.kit(f.Pkg(), f.File) {
+			continue
+		}
+		return f
+	}
+	return Frame{}
+}
+
+func (ru Rules) markedRules() Rules {
+	mr := ru
+	mr.KitUser = append(append([]string(nil), ru.KitUser...), "device")
+	mr.Devices, mr.DeviceTypes = nil, nil
+	return mr
+}
+
+// classifyMarked is Classify under the Marked rule: dropped when both
+// accesses are device code; else A's rules for the program's side(s) (a
+// kit goroutine, a kit frame, two test-file accesses); kept otherwise. A
+// device-code access is the device's whoever wrote the frames on top (a
+// dst primitive the device calls, the kit's own mount table).
+func (ru Rules) classifyMarked(r Report) Verdict {
+	mr := ru.markedRules()
+	var v Verdict
+	var dev [2]bool
+	for k, a := range r.Accesses {
+		dev[k] = mr.MarkedDevice(a)
+		if dev[k] {
+			v.Sides[k] = Side{Frame: mr.CallSite(a), Owner: "device-call"}
+		} else {
+			v.Sides[k] = mr.Place(a)
+		}
+	}
+	if dev[0] && dev[1] {
+		v.Why = "both accesses are device code (marker frames): run under the baton, one goroutine at a time"
+		return v
+	}
+	for k, a := range r.Accesses {
+		if !a.Main && mr.KitGoroutine(r.Goroutines[a.Goroutine]) {
+			v.Why = "access " + strconv.Itoa(k) + " is by the scheduler's goroutine " + strconv.Itoa(a.Goroutine) + " (created at " + r.Goroutines[a.Goroutine].Created[0].String() + ")"
+			return v
+		}
+	}
+	for k, s := range v.Sides {
+		if !dev[k] && s.Owner == "kit" {
+			v.Why = "access " + strconv.Itoa(k) + "'s first frame outside the standard library is the kit's: " + s.Frame.String()
+			return v
+		}
+	}
+	if !ru.KeepHarness && !dev[0] && !dev[1] && harness(v.Sides[0]) && harness(v.Sides[1]) {
+		v.Why = "harness: both accesses are in test files (" + v.Sides[0].Frame.String() + " vs " + v.Sides[1].Frame.String() + ")"
+		return v
+	}
+	v.Keep = true
+	return v
+}
