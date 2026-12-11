@@ -26,7 +26,8 @@
   order can close a cycle through, not only the cycle found; excused cycles are counted in the summary, and an entry that
   excused nothing in any seed is reported once as stale. A cycle's
   finding starts at the edge whose site reads smallest, so one cycle has
-  one signature whichever lock a seed took first.
+  one signature whichever lock a seed took first, and the same cycle taken
+  by several processes or by restarted incarnations is one finding.
 
 ### Fixes
 

@@ -140,13 +140,13 @@ func (d *Detector) Stats() Stats {
 type Detector struct {
 	holders  map[int][]*sched.Task // the lock's number -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
 	graphs   map[sched.Inc]*graph
-	nGraphs  int               // graphs made so far: the next one's number
-	locks    int               // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
-	reported map[cycleKey]bool // the cycles judged, by graph, nodes and the pairs they recorded at the sighting
-	findings []string          // rendered findings, in the order found, up to maxFindings
-	nAll     int               // all findings, the uncapped ones counted too
-	edges    int               // distinct edges recorded, across graphs
-	capped   bool              // the edge cap is reached: later orders are not recorded
+	nGraphs  int            // graphs made so far: the next one's number
+	locks    int            // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
+	reported map[string]int // the cycles reported as findings: canonical site sequence -> the graph (number) that reported it, across machines and incarnations
+	findings []string       // rendered findings, in the order found, up to maxFindings
+	nAll     int            // all findings, the uncapped ones counted too
+	edges    int            // distinct edges recorded, across graphs
+	capped   bool           // the edge cap is reached: later orders are not recorded
 	// edgeCap is the run's cap on distinct edges (dsttest's
 	// Options.LockdepMaxOrders, -dst.lockdepmax): defaultEdges when the
 	// sweep set none.
@@ -197,29 +197,14 @@ type pendingCycle struct {
 	cycle  []int
 	region [][2]int // every order between the locks of the cycle's region, the new orders included: all must stay inside the entry
 	g      *graph
+	id     string // the cycle's canonical identity (cycleText's), for the run's dedup
 	text   string // the finding's text, if it has to be reported after all
-}
-
-// cycleKey is a cycle sighting's identity: the graph it was found in
-// (each process incarnation judges its own -- the same locks' cycle in
-// another process, or in a restarted incarnation, has its own sites and
-// pairs), the cycle's nodes rotated to its smallest, and the pairs its
-// orders recorded at the sighting. The pairs are part of the identity so
-// an excused cycle never marks a cycle through different functions as
-// seen ([lockdep-excuse-every-site]). The graph is named by its number,
-// never by the graph: a key is kept for the whole run and must not pin
-// a dead incarnation's graph ([lockdep-report-caps]).
-type cycleKey struct {
-	g     int    // the graph's number (graph.id)
-	rot   string // the cycle's nodes, rotated to the smallest: ",1,2,3"
-	pairs string // every order's recorded pairs at the sighting, in cycle order: "holder>taker;..."
 }
 
 // graph is one process incarnation's view. Locks can't be shared across
 // hosts and a restart begins afresh, so no edge ever crosses incarnations.
 type graph struct {
-	id   int                // its number in the run, for the cycle keys
-	keys []cycleKey         // the cycles judged in it, dropped from the detector's set with the graph
+	id   int                // its number in the run (a plain value: the detector's run-wide notes name a graph by it, never hold it)
 	adj  map[int][]int      // node -> the nodes it was taken under, in the order the edges were added
 	at   map[[2]int]*edgeAt // the edge's acquisitions: the first site, and every distinct one up to the cap
 	held map[*sched.Task][]heldLock
@@ -269,7 +254,7 @@ func New() *Detector {
 	return &Detector{
 		holders:      map[int][]*sched.Task{},
 		graphs:       map[sched.Inc]*graph{},
-		reported:     map[cycleKey]bool{},
+		reported:     map[string]int{},
 		cycleTargets: map[int]bool{},
 		cycleOnPath:  map[int]bool{},
 		edgeCap:      defaultEdges,
@@ -526,12 +511,9 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 	if g := d.graphs[m.Inc()]; g != nil {
 		d.edges -= len(g.at)
 		// The graph's pairs can grow no more, so its held cycles' verdicts
-		// are final: settled now, they keep neither the graph nor its
-		// sightings' keys for the rest of the run ([lockdep-report-caps]).
+		// are final: settled now, they don't keep the graph for the rest
+		// of the run ([lockdep-report-caps]).
 		d.settleGraph(g)
-		for _, k := range g.keys {
-			delete(d.reported, k)
-		}
 	}
 	delete(d.graphs, m.Inc())
 }
@@ -678,11 +660,6 @@ func regionOrders(g *graph, start int, targets []int) [][2]int {
 // afterwards can complete the entry; see Report).
 func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
 	cycle := rotateCycle(path)
-	key := cycleKeyOf(g, cycle)
-	if d.reported[key] {
-		return // judged already: a cycle is reported once
-	}
-	d.markReported(g, key)
 	// An excuse with every recorded pair of the whole region inside it
 	// holds the cycle as pending: the report re-judges it against the
 	// run's last pairs -- a pair taken afterwards can show the excuse
@@ -700,7 +677,8 @@ func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
 			region = regionOrders(g, node, targets)
 		}
 		if d.regionInside(&d.excuses[i], g, region) {
-			d.pending = append(d.pending, pendingCycle{cycle: cycle, region: region, g: g, text: cycleText(g, cycle)})
+			text, id := cycleText(g, cycle)
+			d.pending = append(d.pending, pendingCycle{cycle: cycle, region: region, g: g, id: id, text: text})
 			return
 		}
 		if partial < 0 {
@@ -714,22 +692,29 @@ func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
 		// cycle beside it.
 		if alt := d.uncoveredCycle(g, node, targets, region, &d.excuses[partial]); alt != nil {
 			cycle = rotateCycle(alt)
-			if altKey := cycleKeyOf(g, cycle); altKey != key {
-				if d.reported[altKey] {
-					return
-				}
-				d.markReported(g, altKey)
-			}
 		}
 	}
-	d.add(cycleText(g, cycle))
+	text, id := cycleText(g, cycle)
+	d.addFinding(g, text, id)
 }
 
-// markReported notes a judged cycle, and in its graph, so the crash that
-// ends the graph drops the note with it.
-func (d *Detector) markReported(g *graph, key cycleKey) {
-	d.reported[key] = true
-	g.keys = append(g.keys, key)
+// addFinding keeps a cycle's finding unless another graph has reported
+// the same cycle already: the id is the cycle's canonical site sequence,
+// the same in every machine and incarnation that runs the same code, so
+// one cycle is one finding however many processes or restarts took it
+// ([lockdep-reports-inversions]). Within one graph, cycles through other
+// locks are other cycles (a loop over per-key locks makes one each), so
+// the same sites in the same graph are kept. Only a reported finding
+// marks the id: an excused cycle marks nothing, so the same locks' cycle
+// through other functions elsewhere is still a finding
+// ([lockdep-excuse-every-site]). The note names the graph by its number,
+// so a dead incarnation's graph is not retained ([lockdep-report-caps]).
+func (d *Detector) addFinding(g *graph, text, id string) {
+	if owner, ok := d.reported[id]; ok && owner != g.id {
+		return
+	}
+	d.reported[id] = g.id
+	d.add(text)
 }
 
 // maxUncoveredTries bounds how many of a region's uncovered orders
@@ -793,34 +778,16 @@ func rotateCycle(path []int) []int {
 	return append(cycle, path[:i]...)
 }
 
-// cycleKeyOf is a cycle sighting's identity: its graph, its nodes
-// rotated to the smallest and the pairs its orders recorded now, so the
-// same locks' cycle in another process -- or through different functions
-// -- is judged on its own and an excused cycle never marks an uncovered
-// one as seen.
-func cycleKeyOf(g *graph, cycle []int) cycleKey {
-	var rot, pk strings.Builder
-	for _, v := range cycle {
-		fmt.Fprintf(&rot, ",%d", v)
-	}
-	for i := range cycle {
-		from, to := cycle[i], cycle[(i+1)%len(cycle)]
-		if e := g.at[[2]int{from, to}]; e != nil {
-			for _, p := range e.pairs {
-				fmt.Fprintf(&pk, "%s>%s;", p.holder, p.taker)
-			}
-		}
-	}
-	return cycleKey{g: g.id, rot: rot.String(), pairs: pk.String()}
-}
-
-// cycleText is a cycle's finding text. It starts at the edge whose site
+// cycleText is a cycle's finding text and its identity: the sites of its
+// orders from the text's start, one per line (an order with no site of
+// its own adds its locks, so unlike cycles don't merge), the same in every
+// machine and incarnation running the same code. The text starts at the edge whose site
 // reads smallest (ties: the next edges' sites, then the node numbers),
 // not at the lowest lock number: numbers are first-seen order in a run,
 // so seeds that meet the same cycle's locks in another order would
 // otherwise print it from another edge, and its Signature (the first
 // line) would split one bug in two ([lockdep-cycle-canonical]).
-func cycleText(g *graph, cycle []int) string {
+func cycleText(g *graph, cycle []int) (text, id string) {
 	sites := make([]string, len(cycle))
 	for i := range cycle {
 		sites[i] = at(g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}].pcs)
@@ -837,7 +804,7 @@ func cycleText(g *graph, cycle []int) string {
 			}
 		}
 	}
-	var b strings.Builder
+	var b, ident strings.Builder
 	b.WriteString("lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): ")
 	for k := range cycle {
 		i := (start + k) % len(cycle)
@@ -847,8 +814,14 @@ func cycleText(g *graph, cycle []int) string {
 		from, to := cycle[i], cycle[(i+1)%len(cycle)]
 		e := g.at[[2]int{from, to}]
 		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, sites[i])
+		ident.WriteString(sites[i])
+		ident.WriteString("\n")
+		if site(e.pcs) == "" {
+			// No site to tell this order by: the locks are the identity.
+			fmt.Fprintf(&ident, "L%d>L%d\n", from, to)
+		}
 	}
-	return b.String()
+	return b.String(), ident.String()
 }
 
 // excusePairsInside reports whether both functions of every recorded
@@ -1033,7 +1006,7 @@ func (d *Detector) judgePending(p pendingCycle) {
 			return
 		}
 	}
-	d.add(p.text)
+	d.addFinding(p.g, p.text, p.id)
 }
 
 // Report renders the run's findings for the end-of-seed failure, and ""

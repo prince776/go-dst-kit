@@ -675,7 +675,10 @@
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a
 //     *LockOrderError, kind "lockorder", naming each order's first site;
-//     a cycle is reported once, never twice, though a search returns one
+//     a cycle is reported once, never twice -- the same cycle (the same
+//     sites, in the same order) in another process or after a restart is
+//     the same finding, while the same sites through other locks of one
+//     process are other cycles -- though a search returns one
 //     cycle at a time and does not enumerate every cycle through the
 //     edge that completed it (an excuse is judged over the whole region the
 //     new order closes cycles in, see [lockdep-excuse-every-site]); a

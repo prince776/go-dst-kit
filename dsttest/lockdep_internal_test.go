@@ -2301,3 +2301,48 @@ func TestLockdepDeadGraphsFreed(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: one cycle is reported once per process or per incarnation
+// that took it (two processes running the same code give two findings,
+// 21 restarts 21), or the run-wide dedup merges what is not the same
+// cycle: a cycle through other functions in another process is its own
+// finding.
+func TestLockdepOneFindingPerCycle(t *testing.T) {
+	// Two processes, one cycle's code: one finding.
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		h.Host("p1", func(w *dst.World) { excusedReader(); excusedSender(); w.Sleep(time.Hour) })
+		h.Host("p2", func(w *dst.World) { w.Sleep(time.Second); excusedReader(); excusedSender(); w.Sleep(time.Hour) })
+	}, nil)
+	if res.lockdep.Findings != 1 {
+		t.Errorf("two processes took the same cycle: %d findings, want 1", res.lockdep.Findings)
+	}
+	// 21 incarnations of one process, each taking it: one finding.
+	res = RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		a := h.Host("p1", func(w *dst.World) { w.Sleep(time.Hour) })
+		side := h.Process(a, "side", func(w *dst.World) {
+			excusedReader()
+			excusedSender()
+			w.Sleep(time.Hour)
+		})
+		h.Go(func(w *dst.World) {
+			for range 20 {
+				w.Sleep(10 * time.Millisecond)
+				side.Kill()
+				side.Restart()
+			}
+		})
+	}, nil)
+	if res.lockdep.Findings != 1 {
+		t.Errorf("21 incarnations took the same cycle: %d findings, want 1", res.lockdep.Findings)
+	}
+	// The same locks' order through another function (excusedThird) in a
+	// second process is a different cycle: its own finding.
+	res = RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		h.Host("p1", func(w *dst.World) { excusedReader(); excusedSender(); w.Sleep(time.Hour) })
+		h.Host("p2", func(w *dst.World) { w.Sleep(time.Second); excusedReader(); excusedThird(); w.Sleep(time.Hour) })
+	}, nil)
+	if res.lockdep.Findings != 2 {
+		t.Errorf("two processes took cycles through different functions: %d findings, want 2", res.lockdep.Findings)
+	}
+}

@@ -8944,7 +8944,12 @@ process wait on another's lock ([lockdep-per-process-graphs]).
 After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
 though this run's schedule didn't. The search reports the cycles it
-finds, each once, as a finding with every order's first site: a search
+finds, each once, as a finding with every order's first site (a cycle's
+identity is its canonical site sequence, so the same cycle taken by
+another process or by a restarted incarnation is the same finding; only a
+reported finding marks it seen, never an excused cycle, so an excuse in
+one incarnation never silences an uncovered cycle elsewhere; two cycles
+through the same sites but other locks of one process stay separate): a search
 returns one cycle, and it does not enumerate every cycle through the
 edge that completed it -- an excuse is judged over the whole region
 instead (below). A seed with
@@ -10873,7 +10878,8 @@ over workers.
   order can close a cycle through, not only the cycle found; excused cycles are counted in the summary, and an entry that
   excused nothing in any seed is reported once as stale. A cycle's
   finding starts at the edge whose site reads smallest, so one cycle has
-  one signature whichever lock a seed took first.
+  one signature whichever lock a seed took first, and the same cycle taken
+  by several processes or by restarted incarnations is one finding.
 
 ### Fixes
 
@@ -15683,13 +15689,16 @@ Verified:
   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
     whose goroutines took two locks in opposite orders (or a cycle of three or
     more) fails at the seed's end with a *LockOrderError, kind "lockorder",
-    naming each order's first site; a cycle is reported once, never twice,
-    though a search returns one cycle at a time and does not enumerate every
-    cycle through the edge that completed it (an excuse is judged over the whole
-    region the new order closes cycles in, see [lockdep-excuse-every-site]);
-    a consistent order passes. The report is conservative: locks serialising
-    each other (a gate taken around both orders) are reported too, unless an
-    excuse (Options.LockdepExcuse) covers the whole cycle.
+    naming each order's first site; a cycle is reported once, never twice -- the
+    same cycle (the same sites, in the same order) in another process or after
+    a restart is the same finding, while the same sites through other locks
+    of one process are other cycles -- though a search returns one cycle at a
+    time and does not enumerate every cycle through the edge that completed it
+    (an excuse is judged over the whole region the new order closes cycles in,
+    see [lockdep-excuse-every-site]); a consistent order passes. The report is
+    conservative: locks serialising each other (a gate taken around both orders)
+    are reported too, unless an excuse (Options.LockdepExcuse) covers the whole
+    cycle.
   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse: the cycle's
     functions joined by " <-> ") quiets a cycle it fully covers: the seed
     passes, and the sweep's summary counts the excused cycles. Without the entry

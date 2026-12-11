@@ -30,7 +30,12 @@ process wait on another's lock ([lockdep-per-process-graphs]).
 After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
 though this run's schedule didn't. The search reports the cycles it
-finds, each once, as a finding with every order's first site: a search
+finds, each once, as a finding with every order's first site (a cycle's
+identity is its canonical site sequence, so the same cycle taken by
+another process or by a restarted incarnation is the same finding; only a
+reported finding marks it seen, never an excused cycle, so an excuse in
+one incarnation never silences an uncovered cycle elsewhere; two cycles
+through the same sites but other locks of one process stay separate): a search
 returns one cycle, and it does not enumerate every cycle through the
 edge that completed it -- an excuse is judged over the whole region
 instead (below). A seed with
