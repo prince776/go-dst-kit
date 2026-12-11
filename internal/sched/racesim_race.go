@@ -148,6 +148,9 @@ func raceLoopRelease(p unsafe.Pointer) {
 // handoff, for the goroutine that called Run, after it returns.
 type schedRace struct {
 	loopTok  byte
+	devTok   byte // Design D: the device side's history (devside_race.go)
+	devJoin  byte // Design D: every device-side goroutine's history, for Run's caller after the run only
+	ioSync   byte // Design D: syscall's ioSync, per run
 	joinTok  byte
 	watchTok byte
 	sinkTok  byte // the loop's clock, for the sink at each callback

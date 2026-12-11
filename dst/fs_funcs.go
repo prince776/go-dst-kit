@@ -196,6 +196,11 @@ func WalkDir(fsys FS, root string, fn fs.WalkDirFunc) error {
 	}](fsys); ok {
 		return w.WalkDir(root, fn)
 	}
+	return walkDirOver(fsys, root, fn)
+}
+
+// walkDirOver is WalkDir's algorithm over fsys's Stat and ReadDir.
+func walkDirOver(fsys FS, root string, fn fs.WalkDirFunc) error {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		err = fn(root, nil, err)
@@ -245,6 +250,11 @@ func Walk(fsys FS, root string, fn filepath.WalkFunc) error {
 	}](fsys); ok {
 		return w.Walk(root, fn)
 	}
+	return walkOver(fsys, root, fn)
+}
+
+// walkOver is Walk's algorithm over fsys's Stat and ReadDir.
+func walkOver(fsys FS, root string, fn filepath.WalkFunc) error {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		err = fn(root, nil, err)

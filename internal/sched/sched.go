@@ -300,8 +300,12 @@ type stream struct {
 
 // Scheduler runs tasks one at a time in an order decided by the seed.
 type Scheduler struct {
-	r     schedRace  // the race spike's state (nothing without -race)
-	plant plantState // the race POC's planted kit races (DST_RACEPLANT)
+	r  schedRace // the race spike's state (nothing without -race)
+	dl *devLoop  // Design D: the loop's device goroutine (devside.go)
+	// devPanicStack is the stack of a panic in device code the loop called
+	// (on devLoop), for the callback's failure.
+	devPanicStack string
+	plant         plantState // the race POC's planted kit races (DST_RACEPLANT)
 	// Points, if set, decides dst.Inject and dst.Buggify calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
@@ -764,6 +768,7 @@ type Task struct {
 	blocked    string
 	blockedFn  func() string // a reason built only when read (ParkLazy), with blocked == ""
 	reborn     bool          // the race spike: the first task of a restarted machine's incarnation
+	dev        taskDev       // Design D: the task's device side (devside.go)
 	sleepTimer Timer         // the wake-up of the current Sleep (Interrupt stops it)
 	steps      uint64        // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
@@ -823,6 +828,7 @@ func (t *Task) awaitBaton() {
 	t.s.stepGen.Add(1)
 	raceOn()
 	t.s.raceTaskWoke() // the loop's clock (and no task's)
+	t.s.raceDevWoke(t) // Design D: on the device side, the device side's
 	if t.goid != 0 {   // a new task breaks once registered (main)
 		t.breakHere()
 	}
@@ -1261,8 +1267,13 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	s.noteWoke("+", t)
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
+	raceDevSpawned(s, t)
 	raceRebornSpawn(t)
-	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
+	if t.internal() {
+		goDev(t, fn, s.st.labels) // Design D: a device's goroutine (named by its creation frame)
+	} else {
+		go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
+	}
 	return t
 }
 
@@ -1278,8 +1289,12 @@ func (t *Task) String() string {
 }
 
 func (t *Task) main(fn func(), labels context.Context) {
-	raceFirst(unsafe.Pointer(t))     // the spawner's clock (raceSpawned)
-	raceReborn(t)                    // a restarted process's first task: its earlier incarnations' clocks
+	raceDevFirst(t)              // Design D: a device's goroutine, the device side's history; spawned from the device side, its task's
+	raceFirst(unsafe.Pointer(t)) // the spawner's clock (raceSpawned)
+	raceReborn(t)                // a restarted process's first task: its earlier incarnations' clocks
+	if t.internal() {
+		raceDevEnter() // Design D: a device's own goroutine is the device side's for good
+	}
 	raceOff()                        // the task's goroutine runs the kit hidden; only fn runs with its sync seen
 	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
@@ -1370,6 +1385,7 @@ func (t *Task) finish() {
 	}
 	t.state = finished
 	unregister(t)
+	t.devEnd() // Design D: its executor ends
 	// The goroutine's g is about to be free for reuse, before the
 	// scheduler, taking the baton back, clears running: no goroutine may
 	// then match this task in HeldByCaller (a g is never 0).
@@ -1414,7 +1430,7 @@ func (s *Scheduler) currentSync() *Task {
 	// park the holder's task from its own goroutine and take its wake-up
 	// ([foreign-caller-survives]).
 	t := s.running.Load()
-	if t == nil || t.goidShared.Load() != goid.Cheap() {
+	if g := goid.Cheap(); t == nil || t.goidShared.Load() != g && !t.isX(g) { // Design D: or its executor
 		s.stranger()
 		return nil
 	}
@@ -1510,8 +1526,10 @@ func (s *Scheduler) ownsSync() bool {
 //
 //go:norace
 func (s *Scheduler) readsSync() bool {
-	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
-		return true
+	if t := s.running.Load(); t != nil && !s.over.Load() {
+		if g := goid.Cheap(); t.goidShared.Load() == g || t.isX(g) { // Design D: or its executor
+			return true
+		}
 	}
 	return s.Owns()
 }
@@ -1519,6 +1537,7 @@ func (s *Scheduler) readsSync() bool {
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
 	s.raceTaskJoin(t) // for Run's caller only
+	s.raceDevJoin(t)  // Design D: on the device side, the device side's
 	raceOff()
 	select {
 	case s.handoff <- struct{}{}:
@@ -1565,6 +1584,7 @@ func (s *Scheduler) forgetParked(except *Task) int {
 			continue
 		}
 		n++
+		n += t.devParked() // Design D: its executor, parked with it
 		if t.goidShared.Load() != 0 {
 			unregister(t)
 			t.goidShared.Store(0)
@@ -1600,7 +1620,11 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // amd64 and arm64, runtime.Stack elsewhere).
 func (s *Scheduler) heldByCallerSync() bool {
 	t := s.running.Load()
-	return t != nil && t.goidShared.Load() == goid.Cheap()
+	if t == nil {
+		return false
+	}
+	g := goid.Cheap()
+	return t.goidShared.Load() == g || t.isX(g) // Design D: or its executor
 }
 
 // Live reports whether goroutines of this run may still run: some are
@@ -1680,10 +1704,15 @@ func (s *Scheduler) callbackEnd(r any, what string, at time.Duration) {
 		if what == "" {
 			what = fmt.Sprintf("a timer callback at t=%v", at)
 		}
+		stack := userStack()
+		if s.devPanicStack != "" { // Design D: the panic was device code's, on devLoop
+			stack = s.devPanicStack
+		}
 		if !loopFailure(r) {
-			s.Fail(&PanicError{Task: what, Value: r, Stack: userStack()})
+			s.Fail(&PanicError{Task: what, Value: r, Stack: stack})
 		}
 	}
+	s.devPanicStack = ""
 }
 
 // EscapeError reports code that did what the real system can't: a
@@ -2285,12 +2314,14 @@ func (s *Scheduler) Run(done func() bool) error {
 	)
 	s.callerGoid.Store(goid.Cheap())
 	s.raceStart()
+	s.raceDevSetup() // Design D: the setup, for the device side
 	ended := make(chan struct{})
 	go func() {
 		raceLoopEnter() // the loop never acquires: its clock never holds a task's
 		defer close(ended)
 		defer s.raceLoopWake() // its last clock, for the caller
 		defer s.raceSinkStop() // the sink's last clock, for the caller (endTok)
+		defer s.devLoopStop()  // Design D: the loop's device goroutine
 		defer func() {
 			if r := recover(); r != nil {
 				panicked = &LoopPanic{Value: r, Stack: string(debug.Stack())}
@@ -2309,6 +2340,7 @@ func (s *Scheduler) Run(done func() bool) error {
 	}()
 	<-ended
 	s.raceRunJoined()
+	s.raceDevJoined() // Design D: the device side's history
 	if panicked != nil {
 		panic(panicked) // a *LoopPanic: the value, with the loop's stack
 	}

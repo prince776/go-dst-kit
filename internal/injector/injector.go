@@ -198,10 +198,12 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 		l.As(c, func() {
 			if u.Do != nil {
 				l.env.Logf("inject: %s ends", c.Fault)
-				u.Do()
+				l.s.Device(u.Do)
 			}
 			if u.Next != nil {
-				l.undo(c, u.Next())
+				var nx fault.Undo
+				l.s.Device(func() { nx = u.Next() })
+				l.undo(c, nx)
 			}
 		})
 	}})
@@ -213,7 +215,8 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 // power-on) has its own outcome and cause; the outer one's resume after
 // it ([nested-injection]). It reports whether anything was injected.
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
-	on := f.inj.Choose(sys, r)
+	var on []fault.Target
+	l.s.Device(func() { on = f.inj.Choose(sys, r) }) // Design D: faults act on devices from the device side
 	if drop || len(on) == 0 {
 		return false
 	}
@@ -222,7 +225,7 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	l.As(c, func() { u = f.inj.Inject(on, r) })
+	l.As(c, func() { l.s.Device(func() { u = f.inj.Inject(on, r) }) })
 	l.out = prevOut
 	if out.refused && !out.acted {
 		if out.by != "" {

@@ -189,3 +189,94 @@ func (f *FlushFile) Write(p []byte) (int, error) {
 	r, _ := done.Recv()
 	return r.n, r.err
 }
+
+// LeakDisk wraps a disk the way a user might add a read cache: a file it
+// opens keeps its contents in a cache, filled at MmapRead and kept up to
+// date by WriteAt, from which ReadAt serves. With Leak set, MmapRead
+// returns the cache itself (the bug: the device's own memory handed to
+// the program, which the device goes on reading and writing); without, a
+// copy.
+type LeakDisk struct {
+	device.Disk
+	Leak bool
+}
+
+func (d *LeakDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	f, err := d.Disk.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return NewLeakFile(f, d.Leak), nil
+}
+
+// LeakFile is LeakDisk's file.
+type LeakFile struct {
+	dst.File
+	leak  bool
+	cache []byte
+}
+
+// NewLeakFile wraps f as LeakDisk does (also for the corpus's plain-Go
+// analog).
+func NewLeakFile(f dst.File, leak bool) *LeakFile { return &LeakFile{File: f, leak: leak} }
+
+func (f *LeakFile) Unwrap() any { return f.File }
+
+func (f *LeakFile) MmapRead() ([]byte, func() error, error) {
+	if f.cache == nil {
+		fi, err := f.File.Stat()
+		if err != nil {
+			return nil, nil, err
+		}
+		buf := make([]byte, fi.Size())
+		if _, err := f.File.ReadAt(buf, 0); err != nil && err != io.EOF {
+			return nil, nil, err
+		}
+		f.cache = buf
+	}
+	if f.leak {
+		return f.cache, func() error { return nil }, nil
+	}
+	return append([]byte(nil), f.cache...), func() error { return nil }, nil
+}
+
+func (f *LeakFile) ReadAt(p []byte, off int64) (int, error) {
+	if f.cache != nil && off < int64(len(f.cache)) {
+		n := copy(p, f.cache[off:])
+		if n < len(p) {
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	return f.File.ReadAt(p, off)
+}
+
+func (f *LeakFile) WriteAt(p []byte, off int64) (int, error) {
+	if f.cache != nil && off+int64(len(p)) <= int64(len(f.cache)) {
+		copy(f.cache[off:], p)
+	}
+	return f.File.WriteAt(p, off)
+}
+
+// MemFile is a file in memory, for the corpus's plain-Go analogs.
+type MemFile struct {
+	dst.File
+	B []byte
+}
+
+type memInfo struct {
+	fs.FileInfo
+	n int64
+}
+
+func (i memInfo) Size() int64 { return i.n }
+
+func (m *MemFile) Stat() (fs.FileInfo, error) { return memInfo{n: int64(len(m.B))}, nil }
+func (m *MemFile) ReadAt(p []byte, off int64) (int, error) {
+	n := copy(p, m.B[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+func (m *MemFile) WriteAt(p []byte, off int64) (int, error) { return copy(m.B[off:], p), nil }

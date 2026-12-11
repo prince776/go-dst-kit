@@ -7,6 +7,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -59,8 +60,6 @@ func (h *host) Dial(network, address string) (net.Conn, error) {
 
 // DialContext is net.Dialer.DialContext; the context's deadline and
 // cancellation follow the World.
-//
-//go:norace
 func (h *host) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if isUDP(network) {
 		return h.dialUDP(network, address) // connectionless: nothing to wait for
@@ -85,7 +84,7 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 	}
 	d := &dial{h: h, to: to, w: newCond(), owner: h.owner(), start: n.env.Elapsed()}
 	n.dials = append(n.dials, d)
-	defer n.forgetDial(d)
+	defer func() { n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d }) }()
 	d.send()
 	stopCtx := dst.AfterDone(ctx, func() { d.finish(nil, ctx.Err()) })
 	deadline, hasDeadline := ctx.Deadline()
@@ -114,86 +113,56 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 // ([syn-retransmits]); nothing else sends it again, a Heal included. A
 // dial whose process dies, or whose host loses power, is dropped then
 // (ProcessGone, Crash: [dial-dies-with-boot]).
-//
-//go:norace
 func (d *dial) send() {
 	n := d.h.n
-	n.at(n.env.Elapsed()+n.latency(), d.arrive)
-}
-
-// arrive is the SYN reaching the listener's host (or not).
-//
-//go:norace
-func (d *dial) arrive() {
-	n := d.h.n
-	if d.done {
-		return
-	}
-	if n.cut(d.h.name, d.to.host) {
-		d.lost() // in the partition
-		return
-	}
-	dst := n.hosts[d.to.host]
-	if !dst.m.Up() || dst.m.Paused() {
-		d.lost() // power loss, or a frozen host, is silence
-		return
-	}
-	if d.b != nil && d.b.inc == dst.m.Boots() && d.b.err == nil {
-		// A SYN of a connection the listener already has (its reply
-		// was lost): answered again, never a second connection.
-		d.reply(d.a, nil)
-		return
-	}
-	l := dst.listeners[d.to.port]
-	if l == nil {
-		d.reply(nil, syscall.ECONNREFUSED)
-		return
-	}
-	local := addr{d.h.name, d.h.nextPort}
-	d.h.nextPort++
-	d.a, d.b = newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
-	l.queue = append(l.queue, d.b)
-	l.w.Signal()
-	d.reply(d.a, nil)
-}
-
-// reply sends the listener's answer back to the dialer, after a latency:
-// a partition drops it.
-//
-//go:norace
-func (d *dial) reply(c *endpoint, err error) {
-	n := d.h.n
-	r := &dialReply{d, c, err}
-	n.at(n.env.Elapsed()+n.latency(), r.fire)
-}
-
-// dialReply is one answer to a SYN on its way back. (Methods, not
-// closures: go:norace covers a function's own body only; see conn.go's
-// pipe.pump.)
-type dialReply struct {
-	d   *dial
-	c   *endpoint
-	err error
-}
-
-//go:norace
-func (r *dialReply) fire() {
-	d := r.d
-	if d.done {
-		return
-	}
-	if d.h.n.cut(d.to.host, d.h.name) {
-		d.lost()
-		return
-	}
-	d.finish(r.c, r.err)
+	n.at(n.env.Elapsed()+n.latency(), func() {
+		if d.done {
+			return
+		}
+		if n.cut(d.h.name, d.to.host) {
+			d.lost() // in the partition
+			return
+		}
+		dst := n.hosts[d.to.host]
+		reply := func(fn func()) {
+			n.at(n.env.Elapsed()+n.latency(), func() {
+				if d.done {
+					return
+				}
+				if n.cut(d.to.host, d.h.name) {
+					d.lost()
+					return
+				}
+				fn()
+			})
+		}
+		if !dst.m.Up() || dst.m.Paused() {
+			d.lost() // power loss, or a frozen host, is silence
+			return
+		}
+		if d.b != nil && d.b.inc == dst.m.Boots() && d.b.err == nil {
+			// A SYN of a connection the listener already has (its reply
+			// was lost): answered again, never a second connection.
+			reply(func() { d.finish(d.a, nil) })
+			return
+		}
+		l := dst.listeners[d.to.port]
+		if l == nil {
+			reply(func() { d.finish(nil, syscall.ECONNREFUSED) })
+			return
+		}
+		local := addr{d.h.name, d.h.nextPort}
+		d.h.nextPort++
+		d.a, d.b = newConn(n, d.h, local, d.owner, dst, d.to, l.owner)
+		l.queue = append(l.queue, d.b)
+		l.w.Signal()
+		reply(func() { d.finish(d.a, nil) })
+	})
 }
 
 // lost arms the dial's retransmission timer, if none is pending: nothing
 // answered its SYN. The timer sends the SYN again at the kernel's next
 // time for it, or fails the dial with ETIMEDOUT at the last.
-//
-//go:norace
 func (d *dial) lost() {
 	if d.waiting || d.done {
 		return
@@ -207,7 +176,6 @@ func (d *dial) lost() {
 	n.at(max(d.start+next, n.env.Elapsed()), d.fire)
 }
 
-//go:norace
 func (d *dial) fire() {
 	d.waiting = false
 	if d.done {
@@ -231,8 +199,6 @@ func (d *dial) fire() {
 
 // finish ends the dial. One that fails after its SYN reached the listener
 // (a deadline, the context) resets the connection the listener has.
-//
-//go:norace
 func (d *dial) finish(c *endpoint, err error) {
 	if d.done {
 		return
@@ -245,27 +211,8 @@ func (d *dial) finish(c *endpoint, err error) {
 }
 
 // drop ends a dial whose process or boot died: nobody waits for it.
-//
-//go:norace
 func (d *dial) drop() {
 	d.done = true
-	d.h.n.forgetDial(d)
-}
-
-// forgetDial removes d from the dials in progress (slices.DeleteFunc, in a
-// loop the race detector doesn't see).
-//
-//go:norace
-func (n *Network) forgetDial(d *dial) {
-	k := 0
-	for _, x := range n.dials {
-		if x != d {
-			n.dials[k] = x
-			k++
-		}
-	}
-	for i := k; i < len(n.dials); i++ {
-		n.dials[i] = nil
-	}
-	n.dials = n.dials[:k]
+	n := d.h.n
+	n.dials = slices.DeleteFunc(n.dials, func(x *dial) bool { return x == d })
 }

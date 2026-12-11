@@ -226,6 +226,10 @@ func newWorld(sp worldhook.Spec) *World {
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
 	}
+	// Design D (the race POC): a simulated World's devices run on the
+	// device side (devwrap.go).
+	w.fs = wrapSimFS(w.s, w.fs)
+	w.net = wrapSimNet(w.s, w.net)
 	w.devices = sp.Devices
 	if sp.Machine != nil {
 		sp.Machine.World = w

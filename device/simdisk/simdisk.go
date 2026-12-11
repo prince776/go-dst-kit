@@ -2083,8 +2083,7 @@ func (h *file) Read(p []byte) (int, error) {
 		}
 		return 0, io.EOF
 	}
-	n := quietCopy(p, h.ino.live[h.off:])
-	dst.DeviceWrote(p[:n]) // the race POC: the program's buffer, filled
+	n := copy(p, h.ino.live[h.off:])
 	h.off += int64(n)
 	return n, nil
 }
@@ -2109,8 +2108,7 @@ func (h *file) ReadAt(p []byte, off int64) (int, error) {
 	if off >= int64(len(h.ino.live)) {
 		return 0, io.EOF
 	}
-	n := quietCopy(p, h.ino.live[off:])
-	dst.DeviceWrote(p[:n]) // the race POC: the program's buffer, filled
+	n := copy(p, h.ino.live[off:])
 	if n < len(p) {
 		return n, io.EOF
 	}
@@ -2186,8 +2184,7 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 		}
 	}
 	if n > 0 {
-		dst.DeviceReads(p[:n]) // the race POC: the program's buffer, taken
-		data := quietClone(p[:n])
+		data := slices.Clone(p[:n])
 		h.ino.live = writeAt(h.ino.live, off, data)
 		h.ino.modTime = h.fs.now()
 		if isWrite {
