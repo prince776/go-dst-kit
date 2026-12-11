@@ -460,17 +460,17 @@ func TestCaps(t *testing.T) {
 	if strings.Contains(rep, "lock-order findings:") {
 		t.Errorf("report has a count header again (a run's signature would split by its finding count):\n%s", rep)
 	}
-	if st := d.Stats(); !st.On || st.Capped || st.Findings != 101 || st.Cap != maxEdges {
+	if st := d.Stats(); !st.On || st.Capped || st.Findings != 101 || st.Cap != defaultEdges {
 		t.Errorf("Stats of the uncapped seed: %+v", st)
 	}
 
 	// The edge cap: a real cycle first (so a report exists to carry the
 	// note), then distinct edges up to the cap, then one more. On a small
-	// cap, so the test doesn't grow with the default (the knob is for
-	// tests; the default's reach is what the forks' runs show).
-	old := SetEdgeCapForTest(64)
-	defer SetEdgeCapForTest(old)
+	// cap, so the test doesn't grow with the default (the cap is
+	// Options.LockdepMaxOrders; the default's reach is what the forks'
+	// runs show).
 	d2 := New()
+	d2.edgeCap = 64
 	p, q := lock(), lock()
 	tp1, tp2 := task("p1"), task("p2")
 	acquire(d2, tp1, p)
@@ -508,6 +508,7 @@ func TestCaps(t *testing.T) {
 	// but the seed's record says so, which is what the sweep's note is
 	// built from.
 	d3 := New()
+	d3.edgeCap = 64
 	for range 64 + 1 {
 		e, f := lock(), lock()
 		tt := task(fmt.Sprintf("e%d", d3.locks))
@@ -538,7 +539,7 @@ func TestCapCountsLiveEdges(t *testing.T) {
 	// holding nothing in these white-box tests (Task.String wants a real
 	// scheduler), so the edges go in directly, as a run's would have
 	// recorded them.
-	for range maxEdges {
+	for range defaultEdges {
 		to := lock()
 		g.at[[2]int{nodeOf(hold), nodeOf(to)}] = &edgeAt{by: "doomed"}
 		g.adj[nodeOf(hold)] = append(g.adj[nodeOf(hold)], nodeOf(to))
@@ -549,7 +550,7 @@ func TestCapCountsLiveEdges(t *testing.T) {
 	sh, sk := lock(), lock()
 	acquire(d, surv, sh)
 	acquire(d, surv, sk)
-	if !d.capped || d.edges != maxEdges {
+	if !d.capped || d.edges != defaultEdges {
 		t.Fatalf("the cap not reached or recorded past: capped %v, edges %d", d.capped, d.edges)
 	}
 	d.MachineCrashed(m)
@@ -578,7 +579,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	// bookkeeping is driven directly with distinct names, and the entry
 	// names the one recorded site, so only the "more sites" mark stands
 	// between the cycle and an excuse.
-	d, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"})
+	d, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
 	if err != nil {
 		t.Fatalf("the entry must parse: %v", err)
 	}
@@ -608,7 +609,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	// A fresh detector with the same entry and cycle, the edge's mark
 	// carried over (the run had really seen more sites than it kept):
 	// the cycle is reported, not excused.
-	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"})
+	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
 	if err != nil {
 		t.Fatalf("the entry must parse: %v", err)
 	}
@@ -622,7 +623,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 		t.Errorf("the cycle through a \"more sites\" edge: excused %d, findings %d (want 0, 1)", d2.excused, d2.nAll)
 	}
 	// A stale entry: parsed, never matched.
-	d3, err := NewWithExcuses([]string{"lockdep.unusedA <-> lockdep.unusedB"})
+	d3, err := NewWithExcuses([]string{"lockdep.unusedA <-> lockdep.unusedB"}, 0)
 	if err != nil {
 		t.Fatalf("the entry must parse: %v", err)
 	}
@@ -636,7 +637,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 // instead of failing with the entry named.
 func TestParseExcusesMalformed(t *testing.T) {
 	for _, entry := range []string{"onename", "a <-> ", " <-> b", ""} {
-		if _, err := NewWithExcuses([]string{entry}); err == nil {
+		if _, err := NewWithExcuses([]string{entry}, 0); err == nil {
 			t.Errorf("the malformed entry %q parsed", entry)
 		}
 	}

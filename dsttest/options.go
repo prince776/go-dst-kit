@@ -112,6 +112,15 @@ type Options struct {
 	// failure), and a malformed entry fails the sweep before a seed runs.
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
+	// LockdepMaxOrders is the per-run cap on recorded lock orders
+	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- roughly a
+	// kilobyte an order, so the bookkeeping is tens of MB at the cap.
+	// Raise it when a sweep's runs take far more distinct orders than
+	// that (a seed that reaches the cap says so, in the sweep's note and
+	// its own record; the cap alone never fails a seed, but a cycle
+	// through the unrecorded orders would be missed). A negative value
+	// fails the sweep before a seed runs.
+	LockdepMaxOrders int
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

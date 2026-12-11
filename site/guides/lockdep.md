@@ -124,6 +124,27 @@ lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 
 If a seed's graph reached the detector's cap, later orders went
 unrecorded and a cycle through them would be missed; the sweep says so
-once, beside the other warnings, whether the seeds failed or not. The
-cap alone never fails a seed. A stale excuse (one that excused nothing)
-is reported once per sweep the same way.
+once, beside the other warnings, whether the seeds failed or not (the
+knob: [Large lock graphs](#large-lock-graphs)). The cap alone never
+fails a seed. A stale excuse (one that excused nothing) is reported
+once per sweep the same way.
+
+## Large lock graphs
+
+The detector caps each run's graphs at 32768 recorded orders
+(`Options.LockdepMaxOrders`, `-dst.lockdepmax`): a long run of per-key
+locks can otherwise grow the graph without bound. An order costs
+roughly a kilobyte -- its map entries, the taking task's name, up to 32
+program counters and up to 8 site names -- so the bookkeeping is tens
+of MB at the cap. The detector holds no lock object (it knows a lock by
+a number kept in the lock itself), so locks a request is done with can
+be freed while the run goes on; the cap bounds what detection retains,
+and nothing else. The two forks measured at 100 seeds (pebble, rosedb)
+landed near 18% of the default.
+
+Raise the cap when a sweep's note says a seed reached it and the
+workload genuinely takes that many distinct orders. Hitting the cap is
+reported, never silent: the seed says so in its own record whether it
+found anything or not, and the sweep prints the note once, naming the
+knob. The cap alone never fails a seed: reaching it means less was
+checked, not that anything was found.

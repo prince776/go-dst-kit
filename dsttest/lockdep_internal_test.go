@@ -14,7 +14,6 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -1200,20 +1199,12 @@ func TestLockdepStableFindingText(t *testing.T) {
 	}
 }
 
-// Verifies: [lockdep-report-caps]
-// Fails if: a seed past the edge cap with no findings fails or goes
-// unremarked (its Stats must say Capped, however its report stays
-// empty), the sweep's note is missing from the lines Run prints (built
-// here from the results, the cap hit in a seed that had no findings, so
-// no report ever carried it), the summary line's numbers are wrong, or a
-// capped seed with findings loses the note from its report.
-func TestLockdepCapNote(t *testing.T) {
-	old := lockdep.SetEdgeCapForTest(8)
-	defer lockdep.SetEdgeCapForTest(old)
-	// Each goroutine takes its own fresh pair in the same order: 20
-	// distinct orders, no cycle, past the cap of 8.
-	clean := RunSeed(1, lockdepOpts(true), func(h *Harness) {
-		for range 20 {
+// lockdepFreshPairs is n goroutines each taking their own fresh mutex
+// pair in the same order: n distinct orders, no cycle -- the edge cap's
+// fodder.
+func lockdepFreshPairs(n int) func(h *Harness) {
+	return func(h *Harness) {
+		for range n {
 			h.Go(func(w *dst.World) {
 				a, b := &dst.Mutex{}, &dst.Mutex{}
 				a.Lock()
@@ -1222,7 +1213,26 @@ func TestLockdepCapNote(t *testing.T) {
 				a.Unlock()
 			})
 		}
-	}, nil)
+	}
+}
+
+// Verifies: [lockdep-report-caps]
+// Fails if: a seed past the edge cap with no findings fails or goes
+// unremarked (its Stats must say Capped, however its report stays
+// empty), the sweep's note is missing from the lines Run prints (built
+// here from the results, the cap hit in a seed that had no findings, so
+// no report ever carried it), the note doesn't name the knob to raise
+// (Options.LockdepMaxOrders, -dst.lockdepmax), the summary line's
+// numbers are wrong, or a capped seed with findings loses the note from
+// its report.
+func TestLockdepCapNote(t *testing.T) {
+	// The cap through the option (the flag's and the knob's own rules are
+	// TestLockdepCapKnob's).
+	opts := lockdepOpts(true)
+	opts.LockdepMaxOrders = 8
+	// Each goroutine takes its own fresh pair in the same order: 20
+	// distinct orders, no cycle, past the cap of 8.
+	clean := RunSeed(1, opts, lockdepFreshPairs(20), nil)
 	if clean.Err != nil {
 		t.Fatalf("the edge cap alone failed the seed: %v", clean.Err)
 	}
@@ -1237,14 +1247,14 @@ func TestLockdepCapNote(t *testing.T) {
 	if !strings.Contains(lines[0], "1 seeds: max 40 locks, 8 orders in a seed; 0 findings") {
 		t.Errorf("the summary line is off:\n%s", lines[0])
 	}
-	if !strings.Contains(lines[1], "edge cap (8 orders)") || !strings.Contains(lines[1], "1 of 1 seeds") {
-		t.Errorf("the cap's note is missing or off:\n%s", lines[1])
+	if !strings.Contains(lines[1], "1 of 1 seeds hit the cap of 8 orders") || !strings.Contains(lines[1], "raise it with Options.LockdepMaxOrders or -dst.lockdepmax") {
+		t.Errorf("the cap's note is missing, doesn't name the knob, or is off:\n%s", lines[1])
 	}
 	// The same, with a finding: the cycle first (its two orders must be
 	// in before the cap fills), then enough further orders to reach the
 	// cap. The report carries the note itself, and the summary counts the
 	// finding.
-	found := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+	found := RunSeed(1, opts, func(h *Harness) {
 		var mu1, mu2 dst.Mutex
 		sequenced := dst.MakeChan[bool](h.World(), 0)
 		gates := make([]dst.Chan[bool], 20) // one per pad: one Send wakes one Recv
@@ -1302,9 +1312,9 @@ func TestLockdepCapNote(t *testing.T) {
 // them) -- or the crash invents orders. The cap counts the live
 // bookkeeping: the crash frees its places.
 func TestLockdepCapFreedByRestart(t *testing.T) {
-	old := lockdep.SetEdgeCapForTest(4)
-	defer lockdep.SetEdgeCapForTest(old)
-	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+	opts := lockdepOpts(true)
+	opts.LockdepMaxOrders = 4
+	res := RunSeed(1, opts, func(h *Harness) {
 		boots := 0
 		a := h.Host("p1", func(w *dst.World) { w.Sleep(time.Hour) })
 		side := h.Process(a, "side", func(w *dst.World) {
@@ -1348,6 +1358,64 @@ func TestLockdepCapFreedByRestart(t *testing.T) {
 	// records into the freed places.
 	if st.Orders != 1 {
 		t.Errorf("lockdep counts %d orders after the restart, want the restarted one's alone", st.Orders)
+	}
+}
+
+// Verifies: [lockdep-report-caps], [replay-command]
+// Fails if: the cap's knob misbehaves -- 0 doesn't take the default cap,
+// the flag (-dst.lockdepmax) doesn't set it or doesn't win over the
+// option when both are set, or a negative one (by option or by flag)
+// runs a seed instead of failing the sweep with the knob named; or a
+// run's record doesn't carry the detection flags it had by flag for the
+// replay lines.
+func TestLockdepCapKnob(t *testing.T) {
+	// 0 -- the zero value, and what the flag defaults to -- takes the
+	// default cap, and the record carries no flag.
+	res := RunSeed(1, lockdepOpts(true), lockdepFreshPairs(2), nil)
+	if st := res.lockdep; !st.On || st.Cap != 32768 || st.Capped {
+		t.Errorf("no cap set: the run's record: %+v (want On, the default cap 32768, uncapped)", st)
+	}
+	if len(res.Detection) != 0 {
+		t.Errorf("the run's record carries flags it didn't have: %v", res.Detection)
+	}
+	// The flag sets the cap, and wins over the option when both are set.
+	// Both detection flags on by flag, the record carries them both for
+	// the replay lines ([replay-command]).
+	old, oldLd := *flagLockdepMax, *flagLockdep
+	*flagLockdepMax = 8
+	*flagLockdep = true
+	defer func() { *flagLockdepMax, *flagLockdep = old, oldLd }()
+	opts := lockdepOpts(true)
+	opts.LockdepMaxOrders = 64
+	res = RunSeed(1, opts, lockdepFreshPairs(20), nil)
+	if st := res.lockdep; !st.On || !st.Capped || st.Cap != 8 || st.Orders != 8 {
+		t.Errorf("the flag's cap not taken: %+v (want On, Capped, cap 8, 8 orders)", st)
+	}
+	if !slices.Contains(res.Detection, "-dst.lockdep") || !slices.Contains(res.Detection, "-dst.lockdepmax=8") {
+		t.Errorf("the run's record doesn't carry the flags it had for the replay lines: %v", res.Detection)
+	}
+	// A negative cap fails the sweep before a seed runs, naming the knob:
+	// by option, and by flag (which wins over it).
+	*flagLockdepMax = 0
+	for _, by := range []string{"option", "flag"} {
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Errorf("the negative cap by %s ran a seed", by)
+					return
+				}
+				if !strings.Contains(fmt.Sprint(r), "LockdepMaxOrders") {
+					t.Errorf("the negative cap by %s's error doesn't name the knob: %v", by, r)
+				}
+			}()
+			opts := lockdepOpts(true)
+			opts.LockdepMaxOrders = -1
+			if by == "flag" {
+				*flagLockdepMax = -1
+			}
+			RunSeed(1, opts, lockdepFreshPairs(2), nil)
+		}()
 	}
 }
 

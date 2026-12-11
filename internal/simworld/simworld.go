@@ -134,6 +134,11 @@ type Options struct {
 	// rejects a malformed entry before any seed runs): a cycle it fully
 	// covers is counted as excused, not a finding.
 	LockdepExcuse []string
+	// LockdepMaxOrders is the run's cap on recorded lock orders
+	// (dsttest's Options.LockdepMaxOrders, -dst.lockdepmax): 0 or less
+	// takes the default. The runner rejects a negative one before any
+	// seed runs, so it can't reach here.
+	LockdepMaxOrders int
 }
 
 // Sim is one simulated run.
@@ -177,7 +182,7 @@ func New(opts Options) *Sim {
 		// excuse list is already parsed for the sweep (the runner
 		// rejected a malformed entry), so NewWithExcuses can't fail here.
 		var err error
-		s.lockdep, err = lockdep.NewWithExcuses(opts.LockdepExcuse)
+		s.lockdep, err = lockdep.NewWithExcuses(opts.LockdepExcuse, opts.LockdepMaxOrders)
 		if err != nil {
 			panic("simworld: " + err.Error())
 		}

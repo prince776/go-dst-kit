@@ -466,9 +466,14 @@
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path,
-//     -dst.v, and -dst.lockdep when the run had detection by the flag (a
-//     replay is a fresh process, and without it a lockorder seed's replay
-//     passes; Options' own Lockdep the test sets itself).
+//     -dst.v, and the detection flags the run had by flag (-dst.lockdep
+//     when detection was on by it, -dst.lockdepmax=N when the cap was
+//     set by it): a replay is a fresh process, and without them a
+//     lockorder seed's replay passes; Options' own Lockdep and
+//     LockdepMaxOrders the test sets itself. The run's record carries
+//     those flags (Result.Detection), and every replay line -- go test,
+//     Bazel, the corpus, the JSON output, the bundle -- appends what it
+//     recorded, so a new detection flag plugs into the same list.
 //   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
 //     explores each sweep, as Run does, so a plant only guided
 //     exploration reaches is caught.
@@ -793,6 +798,7 @@ var (
 	flagParallel   = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
 	flagStrict     = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagLockdep    = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
+	flagLockdepMax = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
 	flagKeep       = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON       = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle     = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

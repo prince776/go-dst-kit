@@ -92,25 +92,15 @@ const (
 	pcDepth = 32
 )
 
-// maxEdges is the run's cap on distinct "held -> acquired" edges: a long
-// run of per-key locks can grow the graph without bound. 32768 leaves
-// the two forks measured at 100 seeds (pebble 6014, rosedb 5864 distinct
-// orders) at ~18% of it. At the cap the bookkeeping is tens of MB: an
-// edge costs its map entries, the taking task's name, up to pcDepth
-// program counters (256 B) and up to maxSites site names, roughly a
-// kilobyte. A var, so tests can run past a small cap
-// (SetEdgeCapForTest).
-var maxEdges = 32768
-
-// SetEdgeCapForTest lowers or restores the run's edge cap and returns
-// the old value: a test of the cap's note runs a seed past a small cap
-// instead of past 32768 orders. Test-only; internal/lockdep is
-// internal, so this is no public API.
-func SetEdgeCapForTest(n int) int {
-	old := maxEdges
-	maxEdges = n
-	return old
-}
+// defaultEdges is the run's cap on distinct "held -> acquired" edges
+// when the sweep doesn't set one (dsttest's Options.LockdepMaxOrders,
+// -dst.lockdepmax): a long run of per-key locks can grow the graph
+// without bound. 32768 leaves the two forks measured at 100 seeds
+// (pebble 6014, rosedb 5864 distinct orders) at ~18% of it. At the cap
+// the bookkeeping is tens of MB: an edge costs its map entries, the
+// taking task's name, up to pcDepth program counters (256 B) and up to
+// maxSites site names, roughly a kilobyte.
+const defaultEdges = 32768
 
 // Stats is a run's lockdep numbers, for the seed's record: the sweep's
 // one-line summary (max locks, max orders, findings, excused) and the
@@ -128,7 +118,7 @@ type Stats struct {
 // Stats is the run's numbers so far.
 func (d *Detector) Stats() Stats {
 	d.settle()
-	return Stats{On: true, Locks: d.locks, Orders: d.edges, Findings: d.nAll, Excused: d.excused, Capped: d.capped, Cap: maxEdges}
+	return Stats{On: true, Locks: d.locks, Orders: d.edges, Findings: d.nAll, Excused: d.excused, Capped: d.capped, Cap: d.edgeCap}
 }
 
 // Detector collects one run's lock orders. simworld makes one per run
@@ -148,8 +138,12 @@ type Detector struct {
 	nAll     int             // all findings, the uncapped ones counted too
 	edges    int             // distinct edges recorded, across graphs
 	capped   bool            // the edge cap is reached: later orders are not recorded
-	excuses  []excuse        // the run's excuse list (Options.LockdepExcuse), nil: none
-	excused  int             // cycles an excuse excused (counted, not findings)
+	// edgeCap is the run's cap on distinct edges (dsttest's
+	// Options.LockdepMaxOrders, -dst.lockdepmax): defaultEdges when the
+	// sweep set none.
+	edgeCap int
+	excuses []excuse // the run's excuse list (Options.LockdepExcuse), nil: none
+	excused int      // cycles an excuse excused (counted, not findings)
 	// pending are the cycles an excuse covered when they formed, kept to
 	// re-judge at the report: a site taken afterwards (another path to
 	// the same order) shows the excuse didn't cover the whole cycle, and
@@ -219,7 +213,8 @@ type heldLock struct {
 	kind sched.LockKind
 }
 
-// New makes a run's detector.
+// New makes a run's detector on the default edge cap
+// (defaultEdges).
 func New() *Detector {
 	return &Detector{
 		holders:      map[int][]*sched.Task{},
@@ -227,19 +222,29 @@ func New() *Detector {
 		reported:     map[string]bool{},
 		cycleTargets: map[int]bool{},
 		cycleOnPath:  map[int]bool{},
+		edgeCap:      defaultEdges,
 	}
 }
 
 // NewWithExcuses makes a run's detector with an excuse list (dsttest's
-// Options.LockdepExcuse), parsed once for the sweep. A malformed entry
-// is an error here, before any seed runs ([lockdep-excuse-malformed]).
-func NewWithExcuses(entries []string) (*Detector, error) {
+// Options.LockdepExcuse), parsed once for the sweep, and an edge cap
+// (Options.LockdepMaxOrders, -dst.lockdepmax): 0 or less than the
+// default takes it, a negative one is an error. A malformed entry is an
+// error here, before any seed runs
+// ([lockdep-excuse-malformed]).
+func NewWithExcuses(entries []string, maxOrders int) (*Detector, error) {
 	excuses, err := parseExcuses(entries)
 	if err != nil {
 		return nil, err
 	}
+	if maxOrders < 0 {
+		return nil, fmt.Errorf("lockdep: the edge cap is 0 (the default, %d) or more; LockdepMaxOrders is %d", defaultEdges, maxOrders)
+	}
 	d := New()
 	d.excuses = excuses
+	if maxOrders > 0 {
+		d.edgeCap = maxOrders
+	}
 	return d, nil
 }
 
@@ -484,7 +489,7 @@ func (d *Detector) addEdge(g *graph, from, to int, t *sched.Task) bool {
 		}
 		return false
 	}
-	if d.edges >= maxEdges {
+	if d.edges >= d.edgeCap {
 		d.capped = true
 		return false
 	}
@@ -693,7 +698,7 @@ func (d *Detector) Report() string {
 		fmt.Fprintf(&b, "\n\n... and %d more (the report caps at %d findings).", d.nAll-len(d.findings), maxFindings)
 	}
 	if d.capped {
-		fmt.Fprintf(&b, "\n\nnote: the lock graph reached its cap of %d edges; later lock orders were not recorded, so inversions after that point may be missed.", maxEdges)
+		fmt.Fprintf(&b, "\n\nnote: the lock graph reached its cap of %d edges; later lock orders were not recorded, so inversions after that point may be missed.", d.edgeCap)
 	}
 	return b.String()
 }

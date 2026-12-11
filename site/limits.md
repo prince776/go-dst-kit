@@ -210,10 +210,12 @@ sweep's silence or report doesn't mean what you'd hope:
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap, later orders go unrecorded and a cycle through them
-  would be missed; the sweep then says so (a note beside the other
-  warnings, however the seeds fared), and the one-line summary shows
-  how close the run's graphs got. The cap alone never fails a seed.
+  detector's cap (32768 orders a run; `Options.LockdepMaxOrders`,
+  `-dst.lockdepmax`), later orders go unrecorded and a cycle through
+  them would be missed; the sweep then says so (a note beside the other
+  warnings, however the seeds fared, naming the knob), and the
+  one-line summary shows how close the run's graphs got. The cap alone
+  never fails a seed.
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
 

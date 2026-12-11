@@ -158,14 +158,17 @@ kilobyte an edge -- its map entries, the taking task's name, up to 32
 program counters and up to 8 site names -- so the bookkeeping is tens of
 MB at the cap; the two measured workloads at 100 seeds each landed near
 18% of it), and a run reports at most 100 findings, counting the rest
-("... and N more") ([lockdep-report-caps]). The cap counts the run's
+("... and N more") ([lockdep-report-caps]). The cap is the sweep's
+`Options.LockdepMaxOrders` (`-dst.lockdepmax`; 0 takes the default),
+one cap for every run of the sweep. The cap counts the run's
 live orders: a crashed incarnation's edges go with its graph, freeing
 their places. Past a graph's cap, later orders go unrecorded,
 so a cycle through them would be missed — and that must not be silent.
 A seed that reaches the cap says so whether it found anything or not:
 in its report when it has findings, and always in its record's stats.
 The sweep then prints the note once, beside the other warnings, however
-its seeds fared, next to a one-line summary of the sweep:
+its seeds fared, next to a one-line summary of the sweep -- the note
+names the knob to raise:
 
 ```text
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused

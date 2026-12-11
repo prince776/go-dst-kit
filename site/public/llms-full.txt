@@ -5299,9 +5299,30 @@ lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 
 If a seed's graph reached the detector's cap, later orders went
 unrecorded and a cycle through them would be missed; the sweep says so
-once, beside the other warnings, whether the seeds failed or not. The
-cap alone never fails a seed. A stale excuse (one that excused nothing)
-is reported once per sweep the same way.
+once, beside the other warnings, whether the seeds failed or not (the
+knob: [Large lock graphs](#large-lock-graphs)). The cap alone never
+fails a seed. A stale excuse (one that excused nothing) is reported
+once per sweep the same way.
+
+## Large lock graphs
+
+The detector caps each run's graphs at 32768 recorded orders
+(`Options.LockdepMaxOrders`, `-dst.lockdepmax`): a long run of per-key
+locks can otherwise grow the graph without bound. An order costs
+roughly a kilobyte -- its map entries, the taking task's name, up to 32
+program counters and up to 8 site names -- so the bookkeeping is tens
+of MB at the cap. The detector holds no lock object (it knows a lock by
+a number kept in the lock itself), so locks a request is done with can
+be freed while the run goes on; the cap bounds what detection retains,
+and nothing else. The two forks measured at 100 seeds (pebble, rosedb)
+landed near 18% of the default.
+
+Raise the cap when a sweep's note says a seed reached it and the
+workload genuinely takes that many distinct orders. Hitting the cap is
+reported, never silent: the seed says so in its own record whether it
+found anything or not, and the sweep prints the note once, naming the
+knob. The cap alone never fails a seed: reaching it means less was
+checked, not that anything was found.
 
 ---
 
@@ -6199,10 +6220,12 @@ sweep's silence or report doesn't mean what you'd hope:
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap, later orders go unrecorded and a cycle through them
-  would be missed; the sweep then says so (a note beside the other
-  warnings, however the seeds fared), and the one-line summary shows
-  how close the run's graphs got. The cap alone never fails a seed.
+  detector's cap (32768 orders a run; `Options.LockdepMaxOrders`,
+  `-dst.lockdepmax`), later orders go unrecorded and a cycle through
+  them would be missed; the sweep then says so (a note beside the other
+  warnings, however the seeds fared, naming the knob), and the
+  one-line summary shows how close the run's graphs got. The cap alone
+  never fails a seed.
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
 
@@ -9036,14 +9059,17 @@ kilobyte an edge -- its map entries, the taking task's name, up to 32
 program counters and up to 8 site names -- so the bookkeeping is tens of
 MB at the cap; the two measured workloads at 100 seeds each landed near
 18% of it), and a run reports at most 100 findings, counting the rest
-("... and N more") ([lockdep-report-caps]). The cap counts the run's
+("... and N more") ([lockdep-report-caps]). The cap is the sweep's
+`Options.LockdepMaxOrders` (`-dst.lockdepmax`; 0 takes the default),
+one cap for every run of the sweep. The cap counts the run's
 live orders: a crashed incarnation's edges go with its graph, freeing
 their places. Past a graph's cap, later orders go unrecorded,
 so a cycle through them would be missed — and that must not be silent.
 A seed that reaches the cap says so whether it found anything or not:
 in its report when it has findings, and always in its record's stats.
 The sweep then prints the note once, beside the other warnings, however
-its seeds fared, next to a one-line summary of the sweep:
+its seeds fared, next to a one-line summary of the sweep -- the note
+names the knob to raise:
 
 ```text
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
@@ -9401,6 +9427,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
+| `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md#large-lock-graphs)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -10777,7 +10804,9 @@ over workers.
   in every process; each sweep prints a one-line summary of its
   detection, and a seed whose lock graph reached the detector's cap says
   so -- in the sweep's output, whether it found anything or not -- while
-  the cap alone never fails a seed. `Options.LockdepExcuse` quiets the
+  the cap alone never fails a seed. The cap (32768 orders a run by
+  default) is the sweep's `Options.LockdepMaxOrders` (`-dst.lockdepmax`),
+  and the cap's note names the knob. `Options.LockdepExcuse` quiets the
   cycles an API contract keeps apart: each entry names the cycle's
   functions (joined by ` <-> `), and excuses a cycle only when every
   recorded site of every one of its orders matches, so an excuse never
@@ -15404,10 +15433,14 @@ Verified:
     (internal/compat/testdata/vX.Y.Z/corpus) load.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: the test binary's build tags, -run for the
-    top-level test, -v, the package, the seed or path, -dst.v, and -dst.lockdep
-    when the run had detection by the flag (a replay is a fresh process,
-    and without it a lockorder seed's replay passes; Options' own Lockdep the
-    test sets itself).
+    top-level test, -v, the package, the seed or path, -dst.v, and the detection
+    flags the run had by flag (-dst.lockdep when detection was on by it,
+    -dst.lockdepmax=N when the cap was set by it): a replay is a fresh process,
+    and without them a lockorder seed's replay passes; Options' own Lockdep and
+    LockdepMaxOrders the test sets itself. The run's record carries those flags
+    (Result.Detection), and every replay line -- go test, Bazel, the corpus,
+    the JSON output, the bundle -- appends what it recorded, so a new detection
+    flag plugs into the same list.
   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
     explores each sweep, as Run does, so a plant only guided exploration reaches
     is caught.
@@ -16625,6 +16658,15 @@ type Options struct {
 	// failure), and a malformed entry fails the sweep before a seed runs.
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
+	// LockdepMaxOrders is the per-run cap on recorded lock orders
+	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- roughly a
+	// kilobyte an order, so the bookkeeping is tens of MB at the cap.
+	// Raise it when a sweep's runs take far more distinct orders than
+	// that (a seed that reaches the cap says so, in the sweep's note and
+	// its own record; the cap alone never fails a seed, but a cycle
+	// through the unrecorded orders would be missed). A negative value
+	// fails the sweep before a seed runs.
+	LockdepMaxOrders int
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
@@ -17012,6 +17054,14 @@ type Result struct {
 	// also failed on its own keeps its own kind, the cycles riding with
 	// the error); "fail" for any other error, "" for a pass.
 	Kind string
+	// Detection is the detection flags the run had by flag (a replay is
+	// a fresh process and needs them; [replay-command]): "-dst.lockdep"
+	// when detection was on by it, "-dst.lockdepmax=N" when the cap was
+	// set by it. Every replay line -- go test, Bazel, the corpus, the
+	// JSON output, the bundle -- appends what this recorded; Options'
+	// own Lockdep and LockdepMaxOrders the test sets itself, so they
+	// are not here.
+	Detection []string
 
 	// Has unexported fields.
 }

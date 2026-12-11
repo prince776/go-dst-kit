@@ -14,7 +14,9 @@
   in every process; each sweep prints a one-line summary of its
   detection, and a seed whose lock graph reached the detector's cap says
   so -- in the sweep's output, whether it found anything or not -- while
-  the cap alone never fails a seed. `Options.LockdepExcuse` quiets the
+  the cap alone never fails a seed. The cap (32768 orders a run by
+  default) is the sweep's `Options.LockdepMaxOrders` (`-dst.lockdepmax`),
+  and the cap's note names the knob. `Options.LockdepExcuse` quiets the
   cycles an API contract keeps apart: each entry names the cycle's
   functions (joined by ` <-> `), and excuses a cycle only when every
   recorded site of every one of its orders matches, so an excuse never

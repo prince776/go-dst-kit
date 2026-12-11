@@ -279,7 +279,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	m := bundle.Manifest{
 		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Test: test, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-		Replay: replayCommand(test, r.Path), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Replay: replayCommand(test, r.Path, r.Detection), Steps: r.Steps, SimTime: int64(r.SimTime),
 		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
 		Hosts: rec.hosts,
 	}

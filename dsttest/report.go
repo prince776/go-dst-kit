@@ -247,7 +247,7 @@ func lockdepLines(rep Report) []string {
 	}
 	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings, %d excused", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings, s.Excused)}
 	if s.Capped > 0 {
-		lines = append(lines, fmt.Sprintf("lockdep: the edge cap (%d orders) was reached in %d of %d seeds (first %d): later lock orders were not recorded, so inversions after that point may be missed", s.Cap, s.Capped, s.Seeds, s.FirstCapped))
+		lines = append(lines, fmt.Sprintf("lockdep: %d of %d seeds hit the cap of %d orders (first %d): later lock orders were not recorded, so inversions after that point may be missed; raise it with Options.LockdepMaxOrders or -dst.lockdepmax", s.Capped, s.Seeds, s.Cap, s.FirstCapped))
 	}
 	for _, e := range s.Stale {
 		lines = append(lines, fmt.Sprintf("lockdep: the excuse %q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
