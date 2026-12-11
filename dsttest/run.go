@@ -19,6 +19,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -209,7 +210,12 @@ type Result struct {
 	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
 	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
 	// for a fresh seed or a sweep's run.
-	via     string
+	via string
+	// lockdep is the seed's lock-order-detection numbers
+	// (Options.Lockdep), zero with On false when detection was off. It
+	// crosses the worker pipe in a resultRecord: the sweep's summary line
+	// and the edge cap's note are built from every seed's.
+	lockdep lockdep.Stats
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
@@ -498,10 +504,13 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
-	// Lock-order detection (Options.Lockdep): the findings the run
-	// collected fail the seed at its end. A seed that failed on its own
-	// keeps its failure: it decides the Kind, and the cycles travel with
-	// it, the message showing both ([lockdep-joins-seed-failure]).
+	// Lock-order detection (Options.Lockdep): the run's numbers go into
+	// the seed's record (the sweep's summary line and the edge cap's note
+	// are built from them), and the findings the run collected fail the
+	// seed at its end. A seed that failed on its own keeps its failure: it
+	// decides the Kind, and the cycles travel with it, the message showing
+	// both ([lockdep-joins-seed-failure]).
+	res.lockdep = h.sim.LockdepStats()
 	if report := h.sim.LockdepReport(); report != "" {
 		if res.Err == nil {
 			res.Err = &LockOrderError{Message: report}
@@ -655,6 +664,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
+		for _, line := range lockdepLines(Report{Runs: 1, Results: []Result{r}}) {
+			t.Logf("%s", line)
+		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
@@ -696,6 +708,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
 	if line := statesLine(rep); line != "" {
+		t.Logf("%s", line)
+	}
+	for _, line := range lockdepLines(rep) {
 		t.Logf("%s", line)
 	}
 	for _, w := range nilWorldWarnings(rep) {

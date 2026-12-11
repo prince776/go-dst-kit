@@ -205,6 +205,17 @@ func (s *Sim) LockdepReport() string {
 	return s.lockdep.Report()
 }
 
+// LockdepStats is the run's lock-order-detection numbers (the seed's
+// record: the sweep's summary line and the edge cap's note are built
+// from them), zeroed with On false when detection was off. Read it
+// after RunOn, before Release.
+func (s *Sim) LockdepStats() lockdep.Stats {
+	if s.lockdep == nil {
+		return lockdep.Stats{}
+	}
+	return s.lockdep.Stats()
+}
+
 // Result is the outcome of a run.
 type Result struct {
 	Seed        uint64

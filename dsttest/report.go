@@ -184,6 +184,59 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 	return rep
 }
 
+// lockdepSummary is the sweep's lockdep numbers across its seeds'
+// records (Result's unexported lockdep stats): the high-water marks for
+// the one-line summary and the edge cap's note.
+type lockdepSummary struct {
+	On          bool // detection ran for at least one seed
+	Seeds       int
+	MaxLocks    int // the most distinct locks in one seed
+	MaxOrders   int // the most recorded orders in one seed
+	Findings    int // every seed's findings summed
+	Capped      int // seeds that reached the edge cap
+	FirstCapped uint64
+	Cap         int // the edge cap the capped seeds hit
+}
+
+func (s *lockdepSummary) add(r Result) {
+	if !r.lockdep.On {
+		return
+	}
+	s.On = true
+	s.Seeds++
+	s.MaxLocks = max(s.MaxLocks, r.lockdep.Locks)
+	s.MaxOrders = max(s.MaxOrders, r.lockdep.Orders)
+	s.Findings += r.lockdep.Findings
+	s.Cap = r.lockdep.Cap
+	if r.lockdep.Capped {
+		s.Capped++
+		if s.Capped == 1 {
+			s.FirstCapped = r.Seed
+		}
+	}
+}
+
+// lockdepLines is Run's lockdep lines for a sweep when detection was on
+// for any of its seeds: the one-line summary (max locks, max orders in
+// a seed, findings), and -- when a seed reached the edge cap -- the
+// note that its later orders went unrecorded, once per sweep whether
+// the seeds failed or not ([lockdep-report-caps]). nil when detection
+// was off.
+func lockdepLines(rep Report) []string {
+	var s lockdepSummary
+	for _, r := range rep.Results {
+		s.add(r)
+	}
+	if !s.On {
+		return nil
+	}
+	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings)}
+	if s.Capped > 0 {
+		lines = append(lines, fmt.Sprintf("lockdep: the edge cap (%d orders) was reached in %d of %d seeds (first %d): later lock orders were not recorded, so inversions after that point may be missed", s.Cap, s.Capped, s.Seeds, s.FirstCapped))
+	}
+	return lines
+}
+
 // featureList is "\nfeatures: a on, b off", or "" with no features.
 // deviceList is the report's line for the test's own devices.
 func deviceList(d []string) string {

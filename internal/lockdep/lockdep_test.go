@@ -364,7 +364,9 @@ func TestPerIncGraphs(t *testing.T) {
 // Verifies: [lockdep-report-caps]
 // Fails if: findings past the cap are kept or silently dropped (the
 // report must count them, "and N more"), or the graph past its edge cap
-// keeps recording, or says nothing, or the edge cap alone fails a seed.
+// keeps recording, or says nothing (in the report or in the seed's Stats:
+// a seed that hit the cap says so whether it found anything or not), or
+// the edge cap alone fails a seed.
 func TestCaps(t *testing.T) {
 	// The findings cap: 101 distinct 2-cycles.
 	d := New()
@@ -383,9 +385,16 @@ func TestCaps(t *testing.T) {
 	if !strings.Contains(rep, "lockdep: 101 lock-order findings:") || !strings.Contains(rep, "... and 1 more (the report caps at 100 findings)") {
 		t.Errorf("report doesn't count past the cap:\n%s", rep)
 	}
+	if st := d.Stats(); !st.On || st.Capped || st.Findings != 101 || st.Cap != maxEdges {
+		t.Errorf("Stats of the uncapped seed: %+v", st)
+	}
 
 	// The edge cap: a real cycle first (so a report exists to carry the
-	// note), then distinct edges up to the cap, then one more.
+	// note), then distinct edges up to the cap, then one more. On a small
+	// cap, so the test doesn't grow with the default (the knob is for
+	// tests; the default's reach is what the forks' runs show).
+	old := SetEdgeCapForTest(64)
+	defer SetEdgeCapForTest(old)
 	d2 := New()
 	p, q := lock(), lock()
 	tp1, tp2 := task("p1"), task("p2")
@@ -396,30 +405,35 @@ func TestCaps(t *testing.T) {
 	if d2.nAll != 1 {
 		t.Fatalf("the setup cycle not reported: %v", d2.findings)
 	}
-	for range maxEdges - 2 { // distinct single edges, one per task
+	for range 64 - 2 { // distinct single edges, one per task
 		e, f := lock(), lock()
 		tt := task(fmt.Sprintf("e%d", len(d2.labels)))
 		acquire(d2, tt, e)
 		acquire(d2, tt, f)
 	}
-	if d2.edges != maxEdges {
-		t.Fatalf("edges recorded %d, want the cap %d", d2.edges, maxEdges)
+	if d2.edges != 64 {
+		t.Fatalf("edges recorded %d, want the cap 64", d2.edges)
 	}
 	e, f := lock(), lock()
 	over := task("over") // past the cap: not recorded
 	acquire(d2, over, e)
 	acquire(d2, over, f)
-	if !d2.capped || d2.edges != maxEdges {
+	if !d2.capped || d2.edges != 64 {
 		t.Fatalf("the edge cap not reached or recorded past: capped %v, edges %d", d2.capped, d2.edges)
 	}
 	rep = d2.Report()
-	if !strings.Contains(rep, "lock order inversion") || !strings.Contains(rep, fmt.Sprintf("reached its cap of %d edges", maxEdges)) {
+	if !strings.Contains(rep, "lock order inversion") || !strings.Contains(rep, "reached its cap of 64 edges") {
 		t.Errorf("report missing the cycle or the cap note:\n%s", rep)
 	}
+	if st := d2.Stats(); !st.On || !st.Capped || st.Cap != 64 || st.Orders != 64 || st.Findings != 1 {
+		t.Errorf("Stats of the capped seed with a finding: %+v", st)
+	}
 
-	// The edge cap alone doesn't fail a seed: no findings, no report.
+	// The edge cap alone doesn't fail a seed: no findings, no report --
+	// but the seed's record says so, which is what the sweep's note is
+	// built from.
 	d3 := New()
-	for range maxEdges + 1 {
+	for range 64 + 1 {
 		e, f := lock(), lock()
 		tt := task(fmt.Sprintf("e%d", len(d3.labels)))
 		acquire(d3, tt, e)
@@ -427,5 +441,8 @@ func TestCaps(t *testing.T) {
 	}
 	if !d3.capped || d3.nAll != 0 || d3.Report() != "" {
 		t.Fatalf("the edge cap alone: capped %v, findings %d, report %q", d3.capped, d3.nAll, d3.Report())
+	}
+	if st := d3.Stats(); !st.On || !st.Capped || st.Cap != 64 || st.Orders != 64 || st.Findings != 0 {
+		t.Errorf("Stats of the capped seed without a finding: %+v", st)
 	}
 }

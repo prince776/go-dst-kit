@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -57,15 +58,16 @@ type request struct {
 }
 
 type resultRecord struct {
-	R      Result    // its Err, Notes and unexported fields nil: they travel below
-	Run    runRecord // R's unexported fields, but firstProgress
-	Error  *errRecord
-	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
-	Prog   []progressRecord   // R.firstProgress (a map JSON can't key)
-	Checks []string           // the Always and Final checks the harness registered
-	Steps  []sched.StepRecord // wantSteps
-	Sites  map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
-	Bundle string             // wantBundle: why there is none ("" when written)
+	R       Result        // its Err, Notes and unexported fields nil: they travel below
+	Run     runRecord     // R's unexported fields, but firstProgress
+	Lockdep lockdep.Stats // R's lockdep numbers (its unexported field doesn't cross JSON)
+	Error   *errRecord
+	Notes   []noteRecord       // R.Notes, each value gob-encoded (its type kept)
+	Prog    []progressRecord   // R.firstProgress (a map JSON can't key)
+	Checks  []string           // the Always and Final checks the harness registered
+	Steps   []sched.StepRecord // wantSteps
+	Sites   map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
+	Bundle  string             // wantBundle: why there is none ("" when written)
 }
 
 // errRecord is an error: the kit's own types by their fields, any other
@@ -243,6 +245,7 @@ type runRecord struct {
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
 	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed}
+	rr.Lockdep = r.lockdep
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -271,6 +274,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	}
 	rr.R.Err = rr.Error.decode()
 	r, x := &rr.R, rr.Run
+	r.lockdep = rr.Lockdep
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {

@@ -35,28 +35,75 @@
 //     goroutine that ends while holding locks leaves the bookkeeping with
 //     it.
 //
+// Capture is cheap and symbolization is late: a new edge records only
+// runtime.Callers' PCs (a small fixed slice, no debug.Stack text), and
+// the frames become "fn (file.go:line)" text only when a finding is
+// reported -- so the finding carries no raw addresses or argument
+// values, and reads the same in every process that runs the seed.
+//
 // Caps: findings are reported up to a cap (the rest counted, "and N
 // more"), and the graph's edges up to another, past which no edges are
-// recorded and the report says so rather than run on.
+// recorded and the report says so rather than run on; a seed that hit
+// the edge cap says so in its record (Stats.Capped) whether it had
+// findings or not, for the sweep's note.
 package lockdep
 
 import (
 	"fmt"
 	"reflect"
-	"runtime/debug"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
-// The caps: a long run of per-key locks can grow the graph without
-// bound, and past a hundred findings a seed's report is noise; both
-// stop and say so in the report.
 const (
-	maxFindings = 100  // findings kept and reported per run
-	maxEdges    = 8192 // distinct "held -> acquired" edges recorded per run
+	maxFindings = 100 // findings kept and reported per run
+
+	// pcDepth is how many frames a new edge's capture holds. The kit's
+	// lock path and the runtime's above the taking site are a handful of
+	// frames; the first frame that is neither is the site.
+	pcDepth = 32
 )
+
+// maxEdges is the run's cap on distinct "held -> acquired" edges: a long
+// run of per-key locks can grow the graph without bound. 32768 keeps the
+// graph near ~10-15 MB at the cap (an edge costs its map entry, the
+// taking task's name and a few hundred bytes of PCs: roughly 400 B, so
+// 32768 edges bound the graph near 13 MB), while leaving the two forks
+// measured at 100 seeds (pebble 6014, rosedb 5864 distinct orders) at
+// ~18% of it. A var, so tests can run past a small cap
+// (SetEdgeCapForTest).
+var maxEdges = 32768
+
+// SetEdgeCapForTest lowers or restores the run's edge cap and returns
+// the old value: a test of the cap's note runs a seed past a small cap
+// instead of past 32768 orders. Test-only; internal/lockdep is
+// internal, so this is no public API.
+func SetEdgeCapForTest(n int) int {
+	old := maxEdges
+	maxEdges = n
+	return old
+}
+
+// Stats is a run's lockdep numbers, for the seed's record: the sweep's
+// one-line summary (max locks, max orders, findings) and the edge cap's
+// note are built from every seed's.
+type Stats struct {
+	On       bool // detection ran for the seed
+	Locks    int  // distinct lock instances seen (the report's L numbers)
+	Orders   int  // distinct "held -> acquired" orders recorded
+	Findings int  // findings, past the findings' cap counted too
+	Capped   bool // the edge cap was reached: later orders unrecorded
+	Cap      int  // the run's edge cap
+}
+
+// Stats is the run's numbers so far.
+func (d *Detector) Stats() Stats {
+	return Stats{On: true, Locks: len(d.labelAt), Orders: d.edges, Findings: d.nAll, Capped: d.capped, Cap: maxEdges}
+}
 
 // Detector collects one run's lock orders. simworld makes one per run
 // and sets it on the scheduler (SetLockObserver) while the option is
@@ -89,10 +136,13 @@ type graph struct {
 }
 
 // edgeAt is an edge's first sighting: the task that first took the lock
-// under the from-lock, and its stack with the kit's frames stripped.
+// under the from-lock, and the acquisition's program counters. The PCs
+// become "fn (file.go:line)" frames only when a finding is reported
+// (site), so a new edge's capture costs a runtime.Callers into a small
+// fixed slice, and the report never carries a raw address.
 type edgeAt struct {
-	by    string
-	stack string
+	by  string
+	pcs []uintptr
 }
 
 type heldLock struct {
@@ -264,7 +314,7 @@ func (d *Detector) addEdge(g *graph, from, to any, t *sched.Task) bool {
 		return false
 	}
 	d.edges++
-	g.at[key] = edgeAt{by: t.String(), stack: captureStack()}
+	g.at[key] = edgeAt{by: t.String(), pcs: capturePCs()}
 	g.adj[f] = append(g.adj[f], n)
 	return true
 }
@@ -296,7 +346,7 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 		from, to := cycle[i], cycle[(i+1)%len(cycle)]
 		e := g.at[[2]int{from, to}]
 		fmt.Fprintf(&b, "\n  L%d (%s) -> L%d (%s), first taken by %s at %s",
-			from, d.labelAt[from].typ, to, d.labelAt[to].typ, e.by, firstLine(e.stack))
+			from, d.labelAt[from].typ, to, d.labelAt[to].typ, e.by, at(e.pcs))
 	}
 	d.add(b.String())
 }
@@ -311,7 +361,7 @@ func (d *Detector) recursiveRead(g *graph, lock any, t *sched.Task) {
 	g.rec[lock] = true
 	n := d.label(lock)
 	d.add(fmt.Sprintf("recursive read lock: L%d (%s) was read-locked by %s while it already held it read, at %s: a writer arriving between the two read locks would deadlock the goroutine",
-		n, d.labelAt[n].typ, t.String(), firstLine(captureStack())))
+		n, d.labelAt[n].typ, t.String(), at(capturePCs())))
 }
 
 // add keeps a finding: up to maxFindings are kept and reported, the rest
@@ -431,26 +481,45 @@ func findCycle(g *graph, start int, targets []int) []int {
 	return dfs(start)
 }
 
-// captureStack is the acquisition's stack with the kit's own frames
-// stripped, the user's code first: where an edge was first taken. Taken
-// once per edge, the first time it's seen.
-func captureStack() string {
-	lines := strings.Split(strings.TrimSpace(string(debug.Stack())), "\n")
-	var out []string
-	for i := 1; i+1 < len(lines); i += 2 {
-		fn := lines[i]
-		// The capture machinery itself (runtime/debug.Stack and its
-		// runtime/ internals) goes with the kit's frames above the
-		// user's code.
-		if len(out) == 0 && (isKitFrame(fn) || strings.HasPrefix(fn, "runtime.") || strings.HasPrefix(fn, "runtime/")) {
-			continue // the kit's frames above the user's code
+// capturePCs is the acquisition's program counters: where an edge was
+// first taken, as PCs and nothing else. Taken once per edge, the first
+// time it's seen; the frames become text only when a finding is
+// reported (site), so the capture is a runtime.Callers into a fixed
+// slice -- no debug.Stack text on the run's path.
+func capturePCs() []uintptr {
+	var pcs [pcDepth]uintptr
+	n := runtime.Callers(0, pcs[:])
+	return slices.Clone(pcs[:n])
+}
+
+// site is pcs' taking site, "fn (file.go:line)": the first frame that is
+// neither the kit's own (the lock path and the scheduler under it) nor
+// the runtime's, and "" when the capture holds no such frame. The frame
+// names carry no arguments and no addresses, so the site reads the same
+// in every process that runs the seed.
+func site(pcs []uintptr) string {
+	frs := runtime.CallersFrames(pcs)
+	for {
+		f, more := frs.Next()
+		if fn := f.Function; fn != "" && !isKitFrame(fn) && !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "runtime/") {
+			if f.File == "" {
+				return fn
+			}
+			return fn + " (" + f.File + ":" + strconv.Itoa(f.Line) + ")"
 		}
-		if strings.HasPrefix(fn, "github.com/prince776/go-dst-kit/internal/sched.(*Task).main") {
-			break // the run's own frames below the user's code
+		if !more {
+			return ""
 		}
-		out = append(out, fn, lines[i+1])
 	}
-	return strings.Join(out, "\n")
+}
+
+// at is a report's "at ..." site: the taking site, or a placeholder when
+// the capture held nothing outside the kit and the runtime.
+func at(pcs []uintptr) string {
+	if s := site(pcs); s != "" {
+		return s
+	}
+	return "(only the kit's and the runtime's frames)"
 }
 
 // kitFrames are the packages whose frames are hidden above the user's
@@ -469,28 +538,4 @@ func isKitFrame(fn string) bool {
 		}
 	}
 	return false
-}
-
-// firstLine is a stack's first frame with its site -- the function and
-// its file:line, "fn (file.go:123)" -- the actionable line of a report:
-// the site an edge or a recursive read was first seen at.
-func firstLine(stack string) string {
-	i := strings.IndexByte(stack, '\n')
-	if i < 0 {
-		return stack
-	}
-	site := strings.TrimSpace(stack[i+1:])
-	if k := strings.Index(site, " +0x"); k >= 0 {
-		site = site[:k] // the frame's program counter, not part of the site
-	}
-	if site == "" {
-		return stack[:i]
-	}
-	fn := stack[:i]
-	// A func literal's name carries its address, which changes between
-	// runs: the report is deterministic for the seed, so it goes.
-	if k := strings.LastIndex(fn, "(0x"); k >= 0 && strings.HasSuffix(fn, "?)") {
-		fn = fn[:k]
-	}
-	return fn + " (" + site + ")"
 }

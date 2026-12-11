@@ -708,9 +708,17 @@
 //     orders in its own graph, and two processes' orders never mix into
 //     a false cycle.
 //   - [lockdep-report-caps] The report caps at 100 findings (counting the
-//     rest, "and N more") and the graph at 8192 recorded orders (the
-//     report says when the cap is reached); the order cap alone never
-//     fails a seed.
+//     rest, "and N more") and the graph at a bounded number of recorded
+//     orders. A seed that reaches the order cap says so -- in its report
+//     when it had findings, in its record's Stats when it didn't -- and
+//     the sweep says it once (a note beside the other warnings) however
+//     its seeds fared; the order cap alone never fails a seed. A run's
+//     lockdep summary line names the max locks, max orders in a seed and
+//     findings of its sweep.
+//   - [lockdep-stable-text] A finding's text carries no addresses or
+//     argument values (the frames come from PCs: function and file:line
+//     only), so the same seed's finding is byte-identical across
+//     processes.
 //   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
 //     seed gives the same fingerprint, steps and simulated time with it
 //     on and off.

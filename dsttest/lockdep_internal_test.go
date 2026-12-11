@@ -8,6 +8,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 )
 
 // The planted tests and safe twins of lock-order detection (Options.Lockdep,
@@ -593,6 +594,175 @@ func TestLockdepSharedLockAcrossProcesses(t *testing.T) {
 	}, nil)
 	if res.Err != nil {
 		t.Fatalf("the two processes' orders mixed into a false cycle: %v", res.Err)
+	}
+}
+
+// lockdepStream is the shape the raw addresses came from (yamux's
+// *Stream): a struct whose pointer-receiver methods lock a field, so the
+// finding's first frame is a method call. A stack dump's frame line shows
+// the receiver and the arguments as raw hex; the finding must not carry
+// them.
+type lockdepStream struct {
+	mu dst.Mutex
+	n  int
+}
+
+func (s *lockdepStream) bump() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.n++
+	return s.n
+}
+
+// Verifies: [lockdep-stable-text]
+// Fails if: a finding's text carries an address or an argument value (a
+// "0x" anywhere), or the same seed's finding is not byte-identical across
+// processes (the two Sweeps run their seed in fresh worker processes,
+// each with its own address space; the in-process RunSeed is the third
+// telling), or the finding doesn't name the method the locks were taken
+// in.
+func TestLockdepStableFindingText(t *testing.T) {
+	setup := func(h *Harness) {
+		s1, s2 := &lockdepStream{}, &lockdepStream{}
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			s1.mu.Lock()
+			s2.bump() // the order s1.mu -> s2.mu, taken inside bump
+			s1.mu.Unlock()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			s2.mu.Lock()
+			s1.bump() // the opposite order: a finding
+			s2.mu.Unlock()
+		})
+	}
+	res := RunSeed(1, lockdepOpts(true), setup, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the inversion not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+	texts := []string{lo.Error()}
+	for range 2 { // fresh worker processes each time
+		opts := lockdepOpts(true)
+		opts.Seeds = 1
+		opts.DeterminismChecks = 1
+		rep := Sweep(t, opts, setup)
+		if len(rep.Failed) != 1 {
+			t.Fatalf("the sweep's seed didn't fail with the inversion: %d failed of %d runs", len(rep.Failed), rep.Runs)
+		}
+		var slo *LockOrderError
+		if !errors.As(rep.Failed[0].Err, &slo) {
+			t.Fatalf("the sweep's seed didn't fail with the inversion: %v", rep.Failed[0].Err)
+		}
+		texts = append(texts, slo.Error())
+	}
+	for i, txt := range texts[1:] {
+		if txt != texts[0] {
+			t.Errorf("the finding text isn't byte-identical across processes (run %d vs in-process):\n%s\n---\n%s", i+1, texts[0], txt)
+		}
+	}
+	if strings.Contains(texts[0], "0x") {
+		t.Errorf("the finding carries a raw address:\n%s", texts[0])
+	}
+	if !strings.Contains(texts[0], "bump") {
+		t.Errorf("the finding doesn't name the method the locks were taken in:\n%s", texts[0])
+	}
+}
+
+// Verifies: [lockdep-report-caps]
+// Fails if: a seed past the edge cap with no findings fails or goes
+// unremarked (its Stats must say Capped, however its report stays
+// empty), the sweep's note is missing from the lines Run prints (built
+// here from the results, the cap hit in a seed that had no findings, so
+// no report ever carried it), the summary line's numbers are wrong, or a
+// capped seed with findings loses the note from its report.
+func TestLockdepCapNote(t *testing.T) {
+	old := lockdep.SetEdgeCapForTest(8)
+	defer lockdep.SetEdgeCapForTest(old)
+	// Each goroutine takes its own fresh pair in the same order: 20
+	// distinct orders, no cycle, past the cap of 8.
+	clean := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		for range 20 {
+			h.Go(func(w *dst.World) {
+				a, b := &dst.Mutex{}, &dst.Mutex{}
+				a.Lock()
+				b.Lock()
+				b.Unlock()
+				a.Unlock()
+			})
+		}
+	}, nil)
+	if clean.Err != nil {
+		t.Fatalf("the edge cap alone failed the seed: %v", clean.Err)
+	}
+	st := clean.lockdep
+	if !st.On || !st.Capped || st.Cap != 8 || st.Orders != 8 || st.Findings != 0 || st.Locks != 40 {
+		t.Errorf("the capped seed's record: %+v", st)
+	}
+	lines := lockdepLines(Report{Runs: 1, Results: []Result{clean}})
+	if len(lines) != 2 {
+		t.Fatalf("the sweep printed %d lockdep lines, want 2 (the summary and the cap's note):\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(lines[0], "1 seeds: max 40 locks, 8 orders in a seed; 0 findings") {
+		t.Errorf("the summary line is off:\n%s", lines[0])
+	}
+	if !strings.Contains(lines[1], "edge cap (8 orders)") || !strings.Contains(lines[1], "1 of 1 seeds") {
+		t.Errorf("the cap's note is missing or off:\n%s", lines[1])
+	}
+	// The same, with a finding: the cycle first (its two orders must be
+	// in before the cap fills), then enough further orders to reach the
+	// cap. The report carries the note itself, and the summary counts the
+	// finding.
+	found := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var mu1, mu2 dst.Mutex
+		sequenced := dst.MakeChan[bool](h.World(), 0)
+		gates := make([]dst.Chan[bool], 20) // one per pad: one Send wakes one Recv
+		for i := range gates {
+			gates[i] = dst.MakeChan[bool](h.World(), 0)
+		}
+		h.Go(func(w *dst.World) {
+			mu1.Lock()
+			mu2.Lock()
+			mu2.Unlock()
+			mu1.Unlock()
+			sequenced.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			sequenced.Recv()
+			mu2.Lock()
+			mu1.Lock() // the cycle: two orders in
+			mu1.Unlock()
+			mu2.Unlock()
+			for _, g := range gates {
+				g.Send(true)
+			}
+		})
+		for _, g := range gates {
+			h.Go(func(w *dst.World) {
+				g.Recv() // the cycle is in before any pad order
+				a, b := &dst.Mutex{}, &dst.Mutex{}
+				a.Lock()
+				b.Lock()
+				b.Unlock()
+				a.Unlock()
+			})
+		}
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(found.Err, &lo) {
+		t.Fatalf("the inversion not reported: %v", found.Err)
+	}
+	if !strings.Contains(lo.Error(), "reached its cap of 8 edges") {
+		t.Errorf("the capped seed's report lost the cap's note:\n%s", lo)
+	}
+	if st := found.lockdep; !st.On || !st.Capped || st.Findings != 1 || st.Orders != 8 {
+		t.Errorf("the capped seed with a finding's record: %+v", st)
+	}
+	lines = lockdepLines(Report{Runs: 1, Results: []Result{clean, found}})
+	if len(lines) != 2 || !strings.Contains(lines[0], "2 seeds") || !strings.Contains(lines[0], "1 findings") || !strings.Contains(lines[1], "2 of 2 seeds") {
+		t.Errorf("the sweep's lines over both seeds are off:\n%s", strings.Join(lines, "\n"))
 	}
 }
 
