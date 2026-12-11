@@ -33,6 +33,8 @@ func (s *Scheduler) raceStart()           {}
 func (s *Scheduler) RaceJoinAll()         {}
 func (s *Scheduler) RaceIOWrite()         {}
 func (s *Scheduler) RaceIORead()          {}
+func (s *Scheduler) raceDevTokAcquire()   {}
+func (s *Scheduler) raceDevTokRelease()   {}
 
 // RaceOwner: no reports without -race.
 func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) { return nil, false, false }

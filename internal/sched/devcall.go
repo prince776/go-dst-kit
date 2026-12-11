@@ -38,6 +38,9 @@ func (s *Scheduler) DevEnter() any {
 	t := s.cur
 	if t != nil {
 		t.devDepth++
+		if t.devDepth == 1 {
+			s.raceDevTokAcquire() // AW-2 only (DST_AW_TOKEN=1)
+		}
 	}
 	return t
 }
@@ -46,5 +49,8 @@ func (s *Scheduler) DevEnter() any {
 func (s *Scheduler) DevLeave(v any) {
 	if t, _ := v.(*Task); t != nil {
 		t.devDepth--
+		if t.devDepth == 0 {
+			s.raceDevTokRelease()
+		}
 	}
 }

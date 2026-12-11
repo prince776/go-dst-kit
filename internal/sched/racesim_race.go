@@ -154,6 +154,7 @@ type schedRace struct {
 	endTok   byte // the sink's clock, for Run's caller
 	sink     *raceSink
 	ioSync   byte // race POC AW: syscall's ioSync, per run
+	devTok   byte // race POC AW-2: every device call's history (DST_AW_TOKEN=1)
 	polled   int  // the report count at the last racePoll
 	// queues stands for Scheduler.queues under the switch: the runtime
 	// instruments a map's own code (go:norace or not), and every task's
@@ -195,6 +196,23 @@ func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
 // on the caller's goroutine, per run (race POC AW's World layer).
 func (s *Scheduler) RaceIOWrite() { RaceReleaseMerge(unsafe.Pointer(&s.r.ioSync)) }
 func (s *Scheduler) RaceIORead()  { RaceAcquire(unsafe.Pointer(&s.r.ioSync)) }
+
+// raceAWToken (race POC AW-2, a measurement): a device call acquires the
+// run's device token as it starts and release-merges it as it ends (D-a's
+// shape), so device code is ordered by edges instead of the filter.
+var raceAWToken = os.Getenv("DST_AW_TOKEN") == "1"
+
+func (s *Scheduler) raceDevTokAcquire() {
+	if raceSim && raceAWToken {
+		RaceAcquire(unsafe.Pointer(&s.r.devTok))
+	}
+}
+
+func (s *Scheduler) raceDevTokRelease() {
+	if raceSim && raceAWToken {
+		RaceReleaseMerge(unsafe.Pointer(&s.r.devTok))
+	}
+}
 
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)
