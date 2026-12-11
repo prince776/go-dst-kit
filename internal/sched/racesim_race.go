@@ -35,6 +35,8 @@ import (
 
 var raceSim = os.Getenv("DST_RACESIM") == "1"
 
+var kitRoute = raceSim // scratch: B's routing switch
+
 // The runtime runs timer callbacks (a real time.Timer's send) in a race
 // context per P, made the first time a timer fires there, from whichever
 // goroutine runs it (runtime/time.go, timers.run: racegostart). Made from

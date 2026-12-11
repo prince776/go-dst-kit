@@ -317,7 +317,7 @@ func (c *Chan[T]) Sched() *Scheduler { return c.s }
 //
 //go:norace
 func (c *Chan[T]) SendReady() bool {
-	if raceSim {
+	if kitRoute {
 		var r bool
 		c.s.Kit(func() { r = c.sendReadySync() })
 		return r
@@ -329,7 +329,7 @@ func (c *Chan[T]) SendReady() bool {
 //
 //go:norace
 func (c *Chan[T]) TrySend(v T) bool {
-	if raceSim {
+	if kitRoute {
 		var r bool
 		c.s.Kit(func() { r = c.trySendSync(v) })
 		return r
@@ -341,7 +341,7 @@ func (c *Chan[T]) TrySend(v T) bool {
 //
 //go:norace
 func (c *Chan[T]) RecvReady() bool {
-	if raceSim {
+	if kitRoute {
 		var r bool
 		c.s.Kit(func() { r = c.recvReadySync() })
 		return r
@@ -353,7 +353,7 @@ func (c *Chan[T]) RecvReady() bool {
 //
 //go:norace
 func (c *Chan[T]) Send(v T) {
-	if raceSim {
+	if kitRoute {
 		c.s.Kit(func() { c.sendSync(v) })
 		return
 	}
@@ -364,7 +364,7 @@ func (c *Chan[T]) Send(v T) {
 //
 //go:norace
 func (c *Chan[T]) Close() {
-	if raceSim {
+	if kitRoute {
 		c.s.Kit(func() { c.closeSync() })
 		return
 	}
@@ -375,7 +375,7 @@ func (c *Chan[T]) Close() {
 //
 //go:norace
 func (c *Chan[T]) CloseNow() {
-	if raceSim {
+	if kitRoute {
 		c.s.Kit(func() { c.closeNowSync() })
 		return
 	}
@@ -386,7 +386,7 @@ func (c *Chan[T]) CloseNow() {
 //
 //go:norace
 func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
-	if raceSim {
+	if kitRoute {
 		var r *Waiter[T]
 		c.s.Kit(func() { r = c.enqueueRecvSync(sel, idx) })
 		return r
@@ -398,7 +398,7 @@ func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 //
 //go:norace
 func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
-	if raceSim {
+	if kitRoute {
 		var r *Waiter[T]
 		c.s.Kit(func() { r = c.enqueueSendSync(sel, idx, v) })
 		return r
@@ -410,7 +410,7 @@ func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 //
 //go:norace
 func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
-	if raceSim {
+	if kitRoute {
 		c.s.Kit(func() { v, ok, done = c.tryRecvSync() })
 		return
 	}
@@ -421,7 +421,7 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 //
 //go:norace
 func (c *Chan[T]) Recv() (v T, ok bool) {
-	if raceSim {
+	if kitRoute {
 		c.s.Kit(func() { v, ok = c.recvSync() })
 		return
 	}

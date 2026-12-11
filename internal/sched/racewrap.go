@@ -81,7 +81,7 @@ func (s *Scheduler) Escape(msg string) {
 
 //go:norace
 func (s *Scheduler) Park(why string) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.parkSync(why) })
 		return
 	}
@@ -92,7 +92,7 @@ func (s *Scheduler) Park(why string) {
 
 //go:norace
 func (s *Scheduler) ParkLazy(why func() string) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.parkLazySync(why) })
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Scheduler) ParkLazy(why func() string) {
 
 //go:norace
 func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.atomicPointSync(addr, write) })
 		return
 	}
@@ -114,7 +114,7 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 
 //go:norace
 func (s *Scheduler) AtomicWrote() {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.atomicWroteSync() })
 		return
 	}
@@ -125,7 +125,7 @@ func (s *Scheduler) AtomicWrote() {
 
 //go:norace
 func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r bool
 		s.Kit(func() { r = s.yieldOnSync(kind, id) })
 		return r
@@ -138,7 +138,7 @@ func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 
 //go:norace
 func (s *Scheduler) Yield() bool {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r bool
 		s.Kit(func() { r = s.yieldSync() })
 		return r
@@ -151,7 +151,7 @@ func (s *Scheduler) Yield() bool {
 
 //go:norace
 func (s *Scheduler) YieldToOthers() {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.yieldToOthersSync() })
 		return
 	}
@@ -162,7 +162,7 @@ func (s *Scheduler) YieldToOthers() {
 
 //go:norace
 func (s *Scheduler) Ready(t *Task) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.readySync(t) })
 		return
 	}
@@ -173,7 +173,7 @@ func (s *Scheduler) Ready(t *Task) {
 
 //go:norace
 func (s *Scheduler) ParkOn(key any, why string) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.parkOnSync(key, why) })
 		return
 	}
@@ -184,7 +184,7 @@ func (s *Scheduler) ParkOn(key any, why string) {
 
 //go:norace
 func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Scheduler) string) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.parkOnLockSync(key, why, heldBy) })
 		return
 	}
@@ -195,7 +195,7 @@ func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Sche
 
 //go:norace
 func (s *Scheduler) WakeOne(key any) bool {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r bool
 		s.Kit(func() { r = s.wakeOneSync(key) })
 		return r
@@ -208,7 +208,7 @@ func (s *Scheduler) WakeOne(key any) bool {
 
 //go:norace
 func (s *Scheduler) WakeAll(key any) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.wakeAllSync(key) })
 		return
 	}
@@ -219,7 +219,7 @@ func (s *Scheduler) WakeAll(key any) {
 
 //go:norace
 func (s *Scheduler) At(when time.Duration, fn func()) Timer {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r Timer
 		s.Kit(func() { r = s.atSync(when, fn) })
 		return r
@@ -232,7 +232,7 @@ func (s *Scheduler) At(when time.Duration, fn func()) Timer {
 
 //go:norace
 func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r Timer
 		s.Kit(func() { r = s.atForSync(i, when, fn) })
 		return r
@@ -245,7 +245,7 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 
 //go:norace
 func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var r Timer
 		s.Kit(func() { r = s.atFireSync(i, when, f) })
 		return r
@@ -258,7 +258,7 @@ func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
 
 //go:norace
 func (s *Scheduler) Sleep(d time.Duration) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.sleepSync(d) })
 		return
 	}
@@ -269,7 +269,7 @@ func (s *Scheduler) Sleep(d time.Duration) {
 
 //go:norace
 func (s *Scheduler) Interrupt(t *Task) {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		s.Kit(func() { s.interruptSync(t) })
 		return
 	}

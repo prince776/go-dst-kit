@@ -1244,7 +1244,7 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 //
 //go:norace
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
-	if raceSim { // Design B: on the task's executor
+	if kitRoute { // Design B: on the task's executor
 		var t *Task
 		s.Kit(func() { t = s.spawnSync(i, name, parent, fn) })
 		return t
