@@ -669,8 +669,10 @@
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a
-//     *LockOrderError, kind "lockorder", naming each order's first
-//     site and each distinct cycle once; a consistent order passes. The
+//     *LockOrderError, kind "lockorder", naming each order's first site;
+//     a cycle is reported once, never twice, though a search returns one
+//     path and does not enumerate every cycle through the edge that
+//     completed it; a consistent order passes. The
 //     report is conservative: locks serialising each other (a gate taken
 //     around both orders) are reported too, unless an excuse
 //     (Options.LockdepExcuse) covers the whole cycle.

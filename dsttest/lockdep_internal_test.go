@@ -765,11 +765,11 @@ func TestLockdepSignatureStable(t *testing.T) {
 // Fails if: a machine crashed while its goroutine holds locks (power
 // loss), or a process killed while one does, leaves the run failing: a
 // false cycle mixing the dead incarnation's orders with the restarted
-// one's, or corrupted bookkeeping. (The dropping itself -- the graph and
-// held sets going with the machine -- is internal/lockdep's
-// TestMachineCrashedDrops; what this shows is that both paths, the crash
-// and the kill, leave the run clean and the restart recording its own
-// fresh order.)
+// one's, or corrupted bookkeeping; or leaves the dead incarnation's
+// order in the run's counts (the graph's edge count goes with it, and
+// the crash hook has to call the detector at all). (The dropping itself
+// -- the graph and held sets going with the machine -- is also
+// internal/lockdep's TestMachineCrashedDrops.)
 func TestLockdepKillAndCrash(t *testing.T) {
 	for _, power := range []bool{false, true} { // a process kill; a machine crash
 		res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
@@ -814,14 +814,24 @@ func TestLockdepKillAndCrash(t *testing.T) {
 		if res.Err != nil {
 			t.Errorf("power loss %v: the run failed: %v", power, res.Err)
 		}
+		// The dead incarnation's X->Y went with its graph: the run counts
+		// the restarted one's Y->X alone (the crash hook called the
+		// detector, and the drop took the edge count with it).
+		if s := res.lockdep; !s.On || s.Orders != 1 {
+			t.Errorf("power loss %v: lockdep counts %d orders (On %v), want the restarted one's alone", power, s.Orders, s.On)
+		}
 	}
 }
 
 // Verifies: [lockdep-holder-ends]
-// Fails if: a goroutine that ends while holding a lock (legal in Go:
-// another goroutine may release it later) makes the run fail or report a
-// finding of its own, or the later unlock by the other goroutine
-// corrupts what follows.
+// Fails if: the end-of-goroutine wiring acts on the wrong goroutine's
+// bookkeeping and the run fails or reports a finding it shouldn't -- a
+// canary for the wiring, not a proof of the cleanup: an ending
+// goroutine's own leftover entries are read by no later bookkeeping (a
+// fresh goroutine is a fresh task), so no run can observe them. What
+// the cleanup does -- the held entries and the owner index going with
+// the goroutine -- is proven where a test can fail, in internal/lockdep's
+// TestTaskEndDrops.
 func TestLockdepHolderEnds(t *testing.T) {
 	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
 		var mu1, mu2 dst.Mutex

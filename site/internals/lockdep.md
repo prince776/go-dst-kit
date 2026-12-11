@@ -29,13 +29,16 @@ process wait on another's lock ([lockdep-per-process-graphs]).
 
 After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
-though this run's schedule didn't. Each distinct cycle is reported once,
-as a finding with every order's first site. A seed with findings fails
-at its end with a `LockOrderError` (kind `lockorder`); a seed that also
-failed on its own keeps its own failure's kind, and the findings travel
-with it after the seed's own failure's text -- the report has no header
-line counting the findings, so the failure's first line (its signature,
-which exploration, shrinking and dstbench count) stays the seed's own
+though this run's schedule didn't. The search reports the cycle it
+finds, once, as a finding with every order's first site -- a cycle is
+never reported twice, but a search returns one path: it does not
+enumerate every cycle through the edge that completed one. A seed with
+findings fails at its end with a `LockOrderError` (kind `lockorder`); a
+seed that also failed on its own keeps its own failure's kind, and the
+findings travel with it after the seed's own failure's text -- the
+report has no header line counting the findings, so the failure's first
+line (its signature, which exploration, shrinking and dstbench count)
+stays the seed's own
 failure's ([lockdep-joins-seed-failure]).
 
 ## Excuses
@@ -95,7 +98,9 @@ takes its own state with it: the machine's graph and held sets go, the
 graph's edge count goes with it -- the cap and the run's order count
 count the live bookkeeping -- and the restarted incarnation records its
 own fresh orders, judged on their own
-([lockdep-kills-drop-state]). No dead goroutine's waits are invented.
+([lockdep-kills-drop-state]). A lock call reported for an already-dead
+machine records nothing: nothing resurrects a dead incarnation's graph.
+No dead goroutine's waits are invented.
 
 Go lets a goroutine end while holding a lock (another goroutine may
 release it later): the ending holder leaves no held entries behind, so

@@ -368,6 +368,43 @@ func TestMachineCrashedDrops(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-kills-drop-state]
+// Fails if: an acquisition reported for an already-crashed machine (a
+// crash hook running after the detector's own could produce one)
+// resurrects the dead incarnation's graph -- the graph the crash dropped
+// is made again, with the dead task's holds -- or a restart fails to
+// start the fresh one. A real scheduler here: the machine's crash hook
+// must reach the detector, which only NewProcess wires.
+func TestDeadIncarnationNoGraph(t *testing.T) {
+	s := sched.New(sched.Options{})
+	d := New()
+	s.SetLockObserver(d) // before NewProcess, so the machine's crash hook reaches d
+	m := s.NewProcess(&sched.Host{}, "p")
+	g := &sched.Task{ID: 1, Name: "g", Machine: m}
+	a, b := lock(), lock()
+	d.Acquire(g, a, sched.LockPlain, false) // holds a at the kill; no edge (it held nothing before)
+	if len(d.graphs) != 1 {
+		t.Fatal("the live machine's acquisitions make no graph")
+	}
+	s.Kill(m) // the detector's hook (registered first) drops the graph
+	if len(d.graphs) != 0 {
+		t.Fatal("the crashed machine's graph kept")
+	}
+	// The resurrection the guard is for: a call for the dead machine's
+	// task after its crash must record nothing.
+	d.Acquire(g, b, sched.LockPlain, false)
+	if len(d.graphs) != 0 || d.Stats().Orders != 0 {
+		t.Fatalf("the dead incarnation's graph resurrected: %v", d.graphs)
+	}
+	// The restart begins a fresh incarnation, and its acquisitions
+	// record again.
+	s.Restart(m)
+	d.Acquire(g, a, sched.LockPlain, false)
+	if len(d.graphs) != 1 {
+		t.Fatal("the restarted incarnation records nothing")
+	}
+}
+
 // Verifies: [lockdep-per-process-graphs]
 // Fails if: two machines' acquisitions of one shared lock land in one
 // graph (a package-level lock shared by processes could mix two

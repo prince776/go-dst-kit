@@ -12,11 +12,13 @@
 //     succeeds adds no edge into the lock (it could not have blocked),
 //     but it joins the held set, so later acquisitions get edges from
 //     it, as Linux lockdep does.
-//   - a cycle in a process incarnation's graph is a finding, each
-//     distinct cycle reported once, with every edge's first acquisition
-//     site. Locks are per instance: two different mutexes of the same
-//     type never share an edge (a class-level ordering across instances
-//     is missed; Linux's classes catch it, this doesn't).
+//   - a cycle in a process incarnation's graph is a finding, with every
+//     edge's first acquisition site: the search an acquisition runs
+//     reports the cycle it finds, once (a cycle is never reported twice,
+//     but a search returns one path -- it does not enumerate every cycle
+//     through the new edge). Locks are per instance: two different mutexes
+//     of the same type never share an edge (a class-level ordering across
+//     instances is missed; Linux's classes catch it, this doesn't).
 //   - the observer knows a lock by its number in the run (sched.LockID
 //     on the lock), never by the lock object: the detector's
 //     bookkeeping holds no lock, so a lock a request is done with can be
@@ -45,10 +47,11 @@
 //     tasks' held sets: killed goroutines run no defers, so their
 //     unlocks never come.
 //   - an RWMutex read-locked by several goroutines at once tracks each
-//     holder's hold separately; an unlock from another goroutine than
-//     the holder's (Go allows it) removes the earliest holder's hold; a
-//     goroutine that ends while holding locks leaves the bookkeeping with
-//     it.
+//     holder's hold separately; an unlock from a goroutine that holds no
+//     part of the lock (Go allows it) removes the holder's hold -- all
+//     holders' when several distinct goroutines hold it, whose hold the
+//     release freed being untellable; a goroutine that ends while holding
+//     locks leaves the bookkeeping with it.
 //
 // Capture is cheap and symbolization is late: a new edge records only
 // runtime.Callers' PCs (a small fixed slice, no debug.Stack text), and
@@ -270,11 +273,14 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 	if t == nil {
 		return
 	}
+	g := d.graphOf(t)
+	if g == nil {
+		return // a dead incarnation's task: its crash dropped its bookkeeping
+	}
 	node := nodeOf(id)
 	if node >= d.locks {
 		d.locks = node + 1
 	}
-	g := d.graphOf(t)
 	held := g.held[t]
 	for _, h := range held {
 		if h.node == node {
@@ -694,9 +700,17 @@ func (d *Detector) Report() string {
 
 // graphOf is t's incarnation's graph, made if this is its first hold. A
 // task lives within one incarnation (a crash kills its machine's tasks),
-// so its graph never changes under it.
+// so its graph never changes under it. A dead incarnation's machine gets
+// no graph: graphOf is the one place a graph is made, so without this a
+// call reported after the machine's crash -- a hook running after the
+// detector's own MachineCrashed, say -- would resurrect what the crash
+// dropped. Such acquisitions are dropped; the restarted incarnation makes
+// a fresh graph of its own.
 func (d *Detector) graphOf(t *sched.Task) *graph {
 	inc := incOf(t)
+	if !inc.Alive() {
+		return nil
+	}
 	g := d.graphs[inc]
 	if g == nil {
 		g = &graph{
