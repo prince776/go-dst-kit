@@ -2705,6 +2705,7 @@ func (s *Scheduler) Release() bool {
 	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
 	s.nilWorlds, s.drops, s.eligible, s.permBuf, s.woke = nil, nil, nil, nil, nil
 	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
+	s.lockObs = nil // the run's detection goes with it: no lock the run touched keeps the detector reachable
 	s.running.Store(nil)
 	return true
 }

@@ -743,6 +743,9 @@
 //     lock's number in the run is its identity, so locks a run is done
 //     with are freeable while the run and the sweep go on, and a run's
 //     memory grows with its distinct orders, not with the locks it took.
+//     A finished run's detection goes with it: Release drops the
+//     scheduler's observer, so no lock the run touched keeps the run's
+//     detector reachable.
 //   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
 //     seed gives the same fingerprint, steps and simulated time with it
 //     on and off, and an excuse (Options.LockdepExcuse) changes no
