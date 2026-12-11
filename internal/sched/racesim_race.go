@@ -26,7 +26,6 @@ package sched
 import (
 	"os"
 	"runtime"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -34,8 +33,6 @@ import (
 )
 
 var raceSim = os.Getenv("DST_RACESIM") == "1"
-
-var kitRoute = raceSim // scratch: B's routing switch
 
 // The runtime runs timer callbacks (a real time.Timer's send) in a race
 // context per P, made the first time a timer fires there, from whichever
@@ -65,38 +62,21 @@ const (
 	raceLoopDepth = 16
 )
 
-// raceOff and raceOn hide a user half's sync in kit code; on the kit's
-// own goroutines (Design B) they do nothing: the kit domain's sync is
-// seen.
+// raceOff and raceOn hide the caller's sync in kit code (they nest).
+// Design BD: the kit's own goroutines sit deeper still (the loop at
+// raceLoopDepth, the executors and device goroutines at raceKitDepth),
+// so no annotation a task's goroutine makes at depth 0..raceMaxDepth
+// ever fires on them.
 func raceOff() {
-	if raceSim && !onKit() {
+	if raceSim {
 		runtime.RaceDisable()
 	}
 }
 
 func raceOn() {
-	if raceSim && !onKit() {
+	if raceSim {
 		runtime.RaceEnable()
 	}
-}
-
-// kitG holds the kit domain's goroutines besides the loops (which are in
-// loops): the executors, the watcher. Design B.
-var kitG sync.Map
-
-// onKit reports whether the calling goroutine is the kit's (Design B).
-// The lookup's own sync is hidden.
-//
-//go:norace
-func onKit() bool {
-	runtime.RaceDisable()
-	g := goid.Cheap()
-	_, ok := kitG.Load(g)
-	if !ok {
-		_, ok = loops.Load(g)
-	}
-	runtime.RaceEnable()
-	return ok
 }
 
 // RaceOff and RaceOn hide the calling goroutine's synchronisation between
@@ -112,7 +92,7 @@ func raceAt(op func(unsafe.Pointer), p unsafe.Pointer) {
 }
 
 func raceAtAlways(op func(unsafe.Pointer), p unsafe.Pointer) {
-	if !raceSim || p == nil || onKit() { // Design B: the kit domain makes no program edge
+	if !raceSim || p == nil { // BD: tried at depths no kit goroutine is at
 		return
 	}
 	raceTry(op, p, 0, raceMaxDepth)
@@ -134,10 +114,11 @@ func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {
 // release from the loop carries no task's history (it never acquires),
 // so it is tried at the loop's depths too. Acquires never are.
 func raceReleaseAt(op func(unsafe.Pointer), p unsafe.Pointer) {
-	if raceNoEdges || !raceSim || p == nil || onKit() { // Design B: nothing of the kit's is released
+	if raceNoEdges || !raceSim || p == nil {
 		return
 	}
 	raceTry(op, p, 0, raceMaxDepth)
+	raceTry(op, p, raceLoopDepth, raceLoopDepth+raceMaxDepth) // the loop's (it holds no task's history)
 }
 
 // RaceAcquire, RaceRelease and RaceReleaseMerge are the runtime's, at
@@ -146,47 +127,36 @@ func RaceAcquire(p unsafe.Pointer)      { raceAt(runtime.RaceAcquire, p) }
 func RaceRelease(p unsafe.Pointer)      { raceReleaseAt(runtime.RaceRelease, p) }
 func RaceReleaseMerge(p unsafe.Pointer) { raceReleaseAt(runtime.RaceReleaseMerge, p) }
 
-// raceLoopEnter puts the loop goroutine (and the watcher) at
-// raceLoopDepth for good: its synchronisation is never seen, and it never
-// acquires, so its clock never holds any task's history.
-//
-// Design B: it registers the goroutine as the kit's instead (its sync is
-// seen; raceLoopLeave forgets it).
+// raceLoopEnter puts the loop goroutine at raceLoopDepth for good: its
+// synchronisation is never seen, and it never acquires, so its clock
+// never holds any task's history (Design BD, as A and D: the executors
+// take the loop's clock, loopTok, at each request).
 func raceLoopEnter() {
 	if raceSim {
-		runtime.RaceDisable()
-		kitG.Store(goid.Cheap(), true)
-		runtime.RaceEnable()
+		for range raceLoopDepth {
+			runtime.RaceDisable()
+		}
 	}
 }
 
-func raceLoopLeave() {
-	if raceSim {
-		runtime.RaceDisable()
-		kitG.Delete(goid.Cheap())
-		runtime.RaceEnable()
-	}
-}
+func raceLoopLeave() {}
 
 // raceLoopRelease releases the loop's own clock at p, from the loop's top
-// level (exactly raceLoopDepth): it carries the loop's accesses (the kit's
-// state, written between steps) and no task's, as the loop never
-// acquires.
-//
-// Design B: the loop's sync is seen (depth 0); only kit goroutines (the
-// executors) acquire it.
+// level (exactly raceLoopDepth).
 func raceLoopRelease(p unsafe.Pointer) {
 	if !raceSim {
 		return
 	}
-	runtime.RaceRelease(p)
+	raceAtDepth(raceLoopDepth, runtime.RaceRelease, p)
 }
 
 // schedRace is a scheduler's race state: loopTok carries the loop's clock
 // to every task at its wake-up; joinTok gathers every task's clock at each
 // handoff, for the goroutine that called Run, after it returns.
 type schedRace struct {
-	kitTok   byte // Design B: the executors' clocks, for the loop and each other
+	devTok   byte // the device side's own history (device goroutines, the setup): no task's
+	devJoin  byte // every kit goroutine's history, for Run's caller after the run only
+	ioSync   byte // syscall's ioSync, per run
 	startTok byte // Design B: Run's caller's clock at Run (the setup), for every task
 	loopTok  byte
 	joinTok  byte
@@ -224,25 +194,16 @@ func (s *Scheduler) raceLoopWake() {
 }
 func (s *Scheduler) raceTaskWoke() {} // Design B: a user half never takes the loop's clock
 
-// raceLoopTook: after a handoff, the loop takes what the executors did
-// (kitTok) and what the tasks' user halves did up to their handoffs
-// (joinTok): the kit domain may hold any task's history.
-func (s *Scheduler) raceLoopTook() {
-	if raceSim {
-		runtime.RaceAcquire(unsafe.Pointer(&s.r.kitTok))
-		runtime.RaceAcquire(unsafe.Pointer(&s.r.joinTok))
-	}
-}
+// raceLoopTook: BD's loop takes nothing.
+func (s *Scheduler) raceLoopTook() {}
 
 // RaceJoinAll orders everything every task did up to its last handoff
 // before the caller's next access: the harness's Final checks, which run
 // once the workload is over (the kit's wait for it is hidden).
 func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
+//go:norace
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)
-	if onKit() {
-		return // an executor's handoff: its task's user half merged at the request (kitCall)
-	}
 	RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok))
 	if t != nil && t.Machine != nil {
 		RaceReleaseMerge(unsafe.Pointer(&t.Machine.r.tok))
@@ -327,32 +288,34 @@ func (s *Scheduler) raceRunJoined() {
 	RaceAcquire(unsafe.Pointer(&s.r.endTok))
 }
 
-// raceSpawned releases the spawner's clock to the new task t; t acquires
-// it first (raceStarted). A go statement made with sync hidden gives the
-// child nothing, so this is the spawn's edge.
-//
-// Design B: from the kit domain (an executor running the spawner's
-// request), the child takes the request's token instead (the spawner's
-// user half's clock at the call); from the loop (a timer's AfterFunc),
-// nothing (dst adds the arm's edge).
+// raceSpawned gives the new task t its spawner's clock, which t acquires
+// first (task main). A go statement made with sync hidden gives the
+// child nothing, so this is the spawn's edge:
+//   - from an executor running the spawner's request (every spawn a
+//     program makes: spawn is routed), a program task takes the request's
+//     token (the spawner's user half's clock at the call); a device's
+//     goroutine nothing of it (raceKitSpawned);
+//   - from a task's own goroutine (a device's goroutine, setup), its clock;
+//   - from the loop (a timer's AfterFunc), nothing (dst adds the arm's edge).
 func raceSpawned(t *Task) {
 	if !raceSim {
 		return
 	}
-	if onKit() {
-		if c := t.s.cur; c != nil && c.r.req != nil && raceOnX(c) {
-			t.r.rtok = unsafe.Pointer(c.r.req.tok)
+	if c := t.s.cur; c != nil && c.bd.req != nil && c.onX() {
+		if !t.internal() {
+			t.bd.spawnTok = unsafe.Pointer(&c.bd.req.tok)
 		}
 		return
 	}
 	raceTry(runtime.RaceRelease, unsafe.Pointer(t), 0, raceMaxDepth)
-	t.r.rtok = unsafe.Pointer(t)
+	raceTry(runtime.RaceRelease, unsafe.Pointer(t), raceKitDepth, raceKitDepth+raceMaxDepth)
+	t.bd.spawnTok = unsafe.Pointer(t)
 }
 
 // raceStartTok is what a new task acquires first (raceSpawned's).
 //
 //go:norace
-func raceStartTok(t *Task) unsafe.Pointer { return t.r.rtok }
+func raceStartTok(t *Task) unsafe.Pointer { return t.bd.spawnTok }
 
 // raceFirst is a kit goroutine's first act, before it reads anything: a
 // go statement made with sync hidden gives the child an empty clock, so
@@ -410,8 +373,8 @@ func (c *Chan[T]) raceInit() {
 //
 //go:norace
 func (s *Scheduler) curTok() unsafe.Pointer {
-	if t := s.cur; t != nil && t.r.req != nil && raceOnX(t) {
-		return unsafe.Pointer(t.r.req.tok)
+	if t := s.cur; t != nil && t.bd.req != nil && t.onX() {
+		return unsafe.Pointer(&t.bd.req.tok)
 	}
 	return nil
 }
@@ -425,8 +388,8 @@ func (s *Scheduler) bAcquire(p unsafe.Pointer) {
 	if p == nil {
 		return
 	}
-	if t := s.cur; t != nil && t.r.req != nil && raceOnX(t) {
-		t.r.req.acq = append(t.r.req.acq, p)
+	if t := s.cur; t != nil && t.bd.req != nil && t.onX() {
+		t.bd.req.acq = append(t.bd.req.acq, p)
 		return
 	}
 	raceAtAlways(runtime.RaceAcquire, p) // nothing on the kit domain

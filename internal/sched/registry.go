@@ -206,6 +206,19 @@ func isLibraryFrame(fn string) bool {
 // callerStack is the current goroutine's stack from the first frame
 // outside this library (for misuse reports).
 func callerStack() string {
+	st := callerStackHere()
+	// BD: on a task's executor, the user half's frames too (the
+	// program's call that led here), asked of it.
+	if t := CurrentTask(); t != nil && t.s != nil && t.onX() {
+		if u := t.s.bdUserStack(); u != "" {
+			st += "\n" + u
+		}
+	}
+	return st
+}
+
+// callerStackHere is callerStack's frames on the calling goroutine.
+func callerStackHere() string {
 	lines := strings.Split(strings.TrimSpace(string(debug.Stack())), "\n")
 	var out []string
 	for i := 1; i+1 < len(lines); i += 2 {
@@ -222,3 +235,29 @@ func callerStack() string {
 // exists in this process: zero-value primitives check it before paying
 // for a goroutine lookup.
 func Active() bool { return activeNow() }
+
+// executorStack is userStack on a task's executor (BD): the frames from
+// the one that panicked down to the request's call, the kit's own
+// frames above the user's code left out.
+func executorStack() string {
+	lines := strings.Split(strings.TrimSpace(string(debug.Stack())), "\n")
+	start := 1
+	for i := 1; i+1 < len(lines); i += 2 {
+		if strings.HasPrefix(lines[i], "panic(") {
+			start = i + 2
+			break
+		}
+	}
+	var out []string
+	for i := start; i+1 < len(lines); i += 2 {
+		fn := lines[i]
+		if strings.HasPrefix(fn, "github.com/prince776/go-dst-kit/internal/sched.(*executor).call") {
+			break
+		}
+		if len(out) == 0 && isLibraryFrame(fn) {
+			continue // library frames above the user's (or a device's) code
+		}
+		out = append(out, fn, lines[i+1])
+	}
+	return strings.Join(out, "\n")
+}

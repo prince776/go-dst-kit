@@ -42,6 +42,11 @@ import (
 // fdatasync on an os.File where the platform has it, else Sync, which
 // does more.
 func Fdatasync(f File) error {
+	if d, ok := f.(devRouted); ok {
+		var err error
+		d.devRoute(func(in any) { err = Fdatasync(in.(File)) })
+		return err
+	} // BD: on the device side, through the wrapper
 	if d, ok := As[interface{ Fdatasync() error }](f); ok {
 		return d.Fdatasync()
 	}
@@ -56,6 +61,11 @@ func Fdatasync(f File) error {
 // can't fail for want of space: with the file's Preallocate, else
 // fallocate on an os.File on Linux, else nothing (nil).
 func Preallocate(f File, off, n int64) error {
+	if d, ok := f.(devRouted); ok {
+		var err error
+		d.devRoute(func(in any) { err = Preallocate(in.(File), off, n) })
+		return err
+	} // BD: on the device side, through the wrapper
 	if p, ok := As[interface{ Preallocate(off, n int64) error }](f); ok {
 		return p.Preallocate(off, n)
 	}
@@ -80,6 +90,17 @@ func FreeSpace(fsys FS) (free uint64, ok bool) {
 // nothing). A simulated disk gives the contents when mapped; later
 // writes don't show through.
 func MmapRead(f File) (data []byte, unmap func() error, err error) {
+	if d, ok := f.(devRouted); ok {
+		var inner func() error
+		d.devRoute(func(in any) { data, inner, err = MmapRead(in.(File)) })
+		if err != nil || inner == nil {
+			return data, inner, err
+		}
+		return data, func() (err error) {
+			d.devRoute(func(any) { err = inner() })
+			return
+		}, nil
+	} // BD: on the device side, through the wrapper
 	if m, ok := As[interface {
 		MmapRead() ([]byte, func() error, error)
 	}](f); ok {

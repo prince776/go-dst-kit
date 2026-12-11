@@ -247,6 +247,8 @@ func init() {
 
 // samplerRegister adds a watcher, starting the sampler on the first, and
 // returns how to unregister (the sampler stops when the last is gone).
+//
+//go:norace
 func samplerRegister() func() {
 	sampler.mu.Lock()
 	sampler.serving++
@@ -256,14 +258,23 @@ func samplerRegister() func() {
 		go samplerRun()
 	}
 	sampler.mu.Unlock()
-	return func() {
-		sampler.mu.Lock()
-		sampler.serving--
-		if sampler.serving == 0 {
-			sampler.changed.Broadcast() // no one to serve: the sampler stops
-		}
-		sampler.mu.Unlock()
+	return samplerUnregister
+}
+
+// samplerUnregister is samplerRegister's undo. (go:norace, as
+// samplerRegister: the race spike hides the watcher's sync, sampler.mu's
+// edges with it, so its accesses to the sampler's fields would be races
+// with the sampler's that sampler.mu orders. Design D's POC: D has no
+// filter rule for the kit's goroutines.)
+//
+//go:norace
+func samplerUnregister() {
+	sampler.mu.Lock()
+	sampler.serving--
+	if sampler.serving == 0 {
+		sampler.changed.Broadcast() // no one to serve: the sampler stops
 	}
+	sampler.mu.Unlock()
 }
 
 // profileHook, set by tests only, runs when the sampler has taken a
@@ -438,8 +449,11 @@ func classify(frames []frame) (sample, bool) {
 	isTask := false
 	for _, f := range frames {
 		if strings.Contains(f.fn, schedPkg) {
-			if strings.Contains(f.fn, schedPkg+"(*Task).main") {
+			if strings.Contains(f.fn, schedPkg+"(*Task).main") || strings.Contains(f.fn, schedPkg+"(*executor).call") { // Design D: a task's executor running its device call
 				isTask = true
+				continue
+			}
+			if strings.Contains(f.fn, schedPkg+"(*executor).run") { // an idle one has only this
 				continue
 			}
 			return sample{}, false // parked in the scheduler, or in its own code

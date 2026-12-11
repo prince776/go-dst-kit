@@ -245,6 +245,13 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
+
+// Err and cancel are go:norace (Design D's POC, which has no filter
+// rule for the kit's code): c.err stands for context's atomic err, and
+// its order is the explicit edge (RaceRelease in cancel, RaceAcquire
+// here).
+//
+//go:norace
 func (c *simCtx) Err() error {
 	if c.foreign("Err") {
 		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
@@ -289,6 +296,7 @@ func (c *simCtx) AfterFunc(f func()) (stop func() bool) {
 	}
 }
 
+//go:norace
 func (c *simCtx) cancel(err, cause error) {
 	if c.err != nil {
 		return
@@ -331,13 +339,21 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
 		inc := c.w.m.Inc()
+		orig := f // its name, the goroutine's
+		if c.w.s.OnDeviceSide() {
+			// Design D (the race POC): registered by device code (a
+			// device's dial, on the caller's context), f is device code:
+			// its goroutine runs it on the device side.
+			g, s := f, c.w.s
+			f = func() { s.Device(g) }
+		}
 		name := ""
 		if sched.RaceSim() {
-			name = funcName(f) // on the caller's task, not the canceller's (race spike)
+			name = funcName(orig) // on the caller's task, not the canceller's (race spike)
 		}
 		return c.AfterFunc(func() {
 			if name == "" {
-				name = funcName(f)
+				name = funcName(orig)
 			}
 			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
 			c.w.s.SpawnFor(inc, "AfterDone "+name, f)

@@ -101,7 +101,14 @@ func (s *Sim) Machine(name string) *Machine {
 }
 
 // AddMachine creates a machine.
-func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
+func (s *Sim) AddMachine(name string, opts MachineOptions) (m *Machine) {
+	// BD (the race POC): the kit's work, devices made and attached, on
+	// the kit's side when a task adds a host (dsttest's setup).
+	s.S.Kit(func() { m = s.addMachine(name, opts) })
+	return m
+}
+
+func (s *Sim) addMachine(name string, opts MachineOptions) *Machine {
 	if _, ok := s.machines[name]; ok {
 		panic("simworld: duplicate host " + name)
 	}
@@ -254,7 +261,7 @@ func (m *Machine) Crash() {
 	}
 	for _, c := range m.parts {
 		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
-			cr.Crash()
+			m.devHook(c, cr.Crash)
 		}
 	}
 	if self != nil {
@@ -298,7 +305,7 @@ func (m *Machine) PowerOn() []*Process {
 		s.Restart(m.Dev)
 		for _, c := range m.parts {
 			if r, ok := dst.As[sim.Restarter](c.Value); ok {
-				r.Restart()
+				m.devHook(c, r.Restart)
 			}
 		}
 	}
@@ -338,7 +345,7 @@ func (m *Machine) Freeze() {
 	m.Frozen = true
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Pause()
+			m.devHook(c, p.Pause)
 		}
 	}
 }
@@ -350,7 +357,7 @@ func (m *Machine) Unfreeze() {
 	m.Frozen = false
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Resume()
+			m.devHook(c, p.Resume)
 		}
 	}
 }
@@ -369,4 +376,18 @@ func (m *Machine) Down() bool { return m.down }
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// devHook runs a lifecycle hook of the host's component c (Crash,
+// Restart, Pause, Resume, ProcessGone) on the device side (Design D, the
+// race POC: sched.Scheduler.Device), unless c is a named device, which
+// is program code (dst.Device) and runs where it is called.
+func (m *Machine) devHook(c Comp, fn func()) {
+	for _, n := range m.Comps {
+		if n.Name == c.Name {
+			fn()
+			return
+		}
+	}
+	m.sim.S.Device(fn)
 }

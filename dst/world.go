@@ -226,6 +226,10 @@ func newWorld(sp worldhook.Spec) *World {
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
 	}
+	// Design D (the race POC): a simulated World's devices run on the
+	// device side (devwrap.go).
+	w.fs = wrapSimFS(w.s, w.fs)
+	w.net = wrapSimNet(w.s, w.net)
 	w.devices = sp.Devices
 	if sp.Machine != nil {
 		sp.Machine.World = w
@@ -478,7 +482,7 @@ func (w *World) FS() FS {
 	if w.fs == nil {
 		panic("dst: this World has no filesystem")
 	}
-	return raceWrapFS(w, w.fs) // the race POC's Design B: the kit's executors run it
+	return w.fs
 }
 
 // Net is the World's network.
@@ -489,7 +493,7 @@ func (w *World) Net() Net {
 	if w.s != nil {
 		w.deadUse("use the network")
 	}
-	return raceWrapNet(w, w.net) // the race POC's Design B: the kit's executors run it
+	return w.net
 }
 
 // deadUse fails the run as misuse when w is a dead host's World (powered

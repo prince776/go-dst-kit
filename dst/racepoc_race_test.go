@@ -42,10 +42,16 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/racecorpus"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
+	"github.com/prince776/go-dst-kit/internal/racecorpus/racefault"
+	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs"
+	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/hubnet"
 	"github.com/prince776/go-dst-kit/internal/racereport"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/realworld"
 )
@@ -67,10 +73,16 @@ type pocCase struct {
 	// plain run. parallel runs two simulations at once in the process.
 	plant    string
 	parallel bool
+	// userNet: the network is a user-written one (userdev/hubnet, a copy
+	// of the examples' hubnet) instead of simnet (Design D's POC).
+	userNet bool
 	// planted tells the planted race from anything else, given each
 	// side's attribution (attribute); nil: both sides in the corpus's
 	// program files.
 	planted func(a, b racereport.Frame) bool
+	// harness (Design BD's POC) runs the case through dsttest instead of
+	// prog: a run with faults.
+	harness func(seed uint64) error
 }
 
 //go:noinline
@@ -156,17 +168,45 @@ func kvDevice(alias bool) func(m *simworld.MachineOptions) {
 	}
 }
 
-func flushDisk(m *simworld.MachineOptions) {
-	m.NewDisk = func(env *devenv.Env, mount string) device.Disk {
-		return racedev.NewFlushDisk(env, simdisk.New(env, env.Defaults.(simdisk.Options)))
+func flushDisk(m *simworld.MachineOptions) { flushDiskOn(builtinDisk)(m) }
+
+func retainDisk(retain bool) func(m *simworld.MachineOptions) {
+	return retainDiskOn(builtinDisk, retain)
+}
+
+// The base disk a case's devices sit on (Design D's POC runs each disk
+// case on both): the built-in simdisk, or a user-written disk
+// (userdev/blobfs, a copy of the examples' blobfs).
+type baseDisk func(env *devenv.Env) device.Disk
+
+func builtinDisk(env *devenv.Env) device.Disk {
+	return simdisk.New(env, env.Defaults.(simdisk.Options))
+}
+func userDisk(env *devenv.Env) device.Disk { return blobfs.New(env, blobfs.Bugs{}) }
+
+func onDisk(base baseDisk) func(m *simworld.MachineOptions) {
+	return func(m *simworld.MachineOptions) {
+		m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return base(env) }
 	}
 }
 
-func retainDisk(retain bool) func(m *simworld.MachineOptions) {
+func flushDiskOn(base baseDisk) func(m *simworld.MachineOptions) {
+	return func(m *simworld.MachineOptions) {
+		m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return racedev.NewFlushDisk(env, base(env)) }
+	}
+}
+
+func retainDiskOn(base baseDisk, retain bool) func(m *simworld.MachineOptions) {
 	return func(m *simworld.MachineOptions) {
 		m.NewDisk = func(env *devenv.Env, mount string) device.Disk {
-			return &racedev.RetainDisk{Disk: simdisk.New(env, env.Defaults.(simdisk.Options)), Retain: retain}
+			return &racedev.RetainDisk{Disk: base(env), Retain: retain}
 		}
+	}
+}
+
+func leakDiskOn(base baseDisk, leak bool) func(m *simworld.MachineOptions) {
+	return func(m *simworld.MachineOptions) {
+		m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return &racedev.LeakDisk{Disk: base(env), Leak: leak} }
 	}
 }
 
@@ -206,7 +246,9 @@ func deviceOrHandOff(a, b racereport.Frame) bool {
 	return deviceVsProgram(a, b) || isProgram(a) && isProgram(b)
 }
 
-func isDev(f racereport.Frame) bool { return strings.Contains(f.File, "/racecorpus/racedev/") }
+func isDev(f racereport.Frame) bool {
+	return strings.Contains(f.File, "/racecorpus/racedev/") || strings.Contains(f.File, "/racecorpus/userdev/")
+}
 func isProgram(f racereport.Frame) bool {
 	return strings.HasSuffix(f.File, "/dst/racepoc_race_test.go") || strings.HasSuffix(f.File, "/dst/racesim_race_test.go") ||
 		strings.Contains(f.File, "/internal/racecorpus/") && !isDev(f)
@@ -528,6 +570,68 @@ var pocCases = []pocCase{
 
 var checked = &box{}
 
+// deviceCases (Design D's POC, kind 1d): program vs program across a
+// device. A program reads what a device returned (an address, an error,
+// a FileInfo, directory entries: memory the device side allocated); a
+// write made before an f.Write is read after an f.ReadAt that saw it
+// (Go's ioSync edge orders them: safe under plain -race); the same with a
+// Stat in place of the read (no ioSync edge: racy).
+var deviceCases = []pocCase{
+	{name: "1d/device-results-safe", kind: "1d", real: true, prog: func(w *dst.World) {
+		f := pocFile(w, "hello")
+		f.Close()
+		ln, err := w.Net().Listen("tcp", "localhost:0")
+		if err != nil {
+			panic(err)
+		}
+		wait2(w, func() {
+			fi, err := w.FS().Stat("poc.txt")
+			if err == nil {
+				use(fi.Size())
+				use(fi.Name())
+			}
+			_, err = w.FS().OpenFile("missing", os.O_RDONLY, 0)
+			use(err.Error())
+		}, func() {
+			use(ln.Addr().String())
+			es, _ := w.FS().ReadDir(".")
+			for _, e := range es {
+				use(e.Name())
+			}
+		})
+		ln.Close()
+	}},
+	{name: "1d/write-then-read-iosync-safe", kind: "1d", real: true, prog: func(w *dst.World) {
+		f := pocFile(w, "")
+		b := &box{}
+		wait2(w, func() { b.x = 1; f.WriteAt([]byte("hello"), 0) }, func() {
+			buf := make([]byte, 5)
+			for {
+				if n, err := f.ReadAt(buf, 0); n == 5 && err == nil {
+					break
+				}
+				w.Sleep(time.Millisecond)
+			}
+			use(b.x)
+		})
+		f.Close()
+	}},
+	{name: "1d/write-then-stat-racy", kind: "1d", racy: true, real: true, prog: func(w *dst.World) {
+		f := pocFile(w, "")
+		b := &box{}
+		wait2(w, func() { b.x = 1; f.WriteAt([]byte("hello"), 0) }, func() {
+			for {
+				if fi, err := w.FS().Stat("poc.txt"); err == nil && fi.Size() == 5 {
+					break
+				}
+				w.Sleep(time.Millisecond)
+			}
+			use(b.x)
+		})
+		f.Close()
+	}},
+}
+
 // nopFile is a dst.File that does nothing (the plain analog's).
 type nopFile struct{ dst.File }
 
@@ -541,7 +645,84 @@ func allPOCCases() []pocCase {
 	for _, c := range raceCases { // step 1's table: app vs app (kind 1)
 		out = append(out, pocCase{name: "1/" + c.name, kind: "1", racy: c.racy, real: true, prog: c.prog})
 	}
-	return append(out, pocCases...)
+	out = append(out, pocCases...)
+	out = append(out, deviceCases...)
+	out = append(out, leakCases(builtinDisk, "builtin")...)
+	out = append(out, leakCases(userDisk, "user")...)
+	out = append(out, faultCases()...)
+	return append(out, userVariants()...)
+}
+
+// userVariants (Design D's POC): every case whose devices are the
+// built-in disk or network, again on user-written ones (userdev's blobfs
+// and hubnet: the examples' user-written devices, copied unchanged): the
+// results must be the same.
+func userVariants() []pocCase {
+	var out []pocCase
+	for _, c := range append(append([]pocCase{}, pocCases...), deviceCases...) {
+		v := c
+		v.name = c.name + "+user"
+		switch c.name {
+		case "2a/net-write-buf-mutated", "2a/net-write-buf-safe", "2a/net-read-buf-read", "2a/net-read-buf-safe":
+			v.userNet = true
+		case "2a/disk-write-buf-mutated", "2a/disk-write-buf-safe", "2a/disk-read-buf-read", "2a/disk-read-buf-safe":
+			v.mo = onDisk(userDisk)
+		case "2a/custom-disk-write-buf-mutated", "2a/custom-disk-write-buf-safe", "3sim/custom-disk-busy-safe":
+			v.mo = flushDiskOn(userDisk)
+		case "2b/disk-retains-write-buf":
+			v.mo = retainDiskOn(userDisk, true)
+		case "2b/disk-retains-safe":
+			v.mo = retainDiskOn(userDisk, false)
+		case "3sim/busy-safe", "1d/device-results-safe", "1d/write-then-read-iosync-safe", "1d/write-then-stat-racy":
+			v.mo, v.userNet = onDisk(userDisk), true
+		default:
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// leakCases (Design D's POC, kind 2b): a user-written disk (racedev's
+// LeakDisk) leaks its own memory to the program through MmapRead, over
+// the base disk given; the program writes it while the device reads it,
+// or reads it while the device writes it; each with a twin whose disk
+// copies.
+func leakCases(base baseDisk, on string) []pocCase {
+	writes := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		data, _, _ := dst.MmapRead(f)
+		b := make([]byte, 5)
+		wait2(w, func() { copy(data, "jello") }, func() { f.ReadAt(b, 0) })
+		f.Close()
+	}
+	writesPlain := func(leak bool) func() {
+		return func() {
+			f := racedev.NewLeakFile(&racedev.MemFile{B: []byte("hello")}, leak)
+			data, _, _ := f.MmapRead()
+			b := make([]byte, 5)
+			plain2(func() { copy(data, "jello") }, func() { f.ReadAt(b, 0) })
+		}
+	}
+	reads := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		data, _, _ := dst.MmapRead(f)
+		wait2(w, func() { use(data[0]) }, func() { f.WriteAt([]byte("jello"), 0) })
+		f.Close()
+	}
+	readsPlain := func(leak bool) func() {
+		return func() {
+			f := racedev.NewLeakFile(&racedev.MemFile{B: []byte("hello")}, leak)
+			data, _, _ := f.MmapRead()
+			plain2(func() { use(data[0]) }, func() { f.WriteAt([]byte("jello"), 0) })
+		}
+	}
+	return []pocCase{
+		{name: "2b/disk-leak-program-writes-on-" + on, kind: "2b", racy: true, mo: leakDiskOn(base, true), planted: deviceVsProgram, prog: writes, plain: writesPlain(true)},
+		{name: "2b/disk-leak-program-writes-safe-on-" + on, kind: "2b", mo: leakDiskOn(base, false), prog: writes, plain: writesPlain(false)},
+		{name: "2b/disk-leak-device-writes-on-" + on, kind: "2b", racy: true, mo: leakDiskOn(base, true), planted: deviceVsProgram, prog: reads, plain: readsPlain(true)},
+		{name: "2b/disk-leak-device-writes-safe-on-" + on, kind: "2b", mo: leakDiskOn(base, false), prog: reads, plain: readsPlain(false)},
+	}
 }
 
 const pocEnv = "DST_POCCASE"
@@ -709,6 +890,15 @@ func runPOC(t *testing.T, dir string, c pocCase, mode string, seed uint64) ([]ra
 			rules.Devices[pkg] = true
 			rules.DeviceTypes[typ] = true
 		}
+		if p, ok := strings.CutPrefix(l, "POCKITG "); ok {
+			var g int
+			var run uint64
+			fmt.Sscan(p, &g, &run)
+			if rules.KitGoroutines == nil {
+				rules.KitGoroutines = map[int]uint64{}
+			}
+			rules.KitGoroutines[g] = run
+		}
 		if strings.HasPrefix(l, "POCERR") {
 			t.Errorf("%s %s seed %d: %s", c.name, mode, seed, l)
 		}
@@ -752,6 +942,9 @@ func runPOCChild(spec string) {
 	case "sim", "plainsim":
 		run := func() {
 			opts := simworld.Options{Seed: seed}
+			if c.userNet {
+				opts.NewNet = func(env *devenv.Env) device.Network { return hubnet.New(env, hubnet.Bugs{}) }
+			}
 			if c.check != nil {
 				opts.AfterStep = c.check
 			}
@@ -776,6 +969,13 @@ func runPOCChild(spec string) {
 				}
 			}
 		}
+		if c.harness != nil {
+			run = func() {
+				if err := c.harness(seed); err != nil {
+					fmt.Printf("POCERR %v\n", strings.ReplaceAll(err.Error(), "\n", " | "))
+				}
+			}
+		}
 		if c.parallel {
 			var wg sync.WaitGroup
 			for range 2 {
@@ -785,6 +985,9 @@ func runPOCChild(spec string) {
 			wg.Wait()
 		} else {
 			run()
+		}
+		for g, run := range sched.RaceKitGoroutines() {
+			fmt.Printf("POCKITG %d %d\n", g, run)
 		}
 	}
 }
@@ -858,4 +1061,86 @@ func pocKey(rules racereport.Rules, r racereport.Report) string {
 		return top + " (attr " + filepath.Base(f.File) + fmt.Sprintf(":%d", f.Line) + ")" + created
 	}
 	return r.Accesses[0].Op + " " + side(r.Accesses[0]) + "  vs  " + r.Accesses[1].Op + " " + side(r.Accesses[1])
+}
+
+// faultCases (Design BD's POC): fault code is public, so a user-written
+// fault (racefault: its own unlocked state across Wait, Choose, Inject
+// and its Undo, and a link cut) must be treated exactly as a built-in
+// one (link.cut): both quiet on the same workload; and the user fault's
+// state read by the program unsynchronized is a race (the injector's
+// goroutine writes it), as it is in plain Go.
+func faultCases() []pocCase {
+	workload := func(h *dsttest.Harness, read func()) {
+		srv := h.Host("srv", func(w *dst.World) {
+			l, err := w.Net().Listen("tcp", ":7")
+			if err != nil {
+				return
+			}
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				w.Go(func() {
+					buf := make([]byte, 16)
+					for {
+						n, err := c.Read(buf)
+						if err != nil {
+							c.Close()
+							return
+						}
+						c.Write(buf[:n])
+					}
+				})
+			}
+		})
+		_ = srv
+		h.Host("cli", func(w *dst.World) {
+			for i := 0; ; i++ {
+				w.Sleep(30 * time.Millisecond)
+				if read != nil {
+					read()
+				}
+				c, err := w.Net().Dial("tcp", "srv:7")
+				if err != nil {
+					continue
+				}
+				c.SetDeadline(w.Now().Add(100 * time.Millisecond))
+				c.Write([]byte("ping"))
+				buf := make([]byte, 16)
+				c.Read(buf)
+				c.Close()
+			}
+		})
+	}
+	run := func(seed uint64, faults fault.Mix, read func()) error {
+		r := dsttest.RunSeed(seed, dsttest.Options{Faults: faults, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *dsttest.Harness) {
+			workload(h, read)
+		}, nil)
+		if r.Err != nil {
+			return fmt.Errorf("%s", r.Err)
+		}
+		return nil
+	}
+	user := func(st *racefault.State) fault.Mix {
+		return fault.Mix{}.With(racefault.Fault{St: st, Every: 40 * time.Millisecond})
+	}
+	return []pocCase{
+		{name: "fault/builtin-link-cut-safe", kind: "fault", harness: func(seed uint64) error {
+			return run(seed, fault.Enable("link.cut").Set("link.cut", fault.OffShare(0)), nil)
+		}},
+		{name: "fault/user-fault-safe", kind: "fault", harness: func(seed uint64) error {
+			return run(seed, user(&racefault.State{}), nil)
+		}},
+		{name: "fault/user-fault-state-read-racy", kind: "fault", racy: true, harness: func(seed uint64) error {
+			st := &racefault.State{}
+			return run(seed, user(st), func() { use(st.Injected) })
+		}, plain: func() {
+			st := &racefault.State{}
+			done := make(chan bool)
+			go func() { st.Injected++; done <- true }()
+			use(st.Injected)
+			<-done
+		}},
+	}
 }

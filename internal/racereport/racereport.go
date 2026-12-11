@@ -298,6 +298,10 @@ type Rules struct {
 	// race in practice (the kit's docs teach that style). A race with
 	// either side in non-test code is always kept.
 	KeepHarness bool
+	// KitGoroutines (the race POC's Design BD) maps each kit goroutine of
+	// a run (its loop, executors, device goroutines) to the run: two of
+	// one run take its baton in turn.
+	KitGoroutines map[int]uint64
 }
 
 // receiver is the frame's method receiver type as "pkg.Name" ("" for a
@@ -332,11 +336,33 @@ type Side struct {
 
 // Place finds an access's first frame outside the standard library and
 // the runtime, and whose code it is.
+//
+// A hand-off annotation (dst.DeviceReads, dst.DeviceWrote: a device's
+// read or write of the program's buffer, recorded on the caller's
+// goroutine, as syscall.Write and Read record theirs) is placed at the
+// program's call: the first frame past it that is neither the kit's nor
+// a device's (the race POC's boundary fix). With none, it is
+// unattributed (kept).
 func (ru Rules) Place(a Access) Side {
-	for _, f := range a.Frames {
+	handoff := false
+	for i, f := range a.Frames {
+		if i == 0 && HandOff(f) {
+			handoff = true
+			continue
+		}
 		pkg := f.Pkg()
 		if Std(pkg) {
 			continue
+		}
+		if !handoff && ru.Kit != "" && pkg == ru.Kit+"/dst" && (strings.HasSuffix(f.Func, ".DeviceReads") || strings.HasSuffix(f.Func, ".DeviceWrote")) {
+			handoff = true
+			continue
+		}
+		if handoff {
+			if s := ru.Place(Access{Frames: []Frame{f}}); s.Owner == "kit" || s.Owner == "device" {
+				continue
+			}
+			return Side{f, "program"}
 		}
 		switch {
 		case ru.DeviceTypes[f.receiver()]:
@@ -349,6 +375,13 @@ func (ru Rules) Place(a Access) Side {
 			return Side{f, "kit"}
 		}
 		return Side{f, "program"}
+	}
+	if handoff {
+		// No program frame shows (a function with no instrumented access
+		// of its own, a closure calling a Write, has no frame in the race
+		// runtime's stack): unattributed, so kept, as any access that
+		// can't be placed.
+		return Side{Owner: "unattributed"}
 	}
 	return Side{Owner: "unattributed"}
 }

@@ -2,17 +2,12 @@
 
 package sched
 
-import (
-	"os"
-	"unsafe"
-)
+import "unsafe"
 
 // The race spike's hooks, without -race: nothing (see racesim_race.go).
 
 const raceSim = false
 
-// kitRoute: scratch, B's routing without -race (DST_B_ALWAYS=1).
-var kitRoute = os.Getenv("DST_B_ALWAYS") == "1"
 const raceNoSink = false
 const raceChecks = false
 

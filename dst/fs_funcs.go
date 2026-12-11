@@ -141,6 +141,11 @@ func CreateTemp(fsys FS, dir, pattern string) (File, error) {
 // FileChmod is (*os.File).Chmod on f. A File without a Chmod method
 // returns errors.ErrUnsupported.
 func FileChmod(f File, mode fs.FileMode) error {
+	if d, ok := f.(devRouted); ok {
+		var err error
+		d.devRoute(func(in any) { err = FileChmod(in.(File), mode) })
+		return err
+	} // BD: on the device side, through the wrapper
 	if c, ok := As[interface{ Chmod(fs.FileMode) error }](f); ok {
 		return c.Chmod(mode)
 	}
@@ -150,6 +155,12 @@ func FileChmod(f File, mode fs.FileMode) error {
 // Readdirnames is (*os.File).Readdirnames on f: f's own when it has one,
 // else the names of f.ReadDir(n).
 func Readdirnames(f File, n int) ([]string, error) {
+	if d, ok := f.(devRouted); ok {
+		var names []string
+		var err error
+		d.devRoute(func(in any) { names, err = Readdirnames(in.(File), n) })
+		return names, err
+	} // BD: on the device side, through the wrapper
 	if r, ok := As[interface{ Readdirnames(int) ([]string, error) }](f); ok {
 		return r.Readdirnames(n)
 	}
@@ -165,6 +176,12 @@ func Readdirnames(f File, n int) ([]string, error) {
 // FileInfos of f.ReadDir(n) (an entry removed in between is skipped, as
 // os does).
 func Readdir(f File, n int) ([]fs.FileInfo, error) {
+	if d, ok := f.(devRouted); ok {
+		var infos []fs.FileInfo
+		var err error
+		d.devRoute(func(in any) { infos, err = Readdir(in.(File), n) })
+		return infos, err
+	} // BD: on the device side, through the wrapper
 	if r, ok := As[interface {
 		Readdir(int) ([]fs.FileInfo, error)
 	}](f); ok {
@@ -196,6 +213,11 @@ func WalkDir(fsys FS, root string, fn fs.WalkDirFunc) error {
 	}](fsys); ok {
 		return w.WalkDir(root, fn)
 	}
+	return walkDirOver(fsys, root, fn)
+}
+
+// walkDirOver is WalkDir's algorithm over fsys's Stat and ReadDir.
+func walkDirOver(fsys FS, root string, fn fs.WalkDirFunc) error {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		err = fn(root, nil, err)
@@ -245,6 +267,11 @@ func Walk(fsys FS, root string, fn filepath.WalkFunc) error {
 	}](fsys); ok {
 		return w.Walk(root, fn)
 	}
+	return walkOver(fsys, root, fn)
+}
+
+// walkOver is Walk's algorithm over fsys's Stat and ReadDir.
+func walkOver(fsys FS, root string, fn filepath.WalkFunc) error {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		err = fn(root, nil, err)

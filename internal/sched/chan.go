@@ -1,6 +1,9 @@
 package sched
 
-import "fmt"
+import (
+	"fmt"
+	"unsafe"
+)
 
 // Chan is a model of a Go channel whose waits the scheduler sees. It
 // follows the Go runtime's semantics: values are FIFO, blocked senders and
@@ -73,7 +76,9 @@ func NewChan[T any](s *Scheduler, size int) *Chan[T] {
 	if size < 0 {
 		panic(RuntimeError("makechan: size out of range"))
 	}
-	return &Chan[T]{s: s, id: s.NextID(), size: size}
+	c := &Chan[T]{s: s, id: s.NextID(), size: size}
+	forceEscape(c) // BD: on the heap always (hidden: an executor holds it)
+	return c
 }
 
 // ObjID is c's number in a run recording its steps (YieldOn).
@@ -318,6 +323,7 @@ func (c *Chan[T]) Sched() *Scheduler { return c.s }
 //go:norace
 func (c *Chan[T]) SendReady() bool {
 	if kitRoute {
+		c := c.hidden()
 		var r bool
 		c.s.Kit(func() { r = c.sendReadySync() })
 		return r
@@ -330,6 +336,7 @@ func (c *Chan[T]) SendReady() bool {
 //go:norace
 func (c *Chan[T]) TrySend(v T) bool {
 	if kitRoute {
+		c := c.hidden()
 		var r bool
 		c.s.Kit(func() { r = c.trySendSync(v) })
 		return r
@@ -342,6 +349,7 @@ func (c *Chan[T]) TrySend(v T) bool {
 //go:norace
 func (c *Chan[T]) RecvReady() bool {
 	if kitRoute {
+		c := c.hidden()
 		var r bool
 		c.s.Kit(func() { r = c.recvReadySync() })
 		return r
@@ -354,6 +362,7 @@ func (c *Chan[T]) RecvReady() bool {
 //go:norace
 func (c *Chan[T]) Send(v T) {
 	if kitRoute {
+		c := c.hidden()
 		c.s.Kit(func() { c.sendSync(v) })
 		return
 	}
@@ -365,6 +374,7 @@ func (c *Chan[T]) Send(v T) {
 //go:norace
 func (c *Chan[T]) Close() {
 	if kitRoute {
+		c := c.hidden()
 		c.s.Kit(func() { c.closeSync() })
 		return
 	}
@@ -376,6 +386,7 @@ func (c *Chan[T]) Close() {
 //go:norace
 func (c *Chan[T]) CloseNow() {
 	if kitRoute {
+		c := c.hidden()
 		c.s.Kit(func() { c.closeNowSync() })
 		return
 	}
@@ -387,6 +398,7 @@ func (c *Chan[T]) CloseNow() {
 //go:norace
 func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 	if kitRoute {
+		c := c.hidden()
 		var r *Waiter[T]
 		c.s.Kit(func() { r = c.enqueueRecvSync(sel, idx) })
 		return r
@@ -399,6 +411,7 @@ func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 //go:norace
 func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 	if kitRoute {
+		c := c.hidden()
 		var r *Waiter[T]
 		c.s.Kit(func() { r = c.enqueueSendSync(sel, idx, v) })
 		return r
@@ -411,6 +424,7 @@ func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 //go:norace
 func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 	if kitRoute {
+		c := c.hidden()
 		c.s.Kit(func() { v, ok, done = c.tryRecvSync() })
 		return
 	}
@@ -422,8 +436,18 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 //go:norace
 func (c *Chan[T]) Recv() (v T, ok bool) {
 	if kitRoute {
+		c := c.hidden()
 		c.s.Kit(func() { v, ok = c.recvSync() })
 		return
 	}
 	return c.recvSync()
 }
+
+// hidden is c, hidden from escape analysis (BD): a routed operation's
+// closure holds the channel, which would make every value c is reached
+// from leak, the real path's too (a select's cases and their callbacks:
+// TestRealPathAllocs). c is a heap object the caller holds meanwhile.
+//
+//go:nosplit
+//go:norace
+func (c *Chan[T]) hidden() *Chan[T] { return (*Chan[T])(noescape(unsafe.Pointer(c))) }
