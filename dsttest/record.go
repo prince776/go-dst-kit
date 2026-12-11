@@ -334,15 +334,26 @@ func (e *EndedError) hung() bool {
 }
 
 // RaceError is a data race the race detector found in a seed run in a
-// worker process (a -race build): its report.
+// worker process (a -race build): its report. When the seed also failed
+// on its own (a check, a panic), Unwrap returns that failure: errors.As
+// finds both, and the message shows both. The race stays the outer
+// error: a race detector report poisons the whole worker process, so it
+// decides the Kind.
 type RaceError struct {
 	Seed   uint64
 	Report string
+	err    error // the seed's own failure, if it had one
 }
 
 func (e *RaceError) Error() string {
-	return fmt.Sprintf("seed %d made a data race (the race detector's report, from its worker):\n%s", e.Seed, strings.TrimRight(e.Report, "\n"))
+	msg := fmt.Sprintf("seed %d made a data race (the race detector's report, from its worker):\n%s", e.Seed, strings.TrimRight(e.Report, "\n"))
+	if e.err != nil {
+		msg += "\nThe seed also failed: " + e.err.Error()
+	}
+	return msg
 }
+
+func (e *RaceError) Unwrap() error { return e.err }
 
 type EndedError struct {
 	Seed   uint64

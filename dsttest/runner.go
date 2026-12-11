@@ -490,7 +490,12 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 				rr.R = Result{Seed: p.Seed, Path: p, Err: fmt.Errorf("dsttest: decoding the result of %v: %v", p, err)}
 			}
 			if o.Race != "" { // [worker-races-reported]
-				rr.R.Err = &RaceError{Seed: rr.R.Seed, Report: o.Race}
+				// Keep the seed's own failure too: the race wraps it, so
+				// errors.As finds both and the message shows both. The race
+				// is the outer error: a race detector report poisons the
+				// whole worker process, so it decides the Kind.
+				race := &RaceError{Seed: rr.R.Seed, Report: o.Race, err: rr.R.Err}
+				rr.R.Err = race
 				rr.R.Kind = failureOf(rr.R.Err).Kind
 			}
 		}

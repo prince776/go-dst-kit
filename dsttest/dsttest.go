@@ -410,7 +410,10 @@
 //   - [worker-races-reported] In a -race build, a data race the race
 //     detector reports in a worker process during a seed's run fails
 //     that seed, and no other seed of that worker, with a RaceError
-//     carrying the detector's report.
+//     carrying the detector's report. A seed that also failed on its own
+//     keeps both: the RaceError wraps the seed's own failure, so errors.As
+//     finds each and the message shows each; the race decides the Kind,
+//     its report poisoning the whole worker process.
 //   - [path-roundtrip] A path parses back from its string as itself.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
