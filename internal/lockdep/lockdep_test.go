@@ -136,7 +136,8 @@ func TestTryLockNoEdge(t *testing.T) {
 // Verifies: [lockdep-recursive-read]
 // Fails if: a goroutine read-locking an RWMutex it already read-locks is
 // not reported, is reported more than once per lock, or read-locking a
-// second instance (or re-locking after an unlock) is.
+// second instance (or re-locking after an unlock, or a successful
+// TryRLock -- which could not have blocked) is.
 func TestRecursiveRead(t *testing.T) {
 	d := New()
 	rw := new(sync.RWMutex)
@@ -165,6 +166,16 @@ func TestRecursiveRead(t *testing.T) {
 	d.Acquire(t1, rw, sched.LockRead, false)
 	if d.nAll != 1 {
 		t.Fatalf("a re-locked-after-unlock RLock reported: %v", d.findings)
+	}
+	// A successful TryRLock of a read-held RWMutex is not recursion
+	// either: the try could not have blocked, so no writer arriving
+	// between the two read locks deadlocks the goroutine.
+	d2 := New()
+	rw2 := new(sync.RWMutex)
+	d2.Acquire(t1, rw2, sched.LockRead, false)
+	d2.Acquire(t1, rw2, sched.LockRead, true) // TryRLock succeeds under the RLock
+	if d2.nAll != 0 {
+		t.Fatalf("a TryRLock under an RLock reported as a recursive read lock: %v", d2.findings)
 	}
 }
 

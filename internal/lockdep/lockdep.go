@@ -31,7 +31,8 @@
 //     writer queues, so they are reported (conservatively: an RWMutex
 //     that never sees a writer can't).
 //   - a goroutine read-locking an RWMutex it already read-locks is its
-//     own finding: a writer arriving between the two deadlocks it.
+//     own finding: a writer arriving between the two deadlocks it. A
+//     successful TryRLock is not one (it could not have blocked).
 //   - the graph is per process incarnation: no edge crosses hosts or
 //     incarnations, so a restart begins fresh, and a package-level lock
 //     shared by several processes records each acquiring task's own
@@ -263,7 +264,9 @@ func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried b
 			// reports that first); what arrives is a read lock of a
 			// read-locked RWMutex: its own finding, a writer queueing
 			// between the two would deadlock it. No edge into the lock.
-			if kind == sched.LockRead {
+			// A successful TryRLock is not one: it could not have
+			// blocked, so no writer arriving in between deadlocks it.
+			if kind == sched.LockRead && !tried {
 				d.recursiveRead(g, lock, t)
 			}
 			g.held[t] = append(held, heldLock{lock, kind})

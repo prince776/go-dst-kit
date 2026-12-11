@@ -695,7 +695,8 @@
 //     queueing between the two reads would deadlock).
 //   - [lockdep-recursive-read] A goroutine read-locking an RWMutex it
 //     already read-locks is reported -- once per lock per incarnation,
-//     not for a second instance or a re-lock after an unlock.
+//     not for a second instance, a re-lock after an unlock, or a
+//     successful TryRLock (which could not have blocked).
 //   - [lockdep-tryleaves-no-edge] A successful TryLock adds no order
 //     into the lock it took (an order closed only through a try isn't a
 //     deadlock), but the try-held lock's outgoing orders are real and

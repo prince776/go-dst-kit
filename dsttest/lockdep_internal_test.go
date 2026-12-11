@@ -510,10 +510,11 @@ func TestLockdepReadReadWithWriter(t *testing.T) {
 // Fails if: a goroutine read-locking an RWMutex it already read-locks is
 // not reported as its own finding, is reported once per goroutine rather
 // than once per lock, or read-locking a second instance -- or re-locking
-// after an unlock -- is.
+// after an unlock -- or a successful TryRLock (which could not have
+// blocked) is.
 func TestLockdepRecursiveRead(t *testing.T) {
 	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
-		var rw1, rw2 dst.RWMutex
+		var rw1, rw2, rw3 dst.RWMutex
 		h.Go(func(w *dst.World) {
 			rw1.RLock()
 			rw1.RLock()   // recursive: a writer arriving between the two
@@ -531,6 +532,13 @@ func TestLockdepRecursiveRead(t *testing.T) {
 			rw1.RLock()
 			rw1.RUnlock()
 			rw1.RUnlock()
+		})
+		h.Go(func(w *dst.World) { // safe twin: a successful TryRLock under an
+			rw3.RLock() // RLock could not have blocked, so no writer arriving
+			if rw3.TryRLock() { // between the two deadlocks it: not recursion
+				rw3.RUnlock()
+			}
+			rw3.RUnlock()
 		})
 	}, nil)
 	var lo *LockOrderError

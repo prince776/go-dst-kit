@@ -73,7 +73,8 @@ Read locks take part, conservatively
 - A goroutine that read-locks a lock it already read-locks is reported
   on its own, once per lock per incarnation: a writer arriving between
   the two read locks would wedge the goroutine against itself
-  ([lockdep-recursive-read]).
+  ([lockdep-recursive-read]). A successful `TryRLock` is not one: it
+  could not have blocked, so no writer arriving in between wedges it.
 
 Several goroutines can hold one lock's read lock at once, so each
 reader's hold is tracked separately: one reader's `RUnlock` removes its
