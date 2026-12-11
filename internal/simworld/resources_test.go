@@ -1,9 +1,11 @@
 package simworld_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"runtime"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/simworld"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // openBy lists the open entries of the given kind and name, in ID order.
@@ -198,15 +201,20 @@ func TestResourceRegistration(t *testing.T) {
 	}
 }
 
-// Verifies: [leak-user-device]
+// Verifies: [leak-user-device] [as-unwraps]
 // A user-written device's handles register the same way the built-ins'
 // do: tracking sits at the World boundary, in the FS wrapper every
 // handle goes through, and the device carries nothing the kit looks for
 // -- testDisk below is an ordinary in-memory device.Disk with no hooks,
-// no annotations and no knowledge of tracking.
+// no annotations and no knowledge of tracking. The wrappers cost the
+// user nothing but a conversion: the handle is no longer the device's
+// concrete type, but dst.As reaches it through the wrappers, so a user
+// who needs the concrete type writes dst.As[*testFile](f) ([as-unwraps],
+// site/limits.md's R2 and its fix).
 // Fails if: a handle opened on the user-written disk goes unregistered,
-// or registers with the wrong kind, name, host, task or incarnation; or a
-// failed open registers an entry.
+// or registers with the wrong kind, name, host, task or incarnation; a
+// failed open registers an entry; the handle is the device's concrete
+// type despite the wrappers; or dst.As does not reach it.
 func TestResourceUserDevice(t *testing.T) {
 	sim := simworld.New(simworld.Options{Seed: 1, Watchdog: time.Minute, UseAfterClose: true})
 	db := sim.AddMachine("db", simworld.MachineOptions{
@@ -219,6 +227,15 @@ func TestResourceUserDevice(t *testing.T) {
 		f, err := w.FS().OpenFile("user.txt", os.O_RDWR, 0o644)
 		if err != nil {
 			panic(err)
+		}
+		// The wrapper is in the way of the direct assertion -- the fix
+		// for site/limits.md's R2 is dst.As, and it must work with
+		// tracking on (site/reference docs, GO-B's R2 line).
+		if _, ok := f.(*testFile); ok {
+			panic("the handle is the device's concrete type; the tracking wrapper is not in the way")
+		}
+		if tf, ok := dst.As[*testFile](f); !ok || tf.name != "user.txt" {
+			panic("dst.As does not reach the device's concrete file through the wrappers")
 		}
 		if _, err := f.Write([]byte("user data")); err != nil {
 			panic(err)
@@ -260,6 +277,106 @@ func TestResourceUserDevice(t *testing.T) {
 	}
 	if st := r.Stats(); st.Open != 1 || st.Closed != 0 {
 		t.Errorf("stats: %+v, want 1 open and none closed", st)
+	}
+}
+
+// Verifies: [leak-user-device]
+// A user-written network's handles register the same way the built-in
+// fabric's do, at the World boundary: testNet below is an ordinary
+// in-memory device.Network -- a listener, a dialled conn, the conn its
+// listener accepts, a packet conn -- with no hooks, no annotations and
+// no knowledge of tracking.
+// Fails if: a handle the user-written network makes goes unregistered,
+// or registers with the wrong kind, name, host, task, incarnation or
+// open site; the accepted conn registers under anything but the
+// listener's address and the accept's ordinal; a Close leaves its entry
+// open; or the run's workload fails.
+func TestResourceUserNetwork(t *testing.T) {
+	sim := simworld.New(simworld.Options{
+		Seed:     1,
+		Watchdog: time.Minute,
+		Leaks:    true,
+		NewNet:   func(env *devenv.Env) device.Network { return &testNet{} },
+	})
+	db := sim.AddMachine("db", simworld.MachineOptions{})
+	var mid []*resourcetrack.Entry // every handle open, before the two closes
+	db.Start = func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "localhost:7777")
+		if err != nil {
+			panic(err)
+		}
+		pc, err := w.Net().ListenPacket("udp", "localhost:5353")
+		if err != nil {
+			panic(err)
+		}
+		conn, err := w.Net().Dial("tcp", "localhost:7777")
+		if err != nil {
+			panic(err)
+		}
+		acc, err := ln.Accept()
+		if err != nil {
+			panic(err)
+		}
+		mid = sim.Resources().OpenEntries()
+		// Two of the four handles close; the listener and the accepted
+		// conn stay open for the run.
+		if err := pc.Close(); err != nil {
+			panic(err)
+		}
+		if err := conn.Close(); err != nil {
+			panic(err)
+		}
+		_ = ln
+		_ = acc
+		w.Sleep(time.Hour)
+	}
+	res := sim.Run(func(w *dst.World) {
+		db.Boot()
+		w.Sleep(100 * time.Millisecond)
+	})
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	r := sim.Resources()
+	if r == nil {
+		t.Fatal("tracking on: no registry")
+	}
+	// All four registered at open, each with the name the user asked
+	// for: the listener and the dialled conn by their address, the
+	// accepted conn by the listener's address and the accept's ordinal
+	// (never by asking the conn where its peer is), the packet conn by
+	// its address.
+	for i, wnt := range []struct{ kind, name string }{
+		{resourcetrack.KindListener, "localhost:7777"},
+		{resourcetrack.KindPacketConn, "localhost:5353"},
+		{resourcetrack.KindConn, "localhost:7777"},
+		{resourcetrack.KindConn, "localhost:7777#1"},
+	} {
+		if i >= len(mid) || mid[i].Kind != wnt.kind || mid[i].Name != wnt.name {
+			t.Errorf("open entry %d is %s %q, want %s %q", i, mid[i].Kind, mid[i].Name, wnt.kind, wnt.name)
+			continue
+		}
+		e := mid[i]
+		if e.Host != "db" || e.Task != "db.main" || e.Inc != 0 || len(e.PCs) == 0 {
+			t.Errorf("%s %q: host %q task %q inc %d pcs %d, want db, db.main, 0, PCs", wnt.kind, wnt.name, e.Host, e.Task, e.Inc, len(e.PCs))
+		}
+	}
+	// The end state: the listener and the accepted conn open, the two
+	// closes taken their entries out.
+	if got := openBy(r, resourcetrack.KindListener, "localhost:7777"); len(got) != 1 {
+		t.Errorf("the listener: %d open entries, want 1 (open set: %v)", len(got), openNames(r))
+	}
+	if got := openBy(r, resourcetrack.KindConn, "localhost:7777#1"); len(got) != 1 {
+		t.Errorf("the accepted conn: %d open entries, want 1 (open set: %v)", len(got), openNames(r))
+	}
+	if got := openBy(r, resourcetrack.KindConn, "localhost:7777"); len(got) != 0 {
+		t.Errorf("the closed dialled conn is still open: %v", openNames(r))
+	}
+	if got := openBy(r, resourcetrack.KindPacketConn, "localhost:5353"); len(got) != 0 {
+		t.Errorf("the closed packet conn is still open: %v", openNames(r))
+	}
+	if st := r.Stats(); st.Open != 2 || st.Closed != 2 {
+		t.Errorf("stats: %+v, want 2 open and 2 closed", st)
 	}
 }
 
@@ -522,3 +639,103 @@ func (i testInfo) Mode() fs.FileMode  { return 0o644 }
 func (i testInfo) ModTime() time.Time { return time.Time{} }
 func (i testInfo) IsDir() bool        { return false }
 func (i testInfo) Sys() any           { return nil }
+
+// testNet is a user-written device.Network: every host attaches to the
+// same fabric, and one host's Dial hands the address's listener a
+// connection to accept. Nothing in it the kit could look for -- no
+// hooks, no annotations, no knowledge of tracking ([leak-user-device]).
+type testNet struct{}
+
+var _ device.Network = (*testNet)(nil)
+
+func (n *testNet) Attach(h sim.Host) device.HostNet {
+	return &testHostNet{listeners: map[string]*testListener{}}
+}
+func (n *testNet) Block(from, to string) {}
+func (n *testNet) Heal()                 {}
+func (n *testNet) StopFaults()           {}
+
+// testHostNet is one host's attachment: listeners by address, and
+// connections that do nothing but exist.
+type testHostNet struct {
+	listeners map[string]*testListener
+}
+
+var _ device.HostNet = (*testHostNet)(nil)
+
+func (h *testHostNet) Listen(network, address string) (net.Listener, error) {
+	ln := &testListener{addr: address, host: h}
+	h.listeners[address] = ln
+	return ln, nil
+}
+func (h *testHostNet) Dial(network, address string) (net.Conn, error) {
+	if ln := h.listeners[address]; ln != nil {
+		ln.pending = append(ln.pending, &testConn{addr: testAddr(address)})
+	}
+	return &testConn{addr: testAddr(address)}, nil
+}
+func (h *testHostNet) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return h.Dial(network, address)
+}
+func (h *testHostNet) ListenPacket(network, address string) (net.PacketConn, error) {
+	return &testPC{addr: testAddr(address)}, nil
+}
+func (h *testHostNet) Crash()                  {}
+func (h *testHostNet) ProcessGone(name string) {}
+
+// testListener hands out the connections its host dialled at its
+// address; an Accept with none pending fails (the built-in blocks; a
+// test device need not).
+type testListener struct {
+	addr    string
+	host    *testHostNet
+	pending []*testConn
+}
+
+func (l *testListener) Accept() (net.Conn, error) {
+	if len(l.pending) == 0 {
+		return nil, errors.New("testNet: no pending connection")
+	}
+	c := l.pending[0]
+	l.pending = l.pending[1:]
+	return c, nil
+}
+func (l *testListener) Close() error   { delete(l.host.listeners, l.addr); return nil }
+func (l *testListener) Addr() net.Addr { return testAddr(l.addr) }
+
+// testConn is a connection that exists: writes succeed, reads end, and
+// Close marks it.
+type testConn struct {
+	addr   testAddr
+	closed bool
+}
+
+func (c *testConn) Read(p []byte) (int, error)         { return 0, io.EOF }
+func (c *testConn) Write(p []byte) (int, error)        { return len(p), nil }
+func (c *testConn) Close() error                       { c.closed = true; return nil }
+func (c *testConn) LocalAddr() net.Addr                { return c.addr }
+func (c *testConn) RemoteAddr() net.Addr               { return c.addr }
+func (c *testConn) SetDeadline(t time.Time) error      { return nil }
+func (c *testConn) SetReadDeadline(t time.Time) error  { return nil }
+func (c *testConn) SetWriteDeadline(t time.Time) error { return nil }
+
+// testPC is a packet connection that exists, like testConn.
+type testPC struct {
+	addr testAddr
+}
+
+func (p *testPC) ReadFrom(b []byte) (int, net.Addr, error) { return 0, p.addr, io.EOF }
+func (p *testPC) WriteTo(b []byte, addr net.Addr) (int, error) {
+	return len(b), nil
+}
+func (p *testPC) Close() error                       { return nil }
+func (p *testPC) LocalAddr() net.Addr                { return p.addr }
+func (p *testPC) SetDeadline(t time.Time) error      { return nil }
+func (p *testPC) SetReadDeadline(t time.Time) error  { return nil }
+func (p *testPC) SetWriteDeadline(t time.Time) error { return nil }
+
+// testAddr is an address: a string with a network name.
+type testAddr string
+
+func (a testAddr) Network() string { return "test" }
+func (a testAddr) String() string  { return string(a) }
