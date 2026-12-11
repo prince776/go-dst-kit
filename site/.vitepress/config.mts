@@ -57,6 +57,7 @@ const guide = [
     items: [
       { text: 'When a seed fails', link: '/guides/debugging' },
       { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
+      { text: 'Lock-order detection', link: '/guides/lockdep' },
       { text: 'Running in CI', link: '/guides/ci' },
       { text: 'Using Bazel', link: '/guides/bazel' },
     ],
@@ -136,6 +137,7 @@ export default defineConfig({
             { text: 'Faults and the swarm', link: '/internals/faults' },
             { text: 'Guided exploration', link: '/internals/explorer' },
             { text: 'Shrinking (experimental)', link: '/internals/shrinking' },
+            { text: 'Lock-order detection', link: '/internals/lockdep' },
           ],
         },
       ],

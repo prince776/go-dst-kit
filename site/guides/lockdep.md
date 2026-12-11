@@ -1,0 +1,96 @@
+# Lock-order detection
+
+Deadlocks from taking two locks in opposite orders don't need a
+schedule that takes them in both orders at once — only one the steps
+*s* could. `-dst.lockdep` looks for those schedules while your test
+runs, and fails the seed at its end when it finds one. This page is how
+to turn it on, what a finding looks like, and how to read it. What the
+detector can and cannot see is in [Limits](/limits#lock-order-detection);
+how it works is in [the internals page](/internals/lockdep).
+
+It is experimental and off by default.
+
+## Turning it on
+
+The flag, for a sweep you run by hand:
+
+```console
+$ go test -dst.lockdep ./...
+```
+
+or in the test itself, so CI and everyone else gets it:
+
+<<< @/snippets/lockdep/lockdep.go#turn-on
+
+The run itself is unchanged: same seed, same schedule, same steps, on
+or off. Detection only watches.
+
+## What a finding looks like
+
+A seed whose goroutines took two locks in a cycle of orders fails with
+a `LockOrderError`. Here is a real one, from a kit test with two
+goroutines taking two mutexes in opposite orders (paths as the test
+binary was built):
+
+```text
+lockdep: 1 lock-order finding:
+
+1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
+  L0 (*dst.Mutex) -> L1 (*dst.Mutex), first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
+  L1 (*dst.Mutex) -> L0 (*dst.Mutex), first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+```
+
+## How to read it
+
+- **L0, L1, ...** number the locks this run saw, in the order they were
+  first seen, each with its type. They're local to this seed's report.
+- **`L0 -> L1`** is an order: L1 was taken while L0 was held. **First
+  taken by** names the goroutine that first took it that way, and where:
+  the function and file:line of the acquisition. That site is where to
+  look — the order was recorded when the lock was taken, not when the
+  cycle formed.
+- **The cycle is the finding.** L0 → L1 and L1 → L0 means one goroutine
+  holds L0 and wants L1 while another holds L1 and wants L0. This run's
+  schedule didn't reach that moment — the finding is of an order a
+  schedule between the run's steps could reach, which is the point: in
+  production the schedule varies, and so does the deadlock.
+- **The seed fails at its end**, with kind `lockorder`. If the seed also
+  failed on its own (a check, a panic), that failure stays the seed's
+  story and the findings travel with it — `errors.As` finds the
+  `*LockOrderError` either way.
+
+To fix one, usually one of the two orders changes: take the locks in
+one order everywhere, don't hold one while taking the other, or put the
+two under a lock that serialises them.
+
+## When it reports something that can't happen
+
+The detector knows lock orders, not your program's rules, so it
+conservatively reports two patterns that are safe but look like cycles:
+
+- **Orders kept apart by an API contract.** If your code guarantees two
+  orders never overlap — a gate taken around both, or a contract like
+  "only the reader side of a stream runs before close" — the detector
+  can't know that, and reports the cycle anyway.
+- **Read-read cycles on a lock that never sees a writer.** A writer
+  queueing between the two read locks would deadlock, so the report
+  stands even though this lock happens to have no writers in the run.
+
+Both are findings to weigh, not bugs to chase: if you're sure the
+pattern is safe, the fix is usually to make the guarantee visible in
+the code (one order everywhere, or the serialising lock). There is no
+excuse list yet — a reported cycle always fails its seed.
+
+## What each sweep prints
+
+With detection on, each sweep ends with a one-line summary of what it
+saw:
+
+```text
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+```
+
+If a seed's graph reached the detector's cap, later orders went
+unrecorded and a cycle through them would be missed; the sweep says so
+once, beside the other warnings, whether the seeds failed or not. The
+cap alone never fails a seed.

@@ -1,0 +1,122 @@
+# Lock-order detection
+
+This page explains what `-dst.lockdep` (`Options.Lockdep`) does while a
+run goes: what the detector records, the rules it applies to try-locks,
+read locks and dying goroutines, why the run itself is unchanged, and
+what it costs. For how to turn it on and read a finding, see
+[Lock-order detection](/guides/lockdep); for what it can and cannot see,
+see [Limits](/limits).
+
+## What it records
+
+Every acquisition of a `dst.Mutex` or `dst.RWMutex` by a simulated
+goroutine is reported to the detector (`sched`'s lock observer, called
+by the World's lock primitives after the take). While a task holds at
+least one lock and takes another, the detector records the **order**
+held-lock → acquired-lock, with the first site it was taken at: the
+function and file:line of the first frame that is neither the kit's own
+nor the runtime's.
+
+The orders live in a **graph per lock instance, per process
+incarnation**: nodes are the locks a run has seen, numbered L0, L1, …
+in first-seen order, each with its type's name; an edge is one recorded
+order. Each host process (and each restart of one) has its own graph:
+orders never mix across processes, because a schedule cannot make one
+process wait on another's lock ([lockdep-per-process-graphs]).
+
+After every new edge, the graph is searched for a cycle: two orders that
+close a loop mean some schedule between the run's steps deadlocks, even
+though this run's schedule didn't. Each distinct cycle is reported once,
+as a finding with every order's first site. A seed with findings fails
+at its end with a `LockOrderError` (kind `lockorder`); a seed that also
+failed on its own keeps its own failure's kind, and the findings travel
+with it ([lockdep-joins-seed-failure]).
+
+## Try-locks and read locks
+
+A successful `TryLock` adds no order **into** the lock it took: it could
+not have blocked, so no one was waiting for it, and an order closed
+only through a try is not a deadlock. The try-held lock's **outgoing**
+orders are real — taking a second lock while holding a try-locked one
+can still close a cycle — and are recorded
+([lockdep-tryleaves-no-edge]).
+
+Read locks take part, conservatively
+([lockdep-reads-are-locks]):
+
+- Two goroutines read-locking two locks in opposite orders are
+  reported, even if no writer ever comes: a writer queueing between the
+  two read locks would deadlock, and the report doesn't watch for
+  writers.
+- A goroutine that read-locks a lock it already read-locks is reported
+  on its own, once per lock per incarnation: a writer arriving between
+  the two read locks would wedge the goroutine against itself
+  ([lockdep-recursive-read]).
+
+Several goroutines can hold one lock's read lock at once, so each
+reader's hold is tracked separately: one reader's `RUnlock` removes its
+own hold only, so its later acquisitions add no orders from that lock,
+and the other readers' holds under the shared read lock are all
+recorded ([lockdep-shared-reads]).
+
+## Dying goroutines, crashes, kills
+
+Held sets and graphs are per process incarnation, so a crash or a kill
+takes its own state with it: the machine's graph and held sets go, and
+the restarted incarnation records its own fresh orders, judged on their
+own ([lockdep-kills-drop-state]). No dead goroutine's waits are
+invented.
+
+Go lets a goroutine end while holding a lock (another goroutine may
+release it later): the ending holder leaves no held entries behind, so
+the later unlock adds no orders from it ([lockdep-holder-ends]). And Go
+lets a goroutine unlock a lock another goroutine holds: the unlock
+clears the lock from the holder's bookkeeping, so the holder's next
+acquisition adds no stale order ([lockdep-unlock-by-other]).
+
+## Why the run is unchanged
+
+The observer is passive. It records, and the only thing it can do to a
+run is fail the seed at its end; it draws no randomness, yields no
+step, logs nothing mid-run, and touches no schedule. The same seed gives
+the same fingerprint, the same steps and the same simulated time with
+detection on and off ([lockdep-no-schedule-change]). In the real World
+the hook is never reached at all: the World's lock primitives report to
+the scheduler only on the simulated path, and with no observer set the
+call is a no-op, so production code pays nothing.
+
+## Cost
+
+Recording an order captures the acquisition's program counters — one
+`runtime.Callers` into a fixed slice, per **new** edge, nothing per
+acquisition beyond the held-set bookkeeping and the cycle search.
+Turning the counters into text (`function (file.go:line)`) happens only
+when a finding is reported, so the run's path never pays for symbol
+lookup, and the finding's text carries no addresses or argument values:
+the same seed's finding is byte-identical in every process that runs it
+([lockdep-stable-text]).
+
+On 100-seed sweeps of two locking-heavy workloads (the largest of the
+five forks measured), detection cost about 5% on one and was within
+noise of zero on the other, with ~5,900 recorded orders per seed at the
+high end. The per-acquisition cycle search is the remaining overhead.
+
+## The cap and the summary line
+
+Each run's graphs are capped: 32768 recorded orders in total (about
+400 bytes an edge, so the graph stays near 13 MB at the cap — the two
+measured workloads at 100 seeds each landed near 18% of it), and a run
+reports at most 100 findings, counting the rest ("... and N more")
+([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
+so a cycle through them would be missed — and that must not be silent.
+A seed that reaches the cap says so whether it found anything or not:
+in its report when it has findings, and always in its record's stats.
+The sweep then prints the note once, beside the other warnings, however
+its seeds fared, next to a one-line summary of the sweep:
+
+```text
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+```
+
+The order cap alone never fails a seed: reaching it means less was
+checked, not that anything was found.

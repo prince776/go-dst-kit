@@ -34,7 +34,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](/guides/bazel)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
-| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off |
+| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](/guides/lockdep)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 

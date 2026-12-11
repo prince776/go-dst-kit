@@ -9,7 +9,12 @@
   locks in opposite orders fails at its end with a `LockOrderError`
   (kind `lockorder`), naming each order's first site -- a deadlock
   another schedule could reach. The run itself is unchanged: same seed,
-  same schedule, on or off.
+  same schedule, on or off. A finding's text names functions and
+  file:line, never addresses, so the same seed's finding is identical
+  in every process; each sweep prints a one-line summary of its
+  detection, and a seed whose lock graph reached the detector's cap says
+  so -- in the sweep's output, whether it found anything or not -- while
+  the cap alone never fails a seed.
 
 ### Fixes
 

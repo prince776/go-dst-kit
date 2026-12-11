@@ -5157,6 +5157,113 @@ Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 ---
 
+<!-- page: guides/lockdep.md -->
+
+# Lock-order detection
+
+Deadlocks from taking two locks in opposite orders don't need a
+schedule that takes them in both orders at once — only one the steps
+*s* could. `-dst.lockdep` looks for those schedules while your test
+runs, and fails the seed at its end when it finds one. This page is how
+to turn it on, what a finding looks like, and how to read it. What the
+detector can and cannot see is in [Limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection);
+how it works is in [the internals page](https://go-dst-kit.prince776.dev/internals/lockdep.md).
+
+It is experimental and off by default.
+
+## Turning it on
+
+The flag, for a sweep you run by hand:
+
+```console
+$ go test -dst.lockdep ./...
+```
+
+or in the test itself, so CI and everyone else gets it:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		Lockdep: true,
+		// ... your faults and phases
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+The run itself is unchanged: same seed, same schedule, same steps, on
+or off. Detection only watches.
+
+## What a finding looks like
+
+A seed whose goroutines took two locks in a cycle of orders fails with
+a `LockOrderError`. Here is a real one, from a kit test with two
+goroutines taking two mutexes in opposite orders (paths as the test
+binary was built):
+
+```text
+lockdep: 1 lock-order finding:
+
+1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
+  L0 (*dst.Mutex) -> L1 (*dst.Mutex), first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
+  L1 (*dst.Mutex) -> L0 (*dst.Mutex), first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+```
+
+## How to read it
+
+- **L0, L1, ...** number the locks this run saw, in the order they were
+  first seen, each with its type. They're local to this seed's report.
+- **`L0 -> L1`** is an order: L1 was taken while L0 was held. **First
+  taken by** names the goroutine that first took it that way, and where:
+  the function and file:line of the acquisition. That site is where to
+  look — the order was recorded when the lock was taken, not when the
+  cycle formed.
+- **The cycle is the finding.** L0 → L1 and L1 → L0 means one goroutine
+  holds L0 and wants L1 while another holds L1 and wants L0. This run's
+  schedule didn't reach that moment — the finding is of an order a
+  schedule between the run's steps could reach, which is the point: in
+  production the schedule varies, and so does the deadlock.
+- **The seed fails at its end**, with kind `lockorder`. If the seed also
+  failed on its own (a check, a panic), that failure stays the seed's
+  story and the findings travel with it — `errors.As` finds the
+  `*LockOrderError` either way.
+
+To fix one, usually one of the two orders changes: take the locks in
+one order everywhere, don't hold one while taking the other, or put the
+two under a lock that serialises them.
+
+## When it reports something that can't happen
+
+The detector knows lock orders, not your program's rules, so it
+conservatively reports two patterns that are safe but look like cycles:
+
+- **Orders kept apart by an API contract.** If your code guarantees two
+  orders never overlap — a gate taken around both, or a contract like
+  "only the reader side of a stream runs before close" — the detector
+  can't know that, and reports the cycle anyway.
+- **Read-read cycles on a lock that never sees a writer.** A writer
+  queueing between the two read locks would deadlock, so the report
+  stands even though this lock happens to have no writers in the run.
+
+Both are findings to weigh, not bugs to chase: if you're sure the
+pattern is safe, the fix is usually to make the guarantee visible in
+the code (one order everywhere, or the serialising lock). There is no
+excuse list yet — a reported cycle always fails its seed.
+
+## What each sweep prints
+
+With detection on, each sweep ends with a one-line summary of what it
+saw:
+
+```text
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+```
+
+If a seed's graph reached the detector's cap, later orders went
+unrecorded and a cycle through them would be missed; the sweep says so
+once, beside the other warnings, whether the seeds failed or not. The
+cap alone never fails a seed.
+
+---
+
 <!-- page: guides/ci.md -->
 
 # Running in CI
@@ -6012,6 +6119,51 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths,
   and `io.Copy` works without them.
 
+## Lock-order detection
+
+`-dst.lockdep` ([the guide](https://go-dst-kit.prince776.dev/guides/lockdep.md)) reports lock orders that
+could deadlock on another schedule. It is conservative in both
+directions, and these are the places where a passing (or failing)
+sweep's silence or report doesn't mean what you'd hope:
+
+- **Only World locks are seen.** Raw `sync.Mutex` and `sync.RWMutex`
+  (unmigrated code, and anything a dependency locks on its own),
+  channel-based locks, semaphores and `x/sync` primitives are
+  invisible. A cycle through one of them passes. `dstlint` flags the
+  raw ones in migrated code.
+- **Only orders a run takes.** An inversion on a path no seed reaches
+  is missed, like every coverage-dependent check. Guided exploration
+  widens what runs.
+- **Locks are told apart per instance.** Two orders on two different
+  objects that never meet in one run don't form a cycle here, even
+  though they share a type. (Kernel lockdep groups by class and would
+  connect them.)
+- **Orders kept apart by an API contract are reported.** If your code
+  guarantees two orders never happen at the same time, the detector
+  can't know it and reports the cycle anyway. Two common shapes: a
+  gate lock taken around both orders (they can't overlap, but the
+  orders are real and reported), and two orders separated in time —
+  say, order A→B only while a stream is open and B→A only after it
+  closes. Both fail their seed until you make the guarantee structural
+  (one order everywhere, or the serialising lock); there is no excuse
+  list.
+- **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
+  waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
+  lock is not a lock-order cycle, and isn't reported.
+- **Deadlocks across hosts are out of scope.** A cycle that runs
+  through RPCs between processes isn't a set of held locks here.
+- **Read-read cycles on a lock that never sees a writer are reported.**
+  A writer queueing between the two read locks would deadlock, so the
+  report stands even when this run's lock has no writers. Rare, and
+  usually still worth a look.
+- **A very long run records a bounded number of orders.** Past the
+  detector's cap, later orders go unrecorded and a cycle through them
+  would be missed; the sweep then says so (a note beside the other
+  warnings, however the seeds fared), and the one-line summary shows
+  how close the run's graphs got. The cap alone never fails a seed.
+- **You have to turn it on.** Detection is opt-in, so by default a
+  sweep reports no lock findings at all.
+
 ## Overhead in production
 
 In production, each dst primitive is the standard one behind an inlined
@@ -6628,7 +6780,7 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-classified by `IsDeadlock` and `Signature`.
+`LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -8680,6 +8832,133 @@ See also [Related work](https://go-dst-kit.prince776.dev/related-work.md#shrinki
 
 ---
 
+<!-- page: internals/lockdep.md -->
+
+# Lock-order detection
+
+This page explains what `-dst.lockdep` (`Options.Lockdep`) does while a
+run goes: what the detector records, the rules it applies to try-locks,
+read locks and dying goroutines, why the run itself is unchanged, and
+what it costs. For how to turn it on and read a finding, see
+[Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md); for what it can and cannot see,
+see [Limits](https://go-dst-kit.prince776.dev/limits.md).
+
+## What it records
+
+Every acquisition of a `dst.Mutex` or `dst.RWMutex` by a simulated
+goroutine is reported to the detector (`sched`'s lock observer, called
+by the World's lock primitives after the take). While a task holds at
+least one lock and takes another, the detector records the **order**
+held-lock → acquired-lock, with the first site it was taken at: the
+function and file:line of the first frame that is neither the kit's own
+nor the runtime's.
+
+The orders live in a **graph per lock instance, per process
+incarnation**: nodes are the locks a run has seen, numbered L0, L1, …
+in first-seen order, each with its type's name; an edge is one recorded
+order. Each host process (and each restart of one) has its own graph:
+orders never mix across processes, because a schedule cannot make one
+process wait on another's lock ([lockdep-per-process-graphs]).
+
+After every new edge, the graph is searched for a cycle: two orders that
+close a loop mean some schedule between the run's steps deadlocks, even
+though this run's schedule didn't. Each distinct cycle is reported once,
+as a finding with every order's first site. A seed with findings fails
+at its end with a `LockOrderError` (kind `lockorder`); a seed that also
+failed on its own keeps its own failure's kind, and the findings travel
+with it ([lockdep-joins-seed-failure]).
+
+## Try-locks and read locks
+
+A successful `TryLock` adds no order **into** the lock it took: it could
+not have blocked, so no one was waiting for it, and an order closed
+only through a try is not a deadlock. The try-held lock's **outgoing**
+orders are real — taking a second lock while holding a try-locked one
+can still close a cycle — and are recorded
+([lockdep-tryleaves-no-edge]).
+
+Read locks take part, conservatively
+([lockdep-reads-are-locks]):
+
+- Two goroutines read-locking two locks in opposite orders are
+  reported, even if no writer ever comes: a writer queueing between the
+  two read locks would deadlock, and the report doesn't watch for
+  writers.
+- A goroutine that read-locks a lock it already read-locks is reported
+  on its own, once per lock per incarnation: a writer arriving between
+  the two read locks would wedge the goroutine against itself
+  ([lockdep-recursive-read]).
+
+Several goroutines can hold one lock's read lock at once, so each
+reader's hold is tracked separately: one reader's `RUnlock` removes its
+own hold only, so its later acquisitions add no orders from that lock,
+and the other readers' holds under the shared read lock are all
+recorded ([lockdep-shared-reads]).
+
+## Dying goroutines, crashes, kills
+
+Held sets and graphs are per process incarnation, so a crash or a kill
+takes its own state with it: the machine's graph and held sets go, and
+the restarted incarnation records its own fresh orders, judged on their
+own ([lockdep-kills-drop-state]). No dead goroutine's waits are
+invented.
+
+Go lets a goroutine end while holding a lock (another goroutine may
+release it later): the ending holder leaves no held entries behind, so
+the later unlock adds no orders from it ([lockdep-holder-ends]). And Go
+lets a goroutine unlock a lock another goroutine holds: the unlock
+clears the lock from the holder's bookkeeping, so the holder's next
+acquisition adds no stale order ([lockdep-unlock-by-other]).
+
+## Why the run is unchanged
+
+The observer is passive. It records, and the only thing it can do to a
+run is fail the seed at its end; it draws no randomness, yields no
+step, logs nothing mid-run, and touches no schedule. The same seed gives
+the same fingerprint, the same steps and the same simulated time with
+detection on and off ([lockdep-no-schedule-change]). In the real World
+the hook is never reached at all: the World's lock primitives report to
+the scheduler only on the simulated path, and with no observer set the
+call is a no-op, so production code pays nothing.
+
+## Cost
+
+Recording an order captures the acquisition's program counters — one
+`runtime.Callers` into a fixed slice, per **new** edge, nothing per
+acquisition beyond the held-set bookkeeping and the cycle search.
+Turning the counters into text (`function (file.go:line)`) happens only
+when a finding is reported, so the run's path never pays for symbol
+lookup, and the finding's text carries no addresses or argument values:
+the same seed's finding is byte-identical in every process that runs it
+([lockdep-stable-text]).
+
+On 100-seed sweeps of two locking-heavy workloads (the largest of the
+five forks measured), detection cost about 5% on one and was within
+noise of zero on the other, with ~5,900 recorded orders per seed at the
+high end. The per-acquisition cycle search is the remaining overhead.
+
+## The cap and the summary line
+
+Each run's graphs are capped: 32768 recorded orders in total (about
+400 bytes an edge, so the graph stays near 13 MB at the cap — the two
+measured workloads at 100 seeds each landed near 18% of it), and a run
+reports at most 100 findings, counting the rest ("... and N more")
+([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
+so a cycle through them would be missed — and that must not be silent.
+A seed that reaches the cap says so whether it found anything or not:
+in its report when it has findings, and always in its record's stats.
+The sweep then prints the note once, beside the other warnings, however
+its seeds fared, next to a one-line summary of the sweep:
+
+```text
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+```
+
+The order cap alone never fails a seed: reaching it means less was
+checked, not that anything was found.
+
+---
+
 <!-- page: reference/api.md -->
 
 # API at a glance
@@ -8843,7 +9122,7 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-classified by `IsDeadlock` and `Signature`.
+`LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -9026,6 +9305,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
+| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -9060,7 +9340,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit`, `lockorder` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
@@ -10389,6 +10669,20 @@ over workers.
 # Changelog
 
 ## Unreleased
+
+### Features
+
+- Lock-order-inversion detection, experimental and off by default
+  (`Options.Lockdep`, `-dst.lockdep`): a seed whose goroutines took two
+  locks in opposite orders fails at its end with a `LockOrderError`
+  (kind `lockorder`), naming each order's first site -- a deadlock
+  another schedule could reach. The run itself is unchanged: same seed,
+  same schedule, on or off. A finding's text names functions and
+  file:line, never addresses, so the same seed's finding is identical
+  in every process; each sweep prints a one-line summary of its
+  detection, and a seed whose lock graph reached the detector's cap says
+  so -- in the sweep's output, whether it found anything or not -- while
+  the cap alone never fails a seed.
 
 ### Fixes
 
@@ -15188,6 +15482,56 @@ Verified:
     goroutine of the run (a host's boot code included), fails the run with an
     *InvariantError named name, and name is registered: a plant whose Checks
     name it is caught by it, and one naming another check is not.
+  - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
+    whose goroutines took two locks in opposite orders (or a cycle of three or
+    more) fails at the seed's end with a *LockOrderError, kind "lockorder",
+    naming each order's first site and each distinct cycle once; a consistent
+    order passes. The report is conservative: locks serialising each other (a
+    gate taken around both orders) are reported too, until an excuse list says
+    otherwise.
+  - [lockdep-reads-are-locks] Read locks take part: two goroutines reading two
+    RWMutexes in opposite orders are reported (a writer queueing between the two
+    reads would deadlock).
+  - [lockdep-recursive-read] A goroutine read-locking an RWMutex it already
+    read-locks is reported -- once per lock per incarnation, not for a second
+    instance or a re-lock after an unlock.
+  - [lockdep-tryleaves-no-edge] A successful TryLock adds no order into the
+    lock it took (an order closed only through a try isn't a deadlock), but the
+    try-held lock's outgoing orders are real and still reported.
+  - [lockdep-joins-seed-failure] A seed that failed by another check fails
+    by that check (its kind, first): the lock-order findings travel with it
+    (errors.As finds the *LockOrderError) and the message says both; only a seed
+    whose own failure was the inversions is "lockorder", and it stays so through
+    a record's round trip.
+  - [lockdep-kills-drop-state] A killed or crashed process's held locks leave
+    the detector's bookkeeping (its graph and held sets go, another process's
+    stay), so a fresh incarnation's orders are judged on their own and no dead
+    goroutine's waits are invented.
+  - [lockdep-holder-ends] A goroutine that ends while holding locks leaves no
+    held entries or owner-index entries behind.
+  - [lockdep-unlock-by-other] An unlock by another goroutine than the holder (Go
+    allows it) clears the lock from the holder's bookkeeping: the holder's next
+    acquisition adds no order from it.
+  - [lockdep-shared-reads] An RWMutex read-locked by several goroutines at once
+    tracks each holder's hold separately: one reader's RUnlock removes its own
+    hold only, so that reader's later acquisitions add no order from the lock
+    it no longer holds (no false cycle), and the other reader's orders under the
+    shared read lock are all recorded (no missed cycle).
+  - [lockdep-per-process-graphs] Orders are recorded per process incarnation:
+    a lock shared across processes keeps each process's orders in its own graph,
+    and two processes' orders never mix into a false cycle.
+  - [lockdep-report-caps] The report caps at 100 findings (counting the rest,
+    "and N more") and the graph at a bounded number of recorded orders. A seed
+    that reaches the order cap says so -- in its report when it had findings,
+    in its record's Stats when it didn't -- and the sweep says it once (a note
+    beside the other warnings) however its seeds fared; the order cap alone
+    never fails a seed. A run's lockdep summary line names the max locks,
+    max orders in a seed and findings of its sweep.
+  - [lockdep-stable-text] A finding's text carries no addresses or argument
+    values (the frames come from PCs: function and file:line only), so the same
+    seed's finding is byte-identical across processes.
+  - [lockdep-no-schedule-change] Detection doesn't schedule: the same seed gives
+    the same fingerprint, steps and simulated time with it on and off.
 
 Depends on: dst, dstbugs, internal/simworld
 
@@ -16001,8 +16345,9 @@ type JSONFailure struct {
 }
     JSONFailure is why a run failed. Kind is one of: always, final (a check:
     Check names it), stuck, unfinished, deadlock, escape, panic, race, ended
-    (the process ended), misuse, limit, or fail (h.Fail, and any other error).
-    Message is the error, as the report prints it (lines and all).
+    (the process ended), misuse, limit, lockorder (lock-order detection found
+    inversions), or fail (h.Fail, and any other error). Message is the error,
+    as the report prints it (lines and all).
 
 type LimitError struct {
 	Message string
@@ -16017,6 +16362,25 @@ func (e *LimitError) Error() string
 
 type LinkInfo = device.LinkInfo
     LinkInfo is device.LinkInfo: how a link behaves in this run.
+
+type LockOrderError struct {
+	Message string
+	// Has unexported fields.
+}
+    LockOrderError fails a seed whose lock-order detection (Options.Lockdep,
+    -dst.lockdep) found lock-order inversions: cycles of "acquired while
+    holding" orders between dst.Mutex and RWMutex instances, deadlocks a
+    schedule between the run's steps could reach even though this run didn't.
+    Message is lockdep's report, each cycle with its edges' first sites.
+
+    When the seed also failed on its own (a deadlock, a check, a panic), that
+    failure decides the Kind and stays the seed's story: Unwrap returns it and
+    the message shows both, as RaceError does. Only an otherwise clean seed's
+    Kind is "lockorder".
+
+func (e *LockOrderError) Error() string
+
+func (e *LockOrderError) Unwrap() error
 
 type MisuseError struct {
 	Message string
@@ -16090,6 +16454,12 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
+	// Lockdep turns lock-order-inversion detection on for the sweep
+	// (experimental; -dst.lockdep): a seed whose goroutines took two
+	// locks in opposite orders fails at its end with a LockOrderError
+	// (Kind "lockorder"), a deadlock another schedule could reach. The
+	// run itself is unchanged: same seed, same schedule, on or off.
+	Lockdep bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
@@ -16472,8 +16842,10 @@ type Result struct {
 	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "race", "misuse", "limit", "ended" (the run ended its process);
-	// "fail" for any other error, "" for a pass.
+	// "race", "misuse", "limit", "ended" (the run ended its process),
+	// "lockorder" (lock-order detection found inversions; a seed that
+	// also failed on its own keeps its own kind, the cycles riding with
+	// the error); "fail" for any other error, "" for a pass.
 	Kind string
 
 	// Has unexported fields.
