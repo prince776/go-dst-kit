@@ -7,6 +7,10 @@
 - A seed that failed on its own and also made a data race in a worker
   process reported only the race. The `RaceError` now wraps the seed's
   own failure: `errors.As` finds both, and the message shows both.
+- Worker processes leaked the `t.TempDir()` directories of the tests they
+  ran (a worker ends with `os.Exit`, which skips the testing package's
+  cleanups). A worker process's TMPDIR is now its own directory, removed
+  when the worker exits, however it exits.
 
 ## v0.3.0 (2026-12-10), the first release
 

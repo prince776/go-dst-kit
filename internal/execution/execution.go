@@ -72,6 +72,12 @@
 //     physical memory can't be read. It is read with the standard library
 //     alone: sysctl hw.memsize on macOS, /proc/meminfo's MemTotal on
 //     Linux.
+//   - [worker-tempdir-cleaned] A worker's TMPDIR is its own directory,
+//     removed when the worker exits (normally, killed, or crashed): the
+//     testing package's t.TempDir() cleanups can't survive a worker's
+//     os.Exit. A worker's os.TempDir() differs from the coordinator's;
+//     bundle directories are safe: they are computed in the coordinator
+//     and passed to workers as absolute paths.
 package execution
 
 import (
@@ -314,6 +320,7 @@ type worker struct {
 	refused bool // its hello was another version's or another call's: killed, its answers dropped
 	exited  chan struct{}
 	waitErr error
+	tmpDir  string // the worker's TMPDIR, removed when it exits
 }
 
 type event struct {
@@ -351,8 +358,17 @@ func (e *workers) start() (*worker, error) {
 	}
 	e.nextID++
 	w := &worker{id: e.nextID, jobsW: jobsW, w: wire.NewWriter(jobsW), out: newRing(64 << 10), exited: make(chan struct{})}
+	// A worker gets its own TMPDIR, removed when it exits (remove): the
+	// testing package's t.TempDir() cleanups can't survive a worker's
+	// os.Exit, so its t.TempDir() directories would leak.
+	if d, err := os.MkdirTemp("", "dst-worker"); err == nil {
+		w.tmpDir = d
+	}
 	w.cmd = command(e.spawn, workerEnv+"=1")
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
+	if w.tmpDir != "" {
+		w.cmd.Env = append(w.cmd.Env, "TMPDIR="+w.tmpDir)
+	}
 	if e.budget.Heap > 0 {
 		w.cmd.Env = append(w.cmd.Env, workerHeapEnv+"="+strconv.FormatUint(e.budget.Heap, 10))
 	}
@@ -591,6 +607,11 @@ func (e *workers) remove(w *worker) {
 		}
 	}
 	w.jobsW.Close()
+	// The worker has exited (its Wait returned): remove its TMPDIR, with
+	// the t.TempDir() directories its cleanups couldn't (os.Exit).
+	if w.tmpDir != "" {
+		os.RemoveAll(w.tmpDir)
+	}
 }
 
 func (e *workers) Close() error {

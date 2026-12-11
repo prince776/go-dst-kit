@@ -35,6 +35,26 @@ func TestFakeWorker(t *testing.T) {
 		}
 		os.Exit(0)
 	}
+	if mode == "tempdir" || mode == "tempdir-crash" {
+		// Report the worker's TMPDIR (set by the coordinator) and create
+		// a temp dir in it, as a test's t.TempDir would; the parent checks
+		// the TMPDIR is gone after the worker exits (normally or killed).
+		tmp := os.TempDir()
+		t.TempDir()
+		handler := func(b []byte) []byte { return []byte(tmp) }
+		if mode == "tempdir-crash" {
+			handler = func(b []byte) []byte {
+				fmt.Fprintf(os.Stderr, "TMPDIR=%s\n", tmp)
+				os.Exit(1)
+				return nil
+			}
+		}
+		if err := Serve("tag", handler, nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	in, out := os.NewFile(3, "jobs"), os.NewFile(4, "results")
 	w, r := wire.NewWriter(out), wire.NewReader(in)
 	hello := wire.Msg{Type: wire.Hello, V: wire.Version, PID: os.Getpid(), Tag: "tag"}
@@ -358,5 +378,60 @@ func TestFreshFirst(t *testing.T) {
 		if slices.Sort(got); !slices.Equal(got, []uint64{1, 3}) {
 			t.Errorf("%T: outcomes %v, want 1 and 3 (2's NotAfter had passed)", ex, got)
 		}
+	}
+}
+
+// Verifies: [worker-tempdir-cleaned]
+// Fails if: a worker that creates a t.TempDir() leaves its TMPDIR behind
+// after it exits normally (its os.Exit skips the testing package's
+// cleanups); or, the negative case, the worker's TMPDIR doesn't differ
+// from this process's (the coordinator didn't set one).
+func TestWorkerTempDirCleaned(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	ex := Workers(Spawn{Test: "TestFakeWorker", Env: []string{fakeEnv + "=tempdir"}, Tag: "tag"}, 1, Budget{})
+	var tmp string
+	err := ex.Do([]Job{{ID: 1, Body: []byte("1")}}, func(o Outcome) ([]Job, bool) {
+		tmp = string(o.Body)
+		return nil, false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex.Close()
+	if tmp == "" || tmp == os.TempDir() {
+		t.Fatalf("the worker's TMPDIR is %q, want one set by the coordinator (not this process's %q)", tmp, os.TempDir())
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("the worker's TMPDIR %q is still there after the worker exited (its t.TempDir leaked)", tmp)
+	}
+}
+
+// Verifies: [worker-tempdir-cleaned]
+// Fails if: a worker that crashes (os.Exit(1)) after creating a
+// t.TempDir() leaves its TMPDIR behind.
+func TestWorkerTempDirCleanedOnCrash(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	ex := Workers(Spawn{Test: "TestFakeWorker", Env: []string{fakeEnv + "=tempdir-crash"}, Tag: "tag"}, 1, Budget{})
+	var tmp string
+	ex.Do([]Job{{ID: 1, Body: []byte("1")}}, func(o Outcome) ([]Job, bool) {
+		if o.Crash != nil {
+			for _, l := range strings.Split(o.Crash.Output, "\n") {
+				if s, ok := strings.CutPrefix(l, "TMPDIR="); ok {
+					tmp = s
+				}
+			}
+		}
+		return nil, false
+	})
+	ex.Close()
+	if tmp == "" || tmp == os.TempDir() {
+		t.Fatalf("the crashed worker's TMPDIR is %q, want one set by the coordinator (not this process's %q)", tmp, os.TempDir())
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("the crashed worker's TMPDIR %q is still there (its t.TempDir leaked)", tmp)
 	}
 }
