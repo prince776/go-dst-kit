@@ -71,6 +71,15 @@ that way. Public APIs must not expose `internal/` types.
   assertions on their types. What they need goes through a public
   interface (`device.Releaser`, a `dst` helper asserting a small
   interface).
+- **Built-ins get no special treatment, ever.** Every kit feature
+  (faults, detectors such as lockdep and race detection, coverage,
+  explain, the timeline) must work the same for a user-written device,
+  service fake or named device as for the built-in ones. A feature never
+  relies on code, hooks or annotations inside the built-in devices that a
+  user's device would have to copy. It sits at the boundary every device
+  goes through (the World layer). A design that is correct only for
+  simdisk and simnet is wrong. Prove it with a user-style device in the
+  feature's tests.
 - **Testing** (details in `CONTRIBUTING.md`): after every edit,
   `testfast`; before pushing, `testfast --race`.
   The gate for a branch is its own CI run. `tools/ci-gate.sh` runs
