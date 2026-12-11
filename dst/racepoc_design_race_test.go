@@ -3,18 +3,20 @@
 package dst_test
 
 // This branch's design for the race POC's corpus (racepoc_race_test.go):
-// the spike's Design A as it stands (its filter, no boundary fix).
+// Design B on a slice (the scheduler, sched.Chan, simnet's Read/Write,
+// simdisk's Read/ReadAt/Write/WriteAt on the kit's executors). No filter:
+// every report counts.
 
-import "github.com/prince776/go-dst-kit/internal/racereport"
+import (
+	"strings"
 
-func pocDesign() string { return "spike" }
+	"github.com/prince776/go-dst-kit/internal/racereport"
+)
 
-// pocKept is A's filter (the workers' rules, harness races kept: the
-// corpus lives in test files).
-func pocKept(rules racereport.Rules, r racereport.Report) (bool, string) {
-	v := rules.Classify(r)
-	return v.Keep, v.Why
-}
+func pocDesign() string { return "B" }
 
-// pocBoundary: the design's own boundary frames (none).
-func pocBoundary(f racereport.Frame) bool { return false }
+// pocKept: B keeps every report (no filter).
+func pocKept(rules racereport.Rules, r racereport.Report) (bool, string) { return true, "" }
+
+// pocBoundary: B's hand-off copy (the caller's read of a Write's buffer).
+func pocBoundary(f racereport.Frame) bool { return strings.HasSuffix(f.Func, "/dst.kitCopyIn") }

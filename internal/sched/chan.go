@@ -43,6 +43,7 @@ type SelState struct {
 
 // Waiter is a task blocked on a channel, alone or as one arm of a select.
 type Waiter[T any] struct {
+	r           waiterRace // Design B's state (nothing without -race)
 	t           *Task
 	sel         *SelState
 	idx         int
@@ -128,7 +129,7 @@ func (c *Chan[T]) fire(w *Waiter[T]) {
 // SendReady reports whether a send would complete (or panic) now.
 //
 //go:norace
-func (c *Chan[T]) SendReady() bool {
+func (c *Chan[T]) sendReadySync() bool {
 	return c.closed || c.hasAlive(&c.recvq) || len(c.buf) < c.size
 }
 
@@ -136,7 +137,7 @@ func (c *Chan[T]) SendReady() bool {
 // the channel is closed. Usable from timer callbacks.
 //
 //go:norace
-func (c *Chan[T]) TrySend(v T) bool {
+func (c *Chan[T]) trySendSync(v T) bool {
 	if c.closed {
 		panic(RuntimeError("send on closed channel"))
 	}
@@ -161,7 +162,7 @@ func (c *Chan[T]) TrySend(v T) bool {
 // RecvReady reports whether a receive would complete now.
 //
 //go:norace
-func (c *Chan[T]) RecvReady() bool {
+func (c *Chan[T]) recvReadySync() bool {
 	return len(c.buf) > 0 || c.hasAlive(&c.sendq) || c.closed
 }
 
@@ -169,7 +170,7 @@ func (c *Chan[T]) RecvReady() bool {
 // false for a closed, drained channel.
 //
 //go:norace
-func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
+func (c *Chan[T]) tryRecvSync() (v T, ok, done bool) {
 	raceOff()
 	if len(c.buf) > 0 {
 		c.raceRecvBuf()
@@ -206,7 +207,7 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 // Send is c <- v from the current task.
 //
 //go:norace
-func (c *Chan[T]) Send(v T) {
+func (c *Chan[T]) sendSync(v T) {
 	s := c.s
 	if !s.YieldOn("chan", &c.obj) {
 		return // a goroutine of no run: dropped ([foreign-caller-survives])
@@ -229,7 +230,7 @@ func (c *Chan[T]) Send(v T) {
 // Recv is <-c from the current task.
 //
 //go:norace
-func (c *Chan[T]) Recv() (T, bool) {
+func (c *Chan[T]) recvSync() (T, bool) {
 	s := c.s
 	if !s.YieldOn("chan", &c.obj) {
 		var zero T
@@ -251,7 +252,7 @@ func (c *Chan[T]) Recv() (T, bool) {
 // Close is close(c) from the current task.
 //
 //go:norace
-func (c *Chan[T]) Close() {
+func (c *Chan[T]) closeSync() {
 	if c.s.YieldOn("chan", &c.obj) {
 		c.CloseNow()
 	}
@@ -260,7 +261,7 @@ func (c *Chan[T]) Close() {
 // CloseNow closes without yielding. Usable from timer callbacks.
 //
 //go:norace
-func (c *Chan[T]) CloseNow() {
+func (c *Chan[T]) closeNowSync() {
 	if c.closed {
 		panic(RuntimeError("close of closed channel"))
 	}
@@ -282,7 +283,7 @@ func (c *Chan[T]) CloseNow() {
 // EnqueueRecv registers the current task as one receiving arm of a select.
 //
 //go:norace
-func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
+func (c *Chan[T]) enqueueRecvSync(sel *SelState, idx int) *Waiter[T] {
 	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx}
 	if w.t != nil { // else a goroutine of no run: never enqueued
@@ -296,7 +297,7 @@ func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
 // EnqueueSend registers the current task as one sending arm of a select.
 //
 //go:norace
-func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
+func (c *Chan[T]) enqueueSendSync(sel *SelState, idx int, v T) *Waiter[T] {
 	raceOff()
 	w := &Waiter[T]{t: c.s.Current(), sel: sel, idx: idx, Val: v}
 	if w.t != nil {
@@ -311,3 +312,118 @@ func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
 //
 //go:norace
 func (c *Chan[T]) Sched() *Scheduler { return c.s }
+
+// SendReady: see sendReadySync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) SendReady() bool {
+	if raceSim {
+		var r bool
+		c.s.Kit(func() { r = c.sendReadySync() })
+		return r
+	}
+	return c.sendReadySync()
+}
+
+// TrySend: see trySendSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) TrySend(v T) bool {
+	if raceSim {
+		var r bool
+		c.s.Kit(func() { r = c.trySendSync(v) })
+		return r
+	}
+	return c.trySendSync(v)
+}
+
+// RecvReady: see recvReadySync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) RecvReady() bool {
+	if raceSim {
+		var r bool
+		c.s.Kit(func() { r = c.recvReadySync() })
+		return r
+	}
+	return c.recvReadySync()
+}
+
+// Send: see sendSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) Send(v T) {
+	if raceSim {
+		c.s.Kit(func() { c.sendSync(v) })
+		return
+	}
+	c.sendSync(v)
+}
+
+// Close: see closeSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) Close() {
+	if raceSim {
+		c.s.Kit(func() { c.closeSync() })
+		return
+	}
+	c.closeSync()
+}
+
+// CloseNow: see closeNowSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) CloseNow() {
+	if raceSim {
+		c.s.Kit(func() { c.closeNowSync() })
+		return
+	}
+	c.closeNowSync()
+}
+
+// EnqueueRecv: see enqueueRecvSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) EnqueueRecv(sel *SelState, idx int) *Waiter[T] {
+	if raceSim {
+		var r *Waiter[T]
+		c.s.Kit(func() { r = c.enqueueRecvSync(sel, idx) })
+		return r
+	}
+	return c.enqueueRecvSync(sel, idx)
+}
+
+// EnqueueSend: see enqueueSendSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) EnqueueSend(sel *SelState, idx int, v T) *Waiter[T] {
+	if raceSim {
+		var r *Waiter[T]
+		c.s.Kit(func() { r = c.enqueueSendSync(sel, idx, v) })
+		return r
+	}
+	return c.enqueueSendSync(sel, idx, v)
+}
+
+// TryRecv: see tryRecvSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
+	if raceSim {
+		c.s.Kit(func() { v, ok, done = c.tryRecvSync() })
+		return
+	}
+	return c.tryRecvSync()
+}
+
+// Recv: see recvSync (Design B: on the task's executor).
+//
+//go:norace
+func (c *Chan[T]) Recv() (v T, ok bool) {
+	if raceSim {
+		c.s.Kit(func() { v, ok = c.recvSync() })
+		return
+	}
+	return c.recvSync()
+}

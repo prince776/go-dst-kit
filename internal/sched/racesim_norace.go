@@ -21,7 +21,7 @@ func RaceRelease(p unsafe.Pointer)      {}
 func RaceReleaseMerge(p unsafe.Pointer) {}
 func raceLoopEnter()                    {}
 
-type schedRace struct{}
+type schedRace struct{ startTok byte }
 
 func (s *Scheduler) raceLoopWake()        {}
 func (s *Scheduler) raceWatchGoing()      {}

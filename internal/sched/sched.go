@@ -764,6 +764,7 @@ type Task struct {
 	blocked    string
 	blockedFn  func() string // a reason built only when read (ParkLazy), with blocked == ""
 	reborn     bool          // the race spike: the first task of a restarted machine's incarnation
+	r          taskRace      // the race POC's Design B: the task's executor
 	sleepTimer Timer         // the wake-up of the current Sleep (Interrupt stops it)
 	steps      uint64        // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
@@ -1210,6 +1211,8 @@ func (s *Scheduler) failed() bool { return s.Err() != nil }
 
 // Spawn starts fn as a new task on machine m. It runs when the seed picks
 // it; Spawn itself doesn't yield.
+//
+//go:norace
 func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
 	return s.spawn(m.Inc(), name, s.cur, fn)
 }
@@ -1219,6 +1222,8 @@ func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
 // off and may give up on (dst's callService runs a service's side of a
 // call on one), which the run reports as leftover work of its own rather
 // than the spawner's.
+//
+//go:norace
 func (s *Scheduler) SpawnRoot(m *Machine, name string, fn func()) *Task {
 	return s.spawn(m.Inc(), name, nil, fn)
 }
@@ -1226,6 +1231,8 @@ func (s *Scheduler) SpawnRoot(m *Machine, name string, fn func()) *Task {
 // SpawnFor is Spawn for incarnation i, from a callback that incarnation
 // set (a timer's AfterFunc, a context's AfterDone): if i has died since,
 // the goroutine never starts.
+//
+//go:norace
 func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 	return s.spawn(i, name, s.cur, fn)
 }
@@ -1234,7 +1241,14 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 // begun, it is born finished and killed and its goroutine never starts
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
 // end it.
+//
+//go:norace
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
+	if raceSim { // Design B: on the task's executor
+		var t *Task
+		s.Kit(func() { t = s.spawnSync(i, name, parent, fn) })
+		return t
+	}
 	raceOff() // the go statement too: the child gets the spawner's clock by raceSpawned only
 	t := s.spawnSync(i, name, parent, fn)
 	raceOn()
@@ -1262,7 +1276,9 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
 	raceRebornSpawn(t)
+	raceGoHide()               // Design B: from the kit domain too, the child gets nothing by the go statement
 	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
+	raceGoShow()
 	return t
 }
 
@@ -1278,10 +1294,12 @@ func (t *Task) String() string {
 }
 
 func (t *Task) main(fn func(), labels context.Context) {
-	raceFirst(unsafe.Pointer(t))     // the spawner's clock (raceSpawned)
-	raceReborn(t)                    // a restarted process's first task: its earlier incarnations' clocks
-	raceOff()                        // the task's goroutine runs the kit hidden; only fn runs with its sync seen
-	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it
+	raceKitTask(t)                             // Design B: a device's own goroutine is the kit's
+	raceFirst(unsafe.Pointer(&t.s.r.startTok)) // Design B: the run's setup (raceStart)
+	raceFirst(raceStartTok(t))                 // the spawner's clock (raceSpawned)
+	raceReborn(t)                              // a restarted process's first task: its earlier incarnations' clocks
+	raceOff()                                  // the task's goroutine runs the kit hidden; only fn runs with its sync seen
+	pprof.SetGoroutineLabels(labels)           // the stall watcher finds the run's goroutines by it
 	t.awaitBaton()
 	t.goid = goid.Cheap()
 	t.goidShared.Store(t.goid)
@@ -1370,6 +1388,7 @@ func (t *Task) finish() {
 	}
 	t.state = finished
 	unregister(t)
+	raceTaskEnd(t) // Design B: its executor ends (and a device goroutine leaves the kit)
 	// The goroutine's g is about to be free for reuse, before the
 	// scheduler, taking the baton back, clears running: no goroutine may
 	// then match this task in HeldByCaller (a g is never 0).
@@ -1414,7 +1433,7 @@ func (s *Scheduler) currentSync() *Task {
 	// park the holder's task from its own goroutine and take its wake-up
 	// ([foreign-caller-survives]).
 	t := s.running.Load()
-	if t == nil || t.goidShared.Load() != goid.Cheap() {
+	if g := goid.Cheap(); t == nil || t.goidShared.Load() != g && !raceIsX(t, g) {
 		s.stranger()
 		return nil
 	}
@@ -1510,8 +1529,10 @@ func (s *Scheduler) ownsSync() bool {
 //
 //go:norace
 func (s *Scheduler) readsSync() bool {
-	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
-		return true
+	if t := s.running.Load(); t != nil && !s.over.Load() {
+		if g := goid.Cheap(); t.goidShared.Load() == g || raceIsX(t, g) {
+			return true
+		}
 	}
 	return s.Owns()
 }
@@ -1600,7 +1621,11 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // amd64 and arm64, runtime.Stack elsewhere).
 func (s *Scheduler) heldByCallerSync() bool {
 	t := s.running.Load()
-	return t != nil && t.goidShared.Load() == goid.Cheap()
+	if t == nil {
+		return false
+	}
+	g := goid.Cheap()
+	return t.goidShared.Load() == g || raceIsX(t, g)
 }
 
 // Live reports whether goroutines of this run may still run: some are
@@ -2287,7 +2312,8 @@ func (s *Scheduler) Run(done func() bool) error {
 	s.raceStart()
 	ended := make(chan struct{})
 	go func() {
-		raceLoopEnter() // the loop never acquires: its clock never holds a task's
+		raceLoopEnter() // Design B: the loop is the kit's (its sync seen)
+		defer raceLoopLeave()
 		defer close(ended)
 		defer s.raceLoopWake() // its last clock, for the caller
 		defer s.raceSinkStop() // the sink's last clock, for the caller (endTok)
@@ -2442,6 +2468,7 @@ func (s *Scheduler) loop(done func() bool) error {
 				return s.Err()
 			case <-s.handoff:
 			}
+			s.raceLoopTook() // Design B: what the executors and user halves did
 			s.running.Store(nil)
 			s.cur = nil
 			if t != s.lastStepper || !s.atomicStep {

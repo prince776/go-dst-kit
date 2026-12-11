@@ -28,6 +28,9 @@ func (s *Scheduler) noteSite(t *Task) {
 		return
 	}
 	t.site = callerSite()
+	if h := raceSiteHint(t); h != 0 && t.site == siteLibrary {
+		t.site = h // Design B: on the task's executor, the user half's call site
+	}
 	if !t.internal() {
 		s.lastSite, s.lastOn = t.site, s.pendingOn
 	}

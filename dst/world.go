@@ -478,7 +478,7 @@ func (w *World) FS() FS {
 	if w.fs == nil {
 		panic("dst: this World has no filesystem")
 	}
-	return w.fs
+	return raceWrapFS(w, w.fs) // the race POC's Design B: the kit's executors run it
 }
 
 // Net is the World's network.
@@ -489,7 +489,7 @@ func (w *World) Net() Net {
 	if w.s != nil {
 		w.deadUse("use the network")
 	}
-	return w.net
+	return raceWrapNet(w, w.net) // the race POC's Design B: the kit's executors run it
 }
 
 // deadUse fails the run as misuse when w is a dead host's World (powered
