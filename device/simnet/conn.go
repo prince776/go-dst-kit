@@ -415,7 +415,8 @@ func (e *endpoint) Read(p []byte) (int, error) {
 		case e.rshut:
 			return 0, io.EOF
 		case len(e.buf) > 0:
-			k := copy(p, e.buf)
+			k := quietCopy(p, e.buf)
+			dst.DeviceWrote(p[:k]) // the race POC: the program's buffer, filled
 			e.buf = e.buf[k:]
 			if o := e.peer.out; o.unread > 0 {
 				o.unread = max(o.unread-k, 0)
@@ -490,6 +491,7 @@ func (e *endpoint) Write(p []byte) (int, error) {
 			return written, e.opErr("write", e.report())
 		}
 		k := min(n.opts.Window-o.unread, len(p))
+		dst.DeviceReads(p[:k])                         // the race POC: the program's buffer, taken
 		o.push(segment{data: quietAppend(nil, p[:k])}) // slices.Clone
 		o.unread += k
 		p, written = p[k:], written+k

@@ -24,3 +24,18 @@ func quietAppend(dst, src []byte) []byte {
 	}
 	return dst
 }
+
+// quietCopy is copy(dst, src) in a loop the race detector doesn't see:
+// the program's side of the copy is recorded once, on the caller's
+// goroutine, by dst.DeviceWrote (a recorded device-side write of the
+// same bytes would be a report the filter drops, and the detector forgets
+// a word's earlier accesses once it reports on it).
+//
+//go:norace
+func quietCopy(dst, src []byte) int {
+	n := min(len(dst), len(src))
+	for i := 0; i < n; i++ {
+		dst[i] = src[i]
+	}
+	return n
+}

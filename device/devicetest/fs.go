@@ -42,6 +42,41 @@ var fsChecks = []Check{
 	{"fs/truncate-by-name", fsTruncateName},
 	{"fs/temp", fsTemp},
 	{"fs/walk-glob-dirfs", fsWalkGlob},
+	{"fs/no-aliasing", fsNoAliasing},
+}
+
+// fsNoAliasing: a disk copies what it is given and what it gives. A
+// program may reuse a Write's buffer once Write returns, and a Read's
+// once Read returns: the file's contents never change with it, before a
+// Sync, after it, or through another handle. (A device holding the
+// program's memory is also a data race the race detector's filter can't
+// see: the race POC's 2b.)
+func fsNoAliasing(w *dst.World) {
+	fsys := w.FS()
+	f, err := fsys.OpenFile("alias", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	must(err)
+	defer f.Close()
+	buf := []byte("hello")
+	_, err = f.Write(buf)
+	must(err)
+	copy(buf, "XXXXX") // the program reuses its buffer
+	must(f.Sync())
+	got := make([]byte, 5)
+	_, err = f.ReadAt(got, 0)
+	must(err)
+	if string(got) != "hello" {
+		failf("after Write(\"hello\") and the program changing its buffer to %q, the file reads %q: the disk kept the program's buffer instead of copying it", buf, got)
+	}
+	copy(got, "YYYYY") // a Read's buffer, reused
+	again := make([]byte, 5)
+	_, err = f.ReadAt(again, 0)
+	must(err)
+	if string(again) != "hello" {
+		failf("after ReadAt and the program changing the buffer it read into, the file reads %q: the disk handed out its own storage", again)
+	}
+	if s := read(fsys, "alias"); s != "hello" {
+		failf("through another handle the file reads %q, want \"hello\"", s)
+	}
 }
 
 func must(err error) {

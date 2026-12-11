@@ -28,6 +28,7 @@ var netChecks = []Check{
 	{"net/past-deadline-wins", netPastDeadline},
 	{"net/write-deadline-wakes", netWriteDeadlineWakes},
 	{"net/close", netClose},
+	{"net/no-aliasing", netNoAliasing},
 	{"udp/echo", udpEcho},
 	{"udp/typed", udpTyped},
 	{"udp/boundaries", udpBoundaries},
@@ -735,5 +736,41 @@ func udpTyped(w *dst.World) {
 	must(err)
 	if want := to.AddrPort(); string(buf[:n]) != "pong" || ap.Port() != want.Port() || ap.Addr().Unmap() != want.Addr().Unmap() {
 		failf("ReadFromUDPAddrPort: %q from %v; want \"pong\" from %v", buf[:n], ap, want)
+	}
+}
+
+// netNoAliasing: a network copies what Write is given: the program may
+// reuse its buffer once Write returns, and the peer reads what was
+// written, not what the buffer holds later.
+func netNoAliasing(w *dst.World) {
+	ln := listen(w)
+	defer ln.Close()
+	got := dst.MakeChan[string](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got.Send("accept: " + err.Error())
+			return
+		}
+		defer c.Close()
+		b := make([]byte, 10)
+		_, err = io.ReadFull(c, b)
+		if err != nil {
+			got.Send("read: " + err.Error())
+			return
+		}
+		got.Send(string(b))
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	defer c.Close()
+	buf := []byte("hello")
+	_, err = c.Write(buf)
+	must(err)
+	copy(buf, "XXXXX") // the program reuses its buffer
+	_, err = c.Write(buf)
+	must(err)
+	if s, _ := got.Recv(); s != "helloXXXXX" {
+		failf("the peer read %q, want \"helloXXXXX\": the network kept the program's buffer instead of copying it", s)
 	}
 }

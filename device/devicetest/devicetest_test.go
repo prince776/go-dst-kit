@@ -3,6 +3,7 @@ package devicetest_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -259,11 +260,61 @@ func (i liveInfo) Size() int64 {
 	return fi.Size()
 }
 
+// retainDisk's files keep the slice a Write was given (retain: the bug)
+// or a copy, and write it again at Sync: a write-behind flush.
+type retainDisk struct {
+	device.Disk
+	retain bool
+}
+
+func (d retainDisk) Unwrap() any { return d.Disk }
+
+func (d retainDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	f, err := d.Disk.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &retainFile{File: f, retain: d.retain}, nil
+}
+
+type retainFile struct {
+	dst.File
+	retain bool
+	last   []byte
+	off    int64
+}
+
+func (f *retainFile) Unwrap() any { return f.File }
+
+func (f *retainFile) Write(p []byte) (int, error) {
+	off, err := f.File.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	if f.retain {
+		f.last = p
+	} else {
+		f.last = append(f.last[:0], p...)
+	}
+	f.off = off
+	return f.File.Write(p)
+}
+
+func (f *retainFile) Sync() error {
+	if len(f.last) > 0 {
+		if _, err := f.File.WriteAt(f.last, f.off); err != nil {
+			return err
+		}
+	}
+	return f.File.Sync()
+}
+
 // Verifies: [suite-catches], [stat-is-snapshot]
 // Fails if: the suites report a failure for the built-in devices or the
 // OS's, or (negative) miss a rename that won't replace its target, a
 // listener that won't close or a Stat whose FileInfo reads through to the
-// file, or blame another check for them.
+// file, or a disk that keeps a Write's buffer (fs/no-aliasing, the race
+// POC), or blame another check for them.
 func TestSuiteCatches(t *testing.T) {
 	expect := func(name string, run func(r *recorder), want []string) {
 		t.Helper()
@@ -289,6 +340,12 @@ func TestSuiteCatches(t *testing.T) {
 			return wrongDisk{dsttest.DefaultDisk(env).(*simdisk.Disk)}
 		})
 	}, []string{"fs/rename"})
+	expect("simdisk, Write keeps the program's buffer", func(r *recorder) {
+		devicetest.FS(r, func(env sim.Env) device.Disk { return retainDisk{dsttest.DefaultDisk(env), true} })
+	}, []string{"fs/no-aliasing"})
+	expect("simdisk, Write copies (the twin)", func(r *recorder) {
+		devicetest.FS(r, func(env sim.Env) device.Disk { return retainDisk{dsttest.DefaultDisk(env), false} })
+	}, nil)
 	osNet := realworld.New(realworld.Options{}).Net()
 	expect("os network, listeners stay open", func(r *recorder) { devicetest.RealNet(r, keepOpen{osNet}) }, []string{"net/dial-timeout", "net/refused"})
 	expect("simnet, listeners stay open", func(r *recorder) {
