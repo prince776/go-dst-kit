@@ -8979,7 +8979,12 @@ release it later): the ending holder leaves no held entries behind, so
 the later unlock adds no orders from it ([lockdep-holder-ends]). And Go
 lets a goroutine unlock a lock another goroutine holds: the unlock
 clears the lock from the holder's bookkeeping, so the holder's next
-acquisition adds no stale order ([lockdep-unlock-by-other]).
+acquisition adds no stale order ([lockdep-unlock-by-other]). And a
+check or timer callback between steps that takes and releases a lock of
+its own never touches the detector -- it was never taken to it, and a
+release reported for it would clear a goroutine's hold and hide the
+goroutines' real cycles ([lockdep-callback-releases]); a callback
+releasing what a goroutine took is recorded as above.
 
 ## Why the run is unchanged
 
@@ -15609,6 +15614,12 @@ Verified:
   - [lockdep-unlock-by-other] An unlock by another goroutine than the holder (Go
     allows it) clears the lock from the holder's bookkeeping: the holder's next
     acquisition adds no order from it.
+  - [lockdep-callback-releases] A lock a callback between steps takes and
+    releases was never taken to the detector, and its release must not be
+    reported either: reported, it would clear a goroutine's hold of the same
+    lock and hide the goroutines' orders -- a check that read-locks and unlocks
+    would hide real cycles. A callback releasing what a goroutine took is still
+    reported ([lockdep-unlock-by-other]).
   - [lockdep-shared-reads] An RWMutex read-locked by several goroutines at once
     tracks each holder's hold separately: one reader's RUnlock removes its own
     hold only, so that reader's later acquisitions add no order from the lock
@@ -15630,7 +15641,9 @@ Verified:
   - [lockdep-no-lock-retention] Detection holds no lock objects: a lock's number
     in the run is its identity, so locks a run is done with are freeable while
     the run and the sweep go on, and a run's memory grows with its distinct
-    orders, not with the locks it took.
+    orders, not with the locks it took. A finished run's detection goes with it:
+    Release drops the scheduler's observer, so no lock the run touched keeps the
+    run's detector reachable.
   - [lockdep-no-schedule-change] Detection doesn't schedule: the same seed
     gives the same fingerprint, steps and simulated time with it on and off,
     and an excuse (Options.LockdepExcuse) changes no fingerprint either.

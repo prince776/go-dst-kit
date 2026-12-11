@@ -847,6 +847,55 @@ func TestLockdepUnlockByOther(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-callback-releases]
+// Fails if: an Always check that read-locks and unlocks rw hides the
+// goroutines' real cycle: the check's own RUnlock reported as a release
+// of a lock it never took clears g1's read hold, so the rw->mu order --
+// taken while g1 read-holds rw -- is never recorded, only mu->rw remains
+// and the seed passes. The no-check twin proves the cycle is there to
+// report.
+func TestLockdepCheckReadLockKeepsCycle(t *testing.T) {
+	setup := func(withCheck bool) func(h *Harness) {
+		return func(h *Harness) {
+			var rw dst.RWMutex
+			var mu dst.Mutex
+			if withCheck {
+				h.Always("reads under rw", func() error {
+					rw.RLock()
+					rw.RUnlock()
+					return nil
+				})
+			}
+			step := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				rw.RLock()
+				w.Sleep(time.Millisecond) // lets steps (and checks) run while rw is read-held
+				mu.Lock()                 // rw -> mu
+				mu.Unlock()
+				rw.RUnlock()
+				step.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				step.Recv()
+				mu.Lock()
+				rw.RLock() // mu -> rw: the real cycle closes
+				rw.RUnlock()
+				mu.Unlock()
+			})
+		}
+	}
+	for _, withCheck := range []bool{false, true} {
+		res := RunSeed(1, lockdepOpts(true), setup(withCheck), nil)
+		var lo *LockOrderError
+		if !errors.As(res.Err, &lo) {
+			t.Fatalf("with an Always check reading under rw=%v: the cycle not reported: %v (kind %q)", withCheck, res.Err, res.Kind)
+		}
+		if res.Kind != "lockorder" {
+			t.Errorf("with an Always check reading under rw=%v: kind %q, want lockorder", withCheck, res.Kind)
+		}
+	}
+}
+
 // Verifies: [lockdep-per-process-graphs]
 // Fails if: a package-level lock shared by two hosts' processes records
 // the two processes' orders in one graph, mixing them into a false cycle

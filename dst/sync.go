@@ -243,7 +243,13 @@ func (m *Mutex) Unlock() {
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
 			m.holder.Store(nil)
-			s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+			if !quiet {
+				// A callback releasing what a goroutine took is reported
+				// ([in-step-wakes]); a callback's own lock never was taken
+				// to the detector, and a release reported for it would
+				// clear a goroutine's hold of the lock ([lockdep-callback-releases]).
+				s.ObserveUnlock(&m.lock)
+			}
 		}
 	}
 	wake := s != nil && !quiet && m.waiters.Load() > 0 // the real World reads nothing here
@@ -302,11 +308,18 @@ func (m *RWMutex) Unlock() {
 			m.mu.Unlock()
 			panic("sync: Unlock of unlocked RWMutex")
 		}
-		if m.writer.Load() == nil && s.OnLoop() {
+		own := m.writer.Load() == nil && s.OnLoop()
+		if own {
 			wake = false // a callback's own lock
 		}
 		m.writer.Store(nil)
-		s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+		if !own {
+			// A callback releasing what a goroutine took is reported
+			// ([in-step-wakes]); a callback's own lock never was taken to
+			// the detector, and a release reported for it would clear a
+			// goroutine's hold of the lock ([lockdep-callback-releases]).
+			s.ObserveUnlock(&m.lock)
+		}
 	}
 	m.mu.Unlock()
 	if wake {
@@ -346,12 +359,19 @@ func (m *RWMutex) RUnlock() {
 		m.mu.Unlock()
 		panic("sync: RUnlock of unlocked RWMutex")
 	}
+	own := false
 	if s != nil && m.loopReaders.Load() > 0 && s.OnLoop() {
 		m.loopReaders.Add(-1)
 		wake = false // a callback's own read lock
+		own = true
 	}
-	if s != nil {
-		s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+	if s != nil && !own {
+		// A callback releasing what a goroutine took is reported
+		// ([in-step-wakes]); a callback's own read lock never was taken to
+		// the detector, and a release reported for it would clear a
+		// goroutine's hold -- a check that read-locks and unlocks would
+		// hide the goroutines' real cycles ([lockdep-callback-releases]).
+		s.ObserveUnlock(&m.lock)
 	}
 	m.mu.RUnlock()
 	if wake {

@@ -717,6 +717,13 @@
 //   - [lockdep-unlock-by-other] An unlock by another goroutine than the
 //     holder (Go allows it) clears the lock from the holder's bookkeeping:
 //     the holder's next acquisition adds no order from it.
+//   - [lockdep-callback-releases] A lock a callback between steps takes
+//     and releases was never taken to the detector, and its release must
+//     not be reported either: reported, it would clear a goroutine's hold
+//     of the same lock and hide the goroutines' orders -- a check that
+//     read-locks and unlocks would hide real cycles. A callback
+//     releasing what a goroutine took is still reported
+//     ([lockdep-unlock-by-other]).
 //   - [lockdep-shared-reads] An RWMutex read-locked by several goroutines
 //     at once tracks each holder's hold separately: one reader's RUnlock
 //     removes its own hold only, so that reader's later acquisitions add
