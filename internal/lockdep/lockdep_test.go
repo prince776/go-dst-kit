@@ -545,3 +545,48 @@ func TestParseExcusesMalformed(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [lockdep-searches-new-edges]
+// Fails if: a repeat of a known order searches the graph: the search
+// count grows with every acquisition of an edge already in the graph
+// (the reviewer measured 4.4ms per repeat at 30k per-key locks under
+// one lock), instead of the single walk the new edge's first
+// acquisition runs -- and the searches must not stop altogether: a
+// genuinely new edge still walks.
+func TestLockdepSearchesOnlyOnNewEdges(t *testing.T) {
+	d := New()
+	g := task("g")
+	held, target := lock(), lock()
+	// A fan under the target: what a walk over the graph would cover.
+	acquire(d, g, target)
+	for i := 0; i < 64; i++ {
+		k := lock()
+		acquire(d, g, k) // target->k
+		d.Release(g, k)
+	}
+	d.Release(g, target)
+	fan := d.searches
+	// The order under test, taken a thousand times: the first adds the
+	// edge held->target and searches for it; the repeats are known.
+	acquire(d, g, held)
+	acquire(d, g, target)
+	if d.searches != fan+1 {
+		t.Fatalf("the new edge's acquisition ran %d cycle searches, want 1", d.searches-fan)
+	}
+	for i := 0; i < 1000; i++ {
+		d.Release(g, target)
+		acquire(d, g, target) // the known edge held->target
+	}
+	if d.searches != fan+1 {
+		t.Fatalf("the 1000 repeats of the known order ran %d more cycle searches, want none", d.searches-fan-1)
+	}
+	// A genuinely new edge still searches: detection is not disabled.
+	d.Release(g, target)
+	acquire(d, g, lock()) // held->fresh: new
+	if d.searches != fan+2 {
+		t.Fatalf("the new edge's acquisition ran %d cycle searches, want 1", d.searches-fan-1)
+	}
+	if n := d.nAll; n != 0 {
+		t.Errorf("%d findings in an acyclic graph: %v", n, d.findings)
+	}
+}

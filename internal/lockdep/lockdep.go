@@ -152,6 +152,18 @@ type Detector struct {
 	// the same order) shows the excuse didn't cover the whole cycle, and
 	// it is a finding after all ([lockdep-excuse-every-site]).
 	pending []pendingCycle
+	// searches counts the cycle searches the run has run: one per
+	// acquisition that added a new edge, none for a repeat of a known
+	// order ([lockdep-searches-new-edges]).
+	searches int
+	// findCycle's scratch, reused across searches (the detector serves
+	// one goroutine at a time, so no two searches overlap): the target
+	// set, the path and the on-path marks, cleared per search. The path
+	// a search returns is the buffer's until the next search; the only
+	// caller copies it out at once.
+	cycleTargets map[int]bool
+	cyclePath    []int
+	cycleOnPath  map[int]bool
 }
 
 // excuse is one parsed LockdepExcuse entry: the function names it
@@ -207,9 +219,11 @@ type heldLock struct {
 // New makes a run's detector.
 func New() *Detector {
 	return &Detector{
-		holders:  map[int][]*sched.Task{},
-		graphs:   map[sched.Inc]*graph{},
-		reported: map[string]bool{},
+		holders:      map[int][]*sched.Task{},
+		graphs:       map[sched.Inc]*graph{},
+		reported:     map[string]bool{},
+		cycleTargets: map[int]bool{},
+		cycleOnPath:  map[int]bool{},
 	}
 }
 
@@ -288,8 +302,10 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 		}
 		if len(targets) > 0 {
 			// A path from the lock back to one it was taken under closes
-			// a cycle: a deadlock another schedule reaches.
-			if path := findCycle(g, node, targets); path != nil {
+			// a cycle: a deadlock another schedule reaches. Only a new
+			// edge can complete one -- a known edge's cycles were
+			// searched when it was added ([lockdep-searches-new-edges]).
+			if path := d.findCycle(g, node, targets); path != nil {
 				d.reportCycle(g, path)
 			}
 		}
@@ -395,18 +411,21 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 // addEdge records that "from was held when to was taken": the stack and
 // the task once, the first time the edge is seen, and the taking site's
 // function name for every sighting up to the site cap. It reports
-// whether the edge is in the graph afterwards (whether it was known or
-// just added): past the run's edge cap no more edges are recorded, and
-// the report says so.
+// whether the edge is new -- just added: a known edge reports false
+// however often it is seen, and past the run's edge cap nothing is
+// recorded (the report says so).
 func (d *Detector) addEdge(g *graph, from, to int, t *sched.Task) bool {
 	key := [2]int{from, to}
 	if e, ok := g.at[key]; ok {
 		// A known edge: no new stack kept, but the taking site joins
 		// the edge's set (an excuse must name every one of them); past
 		// maxSites the edge is marked and never excusable
-		// ([lockdep-excuse-every-site]).
-		e.addSite(capturePCs())
-		return true
+		// ([lockdep-excuse-every-site]), so a marked edge's sightings
+		// are not even captured.
+		if !e.more {
+			e.addSite(capturePCs())
+		}
+		return false
 	}
 	if d.edges >= maxEdges {
 		d.capped = true
@@ -663,29 +682,33 @@ func incOf(t *sched.Task) sched.Inc {
 // findCycle is a depth-first walk from start over the graph's edges, in
 // the order they were added (deterministic for the seed), for a path to
 // any target. It returns the path, start first and the target last (the
-// edge target -> start closes the cycle), or nil.
-func findCycle(g *graph, start int, targets []int) []int {
-	isTarget := make(map[int]bool, len(targets))
+// edge target -> start closes the cycle), or nil. The walk runs over the
+// detector's scratch buffers (reused, cleared per search -- see the
+// Detector's fields), and counts itself in d.searches.
+func (d *Detector) findCycle(g *graph, start int, targets []int) []int {
+	d.searches++
+	clear(d.cycleTargets)
 	for _, t := range targets {
-		isTarget[t] = true
+		d.cycleTargets[t] = true
 	}
-	path := []int{start}
-	onPath := map[int]bool{start: true}
+	clear(d.cycleOnPath)
+	d.cyclePath = append(d.cyclePath[:0], start)
+	d.cycleOnPath[start] = true
 	var dfs func(v int) []int
 	dfs = func(v int) []int {
 		for _, w := range g.adj[v] {
-			if onPath[w] {
+			if d.cycleOnPath[w] {
 				continue
 			}
-			if isTarget[w] {
-				return append(path, w)
+			if d.cycleTargets[w] {
+				return append(d.cyclePath, w)
 			}
-			onPath[w] = true
-			path = append(path, w)
+			d.cycleOnPath[w] = true
+			d.cyclePath = append(d.cyclePath, w)
 			if r := dfs(w); r != nil {
 				return r
 			}
-			path = path[:len(path)-1]
+			d.cyclePath = d.cyclePath[:len(d.cyclePath)-1]
 		}
 		return nil
 	}

@@ -742,6 +742,12 @@
 //     its seeds fared; the order cap alone never fails a seed. A run's
 //     lockdep summary line names the max locks, max orders in a seed and
 //     findings of its sweep.
+//   - [lockdep-searches-new-edges] The graph is searched for a cycle
+//     when an acquisition adds a new edge, and not when it adds none:
+//     a repeat acquisition of a known order (a per-key lock taken under
+//     its table lock a thousand times) walks nothing, however large the
+//     graph has grown, and the findings are the ones the new edges
+//     complete.
 //   - [lockdep-stable-text] A finding's text carries no addresses or
 //     argument values (the frames come from PCs: function and file:line
 //     only), so the same seed's finding is byte-identical across

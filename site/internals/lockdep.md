@@ -122,18 +122,23 @@ call is a no-op, so production code pays nothing.
 ## Cost
 
 Recording an order captures the acquisition's program counters — one
-`runtime.Callers` into a fixed slice, per **new** edge, nothing per
-acquisition beyond the held-set bookkeeping and the cycle search.
-Turning the counters into text (`function (file.go:line)`) happens only
-when a finding is reported, so the run's path never pays for symbol
-lookup, and the finding's text carries no addresses or argument values:
-the same seed's finding is byte-identical in every process that runs it
-([lockdep-stable-text]).
+`runtime.Callers` into a fixed slice — for a new edge, and for every
+sighting of a known edge while it can still take sites (an excuse must
+name every one of them); nothing per acquisition beyond that, the
+held-set bookkeeping and the cycle search. The cycle search itself runs
+only when an acquisition adds a new edge: a repeat of a known order
+walks nothing, however large the graph has grown
+([lockdep-searches-new-edges]). Turning the counters into text
+(`function (file.go:line)`) happens only when a finding is reported, so
+the run's path never pays for symbol lookup, and the finding's text
+carries no addresses or argument values: the same seed's finding is
+byte-identical in every process that runs it ([lockdep-stable-text]).
 
 On 100-seed sweeps of two locking-heavy workloads (the largest of the
 five forks measured), detection cost about 5% on one and was within
 noise of zero on the other, with ~5,900 recorded orders per seed at the
-high end. The per-acquisition cycle search is the remaining overhead.
+high end. The cycle search is the remaining overhead — one walk per new
+edge, none for a repeat of a known order.
 
 ## The cap and the summary line
 
