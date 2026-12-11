@@ -775,6 +775,11 @@
 //     its table lock a thousand times) walks nothing, however large the
 //     graph has grown, and the findings are the ones the new edges
 //     complete.
+//   - [lockdep-repeat-capture-free] A repeat of a known order costs no
+//     stack capture and records no site pair unless the run has excuses
+//     (the only reader of them): detection's cost without excuses stays
+//     near detection off. With excuses a repeat joins the edge's pairs,
+//     naming each distinct stack once.
 //   - [lockdep-stable-text] A finding's text carries no addresses or
 //     argument values (the frames come from PCs: function and file:line
 //     only), so the same seed's finding is byte-identical across

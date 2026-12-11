@@ -155,7 +155,11 @@ type Detector struct {
 	// sweep set none.
 	edgeCap int
 	excuses []excuse // the run's excuse list (Options.LockdepExcuse), nil: none
-	excused int      // cycles an excuse excused (counted, not findings)
+	// siteNames caches the taking function of a captured stack, so a
+	// run with excuses symbolizes each distinct stack once, not every
+	// acquisition. Bounded (maxSiteNames); only a run with excuses fills it.
+	siteNames map[[pcDepth]uintptr]string
+	excused   int // cycles an excuse excused (counted, not findings)
 	// pending are the cycles whose recorded pairs were all inside one
 	// excuse when they formed, kept to re-judge at the report: a pair
 	// taken afterwards (another path to the same order) shows the excuse
@@ -340,8 +344,7 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 	var pcs []uintptr
 	var fn string
 	if d.excuses != nil {
-		pcs = capturePCs()
-		fn = siteFunc(pcs)
+		pcs, fn = d.captureNamed()
 	}
 	held := g.held[t]
 	for _, h := range held {
@@ -943,6 +946,30 @@ func (d *Detector) findCycle(g *graph, start int, targets []int, skip []int) []i
 		return nil
 	}
 	return dfs(start)
+}
+
+// maxSiteNames bounds the siteNames cache (a few hundred bytes an entry).
+const maxSiteNames = 4096
+
+// captureNamed is a run-with-excuses capture: the acquisition's PCs
+// and the taking function's name, symbolized once per distinct stack.
+// The PC slice is nil for a cached stack (the caller keeps no copy: a
+// new edge captures its own, for the finding's text).
+func (d *Detector) captureNamed() ([]uintptr, string) {
+	var key [pcDepth]uintptr
+	n := runtime.Callers(0, key[:])
+	if fn, ok := d.siteNames[key]; ok {
+		return nil, fn
+	}
+	pcs := slices.Clone(key[:n])
+	fn := siteFunc(pcs)
+	if d.siteNames == nil {
+		d.siteNames = map[[pcDepth]uintptr]string{}
+	}
+	if len(d.siteNames) < maxSiteNames {
+		d.siteNames[key] = fn
+	}
+	return pcs, fn
 }
 
 // capturePCs is the acquisition's program counters: where a lock was

@@ -677,6 +677,62 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-repeat-capture-free]
+// Fails if: a repeat of a known order records a site pair (so it
+// captured and named its stack) in a run with no excuses, or, with
+// excuses, a repeat's pair is wrong or not joined to the edge's one pair.
+//
+// A repeat of a known order records nothing without excuses: the pairs
+// are an excuse's input, and with no excuse nothing reads them, so the
+// repeat captures no stack and records no pair -- detection's cost
+// returns to its pre-excuse level (the internals page's Cost section).
+// With excuses the same repeat joins the edge's pairs, deduplicated.
+func TestRepeatRecordsNoPairsWithoutExcuses(t *testing.T) {
+	x, y := lock(), lock()
+	g := task("g")
+
+	d := New() // no excuses
+	acquire(d, g, x)
+	acquire(d, g, y) // the edge, first sighting: its site is kept for the finding text
+	d.Release(g, y)
+	d.Release(g, x)
+	for range 100 {
+		acquire(d, g, x)
+		acquire(d, g, y) // a known edge: nothing captured, nothing recorded
+		d.Release(g, y)
+		d.Release(g, x)
+	}
+	e := d.graphs[incOf(g)].at[[2]int{nodeOf(x), nodeOf(y)}]
+	if e == nil {
+		t.Fatal("the edge was not recorded")
+	}
+	if len(e.pairs) != 0 {
+		t.Errorf("repeats recorded pairs with no excuses: %+v", e.pairs)
+	}
+
+	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	acquire(d2, g, x)
+	acquire(d2, g, y)
+	d2.Release(g, y)
+	d2.Release(g, x)
+	for range 100 {
+		acquire(d2, g, x)
+		acquire(d2, g, y)
+		d2.Release(g, y)
+		d2.Release(g, x)
+	}
+	e2 := d2.graphs[incOf(g)].at[[2]int{nodeOf(x), nodeOf(y)}]
+	if e2 == nil {
+		t.Fatal("the edge was not recorded")
+	}
+	if len(e2.pairs) != 1 || e2.pairs[0] != (sitePair{holder: "testing.tRunner", taker: "testing.tRunner"}) {
+		t.Errorf("the repeats did not join the one pair: %+v", e2.pairs)
+	}
+}
+
 // Verifies: [lockdep-excuse-every-site]
 // Fails if: an entry covering the first cycle a search finds ends the
 // search, hiding another cycle the same new orders close (the reviewer's

@@ -9057,24 +9057,33 @@ call is a no-op, so production code pays nothing.
 ## Cost
 
 Recording an order captures the acquisition's program counters — one
-`runtime.Callers` into a fixed slice — for a new edge, and for every
-sighting of a known edge while it can still take sites (an excuse must
-name every one of them); nothing per acquisition beyond that, the
-held-set bookkeeping and the cycle search. The cycle search itself runs
-only when an acquisition adds a new edge: a repeat of a known order
-walks nothing, however large the graph has grown
-([lockdep-searches-new-edges]). Turning the counters into text
-(`function (file.go:line)`) happens only when a finding is reported, so
-the run's path never pays for symbol lookup, and the finding's text
-carries no addresses or argument values: the same seed's finding is
-byte-identical in every process that runs it ([lockdep-stable-text]).
+`runtime.Callers` into a fixed slice — once per new edge, for its
+finding text. A repeat of a known order captures nothing without
+excuses: the pairs are an excuse's input, and with no excuse nothing
+reads them, so the repeat is a map lookup and the held-set
+bookkeeping alone. With excuses every acquisition is captured and
+named (one `runtime.CallersFrames` walk per distinct stack, cached),
+because an excuse must name every site of every order, so the pairs
+grow per sighting up to their cap. The cycle search runs only when an
+acquisition adds a new edge: a repeat of a known order walks nothing,
+however large the graph has grown ([lockdep-searches-new-edges]), and
+a search reruns only while an excuse holds back what a walk finds.
+Turning the counters into text (`function (file.go:line)`) happens only
+when a finding is reported, so a run without excuses never pays for
+symbol lookup, and the finding's text carries no addresses or argument
+values: the same seed's finding is byte-identical in every process that
+runs it ([lockdep-stable-text]).
 
-On 100-seed sweeps of two locking-heavy workloads (the largest of the
-five forks measured), detection cost about 5% on one and was within
-noise of zero on the other, with ~5,900 recorded orders per seed at the
-high end. The cycle search is the remaining overhead — one walk per new
-edge (more only while an excuse holds back what a walk finds), none for
-a repeat of a known order.
+Measured (one machine; 20,000 nested acquisitions of one order under
+one goroutine, a seed's wall time, three runs each): detection off
+45–59 ms, on with no excuses 55–73 ms. Before the gate, the same seed
+took 248–269 ms with detection on, because every repeat captured and
+named its stack. With excuses the run names each distinct stack once
+(the name is cached by the capture) and takes 130–250 ms; before the
+cache, with both ends of every order captured, it took 0.8–1.0 s. What
+a sweep costs overall depends on its share of steps that take locks:
+the gate bounds the detector's own per-acquisition work, and the cycle
+search is the rest.
 
 ## The cap and the summary line
 
@@ -15736,6 +15745,10 @@ Verified:
     of a known order (a per-key lock taken under its table lock a thousand
     times) walks nothing, however large the graph has grown, and the findings
     are the ones the new edges complete.
+  - [lockdep-repeat-capture-free] A repeat of a known order costs no stack
+    capture and records no site pair unless the run has excuses (the only reader
+    of them): detection's cost without excuses stays near detection off. With
+    excuses a repeat joins the edge's pairs, naming each distinct stack once.
   - [lockdep-stable-text] A finding's text carries no addresses or argument
     values (the frames come from PCs: function and file:line only), so the same
     seed's finding is byte-identical across processes.
