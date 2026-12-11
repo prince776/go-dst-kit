@@ -705,6 +705,11 @@
 //   - [lockdep-excuse-stale] An excuse entry that excused nothing across
 //     the whole sweep is reported once in the sweep's output (a note, as
 //     a plant's KnownBase reports its stale entries), not a failure.
+//   - [lockdep-cycle-canonical] A cycle's finding text starts at a
+//     seed-independent edge (the one whose site reads smallest), not at
+//     the lowest lock number (first-seen order in the run): two seeds
+//     that meet the same cycle's locks in a different order report the
+//     same Signature.
 //   - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two
 //     names, or an empty one), and a negative LockdepMaxOrders, fail the
 //     sweep once, before any seed or worker process starts, with the

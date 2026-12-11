@@ -25,7 +25,9 @@
   close: a covered cycle doesn't end the search, which runs on for the
   others (bounded, and at the bound what was held is reported after
   all); excused cycles are counted in the summary, and an entry that
-  excused nothing in any seed is reported once as stale.
+  excused nothing in any seed is reported once as stale. A cycle's
+  finding starts at the edge whose site reads smallest, so one cycle has
+  one signature whichever lock a seed took first.
 
 ### Fixes
 

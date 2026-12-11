@@ -8956,6 +8956,13 @@ line (its signature, which exploration, shrinking and dstbench count)
 stays the seed's own
 failure's ([lockdep-joins-seed-failure]).
 
+A finding's first line, when it is the only failure, is the cycle's
+first edge. That edge is the one whose site reads smallest, not the one
+with the lowest lock number: numbers follow the order a run first met
+its locks, so two seeds that enter the same cycle at different locks
+would otherwise print it from different edges and give two signatures
+([lockdep-cycle-canonical]).
+
 ## Excuses
 
 `Options.LockdepExcuse` quiets the cycles an API contract keeps apart
@@ -10851,7 +10858,9 @@ over workers.
   close: a covered cycle doesn't end the search, which runs on for the
   others (bounded, and at the bound what was held is reported after
   all); excused cycles are counted in the summary, and an entry that
-  excused nothing in any seed is reported once as stale.
+  excused nothing in any seed is reported once as stale. A cycle's
+  finding starts at the edge whose site reads smallest, so one cycle has
+  one signature whichever lock a seed took first.
 
 ### Fixes
 
@@ -15688,6 +15697,10 @@ Verified:
   - [lockdep-excuse-stale] An excuse entry that excused nothing across the whole
     sweep is reported once in the sweep's output (a note, as a plant's KnownBase
     reports its stale entries), not a failure.
+  - [lockdep-cycle-canonical] A cycle's finding text starts at a
+    seed-independent edge (the one whose site reads smallest), not at the lowest
+    lock number (first-seen order in the run): two seeds that meet the same
+    cycle's locks in a different order report the same Signature.
   - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two names,
     or an empty one), and a negative LockdepMaxOrders, fail the sweep once,
     before any seed or worker process starts, with the entry or the knob named

@@ -656,15 +656,38 @@ func (d *Detector) judgeCycle(g *graph, path []int) bool {
 		return false // judged already: a cycle is reported once
 	}
 	d.reported[key] = true
+	// The text starts at the edge whose site reads smallest (ties:
+	// the next edges' sites, then the node numbers), not at the lowest
+	// lock number: numbers are first-seen order in a run, so seeds that
+	// meet the same cycle's locks in another order would otherwise print
+	// it from another edge, and its Signature (the first line) would
+	// split one bug in two ([lockdep-cycle-canonical]).
+	sites := make([]string, len(cycle))
+	for i := range cycle {
+		sites[i] = at(g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}].pcs)
+	}
+	start := 0
+	for r := 1; r < len(cycle); r++ {
+		for k := range cycle {
+			a, b := sites[(r+k)%len(cycle)], sites[(start+k)%len(cycle)]
+			if a != b {
+				if a < b {
+					start = r
+				}
+				break
+			}
+		}
+	}
 	var b strings.Builder
 	b.WriteString("lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): ")
-	for i := range cycle {
-		if i > 0 {
+	for k := range cycle {
+		i := (start + k) % len(cycle)
+		if k > 0 {
 			b.WriteString("; ")
 		}
 		from, to := cycle[i], cycle[(i+1)%len(cycle)]
 		e := g.at[[2]int{from, to}]
-		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, at(e.pcs))
+		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, sites[i])
 	}
 	text := b.String()
 	// An excuse with every recorded pair inside it holds the cycle as

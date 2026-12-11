@@ -44,6 +44,13 @@ line (its signature, which exploration, shrinking and dstbench count)
 stays the seed's own
 failure's ([lockdep-joins-seed-failure]).
 
+A finding's first line, when it is the only failure, is the cycle's
+first edge. That edge is the one whose site reads smallest, not the one
+with the lowest lock number: numbers follow the order a run first met
+its locks, so two seeds that enter the same cycle at different locks
+would otherwise print it from different edges and give two signatures
+([lockdep-cycle-canonical]).
+
 ## Excuses
 
 `Options.LockdepExcuse` quiets the cycles an API contract keeps apart

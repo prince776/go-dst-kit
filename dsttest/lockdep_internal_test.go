@@ -362,6 +362,43 @@ func TestLockdepExcuseStale(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-cycle-canonical]
+// Fails if: two runs of the same cycle that take its locks in a
+// different order (the reader's order first in one, the sender's in the
+// other, so the lock numbers differ) give different Signatures; or the
+// cycle isn't reported in both.
+func TestLockdepSignatureCanonical(t *testing.T) {
+	var sigs []string
+	for _, readerFirst := range []bool{true, false} {
+		res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+			done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				if readerFirst {
+					excusedReader()
+				} else {
+					excusedSender()
+				}
+				done.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				done.Recv()
+				if readerFirst {
+					excusedSender()
+				} else {
+					excusedReader()
+				}
+			})
+		}, nil)
+		if res.Err == nil {
+			t.Fatalf("readerFirst=%v: the cycle was not reported", readerFirst)
+		}
+		sigs = append(sigs, Signature(res.Err))
+	}
+	if sigs[0] != sigs[1] {
+		t.Errorf("one cycle, two signatures:\n%s\n%s", sigs[0], sigs[1])
+	}
+}
+
 // Verifies: [lockdep-excuse-malformed]
 // Fails if: an entry with fewer than two names, or an empty one, runs a
 // seed instead of failing the sweep with the entry named.
