@@ -19,6 +19,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -178,12 +179,22 @@ type Result struct {
 	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "race", "misuse", "limit", "ended" (the run ended its process);
-	// "fail" for any other error, "" for a pass.
+	// "race", "misuse", "limit", "ended" (the run ended its process),
+	// "lockorder" (lock-order detection found inversions; a seed that
+	// also failed on its own keeps its own kind, the cycles riding with
+	// the error); "fail" for any other error, "" for a pass.
 	Kind string
-
 	// What exploration and the determinism check read; they cross the
 	// worker pipe in a runRecord.
+	//
+	// detection is the detection flags the run had by flag (a replay is
+	// a fresh process and needs them; [replay-command]): "-dst.lockdep"
+	// when detection was on by it, "-dst.lockdepmax=N" when the cap was
+	// set by it. Every replay line -- go test, Bazel, the corpus, the
+	// JSON output, the bundle -- appends what this recorded; Options'
+	// own Lockdep and LockdepMaxOrders the test sets itself, so they
+	// are not here. Unexported: every reader is inside the kit.
+	detection   []string
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
 	// forked is how many of Path's forks the run reached (a fork whose
@@ -207,9 +218,22 @@ type Result struct {
 	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
 	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
 	// for a fresh seed or a sweep's run.
-	via     string
-	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
-	checks  []string           // the Always and Final checks the harness registered
+	via string
+	// lockdep is the seed's lock-order-detection numbers
+	// (Options.Lockdep), zero with On false when detection was off. It
+	// crosses the worker pipe in a resultRecord: the sweep's summary line
+	// and the edge cap's note are built from every seed's.
+	lockdep lockdep.Stats
+	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
+	// that excused nothing in it; the sweep's stale note reports an entry
+	// once only when no seed used it, so lockdepUsed goes alongside.
+	lockdepStale []string
+	// lockdepUsed is the seed's excuse entries that excused at least one
+	// cycle: the sweep's stale note is over the whole sweep, and an entry
+	// any seed used is not stale.
+	lockdepUsed []string
+	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
 	downed []string
@@ -259,11 +283,37 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	return runPathRec(path, opts, setup, logf, nil)
 }
 
+// lockdepConfigErr is the error in the run's lockdep settings, if any: a
+// malformed LockdepExcuse entry, or a negative edge cap
+// (Options.LockdepMaxOrders; -dst.lockdepmax wins when set). It names
+// the bad entry or knob. It holds whether or not detection is on: the
+// settings are checked as written.
+func lockdepConfigErr(opts Options) error {
+	_, err := lockdep.NewWithExcuses(opts.LockdepExcuse, lockdepMaxOrders(opts))
+	return err
+}
+
+// lockdepMaxOrders is the run's edge cap setting: -dst.lockdepmax when
+// set, else Options.LockdepMaxOrders (0: the default).
+func lockdepMaxOrders(opts Options) int {
+	if *flagLockdepMax != 0 {
+		return *flagLockdepMax
+	}
+	return opts.LockdepMaxOrders
+}
+
 // runPathRec is runPath with a recorder (a failure bundle's rerun): it
 // takes the run's log in place of logf.
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
+	// A malformed LockdepExcuse entry or a negative cap is also caught
+	// here for a caller that runs one seed itself (RunSeed, RunPath); the
+	// sweeps catch it once before any seed or worker starts, in
+	// newRunner ([lockdep-excuse-malformed]).
+	if err := lockdepConfigErr(opts); err != nil {
+		panic("dsttest: " + err.Error())
+	}
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
 	if !opts.Start.IsZero() {
 		settings.Start = opts.Start
@@ -312,29 +362,32 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
 	}
 	h.sim = simworld.New(simworld.Options{
-		Hooks:         hooks,
-		NewNet:        newNet,
-		Seed:          seed,
-		Logf:          logf,
-		MaxTime:       opts.FaultPhase + opts.RecoveryPhase + time.Hour,
-		MaxSteps:      opts.MaxSteps,
-		StallWarn:     opts.stallAfter(opts.StallWarn),
-		BusyAfter:     opts.stallAfter(opts.BusyAfter),
-		StrictEscapes: opts.StrictEscapes || *flagStrict,
-		Net:           settings.net(),
-		Faults:        opts.Faults,
-		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
-		PCTDepth:      settings.PCTDepth,
-		PCTHorizon:    settings.PCTHorizon,
-		Start:         settings.Start,
-		Procs:         settings.GOMAXPROCS,
-		CPUs:          settings.NumCPU,
-		Forks:         path.schedForks(),
-		Pairs:         opts.recordPairs,
-		RecordSteps:   opts.recordSteps,
-		BreakAt:       opts.breakAt,
-		OnBreak:       opts.breakHook(),
-		Watchdog:      opts.watchdogFor(),
+		Hooks:            hooks,
+		NewNet:           newNet,
+		Seed:             seed,
+		Logf:             logf,
+		MaxTime:          opts.FaultPhase + opts.RecoveryPhase + time.Hour,
+		MaxSteps:         opts.MaxSteps,
+		StallWarn:        opts.stallAfter(opts.StallWarn),
+		BusyAfter:        opts.stallAfter(opts.BusyAfter),
+		StrictEscapes:    opts.StrictEscapes || *flagStrict,
+		Lockdep:          opts.Lockdep || *flagLockdep,
+		LockdepExcuse:    opts.LockdepExcuse,
+		LockdepMaxOrders: lockdepMaxOrders(opts),
+		Net:              settings.net(),
+		Faults:           opts.Faults,
+		FaultRun:         fault.Run{FaultPhase: opts.FaultPhase},
+		PCTDepth:         settings.PCTDepth,
+		PCTHorizon:       settings.PCTHorizon,
+		Start:            settings.Start,
+		Procs:            settings.GOMAXPROCS,
+		CPUs:             settings.NumCPU,
+		Forks:            path.schedForks(),
+		Pairs:            opts.recordPairs,
+		RecordSteps:      opts.recordSteps,
+		BreakAt:          opts.breakAt,
+		OnBreak:          opts.breakHook(),
+		Watchdog:         opts.watchdogFor(),
 		AfterStep: func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {
@@ -495,6 +548,31 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	// The detection flags the run had by flag, recorded for the replay
+	// lines ([replay-command]): a replay is a fresh process, and Options'
+	// own Lockdep and LockdepMaxOrders the test sets itself.
+	if *flagLockdep {
+		res.detection = append(res.detection, "-dst.lockdep")
+	}
+	if n := *flagLockdepMax; n != 0 {
+		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
+	}
+	// Lock-order detection (Options.Lockdep): the run's numbers go into
+	// the seed's record (the sweep's summary line and the edge cap's note
+	// are built from them), and the findings the run collected fail the
+	// seed at its end. A seed that failed on its own keeps its failure: it
+	// decides the Kind, and the cycles travel with it, the message showing
+	// both ([lockdep-joins-seed-failure]).
+	res.lockdep = h.sim.LockdepStats()
+	res.lockdepStale = h.sim.LockdepStaleExcuses()
+	res.lockdepUsed = h.sim.LockdepUsedExcuses()
+	if report := h.sim.LockdepReport(); report != "" {
+		if res.Err == nil {
+			res.Err = &LockOrderError{Message: report}
+		} else {
+			res.Err = &LockOrderError{Message: report, err: res.Err}
+		}
+	}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
 	}
@@ -641,6 +719,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
+		for _, line := range lockdepLines(Report{Runs: 1, Results: []Result{r}}) {
+			t.Logf("%s", line)
+		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
@@ -684,6 +765,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if line := statesLine(rep); line != "" {
 		t.Logf("%s", line)
 	}
+	for _, line := range lockdepLines(rep) {
+		t.Logf("%s", line)
+	}
 	for _, w := range nilWorldWarnings(rep) {
 		t.Logf("%s", w)
 	}
@@ -710,7 +794,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

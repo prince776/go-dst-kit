@@ -171,6 +171,55 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
   `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths,
   and `io.Copy` works without them.
 
+## Lock-order detection
+
+`-dst.lockdep` ([the guide](/guides/lockdep)) reports lock orders that
+could deadlock on another schedule. It is conservative in both
+directions, and these are the places where a passing (or failing)
+sweep's silence or report doesn't mean what you'd hope:
+
+- **Only World locks are seen.** Raw `sync.Mutex` and `sync.RWMutex`
+  (unmigrated code, and anything a dependency locks on its own),
+  channel-based locks, semaphores and `x/sync` primitives are
+  invisible. A cycle through one of them passes. `dstlint` flags the
+  raw ones in migrated code.
+- **Only orders a run takes.** An inversion on a path no seed reaches
+  is missed, like every coverage-dependent check. Guided exploration
+  widens what runs.
+- **Locks are told apart per instance.** Two orders on two different
+  objects that never meet in one run don't form a cycle here, even
+  though they share a type. (Kernel lockdep groups by class and would
+  connect them.)
+- **Orders kept apart by an API contract are reported.** If your code
+  guarantees two orders never happen at the same time, the detector
+  can't know it and reports the cycle anyway. Two common shapes: a
+  gate lock taken around both orders (they can't overlap, but the
+  orders are real and reported), and two orders separated in time —
+  say, order A→B only while a stream is open and B→A only after it
+  closes. Both fail their seed until you make the guarantee structural
+  (one order everywhere, or the serialising lock) or excuse the cycle
+  by its functions (`Options.LockdepExcuse`; [the
+  guide](/guides/lockdep#excusing-a-known-safe-cycle)).
+- **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
+  waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
+  lock is not a lock-order cycle, and isn't reported.
+- **Deadlocks across hosts are out of scope.** A cycle that runs
+  through RPCs between processes isn't a set of held locks here.
+- **Read-read cycles on a lock that never sees a writer are reported.**
+  A writer queueing between the two read locks would deadlock, so the
+  report stands even when this run's lock has no writers. Rare, and
+  usually still worth a look.
+- **A very long run records a bounded number of orders.** Past the
+  detector's cap (32768 orders a run, 11 to 17 MB of bookkeeping:
+  330 to 500 bytes an order; `Options.LockdepMaxOrders`,
+  `-dst.lockdepmax`), later orders go unrecorded and a cycle through
+  them would be missed; the sweep then says so (a note beside the other
+  warnings, however the seeds fared, naming the knob), and the
+  one-line summary shows how close the run's graphs got. The cap alone
+  never fails a seed.
+- **You have to turn it on.** Detection is opt-in, so by default a
+  sweep reports no lock findings at all.
+
 ## Overhead in production
 
 In production, each dst primitive is the standard one behind an inlined

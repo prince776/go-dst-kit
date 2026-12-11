@@ -34,6 +34,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](/guides/bazel)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
+| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](/guides/lockdep)) |
+| `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](/guides/lockdep#large-lock-graphs)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -68,7 +70,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit`, `lockorder` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |

@@ -176,6 +176,7 @@ func failureOf(err error) bundle.Failure {
 	var lim *LimitError
 	var pe *PanicError
 	var race *RaceError
+	var lo *LockOrderError
 	switch {
 	case errors.As(err, &race):
 		f.Kind = "race"
@@ -200,6 +201,15 @@ func failureOf(err error) bundle.Failure {
 		f.Kind = "misuse"
 	case errors.As(err, &lim):
 		f.Kind = "limit"
+	case errors.As(err, &lo): // last: a joined error's real failure (an earlier case) decides the Kind
+		if lo.err != nil {
+			// A real failure with no case of its own (h.Fail's plain
+			// error, say): it still decides, not the wrapper.
+			inner := failureOf(lo.err)
+			f.Kind, f.Check = inner.Kind, inner.Check
+		} else {
+			f.Kind = "lockorder"
+		}
 	default:
 		f.Kind = "fail"
 	}
@@ -269,7 +279,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	m := bundle.Manifest{
 		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Test: test, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-		Replay: replayCommand(test, r.Path), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Replay: replayCommand(test, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
 		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
 		Hosts: rec.hosts,
 	}

@@ -20,7 +20,8 @@
 //	dstbench -held-out -out results.json
 //
 // The -dst.* flags a sweep keeps (-dst.parallel, -dst.strict, -dst.budget,
-// -dst.exploreby, -dst.bundle) are forwarded to every cell; setting any
+// -dst.exploreby, -dst.bundle, -dst.freshpools, -dst.lockdep,
+// -dst.lockdepmax) are forwarded to every cell; setting any
 // other -dst.* flag is an error, not a no-op.
 //
 // It exits 1 when the baseline failed or a cell's numbers are incomplete.
@@ -33,7 +34,7 @@
 //     error, not a cell.
 //   - [dst-flags-forwarded-or-refused] The -dst.* flags a sweep keeps
 //     (-dst.parallel, -dst.strict, -dst.budget, -dst.exploreby,
-//     -dst.bundle) are forwarded to every cell's go test, and setting any
+//     -dst.bundle, -dst.freshpools, -dst.lockdep, -dst.lockdepmax) are forwarded to every cell's go test, and setting any
 //     other -dst.* flag is an error naming the flag, not a silent no-op.
 //   - [baseline-failure-exits] A baseline cell with failures makes
 //     dstbench exit 1.
@@ -224,6 +225,8 @@ var dstForward = map[string]bool{
 	"dst.exploreby":  true,
 	"dst.bundle":     true,
 	"dst.freshpools": true,
+	"dst.lockdep":    true,
+	"dst.lockdepmax": true,
 }
 
 // dstWhyNot is why a -dst.* flag set on dstbench isn't forwarded: the
