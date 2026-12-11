@@ -10388,6 +10388,14 @@ over workers.
 
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A seed that failed on its own and also made a data race in a worker
+  process reported only the race. The `RaceError` now wraps the seed's
+  own failure: `errors.As` finds both, and the message shows both.
+
 ## v0.3.0 (2026-12-10), the first release
 
 v0.3.0 is the first release of go-dst-kit. Earlier tags (v0.1.0 and
@@ -16299,13 +16307,13 @@ type ProcessOption interface {
 type RaceError struct {
 	Seed   uint64
 	Report string
-	Err    error // the seed's own failure, if it had one
+	// Has unexported fields.
 }
     RaceError is a data race the race detector found in a seed run in a worker
     process (a -race build): its report. When the seed also failed on its own
-    (a check, a panic), Err holds that failure: errors.As finds both, and the
-    message shows both. The race stays the outer error: a race detector report
-    poisons the whole worker process, so it decides the Kind.
+    (a check, a panic), Unwrap returns that failure: errors.As finds both,
+    and the message shows both. The race stays the outer error: a race detector
+    report poisons the whole worker process, so it decides the Kind.
 
 func (e *RaceError) Error() string
 

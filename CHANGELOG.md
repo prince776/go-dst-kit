@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A seed that failed on its own and also made a data race in a worker
+  process reported only the race. The `RaceError` now wraps the seed's
+  own failure: `errors.As` finds both, and the message shows both.
+
 ## v0.3.0 (2026-12-10), the first release
 
 v0.3.0 is the first release of go-dst-kit. Earlier tags (v0.1.0 and
