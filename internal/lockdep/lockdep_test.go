@@ -2,6 +2,7 @@ package lockdep
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -733,68 +734,122 @@ func TestRepeatRecordsNoPairsWithoutExcuses(t *testing.T) {
 	}
 }
 
-// Verifies: [lockdep-excuse-every-site]
-// Fails if: an entry covering the first cycle a search finds ends the
-// search, hiding another cycle the same new orders close (the reviewer's
-// 2-cycle + 3-cycle reproducer passed its seed with the entry in), or
-// the reruns hit their bound and leave the covered cycles excused: at
-// the bound the search may leave cycles unexamined, and what is held
-// must be reported after all, never excused on an unfinished search's
-// word.
-func TestExcuseSearchReruns(t *testing.T) {
-	d, err := NewWithExcuses([]string{"fA <-> fB <-> fC <-> fD"}, 0)
-	if err != nil {
-		t.Fatalf("the entry must parse: %v", err)
-	}
-	// Node 1's new order closes two cycles: the 2-cycle 1->2->1 (both
-	// orders' pairs inside the entry) and the 3-cycle 1->3->2->1 (its
-	// 1->3 pair outside). The search must not stop at the covered one.
-	g := &graph{
-		adj: map[int][]int{1: {2, 3}, 3: {2}},
-		at: map[[2]int]*edgeAt{
-			{1, 2}: {by: "t1", pairs: []sitePair{{holder: "fA", taker: "fB"}}},
-			{2, 1}: {by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}},
-			{1, 3}: {by: "t1", pairs: []sitePair{{holder: "fX", taker: "fX"}}},
-			{3, 2}: {by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}},
-		},
-		held: map[*sched.Task][]heldLock{},
-		rec:  map[int]bool{},
-	}
-	d.reportCycles(g, 1, []int{2})
-	if len(d.findings) != 1 {
-		t.Fatalf("the covered 2-cycle hid the 3-cycle through the same order: %d findings, %d pending", len(d.findings), len(d.pending))
-	}
-	if n := strings.Count(d.findings[0], "->"); n != 3 {
-		t.Errorf("the finding names %d orders, want the 3-cycle's 3: %s", n, d.findings[0])
-	}
-	if len(d.pending) != 1 {
-		t.Errorf("%d cycles pending, want the covered 2-cycle held: %+v", len(d.pending), d.pending)
-	}
-	// The reruns are bounded: more covered cycles than the bound close
-	// through node 1, one per first hop. The search gives up at the
-	// bound and reports what it held after all.
-	d2, err := NewWithExcuses([]string{"fA <-> fB <-> fC <-> fD"}, 0)
-	if err != nil {
-		t.Fatalf("the entry must parse: %v", err)
-	}
-	g2 := &graph{
-		adj:  map[int][]int{1: {}},
+// newTestGraph is an empty graph for the white-box region tests.
+func newTestGraph() *graph {
+	return &graph{
+		adj:  map[int][]int{},
 		at:   map[[2]int]*edgeAt{},
 		held: map[*sched.Task][]heldLock{},
 		rec:  map[int]bool{},
 	}
-	var targets []int
-	for h := 2; h <= maxCycleReruns+2; h++ {
-		g2.adj[1] = append(g2.adj[1], h)
-		g2.adj[h] = []int{1}
-		g2.at[[2]int{1, h}] = &edgeAt{by: "t1", pairs: []sitePair{{holder: "fA", taker: "fB"}}}
-		g2.at[[2]int{h, 1}] = &edgeAt{by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}}
-		targets = append(targets, h)
+}
+
+// order adds the edge from -> to with one recorded pair.
+func (g *graph) order(from, to int, holder, taker string) {
+	g.adj[from] = append(g.adj[from], to)
+	g.at[[2]int{from, to}] = &edgeAt{by: "t1", pairs: []sitePair{{holder: holder, taker: taker}}}
+}
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: an entry covering the cycle a search finds excuses the new
+// orders although another cycle through them takes an order the entry
+// doesn't name -- whether that cycle leaves the new lock through another
+// hop (the reviewer's 2-cycle + 3-cycle) or through the same one (the
+// 3-cycle + 4-cycle that shared its first hop, which a rerun without the
+// first hop never examined); the finding then is not a cycle through the
+// uncovered order; a region the entry fully covers is not excused; an
+// uncovered order that lies off every cycle through the new orders (it
+// can't reach them) blocks the excuse; or a pair an uncovered order
+// gets after the cycle was held pending doesn't turn it into a finding.
+func TestExcuseRegion(t *testing.T) {
+	entry := []string{"fA <-> fB <-> fC <-> fD"}
+	newD := func() *Detector {
+		d, err := NewWithExcuses(entry, 0)
+		if err != nil {
+			t.Fatalf("the entry must parse: %v", err)
+		}
+		return d
 	}
-	d2.reportCycles(g2, 1, targets)
-	if st := d2.Stats(); st.Findings != maxCycleReruns || len(d2.pending) != 0 {
-		t.Errorf("the bound hit: %d findings, %d pending (want the %d held reported, none left to excuse)",
-			st.Findings, len(d2.pending), maxCycleReruns)
+	// Different first hops: node 1's new order (2 -> 1) closes the
+	// covered 2-cycle 1->2->1 and the 3-cycle 1->3->2->1 (1->3 outside).
+	d := newD()
+	g := newTestGraph()
+	g.order(1, 2, "fA", "fB")
+	g.order(2, 1, "fC", "fD")
+	g.order(1, 3, "fX", "fX")
+	g.order(3, 2, "fC", "fD")
+	d.reportCycles(g, 1, []int{2})
+	if len(d.findings) != 1 || len(d.pending) != 0 {
+		t.Fatalf("the covered 2-cycle hid the 3-cycle: %d findings, %d pending", len(d.findings), len(d.pending))
+	}
+	if n := strings.Count(d.findings[0], "->"); n != 3 {
+		t.Errorf("the finding names %d orders, want the 3-cycle's 3: %s", n, d.findings[0])
+	}
+	// The same first hop: 1->2->3->1 is covered (3 -> 1 is the new
+	// order), 1->2->4->3->1 takes 2->4 and 4->3 outside the entry.
+	d = newD()
+	g = newTestGraph()
+	g.order(1, 2, "fA", "fB")
+	g.order(2, 3, "fB", "fC")
+	g.order(2, 4, "fX", "fX")
+	g.order(4, 3, "fX", "fX")
+	g.order(3, 1, "fC", "fD")
+	d.reportCycles(g, 1, []int{3})
+	if len(d.findings) != 1 || len(d.pending) != 0 {
+		t.Fatalf("the covered 3-cycle hid the 4-cycle that shares its first hop: %d findings, %d pending", len(d.findings), len(d.pending))
+	}
+	if n := strings.Count(d.findings[0], "->"); n != 4 {
+		t.Errorf("the finding names %d orders, want the 4-cycle's 4: %s", n, d.findings[0])
+	}
+	// A fully covered region is excused (pending, then counted excused),
+	// and an uncovered order off every cycle -- 2 -> 9 leads nowhere --
+	// doesn't block it.
+	d = newD()
+	g = newTestGraph()
+	g.order(1, 2, "fA", "fB")
+	g.order(2, 1, "fC", "fD")
+	g.order(2, 9, "fX", "fX")
+	d.reportCycles(g, 1, []int{2})
+	if len(d.findings) != 0 || len(d.pending) != 1 {
+		t.Fatalf("the covered region: %d findings, %d pending (want 0, 1)", len(d.findings), len(d.pending))
+	}
+	if st := d.Stats(); st.Excused != 1 || st.Findings != 0 {
+		t.Errorf("the covered region: %+v (want it excused)", st)
+	}
+	// A pair an order of the region gets later, off the found cycle,
+	// shows the entry didn't cover the region: the report makes it a
+	// finding. (1->3->2 is a second path inside the region.)
+	d = newD()
+	g = newTestGraph()
+	g.order(1, 2, "fA", "fB")
+	g.order(2, 1, "fC", "fD")
+	g.order(1, 3, "fA", "fB")
+	g.order(3, 2, "fC", "fD")
+	d.reportCycles(g, 1, []int{2})
+	if len(d.findings) != 0 || len(d.pending) != 1 {
+		t.Fatalf("the covered region with two paths: %d findings, %d pending (want 0, 1)", len(d.findings), len(d.pending))
+	}
+	g.at[[2]int{1, 3}].addPair("fX", "fX")
+	if st := d.Stats(); st.Excused != 0 || st.Findings != 1 {
+		t.Errorf("a late pair outside the entry on a region order off the found cycle: %+v (want a finding)", st)
+	}
+}
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: the region's orders are not those between locks reachable
+// from the new lock that reach a target (a dead-end branch or an order
+// back into the past would be in, or a cycle's order out), or the walks
+// are not deterministic.
+func TestRegionOrders(t *testing.T) {
+	g := newTestGraph()
+	for _, e := range [][2]int{{1, 2}, {2, 3}, {2, 4}, {4, 3}, {3, 1}, {2, 9}, {7, 1}} {
+		g.order(e[0], e[1], "f", "f")
+	}
+	// From 1, target 3: reachable 1,2,3,4,9; those reaching 3: 1,2,3,4.
+	got := regionOrders(g, 1, []int{3})
+	want := [][2]int{{1, 2}, {2, 3}, {2, 4}, {3, 1}, {4, 3}}
+	if !slices.Equal(got, want) {
+		t.Errorf("region orders %v, want %v", got, want)
 	}
 }
 

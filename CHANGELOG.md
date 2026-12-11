@@ -22,9 +22,8 @@
   of every one of its orders' recorded pairs match -- where the held
   lock was taken, where the new one was -- so an excuse never hides a
   different path to the same order, nor another cycle the same orders
-  close: a covered cycle doesn't end the search, which runs on for the
-  others (bounded, and at the bound what was held is reported after
-  all); excused cycles are counted in the summary, and an entry that
+  close: the entry must cover every order between the locks the new
+  order can close a cycle through, not only the cycle found; excused cycles are counted in the summary, and an entry that
   excused nothing in any seed is reported once as stale. A cycle's
   finding starts at the edge whose site reads smallest, so one cycle has
   one signature whichever lock a seed took first.

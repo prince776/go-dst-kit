@@ -129,13 +129,51 @@ func hideAC() { hideA.Lock(); hideC.Lock(); hideC.Unlock(); hideA.Unlock() } // 
 func hideCB() { hideC.Lock(); hideB.Lock(); hideB.Unlock(); hideC.Unlock() } // C->B
 func hideBA() { hideB.Lock(); hideA.Lock(); hideA.Unlock(); hideB.Unlock() } // B->A (the entry's site), closes both
 
+// shared-first-hop shape: A->X, X->B, X->Y, Y->B, then B->A closes the
+// 3-cycle A->X->B->A (the entry's) and the 4-cycle A->X->Y->B->A through
+// X->Y and Y->B, which the entry doesn't name; both leave A through X.
+var hopA, hopB, hopX, hopY dst.Mutex
+
+func hopAX() { hopA.Lock(); hopX.Lock(); hopX.Unlock(); hopA.Unlock() }
+func hopXB() { hopX.Lock(); hopB.Lock(); hopB.Unlock(); hopX.Unlock() }
+func hopXY() { hopX.Lock(); hopY.Lock(); hopY.Unlock(); hopX.Unlock() }
+func hopYB() { hopY.Lock(); hopB.Lock(); hopB.Unlock(); hopY.Unlock() }
+func hopBA() { hopB.Lock(); hopA.Lock(); hopA.Unlock(); hopB.Unlock() }
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: an entry covering one cycle excuses the new order although
+// another cycle through it, leaving the same lock through the same first
+// hop, takes orders the entry doesn't name (the seed must fail, naming
+// the 4-cycle), or the same entry doesn't excuse the 3-cycle alone.
+func TestLockdepExcuseSharedFirstHop(t *testing.T) {
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{"dsttest.hopAX <-> dsttest.hopXB <-> dsttest.hopBA"}
+	var lo *LockOrderError
+	res := RunSeed(1, opts, func(h *Harness) {
+		h.Go(func(w *dst.World) { hopAX(); hopXB(); hopXY(); hopYB(); hopBA() })
+	}, nil)
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the covered 3-cycle hid the 4-cycle that shares its first hop: %v (kind %q), %d excused", res.Err, res.Kind, res.lockdep.Excused)
+	}
+	if n := strings.Count(res.Err.Error(), "->"); n != 4 {
+		t.Errorf("the report names %d orders, want the 4-cycle's 4: %v", n, res.Err)
+	}
+	// Without the uncovered orders the same entry excuses the 3-cycle.
+	res = RunSeed(1, opts, func(h *Harness) {
+		h.Go(func(w *dst.World) { hopAX(); hopXB(); hopBA() })
+	}, nil)
+	if res.Err != nil || res.lockdep.Excused != 1 {
+		t.Fatalf("the entry covering the whole region did not excuse it: %v, %d excused", res.Err, res.lockdep.Excused)
+	}
+}
+
 // Verifies: [lockdep-excuse-every-site]
 // Fails if: a cycle whose order is also taken from a function the entry
 // doesn't name is excused (the entry must cover every site of every
 // order, so the same two locks taken in the same order from elsewhere
 // still fail the seed); an entry covering the first cycle an order
-// closes hides another cycle the same order closes (the search must run
-// on past a covered cycle); or an excused cycle in one process marks
+// closes hides another cycle the same order closes (the entry must cover
+// the whole region); or an excused cycle in one process marks
 // the same locks' cycle through functions the entry doesn't name, in
 // another process or after a restart, as seen.
 func TestLockdepExcuseEverySite(t *testing.T) {
@@ -147,7 +185,7 @@ func TestLockdepExcuseEverySite(t *testing.T) {
 		t.Fatalf("the cycle with a site outside the entry was excused: %v (kind %q)", res.Err, res.Kind)
 	}
 	// One order closes an excused 2-cycle and an uncovered 3-cycle: the
-	// search reruns past the covered one and the 3-cycle is reported.
+	// region isn't covered and the 3-cycle is reported.
 	two := lockdepOpts(true)
 	two.LockdepExcuse = []string{"dsttest.hideAB <-> dsttest.hideBA"}
 	res = RunSeed(1, two, func(h *Harness) {

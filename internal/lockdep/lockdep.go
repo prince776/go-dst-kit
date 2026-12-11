@@ -13,10 +13,11 @@
 //     but it joins the held set, so later acquisitions get edges from
 //     it, as Linux lockdep does.
 //   - a cycle in a process incarnation's graph is a finding, with every
-//     edge's first acquisition site: a search returns one cycle, and when
-//     an excuse covers it the search runs again (bounded, fail safe: at
-//     the bound what is held is reported after all) for the other cycles
-//     the same new orders close -- an excuse never hides one. Locks are
+//     edge's first acquisition site: a search returns one cycle, and an
+//     excuse that covers it excuses it only if the entry covers every
+//     order of the region the new orders close cycles in (the locks
+//     reachable from the new lock that reach the held ones), so an
+//     excuse never hides another cycle through the same orders. Locks are
 //     per instance: two different mutexes of the same type never share an
 //     edge (a class-level ordering across instances is missed; Linux's
 //     classes catch it, this doesn't).
@@ -94,14 +95,6 @@ const (
 	// lock path and the runtime's above the taking site are a handful of
 	// frames; the first frame that is neither is the site.
 	pcDepth = 32
-
-	// maxCycleReruns bounds how many covered cycles one acquisition may
-	// hold pending before the search for the others its new orders close
-	// gives up: at the bound cycles through the same orders may go
-	// unexamined, and what is held is reported after all -- a search that
-	// couldn't finish never leaves a cycle excused on its word
-	// ([lockdep-excuse-every-site]).
-	maxCycleReruns = 8
 )
 
 // defaultEdges is the run's cap on distinct "held -> acquired" edges
@@ -171,9 +164,8 @@ type Detector struct {
 	// ([lockdep-excuse-every-site]).
 	pending []pendingCycle
 	// searches counts the cycle searches the run has run: one per
-	// acquisition that added a new edge -- plus the reruns reportCycles
-	// makes when the cycles it finds are covered by excuses -- none for
-	// a repeat of a known order ([lockdep-searches-new-edges]).
+	// acquisition that added a new edge, none for a repeat of a known
+	// order ([lockdep-searches-new-edges]).
 	searches int
 	// findCycle's scratch, reused across searches (the detector serves
 	// one goroutine at a time, so no two searches overlap): the target
@@ -196,14 +188,15 @@ type excuse struct {
 	used  bool // the entry excused at least one cycle this run
 }
 
-// pendingCycle is a cycle whose recorded pairs were all inside one
-// excuse when it formed: its nodes, the graph it lives in and its
-// rendered text, for the report's re-judging against the run's last
-// pairs.
+// pendingCycle is a cycle whose region's recorded pairs were all inside
+// one excuse when it formed: its nodes, the region's orders, the graph it
+// lives in and its rendered text, for the report's re-judging against
+// the run's last pairs.
 type pendingCycle struct {
-	cycle []int
-	g     *graph
-	text  string // the finding's text, if it has to be reported after all
+	cycle  []int
+	region [][2]int // every order between the locks of the cycle's region, the new orders included: all must stay inside the entry
+	g      *graph
+	text   string // the finding's text, if it has to be reported after all
 }
 
 // cycleKey is a cycle sighting's identity: the graph it was found in
@@ -586,53 +579,190 @@ func (e *edgeAt) addPair(holder, taker string) {
 	e.pairs = append(e.pairs, p)
 }
 
-// reportCycles judges the cycles the new orders into node close, one per
-// search: a search returns one cycle, and when an excuse covers it --
-// held pending, to be re-judged at the report -- the search runs again
-// with that cycle's first hop excluded, until a cycle no entry's pairs
-// cover turns up (a finding: an excuse never hides an uncovered cycle
-// through the same orders) or no cycle remains. The reruns are bounded
-// (maxCycleReruns): at the bound the cycles through the same orders may
-// go unexamined, and what is held is reported after all -- fail safe, a
-// search that couldn't finish never leaves a cycle excused on its word
+// reportCycles judges the cycles the new orders into node close: one
+// search finds a cycle, and judgeCycle decides it. An excuse that covers
+// the found cycle is not enough to excuse the new orders: another cycle
+// through them may take an order the entry doesn't name, so the excuse
+// must cover the whole region the new orders close cycles in (see
+// judgeCycle, regionOrders) -- no rerun, no bound
 // ([lockdep-excuse-every-site]).
 func (d *Detector) reportCycles(g *graph, node int, targets []int) {
-	var skip []int // the covered cycles' first hops, excluded from the reruns
-	held := len(d.pending)
-	for {
-		path := d.findCycle(g, node, targets, skip)
-		if path == nil {
-			return
-		}
-		if !d.judgeCycle(g, path) {
-			return // a finding, or one judged already: the seed fails on it
-		}
-		skip = append(skip, path[1]) // rerun without the covered cycle's first hop
-		if len(d.pending)-held < maxCycleReruns {
-			continue
-		}
-		// The reruns are bounded and cycles may go unexamined: fail
-		// safe, what is held is a finding after all, never excused.
-		for _, p := range d.pending[held:] {
-			d.add(p.text)
-		}
-		d.pending = d.pending[:held]
+	path := d.findCycle(g, node, targets)
+	if path == nil {
 		return
 	}
+	d.judgeCycle(g, node, targets, path)
 }
 
-// judgeCycle keeps a found cycle, once per sighting: the path (start
-// first, closing back to it) rotated to its smallest node, and keyed
-// with its graph and the pairs its orders recorded, so the same locks'
-// cycle in another process -- or through different functions -- is
-// judged on its own and an excused cycle never marks an uncovered one as
-// seen. A cycle no excuse's pairs cover is a finding; one they do is
-// held pending, re-judged at the report against the run's last pairs (a
-// pair taken afterwards can show the excuse didn't cover the whole
-// order, and a name the run reaches afterwards can complete the entry;
-// see Report). It reports whether the cycle is now held pending -- a
-// new holding, for reportCycles to rerun the search without.
-func (d *Detector) judgeCycle(g *graph, path []int) bool {
+// regionOrders is every order between locks of the region the new orders
+// (targets -> start) close cycles in: the locks reachable from start that
+// can also reach a target -- two linear walks, forward from start and
+// backward from the targets within what the first reached. Every cycle
+// through a new order lies inside the region, so an entry covering all of
+// its orders (the new ones included, both ends are in the region) covers
+// every such cycle, with no enumeration of them. An order of the region
+// on no cycle through the new orders makes the excuse fail too: the safe
+// direction. The orders are in a deterministic order.
+func regionOrders(g *graph, start int, targets []int) [][2]int {
+	fwd := map[int]bool{start: true}
+	order := []int{start} // the reachable locks, in discovery order
+	for i := 0; i < len(order); i++ {
+		for _, w := range g.adj[order[i]] {
+			if !fwd[w] {
+				fwd[w] = true
+				order = append(order, w)
+			}
+		}
+	}
+	rev := map[int][]int{} // the reachable locks' orders, reversed
+	for _, u := range order {
+		for _, w := range g.adj[u] {
+			rev[w] = append(rev[w], u)
+		}
+	}
+	in := map[int]bool{}
+	var queue []int
+	for _, t := range targets {
+		if fwd[t] && !in[t] {
+			in[t] = true
+			queue = append(queue, t)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		for _, u := range rev[queue[i]] {
+			if !in[u] {
+				in[u] = true
+				queue = append(queue, u)
+			}
+		}
+	}
+	var edges [][2]int
+	for _, u := range order {
+		if !in[u] {
+			continue
+		}
+		for _, w := range g.adj[u] {
+			if in[w] {
+				edges = append(edges, [2]int{u, w})
+			}
+		}
+	}
+	return edges
+}
+
+// judgeCycle judges the cycle a search found for the new orders into node
+// (from targets): its path (start first, closing back to it) rotated to
+// its smallest node, and keyed with its graph and the pairs its orders
+// recorded, so the same locks' cycle in another process -- or through
+// different functions -- is judged on its own and an excused cycle never
+// marks an uncovered one as seen. A cycle no excuse's pairs cover is a
+// finding. One an entry's pairs cover is held pending only if that entry
+// covers every order of the region (regionOrders) too: another cycle
+// through the new orders may take an order the entry doesn't name, which
+// the excuse must not hide; otherwise it is a finding (the found cycle
+// is the one reported). A pending cycle is re-judged at the report
+// against the run's last pairs (a pair taken afterwards can show the
+// excuse didn't cover the whole order, and a name the run reaches
+// afterwards can complete the entry; see Report).
+func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
+	cycle := rotateCycle(path)
+	key := cycleKeyOf(g, cycle)
+	if d.reported[key] {
+		return // judged already: a cycle is reported once
+	}
+	d.reported[key] = true
+	// An excuse with every recorded pair of the whole region inside it
+	// holds the cycle as pending: the report re-judges it against the
+	// run's last pairs -- a pair taken afterwards can show the excuse
+	// didn't cover the whole order, and a name the run reaches afterwards
+	// can still complete the entry ([lockdep-excuse-every-site]). With no
+	// such excuse the cycle is a finding: pairs only ever accumulate
+	// outside an entry.
+	var region [][2]int
+	partial := -1 // the first entry covering the found cycle but not the region
+	for i := range d.excuses {
+		if !d.excusePairsInside(&d.excuses[i], g, cycle) {
+			continue
+		}
+		if region == nil {
+			region = regionOrders(g, node, targets)
+		}
+		if d.regionInside(&d.excuses[i], g, region) {
+			d.pending = append(d.pending, pendingCycle{cycle: cycle, region: region, g: g, text: cycleText(g, cycle)})
+			return
+		}
+		if partial < 0 {
+			partial = i
+		}
+	}
+	if partial >= 0 {
+		// The found cycle is covered but the region isn't: report a cycle
+		// through an order the entry doesn't name, when one is cheap to
+		// find, so the finding shows the real problem and not the covered
+		// cycle beside it.
+		if alt := d.uncoveredCycle(g, node, targets, region, &d.excuses[partial]); alt != nil {
+			cycle = rotateCycle(alt)
+			if altKey := cycleKeyOf(g, cycle); altKey != key {
+				if d.reported[altKey] {
+					return
+				}
+				d.reported[altKey] = true
+			}
+		}
+	}
+	d.add(cycleText(g, cycle))
+}
+
+// maxUncoveredTries bounds how many of a region's uncovered orders
+// uncoveredCycle tries to route a cycle through before it gives up (the
+// finding is then the found cycle).
+const maxUncoveredTries = 16
+
+// uncoveredCycle looks for a cycle through the new orders (targets ->
+// node) that takes an order of the region the entry e doesn't cover: a
+// path from node to the order's start, the order, and a path from its end
+// to a target, the two sharing no lock. A heuristic (two linear walks per
+// order, no enumeration): nil when none turns up, and the found cycle is
+// reported instead. The path is in findCycle's form: node first, a target
+// last.
+func (d *Detector) uncoveredCycle(g *graph, node int, targets []int, region [][2]int, e *excuse) []int {
+	tries := 0
+	for _, k := range region {
+		if d.regionInside(e, g, [][2]int{k}) {
+			continue
+		}
+		if tries++; tries > maxUncoveredTries {
+			return nil
+		}
+		u, v := k[0], k[1]
+		p1 := []int{node}
+		if u != node {
+			if p1 = slices.Clone(d.findPath(g, node, []int{u}, nil)); p1 == nil {
+				continue
+			}
+		}
+		if v == node {
+			if slices.Contains(targets, u) {
+				return p1
+			}
+			continue
+		}
+		if slices.Contains(p1, v) {
+			continue
+		}
+		if slices.Contains(targets, v) {
+			return append(p1, v)
+		}
+		if p2 := d.findPath(g, v, targets, p1); p2 != nil {
+			return append(p1, p2...)
+		}
+	}
+	return nil
+}
+
+// rotateCycle is a found path (start first, closing back to it) as the
+// cycle's nodes rotated to its smallest.
+func rotateCycle(path []int) []int {
 	i := 0
 	for j, v := range path {
 		if v < path[i] {
@@ -641,7 +771,15 @@ func (d *Detector) judgeCycle(g *graph, path []int) bool {
 	}
 	cycle := make([]int, 0, len(path))
 	cycle = append(cycle, path[i:]...)
-	cycle = append(cycle, path[:i]...)
+	return append(cycle, path[:i]...)
+}
+
+// cycleKeyOf is a cycle sighting's identity: its graph, its nodes
+// rotated to the smallest and the pairs its orders recorded now, so the
+// same locks' cycle in another process -- or through different functions
+// -- is judged on its own and an excused cycle never marks an uncovered
+// one as seen.
+func cycleKeyOf(g *graph, cycle []int) cycleKey {
 	var rot, pk strings.Builder
 	for _, v := range cycle {
 		fmt.Fprintf(&rot, ",%d", v)
@@ -654,17 +792,16 @@ func (d *Detector) judgeCycle(g *graph, path []int) bool {
 			}
 		}
 	}
-	key := cycleKey{g: g, rot: rot.String(), pairs: pk.String()}
-	if d.reported[key] {
-		return false // judged already: a cycle is reported once
-	}
-	d.reported[key] = true
-	// The text starts at the edge whose site reads smallest (ties:
-	// the next edges' sites, then the node numbers), not at the lowest
-	// lock number: numbers are first-seen order in a run, so seeds that
-	// meet the same cycle's locks in another order would otherwise print
-	// it from another edge, and its Signature (the first line) would
-	// split one bug in two ([lockdep-cycle-canonical]).
+	return cycleKey{g: g, rot: rot.String(), pairs: pk.String()}
+}
+
+// cycleText is a cycle's finding text. It starts at the edge whose site
+// reads smallest (ties: the next edges' sites, then the node numbers),
+// not at the lowest lock number: numbers are first-seen order in a run,
+// so seeds that meet the same cycle's locks in another order would
+// otherwise print it from another edge, and its Signature (the first
+// line) would split one bug in two ([lockdep-cycle-canonical]).
+func cycleText(g *graph, cycle []int) string {
 	sites := make([]string, len(cycle))
 	for i := range cycle {
 		sites[i] = at(g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}].pcs)
@@ -692,21 +829,7 @@ func (d *Detector) judgeCycle(g *graph, path []int) bool {
 		e := g.at[[2]int{from, to}]
 		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, sites[i])
 	}
-	text := b.String()
-	// An excuse with every recorded pair inside it holds the cycle as
-	// pending: the report re-judges it against the run's last pairs -- a
-	// pair taken afterwards can show the excuse didn't cover the whole
-	// order, and a name the run reaches afterwards can still complete the
-	// entry ([lockdep-excuse-every-site]). With no such excuse the cycle
-	// is a finding: pairs only ever accumulate outside an entry.
-	for i := range d.excuses {
-		if d.excusePairsInside(&d.excuses[i], g, cycle) {
-			d.pending = append(d.pending, pendingCycle{cycle: cycle, g: g, text: text})
-			return true
-		}
-	}
-	d.add(text)
-	return false
+	return b.String()
 }
 
 // excusePairsInside reports whether both functions of every recorded
@@ -728,6 +851,25 @@ func (d *Detector) excusePairsInside(e *excuse, g *graph, cycle []int) bool {
 		for _, p := range edge.pairs {
 			if matchName(e.names, p.holder) < 0 || matchName(e.names, p.taker) < 0 {
 				return false // a pair outside the entry: the excuse would hide a path
+			}
+		}
+	}
+	return true
+}
+
+// regionInside reports whether both functions of every recorded pair of
+// every order of the region match one of the entry's names (an order past
+// its pair cap never does): the entry covers everything the new orders
+// can close a cycle through.
+func (d *Detector) regionInside(e *excuse, g *graph, region [][2]int) bool {
+	for _, k := range region {
+		edge := g.at[k]
+		if edge == nil || edge.more {
+			return false
+		}
+		for _, p := range edge.pairs {
+			if matchName(e.names, p.holder) < 0 || matchName(e.names, p.taker) < 0 {
+				return false
 			}
 		}
 	}
@@ -844,7 +986,7 @@ func (d *Detector) settle() {
 	for _, p := range pending {
 		covered := -1
 		for i := range d.excuses {
-			if d.excuseCovers(&d.excuses[i], p.g, p.cycle) {
+			if d.excuseCovers(&d.excuses[i], p.g, p.cycle) && d.regionInside(&d.excuses[i], p.g, p.region) {
 				covered = i
 				break
 			}
@@ -937,26 +1079,33 @@ func incOf(t *sched.Task) sched.Inc {
 
 // findCycle is a depth-first walk from start over the graph's edges, in
 // the order they were added (deterministic for the seed), for a path to
-// any target. start's first hops in skip are excluded -- the reruns
-// reportCycles makes after a covered cycle leave that cycle's first hop
-// out, so the walk finds the next one. It returns the path, start first
-// and the target last (the edge target -> start closes the cycle), or
-// nil. The walk runs over the detector's scratch buffers (reused,
-// cleared per search -- see the Detector's fields), and counts itself in
+// any target. It returns the path, start first and the target last (the
+// edge target -> start closes the cycle), or nil. Counts itself in
 // d.searches.
-func (d *Detector) findCycle(g *graph, start int, targets []int, skip []int) []int {
+func (d *Detector) findCycle(g *graph, start int, targets []int) []int {
 	d.searches++
+	return d.findPath(g, start, targets, nil)
+}
+
+// findPath is the walk behind findCycle: a path from start to any of
+// goals, never through a blocked lock. It runs over the detector's
+// scratch buffers (reused, cleared per search -- see the Detector's
+// fields); the path is the buffer's until the next walk.
+func (d *Detector) findPath(g *graph, start int, goals, blocked []int) []int {
 	clear(d.cycleTargets)
-	for _, t := range targets {
+	for _, t := range goals {
 		d.cycleTargets[t] = true
 	}
 	clear(d.cycleOnPath)
+	for _, b := range blocked {
+		d.cycleOnPath[b] = true
+	}
 	d.cyclePath = append(d.cyclePath[:0], start)
 	d.cycleOnPath[start] = true
 	var dfs func(v int) []int
 	dfs = func(v int) []int {
 		for _, w := range g.adj[v] {
-			if d.cycleOnPath[w] || (v == start && slices.Contains(skip, w)) {
+			if d.cycleOnPath[w] {
 				continue
 			}
 			if d.cycleTargets[w] {

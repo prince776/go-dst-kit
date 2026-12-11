@@ -31,11 +31,9 @@ After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
 though this run's schedule didn't. The search reports the cycles it
 finds, each once, as a finding with every order's first site: a search
-returns one cycle at a time, and one an excuse covers is held pending
-while the search runs again for the others the same orders close
-(bounded, and at the bound what was held is reported after all) -- but a
-search does not enumerate every cycle through the edge that completed
-one. A seed with
+returns one cycle, and it does not enumerate every cycle through the
+edge that completed it -- an excuse is judged over the whole region
+instead (below). A seed with
 findings fails at its end with a `LockOrderError` (kind `lockorder`); a
 seed that also failed on its own keeps its own failure's kind, and the
 findings travel with it after the seed's own failure's text -- the
@@ -73,11 +71,19 @@ still add a pair to one of its orders (and then the excuse's coverage
 becomes false), and a later run of the seed can reach a function the
 entry names (and then the entry becomes complete). Pairs only ever
 accumulate outside an entry, so a cycle with one is a finding the
-moment it forms. Holding one back doesn't end the search either: the
-run looks on for the other cycles the same orders close, and at a bound
-on the reruns what is held is reported after all -- a search that
-couldn't finish never leaves a cycle excused. The still-covered cycles
-are counted excused in the
+moment it forms. Nor does an entry that covers the cycle the search
+found excuse the new order by itself: another cycle through it, sharing
+even its first hop, may take an order the entry doesn't name. So the
+entry must cover the whole **region**: every order between locks that
+are reachable from the new lock and can reach the lock it was taken
+under (two linear walks, forward and backward, no enumeration). Every
+cycle through the new order lies inside the region, so one covered
+region covers them all, and a pair an order of the region gets later
+turns the held cycle into a finding at the report. This errs on the safe
+side: an uncovered order in the region that lies on no cycle through the
+new one makes it a finding too. Then the reported cycle is one through
+an order the entry doesn't name when a cheap search finds one, the found
+cycle otherwise. The still-covered cycles are counted excused in the
 sweep's summary; the rest fail the seed. An entry that excused nothing
 in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
 malformed entry (fewer than two names, or an empty one) fails the sweep
@@ -165,7 +171,7 @@ because an excuse must name every site of every order, so the pairs
 grow per sighting up to their cap. The cycle search runs only when an
 acquisition adds a new edge: a repeat of a known order walks nothing,
 however large the graph has grown ([lockdep-searches-new-edges]), and
-a search reruns only while an excuse holds back what a walk finds.
+the region walks run only when an excuse covers the cycle a search found.
 Turning the counters into text (`function (file.go:line)`) happens only
 when a finding is reported, so a run without excuses never pays for
 symbol lookup, and the finding's text carries no addresses or argument

@@ -111,9 +111,9 @@ type Options struct {
 	// so it never hides a different path that takes the same order (a
 	// first lock taken by another function is a different path, even
 	// when the same function takes the second), nor another cycle the
-	// same orders close: a covered cycle doesn't end the search, which
-	// runs on for the others (bounded, and at the bound what was held
-	// is reported after all). Excused cycles are
+	// same orders close: the entry must cover every order between the
+	// locks the new order can close a cycle through, not only the cycle
+	// found. Excused cycles are
 	// counted in the sweep's summary ("N excused"), an entry that
 	// excused nothing in any seed is reported once as stale (a note, not
 	// a failure -- a seed that never reaches the cycle doesn't make the
