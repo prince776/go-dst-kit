@@ -19,7 +19,8 @@
 //	dstbench -seeds 1000 -bug lost-update
 //	dstbench -held-out -out results.json
 //
-// The -dst.* flags a sweep keeps (-dst.parallel, -dst.strict, -dst.budget,
+// The -dst.* flags a sweep keeps (-dst.parallel, -dst.strict,
+// -dst.leaks, -dst.leaksatexit, -dst.useafterclose, -dst.budget,
 // -dst.exploreby, -dst.bundle) are forwarded to every cell; setting any
 // other -dst.* flag is an error, not a no-op.
 //
@@ -32,9 +33,10 @@
 //     recorded no failing run (a build error, a crash, a timeout) is an
 //     error, not a cell.
 //   - [dst-flags-forwarded-or-refused] The -dst.* flags a sweep keeps
-//     (-dst.parallel, -dst.strict, -dst.budget, -dst.exploreby,
-//     -dst.bundle) are forwarded to every cell's go test, and setting any
-//     other -dst.* flag is an error naming the flag, not a silent no-op.
+//     (-dst.parallel, -dst.strict, -dst.leaks, -dst.leaksatexit,
+//     -dst.useafterclose, -dst.budget, -dst.exploreby, -dst.bundle) are
+//     forwarded to every cell's go test, and setting any other -dst.*
+//     flag is an error naming the flag, not a silent no-op.
 //   - [baseline-failure-exits] A baseline cell with failures makes
 //     dstbench exit 1.
 //   - [explore-counts-roots] With -explore, a cell's interval is over its
@@ -218,12 +220,15 @@ func orBaseline(name string) string {
 // dstForward is the -dst.* flags that make sense for every cell's sweep:
 // set on dstbench, they are forwarded to the go test children as set.
 var dstForward = map[string]bool{
-	"dst.parallel":   true,
-	"dst.strict":     true,
-	"dst.budget":     true,
-	"dst.exploreby":  true,
-	"dst.bundle":     true,
-	"dst.freshpools": true,
+	"dst.parallel":      true,
+	"dst.strict":        true,
+	"dst.budget":        true,
+	"dst.exploreby":     true,
+	"dst.bundle":        true,
+	"dst.freshpools":    true,
+	"dst.leaks":         true,
+	"dst.leaksatexit":   true,
+	"dst.useafterclose": true,
 }
 
 // dstWhyNot is why a -dst.* flag set on dstbench isn't forwarded: the

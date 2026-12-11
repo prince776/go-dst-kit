@@ -1,0 +1,230 @@
+package resourcetrack_test
+
+import (
+	"testing"
+
+	"github.com/prince776/go-dst-kit/internal/resourcetrack"
+)
+
+// mkEntry is one entry of machine m at incarnation inc.
+func mkEntry(m any, inc int, kind, name string) *resourcetrack.Entry {
+	return &resourcetrack.Entry{Kind: kind, Name: name, M: m, Inc: inc}
+}
+
+// openNames lists the open entries' names in ID order.
+func openNames(r *resourcetrack.Registry) []string {
+	var out []string
+	for _, e := range r.OpenEntries() {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// Verifies: [leak-cap]
+// The registry refuses past its cap and records that it did, and the cap
+// bounds the handles held open at once, not the run's total.
+// Fails if: a third handle registers past a cap of two, or a refused
+// entry gets an ID, or Stats.Capped stays false; or, the negative case,
+// a fresh registry at the default cap refuses three ordinary entries, or
+// closing one under the cap does not make room for the next.
+func TestRegistryCap(t *testing.T) {
+	// The negative case first, at the default cap: ordinary runs are not
+	// refused.
+	big := resourcetrack.New()
+	m := new(int)
+	for range 3 {
+		if !big.Register(mkEntry(m, 1, resourcetrack.KindFile, "f")) {
+			t.Fatal("the default cap refused an ordinary entry")
+		}
+	}
+	if st := big.Stats(); st.Open != 3 || st.Capped {
+		t.Errorf("a fresh registry's stats: %+v, want 3 open and no cap", st)
+	}
+
+	old := resourcetrack.SetMaxOpenForTest(2)
+	defer resourcetrack.SetMaxOpenForTest(old)
+	r := resourcetrack.New()
+	e1, e2 := mkEntry(m, 1, resourcetrack.KindFile, "one"), mkEntry(m, 1, resourcetrack.KindFile, "two")
+	e3 := mkEntry(m, 1, resourcetrack.KindFile, "three")
+	if !r.Register(e1) || !r.Register(e2) {
+		t.Fatal("the first two entries under a cap of 2 were refused")
+	}
+	if r.Register(e3) {
+		t.Error("a third handle registered past the cap of 2")
+	}
+	if e3.ID != 0 {
+		t.Errorf("the refused entry got ID %d, want 0", e3.ID)
+	}
+	if st := r.Stats(); st.Open != 2 || st.Closed != 0 || !st.Capped {
+		t.Errorf("stats past the cap: %+v, want 2 open and Capped", st)
+	}
+	// A refused handle's Close changes nothing (it was never registered).
+	r.Closed(e3)
+	if st := r.Stats(); st.Closed != 0 {
+		t.Errorf("the refused entry's Close counted: %+v", st)
+	}
+	// The cap is on what is held open at once: closing makes room.
+	r.Closed(e1)
+	r.Closed(e1) // a second Close of the same handle counts once
+	if st := r.Stats(); st.Open != 1 || st.Closed != 1 {
+		t.Errorf("stats after one Close: %+v, want 1 open and 1 closed", st)
+	}
+	if !r.Register(mkEntry(m, 1, resourcetrack.KindFile, "three")) {
+		t.Error("a handle was refused with room under the cap")
+	}
+}
+
+// Verifies: [leak-at-exit] [leak-crash-drops]
+// A clean end snapshots an incarnation's open entries with its exit code;
+// an unclean end drops them; the first end-handling of an incarnation
+// wins; other machines' and later incarnations' entries are untouched;
+// and a first incarnation's end (incarnation 0, the commonest) is
+// handled like any other's.
+// Fails if: SnapshotExited leaves an entry open, loses its code, or takes
+// another machine's; Discard keeps an entry, or moves it to the exited
+// set; a second end-handling of the same incarnation (a terminate's
+// snapshot followed by its kill's crash hook, a repeat Exit) changes
+// what the first one did; a first incarnation's end goes unhandled; or
+// entries of an incarnation nobody ended go missing.
+func TestRegistryEnds(t *testing.T) {
+	r := resourcetrack.New()
+	m0, m1, m2, m3 := new(int), new(int), new(int), new(int)
+	e0 := mkEntry(m0, 0, resourcetrack.KindFile, "z") // first incarnations
+	e6 := mkEntry(m3, 0, resourcetrack.KindConn, "y")
+	e1 := mkEntry(m1, 1, resourcetrack.KindFile, "a")
+	e2 := mkEntry(m1, 2, resourcetrack.KindFile, "b")
+	e4 := mkEntry(m1, 3, resourcetrack.KindFile, "d")
+	e3 := mkEntry(m2, 1, resourcetrack.KindFile, "c")
+	for _, e := range []*resourcetrack.Entry{e0, e6, e1, e2, e4, e3} {
+		if !r.Register(e) {
+			t.Fatal("an ordinary entry was refused")
+		}
+	}
+
+	// A first incarnation's clean end: e0 is snapshotted with its code,
+	// and a second end-handling of the same incarnation changes nothing.
+	r.SnapshotExited(m0, 0, 7)
+	if got := openNames(r); len(got) != 5 || got[0] != "y" || got[1] != "a" || got[2] != "b" || got[3] != "d" || got[4] != "c" {
+		t.Errorf("after the first incarnation's snapshot the open set is %v, want y, a, b, d, c", got)
+	}
+	r.SnapshotExited(m0, 0, 8)
+	r.Discard(m0, 0)
+	if st := r.Stats(); st.Exited != 1 || st.Open != 5 {
+		t.Errorf("stats after the repeat end-handling: %+v, want 1 exited and 5 open", st)
+	}
+
+	// A first incarnation's unclean end: e6 is dropped, not snapshotted,
+	// and a later snapshot of it is a no-op.
+	r.Discard(m3, 0)
+	if got := openNames(r); len(got) != 4 || got[0] != "a" {
+		t.Errorf("after the first incarnation's discard the open set is %v, want a, b, d, c", got)
+	}
+	r.SnapshotExited(m3, 0, 0)
+	if st := r.Stats(); st.Exited != 1 || st.Open != 4 {
+		t.Errorf("stats after the snapshot of a discarded first incarnation: %+v", st)
+	}
+
+	// A clean end of m1's incarnation 1 with code 3: e1 is snapshotted
+	// with the code; e2 (a later incarnation) and e3 (another machine)
+	// are untouched.
+	r.SnapshotExited(m1, 1, 3)
+	if got := openNames(r); len(got) != 3 || got[0] != "b" || got[1] != "d" || got[2] != "c" {
+		t.Errorf("after the snapshot the open set is %v, want b, d, c", got)
+	}
+	ex := r.ExitedEntries()
+	if len(ex) != 2 || ex[0] != e0 || ex[1] != e1 || e1.Code != 3 {
+		t.Fatalf("the exited set is %v (e1.Code %d), want e0 then e1 with code 3", ex, e1.Code)
+	}
+
+	// The first end-handling wins: a second snapshot and a discard for
+	// the same incarnation change nothing.
+	r.SnapshotExited(m1, 1, 9)
+	r.Discard(m1, 1)
+	if st := r.Stats(); st.Exited != 2 || st.Open != 3 {
+		t.Errorf("stats after the repeat end-handling: %+v, want 2 exited and 3 open", st)
+	}
+	if e1.Code != 3 {
+		t.Errorf("e1's code became %d, want the first end's 3", e1.Code)
+	}
+
+	// An unclean end of m1's incarnation 2: e2 is dropped, not
+	// snapshotted; e4 (a later incarnation) and m2's entries stay.
+	r.Discard(m1, 2)
+	if got := openNames(r); len(got) != 2 || got[0] != "d" || got[1] != "c" {
+		t.Errorf("after the discard the open set is %v, want d, c", got)
+	}
+	if st := r.Stats(); st.Exited != 2 {
+		t.Errorf("the discard moved an entry to the exited set: %+v", st)
+	}
+	// A snapshot for an incarnation whose end was already handled (the
+	// discard above) is a no-op.
+	r.SnapshotExited(m1, 2, 0)
+	if st := r.Stats(); st.Exited != 2 || st.Open != 2 {
+		t.Errorf("stats after the snapshot of a discarded incarnation: %+v", st)
+	}
+
+	// A clean end of m1's incarnation 3 stands on its own: e4 is
+	// snapshotted with its code.
+	r.SnapshotExited(m1, 3, 4)
+	if e4.Code != 4 {
+		t.Errorf("e4's code is %d, want 4", e4.Code)
+	}
+	// A snapshot takes the machine's earlier incarnations' still-open
+	// entries too (Inc <= inc): m2's incarnation 2 ends with both of
+	// m2's entries.
+	e5 := mkEntry(m2, 2, resourcetrack.KindConn, "e")
+	r.Register(e5)
+	r.SnapshotExited(m2, 2, 1)
+	if got := openNames(r); len(got) != 0 {
+		t.Errorf("the open set is %v after all the machines ended, want empty", got)
+	}
+	ex = r.ExitedEntries()
+	if len(ex) != 5 {
+		t.Fatalf("the exited set has %d entries, want 5", len(ex))
+	}
+	for i := 1; i < len(ex); i++ {
+		if ex[i-1].ID >= ex[i].ID {
+			t.Errorf("the exited set is not in ID order: %d then %d", ex[i-1].ID, ex[i].ID)
+		}
+	}
+	if st := r.Stats(); st.Open != 0 || st.Exited != 5 || st.Closed != 0 {
+		t.Errorf("final stats: %+v, want 5 exited and nothing else", st)
+	}
+}
+
+// Verifies: [leak-unreachable-while-open]
+// At the registry's end of that law: a handle's Close removes its entry
+// from the open set once and counts it, and an entry that was never
+// registered (the cap refused it) has no effect.
+// Fails if: Closed keeps the entry, counts a Close twice, or touches an
+// unregistered entry; or OpenEntries is not in registration order. (The
+// law's liveness half -- the weak pointer flipping once the wrapper is
+// collected -- is dst's tracking layer's, tested there.)
+func TestRegistryClosed(t *testing.T) {
+	r := resourcetrack.New()
+	m := new(int)
+	e1 := mkEntry(m, 1, resourcetrack.KindFile, "one")
+	e2 := mkEntry(m, 1, resourcetrack.KindFile, "two")
+	e3 := mkEntry(m, 1, resourcetrack.KindFile, "three")
+	for _, e := range []*resourcetrack.Entry{e1, e2, e3} {
+		if !r.Register(e) {
+			t.Fatal("an ordinary entry was refused")
+		}
+	}
+	r.Closed(e2)
+	if got := openNames(r); len(got) != 2 || got[0] != "one" || got[1] != "three" {
+		t.Errorf("after the Close the open set is %v, want one, three", got)
+	}
+	r.Closed(e2) // a double Close of one handle counts once
+	if st := r.Stats(); st.Closed != 1 {
+		t.Errorf("stats after a double Close: %+v, want 1 closed", st)
+	}
+	// A refused entry (the cap's) is not in the open set: closing it
+	// changes nothing. The cap test's e3 shape, without touching the cap:
+	// an entry the registry never took keeps ID 0 and Closed ignores it.
+	never := mkEntry(m, 1, resourcetrack.KindFile, "never")
+	r.Closed(never)
+	if st := r.Stats(); st.Closed != 1 || st.Open != 2 {
+		t.Errorf("stats after closing an unregistered entry: %+v", st)
+	}
+}

@@ -91,6 +91,20 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
+	// Leaks turns leak detection on for the sweep (experimental;
+	// -dst.leaks): a handle (a file, a connection, a listener, a UDP
+	// socket) a process opened and never closed, with no live code left
+	// that could close it, fails the seed at its end (Kind "leak"). The
+	// run itself is unchanged: same seed, same schedule, on or off.
+	Leaks bool
+	// LeaksAtExit is Leaks plus the handles a cleanly ended incarnation
+	// left open (World.Exit, a termination that exited): they are
+	// reported with the exit they outlived (-dst.leaksatexit).
+	LeaksAtExit bool
+	// UseAfterClose turns use-after-close reporting on for the sweep
+	// (experimental; -dst.useafterclose): I/O on a handle after its
+	// Close is reported. The run itself is unchanged.
+	UseAfterClose bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

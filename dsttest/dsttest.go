@@ -664,6 +664,11 @@
 //     with an *InvariantError named name, and name is registered: a
 //     plant whose Checks name it is caught by it, and one naming another
 //     check is not.
+//   - [leak-no-schedule-change] Tracking doesn't schedule: with the
+//     Leaks, LeaksAtExit and UseAfterClose options (or their flags) on,
+//     the same seed gives the same fingerprint, steps and simulated time
+//     as with them off: the World's tracking wrappers forward verbatim
+//     and never wait or yield.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -673,18 +678,21 @@ import (
 )
 
 var (
-	flagSeed       = flag.Uint64("dst.seed", 0, "run only this seed")
-	flagPath       = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
-	flagSeeds      = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
-	flagFirst      = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
-	flagVerbose    = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
-	flagParallel   = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
-	flagStrict     = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
-	flagKeep       = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
-	flagJSON       = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
-	flagBundle     = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
-	flagBreakAt    = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
-	flagInProcess  = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
-	flagFreshPools = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
-	flagBudget     = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
+	flagSeed          = flag.Uint64("dst.seed", 0, "run only this seed")
+	flagPath          = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
+	flagSeeds         = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
+	flagFirst         = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
+	flagVerbose       = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
+	flagParallel      = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
+	flagStrict        = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
+	flagLeaks         = flag.Bool("dst.leaks", false, "fail a run whose processes leave handles open and unreachable (Options.Leaks)")
+	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also report the handles cleanly ended incarnations left open (Options.LeaksAtExit)")
+	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report I/O on a handle after its Close (Options.UseAfterClose)")
+	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
+	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
+	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
+	flagBreakAt       = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
+	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
+	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
 )

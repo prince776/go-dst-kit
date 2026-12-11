@@ -34,6 +34,9 @@ func CloseWrite(c net.Conn) error {
 	if x, ok := c.(interface{ CloseWrite() error }); ok {
 		return x.CloseWrite()
 	}
+	if x, ok := As[interface{ CloseWrite() error }](c); ok {
+		return x.CloseWrite()
+	}
 	return errors.ErrUnsupported
 }
 
@@ -45,16 +48,21 @@ func CloseRead(c net.Conn) error {
 	if x, ok := c.(interface{ CloseRead() error }); ok {
 		return x.CloseRead()
 	}
+	if x, ok := As[interface{ CloseRead() error }](c); ok {
+		return x.CloseRead()
+	}
 	return errors.ErrUnsupported
 }
 
 // The socket methods the net package has on its concrete types
 // (*net.TCPConn, *net.UDPConn, *net.TCPListener), for code that has the
 // interfaces a World's Net returns. Each calls the method of that name
-// when the value has one (the net package's types do; a simulated
-// World's do; a wrapper or a device of your own may) and returns
-// errors.ErrUnsupported when it doesn't, so nothing here depends on
-// which network the World has.
+// when the value or what it wraps has one (the net package's types do;
+// a simulated World's do; a wrapper or a device of your own may: As
+// walks the Unwrap chain, [as-unwraps]) and returns errors.ErrUnsupported
+// when neither does, so nothing here depends on which network the World
+// has. The direct check comes first: on the real World's connections it
+// is all there is, allocation-free ([real-is-std]).
 
 // ErrHostNotIP is what the typed UDP helpers return for an address whose
 // host isn't an IP: a *net.UDPAddr and a netip.AddrPort hold an IP, and a
@@ -83,6 +91,11 @@ func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error) {
 	}); ok {
 		return x.ReadFromUDP(b)
 	}
+	if x, ok := As[interface {
+		ReadFromUDP([]byte) (int, *net.UDPAddr, error)
+	}](pc); ok {
+		return x.ReadFromUDP(b)
+	}
 	n, from, err := pc.ReadFrom(b)
 	if err != nil {
 		return n, nil, err
@@ -99,6 +112,11 @@ func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error) {
 	}); ok {
 		return x.WriteToUDP(b, addr)
 	}
+	if x, ok := As[interface {
+		WriteToUDP([]byte, *net.UDPAddr) (int, error)
+	}](pc); ok {
+		return x.WriteToUDP(b, addr)
+	}
 	return pc.WriteTo(b, addr)
 }
 
@@ -108,6 +126,11 @@ func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, erro
 	if x, ok := pc.(interface {
 		ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
 	}); ok {
+		return x.ReadFromUDPAddrPort(b)
+	}
+	if x, ok := As[interface {
+		ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
+	}](pc); ok {
 		return x.ReadFromUDPAddrPort(b)
 	}
 	n, u, err := ReadFromUDP(pc, b)
@@ -125,6 +148,11 @@ func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, 
 	}); ok {
 		return x.WriteToUDPAddrPort(b, addr)
 	}
+	if x, ok := As[interface {
+		WriteToUDPAddrPort([]byte, netip.AddrPort) (int, error)
+	}](pc); ok {
+		return x.WriteToUDPAddrPort(b, addr)
+	}
 	return pc.WriteTo(b, net.UDPAddrFromAddrPort(addr))
 }
 
@@ -133,6 +161,9 @@ func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, 
 // zero time means no deadline.
 func SetAcceptDeadline(ln net.Listener, t time.Time) error {
 	if x, ok := ln.(interface{ SetDeadline(time.Time) error }); ok {
+		return x.SetDeadline(t)
+	}
+	if x, ok := As[interface{ SetDeadline(time.Time) error }](ln); ok {
 		return x.SetDeadline(t)
 	}
 	return errors.ErrUnsupported
@@ -145,12 +176,18 @@ func SetLinger(c net.Conn, sec int) error {
 	if x, ok := c.(interface{ SetLinger(int) error }); ok {
 		return x.SetLinger(sec)
 	}
+	if x, ok := As[interface{ SetLinger(int) error }](c); ok {
+		return x.SetLinger(sec)
+	}
 	return errors.ErrUnsupported
 }
 
 // SetNoDelay is (*net.TCPConn).SetNoDelay on c.
 func SetNoDelay(c net.Conn, noDelay bool) error {
 	if x, ok := c.(interface{ SetNoDelay(bool) error }); ok {
+		return x.SetNoDelay(noDelay)
+	}
+	if x, ok := As[interface{ SetNoDelay(bool) error }](c); ok {
 		return x.SetNoDelay(noDelay)
 	}
 	return errors.ErrUnsupported
@@ -161,12 +198,18 @@ func SetKeepAlive(c net.Conn, keepalive bool) error {
 	if x, ok := c.(interface{ SetKeepAlive(bool) error }); ok {
 		return x.SetKeepAlive(keepalive)
 	}
+	if x, ok := As[interface{ SetKeepAlive(bool) error }](c); ok {
+		return x.SetKeepAlive(keepalive)
+	}
 	return errors.ErrUnsupported
 }
 
 // SetKeepAlivePeriod is (*net.TCPConn).SetKeepAlivePeriod on c.
 func SetKeepAlivePeriod(c net.Conn, d time.Duration) error {
 	if x, ok := c.(interface{ SetKeepAlivePeriod(time.Duration) error }); ok {
+		return x.SetKeepAlivePeriod(d)
+	}
+	if x, ok := As[interface{ SetKeepAlivePeriod(time.Duration) error }](c); ok {
 		return x.SetKeepAlivePeriod(d)
 	}
 	return errors.ErrUnsupported
@@ -179,6 +222,11 @@ func SetKeepAliveConfig(c net.Conn, config net.KeepAliveConfig) error {
 	}); ok {
 		return x.SetKeepAliveConfig(config)
 	}
+	if x, ok := As[interface {
+		SetKeepAliveConfig(net.KeepAliveConfig) error
+	}](c); ok {
+		return x.SetKeepAliveConfig(config)
+	}
 	return errors.ErrUnsupported
 }
 
@@ -189,12 +237,18 @@ func SetReadBuffer(sock any, bytes int) error {
 	if x, ok := sock.(interface{ SetReadBuffer(int) error }); ok {
 		return x.SetReadBuffer(bytes)
 	}
+	if x, ok := As[interface{ SetReadBuffer(int) error }](sock); ok {
+		return x.SetReadBuffer(bytes)
+	}
 	return errors.ErrUnsupported
 }
 
 // SetWriteBuffer is SetWriteBuffer on a connection or a UDP socket.
 func SetWriteBuffer(sock any, bytes int) error {
 	if x, ok := sock.(interface{ SetWriteBuffer(int) error }); ok {
+		return x.SetWriteBuffer(bytes)
+	}
+	if x, ok := As[interface{ SetWriteBuffer(int) error }](sock); ok {
 		return x.SetWriteBuffer(bytes)
 	}
 	return errors.ErrUnsupported

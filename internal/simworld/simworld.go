@@ -52,8 +52,8 @@
 //   - [mount-ancestor-busy] Renaming a directory that holds a mount
 //     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
-// Depends on: dst, device, internal/devenv, internal/sched, device/simdisk,
-// device/simnet
+// Depends on: dst, device, internal/devenv, internal/resourcetrack,
+// internal/sched, device/simdisk, device/simnet
 package simworld
 
 import (
@@ -68,6 +68,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -122,6 +123,15 @@ type Options struct {
 	// Procs and CPUs are what the machines' Worlds report as GOMAXPROCS
 	// and NumCPU (0: 1, and at least Procs).
 	Procs, CPUs int
+	// Leaks, LeaksAtExit and UseAfterClose turn on resource tracking for
+	// the run: internal/resourcetrack's registry is made, and each
+	// process's World wraps its FS and Net so every handle they make is
+	// registered (the detectors behind dsttest's options read it at the
+	// seed's end). The run itself is unchanged: same seed, same schedule,
+	// on or off.
+	Leaks         bool
+	LeaksAtExit   bool
+	UseAfterClose bool
 }
 
 // Sim is one simulated run.
@@ -131,11 +141,16 @@ type Sim struct {
 	cpus  int
 	S     *sched.Scheduler
 	// Faults are the run's faults.
-	Faults   *injector.Faults
-	Net      device.Network
-	hooks    *devenv.Hooks
-	machines map[string]*Machine
-	order    []*Machine
+	Faults *injector.Faults
+	Net    device.Network
+	// resources is the run's handle tracking (Options.Leaks, LeaksAtExit,
+	// UseAfterClose); nil when tracking is off. Unlike lockdep's detector
+	// it survives Release: the leaks scan dereferences the entries after
+	// Release, once the devices' pins are gone.
+	resources *resourcetrack.Registry
+	hooks     *devenv.Hooks
+	machines  map[string]*Machine
+	order     []*Machine
 }
 
 // New starts a simulation.
@@ -157,6 +172,12 @@ func New(opts Options) *Sim {
 	s.hooks = opts.Hooks
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
+	}
+	if opts.Leaks || opts.LeaksAtExit || opts.UseAfterClose {
+		// Before any machine is made: each process's crash hook goes on
+		// as it's made (newProcess), and its World wraps its FS and Net
+		// from the registry (dst's newWorld).
+		s.resources = resourcetrack.New()
 	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {
@@ -180,6 +201,12 @@ func New(opts Options) *Sim {
 
 // Machines lists the machines in creation order.
 func (s *Sim) Machines() []*Machine { return s.order }
+
+// Resources is the run's handle registry (nil when tracking was off),
+// for the detectors at the seed's end. It survives Release (unlike
+// lockdep's detector, whose report is read before): the leaks scan
+// dereferences the entries once the devices' pins are gone.
+func (s *Sim) Resources() *resourcetrack.Registry { return s.resources }
 
 // Result is the outcome of a run.
 type Result struct {
@@ -250,6 +277,7 @@ func (s *Sim) Release() bool {
 	if r, ok := s.Net.(device.Releaser); ok {
 		r.Release()
 	}
+	// s.resources stays: the detectors read it after Release (Resources).
 	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
 	return true
 }

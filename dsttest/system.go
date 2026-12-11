@@ -336,6 +336,15 @@ func (t procT) Terminate(grace time.Duration) bool {
 		if !sm.Alive(inc) {
 			return
 		}
+		if how == "exited" {
+			// The process exited on its own: a clean end. Snapshot its
+			// open handles for the exit report before the kill below
+			// fires the crash hook, whose discard the registry's handled
+			// mark turns into a no-op ([leak-at-exit]).
+			if res := m.h.sim.Resources(); res != nil {
+				res.SnapshotExited(sm, inc, 0)
+			}
+		}
 		sm.OnDrain(nil)
 		m.h.inject.As(c, func() {
 			m.h.Logf("inject: %s %s", p.Name(), how)

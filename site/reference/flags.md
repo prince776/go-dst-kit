@@ -34,6 +34,9 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](/guides/bazel)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
+| `-dst.leaks` | off | fail a run whose processes leave handles (files, connections, listeners, UDP sockets) open and unreachable (`Options.Leaks`, experimental) |
+| `-dst.leaksatexit` | off | also report the handles a cleanly ended incarnation (an `Exit`, a termination that exited) left open (`Options.LeaksAtExit`) |
+| `-dst.useafterclose` | off | report I/O on a handle after its `Close` (`Options.UseAfterClose`, experimental) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 

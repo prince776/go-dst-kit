@@ -158,7 +158,8 @@
 // OnceValue, OnceValues, Cond, Pool, Timer, Ticker, WithCancel, WithCancelCause,
 // WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause, NotifyContext, AfterDone, WithWorld, FromContext, Rand, N,
 // MathRand, CryptoReader, CryptoText, Pipe, NetPipe, DialTimeout, Inject, Do, Call, Buggify
-// Depends on: internal/sched (the simulator's engine)
+// Depends on: internal/resourcetrack, internal/sched (the simulator's engine),
+// internal/worldhook
 package dst
 
 import (
@@ -167,6 +168,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -225,6 +227,22 @@ func newWorld(sp worldhook.Spec) *World {
 	}
 	if sp.Net != nil {
 		w.net = sp.Net.(Net)
+	}
+	if w.s != nil && w.m != nil {
+		// A simulated World with a registry: wrap the capabilities so
+		// every handle they make is tracked (internal/resourcetrack).
+		// The World holds the wrappers strongly; they are capabilities,
+		// never scanned -- the weak pointers are to the handles the user
+		// holds ([leak-unreachable-while-open]). The reg != nil check:
+		// a producer's nil *Registry in the any field is non-nil here.
+		if reg, ok := sp.Resources.(*resourcetrack.Registry); ok && reg != nil {
+			if w.fs != nil {
+				w.fs = newTrackFS(w.fs, reg, w.m)
+			}
+			if w.net != nil {
+				w.net = newTrackNet(w.net, reg, w.m)
+			}
+		}
 	}
 	w.devices = sp.Devices
 	if sp.Machine != nil {

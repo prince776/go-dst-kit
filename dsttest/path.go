@@ -216,6 +216,10 @@ func bazelReplayLine(target, name string, p Path) string {
 }
 
 func replayLine(name string, p Path, tags, pkg string) string {
+	// TODO(resources): the replay line carries no detection flags
+	// (-dst.leaks, -dst.leaksatexit, -dst.useafterclose; nor -dst.lockdep
+	// until the lockdep branch's generic fix for them): replaying a seed
+	// that failed by a detector needs the detector on to see it again.
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
