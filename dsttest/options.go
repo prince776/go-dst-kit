@@ -102,8 +102,8 @@ type Options struct {
 	// handoff): see the guide's "Excusing a known-safe cycle". Each entry
 	// is the cycle's functions joined by " <-> " (two or more names; a
 	// name matches a function exactly or as a suffix at a package
-	// boundary, so "yamux.(*Stream).Read" matches
-	// "github.com/hashicorp/yamux.(*Stream).Read"). Each recorded order
+	// boundary, so "mypkg.(*Stream).Read" matches
+	// "example.com/mod/mypkg.(*Stream).Read"). Each recorded order
 	// records the pair of functions -- where the held lock was taken,
 	// where the new one was -- and an entry excuses a cycle only when
 	// both functions of every recorded pair of every one of the cycle's

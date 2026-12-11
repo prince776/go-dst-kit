@@ -890,8 +890,8 @@ func (d *Detector) excuseCovers(e *excuse, g *graph, cycle []int) bool {
 
 // matchName is the index in names of the one matching site fn, and -1:
 // a name matches a function exactly, or as a suffix at a package
-// boundary, so "yamux.(*Stream).Read" matches
-// "github.com/hashicorp/yamux.(*Stream).Read".
+// boundary, so "mypkg.(*Stream).Read" matches
+// "example.com/mod/mypkg.(*Stream).Read".
 func matchName(names []string, fn string) int {
 	for i, n := range names {
 		if n == fn || strings.HasSuffix(fn, "/"+n) {
